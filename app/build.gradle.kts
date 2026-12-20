@@ -1,5 +1,7 @@
 plugins {
     id("com.android.application")
+    // Kotlin comes built in with AGP 9; this adds the Compose compiler (same version as Kotlin, see the root file)
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 // Version lives in BuildInfo.java so the Gradle and on-device (build.sh) builds always agree.
@@ -15,7 +17,8 @@ android {
         }
     }
     namespace = "app.maya"
-    compileSdk = 36
+    // 37: Compose 1.12 (BOM 2026.12) needs it; the app still targets 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "app.maya"
@@ -69,12 +72,30 @@ android {
         }
     }
 
+    // Java 17 for both Java and Kotlin: Compose and AndroidX libraries are built for newer JVM targets than 8, and
+    // Kotlin's jvmTarget follows targetCompatibility. The existing Java sources compile unchanged at 17.
+    // (build.sh, the on-device build, still compiles Java only with --release 8 and has no Kotlin or Compose.)
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {
         buildConfig = false
+        compose = true
     }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
+    implementation(composeBom)
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation("androidx.activity:activity-compose:1.13.0")
+
+    // JVM unit tests (src/test): pure Kotlin logic such as the model fit tiers
+    testImplementation("junit:junit:4.13.2")
 }

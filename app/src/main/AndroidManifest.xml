@@ -81,6 +81,11 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- UX-1: the new guided first run (Kotlin + Compose). Not the launcher yet. -->
+        <activity
+            android:name=".ui.WelcomeActivity"
+            android:exported="false" />
+
         <activity
             android:name=".ChatActivity"
             android:exported="false"
