@@ -41,6 +41,11 @@ jobs:
             echo "litertlm-android $v: $(grep -o 'minSdkVersion="[0-9]*"' AndroidManifest.xml)"
             unzip -l l.aar | grep -E 'jni/.*\.so' | awk '{s+=$1} END {print "native libs bytes:", s}'
           done
+          unzip -l l.aar | grep -E 'jni/' || true
+          # the public Kotlin API of the newest one (for app.maya.models.LiteRtEngine)
+          unzip -o -q l.aar classes.jar && unzip -l classes.jar | awk '{print $4}' | grep -E '^com/google/ai/edge/litertlm/[A-Za-z]+\.class$' | sed 's/\.class$//' | tr '/' '.' > cls.txt
+          cat cls.txt
+          javap -classpath classes.jar -public $(cat cls.txt) | grep -v '^Compiled' | head -400 || true
 
   apk:
     runs-on: ubuntu-latest

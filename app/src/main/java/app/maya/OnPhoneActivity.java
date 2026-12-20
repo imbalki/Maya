@@ -51,6 +51,13 @@ public class OnPhoneActivity extends Screen {
         frame.addView(root);
         setContentView(protect(frame)); // the user's own: downloads of GBs and the engine
         panel = new OnPhonePanel(this, body, true);
+        // LM-1: the full catalogue, sorted by what this phone's memory holds (Kotlin, named by string so build.sh still compiles)
+        Button more = button(this, getString(R.string.models_more), false);
+        more.setOnClickListener(v -> startActivity(new android.content.Intent().setClassName(this, "app.maya.ui.models.ModelsActivity")));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(this, 16);
+        root.addView(more, lp);
     }
 
     @Override

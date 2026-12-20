@@ -14,6 +14,8 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // Maya is arm64 only (native/build.sh): libraries that come with dependencies for other ABIs stay out
+            excludes += listOf("lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**")
         }
     }
     namespace = "app.maya"
@@ -100,6 +102,12 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.activity:activity-compose:1.13.0")
 
+    // LM-4: Google's LiteRT-LM for .litertlm models (Gemma 4). 0.21.0's AAR says minSdkVersion 24, so Android 11 is fine
+    // (read from Google Maven by the litert-lm-probe CI job, 2026-12-20).
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+
     // JVM unit tests (src/test): pure Kotlin logic such as the model fit tiers
     testImplementation("junit:junit:4.13.2")
+    // the real org.json for JVM tests (android.jar has only stubs): catalogue and model-list parsing (LM-1, LM-6)
+    testImplementation("org.json:json:20240303")
 }

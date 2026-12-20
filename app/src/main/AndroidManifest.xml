@@ -103,6 +103,11 @@
             android:name=".ui.settings.MayaSettingsActivity"
             android:exported="false" />
 
+        <!-- LM-1..6, VO-5: models for this phone (catalogue, downloads, built-in server, own server). Kotlin + Compose. -->
+        <activity
+            android:name=".ui.models.ModelsActivity"
+            android:exported="false" />
+
         <activity
             android:name=".ChatActivity"
             android:exported="false"

@@ -1,0 +1,356 @@
+package app.maya.ui.models
+
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import app.maya.LocalEngine
+import app.maya.models.DownloadCancelled
+import app.maya.models.Fit
+import app.maya.models.Kind
+import app.maya.models.LocalServer
+import app.maya.models.ModelCatalogue
+import app.maya.models.ModelEntry
+import app.maya.models.ModelText
+import app.maya.models.OutsideServer
+import app.maya.models.PhoneInfo
+import app.maya.models.Runtime
+import app.maya.models.modelFit
+import app.maya.models.tiers
+import app.maya.ui.components.SwitchRow
+import app.maya.ui.theme.MayaColors
+import app.maya.ui.theme.MayaShapes
+import app.maya.ui.theme.MayaTheme
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/**
+ * LM-1, LM-2, LM-3, LM-5, LM-6, VO-5: models for this phone. Chat and voice models from the catalogue sorted by
+ * what this phone's memory can hold, downloads with size and memory shown first, starting a model on Maya's
+ * built-in server, a speed test whose result shows on the card, and a server of the user's own by address.
+ */
+class ModelsActivity : ComponentActivity() {
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var cat: ModelCatalogue
+    private var ram = 0L
+
+    private val entries = mutableStateListOf<ModelEntry>()
+    private val online = mutableStateOf(true)
+    private val loading = mutableStateOf(true)
+    private val voiceTab = mutableStateOf(false)
+    private val showAll = mutableStateOf(false)
+    private val progress = mutableStateMapOf<String, Float>()
+    private val cancels = HashMap<String, AtomicBoolean>()
+    private val messages = mutableStateMapOf<String, String>()
+    private val busy = mutableStateMapOf<String, Boolean>()
+    private val version = mutableStateOf(0) // bumped when files or results change
+    private val confirm = mutableStateOf<ModelEntry?>(null)
+    private val runningId = mutableStateOf<String?>(null)
+    private val serverUrl = mutableStateOf("")
+    private val serverKey = mutableStateOf("")
+    private val serverResult = mutableStateOf<OutsideServer.Result?>(null)
+    private val serverBusy = mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        cat = ModelCatalogue(applicationContext)
+        ram = PhoneInfo.totalRam(this)
+        runningId.value = LocalServer.running?.entryId
+        load(refresh = false)
+        setContent { MayaTheme { Screen() } }
+    }
+
+    private fun ui(r: () -> Unit) {
+        main.post(r)
+    }
+
+    private fun load(refresh: Boolean) {
+        loading.value = true
+        thread(name = "models-load") {
+            val (list, on) = try {
+                cat.load(refresh)
+            } catch (e: Exception) {
+                cat.seed() to false
+            }
+            ui {
+                entries.clear(); entries.addAll(list); online.value = on; loading.value = false
+            }
+        }
+    }
+
+    private fun download(e: ModelEntry) {
+        val cancel = AtomicBoolean(false)
+        cancels[e.id] = cancel
+        progress[e.id] = 0f
+        messages.remove(e.id)
+        thread(name = "models-download") {
+            val msg = try {
+                // LM-2: the Hub's checksums for this repo, when it answers (checked after the download)
+                val withSums = try {
+                    val tree = app.maya.models.HfApi.parseTree(app.maya.models.DEFAULT_HTTP.get(app.maya.models.HfApi.treeUrl(e.repo, e.revision)))
+                    e.copy(files = e.files.map { f -> f.copy(sha256 = f.sha256 ?: tree.firstOrNull { it.path == f.path }?.sha256) })
+                } catch (x: Exception) {
+                    e
+                }
+                cat.downloader.download(withSums, { done, total -> ui { progress[e.id] = if (total > 0) done.toFloat() / total else 0f } }, cancel)
+                null
+            } catch (x: DownloadCancelled) {
+                "Stopped. Download again to carry on from where it stopped."
+            } catch (x: Exception) {
+                "The download didn't finish: ${x.message}"
+            }
+            ui {
+                progress.remove(e.id); cancels.remove(e.id)
+                if (msg != null) messages[e.id] = msg
+                version.value++
+            }
+        }
+    }
+
+    private fun start(e: ModelEntry) {
+        busy[e.id] = true
+        messages[e.id] = "Loading the model. This can take a minute…"
+        thread(name = "models-start") {
+            val err = LocalServer.start(applicationContext, e, cat.downloader)
+            ui {
+                busy.remove(e.id)
+                runningId.value = LocalServer.running?.entryId
+                messages[e.id] = err ?: "Running on this phone at ${LocalServer.baseUrl}"
+            }
+        }
+    }
+
+    private fun benchmark(e: ModelEntry) {
+        busy[e.id] = true
+        messages[e.id] = "Testing its speed…"
+        thread(name = "models-test") {
+            val r = LocalServer.benchmark(applicationContext, cat.tests)
+            ui {
+                busy.remove(e.id)
+                messages[e.id] = if (r.passed) "Test done." else "The test didn't pass: ${r.note}"
+                version.value++
+            }
+        }
+    }
+
+    private fun shareWithAgents() {
+        val r = LocalServer.running ?: return
+        thread(name = "models-share") {
+            val msg = try {
+                LocalEngine.saveService(applicationContext, "maya-local", "Maya on this phone", r.baseUrl, r.apiKey)
+                "Agents can now pick \"Maya on this phone\". It works while the model is running."
+            } catch (x: Exception) {
+                "Couldn't add it: ${x.message}"
+            }
+            ui { messages[r.entryId] = msg }
+        }
+    }
+
+    private fun testServer() {
+        serverBusy.value = true
+        val url = serverUrl.value
+        val key = serverKey.value
+        thread(name = "models-outside") {
+            val r = OutsideServer.test(url, key)
+            ui { serverResult.value = r; serverBusy.value = false }
+        }
+    }
+
+    private fun addServer(ok: OutsideServer.Result.Ok) {
+        thread(name = "models-outside-add") {
+            val msg = try {
+                val host = android.net.Uri.parse(ok.baseUrl).host ?: "server"
+                LocalEngine.saveService(applicationContext, LocalEngine.newServiceId("My server $host"), "My server ($host)",
+                    ok.baseUrl, serverKey.value)
+                null
+            } catch (x: Exception) {
+                x.message ?: "error"
+            }
+            ui {
+                serverResult.value = if (msg == null) OutsideServer.Result.Failed("Added. Agents can pick it now.")
+                else OutsideServer.Result.Failed("Couldn't add it: $msg")
+            }
+        }
+    }
+
+    @Composable
+    private fun Screen() {
+        @Suppress("UNUSED_VARIABLE") val v = version.value // re-read files after a change
+        Column(
+            Modifier.fillMaxSize().background(MayaColors.Ground).safeDrawingPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row {
+                TextButton(onClick = { finish() }) { Text("Back") }
+            }
+            Text("Models for this phone", style = MaterialTheme.typography.headlineSmall, color = MayaColors.Ink)
+            Text(ModelText.phoneLine(ram), style = MaterialTheme.typography.bodyMedium, color = MayaColors.Quiet)
+            if (!online.value) {
+                Text("Offline: showing Maya's own list. Connect to see more models.", color = MayaColors.AmberText,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tab("Chat models", !voiceTab.value) { voiceTab.value = false }
+                Tab("Voice models", voiceTab.value) { voiceTab.value = true }
+            }
+            if (loading.value) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            val kind = if (voiceTab.value) Kind.VOICE else Kind.LLM
+            val t = tiers(entries.filter { it.kind == kind }, ram)
+            Section("Recommended", t.recommended)
+            Section("May work", t.mayWork)
+            SwitchRow(title = "Show models too big for this phone", checked = showAll.value,
+                onCheckedChange = { showAll.value = it })
+            if (showAll.value) Section("Too big for this phone", t.hidden)
+            if (!voiceTab.value) OutsideServerCard()
+            TextButton(onClick = { load(refresh = true) }) { Text("Check for new models") }
+            Spacer(Modifier.height(24.dp))
+        }
+        confirm.value?.let { ConfirmDialog(it) }
+    }
+
+    @Composable
+    private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
+        if (selected) Button(onClick = onClick, shape = MayaShapes.Pill) { Text(label) }
+        else OutlinedButton(onClick = onClick, shape = MayaShapes.Pill) { Text(label) }
+    }
+
+    @Composable
+    private fun Section(title: String, list: List<ModelEntry>) {
+        if (list.isEmpty()) return
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MayaColors.Ink)
+        list.forEach { Card(it) }
+    }
+
+    @Composable
+    private fun Card(e: ModelEntry) {
+        val d = cat.downloader
+        val have = d.isDownloaded(e)
+        val p = progress[e.id]
+        Column(
+            Modifier.fillMaxWidth().clip(MayaShapes.Card).background(MayaColors.Surface)
+                .border(1.dp, MayaColors.Border, MayaShapes.Card).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(e.name, style = MaterialTheme.typography.titleMedium, color = MayaColors.Ink)
+            Text(ModelText.sizeLine(e), style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+            if (e.note.isNotEmpty()) Text(e.note, style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+            ModelText.engineNote(e)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MayaColors.AmberText) }
+            cat.tests.badge(e.id, ram)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MayaColors.Teal) }
+            if (e.license.isNotEmpty()) Text("Licence: ${e.license}", style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+            if (p != null) {
+                LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = { cancels[e.id]?.set(true) }) { Text("Stop download") }
+            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!have) {
+                    Button(onClick = { confirm.value = e }, shape = MayaShapes.Pill) { Text("Download") }
+                } else {
+                    val canRun = e.kind == Kind.LLM && e.runtime == Runtime.LLAMA_CPP
+                    if (canRun && busy[e.id] != true) {
+                        if (runningId.value == e.id) {
+                            OutlinedButton(onClick = { benchmark(e) }) { Text("Test speed") }
+                            OutlinedButton(onClick = { shareWithAgents() }) { Text("Use with agents") }
+                            TextButton(onClick = { LocalServer.stop(); runningId.value = null; messages.remove(e.id) }) { Text("Stop") }
+                        } else {
+                            Button(onClick = { start(e) }, shape = MayaShapes.Pill) { Text("Start") }
+                        }
+                    }
+                    if (runningId.value != e.id) {
+                        TextButton(onClick = { d.delete(e); version.value++ }) { Text("Delete") }
+                    }
+                }
+            }
+            messages[e.id]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MayaColors.Ink) }
+        }
+    }
+
+    /** LM-2: size, memory need and fit shown before anything is downloaded. */
+    @Composable
+    private fun ConfirmDialog(e: ModelEntry) {
+        val plan = cat.downloader.plan(e, PhoneInfo.freeDisk(cat.root), ram)
+        AlertDialog(
+            onDismissRequest = { confirm.value = null },
+            title = { Text("Download ${e.name}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Download: ${ModelText.size(plan.downloadBytes)}")
+                    Text("Memory it needs: about ${ModelText.size(plan.memoryNeedBytes)}")
+                    Text(ModelText.fitLabel(modelFit(plan.memoryNeedBytes, ram)))
+                    if (plan.fit == Fit.MAY_WORK) Text("Close other apps before you use it.")
+                    if (!plan.enoughSpace) Text("Not enough free space. Free up ${ModelText.size(plan.downloadBytes + plan.downloadBytes / 10)} first.",
+                        color = MayaColors.Danger)
+                    Text("Use Wi-Fi for big downloads.")
+                }
+            },
+            confirmButton = {
+                Button(onClick = { confirm.value = null; download(e) }, enabled = plan.enoughSpace) { Text("Download") }
+            },
+            dismissButton = { TextButton(onClick = { confirm.value = null }) { Text("Not now") } },
+        )
+    }
+
+    /** LM-6: a server of the user's own (Ollama on a PC, LM Studio, PocketPal) by address, with a Test button. */
+    @Composable
+    private fun OutsideServerCard() {
+        Column(
+            Modifier.fillMaxWidth().clip(MayaShapes.Card).background(MayaColors.Surface)
+                .border(1.dp, MayaColors.Border, MayaShapes.Card).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Use your own server", style = MaterialTheme.typography.titleMedium, color = MayaColors.Ink)
+            Text("A model running on your computer (Ollama, LM Studio) or another app. Type its address, for example 192.168.1.5:11434.",
+                style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+            OutlinedTextField(value = serverUrl.value, onValueChange = { serverUrl.value = it; serverResult.value = null },
+                label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = serverKey.value, onValueChange = { serverKey.value = it },
+                label = { Text("Key (only if it asks for one)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { testServer() }, enabled = !serverBusy.value && serverUrl.value.isNotBlank(), shape = MayaShapes.Pill) {
+                    Text(if (serverBusy.value) "Testing…" else "Test")
+                }
+                val r = serverResult.value
+                if (r is OutsideServer.Result.Ok) OutlinedButton(onClick = { addServer(r) }) { Text("Add to Maya") }
+            }
+            when (val r = serverResult.value) {
+                is OutsideServer.Result.Ok -> Text("It works. Models: " + r.models.take(5).joinToString(", ") +
+                    (if (r.models.size > 5) " and ${r.models.size - 5} more" else ""), color = MayaColors.Teal,
+                    style = MaterialTheme.typography.bodySmall)
+                is OutsideServer.Result.Failed -> Text(r.message, color = MayaColors.Ink, style = MaterialTheme.typography.bodySmall)
+                null -> {}
+            }
+        }
+    }
+}

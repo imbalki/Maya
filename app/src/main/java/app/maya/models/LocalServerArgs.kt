@@ -1,0 +1,77 @@
+package app.maya.models
+
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * LM-3: the pure parts of [LocalServer] (command line, context size, reading results), kept apart so they run in
+ * JVM tests.
+ */
+object LocalServerArgs {
+    /** Where Maya's own catalogue models are served; OnPhone's built-in list keeps 8772. */
+    const val PORT = 8773
+
+    private const val GIB = 1024L * 1024 * 1024
+
+    /** The context window for this phone: small phones get a small KV cache (research-models-2, RAM-fit rule). */
+    fun contextFor(totalRamBytes: Long): Int = when {
+        totalRamBytes < 6 * GIB -> 2048
+        totalRamBytes < 9 * GIB -> 4096
+        else -> 8192
+    }
+
+    /** CPU threads: 4 at most (the Helio G85 has 2 fast cores and 6 slow ones; more threads only add waiting). */
+    fun threadsFor(cores: Int): Int = cores.coerceIn(1, 4)
+
+    /**
+     * The command that starts llama.cpp's `llama-server` on 127.0.0.1 with one model (CPU only). Run through the
+     * system loader (`/system/bin/linker64`), as OnPhone runs the same engine: Android 10+ won't exec a file from an
+     * app's data folder directly. The API key goes in the environment (LLAMA_API_KEY), never on the command line.
+     */
+    fun command(
+        engineDir: File, model: File, alias: String, port: Int, context: Int, threads: Int, smallPhone: Boolean,
+    ): List<String> {
+        val cmd = mutableListOf(
+            "/system/bin/linker64", File(engineDir, "bin/llama-server").absolutePath,
+            "-m", model.absolutePath, "--alias", alias,
+            "--host", "127.0.0.1", "--port", port.toString(),
+            "-c", context.toString(), "-t", threads.toString(), "-np", "1",
+            "--jinja", "--no-webui", "-b", "512",
+            "-dev", "none", "-ngl", "0",
+            "--reasoning", "off",
+        )
+        // a 4 GB phone: the KV cache's keys at 8 bits halve their memory (values need flash attention for that)
+        if (smallPhone) cmd += listOf("--cache-type-k", "q8_0")
+        return cmd
+    }
+
+    /** Speed from llama-server's answer: `timings.predicted_per_second` (0 when absent). */
+    fun tokensPerSecond(chatAnswer: String): Double = try {
+        JSONObject(chatAnswer).optJSONObject("timings")?.optDouble("predicted_per_second", 0.0) ?: 0.0
+    } catch (e: Exception) {
+        0.0
+    }
+
+    /** The answer's text (`choices[0].message.content`), "" when absent. */
+    fun answerText(chatAnswer: String): String = try {
+        JSONObject(chatAnswer).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content") ?: ""
+    } catch (e: Exception) {
+        ""
+    }
+
+    /** Peak memory of a process from its /proc/<pid>/status (`VmHWM: 123456 kB`), in bytes; 0 when absent. */
+    fun peakMemoryBytes(procStatus: String): Long {
+        val line = procStatus.lineSequence().firstOrNull { it.startsWith("VmHWM:") } ?: return 0
+        val kb = line.removePrefix("VmHWM:").trim().split(Regex("\\s+")).firstOrNull()?.toLongOrNull() ?: return 0
+        return kb * 1024
+    }
+
+    /** The test request LM-5 records: a short fixed prompt, non-streaming, 64 tokens. */
+    fun benchmarkRequest(alias: String): String = JSONObject()
+        .put("model", alias)
+        .put("max_tokens", 64)
+        .put("stream", false)
+        .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user")
+            .put("content", "In two sentences, what is a smartphone?")))
+        .toString()
+}

@@ -1,0 +1,168 @@
+package app.maya.models
+
+import android.content.Context
+import android.os.Build
+import android.os.SystemClock
+import app.maya.LocalEngine
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.SecureRandom
+
+/**
+ * LM-3: Maya's built-in OpenAI-style server for a catalogue model: llama.cpp's `llama-server` (the engine OnPhone
+ * downloads, see [LocalEngine]) on 127.0.0.1:[LocalServerArgs.PORT], CPU only, with a fresh key each start.
+ * `/v1/chat/completions` and `/v1/models` are what agents use. One model at a time: starting one stops the other,
+ * and OnPhone's built-in model too.
+ *
+ * Only [Runtime.LLAMA_CPP] entries start here; `.litertlm` needs LiteRT-LM (LM-4, not in Maya yet).
+ */
+object LocalServer {
+    data class Running(val entryId: String, val baseUrl: String, val apiKey: String, val loadSeconds: Double)
+
+    @Volatile
+    private var proc: Process? = null
+
+    @Volatile
+    var running: Running? = null
+        private set
+
+    val baseUrl: String get() = "http://127.0.0.1:${LocalServerArgs.PORT}/v1"
+
+    /** Starts [entry] (already downloaded). Returns null when it answers, else what went wrong in plain words. */
+    @Synchronized
+    fun start(c: Context, entry: ModelEntry, downloader: ModelDownloader): String? {
+        if (entry.runtime != Runtime.LLAMA_CPP) {
+            return "${entry.name} needs another engine (LiteRT-LM) that Maya doesn't have yet. Pick a GGUF model."
+        }
+        if (!downloader.isDownloaded(entry)) return "${entry.name} isn't downloaded yet."
+        running?.let { if (it.entryId == entry.id && proc?.isAlive == true) return null }
+        stop()
+        LocalEngine.stopBuiltIn()
+        LocalEngine.fetch(c)?.let { return "The engine couldn't be downloaded: $it" }
+        val engine = LocalEngine.dir(c)
+        val model = downloader.file(entry, entry.files.first())
+        val ram = PhoneInfo.totalRam(c)
+        val cmd = LocalServerArgs.command(
+            engine, model, entry.id, LocalServerArgs.PORT, LocalServerArgs.contextFor(ram),
+            LocalServerArgs.threadsFor(java.lang.Runtime.getRuntime().availableProcessors()), ram < 6L * 1024 * 1024 * 1024,
+        )
+        val key = newKey()
+        val log = File(c.cacheDir, "local-server.log")
+        val pb = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(log).directory(File(engine, "lib"))
+        // (as OnPhone: the engine's CPU code loads from its lib folder; the system's libraries before the vendor's)
+        pb.environment()["LD_LIBRARY_PATH"] = File(engine, "lib").absolutePath + ":/system/lib64:/vendor/lib64"
+        pb.environment()["LLAMA_API_KEY"] = key
+        val t0 = SystemClock.elapsedRealtime()
+        val p = try {
+            pb.start().also { it.outputStream.close() }
+        } catch (e: Exception) {
+            return "The engine didn't start: ${e.message}"
+        }
+        proc = p
+        val by = t0 + 180_000
+        while (SystemClock.elapsedRealtime() < by) {
+            if (!p.isAlive) {
+                proc = null
+                return "The model stopped while loading. The phone may not have enough free memory: close other apps " +
+                    "and try again, or pick a smaller model.\n" + tail(log)
+            }
+            if (healthy()) {
+                val r = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0)
+                running = r
+                return null
+            }
+            Thread.sleep(500)
+        }
+        stop()
+        return "It didn't get ready in 3 minutes."
+    }
+
+    @Synchronized
+    fun stop() {
+        proc?.let { p ->
+            p.destroy()
+            try {
+                if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly()
+            } catch (ignored: InterruptedException) {
+            }
+        }
+        proc = null
+        running = null
+    }
+
+    /**
+     * LM-5: one timed test of the running model: a short prompt, its speed from llama-server's own timings, and the
+     * engine's peak memory (VmHWM). Stores the result and returns it. Not on the main thread.
+     */
+    fun benchmark(c: Context, store: ModelTestStore): ModelTestRecord {
+        val r = running ?: return ModelTestRecord("", Build.MODEL, PhoneInfo.totalRam(c), 0.0, 0, 0.0, false, "not running")
+        var tps = 0.0
+        var passed = false
+        var note = ""
+        try {
+            val con = URL("$baseUrl/chat/completions").openConnection() as HttpURLConnection
+            con.connectTimeout = 5000
+            con.readTimeout = 300_000
+            con.requestMethod = "POST"
+            con.doOutput = true
+            con.setRequestProperty("Content-Type", "application/json")
+            con.setRequestProperty("Authorization", "Bearer ${r.apiKey}")
+            con.outputStream.use { it.write(LocalServerArgs.benchmarkRequest(r.entryId).toByteArray()) }
+            if (con.responseCode == 200) {
+                val body = con.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                tps = LocalServerArgs.tokensPerSecond(body)
+                passed = LocalServerArgs.answerText(body).isNotBlank()
+                if (!passed) note = "empty answer"
+            } else {
+                note = "error ${con.responseCode}"
+            }
+            con.disconnect()
+        } catch (e: Exception) {
+            note = e.message ?: "no answer"
+        }
+        val peak = pid()?.let { pid ->
+            try {
+                LocalServerArgs.peakMemoryBytes(File("/proc/$pid/status").readText())
+            } catch (e: Exception) {
+                0L
+            }
+        } ?: 0L
+        val rec = ModelTestRecord(r.entryId, Build.MODEL, PhoneInfo.totalRam(c), tps, peak, r.loadSeconds, passed, note)
+        store.add(rec)
+        return rec
+    }
+
+    private fun healthy(): Boolean = try {
+        val con = URL("http://127.0.0.1:${LocalServerArgs.PORT}/health").openConnection() as HttpURLConnection
+        con.connectTimeout = 1000
+        con.readTimeout = 2000
+        val ok = con.responseCode == 200
+        con.disconnect()
+        ok
+    } catch (e: Exception) {
+        false
+    }
+
+    /** java.lang.Process has no pid() before Android 14's Java level: read the field as OnPhone does. */
+    private fun pid(): Int? = try {
+        val p = proc ?: return null
+        val f = p.javaClass.getDeclaredField("pid")
+        f.isAccessible = true
+        f.getInt(p)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun tail(log: File): String = try {
+        log.readLines().takeLast(6).joinToString("\n")
+    } catch (e: Exception) {
+        ""
+    }
+
+    private fun newKey(): String {
+        val b = ByteArray(24)
+        SecureRandom().nextBytes(b)
+        return b.joinToString("") { "%02x".format(it) }
+    }
+}
