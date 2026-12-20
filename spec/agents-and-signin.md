@@ -68,12 +68,12 @@ User adds any other provider: base URL, key, model, Test button.
 
 | ID | State | Date | Evidence |
 |---|---|---|---|
-| AG-1 | todo | | |
-| AG-2 | todo | | |
-| AG-3 | todo | | |
-| AG-4 | todo | | |
-| AG-5 | todo | | |
-| AG-6 | todo | | |
-| AG-7 | todo | | |
-| PR-1 | todo | | |
-| PR-2 | todo | | |
+| AG-1 | built, unit-tested; needs phone test | 2026-12-20 | `OpenCodeGoDefaultTest`, `AgentCatalogTest.ag1_*`: Go model (`opencode-go/<id>`) is a chat's default once OpenCode lists Go models; sign-in = `opencode auth login opencode --method device` from the catalogue |
+| AG-2 | built, unit-tested; needs phone test | 2026-12-20 | `AgentSizesTest`, `RuntimePlanTest.ag2_*`: "about N MB" from the catalogue before the first install (unknown for Hermes, Antigravity), measured size kept after install (`Account.install` → `Storage.agentDirs`), free space shown on the install screen |
+| AG-3 | in progress | 2026-12-20 | Hermes Agent install/update/sign-out added (uv + PyPI `hermes-agent[mcp]`, untested); helper runs tested with a stand-in (`linux/test/run.sh` hermes-*). Cancel and remove not built yet |
+| AG-4 | built, unit-tested; needs phone test | 2026-12-20 | `RuntimePlanTest.ag4_installingPiThenHermes_reusesNode`; `Account.install` asks apk only for the agent's runtimes (`RuntimePlan.apkPackages`), apk skips installed ones |
+| AG-5 | built, unit-tested; needs phone test | 2026-12-20 | `SignInParserTest`: OpenCode, Codex, Hermes (Nous Portal) device codes and links, Claude/Codex/Antigravity browser links; `Account.startLogin` uses `SignInParser` |
+| AG-6 | todo | | CLI-owned tokens (Codex, Claude Code, Hermes `~/.hermes/auth.json`) still sit in each CLI's file |
+| AG-7 | todo | | not touched in this branch |
+| PR-1 | todo | | OpenRouter PKCE sign-in exists (`OpenRouterAuth.java`), not touched |
+| PR-2 | todo | | custom provider exists (`ServiceEditor.java`), not touched |

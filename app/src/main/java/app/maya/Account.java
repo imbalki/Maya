@@ -26,7 +26,8 @@ import java.util.regex.Pattern;
  * and Zen's models) with a device code as Grok does, and takes an OpenCode Go key (OpenCodeGo). Other providers are
  * connected in the terminal, as they are for Pi, which has no models of its own. Mistral Vibe runs on a Mistral
  * API key the user pastes in Maya; Muse Code on a Meta account (a device code, as Grok's) or a Meta API key pasted
- * in Maya.
+ * in Maya. Hermes Agent (Nous Research) signs in to a Nous Portal account with a device code; its other providers
+ * are connected in the terminal (`hermes model`). What each agent installs and needs is in app.maya.agents.AgentCatalog.
  */
 final class Account {
     enum Step { CHECKING, NEED_INSTALL, INSTALLING, SIGNED_OUT, WAITING_BROWSER, FINISHING, SIGNED_IN, ERROR }
@@ -44,12 +45,13 @@ final class Account {
     static final Account PI = new Account("pi");
     static final Account VIBE = new Account("vibe");
     static final Account MUSE = new Account("muse");
-    static final Account[] ALL = {CLAUDE, CODEX, OPENCODE, AGY, GROK, COPILOT, PI, VIBE, MUSE};
+    static final Account HERMES = new Account("hermes");
+    static final Account[] ALL = {CLAUDE, CODEX, OPENCODE, AGY, GROK, COPILOT, PI, VIBE, MUSE, HERMES};
 
     static Account of(String agent) {
         return "codex".equals(agent) ? CODEX : "opencode".equals(agent) ? OPENCODE : "agy".equals(agent) ? AGY
                 : "grok".equals(agent) ? GROK : "copilot".equals(agent) ? COPILOT : "pi".equals(agent) ? PI
-                : "vibe".equals(agent) ? VIBE : "muse".equals(agent) ? MUSE : CLAUDE;
+                : "vibe".equals(agent) ? VIBE : "muse".equals(agent) ? MUSE : "hermes".equals(agent) ? HERMES : CLAUDE;
     }
 
     /** Is this one of Maya's agents ("claude", "codex", "opencode", "agy", "grok", "copilot", "pi", "vibe" or "muse")? */
@@ -68,7 +70,8 @@ final class Account {
     static String cliOf(String agent) {
         return "codex".equals(agent) ? "codex" : "opencode".equals(agent) ? "opencode" : "agy".equals(agent) ? "agy"
                 : "grok".equals(agent) ? "grok" : "copilot".equals(agent) ? "copilot" : "pi".equals(agent) ? "pi"
-                : "vibe".equals(agent) ? "vibe" : "muse".equals(agent) ? "muse" : "claude-code";
+                : "vibe".equals(agent) ? "vibe" : "muse".equals(agent) ? "muse" : "hermes".equals(agent) ? "hermes"
+                : "claude-code";
     }
 
     final String agent;
@@ -158,6 +161,10 @@ final class Account {
         return "muse".equals(agent);
     }
 
+    boolean hermes() {
+        return "hermes".equals(agent);
+    }
+
     /** Signs in with an API key pasted in Maya (useKey): Mistral Vibe always, Muse Code instead of its Meta sign-in. */
     boolean takesKey() {
         return vibe() || muse();
@@ -176,7 +183,8 @@ final class Account {
 
     String name() {
         return claude() ? "Claude Code" : opencode() ? "OpenCode" : agy() ? "Antigravity" : grok() ? "Grok"
-                : copilot() ? "Copilot" : pi() ? "Pi" : vibe() ? "Mistral Vibe" : muse() ? "Muse Code" : "Codex";
+                : copilot() ? "Copilot" : pi() ? "Pi" : vibe() ? "Mistral Vibe" : muse() ? "Muse Code"
+                : hermes() ? "Hermes Agent" : "Codex";
     }
 
     /** Pi's names for its providers, as people know them ("anthropic" is their Claude plan or key). */
@@ -252,7 +260,8 @@ final class Account {
         return MayaApp.str(claude() ? R.string.account_tagline_claude : opencode() ? R.string.account_tagline_opencode
                 : agy() ? R.string.account_tagline_agy : grok() ? R.string.account_tagline_grok
                 : copilot() ? R.string.account_tagline_copilot : pi() ? R.string.account_tagline_pi
-                : vibe() ? R.string.account_tagline_vibe : muse() ? R.string.account_tagline_muse : R.string.account_tagline_codex);
+                : vibe() ? R.string.account_tagline_vibe : muse() ? R.string.account_tagline_muse
+                : hermes() ? R.string.account_tagline_hermes : R.string.account_tagline_codex);
     }
 
     static void addListener(Listener l) {
@@ -671,6 +680,26 @@ final class Account {
                     } else {
                         settle(then, Step.SIGNED_OUT, "");
                     }
+                } else if (hermes()) {
+                    // signed in = a Nous Portal account (its device-code sign-in), or a provider connected in the
+                    // terminal (`hermes model`: a key in its .env or its credential pool)
+                    String out = Linux.exec(app, "[ -x " + HERMES_BIN + " ] || { echo NOTINSTALLED; exit 0; }; "
+                            + "jq -e '(.providers.nous // null) != null' " + HERMES_AUTH + " >/dev/null 2>&1 && echo HERMES_NOUS; "
+                            + "{ jq -e '((.providers // {}) | length > 0) or ((.credential_pool // {}) | length > 0)' "
+                            + HERMES_AUTH + " >/dev/null 2>&1 || grep -qsE '^[A-Z_]+_API_KEY=.' /root/.hermes/.env; }"
+                            + " && echo HERMES_SIGNED; "
+                            + "echo VER=$(timeout 60 " + HERMES_BIN + " --version 2>/dev/null)", 90);
+                    version = ver(out);
+                    if (out.contains("NOTINSTALLED")) {
+                        settle(then, Step.NEED_INSTALL, "");
+                    } else if (out.contains("HERMES_SIGNED")) {
+                        planIn = out.contains("HERMES_NOUS");
+                        email = "";
+                        plan = planIn ? "Nous Portal" : "";
+                        settle(then, Step.SIGNED_IN, "");
+                    } else {
+                        settle(then, Step.SIGNED_OUT, "");
+                    }
                 } else if (copilot()) {
                     // signed in = its own saved login (with the account name), or the GitHub CLI's, which it uses too
                     String out = Linux.exec(app, "[ -x " + COPILOT_BIN + " ] || { echo NOTINSTALLED; exit 0; }; "
@@ -766,7 +795,8 @@ final class Account {
                     set(Step.INSTALLING, app.getString(R.string.account_installing_tools));
                     String o = Linux.exec(app, Linux.apk(240) + "update -q && " + Linux.apk(240) + "add -q bash curl jq libgcc libstdc++ ripgrep git "
                             + "ca-certificates procps coreutils findutils"
-                            + (claude() || agy() || grok() || vibe() || muse() ? "" : " nodejs npm")
+                            // AG-4: the shared runtimes this agent needs (Node, Python): apk skips the ones already there
+                            + app.maya.agents.RuntimePlan.apkPackages(agent)
                             + (agy() ? " util-linux-misc" : "") // script: Antigravity's sign-in needs a terminal
                             + (vibe() ? " python3 zstd" : "") // Vibe's Python side, and zstd for the glibc it runs on
                             + " && echo TOOLS_OK", 1200);
@@ -818,6 +848,17 @@ final class Account {
                             + " /tmp/muse-install.sh </dev/null 2>&1 | tail -5 && ln -sf " + MUSE_DIR + "/muse " + MUSE_BIN
                             + " && MUSE_NO_AUTO_UPDATE=1 " + MUSE_BIN + " --version && echo AGENT_OK", 2400);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
+                } else if (hermes()) {
+                    set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
+                    // Hermes Agent from PyPI with uv, as its own installer does: uv uses Alpine's Python when Hermes
+                    // takes that version (3.11 to 3.13), or downloads a musl build of one that it takes. uv itself:
+                    // Alpine's package, or pip's where Alpine has none. Untested on the phone yet (musl wheels for its
+                    // dependencies)
+                    String o = Linux.exec(app, "mkdir -p /root/.local/bin && { command -v uv >/dev/null || " + Linux.apk(240)
+                            + "add -q uv 2>/dev/null || pip install -q --break-system-packages uv >/tmp/uv.log 2>&1; } && " + HERMES_UV + " tool install --force --python '>=3.11,<3.14' '"
+                            + app.maya.agents.AgentCatalog.HERMES_PACKAGE + "' >/tmp/uv.log 2>&1; tail -5 /tmp/uv.log; "
+                            + "timeout 120 " + HERMES_BIN + " --version && echo AGENT_OK", 2400);
+                    if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (copilot()) {
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // npm @github/copilot, always a fresh install (COPILOT_REMOVE), then unpacked (COPILOT_UNPACK)
@@ -835,6 +876,12 @@ final class Account {
                     String o = Linux.exec(app, "npm install -g @openai/codex >/tmp/npm.log 2>&1; tail -5 /tmp/npm.log;"
                             + " codex --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
+                }
+                // AG-2: its size on this phone, measured once installed, for the store to show from now on
+                try {
+                    String[] dirs = Storage.agentDirs(agent);
+                    if (dirs != null) app.maya.agents.AgentSizes.record(app, agent, Storage.size(Linux.root(app), dirs, null));
+                } catch (Exception ignored) {
                 }
                 set(Step.SIGNED_OUT, "");
                 refresh(app);
@@ -860,6 +907,14 @@ final class Account {
     private static final String OC_GLIBC = " rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules/@opencode/cli-linux-arm64;";
 
     private static final String AGY_BIN = "/root/.local/bin/agy";
+
+    /** Hermes Agent, as uv installs it (its own folder; the command linked in ~/.local/bin). */
+    private static final String HERMES_BIN = "/root/.local/bin/hermes";
+    /** Its sign-ins: the Nous Portal account's tokens, and keys in its credential pool. */
+    private static final String HERMES_AUTH = "/root/.hermes/auth.json";
+    /** uv with Hermes's folders: the tool, the Python it may download, both under one folder the Storage page measures. */
+    private static final String HERMES_UV = "UV_TOOL_DIR=/root/.local/share/hermes UV_TOOL_BIN_DIR=/root/.local/bin"
+            + " UV_PYTHON_INSTALL_DIR=/root/.local/share/hermes/python uv";
     private static volatile boolean agyModelsBusy;
     private static volatile long agyModelsAt;
     private static final String AGY_TOKEN = "/root/.gemini/antigravity-cli/antigravity-oauth-token";
@@ -997,6 +1052,9 @@ final class Account {
                     // its launcher's own update, now rather than in the background at its next start
                     o = Linux.exec(app, "MUSE_SYNC_UPDATE=1 " + MUSE_BIN + " --version </dev/null 2>&1 | tail -3;"
                             + " echo VER=$(MUSE_NO_AUTO_UPDATE=1 " + MUSE_BIN + " --version)", 2400);
+                } else if (hermes()) {
+                    o = Linux.exec(app, HERMES_UV + " tool upgrade hermes-agent >/tmp/uv.log 2>&1; tail -3 /tmp/uv.log;"
+                            + " echo VER=$(timeout 120 " + HERMES_BIN + " --version)", 2400);
                 } else if (copilot()) {
                     // npm's latest, when it isn't the one unpacked already; the unpacked one keeps working if this fails
                     o = Linux.exec(app, ": >/tmp/npm.log; v=$(npm view @github/copilot version 2>>/tmp/npm.log);"
@@ -1074,7 +1132,10 @@ final class Account {
                                 + " exec script -qec \"" + AGY_BIN + " -p 'Reply with just: ok'\" /dev/null")
                         : grok() ? Linux.builder(app, GROK_BIN, "login", "--device-auth")
                         // (needs no terminal: it prints the code and the link, and waits for the approval)
-                        : opencode() ? Linux.builder(app, "opencode", "auth", "login", "opencode", "--method", "device", "--standalone")
+                        // AG-1: OpenCode's account (OpenCode Go's plan is on it), with a device code
+                        : opencode() ? Linux.builder(app, app.maya.agents.AgentCatalog.signInCommand("opencode"))
+                        // Hermes Agent's Nous Portal account: a device code, printed with its link
+                        : hermes() ? Linux.builder(app, hermesCommand(app.maya.agents.AgentCatalog.signInCommand("hermes")))
                         : muse() ? Linux.builder(app, "/usr/bin/env", "MUSE_NO_AUTO_UPDATE=1", MUSE_BIN, "login")
                         : vibe() ? Linux.builder(app, "/root/bin/maya-vibe", "--maya-sign-in")
                         : copilot() ? Linux.builder(app, "/bin/sh", "-c", COPILOT_PLAINTEXT + " exec " + COPILOT_BIN
@@ -1098,17 +1159,9 @@ final class Account {
                     } catch (Exception ignored) {
                     }
                 }).start();
-                boolean device = grok() || copilot() || opencode() || muse() || onOtherDevice && !claude() && !agy() && !vibe(); // a device code
-                // OpenCode's: only OpenCode's own site, printed after it says the authorization started, and whole
-                // (the whitespace after it: output comes in pieces)
-                Pattern u = Pattern.compile(opencode() ? "(?s)Authorization started.*?(https://(?:[a-z0-9-]+\\.)*opencode\\.ai/\\S*)\\s"
-                        : vibe() ? "VIBE_SIGN_IN_URL (https://console\\.mistral\\.ai/\\S+)\\s"
-                        : agy() ? "https://accounts\\.google\\.com/o/oauth2/auth\\?\\S+"
-                        : grok() ? "https://accounts\\.x\\.ai/oauth2/device\\S*"
-                        : muse() ? "https://auth\\.meta\\.com/\\S*device\\S*"
-                        : copilot() ? "https://github\\.com/login/device"
-                        : device ? "https://\\S*/codex/device\\S*" : "https://\\S*/oauth/authorize\\?\\S+");
-                Pattern code = Pattern.compile("one-time code[^\\n]*\\n\\s*([A-Z0-9][A-Z0-9-]{4,15})");
+                // a device code? (AG-5; the patterns for its link and code are in SignInParser: OpenCode's link only
+                // from OpenCode's own site, printed after it says the authorization started, Hermes's from Nous's)
+                boolean device = app.maya.agents.SignInParser.isDeviceFlow(agent, onOtherDevice);
                 try (InputStream in = p.getInputStream()) {
                     byte[] buf = new byte[4096];
                     int n;
@@ -1116,9 +1169,9 @@ final class Account {
                         out.append(new String(buf, 0, n, StandardCharsets.UTF_8));
                         String plain = stripAnsi(out.toString());
                         if (url == null) {
-                            Matcher m = u.matcher(plain);
-                            if (m.find()) {
-                                url = opencode() || vibe() ? m.group(1) : m.group();
+                            String found = app.maya.agents.SignInParser.url(agent, device, plain);
+                            if (found != null) {
+                                url = found;
                                 state = Uri.parse(url).getQueryParameter("state");
                                 // a device flow (Codex, Grok, Copilot, OpenCode) also needs its code before the screen
                                 // is useful (OpenCode prints the code first: it may have come in an earlier piece)
@@ -1126,16 +1179,9 @@ final class Account {
                             }
                         }
                         if (device && userCode == null) {
-                            Matcher m = code.matcher(plain);
-                            if (opencode()) { // "Enter code: ABCD-1234"
-                                m = Pattern.compile("Enter code:\\s*([A-Za-z0-9][A-Za-z0-9-]{3,19})\\s").matcher(plain);
-                                if (!m.find()) m = null;
-                            } else if (!m.find()) {
-                                m = Pattern.compile("\\b([A-Z0-9]{4,5}-[A-Z0-9]{4,6})\\b").matcher(plain);
-                                if (!m.find()) m = null;
-                            }
-                            if (m != null) {
-                                userCode = m.group(1);
+                            String found = app.maya.agents.SignInParser.code(agent, plain);
+                            if (found != null) {
+                                userCode = found;
                                 if (url != null) set(Step.WAITING_BROWSER, "");
                             }
                         }
@@ -1179,6 +1225,19 @@ final class Account {
                 if (step == Step.SIGNED_OUT) set(Step.ERROR, app.getString(R.string.signin_not_finished, why));
             }, 4000);
         }).start();
+    }
+
+    /**
+     * A Hermes command from the catalogue ("hermes", args…) as it runs in Maya's Linux: its full path, and Python
+     * unbuffered, or its link and code would only arrive when it exits.
+     */
+    static String[] hermesCommand(String[] cmd) {
+        String[] out = new String[cmd.length + 2];
+        out[0] = "/usr/bin/env";
+        out[1] = "PYTHONUNBUFFERED=1";
+        out[2] = HERMES_BIN;
+        System.arraycopy(cmd, 1, out, 3, cmd.length - 1);
+        return out;
     }
 
     /** Hands Claude's one-time code to Claude Code. Returns false if no sign-in is waiting. */
@@ -1302,6 +1361,8 @@ final class Account {
                 else if (grok()) Linux.exec(app, GROK_BIN + " logout", 60);
                 // (its own command: the key or the account's tokens go; a META_API_KEY of the user's shell isn't Maya's)
                 else if (muse()) Linux.exec(app, "MUSE_NO_AUTO_UPDATE=1 " + MUSE_BIN + " logout", 60);
+                // its Nous Portal account; keys connected in the terminal stay
+                else if (hermes()) Linux.exec(app, HERMES_BIN + " auth logout nous", 60);
                 // Vibe has no sign-out command for a key: its line in Vibe's .env goes, anything else there stays
                 else if (vibe()) Linux.exec(app, "f=" + VIBE_ENV + "; [ -f $f ] && grep -v -e '^MISTRAL_API_KEY=' -e '^"
                         + VIBE_MARK + "$' $f > $f.new;"
@@ -1376,9 +1437,10 @@ final class Account {
     }
 
     /** Can run notification rules? A rule's run works for someone else's message and gets no shell, files or web;
-     *  Maya can't yet hold Antigravity to that (only its allow list is known), so its chats are for the user only. */
+     *  Maya can't yet hold Antigravity to that (only its allow list is known), so its chats are for the user only.
+     *  Hermes Agent likewise until its toolset limit (only the phone) is checked on the phone. */
     boolean runsRules() {
-        return !agy();
+        return !agy() && !hermes();
     }
 
     /** Signs in with a code pasted from the browser page (Claude Code, Antigravity). */

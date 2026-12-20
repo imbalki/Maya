@@ -127,6 +127,7 @@ public class SignInActivity extends Screen implements Account.Listener {
                         : acc.pi() ? R.string.signin_install_sub_pi
                         : acc.vibe() ? R.string.signin_install_sub_vibe
                         : acc.muse() ? R.string.signin_install_sub_muse
+                        : acc.hermes() ? R.string.signin_install_sub_hermes
                         : R.string.signin_install_sub_codex), false);
                 note(Ui.downloadNote(this, getString(acc.claude() ? R.string.signin_install_size_claude
                         : acc.opencode() ? R.string.signin_install_size_opencode
@@ -136,7 +137,11 @@ public class SignInActivity extends Screen implements Account.Listener {
                         : acc.pi() ? R.string.signin_install_size_pi
                         : acc.vibe() ? R.string.signin_install_size_vibe
                         : acc.muse() ? R.string.signin_install_size_muse
+                        : acc.hermes() ? R.string.signin_install_size_hermes
                         : R.string.signin_install_size_codex)));
+                // AG-2: the size measured on this phone after an earlier install (else the estimate above), and the
+                // space free now
+                note(installSizeNote(acc.agent));
                 primary(getString(R.string.signin_install, acc.name()), v -> acc.install(this));
                 break;
             case INSTALLING:
@@ -159,6 +164,12 @@ public class SignInActivity extends Screen implements Account.Listener {
                     primary(getString(R.string.signin_with_mistral), v -> acc.startLogin(this));
                     secondary(getString(R.string.signin_other_device), v -> acc.startLogin(this, true));
                     secondary(getString(R.string.signin_api_key), v -> keySheet());
+                    break;
+                }
+                if (acc.hermes()) { // a Nous Portal account (a device code, as Grok's); other providers in the terminal
+                    header(R.drawable.ms_shield_person, getString(R.string.signin_title_hermes), getString(R.string.signin_sub_hermes), false);
+                    primary(getString(R.string.signin_with_nous), v -> acc.startLogin(this));
+                    secondary(getString(R.string.signin_other_device), v -> acc.startLogin(this, true));
                     break;
                 }
                 if (acc.muse()) { // a Meta account (a device code, as Grok's), or a Meta API key pasted here
@@ -202,7 +213,7 @@ public class SignInActivity extends Screen implements Account.Listener {
                 openBrowserOnce();
                 header(R.drawable.ms_shield_person, getString(R.string.signin_approve_title), acc.vibe()
                         ? getString(R.string.signin_approve_vibe) : acc.grok() || acc.opencode()
-                        || acc.muse() ? getString(acc.grok() || acc.muse() ? R.string.signin_approve_grok
+                        || acc.muse() || acc.hermes() ? getString(acc.grok() || acc.muse() || acc.hermes() ? R.string.signin_approve_grok
                                 : R.string.signin_approve_opencode, acc.userCode == null ? "…" : acc.userCode) : getString(acc.claude()
                         ? R.string.signin_approve_claude : acc.agy() ? R.string.signin_approve_agy : R.string.signin_approve_codex), false);
                 primary(getString(R.string.signin_open_again), v -> {
@@ -506,9 +517,10 @@ public class SignInActivity extends Screen implements Account.Listener {
         } else if (acc.vibe()) { // its link carries all it needs: no code to show
             header(R.drawable.ms_shield_person, getString(R.string.signin_other_device), getString(R.string.signin_remote_vibe), false);
         } else {
-            header(R.drawable.ms_shield_person, getString(acc.grok() || acc.muse() ? R.string.signin_other_device
+            header(R.drawable.ms_shield_person, getString(acc.grok() || acc.muse() || acc.hermes() ? R.string.signin_other_device
                             : R.string.signin_enter_code),
                     getString(acc.grok() ? R.string.signin_remote_grok : acc.muse() ? R.string.signin_remote_muse
+                            : acc.hermes() ? R.string.signin_remote_hermes
                             : acc.copilot() ? R.string.signin_remote_copilot
                             : acc.opencode() ? R.string.signin_remote_opencode : R.string.signin_remote_codex), false);
             TextView code = monoText(this, acc.userCode == null ? "…" : acc.userCode, 34, TEXT);
@@ -527,7 +539,7 @@ public class SignInActivity extends Screen implements Account.Listener {
             ccp.topMargin = dp(this, 8);
             body.addView(copyCode, ccp);
             // Codex's and GitHub's codes work for 15 minutes; Grok, OpenCode and Muse Code don't say how long theirs do
-            if (!acc.grok() && !acc.opencode() && !acc.muse()) {
+            if (!acc.grok() && !acc.opencode() && !acc.muse() && !acc.hermes()) {
                 TextView exp = text(this, getString(R.string.signin_code_expiry), 13, MUTED);
                 exp.setPaddingRelative(0, dp(this, 6), 0, 0);
                 body.addView(exp);
@@ -776,6 +788,20 @@ public class SignInActivity extends Screen implements Account.Listener {
         r.setPaddingRelative(0, dp(this, 20), 0, 0);
         r.addView(spinner(this, 22));
         body.addView(r, full());
+    }
+
+    /**
+     * AG-2: what installing takes: the size measured on this phone after an earlier install when there is one, and
+     * the space free now.
+     */
+    private String installSizeNote(String agent) {
+        long measured = app.maya.agents.AgentSizes.measuredBytes(this, agent);
+        long free = Storage.free(this);
+        String freeText = free < 0 ? "" : getString(R.string.agent_size_free,
+                android.text.format.Formatter.formatShortFileSize(this, free));
+        if (measured <= 0) return freeText;
+        String m = getString(R.string.agent_size_measured, android.text.format.Formatter.formatShortFileSize(this, measured));
+        return freeText.isEmpty() ? m : m + " " + freeText;
     }
 
     private void note(String s) {

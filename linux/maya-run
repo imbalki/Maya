@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run by the Maya app inside its built-in Linux (Alpine, through proot).
-#   maya-run <token> ask <session> <claude|codex|opencode|agy|grok|copilot|pi|vibe|muse> <dev:0|1|rule|play> <message> [model] [attachment-ids]
+#   maya-run <token> ask <session> <claude|codex|opencode|agy|grok|copilot|pi|vibe|muse|hermes> <dev:0|1|rule|play> <message> [model] [attachment-ids]
 #             [effort] [fresh] [lite] [folder]
 #     (folder: the chat's project folder, a path inside the workspace; none = the workspace itself)
 #     (rule: a notification rule's run, working for someone else's message: no shell, files or web tools;
@@ -101,6 +101,17 @@ muse_signed() {
     "$HOME/.config/muse/auth.json" >/dev/null 2>&1
 }
 
+# Hermes Agent (Nous Research) as Maya installs it with uv (Account.java): its command linked in ~/.local/bin, its
+# Python environment in ~/.local/share/hermes/hermes-agent. Untested on the phone yet.
+HERMES=$HOME/.local/bin/hermes
+HERMES_PY=$HOME/.local/share/hermes/hermes-agent/bin/python
+# Signed in = a Nous Portal account or a key in its auth.json (its device-code sign-in, `hermes auth add`), or a
+# provider's key in its .env (`hermes model` in the terminal)
+hermes_signed() {
+  jq -e '((.providers // {}) | length > 0) or ((.credential_pool // {}) | length > 0)' "$HOME/.hermes/auth.json" \
+    >/dev/null 2>&1 || grep -qsE '^[A-Z_]+_API_KEY=.' "$HOME/.hermes/.env"
+}
+
 # A sign-in an agent refreshed during a run (its link in the chat's folder became a file with the new token) goes back
 # to the real folder: at the run's end, or here before the links are made again when a Stop ended that run first. Only
 # when it's newer than the real one, which a sign-in made since then would be.
@@ -172,6 +183,8 @@ agent_of() {
   case "${cmd%% *} $arg" in
     *node\ */copilot/pkg/*/index.js) echo copilot; return 0 ;;
     *node\ */bin/pi|*node\ */pi-coding-agent/dist/*) echo pi; return 0 ;;
+    # (Hermes is a Python script: its interpreter, then the script by the path it was started by, often the link)
+    */python*\ */hermes-agent/bin/hermes|*/python*\ */.local/bin/hermes) echo hermes; return 0 ;;
     */ld-linux-aarch64.so.1\ --argv0) case "$cmd" in */vibe/_bin/vibe-rs*) echo vibe; return 0 ;; esac ;;
   esac
   case "${cmd%% *}" in */muse-bin-*) echo muse; return 0 ;; esac
@@ -212,7 +225,7 @@ case "$CMD" in
   ping) # setup check: proves RUN_COMMAND, the helper and the callback all work
     agents=$({ have claude && echo claude; have codex && echo codex; have opencode && echo opencode; have agy && echo agy
       have grok && echo grok; [ -x "$COPILOT" ] && echo copilot; have pi && echo pi; [ -x "$VIBE" ] && echo vibe
-      [ -x "$MUSE" ] && echo muse; } | paste -sd, -)
+      [ -x "$MUSE" ] && echo muse; [ -x "$HERMES" ] && echo hermes; } | paste -sd, -)
     # signed in = the agent's saved login exists (OpenCode works without one: its free models)
     # (or Claude Code's API key in its settings' env; Codex keeps an API key in auth.json too)
     # (or a service saved in Maya that the agent can use: $D/providers, without the keys)
@@ -221,7 +234,7 @@ case "$CMD" in
       have opencode && echo opencode; [ -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] && echo agy
       [ -s "$HOME/.grok/auth.json" ] && echo grok; [ -x "$COPILOT" ] && copilot_signed && echo copilot
       have pi && { pi_signed || pi_service; } && echo pi; [ -x "$VIBE" ] && vibe_signed && echo vibe
-      [ -x "$MUSE" ] && muse_signed && echo muse; } | paste -sd, -)
+      [ -x "$MUSE" ] && muse_signed && echo muse; [ -x "$HERMES" ] && hermes_signed && echo hermes; } | paste -sd, -)
     # Claude Code's own model list (what its /model shows), asked from Claude Code itself over its control protocol:
     # about 3 s, sends no message. Rows [id, name, effort levels]; the "default" row tells which model its default is.
     # On failure the last good list is kept.
@@ -295,7 +308,7 @@ case "$CMD" in
       for q in $(descendants "$(cat "$f")"); do owner[$q]=$sid; done
     done
     {
-      for p in $(pgrep -f '^claude( |$)|^codex( |$)|^opencode( |$)|^agy( |$)|claude/versions/|codex-linux-|/bin/codex|opencode-ai/|@opencode/cli|/bin/opencode|antigravity-cli/bin/|/bin/agy|^grok( |$)|/bin/grok|grok-linux-|/copilot/pkg/|^pi( |$)|/bin/pi( |$)|pi-coding-agent/|/vibe/_bin/vibe-rs|/muse-bin-' 2>/dev/null); do
+      for p in $(pgrep -f '^claude( |$)|^codex( |$)|^opencode( |$)|^agy( |$)|claude/versions/|codex-linux-|/bin/codex|opencode-ai/|@opencode/cli|/bin/opencode|antigravity-cli/bin/|/bin/agy|^grok( |$)|/bin/grok|grok-linux-|/copilot/pkg/|^pi( |$)|/bin/pi( |$)|pi-coding-agent/|/vibe/_bin/vibe-rs|/muse-bin-|hermes-agent/bin/python.* .*/bin/hermes( |$)' 2>/dev/null); do
         a=$(agent_of "$p") || continue
         [ "$p" = "$$" ] && continue
         cwd=$(readlink "/proc/$p/cwd" 2>/dev/null)
@@ -578,7 +591,7 @@ if [ "${FRESH:-}" = fresh ]; then
     grok) rm -f "$S/grok-session" ;;
     copilot) cat "$S/copilot-session" >> "$S/copilot-session.old" 2>/dev/null; echo >> "$S/copilot-session.old"; rm -f "$S/copilot-session" ;;
     pi) cat "$S/pi-session" >> "$S/pi-session.old" 2>/dev/null; echo >> "$S/pi-session.old"; rm -f "$S/pi-session" ;;
-    vibe|muse) cat "$S/$BACKEND-session" >> "$S/$BACKEND-session.old" 2>/dev/null; echo >> "$S/$BACKEND-session.old"
+    vibe|muse|hermes) cat "$S/$BACKEND-session" >> "$S/$BACKEND-session.old" 2>/dev/null; echo >> "$S/$BACKEND-session.old"
       rm -f "$S/$BACKEND-session" ;;
   esac
 fi
@@ -634,10 +647,10 @@ UPD=""
 # phone's after a backup was restored. That is the code Maya has to mark with, so it goes back into update-code, which
 # Maya reads for each mark.
 case "$BACKEND" in
-  codex|agy|vibe|muse)
+  codex|agy|vibe|muse|hermes)
     conv=$S/codex-thread
     [ "$BACKEND" = agy ] && conv=$S/agy-conversation
-    [ "$BACKEND" = vibe ] || [ "$BACKEND" = muse ] && conv=$S/$BACKEND-session
+    case "$BACKEND" in vibe|muse|hermes) conv=$S/$BACKEND-session ;; esac
     if [ -s "$conv" ]; then
       UPD=""
       [ -s "$S/update-code.told" ] && UPD=$(tr -cd 'a-f0-9' < "$S/update-code.told" | cut -c1-12)
@@ -653,7 +666,7 @@ esac
 # rules of the folder they start in.
 if [ "$CWD" != "$W" ] && [ -s "$W/AGENTS.md" ]; then
   case "$BACKEND" in
-    codex|agy|copilot|vibe|muse) SYSTEM="$SYSTEM
+    codex|agy|copilot|vibe|muse|hermes) SYSTEM="$SYSTEM
 
 The workspace's instructions ($W/AGENTS.md; \"this folder\" in them is $W), which hold in this project too:
 $(head -c 32768 "$W/AGENTS.md")" ;;
@@ -1977,6 +1990,89 @@ stream_muse() {
 
 # Tests (linux/test/run.sh): translate an agent's recorded output from stdin with its stream_ function and print the
 # events instead of posting them.
+# ----------------------------------------------------------------- Hermes Agent
+# Hermes Agent reads its MCP servers from ~/.hermes/config.yaml. Maya keeps one entry there, "phone", whose address and
+# token come from the environment (Hermes expands ${MAYA_CHAT} and ${MAYA_TOKEN} when it loads the file), so the one
+# entry serves every chat and no token is written down; the user's other settings stay as they are (written with
+# Hermes's own YAML library, which keeps comments). It answers one query a run (chat -Q): the final answer on stdout,
+# "session_id: <id>" on stderr, kept to go on with the conversation next time. Maya's instructions lead a new
+# conversation's first message, as for Codex. Tools: a normal chat gets the phone, web, todo and memory toolsets (no
+# shell or files); developer mode all of them, with its own approvals off (--yolo: Maya's cards ask). A rule's run is
+# refused for now (Account.runsRules). The message goes as --query=…, so one that starts with "-" isn't an option.
+hermes_phone() {
+  [ -x "$HERMES_PY" ] || HERMES_PY=$(sed -n '1s/^#!//p' "$(readlink -f "$HERMES")" 2>/dev/null)
+  [ -n "$HERMES_PY" ] || return 1
+  "$HERMES_PY" -c '
+import os, sys
+from ruamel.yaml import YAML
+home = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
+p = os.path.join(home, "config.yaml")
+y = YAML()
+data = None
+if os.path.exists(p):
+    with open(p) as f:
+        data = y.load(f)
+if data is None:
+    data = {}
+servers = data.get("mcp_servers") or {}
+want = {"url": sys.argv[1] + "/mcp?chat=${MAYA_CHAT}", "headers": {"Authorization": "Bearer ${MAYA_TOKEN}"}, "timeout": 600}
+if dict(servers.get("phone") or {}) != want:
+    servers["phone"] = want
+    data["mcp_servers"] = servers
+    os.makedirs(home, exist_ok=True)
+    os.umask(0o077)
+    with open(p + ".new", "w") as f:
+        y.dump(data, f)
+    os.replace(p + ".new", p)
+' "$URL"
+}
+
+run_hermes() {
+  local prompt=$MSG sid status args=(chat -Q --source maya)
+  if ! hermes_phone 2>"$S/last-error.log"; then
+    echo "Maya couldn't add its phone tools to Hermes Agent's settings (~/.hermes/config.yaml)." >> "$S/last-error.log"
+    return 1
+  fi
+  if [ -s "$S/hermes-session" ]; then
+    args+=(--resume "$(cat "$S/hermes-session")")
+  else
+    prompt="$SYSTEM"$'\n\n---\n\nUser message from the Maya bubble:\n'"$MSG"
+  fi
+  [ -n "${MODEL:-}" ] && args+=(-m "$MODEL")
+  case "$DEV" in
+    1) args+=(--yolo) ;;
+    *) args+=(-t "mcp-phone,web,todo,memory") ;;
+  esac
+  [ ${#IMGS[@]} -gt 0 ] && args+=(--image "${IMGS[0]}")
+  args+=("--query=$prompt")
+  cd "$CWD" && MAYA_TOKEN=$TOKEN MAYA_CHAT=$SID PYTHONUNBUFFERED=1 "$HERMES" "${args[@]}" </dev/null 2>"$S/last-error.log"
+  status=$?
+  sid=$(sed -n 's/^session_id: *\([A-Za-z0-9_.:-]\{1,128\}\) *$/\1/p' "$S/last-error.log" | tail -1)
+  [ -n "$sid" ] && printf '%s' "$sid" > "$S/hermes-session"
+  # (its id line is not an error)
+  grep -v -e '^session_id: ' -e '^[[:space:]]*$' "$S/last-error.log" > "$S/last-error.log.new" 2>/dev/null
+  mv -f "$S/last-error.log.new" "$S/last-error.log"
+  return $status
+}
+
+# Hermes's quiet output is its final answer as plain text: one assistant message, sent whole when the agent ends (the
+# blank lines around it dropped). Its end has no line of its own: the run's exit status says how it went (see below).
+stream_hermes() {
+  local line text="" blank=""
+  while IFS= read -r line; do
+    [ "$line" = "$AGENT_END" ] && break
+    if [ -z "${line//[[:space:]]/}" ]; then
+      [ -n "$text" ] && blank="$blank"$'\n'
+      continue
+    fi
+    text="$text$blank${text:+$'\n'}$line"
+    blank=""
+  done
+  [ -n "$text" ] && jq -cn --arg t "$text" --arg s "$SID" \
+    '{type:"assistant", message:{content:[{type:"text", text:$t}]}, maya_session:$s}' | post
+  return 0
+}
+
 if [ -n "${MAYA_TEST_STREAM:-}" ]; then
   trap - EXIT
   post() { cat; echo; }
@@ -2102,6 +2198,21 @@ tools (call_mcp_tool, ServerName \"phone\") and finish the user's request."
     # a failed turn is already in the chat from run.terminal.failed; Muse also exits non-zero and prints the same reason
     [ -s "$S/muse-error" ] && status=0
     name="Muse Code"
+  elif [ "$BACKEND" = hermes ]; then
+    if [ ! -x "$HERMES" ]; then event maya_error "Hermes Agent isn't installed yet. Install it in Maya's Settings."; exit 0; fi
+    if [ "$DEV" = rule ]; then event maya_error "Hermes Agent can't run notification rules yet. Pick another agent for this rule."; exit 0; fi
+    ended run_hermes | stream_hermes
+    status=${PIPESTATUS[0]}
+    if [ "$status" -ne 0 ] && [ -s "$S/hermes-session" ] \
+        && grep -q -i -E 'session.*(not found|no such|unknown|does not exist)' "$S/last-error.log" 2>/dev/null; then
+      cat "$S/hermes-session" >> "$S/hermes-session.old"; echo >> "$S/hermes-session.old"
+      rm -f "$S/hermes-session"   # old session is gone; retry as a new conversation
+      ended run_hermes | stream_hermes
+      status=${PIPESTATUS[0]}
+    fi
+    # its output has no last line: its exit status is the end (a failure says why on stderr, shown below)
+    [ "$status" -eq 0 ] && jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
+    name="Hermes Agent"
   elif [ "$BACKEND" = codex ]; then
     if ! have codex; then event maya_error "Codex isn't installed yet. Install it in Maya's Settings."; exit 0; fi
     ended run_codex | stream_codex

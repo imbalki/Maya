@@ -37,10 +37,21 @@ final class Storage {
             {"vibe", "root/.vibe", "root/.local/share/maya-vibe"},
             // Muse Code's launcher and binary (Account.MUSE_DIR), its sessions and its settings
             {"muse", "root/.local/share/muse-code", "root/.local/share/muse", "root/.config/muse"},
+            // Hermes Agent: uv's folder for it (its Python environment, and a Python of its own if uv fetched one), its
+            // command's link, and its own folder (settings, sign-ins, sessions)
+            {"hermes", "root/.local/share/hermes", "root/.local/bin/hermes", "root/.hermes"},
     };
 
+    /** An agent's own folders (relative to Linux's root), or null for one Maya doesn't know. AG-2 measures these. */
+    static String[] agentDirs(String agent) {
+        for (String[] a : AGENT_DIRS) {
+            if (a[0].equals(agent)) return java.util.Arrays.copyOfRange(a, 1, a.length);
+        }
+        return null;
+    }
+
     /** The download caches Clear empties (inside Linux's root). */
-    static final String[] CACHES = {"root/.npm/_cacache", "root/.cache/pip"};
+    static final String[] CACHES = {"root/.npm/_cacache", "root/.cache/pip", "root/.cache/uv"};
 
     // ------------------------------------------------------------------ what Maya knows of a chat (main thread)
 

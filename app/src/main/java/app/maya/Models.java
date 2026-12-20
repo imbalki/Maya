@@ -105,7 +105,7 @@ final class Models {
     private static String key(String backend) {
         return "codex".equals(backend) || "opencode".equals(backend) || "agy".equals(backend) || "grok".equals(backend)
                 || "copilot".equals(backend) || "pi".equals(backend) || "vibe".equals(backend) || "muse".equals(backend)
-                ? backend : "claude";
+                || "hermes".equals(backend) ? backend : "claude";
     }
 
     /** The agent's own models (its plan's, or OpenCode's), "" (its default) first; only that until it has reported. */
@@ -260,6 +260,7 @@ final class Models {
             case "agy": return "Google";
             case "vibe": return "Mistral";
             case "muse": return "Meta";
+            case "hermes": return "Nous Portal";
             default: return "Claude";
         }
     }
@@ -484,6 +485,7 @@ final class Models {
         if ("copilot".equals(backend)) return MayaApp.str(R.string.models_default_copilot);
         if ("pi".equals(backend)) return MayaApp.str(R.string.models_default_pi);
         if ("vibe".equals(backend)) return MayaApp.str(R.string.models_default_vibe);
+        if ("hermes".equals(backend)) return MayaApp.str(R.string.models_default_hermes);
         // (a Muse Code chat on Default runs on muse-spark-1.3 while Muse lists it: see run_muse in maya-run)
         if ("muse".equals(backend)) return has(backend, MUSE_DEFAULT)
                 ? MayaApp.str(R.string.models_default_now, readable(MUSE_DEFAULT))

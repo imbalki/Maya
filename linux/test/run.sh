@@ -308,6 +308,46 @@ muse_model() { # muse_model <case> <models Muse lists, one a line> <the chat's m
 muse_model muse-default $'muse-spark-1.3\nmuse-spark-1.3-contributor\n' '' muse-spark-1.3
 muse_model muse-default-gone $'muse-spark-2.0\nmuse-spark-2.0-contributor\n' '' -
 muse_model muse-picked $'muse-spark-1.3\nmuse-wonder-1.0\n' muse-wonder-1.0 muse-wonder-1.0
+# Hermes Agent (AG-3, untested on the phone): a stand-in for Hermes answers on stdout, says its session id on stderr as
+# Hermes does, and logs the arguments it got; a stand-in for its Python takes the settings write (hermes_phone). The
+# chat hears its answer, then the result; the id is kept and the next message resumes it; a normal chat gets only the
+# phone, web, todo and memory toolsets; a failure says why without the id line; a rule's run is refused.
+mkdir -p "$H/.local/share/hermes/hermes-agent/bin"
+printf '#!%s\nexit 0\n' "$H/bin/bash" > "$H/.local/share/hermes/hermes-agent/bin/python"
+chmod +x "$H/.local/share/hermes/hermes-agent/bin/python"
+cat > "$H/.local/bin/hermes" <<EOF
+#!$H/bin/bash
+printf '%s\n' "\$@" > "$H/hermes-args"
+if [ -n "\${HERMES_FAIL:-}" ]; then echo "Error: no provider is set up" >&2; echo >&2; echo "session_id: 20261220_x1" >&2; exit 1; fi
+echo; echo "Hello from Hermes."; echo; echo "Second line."; echo
+echo >&2; echo "session_id: 20261220_x1" >&2
+EOF
+chmod +x "$H/.local/bin/hermes"
+hermes_run() { # hermes_run <case> <dev> <expected event types> <check on its arguments (grep -E), or ->
+  local ev="$H/events-$1" got argsok=1
+  : > "$ev"; rm -f "$H/hermes-args"
+  HOME=$H MAYA_TEST_EVENTS=$ev bash ../maya-run test ask runhermes hermes "$2" hi >/dev/null 2>&1
+  got=$(jq -r '.type' "$ev" 2>/dev/null | paste -sd, -)
+  [ "$4" = - ] || grep -qE -- "$4" "$H/hermes-args" 2>/dev/null || argsok=0
+  n=$((n + 1))
+  if [ "$got" = "$3" ] && [ "$argsok" = 1 ]; then echo "ok   run $1"
+  else echo "FAIL run $1: got '$got' (args: $(paste -sd' ' "$H/hermes-args" 2>/dev/null)), expected '$3'"; failed=$((failed + 1)); fi
+}
+rm -rf "$H/.maya/sessions/runhermes"
+hermes_run hermes-first 0 'assistant,result,maya_done' '^mcp-phone,web,todo,memory$'
+oc_check hermes-answer "$(jq -r 'select(.type == "assistant") | .message.content[0].text' "$H/events-hermes-first")" \
+  $'Hello from Hermes.\n\nSecond line.'
+oc_check hermes-session-kept "$(cat "$H/.maya/sessions/runhermes/hermes-session" 2>/dev/null)" 20261220_x1
+hermes_run hermes-resumed 0 'assistant,result,maya_done' '^20261220_x1$'
+oc_check hermes-resume-flag "$(grep -c -x -- --resume "$H/hermes-args")" 1
+hermes_run hermes-dev 1 'assistant,result,maya_done' '^--yolo$'
+HERMES_FAIL=1 hermes_run hermes-failed 0 'maya_error,maya_done' -
+oc_check hermes-failed-says-why "$(jq -r 'select(.type == "maya_error") | .text' "$H/events-hermes-failed")" \
+  'Hermes Agent failed: Error: no provider is set up'
+hermes_run hermes-rule rule 'maya_error,maya_done' -
+oc_check hermes-rule-not-started "$([ -e "$H/hermes-args" ] && echo started || echo refused)" refused
+rm -rf "$H/.local/bin/hermes" "$H/.local/share/hermes" "$H/hermes-args" "$H/.maya/sessions/runhermes"
+
 n=$((n + 1))
 if command -v javac >/dev/null && command -v java >/dev/null; then bash ../../tools/limits-test.sh || failed=$((failed + 1))
 else echo "skip limits-test (no JDK)"; fi

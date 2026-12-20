@@ -361,7 +361,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                 : getString(acc.claude() ? R.string.setup_step_signin_claude : acc.grok() ? R.string.setup_step_signin_grok
                 : acc.copilot() ? R.string.setup_step_signin_copilot : acc.pi() ? R.string.setup_step_signin_pi
                 : acc.vibe() ? R.string.setup_step_signin_vibe : acc.muse() ? R.string.setup_step_signin_muse
-                : R.string.setup_step_signin_codex);
+                : acc.hermes() ? R.string.setup_step_signin_hermes : R.string.setup_step_signin_codex);
         // Claude Code, Codex and Pi also run on a service saved in Maya
         // a saved one this agent can't use: say so, and offer the agent that can
         Providers.P misfit = !signed && (acc.claude() || "codex".equals(backend)) ? Providers.mismatch(backend) : null;
@@ -413,7 +413,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                 ? R.string.setup_step_install_opencode : acc.grok() ? R.string.setup_step_install_grok
                 : acc.copilot() ? R.string.setup_step_install_copilot : acc.pi() ? R.string.setup_step_install_pi
                 : acc.vibe() ? R.string.setup_step_install_vibe : acc.muse() ? R.string.setup_step_install_muse
-                : R.string.setup_step_install_codex, acc.name()));
+                : acc.hermes() ? R.string.setup_step_install_hermes : R.string.setup_step_install_codex, acc.name()));
         boolean offerOther = !installed && misfit != null && !keyAgents.isEmpty() && acc.step != Account.Step.INSTALLING;
         if (offerOther) {
             java.util.List<String> keys = new java.util.ArrayList<>(), fit = new java.util.ArrayList<>();

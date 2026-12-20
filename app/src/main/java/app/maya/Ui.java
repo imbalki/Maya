@@ -374,6 +374,7 @@ final class Ui {
     static int agentColor(String backend) {
         if ("vibe".equals(backend)) return DARK ? 0xFFFF9D66 : 0xFFB8470A;
         if ("muse".equals(backend)) return DARK ? 0xFF8DB8FF : 0xFF1F5FD1;
+        if ("hermes".equals(backend)) return DARK ? 0xFFF0B3D0 : 0xFF9C2F66;
         if ("codex".equals(backend)) return DARK ? 0xFF9DB3FF : 0xFF3C5FCC;
         if ("opencode".equals(backend)) return DARK ? 0xFF7FD6A7 : 0xFF23855A;
         if ("agy".equals(backend)) return DARK ? 0xFFBFA9FF : 0xFF6A4FD0;
@@ -388,7 +389,8 @@ final class Ui {
     static TextView agentTile(Context c, String backend) {
         TextView t = text(c, "codex".equals(backend) ? "CX" : "opencode".equals(backend) ? "OC"
                 : "agy".equals(backend) ? "AG" : "grok".equals(backend) ? "GK" : "copilot".equals(backend) ? "CP"
-                : "pi".equals(backend) ? "PI" : "vibe".equals(backend) ? "MV" : "muse".equals(backend) ? "MU" : "CC",
+                : "pi".equals(backend) ? "PI" : "vibe".equals(backend) ? "MV" : "muse".equals(backend) ? "MU"
+                : "hermes".equals(backend) ? "HA" : "CC",
                 13, agentColor(backend));
         t.setTypeface(sans(c, 700));
         t.setGravity(Gravity.CENTER);

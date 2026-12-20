@@ -2421,11 +2421,13 @@ final class ChatHub {
         String eff = Models.effective(ses); // the chat's pick, or a service the agent uses by default
         if (!eff.isEmpty() || !"opencode".equals(ses.backend)) return eff;
         String plan = Account.OPENCODE.plan;
-        // the quick free model (OpenCode's own free default took 36 s for a "Hi"), while OpenCode still lists it. An
-        // OpenCode account or Go key isn't in plan, on purpose: it changes nothing here (OpenCode's own default could
-        // then be a Zen model billed to the account), and the user picks Go's or Zen's models in the model menu
-        return (plan.isEmpty() || plan.equals("free models")) && Models.has("opencode", "opencode/big-pickle")
-                ? "opencode/big-pickle" : "";
+        // AG-1: OpenCode Go is the default provider: a Go model (opencode-go/<id>) once OpenCode lists them (its
+        // account with a Go plan, or a Go key, signed in). Before that, with no account: the quick free model
+        // (OpenCode's own free default took 36 s for a "Hi"), while OpenCode still lists it. An account without Go
+        // leaves it to OpenCode's own default, as before
+        java.util.List<String> listed = new java.util.ArrayList<>();
+        for (String[] row : Models.forBackend("opencode")) if (row.length > 0 && !row[0].isEmpty()) listed.add(row[0]);
+        return app.maya.agents.OpenCodeGoDefault.pick(listed, plan.isEmpty() || plan.equals("free models"));
     }
 
     /**

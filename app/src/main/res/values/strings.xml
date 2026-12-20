@@ -3674,6 +3674,19 @@
         <item quantity="one">Auto: %1$s got overloaded after %2$d step. %3$s carries on from there and won\'t redo it.</item>
         <item quantity="other">Auto: %1$s got overloaded after %2$d steps. %3$s carries on from there and won\'t redo them.</item>
     </plurals>
+    <!-- Hermes Agent (Nous Research) and the agent store (AG-2) -->
+    <string name="account_tagline_hermes">Uses your Nous Portal account or a provider you connect</string>
+    <string name="models_default_hermes">Hermes Agent\'s default model</string>
+    <string name="setup_step_signin_hermes">With your Nous Portal account (your browser opens; confirm the code there). Other providers can be connected in the terminal.</string>
+    <string name="setup_step_install_hermes">Maya downloads its own small Linux, Python and %1$s from Nous Research.</string>
+    <string name="signin_install_sub_hermes">Runs Hermes Agent from Nous Research inside Maya with your Nous Portal account.</string>
+    <string name="signin_install_size_hermes">Downloads Maya\'s Linux, Python and Hermes Agent once. Its size is shown after the first install. Use Wi-Fi if you can.</string>
+    <string name="signin_title_hermes">Sign in to Hermes Agent</string>
+    <string name="signin_sub_hermes">Use your Nous Portal account: your browser opens with a code; confirm it there and Maya comes back by itself.</string>
+    <string name="signin_with_nous">Sign in with Nous Portal</string>
+    <string name="signin_remote_hermes">On any device, open the link below, sign in to Nous Portal and confirm the code. Maya finishes by itself.</string>
+    <string name="agent_size_measured">Takes %1$s on this phone.</string>
+    <string name="agent_size_free">%1$s free now.</string>
     <!-- Mistral Vibe and Muse Code -->
     <string name="account_tagline_vibe">Uses your Mistral account or API key</string>
     <string name="account_tagline_muse">Uses your Meta account or API key</string>
