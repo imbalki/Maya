@@ -456,6 +456,13 @@
     <string name="card_note_change_requested">✎ Change requested: %1$s</string>
     <string name="card_note_approved">✓ Approved: %1$s</string>
     <string name="card_note_denied">✗ Denied</string>
+    <!-- AP-6: the three answers on a card about a text to a contact -->
+    <string name="card_only_this_time">Only this time</string>
+    <string name="card_always_contact">Always with %1$s</string>
+    <string name="card_never_contact">Never text %1$s</string>
+    <string name="card_note_always_contact">✓ Sent. Texts to %1$s now go without asking (change it in Settings)</string>
+    <string name="card_note_never_contact">✗ Not sent. Maya won\'t text %1$s until you change it in Settings</string>
+    <string name="card_note_contact_always_used">✓ Sent to %1$s without asking: you chose Always for them</string>
     <string name="card_note_skipped">Question skipped</string>
     <!-- A notification rule can let approval cards approve themselves after a countdown (Settings → Notification
          rules). Small all-caps label at the top of such a card, instead of card_label_approval. -->

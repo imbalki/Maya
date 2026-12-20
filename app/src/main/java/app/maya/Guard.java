@@ -1,5 +1,7 @@
 package app.maya;
 
+import app.maya.approvals.PaymentText;
+import app.maya.approvals.ContactOnScreen;
 import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -280,6 +282,8 @@ final class Guard {
         String set = Prefs.appSafety(c, pkg);
         if (set != null) return new String[]{set, c.getString(R.string.guard_why_choice)};
         if (HARD_BY_DEFAULT.contains(pkg)) return new String[]{"hard", c.getString(R.string.guard_why_category)};
+        // AP-5: India's UPI, wallet and bank apps
+        if (PaymentText.isUpiApp(pkg)) return new String[]{"hard", c.getString(R.string.guard_why_category)};
         // Settings, permission screens, installers and stores never start on Trust, whatever the first-setup choice
         if (NEVER_ALLOWED.matcher(pkg).find()) return new String[]{"hard", c.getString(R.string.guard_why_category)};
         java.util.regex.Matcher m = HARD_NAME.matcher(pkg);
@@ -498,7 +502,7 @@ final class Guard {
     static boolean moneyApp(android.content.Context c, CharSequence pkg) {
         if (pkg == null) return true;
         String p = pkg.toString();
-        if (HARD_NAME.matcher(p).find()) return true;
+        if (HARD_NAME.matcher(p).find() || PaymentText.isUpiApp(p)) return true; // AP-5
         try {
             android.content.pm.PackageManager pm = c.getPackageManager();
             CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(p, 0));
@@ -601,6 +605,7 @@ final class Guard {
      */
     static boolean routineText(String s) {
         if (s == null || s.trim().isEmpty() || NEVER_WORDS.matcher(s).find()) return false;
+        if (PaymentText.mentionsPayment(s)) return false; // AP-5: rupees, Rs, INR, UPI
         for (int i = 0; i < s.length(); i++) {
             int cp = s.codePointAt(i);
             if (!Character.isLetter(cp)) continue;
@@ -669,6 +674,78 @@ final class Guard {
         return false;
     }
 
+    // ------------------------------------------------------------ AP-5 pay screens, AP-6 contacts
+
+    /** The window's root of this node (its window's, or the top of its parents). */
+    private static AccessibilityNodeInfo rootOf(AccessibilityNodeInfo n) {
+        if (n == null) return null;
+        try {
+            AccessibilityWindowInfo w = n.getWindow();
+            AccessibilityNodeInfo r = w == null ? null : w.getRoot();
+            if (r != null) return r;
+        } catch (Exception ignored) {
+        }
+        AccessibilityNodeInfo cur = n;
+        for (int i = 0; i < 80; i++) {
+            AccessibilityNodeInfo p = cur.getParent();
+            if (p == null) break;
+            cur = p;
+        }
+        return cur;
+    }
+
+    /** Visits the window's nodes top-down, breadth first, at most 400. */
+    private static void walk(AccessibilityNodeInfo n, java.util.function.Consumer<AccessibilityNodeInfo> each) {
+        AccessibilityNodeInfo root = rootOf(n);
+        if (root == null) return;
+        java.util.ArrayDeque<AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+        q.add(root);
+        for (int seen = 0; !q.isEmpty() && seen < 400; seen++) {
+            AccessibilityNodeInfo x = q.poll();
+            if (x == null) continue;
+            each.accept(x);
+            for (int i = 0; i < x.getChildCount() && i < 60; i++) q.add(x.getChild(i));
+        }
+    }
+
+    /** The text on the screen this node is on (texts and names, at most 4000 characters), for AP-5. */
+    static String screenText(AccessibilityNodeInfo n) {
+        StringBuilder b = new StringBuilder();
+        walk(n, x -> {
+            if (b.length() > 4000) return;
+            for (CharSequence cs : new CharSequence[]{x.getText(), x.getContentDescription()}) {
+                if (cs != null && cs.length() > 0) b.append(cs).append('\n');
+            }
+        });
+        return b.toString();
+    }
+
+    /**
+     * AP-5: does this tap pay? A payment label ("Pay ₹500", "Proceed to pay", "UPI PIN"), or on a payment screen (a
+     * rupee amount with UPI or payment words, or the UPI PIN) a button that moves it on. A plain message send outside
+     * money apps isn't judged by the screen: a chat about money isn't a pay screen.
+     */
+    static boolean payTap(android.content.Context c, AccessibilityNodeInfo target, String label) {
+        if (target == null) return false;
+        if (PaymentText.isPaymentLabel(label)) return true;
+        if (sends(c, target) || !PaymentText.movesOn(label)) return false; // (the screen is read only when it matters)
+        return PaymentText.paymentTap(label, screenText(target));
+    }
+
+    /**
+     * AP-6: the contact a Send on this screen goes to, read from the conversation's title (never from the agent), or
+     * null when Maya can't tell surely (no title, or a list of names such as a share picker).
+     */
+    static String contactOnScreen(AccessibilityNodeInfo n) {
+        java.util.List<kotlin.Pair<String, String>> ids = new java.util.ArrayList<>();
+        walk(n, x -> {
+            String id = x.getViewIdResourceName();
+            CharSequence t = x.getText();
+            if (id != null && t != null) ids.add(new kotlin.Pair<>(id, t.toString()));
+        });
+        return ContactOnScreen.pick(ids);
+    }
+
     /**
      * The risky label of what would be tapped (the node, the button it belongs to, and that button's own
      * labels), or null when it looks harmless.
@@ -696,6 +773,7 @@ final class Guard {
         if (label == null) return null;
         String s = label.trim();
         // as for a button on the phone: starts with the word and is short
+        if (PaymentText.isPaymentLabel(s)) return s; // AP-5: "Pay ₹500", "Proceed to pay", "UPI PIN"
         if (s.isEmpty() || s.length() > 30 || s.split("\\s+").length > 4) return null;
         return RISKY.matcher(s).find() ? s : null;
     }
@@ -720,6 +798,7 @@ final class Guard {
             String s = cs.toString().trim();
             // a button label ("Send", "Pay now", "Delete chat"): starts with the word and is short, so a chat
             // preview like "Sarah, the audio call ended" isn't mistaken for a Call button
+            if (PaymentText.isPaymentLabel(s)) return s; // AP-5: rupee amounts and UPI
             if (s.isEmpty() || s.length() > 30 || s.split("\\s+").length > 4) continue;
             if (RISKY.matcher(s).find()) return s;
         }

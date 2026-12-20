@@ -1,5 +1,8 @@
 package app.maya;
 
+import app.maya.approvals.Approvals;
+import app.maya.approvals.Decision;
+import app.maya.approvals.Answer;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
@@ -1225,12 +1228,21 @@ final class Tools {
         }
         if (Triggers.userAnswered(chat)) return answeredItself(n);
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
+        // AP-6: the user's Always or Never for this contact (the notification's conversation, as Maya read it)
+        // (who() falls back to the app's name when the notification names nobody: then there's no contact)
+        final String contact = n.who().equals(n.app) ? null : n.who();
+        Decision choice = Approvals.policy(svc)
+                .decide(Approvals.sendText(n.pkg, contact));
+        if (choice == Decision.BLOCK) return "Not sent. " + neverText(contact);
+        boolean always = choice == Decision.ALLOW;
         // like a tap on Send (in a rule's run, where Trust doesn't apply): the confirm just before covers it, or a card
         // asks now; if the user doesn't answer in time, the reply waits in their list and the run ends
-        if (!Guard.takeApproval(true, text)) { // an approval covers this reply only if it was for this very text
+        if (!always && !Guard.takeApproval(true, text)) { // an approval covers this reply only if it was for this very text
             final String forChat = chat;
             String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
-                    () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
+                    () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat), contact);
+            rememberChoice(n.pkg, contact, answer);
+            if (MayaService.NEVER_DENIED.equals(answer)) return "Not sent. " + neverText(contact);
             if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
             if (answer.startsWith(MayaService.LATER)) {
                 Triggers.later(svc, chat, text, answer.substring(MayaService.LATER.length()));
@@ -1251,6 +1263,7 @@ final class Tools {
                     + "dismissed). Open the app to check before trying again.";
         }
         Triggers.replied(svc, chat, text);
+        if (always) noteInChat(chat, svc.getString(R.string.card_note_contact_always_used, contact));
         return "Sent to " + n.who() + " through the notification's reply field: \u201c" + text + "\u201d. Don't send it again.";
     }
 
@@ -2636,7 +2649,13 @@ final class Tools {
         String pkg = str(target.getPackageName());
         firstUse(pkg);
         String mode = mode(pkg);
-        if ("trust".equals(mode)) return null;
+        if ("trust".equals(mode)) {
+            // AP-6: the user's Never for a contact holds in a trusted app too; Always has nothing to add there
+            if (!Guard.sends(svc, target)) return null;
+            String contact = Guard.contactOnScreen(target);
+            boolean never = Approvals.policy(svc).decide(Approvals.sendText(pkg, contact)) == Decision.BLOCK;
+            return never ? neverText(contact) : null;
+        }
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
@@ -2646,18 +2665,32 @@ final class Tools {
         String what = "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
         java.util.function.Function<String, String> card = in -> tapCard(label, in); // the same, on the user's card
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
-        boolean ask = userAsks || Guard.floor(pkg, target) || (hit != null && Guard.floor(str(hit.getPackageName()), hit))
+        // AP-5: a pay button, or a button that moves a UPI / rupee payment screen on. Always asks, whatever the
+        // built-in words switch says: paying is never left to the agent (AP-1)
+        boolean pay = Guard.payTap(svc, target, label);
+        boolean ask = pay || userAsks || Guard.floor(pkg, target) || (hit != null && Guard.floor(str(hit.getPackageName()), hit))
                 || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)));
         // the run rule covers a button that only sends, and not one the user listed as always asking
-        boolean byRule = !userAsks && Guard.sends(svc, target)
+        boolean byRule = !pay && !userAsks && Guard.sends(svc, target)
                 && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
         if (ask) {
-            boolean send = Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
+            boolean send = !pay && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
             // what an OK given only for sending isn't spent on: a button whose own word pays, buys, deletes… Not a
             // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
             // switch or a button on the user's list, which have no such word
-            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
-            return guardAction(what, card, draft == null ? null : draft.toString(), send, byRule, other);
+            boolean other = pay || (!send && (Guard.otherRisk(target) || Guard.otherRisk(hit)));
+            String contact = null;
+            if (send) { // AP-6: a text to a contact Maya can read on the screen: the user's Always or Never for them
+                contact = Guard.contactOnScreen(target);
+                Decision d = Approvals.policy(svc)
+                        .decide(Approvals.sendText(pkg, contact));
+                if (d == Decision.BLOCK) return neverText(contact);
+                if (d == Decision.ALLOW && !userAsks) {
+                    noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.card_note_contact_always_used, contact));
+                    return null;
+                }
+            }
+            return guardAction(what, card, draft == null ? null : draft.toString(), send, byRule, other, send ? pkg : null, contact);
         }
         if (!"smart".equals(mode)) return null;
         return review(what, card, target, draft == null ? null : draft.toString(),
@@ -2719,14 +2752,39 @@ final class Tools {
      * answered on the phone only, never from a paired browser (see WebDevices).
      */
     private String ask(String summary, boolean canAuto, String what) throws InterruptedException {
+        return ask(summary, canAuto, what, null);
+    }
+
+    /** As above; contact (AP-6): who a text goes to, so the card offers Always and Never (not for money). */
+    private String ask(String summary, boolean canAuto, String what, String contact) throws InterruptedException {
         String pkg = frontPkg();
         boolean money = (pkg != null && Guard.moneyApp(svc, pkg)) || WebDevices.money(what) || WebDevices.money(summary);
-        return money ? WebDevices.askOnPhone(svc, summary, canAuto) : svc.askConfirm(summary, canAuto);
+        return money ? WebDevices.askOnPhone(svc, summary, canAuto) : svc.askConfirm(summary, canAuto, contact);
+    }
+
+    /** AP-6: the user chose Never for this contact: why the send didn't happen, for the agent. */
+    private static String neverText(String contact) {
+        return "BLOCKED by Maya: the user chose never to text \u201c" + contact + "\u201d. Nothing was sent. Don't "
+                + "try again or another way; tell the user. Only they can change it, in Maya's Settings.";
+    }
+
+    /** AP-6: store the user's Always or Never from a card about a text to this contact. */
+    private void rememberChoice(String pkg, String contact, String answer) {
+        if (contact == null || answer == null) return;
+        Answer a = MayaService.ALWAYS_APPROVED.equals(answer) ? Answer.ALWAYS_WITH_CONTACT
+                : MayaService.NEVER_DENIED.equals(answer) ? Answer.NEVER : null;
+        if (a != null) Approvals.policy(svc).answer(Approvals.sendText(pkg, contact), a);
     }
 
     /** otherRisk: a risky button that doesn't send, which an approval given only for sending doesn't cover. */
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk) throws InterruptedException {
+        return guardAction(what, card, detail, send, byRule, otherRisk, null, null);
+    }
+
+    /** As above; sendApp and contact (AP-6): a send to this contact in this app, so the card offers Always and Never. */
+    private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
+                               boolean byRule, boolean otherRisk, String sendApp, String contact) throws InterruptedException {
         // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
         if (Guard.takeApproval(send, send ? detail : null, otherRisk)) return null;
         String app = frontName();
@@ -2738,7 +2796,9 @@ final class Tools {
                 : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
                 ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
         CARD_SHOWN.set(true);
-        String answer = ask(summary, send, what);
+        String answer = ask(summary, send, what, send ? contact : null);
+        rememberChoice(sendApp, contact, answer);
+        if (MayaService.NEVER_DENIED.equals(answer)) return neverText(contact);
         if (answer.startsWith("APPROVED")) return null;
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
         return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; "

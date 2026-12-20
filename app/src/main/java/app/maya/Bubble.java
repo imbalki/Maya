@@ -58,7 +58,17 @@ final class Bubble implements ChatHub.Listener {
         default void onAutoApproved() {
             onAnswer(true, null);
         }
+
+        /**
+         * AP-6: on a card about a text to a known contact, "Always with this contact" (CHOICE_ALWAYS, which sends) or
+         * "Never" (CHOICE_NEVER, which doesn't). Callbacks that don't know these take them as Approve and Deny.
+         */
+        default void onChoice(String choice) {
+            onAnswer(CHOICE_ALWAYS.equals(choice), null);
+        }
     }
+
+    static final String CHOICE_ALWAYS = "always", CHOICE_NEVER = "never";
 
 
     private final MayaService svc;
@@ -110,6 +120,8 @@ final class Bubble implements ChatHub.Listener {
         final ConfirmCallback cb;
         final boolean open;
         final int countdown;
+        /** AP-6: the contact a text goes to, when Maya read it itself: the card then offers Always and Never. */
+        String contact;
 
         Card(String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open, int countdown) {
             this.text = text;
@@ -2748,7 +2760,13 @@ final class Bubble implements ChatHub.Listener {
      * key, from: see Card.
      */
     void askConfirm(String summary, String chat, int countdown, ConfirmCallback cb, String key, String from) {
+        askConfirm(summary, chat, countdown, cb, key, from, null);
+    }
+
+    /** As above; contact (AP-6): who the text goes to, or null. With one, the card offers three answers. */
+    void askConfirm(String summary, String chat, int countdown, ConfirmCallback cb, String key, String from, String contact) {
         Card c = new Card(summary, null, chat, cb, true, countdown);
+        c.contact = contact;
         showFrom(c, key, from);
     }
 
@@ -2935,8 +2953,17 @@ final class Bubble implements ChatHub.Listener {
         setCardLabel(cardChat == null ? otherLabel(label) : label);
         confirmOptions.removeAllViews();
         if (asking) for (String o : options) confirmOptions.addView(optionButton(o, false, v -> answerOption(o)));
+        // AP-6: a text to a contact Maya knows: Only this time (the Approve button), Always with them, or Never
+        final String contact = asking ? null : card.contact;
+        if (contact != null) {
+            confirmOptions.addView(optionButton(svc.getString(R.string.card_always_contact, contact), false,
+                    v -> answerChoice(Bubble.CHOICE_ALWAYS)));
+            confirmOptions.addView(optionButton(svc.getString(R.string.card_never_contact, contact), false,
+                    v -> answerChoice(Bubble.CHOICE_NEVER)));
+        }
+        confirmApprove.setText(contact != null ? R.string.card_only_this_time : R.string.card_approve);
         layoutOptions();
-        confirmOptions.setVisibility(asking ? View.VISIBLE : View.GONE);
+        confirmOptions.setVisibility(asking || contact != null ? View.VISIBLE : View.GONE);
         confirmOwn.setVisibility(asking ? View.VISIBLE : View.GONE);
         // a question only needs Skip in the bottom row
         confirmDeny.setText(asking ? R.string.card_skip : R.string.card_deny);
@@ -3220,6 +3247,26 @@ final class Bubble implements ChatHub.Listener {
         if (pendingConfirm == null || shownCard == null) return;
         Triggers.approvalShown(svc, shownCard.chat, shownCard.text, 0, !asking && shownCard.open,
                 asking && shownCard.open ? askOptions : null, shownCard.from); // (the main thread: no caller here)
+    }
+
+    /** AP-6: Always with this contact or Never, on a card about a text to a contact. */
+    private void answerChoice(String choice) {
+        ConfirmCallback cb = pendingConfirm;
+        String contact = shownCard == null ? null : shownCard.contact;
+        pendingConfirm = null;
+        endCountdown();
+        if (changing) endChange();
+        confirmCard.setVisibility(View.GONE);
+        cardOnly(false);
+        if (cardChat != null && !"opencode".equals(cardChat.backend) && contact != null) {
+            hub.note(cardChat, Kind.STEP, svc.getString(CHOICE_ALWAYS.equals(choice) ? R.string.card_note_always_contact
+                    : R.string.card_note_never_contact, contact));
+        }
+        if (cb != null) cb.onChoice(choice);
+        refreshStatus();
+        collapse();
+        hub.changed();
+        showNext();
     }
 
     private void answerConfirm(boolean approved) {

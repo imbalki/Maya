@@ -172,7 +172,8 @@ final class WebDevices {
             + "bezahlen|kaufen|bestellen|zahlung|überweisung|payer|acheter|commander|pagar|comprar|pedido|pagare|acquista)\\b");
 
     static boolean money(String text) {
-        return text != null && MONEY.matcher(text).find();
+        // AP-5: rupee amounts and UPI count as money too
+        return text != null && (MONEY.matcher(text).find() || app.maya.approvals.PaymentText.mentionsPayment(text));
     }
 
     /**

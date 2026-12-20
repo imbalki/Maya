@@ -1155,6 +1155,13 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     static final String RULE_APPROVED = "APPROVED by the user's rule: it sends messages without asking them, and a second "
             + "AI checked this one against the rule. Nobody may be watching. Go ahead with this, and only this.";
 
+    /** AP-6: the user tapped "Always with this contact": sent now, and later texts to them go without asking. */
+    static final String ALWAYS_APPROVED = "APPROVED by the user, who also chose to always allow texts to this contact. "
+            + "Go ahead with this.";
+    /** AP-6: the user tapped "Never": not sent, and texts to this contact are blocked until they change it. */
+    static final String NEVER_DENIED = "DENIED by the user, who chose never to text this contact: Maya blocks it until "
+            + "they change that in Settings. Don't send them anything; tell the user.";
+
     /** Was it approved without the user (a rule's countdown, or its "Don't ask")? Such an OK covers sending only. */
     static boolean selfApproved(String answer) {
         return AUTO_APPROVED.equals(answer) || RULE_APPROVED.equals(answer);
@@ -1213,6 +1220,15 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * after its countdown, and not at all while the phone is locked: then the answer is NOT_NOW.
      */
     String askConfirm(final String summary, boolean canAuto) throws InterruptedException {
+        return askConfirm(summary, canAuto, null);
+    }
+
+    /**
+     * As above; contact (AP-6): who a text goes to, as Maya read it (null: not known, or not a text). With one, the card
+     * offers Only this time, Always with them and Never; the answer is then ALWAYS_APPROVED or NEVER_DENIED for the
+     * last two.
+     */
+    String askConfirm(final String summary, boolean canAuto, String contact) throws InterruptedException {
         final String chat = McpServer.CALLER_CHAT.get();
         // a helper only looks things up: no card for it, whatever the step
         if (Helpers.lookOnly(this, chat)) return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
@@ -1236,7 +1252,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (rule && cd == 0 && Triggers.locked(this)) return NOT_NOW;
         // (a team member's or a working sub-agent's: in the chat the user talks to, saying who wants it)
         String answer = card(Helpers.cardText(this, chat, shown), Helpers.cardChat(this, chat), cd,
-                rule ? (cd + 60) * 1000L : Math.max(5 * 60_000L, (cd + 60) * 1000L), null);
+                rule ? (cd + 60) * 1000L : Math.max(5 * 60_000L, (cd + 60) * 1000L), null, contact);
         if (!TIMED_OUT.equals(answer)) return answer;
         return rule ? NOT_NOW : "DENIED: the user did not answer within 5 minutes. Do not do it.";
     }
@@ -1249,6 +1265,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * time, or STALE when stale turns true first (they wrote again, or the user answered them).
      */
     String askRuleReply(String summary, String chat, java.util.function.BooleanSupplier stale) throws InterruptedException {
+        return askRuleReply(summary, chat, stale, null);
+    }
+
+    /** As above; contact (AP-6): who the reply goes to, so the card offers Always and Never too. */
+    String askRuleReply(String summary, String chat, java.util.function.BooleanSupplier stale, String contact)
+            throws InterruptedException {
         int cd = Triggers.countdown(chat);
         boolean now = Triggers.instant(chat);
         String shown = summary, why = "";
@@ -1268,7 +1290,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             return RULE_APPROVED;
         }
         if (cd == 0 && Triggers.locked(this)) return LATER + why;
-        String answer = card(shown, chat, cd, (cd + 60) * 1000L, stale);
+        String answer = card(shown, chat, cd, (cd + 60) * 1000L, stale, contact);
         if (TIMED_OUT.equals(answer)) return LATER + why;
         return answer;
     }
@@ -1278,12 +1300,13 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * waiting) or until stale turns true (STALE); the card is then taken down. countdown: seconds after which it
      * approves itself (0: none).
      */
-    private String card(String text, String chat, int countdown, long waitMs, java.util.function.BooleanSupplier stale)
-            throws InterruptedException {
+    private String card(String text, String chat, int countdown, long waitMs, java.util.function.BooleanSupplier stale,
+                        String contact) throws InterruptedException {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Boolean> answer = new AtomicReference<>();
         final AtomicReference<String> change = new AtomicReference<>();
         final java.util.concurrent.atomic.AtomicBoolean auto = new java.util.concurrent.atomic.AtomicBoolean();
+        final AtomicReference<String> choice = new AtomicReference<>(); // AP-6: Always or Never
         final int touches = cardTouches;
         final Bubble.ConfirmCallback cb = new Bubble.ConfirmCallback() {
             @Override
@@ -1298,12 +1321,18 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 auto.set(true);
                 onAnswer(true, null);
             }
+
+            @Override
+            public void onChoice(String c) {
+                choice.set(c);
+                onAnswer(Bubble.CHOICE_ALWAYS.equals(c), null);
+            }
         };
         // from outside Maya: the card says which computer asks, and Stop on that session denies it
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
         final boolean phoneOnly = WebDevices.cardShown(text); // (before it shows: a paired browser never sees it)
-        main.post(() -> bubble.askConfirm(text, chat, countdown, cb, key, from));
+        main.post(() -> bubble.askConfirm(text, chat, countdown, cb, key, from, contact));
         Triggers.approvalShown(this, chat, text, countdown, true, null);
         cardsOpen(chat, 1);
         String ended = null;
@@ -1332,6 +1361,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                     + "make these changes (for example, rewrite the text), then call confirm again with the "
                     + "updated version and wait for the answer.";
         }
+        if (Bubble.CHOICE_ALWAYS.equals(choice.get())) return ALWAYS_APPROVED;
+        if (Bubble.CHOICE_NEVER.equals(choice.get())) return NEVER_DENIED;
         String stopped = key == null || Boolean.TRUE.equals(answer.get()) ? null : Background.outsideStopped(key);
         if (stopped != null) return stopped; // denied by the user's Stop on the whole session, not just this card
         return Boolean.TRUE.equals(answer.get())

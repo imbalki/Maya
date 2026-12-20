@@ -88,9 +88,9 @@ The prompt offers three answers: Only this time (send now, ask next time), Alway
 | PC-4 | todo | | |
 | PC-5 | todo | | |
 | PC-6 | todo | | |
-| AP-1 | todo | | |
+| AP-1 | built, needs phone test | 2026-12-20 | ApprovalPolicyTest.ap1_everyRiskyKindAsksByDefault; pay taps now always ask (Tools.guard) |
 | AP-2 | todo | | |
-| AP-3 | todo | | |
+| AP-3 | built, unit-tested | 2026-12-20 | ApprovalPolicyTest.ap3_*: decision lives in ApprovalPolicy, tool arguments never read |
 | AP-4 | todo | | |
-| AP-5 | todo | | |
-| AP-6 | todo | | |
+| AP-5 | built, unit-tested | 2026-12-20 | PaymentTextTest.ap5_* (₹/Rs/INR, UPI labels and pay screens, UPI apps); Guard.payTap; needs phone test |
+| AP-6 | built, unit-tested | 2026-12-20 | ApprovalPolicyTest.ap6_*, ContactRuleFileTest, ContactOnScreenTest; three answers on the card; Settings screen still to build (list/remove in Approvals); needs phone test |
