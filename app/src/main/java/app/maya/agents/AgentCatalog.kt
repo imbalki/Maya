@@ -6,7 +6,7 @@ package app.maya.agents
  *
  * Sizes: [AgentSpec.approxMb] is what the store says before the first install ("about N MB"); after an install the
  * size measured on the phone is stored and shown instead (see [AgentSizes], AG-2). Figures come from the research notes
- * (research-local-harness.md section C, research-buddy.md); null means no source gave one, and the store says so.
+ * (research-local-harness.md section C, and the notes on the app Maya started from); null means no source gave one, and the store says so.
  */
 
 /** A runtime shared by several agents, installed once inside Maya's Linux (AG-4). */
@@ -103,7 +103,7 @@ object AgentCatalog {
             install = Install(InstallKind.INSTALL_SCRIPT, "https://claude.ai/install.sh"),
             runtimes = emptySet(),
             signIn = listOf(SignIn.PASTE_CODE, SignIn.API_KEY),
-            approxMb = 230, // native binary, ~230 MB (research-buddy.md)
+            approxMb = 230, // native binary, ~230 MB (research notes)
             signInCommand = listOf("claude", "auth", "login"),
         ),
         AgentSpec(
