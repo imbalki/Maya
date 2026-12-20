@@ -2533,7 +2533,7 @@
     <string name="chat_rename_hint">Empty: its first message</string>
     <string name="chat_rename_save">Save</string>
     <string name="onphone_title">Models on this phone</string>
-    <string name="models_more">More models for this phone</string>
+    <string name="catalogue_open">More models for this phone</string>
     <string name="onphone_row_none">Run a model on the phone itself, offline</string>
     <string name="onphone_intro">Download a model and Maya runs it on the phone itself: nothing leaves the phone, and it works without internet. Small models handle simple requests (the battery, a timer, a quick look at an app) and make mistakes on longer tasks. Pick one in an OpenCode chat\'s model menu, under On this phone; those chats use lite mode.</string>
     <string name="onphone_runs_on">Runs on</string>
