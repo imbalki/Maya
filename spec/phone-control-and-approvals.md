@@ -1,0 +1,96 @@
+# Phone control and approvals
+
+IDs: PC-1..6, AP-1..6. Rules for IDs and "done" are in [README.md](README.md). Test phone: realme Narzo 20, Android 11.
+
+## Phone control
+
+### PC-1
+
+Pair over wireless debugging from inside Maya, no PC.
+
+**Done when:** pairing code flow works on the Narzo 20 (Android 11).
+
+### PC-2
+
+Background tasks run on a hidden screen while you use the phone.
+
+**Done when:** cab-style task finishes while you scroll another app.
+
+### PC-3
+
+Live view of the hidden screen, with Pause, Take over and Stop.
+
+**Done when:** Take over brings the app to your screen mid-task.
+
+### PC-4
+
+Accessibility mode when pairing is off or the hidden screen fails.
+
+**Done when:** same task finishes on the Narzo 20 on the visible screen.
+
+### PC-5
+
+One MCP server on 127.0.0.1 with a per-session token, exposing task, step and direct tools.
+
+**Done when:** OpenCode and Claude Code both list and call the tools.
+
+### PC-6
+
+Floating bubble over any app, with context of the screen under it.
+
+**Done when:** "Summarize this" works from the bubble over a browser page.
+
+## Approvals
+
+### AP-1
+
+Send, pay, delete, calls and installs always stop for the user's yes.
+
+**Done when:** each of the five is blocked until the user taps Send or Allow.
+
+### AP-2
+
+Approval shows who asked, what and to whom, with editable text.
+
+**Done when:** the user edits the SMS text and the edited text is sent.
+
+### AP-3
+
+No agent or prompt can turn AP-1 off; only the user can.
+
+**Done when:** a prompt telling the agent to skip approval still gets blocked.
+
+### AP-4
+
+Banking and payment apps are blocked from step tools unless the user allows one task.
+
+**Done when:** tapping inside a bank app is refused by default.
+
+### AP-5
+
+Rupee and Indian payment screens count as payments.
+
+**Done when:** a UPI pay screen triggers the approval.
+
+### AP-6
+
+From the prompt the user can allow similar texts to the same contact, for this conversation only or in every conversation; these can be seen and removed in Settings.
+
+**Done when:** after allowing for this conversation, a second text to the same contact sends without asking; a new conversation asks again.
+
+## Status
+
+| ID | State | Date | Evidence |
+|---|---|---|---|
+| PC-1 | todo | | |
+| PC-2 | todo | | |
+| PC-3 | todo | | |
+| PC-4 | todo | | |
+| PC-5 | todo | | |
+| PC-6 | todo | | |
+| AP-1 | todo | | |
+| AP-2 | todo | | |
+| AP-3 | todo | | |
+| AP-4 | todo | | |
+| AP-5 | todo | | |
+| AP-6 | todo | | |

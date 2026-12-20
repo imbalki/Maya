@@ -1,0 +1,6 @@
+{"maya_session":"fixture","session_id":"maya-pitest00test-1795464952","subtype":"init","type":"system"}
+{"maya_session":"fixture","model":"stub/stub","subtype":"model","type":"system"}
+{"maya_session":"fixture","message":{"content":[{"input":{"ms":300},"name":"mcp__phone__wait","type":"tool_use"}]},"type":"assistant"}
+{"maya_session":"fixture","message":{"content":[{"text":"ok","type":"text"}]},"type":"assistant"}
+{"maya_session":"fixture","model":"stub/stub","subtype":"model","type":"system"}
+{"maya_session":"fixture","result":"","subtype":"success","type":"result"}

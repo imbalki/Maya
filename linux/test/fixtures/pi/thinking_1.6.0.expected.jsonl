@@ -1,0 +1,9 @@
+{"maya_session":"fixture","session_id":"maya-pithink0test-1796900000","subtype":"init","type":"system"}
+{"maya_session":"fixture","event":{"delta":{"thinking":"The user wants one wait of a second,","type":"thinking_delta"},"type":"content_block_delta"},"type":"stream_event"}
+{"maya_session":"fixture","event":{"delta":{"thinking":" then the word done.","type":"thinking_delta"},"type":"content_block_delta"},"type":"stream_event"}
+{"maya_session":"fixture","message":{"content":[{"thinking":"The user wants one wait of a second, then the word done.","type":"thinking"}]},"type":"assistant"}
+{"maya_session":"fixture","model":"anthropic/claude-sonnet-5","subtype":"model","type":"system"}
+{"maya_session":"fixture","message":{"content":[{"input":{"ms":1000},"name":"mcp__phone__wait","type":"tool_use"}]},"type":"assistant"}
+{"maya_session":"fixture","message":{"content":[{"text":"done","type":"text"}]},"type":"assistant"}
+{"maya_session":"fixture","model":"anthropic/claude-sonnet-5","subtype":"model","type":"system"}
+{"maya_session":"fixture","result":"","subtype":"success","type":"result"}

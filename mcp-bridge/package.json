@@ -1,0 +1,34 @@
+{
+  "name": "maya-phone-bridge",
+  "version": "1.3.0",
+  "description": "Maya's Android phone tools as a stdio MCP server (a bridge to the free Maya app on your phone)",
+  "mcpName": "io.github.MAYA_OWNER/maya-phone-bridge",
+  "type": "module",
+  "bin": {
+    "maya-phone-bridge": "bridge.mjs"
+  },
+  "files": [
+    "bridge.mjs",
+    "tools.json"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/MAYA_OWNER/maya",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MAYA_OWNER/maya",
+    "directory": "mcp-bridge"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "android",
+    "phone",
+    "accessibility",
+    "claude-code",
+    "codex",
+    "maya"
+  ]
+}

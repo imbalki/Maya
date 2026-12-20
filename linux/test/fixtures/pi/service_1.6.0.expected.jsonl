@@ -1,0 +1,6 @@
+{"maya_session":"fixture","session_id":"maya-c1-1795474253","subtype":"init","type":"system"}
+{"maya_session":"fixture","model":"maya-test/m1","subtype":"model","type":"system"}
+{"maya_session":"fixture","message":{"content":[{"input":{},"name":"mcp__phone__get_time","type":"tool_use"}]},"type":"assistant"}
+{"maya_session":"fixture","message":{"content":[{"text":"The time is 12:34.","type":"text"}]},"type":"assistant"}
+{"maya_session":"fixture","model":"maya-test/m1","subtype":"model","type":"system"}
+{"maya_session":"fixture","result":"","subtype":"success","type":"result"}

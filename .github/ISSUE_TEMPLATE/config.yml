@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security issue (an agent acting without approval)
+    url: https://github.com/MAYA_OWNER/maya/security/advisories/new
+    about: Please report these privately, not as a public issue.
+  - name: How to help
+    url: https://github.com/MAYA_OWNER/maya/blob/main/CONTRIBUTING.md
+    about: Reporting bugs, ideas, translations and building Maya yourself.

@@ -1,0 +1,75 @@
+# Agents and sign-in
+
+IDs: AG-1..7, PR-1..2. Rules for IDs and "done" are in [README.md](README.md). Test phone: realme Narzo 20, Android 11.
+
+## Agents
+
+### AG-1
+
+OpenCode works on first launch with no extra download, signed in with OpenCode Go.
+
+**Done when:** fresh install, sign in to OpenCode Go, OpenCode answers a prompt.
+
+### AG-2
+
+Store shows each agent's download size and free space before install.
+
+**Done when:** sizes match the measured download within 10%.
+
+### AG-3
+
+Install, cancel, update and remove each agent.
+
+**Done when:** each action works for all six; remove frees the space.
+
+### AG-4
+
+Shared runtimes (Node, Python) download once.
+
+**Done when:** installing pi then Hermes reuses Node.
+
+### AG-5
+
+Each agent signs in by OAuth or device code where it offers one, with API key as fallback.
+
+**Done when:** each agent completes sign-in on the Narzo 20 without typing a key.
+
+### AG-6
+
+Keys and tokens never stored as plain text inside the sandbox.
+
+**Done when:** no key string in any file under the Linux root.
+
+### AG-7
+
+Switch agent and model from the chat.
+
+**Done when:** switch mid-chat; next reply comes from the new pair.
+
+## Providers
+
+### PR-1
+
+OpenRouter sign-in by OAuth (PKCE), with a model picker.
+
+**Done when:** sign-in returns a key; picker lists live OpenRouter models.
+
+### PR-2
+
+User adds any other provider: base URL, key, model, Test button.
+
+**Done when:** test against Ollama on a PC returns OK.
+
+## Status
+
+| ID | State | Date | Evidence |
+|---|---|---|---|
+| AG-1 | todo | | |
+| AG-2 | todo | | |
+| AG-3 | todo | | |
+| AG-4 | todo | | |
+| AG-5 | todo | | |
+| AG-6 | todo | | |
+| AG-7 | todo | | |
+| PR-1 | todo | | |
+| PR-2 | todo | | |

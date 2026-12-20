@@ -1,0 +1,66 @@
+name: Build
+
+# Debug APK for arm64 on every push. Same toolchain as the upstream project at the commit in docs/UPSTREAM.md:
+# JDK 21, Gradle 9.8.0 (wrapper, checksum-pinned), AGP 9.4.1, NDK 27.2.12479018 for the native libraries.
+# Release signing, GitHub releases, the F-Droid reproducibility check and the optional Qwen4 engine are left out for now.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # maya-run's translation of each agent's output, on recorded runs (linux/test/run.sh); jq comes with the runner
+  helper-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the helper on recorded agent output
+        run: bash linux/test/run.sh
+
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 27.2.12479018
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true # proot and libandroid-shmem (third_party/)
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      # proot, talloc, libandroid-shmem, the pty helper, speech helper and OpenCL shim, from source with a fixed NDK
+      # (the runner image ships the Android SDK at $ANDROID_HOME)
+      - name: Build native libraries (arm64-v8a)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" native/build.sh
+
+      - name: Build debug APK
+        run: ./gradlew --no-daemon assembleGithubDebug
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          apk=$(find app/build/outputs/apk/github/debug -name '*.apk' | head -1)
+          cp "$apk" "dist/maya-debug-${GITHUB_SHA::7}.apk"
+          # the built-in Linux can't start without proot in the APK
+          unzip -l dist/*.apk | grep -q 'lib/arm64-v8a/libproot.so'
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: maya-debug-apk
+          path: dist/*.apk
+          if-no-files-found: error
