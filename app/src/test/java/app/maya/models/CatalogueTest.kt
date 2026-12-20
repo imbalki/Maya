@@ -188,7 +188,7 @@ class CatalogueTest {
 
     @Test
     fun lm1_offline_fetcherSaysSo_andSeedStillListed() {
-        val r = HfCatalogueFetcher { throw IOException("offline") }.fetch()
+        val r = HfCatalogueFetcher(HttpGet { throw IOException("offline") }).fetch()
         assertFalse(r.online)
         assertTrue(r.entries.isEmpty())
         val merged = mergeCatalogue(seed(), r.entries)
