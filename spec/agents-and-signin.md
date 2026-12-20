@@ -4,6 +4,10 @@ IDs: AG-1..7, PR-1..2. Rules for IDs and "done" are in [README.md](README.md). T
 
 ## Agents
 
+The agents are: OpenCode (default), Codex, Claude Code, pi, Hermes Agent and Antigravity. (deepseek.sh is dropped.)
+
+Note: Antigravity signs in with a Google account (browser, paste code), free tier with limits. That sign-in serves Antigravity only; it can't supply models to other agents.
+
 ### AG-1
 
 OpenCode works on first launch with no extra download, signed in with OpenCode Go.

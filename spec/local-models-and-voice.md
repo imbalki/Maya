@@ -1,6 +1,6 @@
 # Local models and voice
 
-IDs: LM-1..6, VO-1..4. Rules for IDs and "done" are in [README.md](README.md). Test phone: realme Narzo 20, Android 11.
+IDs: LM-1..6, VO-1..5. Rules for IDs and "done" are in [README.md](README.md). Test phone: realme Narzo 20, Android 11.
 
 ## Local models
 
@@ -66,11 +66,17 @@ Voice works with any agent.
 
 **Done when:** a spoken request runs through OpenCode and Codex.
 
+### VO-5
+
+Local voice models listed by what the phone can run, like the AI models (Recommended, May work, hidden).
+
+**Done when:** Narzo 20 shows Whisper Tiny (31 MB) and Sherpa English (73 MB) as Recommended.
+
 ## Status
 
 | ID | State | Date | Evidence |
 |---|---|---|---|
-| LM-1 | todo | | |
+| LM-1 | in progress | 2026-12-20 | RAM tiers: `modelFit` + `ModelFitTest` (testGithubDebugUnitTest); list UI not built |
 | LM-2 | todo | | |
 | LM-3 | todo | | |
 | LM-4 | todo | | |
@@ -80,3 +86,4 @@ Voice works with any agent.
 | VO-2 | todo | | |
 | VO-3 | todo | | |
 | VO-4 | todo | | |
+| VO-5 | todo | | |

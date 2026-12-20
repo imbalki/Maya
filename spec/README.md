@@ -25,9 +25,9 @@ evidence (test name, log, screenshot).
 |---|---|
 | [agents-and-signin.md](agents-and-signin.md) | AG-1..7, PR-1..2 |
 | [phone-control-and-approvals.md](phone-control-and-approvals.md) | PC-1..6, AP-1..6 |
-| [local-models-and-voice.md](local-models-and-voice.md) | LM-1..6, VO-1..4 |
+| [local-models-and-voice.md](local-models-and-voice.md) | LM-1..6, VO-1..5 |
 | [memory-miniapps-widgets.md](memory-miniapps-widgets.md) | ME-1..5, MA-1..2, WI-1..2 |
-| [first-run-ux.md](first-run-ux.md) | UX-* (being redesigned) |
+| [first-run-ux.md](first-run-ux.md) | UX-1..8 |
 
 ## Reference sources
 

@@ -18,13 +18,13 @@ Background tasks run on a hidden screen while you use the phone.
 
 ### PC-3
 
-Live view of the hidden screen, with Pause, Take over and Stop.
+Live view of the hidden screen, with Watch and Stop.
 
-**Done when:** Take over brings the app to your screen mid-task.
+**Done when:** Watch shows the hidden screen mid-task; Stop ends it.
 
 ### PC-4
 
-Accessibility mode when pairing is off or the hidden screen fails.
+Simple mode on the visible screen when pairing is off or the hidden screen fails.
 
 **Done when:** same task finishes on the Narzo 20 on the visible screen.
 
@@ -74,9 +74,9 @@ Rupee and Indian payment screens count as payments.
 
 ### AP-6
 
-From the prompt the user can allow similar texts to the same contact, for this conversation only or in every conversation; these can be seen and removed in Settings.
+The prompt offers three answers: Only this time (send now, ask next time), Always with this contact (send now and later texts to them without asking), Never (don't send, and don't text this contact until changed in Settings).
 
-**Done when:** after allowing for this conversation, a second text to the same contact sends without asking; a new conversation asks again.
+**Done when:** each answer behaves as described on the Narzo 20; Settings lists and removes the Always and Never choices.
 
 ## Status
 
