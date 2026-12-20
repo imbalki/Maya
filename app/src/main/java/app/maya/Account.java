@@ -1,5 +1,9 @@
 package app.maya;
 
+import app.maya.agents.AgentCatalog;
+import app.maya.agents.AgentSizes;
+import app.maya.agents.RuntimePlan;
+import app.maya.agents.SignInParser;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
@@ -27,7 +31,7 @@ import java.util.regex.Pattern;
  * connected in the terminal, as they are for Pi, which has no models of its own. Mistral Vibe runs on a Mistral
  * API key the user pastes in Maya; Muse Code on a Meta account (a device code, as Grok's) or a Meta API key pasted
  * in Maya. Hermes Agent (Nous Research) signs in to a Nous Portal account with a device code; its other providers
- * are connected in the terminal (`hermes model`). What each agent installs and needs is in app.maya.agents.AgentCatalog.
+ * are connected in the terminal (`hermes model`). What each agent installs and needs is in AgentCatalog.
  */
 final class Account {
     enum Step { CHECKING, NEED_INSTALL, INSTALLING, SIGNED_OUT, WAITING_BROWSER, FINISHING, SIGNED_IN, ERROR }
@@ -796,7 +800,7 @@ final class Account {
                     String o = Linux.exec(app, Linux.apk(240) + "update -q && " + Linux.apk(240) + "add -q bash curl jq libgcc libstdc++ ripgrep git "
                             + "ca-certificates procps coreutils findutils"
                             // AG-4: the shared runtimes this agent needs (Node, Python): apk skips the ones already there
-                            + app.maya.agents.RuntimePlan.apkPackages(agent)
+                            + RuntimePlan.apkPackages(agent)
                             + (agy() ? " util-linux-misc" : "") // script: Antigravity's sign-in needs a terminal
                             + (vibe() ? " python3 zstd" : "") // Vibe's Python side, and zstd for the glibc it runs on
                             + " && echo TOOLS_OK", 1200);
@@ -856,7 +860,7 @@ final class Account {
                     // dependencies)
                     String o = Linux.exec(app, "mkdir -p /root/.local/bin && { command -v uv >/dev/null || " + Linux.apk(240)
                             + "add -q uv 2>/dev/null || pip install -q --break-system-packages uv >/tmp/uv.log 2>&1; } && " + HERMES_UV + " tool install --force --python '>=3.11,<3.14' '"
-                            + app.maya.agents.AgentCatalog.HERMES_PACKAGE + "' >/tmp/uv.log 2>&1; tail -5 /tmp/uv.log; "
+                            + AgentCatalog.HERMES_PACKAGE + "' >/tmp/uv.log 2>&1; tail -5 /tmp/uv.log; "
                             + "timeout 120 " + HERMES_BIN + " --version && echo AGENT_OK", 2400);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (copilot()) {
@@ -880,7 +884,7 @@ final class Account {
                 // AG-2: its size on this phone, measured once installed, for the store to show from now on
                 try {
                     String[] dirs = Storage.agentDirs(agent);
-                    if (dirs != null) app.maya.agents.AgentSizes.record(app, agent, Storage.size(Linux.root(app), dirs, null));
+                    if (dirs != null) AgentSizes.record(app, agent, Storage.size(Linux.root(app), dirs, null));
                 } catch (Exception ignored) {
                 }
                 set(Step.SIGNED_OUT, "");
@@ -1133,9 +1137,9 @@ final class Account {
                         : grok() ? Linux.builder(app, GROK_BIN, "login", "--device-auth")
                         // (needs no terminal: it prints the code and the link, and waits for the approval)
                         // AG-1: OpenCode's account (OpenCode Go's plan is on it), with a device code
-                        : opencode() ? Linux.builder(app, app.maya.agents.AgentCatalog.signInCommand("opencode"))
+                        : opencode() ? Linux.builder(app, AgentCatalog.signInCommand("opencode"))
                         // Hermes Agent's Nous Portal account: a device code, printed with its link
-                        : hermes() ? Linux.builder(app, hermesCommand(app.maya.agents.AgentCatalog.signInCommand("hermes")))
+                        : hermes() ? Linux.builder(app, hermesCommand(AgentCatalog.signInCommand("hermes")))
                         : muse() ? Linux.builder(app, "/usr/bin/env", "MUSE_NO_AUTO_UPDATE=1", MUSE_BIN, "login")
                         : vibe() ? Linux.builder(app, "/root/bin/maya-vibe", "--maya-sign-in")
                         : copilot() ? Linux.builder(app, "/bin/sh", "-c", COPILOT_PLAINTEXT + " exec " + COPILOT_BIN
@@ -1161,7 +1165,7 @@ final class Account {
                 }).start();
                 // a device code? (AG-5; the patterns for its link and code are in SignInParser: OpenCode's link only
                 // from OpenCode's own site, printed after it says the authorization started, Hermes's from Nous's)
-                boolean device = app.maya.agents.SignInParser.isDeviceFlow(agent, onOtherDevice);
+                boolean device = SignInParser.isDeviceFlow(agent, onOtherDevice);
                 try (InputStream in = p.getInputStream()) {
                     byte[] buf = new byte[4096];
                     int n;
@@ -1169,7 +1173,7 @@ final class Account {
                         out.append(new String(buf, 0, n, StandardCharsets.UTF_8));
                         String plain = stripAnsi(out.toString());
                         if (url == null) {
-                            String found = app.maya.agents.SignInParser.url(agent, device, plain);
+                            String found = SignInParser.url(agent, device, plain);
                             if (found != null) {
                                 url = found;
                                 state = Uri.parse(url).getQueryParameter("state");
@@ -1179,7 +1183,7 @@ final class Account {
                             }
                         }
                         if (device && userCode == null) {
-                            String found = app.maya.agents.SignInParser.code(agent, plain);
+                            String found = SignInParser.code(agent, plain);
                             if (found != null) {
                                 userCode = found;
                                 if (url != null) set(Step.WAITING_BROWSER, "");

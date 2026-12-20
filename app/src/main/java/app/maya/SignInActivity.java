@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.agents.AgentSizes;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -795,7 +796,7 @@ public class SignInActivity extends Screen implements Account.Listener {
      * the space free now.
      */
     private String installSizeNote(String agent) {
-        long measured = app.maya.agents.AgentSizes.measuredBytes(this, agent);
+        long measured = AgentSizes.measuredBytes(this, agent);
         long free = Storage.free(this);
         String freeText = free < 0 ? "" : getString(R.string.agent_size_free,
                 android.text.format.Formatter.formatShortFileSize(this, free));

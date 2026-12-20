@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.agents.OpenCodeGoDefault;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -2427,7 +2428,7 @@ final class ChatHub {
         // leaves it to OpenCode's own default, as before
         java.util.List<String> listed = new java.util.ArrayList<>();
         for (String[] row : Models.forBackend("opencode")) if (row.length > 0 && !row[0].isEmpty()) listed.add(row[0]);
-        return app.maya.agents.OpenCodeGoDefault.pick(listed, plan.isEmpty() || plan.equals("free models"));
+        return OpenCodeGoDefault.pick(listed, plan.isEmpty() || plan.equals("free models"));
     }
 
     /**
