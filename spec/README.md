@@ -28,3 +28,7 @@ evidence (test name, log, screenshot).
 | [local-models-and-voice.md](local-models-and-voice.md) | LM-1..6, VO-1..4 |
 | [memory-miniapps-widgets.md](memory-miniapps-widgets.md) | ME-1..5, MA-1..2, WI-1..2 |
 | [first-run-ux.md](first-run-ux.md) | UX-* (being redesigned) |
+
+## Reference sources
+
+Copies of the two projects Maya started from are kept outside this repo, in the project workspace under `maya/reference/`, for reading only. Maya code never imports from them directly.
