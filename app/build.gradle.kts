@@ -17,8 +17,12 @@ android {
         }
     }
     namespace = "app.maya"
-    // 37: Compose 1.12 (BOM 2026.12) needs it; the app still targets 36
-    compileSdk = 37
+    // 37.1: the Compose libraries in BOM 2026.12 (Compose 1.13) need it; the app still targets 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "app.maya"

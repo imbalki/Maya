@@ -2,7 +2,7 @@ name: Build
 
 # Debug APK for arm64 on every push. Same toolchain as the upstream project at the commit in docs/UPSTREAM.md:
 # JDK 21, Gradle 9.8.0 (wrapper, checksum-pinned), AGP 9.4.1, NDK 27.2.12479018 for the native libraries.
-# New code is Kotlin + Jetpack Compose (AGP built-in Kotlin, Kotlin 2.4.10, Compose BOM 2026.12.00, compileSdk 37).
+# New code is Kotlin + Jetpack Compose (AGP built-in Kotlin, Kotlin 2.4.10, Compose BOM 2026.12.00, compileSdk 37.1).
 # Release signing, GitHub releases, the F-Droid reproducibility check and the optional Qwen4 engine are left out for now.
 
 on:
