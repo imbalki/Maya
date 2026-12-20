@@ -40,6 +40,36 @@ Connect to outside servers by URL (Ollama on PC, PocketPal).
 
 **Done when:** Test button succeeds against Ollama on the PC.
 
+## Engine decisions (2026-12-20)
+
+- **llama.cpp (LM-3, LM-4): kept as it was.** OnPhone already downloads llama.cpp's official Android arm64 build from
+  ggml-org's GitHub releases (pinned `b12800`, newer than the b11556 Bonsai 2 Q2_0 needs, checked by SHA-256) and runs
+  `llama-server` with its OpenAI-style API on 127.0.0.1 through `/system/bin/linker64` (Android 10+ won't exec a file
+  from app data directly). So no NDK build in CI and no `libllama-server.so` in the APK: the APK size doesn't change for
+  llama.cpp (about 83 MB is downloaded on first use). The catalogue's `LocalServer` reuses that engine on port 8773
+  (OnPhone's built-in list keeps 8772), CPU only, context 2048 and 8-bit keys on phones under 6 GB.
+- **LiteRT-LM (LM-4): open question answered.** Google Maven's `com.google.ai.edge.litertlm:litertlm-android`
+  0.20.0, 0.20.1 and 0.21.0 all declare `minSdkVersion="24"` in their AAR manifest (read by a CI job on 2026-12-20), so
+  Android 11 is fine. Maya depends on 0.21.0 and runs `.litertlm` models on CPU inside its own process, behind
+  `OpenAiShim` on the same 127.0.0.1:8773 address (text answers only; tool calls are not mapped yet). Its arm64
+  library is about 10 MB; other ABIs are excluded from the APK.
+- **Leftovers from the original project:** the optional "Maya Engine" (tools/engine_*.sh, `MayaEngine.java`, Qwen4
+  35B only, Snapdragon 8 Gen 3 + 16 GB) still points at the original author's engine repo, and two OnPhone entries
+  (the Gemma 4 E2B "Agent" fine-tune and Qwen4's expert file) still download from the original author's Hugging Face
+  account. CI doesn't build that engine. Not changed here; to be removed or re-hosted.
+
+## Catalogue sources (LM-1, VO-5)
+
+- Seed list in the APK: `app/src/main/assets/models/seed.json` (12 chat models, 3 voice models, exact byte sizes from
+  the Hub). Shown offline and first. `ramBytes` holds a published peak where known (Gemma 4 E2B .litertlm CPU: 1,733 MB);
+  otherwise the file size is the memory need given to `modelFit` (45% / 60% of total RAM).
+- Hub endpoints (public, no token; gated repos skipped): `GET /api/models?author=<org>&filter=gguf|litert-lm&sort=downloads&direction=-1&limit=8`,
+  `GET /api/models/<repo>/tree/main` (sizes, LFS sha256), `GET /<repo>/resolve/main/<file>` (download, Range resume).
+  Allow-list: google, litert-community, ggml-org, unsloth, prism-ml, Qwen, LiquidAI, openbmb. Cached 24 h.
+- Sizes on screen are decimal (as Android's Files app): Whisper Tiny shows "32 MB" (30.7 MiB, the "31 MB" above),
+  Sherpa English "73 MB", Whisper Base "148 MB" (141 MiB). Voice engines: Sherpa-ONNX is in the APK; whisper.cpp is not
+  yet, so Whisper files are listed and downloadable but not used until VO-1 adds that engine.
+
 ## Voice
 
 ### VO-1
@@ -76,14 +106,14 @@ Local voice models listed by what the phone can run, like the AI models (Recomme
 
 | ID | State | Date | Evidence |
 |---|---|---|---|
-| LM-1 | in progress | 2026-12-20 | RAM tiers: `modelFit` + `ModelFitTest` (testGithubDebugUnitTest); list UI not built |
-| LM-2 | todo | | |
-| LM-3 | todo | | |
-| LM-4 | todo | | |
-| LM-5 | todo | | |
-| LM-6 | todo | | |
+| LM-1 | built, unit-tested; needs phone test | 2026-12-20 | `CatalogueTest.lm1_narzo20_showsGemma4E2bLitertlmAndBonsai_hides8GbModels` (4 GiB and 3.6 GiB), Hub fetcher/parsing tests; screen `ui.models.ModelsActivity` (Settings → Models on this phone → More models for this phone) |
+| LM-2 | built, unit-tested; needs phone test | 2026-12-20 | `ModelDownloaderTest` (progress, Range resume, SHA-256 check, cancel, delete, size/memory plan) |
+| LM-3 | built, unit-tested; needs phone test | 2026-12-20 | `LocalServerArgsTest`, `OpenAiShimTest`; "Use with agents" adds the service "Maya on this phone"; OpenCode run not tried yet |
+| LM-4 | built (llama.cpp b12800 kept, LiteRT-LM 0.21.0 added); needs phone test | 2026-12-20 | see Engine decisions; `ConversationSplitTest` |
+| LM-5 | built, unit-tested; needs phone test | 2026-12-20 | `ModelTestsTest` (store, badge per RAM size); "Test speed" records tokens/s and peak memory |
+| LM-6 | built, unit-tested; needs phone test | 2026-12-20 | `OutsideServerTest` (address, /v1/models, key, errors); "Use your own server" card with Test and Add |
 | VO-1 | todo | | |
 | VO-2 | todo | | |
 | VO-3 | todo | | |
 | VO-4 | todo | | |
-| VO-5 | todo | | |
+| VO-5 | built, unit-tested; needs phone test | 2026-12-20 | `CatalogueTest.vo5_narzo20_whisperTinyAndSherpaEnglishRecommended`; Voice models tab |

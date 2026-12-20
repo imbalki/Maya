@@ -146,7 +146,7 @@ class ModelsActivity : ComponentActivity() {
             ui {
                 busy.remove(e.id)
                 runningId.value = LocalServer.running?.entryId
-                messages[e.id] = err ?: "Running on this phone at ${LocalServer.baseUrl}"
+                messages[e.id] = err ?: "Running on this phone. Test its speed, or let agents use it."
             }
         }
     }

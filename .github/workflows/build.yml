@@ -70,6 +70,8 @@ jobs:
           cp "$apk" "dist/maya-debug-${GITHUB_SHA::7}.apk"
           # the built-in Linux can't start without proot in the APK
           unzip -l dist/*.apk | grep -q 'lib/arm64-v8a/libproot.so'
+          # the native libraries and their sizes (LM-4: LiteRT-LM adds liblitertlm_jni.so; other ABIs are left out)
+          unzip -lv dist/*.apk | grep ' lib/' || true
           ls -l dist
 
       - uses: actions/upload-artifact@v7
