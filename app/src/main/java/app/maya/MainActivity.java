@@ -32,45 +32,71 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         super.onNewIntent(intent);
         if (intent.getBooleanExtra("update", false)) Updates.showSheet(this);
         if (intent.getBooleanExtra("newChat", false) && list != null) list.post(this::newChat);
-        reopenLeftChat(intent);
+        boolean reopened = reopenLeftChat(intent);
+        // UX-1/UX-5: Maya's icon tapped while the app was open brings the tour or the new Home back (this root,
+        // a single task, closed the screens above it)
+        app.maya.ui.LaunchRouter.Target target = app.maya.ui.LaunchRouter.route(
+                app.maya.ui.firstrun.FirstRunPrefs.isDone(this), isPlainLaunch(intent), reopened, false);
+        if (target == app.maya.ui.LaunchRouter.Target.FIRST_RUN) showFirstRun();
+        else if (target == app.maya.ui.LaunchRouter.Target.HOME) showHome();
+    }
+
+    private void showFirstRun() {
+        startActivity(new Intent(this, app.maya.ui.firstrun.FirstRunActivity.class));
+        overridePendingTransition(0, 0);
+    }
+
+    /** Opened from Maya's icon with nothing else asked of it (no new chat, no update, no microphone). */
+    private static boolean isPlainLaunch(Intent intent) {
+        return intent != null && Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+                && !intent.getBooleanExtra("newChat", false) && !intent.getBooleanExtra("update", false)
+                && !intent.getBooleanExtra("askMic", false);
+    }
+
+    private void showHome() {
+        startActivity(new Intent(this, app.maya.ui.home.HomeActivity.class));
+        overridePendingTransition(0, 0);
     }
 
     /**
      * Maya's icon tapped after leaving a chat for another app: that chat again (#133). This screen is the task's
      * root, so Android closes the chat above it on that tap; its unsent text is kept (ChatActivity's KEPT).
      */
-    private void reopenLeftChat(Intent intent) {
-        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction()) || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return;
+    private boolean reopenLeftChat(Intent intent) {
+        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction()) || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return false;
         String id = Prefs.leftChat(this);
         Prefs.setLeftChat(this, null);
         Sessions.Session ses = id == null ? null : hub.sessions.find(id);
-        if (ses == null) return;
+        if (ses == null) return false;
         Sessions.Session owner = ses.member.isEmpty() || ses.parent.isEmpty() ? null : hub.sessions.find(ses.parent);
         hub.select(ses);
         if (owner == null) startActivity(new Intent(this, ChatActivity.class).putExtra("id", ses.id));
         else startActivities(new Intent[]{ // a team member's chat: over its team's chat, as it was (Back goes there)
                 new Intent(this, ChatActivity.class).putExtra("id", owner.id),
                 new Intent(this, ChatActivity.class).putExtra("id", ses.id).putExtra("over_chat", owner.id)});
+        return true;
     }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         hub = ChatHub.get(this);
-        if (!Prefs.onboarded(this)) {
-            // already set up: no need for the guide
-            if (new SetupState(this).count() >= 3) Prefs.setOnboarded(this, true);
-            else startActivity(new Intent(this, OnboardingActivity.class));
-        }
-        // Needed for the "Maya is hidden" notification after dragging the bubble away.
+        // UX-1: the new guided first run replaces the old guide. Someone set up before it (or by hand) doesn't see it.
+        if (!Prefs.onboarded(this) && new SetupState(this).count() >= 3) Prefs.setOnboarded(this, true);
         // from the "update available" notification
         if (state == null && getIntent().getBooleanExtra("update", false)) Updates.showSheet(this);
-        if (state == null && Prefs.onboarded(this)) reopenLeftChat(getIntent()); // (also when Android had closed the app)
+        boolean reopened = state == null && Prefs.onboarded(this) && reopenLeftChat(getIntent()); // (also when Android had closed the app)
+        app.maya.ui.LaunchRouter.Target target = app.maya.ui.LaunchRouter.route(
+                app.maya.ui.firstrun.FirstRunPrefs.isDone(this), isPlainLaunch(getIntent()), reopened, state != null);
+        if (target == app.maya.ui.LaunchRouter.Target.FIRST_RUN) {
+            showFirstRun();
+        } else if (target == app.maya.ui.LaunchRouter.Target.HOME) {
+            showHome();
+        }
+        // UX-3: nothing is asked up front. The microphone only when a task asked for it; notifications (Android 13+)
+        // are no longer asked at start: Check Maya lists them, and the task that needs them asks.
         if (getIntent().getBooleanExtra("askMic", false) && !Voice.micAllowed(this)) {
             Voice.askMic(this, 3);
-        } else if (android.os.Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2);
         }
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BG);

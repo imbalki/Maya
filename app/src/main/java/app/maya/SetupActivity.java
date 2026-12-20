@@ -1678,7 +1678,8 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             TextView guide = text(this, getString(R.string.setup_open_guide), 14, ACCENT_TEXT);
             guide.setTypeface(sans(this, 600));
             guide.setPaddingRelative(0, dp(this, 12), 0, 0);
-            guide.setOnClickListener(v -> startActivity(new Intent(this, OnboardingActivity.class).putExtra("again", complete)));
+            guide.setOnClickListener(v -> startActivity(new Intent(this, app.maya.ui.firstrun.FirstRunActivity.class)
+                    .putExtra(app.maya.ui.firstrun.FirstRunActivity.EXTRA_REPLAY, true))); // UX-7: the new tour
             c.addView(guide);
         }
         int missing = SetupState.missing(this).size();

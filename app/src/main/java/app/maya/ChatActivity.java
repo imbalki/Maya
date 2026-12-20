@@ -27,6 +27,8 @@ import static app.maya.Ui.*;
 
 /** One chat, full screen. */
 public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Listener {
+    /** With "draft": send it at once, as if the user had pressed send (the new Home's text box and suggestions, UX-5). */
+    static final String EXTRA_SEND_DRAFT = "send_draft";
     private ChatHub hub;
     private Sessions.Session ses;
     private static final Kept KEPT = new Kept();
@@ -682,6 +684,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (draft != null && state == null) {
             input.setText(draft);
             input.setSelection(draft.length());
+            if (getIntent().getBooleanExtra(EXTRA_SEND_DRAFT, false)) input.post(this::send);
         } else if (state == null) { // The box as it was when this chat was left (back)
             String kept = KEPT.get(ses.id);
             if (kept != null) {

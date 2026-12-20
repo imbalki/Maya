@@ -1,0 +1,236 @@
+package app.maya.ui.settings
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.maya.LegacyBridge
+import app.maya.ui.components.Glyph
+import app.maya.ui.components.GlyphIcon
+import app.maya.ui.components.IconTile
+import app.maya.ui.components.MayaTints
+import app.maya.ui.components.SwitchRow
+import app.maya.ui.firstrun.FirstRunActivity
+import app.maya.ui.home.HomeActivity
+import app.maya.ui.home.MainTab
+import app.maya.ui.home.MainTabBar
+import app.maya.ui.theme.MayaColors
+import app.maya.ui.theme.MayaShapes
+import app.maya.ui.theme.MayaTheme
+
+/**
+ * UX-6: Settings. Maya's brain, Voice and Show me how (UX-7) up top; the extra features below, each off on a fresh
+ * install. Turning one on opens its setup screen where one exists already. Everything else is under More settings.
+ */
+class MayaSettingsActivity : ComponentActivity() {
+    private lateinit var features: Features
+    private val on = mutableStateMapOf<ExtraFeature, Boolean>()
+    private var brain by mutableStateOf("")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        features = Features.of(this)
+        setContent {
+            MayaTheme {
+                SettingsScreen(
+                    brainStatus = brain,
+                    voiceStatus = "How Maya listens and speaks",
+                    isOn = { on[it] ?: false },
+                    onBrain = { LegacyBridge.openBrainSettings(this) },
+                    onVoice = { LegacyBridge.openOldSettings(this, "voice") },
+                    onShowMeHow = { startActivity(FirstRunActivity.replay(this)) },
+                    onToggle = ::toggle,
+                    onSetUp = ::setUp,
+                    onMore = { LegacyBridge.openOldSettings(this, null) },
+                    onAbout = { LegacyBridge.openOldSettings(this, "about") },
+                    onTab = ::tab,
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        for (f in ExtraFeature.entries) on[f] = features.isOn(f)
+        brain = SettingsRules.brainStatus(LegacyBridge.openRouterConnected(), LegacyBridge.openCodeGoConnected())
+    }
+
+    private fun toggle(f: ExtraFeature, value: Boolean) {
+        features.set(f, value)
+        on[f] = value
+        if (value) setUp(f) // switched on: straight to its setup, where there is one
+    }
+
+    /** The existing screen that sets a feature up, if there is one yet. */
+    private fun setUp(f: ExtraFeature) {
+        when (f) {
+            ExtraFeature.BACKGROUND -> LegacyBridge.openOldSettings(this, "background")
+            ExtraFeature.LOCAL_MODELS -> LegacyBridge.openOnPhoneModels(this)
+            ExtraFeature.MORE_AGENTS -> LegacyBridge.openOldSettings(this, "agents")
+            ExtraFeature.MEMORY, ExtraFeature.MINI_APPS -> Unit // TODO(ME-1, MA-1): their screens
+        }
+    }
+
+    private fun tab(t: MainTab) {
+        when (t) {
+            MainTab.HOME -> {
+                startActivity(HomeActivity.open(this).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                overridePendingTransition(0, 0)
+                finish()
+            }
+            MainTab.TASKS -> LegacyBridge.openTasks(this)
+            MainTab.SETTINGS -> Unit
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(
+    brainStatus: String,
+    voiceStatus: String,
+    isOn: (ExtraFeature) -> Boolean,
+    onBrain: () -> Unit,
+    onVoice: () -> Unit,
+    onShowMeHow: () -> Unit,
+    onToggle: (ExtraFeature, Boolean) -> Unit,
+    onSetUp: (ExtraFeature) -> Unit,
+    onMore: () -> Unit,
+    onAbout: () -> Unit,
+    onTab: (MainTab) -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MayaColors.Ground)
+            .safeDrawingPadding(),
+    ) {
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            Text("Settings", style = MaterialTheme.typography.headlineMedium, color = MayaColors.Ink)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MayaShapes.Card)
+                    .background(MayaColors.Surface)
+                    .border(1.dp, MayaColors.Border, MayaShapes.Card),
+            ) {
+                LinkRow(Glyph.SPARKLE, MayaTints.AccentSoft, MayaColors.Accent, "Maya's brain", brainStatus, onBrain)
+                HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))
+                LinkRow(Glyph.MIC, MayaTints.TealSoft, MayaColors.Teal, "Voice", voiceStatus, onVoice)
+                HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))
+                LinkRow(Glyph.PLAY, MayaTints.AmberSoft, MayaTints.AmberLine, "Show me how", "Replay the tour", onShowMeHow)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Extra features", style = MaterialTheme.typography.titleLarge, color = MayaColors.Ink)
+                Text(
+                    "Turn on only what you need. Maya will also offer them when a task needs one.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MayaColors.Quiet,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (f in ExtraFeature.entries) {
+                    val (glyph, _, line) = featureLook(f)
+                    SwitchRow(
+                        title = f.title,
+                        subtitle = f.subtitle,
+                        checked = isOn(f),
+                        onCheckedChange = { onToggle(f, it) },
+                        icon = { GlyphIcon(glyph, line) },
+                    )
+                    if (isOn(f) && SettingsRules.hasSetUp(f)) {
+                        TextButton(onClick = { onSetUp(f) }, modifier = Modifier.padding(start = 8.dp)) {
+                            Text("Set up", color = MayaColors.Accent, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MayaShapes.Card)
+                    .background(MayaColors.Surface)
+                    .border(1.dp, MayaColors.Border, MayaShapes.Card),
+            ) {
+                LinkRow(Glyph.SETTINGS, MayaTints.AccentSoft, MayaColors.Accent, "More settings", "Everything else", onMore)
+                HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))
+                LinkRow(Glyph.HELP, MayaTints.AccentSoft, MayaColors.Accent, "About Maya", null, onAbout)
+            }
+        }
+        MainTabBar(selected = MainTab.SETTINGS, onSelect = onTab)
+    }
+}
+
+private fun featureLook(f: ExtraFeature): Triple<Glyph, Color, Color> = when (f) {
+    ExtraFeature.BACKGROUND -> Triple(Glyph.REPEAT, MayaTints.TealSoft, MayaColors.Teal)
+    ExtraFeature.MEMORY -> Triple(Glyph.SEARCH, MayaTints.AccentSoft, MayaColors.Accent)
+    ExtraFeature.MINI_APPS -> Triple(Glyph.GRID, MayaTints.AmberSoft, MayaTints.AmberLine)
+    ExtraFeature.LOCAL_MODELS -> Triple(Glyph.CHIP, MayaTints.TealSoft, MayaColors.Teal)
+    ExtraFeature.MORE_AGENTS -> Triple(Glyph.PROMPT, MayaTints.AccentSoft, MayaColors.Ink)
+}
+
+@Composable
+private fun LinkRow(glyph: Glyph, bg: Color, line: Color, title: String, subtitle: String?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        IconTile(tint = bg) { GlyphIcon(glyph, line) }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MayaColors.Ink)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+        }
+        GlyphIcon(Glyph.CHEVRON, MayaColors.Quiet, size = 18.dp)
+    }
+}
+
+@Preview(showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun SettingsPreview() {
+    MayaTheme {
+        SettingsScreen("OpenRouter · connected", "How Maya listens and speaks", { false }, {}, {}, {}, { _, _ -> }, {}, {}, {}, {})
+    }
+}

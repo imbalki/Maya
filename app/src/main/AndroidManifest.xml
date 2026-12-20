@@ -81,9 +81,26 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- UX-1: the new guided first run (Kotlin + Compose). Not the launcher yet. -->
+        <!-- UX-1/UX-7: the guided first run (Kotlin + Compose), opened by MainActivity until it's done -->
         <activity
-            android:name=".ui.WelcomeActivity"
+            android:name=".ui.firstrun.FirstRunActivity"
+            android:exported="false" />
+
+        <!-- UX-5: the new Home, Maya's front screen above MainActivity -->
+        <activity
+            android:name=".ui.home.HomeActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- UX-4: explains a missing switch, opens its settings page and resumes the task -->
+        <activity
+            android:name=".ui.permission.PermissionGuideActivity"
+            android:exported="false" />
+
+        <!-- UX-6: the new Settings (Maya's brain, Voice, Show me how, Extra features) -->
+        <activity
+            android:name=".ui.settings.MayaSettingsActivity"
             android:exported="false" />
 
         <activity

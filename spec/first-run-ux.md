@@ -31,7 +31,7 @@ Permission guide: picture, Take me there, returns and resumes the task by itself
 
 ### UX-5
 
-Home shows 3 suggestions, a big mic and one text box; 3 tabs only (Home, Tasks, Settings).
+Home shows a short list of suggestions (five, as in the mockup Main), a big mic and one text box; 3 tabs only (Home, Tasks, Settings).
 
 **Done when:** matches the mockup.
 
@@ -57,11 +57,11 @@ Plain words on everyday screens: no technical terms such as API, MCP or model fi
 
 | ID | State | Date | Evidence |
 |---|---|---|---|
-| UX-1 | in progress | 2026-12-20 | Welcome screen only (`app.maya.ui.WelcomeActivity`, not the launcher yet) |
-| UX-2 | todo | | |
-| UX-3 | todo | | |
-| UX-4 | todo | | |
-| UX-5 | todo | | |
-| UX-6 | todo | | |
-| UX-7 | todo | | |
-| UX-8 | todo | | |
+| UX-1 | built, unit-tested; needs phone test | 2026-12-20 | `ui.firstrun.FirstRunActivity` (launcher's first screen via `MainActivity` + `ui.LaunchRouter`); `LaunchRouterTest`, `FirstRunStateTest` |
+| UX-2 | built, needs phone test | 2026-12-20 | Connect Maya's brain screen calls `ui.firstrun.BrainSignIn` (default: existing OpenRouter sign-in and OpenCode screen). OpenRouter's sign-in still needs the accessibility switch (its answer is taken inside that service): TODO PR-1. OpenCode Go is still a key, after OpenCode is installed: TODO AG-1. `FirstRunStateTest.ux2_*` |
+| UX-3 | built, unit-tested; needs phone test | 2026-12-20 | Start-up notification request removed from `MainActivity`; tasks name their needs (`ui.home.Suggestions`); `PermissionGuideTest.ux3_*`. Typed tasks don't name needs yet: the agent's phone tools still meet the switch when they run (PC module) |
+| UX-4 | built, unit-tested; needs phone test | 2026-12-20 | `ui.permission.PermissionGuideActivity` (picture, Take me there, re-check on return, comes back by itself while the user is in settings); `PermissionGuideTest.ux4_*` |
+| UX-5 | built, unit-tested; needs phone test | 2026-12-20 | `ui.home.HomeActivity`; Tasks opens the existing chat list for now; `HomeAndSettingsTest.ux5_*` |
+| UX-6 | built, unit-tested; needs phone test | 2026-12-20 | `ui.settings.MayaSettingsActivity`, flags in `ui.settings.Features` (file `maya_ux`); switches are flags only for now, the features don't read them yet; `HomeAndSettingsTest.ux6_*` |
+| UX-7 | built, needs phone test | 2026-12-20 | Show me how (new Settings and old Settings' guide link) and Home's help button open `FirstRunActivity.replay` |
+| UX-8 | built, unit-tested | 2026-12-20 | `PlainWordsTest` scans every string literal of the first run, Home, permission guide and Settings |
