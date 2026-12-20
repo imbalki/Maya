@@ -15,7 +15,8 @@ import java.security.SecureRandom
  * `/v1/chat/completions` and `/v1/models` are what agents use. One model at a time: starting one stops the other,
  * and OnPhone's built-in model too.
  *
- * Only [Runtime.LLAMA_CPP] entries start here; `.litertlm` needs LiteRT-LM (LM-4, not in Maya yet).
+ * GGUF entries run on llama-server (a separate process); `.litertlm` entries on LiteRT-LM inside Maya behind
+ * [OpenAiShim] at the same address (LM-4).
  */
 object LocalServer {
     data class Running(val entryId: String, val baseUrl: String, val apiKey: String, val loadSeconds: Double)
@@ -32,13 +33,14 @@ object LocalServer {
     /** Starts [entry] (already downloaded). Returns null when it answers, else what went wrong in plain words. */
     @Synchronized
     fun start(c: Context, entry: ModelEntry, downloader: ModelDownloader): String? {
-        if (entry.runtime != Runtime.LLAMA_CPP) {
-            return "${entry.name} needs another engine (LiteRT-LM) that Maya doesn't have yet. Pick a GGUF model."
+        if (entry.runtime != Runtime.LLAMA_CPP && entry.runtime != Runtime.LITERT_LM) {
+            return "${entry.name} needs an engine Maya doesn't have."
         }
         if (!downloader.isDownloaded(entry)) return "${entry.name} isn't downloaded yet."
-        running?.let { if (it.entryId == entry.id && proc?.isAlive == true) return null }
+        running?.let { if (it.entryId == entry.id && (proc?.isAlive == true || shim != null)) return null }
         stop()
         LocalEngine.stopBuiltIn()
+        if (entry.runtime == Runtime.LITERT_LM) return startLiteRt(entry, downloader)
         LocalEngine.fetch(c)?.let { return "The engine couldn't be downloaded: $it" }
         val engine = LocalEngine.dir(c)
         val model = downloader.file(entry, entry.files.first())
@@ -78,8 +80,41 @@ object LocalServer {
         return "It didn't get ready in 3 minutes."
     }
 
+    /** LM-4: a .litertlm model on LiteRT-LM inside Maya, behind the same OpenAI-style address. */
+    private fun startLiteRt(entry: ModelEntry, downloader: ModelDownloader): String? {
+        val t0 = SystemClock.elapsedRealtime()
+        val key = newKey()
+        return try {
+            val b = LiteRtBackend(downloader.file(entry, entry.files.first()).absolutePath)
+            backend = b
+            shim = OpenAiShim(LocalServerArgs.PORT, key, entry.id, b)
+            running = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0)
+            null
+        } catch (e: Throwable) { // (an engine that can't load the file throws from native code)
+            stop()
+            "The model didn't load: ${e.message ?: e.javaClass.simpleName}. The phone may not have enough free memory: " +
+                "close other apps and try again, or pick a smaller model."
+        }
+    }
+
+    @Volatile
+    private var shim: OpenAiShim? = null
+
+    @Volatile
+    private var backend: LiteRtBackend? = null
+
     @Synchronized
     fun stop() {
+        try {
+            shim?.close()
+        } catch (ignored: Exception) {
+        }
+        shim = null
+        try {
+            backend?.close()
+        } catch (ignored: Exception) {
+        }
+        backend = null
         proc?.let { p ->
             p.destroy()
             try {
@@ -121,7 +156,7 @@ object LocalServer {
         } catch (e: Exception) {
             note = e.message ?: "no answer"
         }
-        val peak = pid()?.let { pid ->
+        val peak = (if (shim != null) "self" else pid()?.toString())?.let { pid ->
             try {
                 LocalServerArgs.peakMemoryBytes(File("/proc/$pid/status").readText())
             } catch (e: Exception) {

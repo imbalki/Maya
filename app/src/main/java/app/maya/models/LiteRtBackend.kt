@@ -1,0 +1,74 @@
+package app.maya.models
+
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * LM-4: a `.litertlm` model (Gemma 4) on Google's LiteRT-LM, CPU backend (the Narzo 20's Mali-G52 isn't a tested GPU
+ * for it). It runs inside Maya's own process, so a model too big for the phone gets Maya closed by Android: the RAM
+ * tiers (LM-1) keep such models out of the list. Each request is a fresh conversation built from the request's
+ * messages (the OpenAI API sends the whole chat each time). Not on the main thread: loading takes seconds.
+ */
+class LiteRtBackend(modelPath: String) : ChatBackend, AutoCloseable {
+    private val engine: Engine = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU()))
+
+    init {
+        engine.initialize()
+    }
+
+    override fun complete(messages: List<ChatMessage>, maxTokens: Int?, onText: (String) -> Unit): String {
+        val split = splitForConversation(messages)
+        val history = split.history.map { if (it.role == "assistant") Message.model(it.content) else Message.user(it.content) }
+        val config = if (split.system.isNotEmpty()) {
+            ConversationConfig(systemInstruction = Contents.of(split.system), initialMessages = history)
+        } else {
+            ConversationConfig(initialMessages = history)
+        }
+        val out = StringBuilder()
+        var error: Throwable? = null
+        val done = CountDownLatch(1)
+        engine.createConversation(config).use { conversation ->
+            conversation.sendMessageAsync(split.last, object : MessageCallback {
+                override fun onMessage(message: Message) {
+                    val piece = message.toString()
+                    out.append(piece)
+                    onText(piece)
+                }
+
+                override fun onDone() {
+                    done.countDown()
+                }
+
+                override fun onError(throwable: Throwable) {
+                    error = throwable
+                    done.countDown()
+                }
+            })
+            if (!done.await(10, TimeUnit.MINUTES)) conversation.cancelProcess()
+        }
+        error?.let { throw it }
+        return out.toString()
+    }
+
+    override fun close() = engine.close()
+}
+
+/** LM-4: the request's messages as LiteRT-LM wants them: one system text, earlier turns, and the message to answer. */
+data class ConversationSplit(val system: String, val history: List<ChatMessage>, val last: String)
+
+/** LM-4: see [ConversationSplit]. Tool results are passed as user text (tool calls aren't mapped yet). */
+fun splitForConversation(messages: List<ChatMessage>): ConversationSplit {
+    val system = messages.filter { it.role == "system" || it.role == "developer" }.joinToString("\n\n") { it.content }
+    val turns = messages.filter { it.role == "user" || it.role == "assistant" || it.role == "tool" }
+        .map { if (it.role == "tool") ChatMessage("user", "Tool result: " + it.content) else it }
+    val lastUser = turns.indexOfLast { it.role == "user" }
+    if (lastUser < 0) return ConversationSplit(system, emptyList(), turns.lastOrNull()?.content ?: "")
+    return ConversationSplit(system, turns.subList(0, lastUser) + turns.subList(lastUser + 1, turns.size), turns[lastUser].content)
+}

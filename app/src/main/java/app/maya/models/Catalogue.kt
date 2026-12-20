@@ -4,14 +4,15 @@ package app.maya.models
 enum class Kind { LLM, VOICE }
 
 /**
- * The engine that can load a file (LM-4). Only [LLAMA_CPP] runs in Maya today (llama.cpp's official Android build,
- * see OnPhone and [LocalServer]); the others are listed so the catalogue is honest about what each file needs.
+ * The engine that can load a file (LM-4). [LLAMA_CPP] (llama.cpp's official Android build, see OnPhone and
+ * [LocalServer]) and [LITERT_LM] run chat models in Maya; the others are listed so the catalogue is honest about what
+ * each file needs.
  */
 enum class Runtime(val json: String) {
     /** GGUF on upstream llama.cpp (Maya pins b12800, newer than the b11556 that Bonsai 2 Q2_0 needs). */
     LLAMA_CPP("llama_cpp"),
 
-    /** `.litertlm` on Google's LiteRT-LM (Gemma 4). Not in Maya yet: see spec LM-4. */
+    /** `.litertlm` on Google's LiteRT-LM (Gemma 4), CPU, inside Maya's process (see LiteRtBackend). */
     LITERT_LM("litert_lm"),
 
     /** GGUF types only PrismML's llama.cpp fork reads (PTQ1_0, PQ2_0). Not offered. */
@@ -81,5 +82,5 @@ fun runtimeOf(fileName: String): Runtime {
     }
 }
 
-/** Runtimes Maya can start today; entries for the others are listed but can't be loaded yet. */
-val RUNNABLE_NOW = setOf(Runtime.LLAMA_CPP)
+/** Chat-model runtimes Maya can start today (LM-4); entries for the others are listed but can't be loaded yet. */
+val RUNNABLE_NOW = setOf(Runtime.LLAMA_CPP, Runtime.LITERT_LM)

@@ -26,27 +26,6 @@ jobs:
       - name: Test the helper on recorded agent output
         run: bash linux/test/run.sh
 
-  # LM-4 open question: which Android version the LiteRT-LM library needs (its AAR manifest's minSdkVersion).
-  # Information only: it never fails the build.
-  litert-lm-probe:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Read LiteRT-LM's minimum Android version from Google Maven
-        run: |
-          base=https://dl.google.com/dl/android/maven2/com/google/ai/edge/litertlm/litertlm-android
-          curl -fsSL "$base/maven-metadata.xml" | tee meta.xml || exit 0
-          for v in $(grep -o '<version>[^<]*</version>' meta.xml | sed 's/<[^>]*>//g' | tail -3); do
-            curl -fsSL -o l.aar "$base/$v/litertlm-android-$v.aar" || continue
-            unzip -o -q l.aar AndroidManifest.xml
-            echo "litertlm-android $v: $(grep -o 'minSdkVersion="[0-9]*"' AndroidManifest.xml)"
-            unzip -l l.aar | grep -E 'jni/.*\.so' | awk '{s+=$1} END {print "native libs bytes:", s}'
-          done
-          unzip -l l.aar | grep -E 'jni/' || true
-          # the public Kotlin API of the newest one (for app.maya.models.LiteRtEngine)
-          unzip -o -q l.aar classes.jar && unzip -l classes.jar | awk '{print $4}' | grep -E '^com/google/ai/edge/litertlm/[A-Za-z]+\.class$' | sed 's/\.class$//' | tr '/' '.' > cls.txt
-          cat cls.txt
-          javap -classpath classes.jar -public $(cat cls.txt) | grep -v '^Compiled' | head -400 || true
-
   apk:
     runs-on: ubuntu-latest
     env:

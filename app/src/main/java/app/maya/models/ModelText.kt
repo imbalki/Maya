@@ -19,10 +19,10 @@ object ModelText {
         Fit.HIDDEN -> "Too big for this phone"
     }
 
-    /** Why a listed model can't be started yet, or null when Maya can run it. */
+    /** What to know about a model's engine before using it, or null when there's nothing to say. */
     fun engineNote(e: ModelEntry): String? = when (e.runtime) {
         Runtime.LLAMA_CPP -> null
-        Runtime.LITERT_LM -> "Needs Google's LiteRT-LM engine, which Maya doesn't have yet. You can download it now."
+        Runtime.LITERT_LM -> "Runs on Google's LiteRT-LM. Text answers only for now: agents can't use tools with it yet."
         Runtime.PRISM_FORK -> "Needs an engine Maya doesn't have."
         Runtime.WHISPER_CPP, Runtime.SHERPA_ONNX -> null
     }

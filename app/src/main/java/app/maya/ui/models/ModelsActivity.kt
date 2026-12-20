@@ -44,7 +44,7 @@ import app.maya.models.ModelEntry
 import app.maya.models.ModelText
 import app.maya.models.OutsideServer
 import app.maya.models.PhoneInfo
-import app.maya.models.Runtime
+import app.maya.models.RUNNABLE_NOW
 import app.maya.models.modelFit
 import app.maya.models.tiers
 import app.maya.ui.components.SwitchRow
@@ -278,7 +278,7 @@ class ModelsActivity : ComponentActivity() {
                 if (!have) {
                     Button(onClick = { confirm.value = e }, shape = MayaShapes.Pill) { Text("Download") }
                 } else {
-                    val canRun = e.kind == Kind.LLM && e.runtime == Runtime.LLAMA_CPP
+                    val canRun = e.kind == Kind.LLM && e.runtime in RUNNABLE_NOW
                     if (canRun && busy[e.id] != true) {
                         if (runningId.value == e.id) {
                             OutlinedButton(onClick = { benchmark(e) }) { Text("Test speed") }
