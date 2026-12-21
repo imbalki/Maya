@@ -57,7 +57,7 @@ class CloudModel(
             val type = con.contentType.orEmpty()
             val reader = BufferedReader(InputStreamReader(con.inputStream, Charsets.UTF_8))
             return reader.use {
-                if (type.contains("event-stream")) readStream(it.lineSequence(), { clock?.firstToken() }) { u -> clock?.usage(u) }
+                if (type.contains("event-stream")) readStream(it.lineSequence(), { u -> clock?.usage(u) }) { clock?.firstToken() }
                 else {
                     clock?.firstToken()
                     plainAnswer(it.readText())
@@ -117,7 +117,7 @@ class CloudModel(
          */
         @JvmStatic
         @JvmOverloads
-        fun readStream(lines: Sequence<String>, first: () -> Unit = {}, usage: (Usage) -> Unit = {}): String {
+        fun readStream(lines: Sequence<String>, usage: (Usage) -> Unit = {}, first: () -> Unit = {}): String {
             val out = StringBuilder()
             var started = false
             for (raw in lines) {

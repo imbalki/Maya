@@ -95,7 +95,7 @@ class CloudModelTest {
             """data: {"choices":[{"delta":{"content":"{}"}}]}""",
             """data: {"choices":[],"usage":{"prompt_tokens":900,"completion_tokens":12,"prompt_tokens_details":{"cached_tokens":700}}}""",
             "data: [DONE]",
-        ), {}) { got = it }
+        ), { got = it })
         assertEquals(CloudModel.Companion.Usage(900, 700, 12), got)
         val lines = mutableListOf<String>()
         val c = LiteClock("quick", { 0L }, { lines += it })
