@@ -37,7 +37,7 @@ class HomeAndSettingsTest {
             assertFalse(x.name, f.isOn(x))
             assertTrue(x.name, f.shouldOffer(x))
         }
-        assertEquals(5, ExtraFeature.entries.size)
+        assertEquals(6, ExtraFeature.entries.size)
     }
 
     @Test
@@ -52,7 +52,8 @@ class HomeAndSettingsTest {
     @Test
     fun ux6_settingsWordsMatchMockup() {
         assertEquals(
-            listOf("Work in the background", "Memory", "Mini apps and widgets", "Models on this phone", "More AI agents"),
+            listOf("Work in the background", "Memory", "Mini apps and widgets", "Models on this phone", "More AI agents",
+                "Answer calls for me"),
             ExtraFeature.entries.map { it.title },
         )
     }

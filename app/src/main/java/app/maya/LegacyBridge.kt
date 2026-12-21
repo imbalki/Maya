@@ -25,6 +25,10 @@ object LegacyBridge {
     @JvmStatic
     fun setWorkInBackground(c: Context, on: Boolean) = Prefs.setBackgroundDefault(c, on)
 
+    /** "Answer calls for me": its switch or a permission changed; Maya starts or stops watching for calls. */
+    @JvmStatic
+    fun callsChanged() = MayaService.callsChanged()
+
     /** UX-4: Background mode is set up (paired), so a background task can use the hidden screen. */
     @JvmStatic
     fun backgroundReady(c: Context): Boolean = Background.setUp(c)

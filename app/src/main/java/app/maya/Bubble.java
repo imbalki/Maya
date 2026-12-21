@@ -70,6 +70,67 @@ final class Bubble implements ChatHub.Listener {
 
     static final String CHOICE_ALWAYS = "always", CHOICE_NEVER = "never";
 
+    /** AP-1, phone test 12: the waiting card on the real screen (overlay) and as a heads-up notification. */
+    private ApprovalAlert alert;
+    private final app.maya.approvals.ApprovalAlertState<Card> alertState = new app.maya.approvals.ApprovalAlertState<>();
+
+    /**
+     * AP-1, phone test 12: shows the card that waits now on top of the real screen and in a heads-up notification, and
+     * takes both down once it ended (answered, or taken down because its task stopped). Cheap: called on every change.
+     */
+    private void syncAlert() {
+        if (root == null) return;
+        if (alert == null) alert = new ApprovalAlert(svc);
+        Card waiting = pendingConfirm != null && shownCard != null && shownCard.open ? shownCard : null;
+        app.maya.approvals.ApprovalAlertState.Change<Card> ch = alertState.sync(waiting, locked);
+        if (ch.getNone()) return;
+        if (ch.getHideOverlay()) alert.hideOverlay();
+        if (ch.getCancel() != null) alert.cancel(ch.getCancel().chat);
+        final Card show = ch.getShowOverlay();
+        if (show != null) {
+            String title = svc.getString(show.options != null ? R.string.card_label_question : R.string.card_label_approval);
+            String contact = show.options != null ? null : show.contact;
+            alert.showOverlay(title, show.text, contact, show.options, new ApprovalAlert.Answers() {
+                private boolean mine() {
+                    return pendingConfirm != null && shownCard == show; // still the card it was drawn for
+                }
+
+                @Override
+                public void allowOnce() {
+                    if (mine() && !asking) answerConfirm(true);
+                }
+
+                @Override
+                public void always() {
+                    if (mine() && !asking) answerChoice(CHOICE_ALWAYS);
+                }
+
+                @Override
+                public void never() {
+                    if (mine() && !asking) answerChoice(CHOICE_NEVER);
+                }
+
+                @Override
+                public void deny() {
+                    if (mine()) answerConfirm(false);
+                }
+
+                @Override
+                public void option(String o) {
+                    if (mine() && asking) answerOption(o);
+                }
+            });
+        }
+        Card n = ch.getNotify();
+        if (n != null) {
+            Sessions.Session s = n.chat == null ? null : sessions.find(n.chat);
+            String who = s != null ? s.label() : n.from != null ? n.from : svc.getString(R.string.app_name);
+            alert.notify(n.chat, svc.getString(R.string.card_locked_title, who), n.text,
+                    n.options != null ? null : n.contact, n.options);
+        }
+        if (ch.getVibrate()) vibrate(250);
+    }
+
 
     private final MayaService svc;
     private final WindowManager wm;
@@ -193,6 +254,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     void remove() {
+        if (alert != null) alert.hideOverlay();
         if (arcs != null) {
             try {
                 wm.removeView(arcs);
@@ -1220,6 +1282,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** The bubble can be turned off in the app; it then only appears for approval cards. */
     void applyEnabled() {
+        syncAlert(); // (locked: the overlay goes, the notification stays)
         if (locked) manualMic.interrupt(); // the mic's recording pauses, also with a card up (the panel stays then)
         if (locked && expanded && pendingConfirm == null) collapse();
         // paused, it stays up (its pill resumes), unless the user dragged it onto ✕ during this pause (issue #72): then
@@ -3009,8 +3072,7 @@ final class Bubble implements ChatHub.Listener {
         else confirmRow.setPaddingRelative(0, 0, 0, 0);
         confirmText.setText(text);
         confirmCard.setVisibility(View.VISIBLE);
-        refreshStatus();
-        vibrate(60);
+        refreshStatus(); // (also puts it on the real screen and in a notification, and buzzes once: syncAlert)
         if (!open) collapse(); // the screen stays free for the step; the pill asks
         // in the chat's own screen the card shows there, with the same buttons: no panel popping up over it (#41)
         else if (!hub.onScreen(cardChat) && !(MainActivity.shown && cardChat != null && Prefs.bubbleHideInApp(svc)
@@ -3267,10 +3329,17 @@ final class Bubble implements ChatHub.Listener {
      * answers only the card it was made for: the one showing now, of that chat and with that text.
      */
     void answerFromNotice(String chat, String text, boolean approved, String option) {
+        answerFromNotice(chat, text, approved, option, null);
+    }
+
+    /** As above; choice (AP-6): Always or Never from the heads-up notification's buttons (ApprovalAlert), or null. */
+    void answerFromNotice(String chat, String text, boolean approved, String option, String choice) {
         if (pendingConfirm == null || shownCard == null || text == null) return;
         if (!java.util.Objects.equals(shownCard.chat, chat) || !shownCard.text.equals(text)) return;
         if (option != null) {
             if (asking && askOptions != null && askOptions.contains(option)) answerOption(option);
+        } else if (!asking && choice != null && shownCard.contact != null) {
+            answerChoice(choice);
         } else if (!asking) {
             answerConfirm(approved);
         }
@@ -3372,6 +3441,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** Pill, face, badge and header from the hub's state. */
     private void refreshStatus() {
+        syncAlert();
         running = hub.runningCount() > 0;
         boolean working = running || controlling;
         if (working && !wasWorking) maybePeek();

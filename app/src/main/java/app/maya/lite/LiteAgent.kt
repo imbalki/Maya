@@ -54,6 +54,14 @@ class LiteAgent(
     private val offered = mutableSetOf<String>()
     private var task = ""
 
+    // PC-2, PC-4, phone test 12: the hidden screen. [lastRaw]: the newest read's text; [hidden]: the app the task
+    // opened is on Maya's hidden screen; [sawApp]: Maya saw an app (or a page) the task opened at work, not blank.
+    private var lastRaw = ""
+    private var hidden = false
+    private var sawApp = false
+    /** Apps told about once this run (HiddenScreen.NOTE). */
+    private val movedApps = mutableSetOf<String>()
+
     /** The task goes on in the browser now (tests). */
     val inBrowser: Boolean get() = web
 
@@ -90,18 +98,23 @@ class LiteAgent(
                     val why = when {
                         lastFailed && !admitsFailure(action.answer) -> "failed"
                         wantsSend(task) && !sent && !admitsFailure(action.answer) -> "unsent"
+                        // AG-1, phone test 12: "use the calculator" answered from the model's own maths
+                        HiddenScreen.wantsApp(task) && !sawApp && !sent && !admitsFailure(action.answer) -> "noapp"
                         else -> null
                     }
                     if (why != null && refused < 1) { // told once; the model may still put it right
                         refused++
-                        steps += LitePrompt.Step(compact(action), if (why == "failed")
-                            "Not finished: your last step didn't work (${LitePrompt.cut(plain(lastWhy), 120)}). Try another way, or use done and say it didn't work."
-                        else "Nothing was sent or called yet. Use send_sms, whatsapp or call, or use done and say why you can't.")
+                        steps += LitePrompt.Step(compact(action), when (why) {
+                            "failed" -> "Not finished: your last step didn't work (${LitePrompt.cut(plain(lastWhy), 120)}). Try another way, or use done and say it didn't work."
+                            "noapp" -> HiddenScreen.NO_APP_SEEN
+                            else -> "Nothing was sent or called yet. Use send_sms, whatsapp or call, or use done and say why you can't."
+                        })
                         continue
                     }
                     return finish(when (why) {
                         "failed" -> "I couldn't finish this. The last step didn't work: " + LitePrompt.cut(plain(lastWhy), 200)
                         "unsent" -> "I couldn't do this: nothing was sent or called."
+                        "noapp" -> HiddenScreen.NO_APP_ANSWER
                         else -> withScreen(action.answer.ifBlank { "Done." }, acted > 0)
                     })
                 }
@@ -122,6 +135,11 @@ class LiteAgent(
                 // the screen as it is after this step: what the model sees next, and what its numbers mean
                 if (action.kind != "ask_ok" && action.kind != "read_screen" && !out.read) {
                     if (web) lookPage() else look()
+                }
+                // AG-1, AP-1, phone test 12: App Lock over the app: the user unlocks it, or it's skipped
+                if (!web && currentApp != null && screen?.let { AppLock.locked(it) } == true && !out.denied) {
+                    if (appLocked(steps)) return
+                    continue
                 }
                 // AG-1, AP-1: an app Maya can't open or use: ask the user about the browser (or the Play Store)
                 val trouble = trouble(action, out)
@@ -147,7 +165,8 @@ class LiteAgent(
                 web = false // (back to the phone's apps)
                 currentApp = x.getString("name")
                 failedTaps = 0
-                plainStep("open_app", JSONObject().put("app", x.getString("name")))
+                sawApp = false
+                openApp(x.getString("name"))
             }
             "open_url" -> plainStep("open_url", JSONObject().put("url", x.getString("url")))
             "read_screen" -> {
@@ -156,6 +175,7 @@ class LiteAgent(
             }
             "tap" -> {
                 val s = screen ?: look()
+                if (AppLock.locked(s)) return Outcome(AppLock.NEVER_TYPE, failed = true)
                 if (x.has("id")) {
                     val item = s.byId(x.getInt("id"))
                         ?: return Outcome("There's no item ${x.getInt("id")} on the screen now. Use an id or a label from the newest list.", failed = true)
@@ -164,11 +184,13 @@ class LiteAgent(
             }
             "tap_text" -> {
                 val s = screen ?: look()
+                if (AppLock.locked(s)) return Outcome(AppLock.NEVER_TYPE, failed = true)
                 val label = x.getString("text")
                 val item = s.find(label) ?: return Outcome("Nothing labelled \"$label\" on the screen now. Use a label or an id from the newest list.", failed = true)
                 guarded(item.label, s.front?.title ?: currentApp ?: "the app") { tapItem(item) }
             }
             "type" -> {
+                if (screen?.let { AppLock.locked(it) } == true) return Outcome(AppLock.NEVER_TYPE, failed = true)
                 val args = JSONObject().put("text", x.getString("text")).put("submit", x.optBoolean("submit"))
                 // the box the model named, else the screen's text box (the focused one first): small models
                 // rarely tap the box before typing
@@ -187,6 +209,92 @@ class LiteAgent(
             "whatsapp" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
             else -> Outcome("Maya doesn't know that step.", failed = true)
         }
+    }
+
+    // ------------------------------------------------------------------ PC-2, PC-4, phone test 12: the hidden screen
+
+    /**
+     * Opens the app. On the hidden screen Maya then reads it (and twice more, a second apart, while it reads blank):
+     * an app that stays blank there, or one remembered as such, moves to the real screen, and Maya says so once.
+     */
+    private fun openApp(name: String): Outcome {
+        val out = plainStep("open_app", JSONObject().put("app", name))
+        hidden = !out.failed && HiddenScreen.onHidden(out.text)
+        if (!hidden) return out
+        val pkg = HiddenScreen.packageOf(out.text)
+        val key = pkg ?: LiteScreen.norm(name)
+        if (phone.hiddenScreenFails(key)) return toRealScreen(name, key, out)
+        var s = look()
+        var tries = 0
+        while (HiddenScreen.blank(lastRaw, s) && tries < HiddenScreen.RETRIES && !stopped()) {
+            try {
+                tool("wait", JSONObject().put("ms", 1000))
+            } catch (e: Exception) {
+            }
+            s = look()
+            tries++
+        }
+        if (stopped()) return out
+        if (!HiddenScreen.blank(lastRaw, s)) return Outcome(READ_MARK + out.text)
+        phone.rememberHiddenScreenFails(key)
+        return toRealScreen(name, key, out)
+    }
+
+    /** The task goes on on the real screen (the chat now works as Watch): the app is opened there again. */
+    private fun toRealScreen(name: String, key: String, opened: Outcome): Outcome {
+        if (movedApps.add(key)) emit(event("maya_step").put("text", HiddenScreen.NOTE))
+        use("use_real_screen", JSONObject().put("why", "doesn't show on the hidden screen on this phone"))
+        hidden = false
+        if (stopped()) return opened
+        val again = plainStep("open_app", JSONObject().put("app", name))
+        look()
+        return Outcome(READ_MARK + if (again.failed) again.text else "Opened $name on the user's screen: it doesn't work " +
+            "on the hidden screen on this phone.", failed = again.failed, denied = again.denied)
+    }
+
+    /**
+     * AG-1, AP-1, phone test 12: App Lock is over [currentApp]. On the hidden screen the app comes to the real one
+     * first (only the user can unlock it). Then the user is asked: unlock it on the screen, or skip. Maya never types
+     * there. True when the run ended (skip, no answer, Stop); false when it goes on, unlocked.
+     */
+    private fun appLocked(steps: MutableList<LitePrompt.Step>): Boolean {
+        val app = currentApp ?: "This app"
+        if (hidden) {
+            use("use_real_screen", JSONObject().put("why", "is locked with App Lock, and only the user can unlock it"))
+            hidden = false
+            if (!stopped()) plainStep("open_app", JSONObject().put("app", app))
+            look()
+            if (screen?.let { AppLock.locked(it) } != true) return false // (it opened unlocked there)
+        }
+        for (round in 0 until 2) {
+            val question = AppLock.question(app)
+            emit(event("maya_step").put("text", question))
+            val r = use("ask", JSONObject().put("question", question).put("options", JSONArray(AppLock.options())))
+            if (stopped()) {
+                stop()
+                return true
+            }
+            when (AppLock.answer(r)) {
+                AppLock.UNLOCKED -> {
+                    val s = look()
+                    if (!AppLock.locked(s)) {
+                        steps += LitePrompt.Step(JSONObject().put("action", "app_lock").put("app", app).toString(),
+                            "The user unlocked $app on the screen. Go on with the task.")
+                        return false
+                    }
+                }
+                AppLock.SKIP -> {
+                    finish("OK, I skipped this: $app is locked with your App Lock.")
+                    return true
+                }
+                else -> {
+                    finish("I stopped: $app is locked with your App Lock, and there was no answer.")
+                    return true
+                }
+            }
+        }
+        finish("I stopped: $app still looks locked with your App Lock.")
+        return true
     }
 
     // ------------------------------------------------------------------ AG-1, AP-1: the browser fallback
@@ -256,6 +364,7 @@ class LiteAgent(
             ""
         })
         page = p
+        if (p.items.isNotEmpty()) sawApp = true // (the browser took the app's place)
         return p
     }
 
@@ -349,6 +458,13 @@ class LiteAgent(
         val who = resolve(contact) ?: return notFound(contact)
         val ok = use("confirm", JSONObject().put("summary", "Call ${who.label}"))
         if (!ok.trim().startsWith("APPROVED", ignoreCase = true)) return Outcome(ok, denied = true)
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        // AP-1, phone test 12: straight from Maya after the OK; the dialer's button only without the permission
+        val direct = phone.directCall(session, who.label, who.number)
+        if (direct.status == Direct.Status.DONE) {
+            emit(event("maya_step").put("text", "Calling ${who.label}."))
+            return Outcome("Calling ${who.label}: the call started.", sent = true)
+        }
         val opened = use("open_url", JSONObject().put("url", "tel:" + who.number))
         if (stepFailed(opened)) return Outcome("Maya couldn't open the phone app: $opened", failed = true)
         val s = look()
@@ -367,6 +483,19 @@ class LiteAgent(
      */
     private fun sendText(contact: String, text: String, whatsapp: Boolean): Outcome {
         val who = resolve(contact) ?: return notFound(contact)
+        if (!whatsapp) { // AP-1, AP-6, phone test 12: straight from Maya after its card, where the permission is given
+            val d = phone.directSms(session, who.name, who.number, text)
+            when (d.status) {
+                Direct.Status.DONE -> {
+                    emit(event("maya_step").put("text", "Sent to ${who.label}."))
+                    return Outcome("Sent to ${who.label}: \"$text\" (Android confirmed it was sent).", sent = true)
+                }
+                Direct.Status.DENIED -> return Outcome(d.text, denied = true)
+                Direct.Status.CHANGES -> return Outcome(d.text, failed = true)
+                Direct.Status.FAILED -> return Outcome(d.text, failed = true)
+                Direct.Status.NO_PERMISSION, Direct.Status.UNSUPPORTED -> Unit // the Messages app, as before
+            }
+        }
         val url = if (whatsapp) {
             val intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
                 ?: return Outcome("WhatsApp needs ${who.label}'s number with its country code (like +91…). Give the number that way.", failed = true)
@@ -419,12 +548,16 @@ class LiteAgent(
 
     /** Reads the screen now (the tool's read: its numbers are the ones a tap uses). */
     private fun look(): LiteScreen {
-        val s = LiteScreen.parse(try {
+        val raw = try {
             if (stopped()) "" else tool("read_screen", JSONObject())
         } catch (e: Exception) {
             ""
-        })
+        }
+        val s = LiteScreen.parse(raw)
+        lastRaw = raw
         screen = s
+        // AG-1, phone test 12: Maya saw the opened app at work (not blank, not its App Lock)
+        if (currentApp != null && !HiddenScreen.blank(raw, s) && !AppLock.locked(s)) sawApp = true
         return s
     }
 
@@ -646,6 +779,24 @@ interface LitePhone {
 
     /** The number in international form ("+919876543210"), or null when Maya can't tell its country. */
     fun international(number: String): String?
+
+    /**
+     * AP-1, phone test 12: places the call itself (Android's call intent), after the user's OK on the card (asked
+     * before this). NO_PERMISSION or UNSUPPORTED: Maya taps the Phone app instead.
+     */
+    fun directCall(session: String, label: String, number: String): Direct = Direct.UNSUPPORTED
+
+    /**
+     * AP-1, AP-6, phone test 12: sends the SMS itself (SmsManager), after its own card (Only this time / Always with
+     * this contact / Never, or the user's stored choice for [name]), and says whether Android sent it.
+     */
+    fun directSms(session: String, name: String?, number: String, text: String): Direct = Direct.UNSUPPORTED
+
+    /** PC-2, phone test 12: was this app (its package, or its name) found blank on the hidden screen before? */
+    fun hiddenScreenFails(app: String): Boolean = false
+
+    /** Remembers that this app reads blank on the hidden screen on this phone. */
+    fun rememberHiddenScreenFails(app: String) {}
 
     companion object {
         @JvmField

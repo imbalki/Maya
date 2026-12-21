@@ -32,6 +32,14 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Bubble bubble;
+    /** "Answer calls for me" (off by default): who's calling, with Answer, Decline and a text back. */
+    private CallWatch callWatch;
+
+    /** The settings screen of "Answer calls for me" changed the switch or a permission: watch for calls, or stop. */
+    static void callsChanged() {
+        MayaService s = instance;
+        if (s != null && s.callWatch != null) s.main.post(() -> s.callWatch.refresh());
+    }
     private ControlIndicator control;
     /** After the user taps Stop on the control indicator, phone actions are refused until then (elapsedRealtime). */
     private volatile long revokedUntil;
@@ -140,6 +148,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(cardReceiver, cards, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(cardReceiver, cards);
         bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
+        if (callWatch != null) callWatch.stop();
+        callWatch = new CallWatch(this);
+        callWatch.refresh();
         if (!Prefs.onboarded(this)) main.postDelayed(this::showGuide, 600);
         // UX-4, phone test 7: a screen that sent the user to turn this service on comes back by itself
         app.maya.ui.permission.ReturnAfterGrant.accessibilityOn(this);
@@ -236,9 +247,13 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         @Override
         public void onReceive(Context c, Intent i) {
             // only Maya's own notification can send this (the receiver isn't exported, the intent names the package)
+            boolean ok = i.getBooleanExtra("ok", false);
+            // AP-1: a yes from the lock screen needs the phone unlocked (Android 12+ asks itself; before, it's ignored
+            // here and the card waits for an answer on the unlocked phone)
+            if (ok && android.os.Build.VERSION.SDK_INT < 31 && getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
             if (bubble != null) bubble.answerFromNotice(i.getStringExtra("chat"), i.getStringExtra("text"),
-                    i.getBooleanExtra("ok", false), i.getStringExtra("option"));
-            Triggers.approvalDone(MayaService.this, i.getStringExtra("chat"));
+                    ok, i.getStringExtra("option"), i.getStringExtra("choice"));
+            if (bubble == null || !bubble.confirming()) Triggers.approvalDone(MayaService.this, i.getStringExtra("chat"));
         }
     };
 
@@ -514,6 +529,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         workNotice.remove();
         if (marks != null) marks.clear();
         if (bubble != null) bubble.remove();
+        if (callWatch != null) callWatch.stop();
         if (control != null) control.end();
         instance = null;
         super.onDestroy();
@@ -1157,7 +1173,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             throws InterruptedException {
         java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
         final String chat = McpServer.CALLER_CHAT.get();
-        long end = System.currentTimeMillis() + ms;
+        long end = ms == Long.MAX_VALUE ? Long.MAX_VALUE : System.currentTimeMillis() + ms;
         while (System.currentTimeMillis() < end) {
             if (done.await(1, TimeUnit.SECONDS)) return true;
             if (gone != null && gone.getAsBoolean()) return false;
@@ -1271,10 +1287,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
         if (rule && cd == 0 && Triggers.locked(this)) return NOT_NOW;
         // (a team member's or a working sub-agent's: in the chat the user talks to, saying who wants it)
+        // AP-1, phone test 12: a card waits until the user answers or the task is stopped (no silent no after 5 minutes);
+        // a notification rule's run still waits a minute after its countdown
         String answer = card(Helpers.cardText(this, chat, shown), Helpers.cardChat(this, chat), cd,
-                rule ? (cd + 60) * 1000L : Math.max(5 * 60_000L, (cd + 60) * 1000L), null, contact);
+                app.maya.approvals.ApprovalAlertState.waitMs(rule, cd), null, contact);
         if (!TIMED_OUT.equals(answer)) return answer;
-        return rule ? NOT_NOW : "DENIED: the user did not answer within 5 minutes. Do not do it.";
+        return rule ? NOT_NOW : "NOT ANSWERED: the card was taken down before the user answered. Do not do it.";
     }
 
     /**
@@ -1358,7 +1376,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         String ended = null;
         try {
             java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
-            long end = System.currentTimeMillis() + waitMs;
+            long end = waitMs == Long.MAX_VALUE ? Long.MAX_VALUE : System.currentTimeMillis() + waitMs;
             while (ended == null && !done.await(1, TimeUnit.SECONDS)) {
                 // AG-1, AP-1, phone test 10: the user's Stop takes a card that waits down, and its answer is a no
                 if (RunStop.isStopped(McpServer.CALLER_CHAT.get()) || RunStop.isStopped(chat))
@@ -1423,7 +1441,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         cardsOpen(chat, 1);
         boolean answered;
         try {
-            answered = awaitAnswer(done, rule ? 60_000L : 5 * 60_000L, stepDone);
+            // AP-1, phone test 12: a question waits for the user too (Stop takes it down), not 5 minutes
+            answered = awaitAnswer(done, app.maya.approvals.ApprovalAlertState.waitMs(rule, 0), stepDone);
         } finally {
             if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
         }
@@ -1436,7 +1455,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             if (step != null) {
                 return step + " Maya saw it and closed the question for them. Call read_screen before going on.";
             }
-            return "NO ANSWER: the user did not answer within " + (rule ? "a minute" : "5 minutes")
+            return "NO ANSWER: " + (rule ? "the user did not answer within a minute" : "the question was taken down before the user answered")
                     + ". Don't guess; stop and ask in your reply.";
         }
         if (answer.get() == null) {

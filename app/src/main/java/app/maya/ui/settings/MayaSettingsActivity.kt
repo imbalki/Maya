@@ -174,6 +174,7 @@ class MayaSettingsActivity : ComponentActivity() {
     private fun toggle(f: ExtraFeature, value: Boolean) {
         features.set(f, value)
         on[f] = value
+        if (f == ExtraFeature.ANSWER_CALLS) LegacyBridge.callsChanged()
         if (value) setUp(f) // switched on: straight to its setup, where there is one
     }
 
@@ -184,6 +185,7 @@ class MayaSettingsActivity : ComponentActivity() {
             // LM-1 phone-test fix: the catalogue sorted by this phone's memory, not the older list
             ExtraFeature.LOCAL_MODELS -> startActivity(Intent(this, ModelsActivity::class.java))
             ExtraFeature.MORE_AGENTS -> LegacyBridge.openOldSettings(this, "agents")
+            ExtraFeature.ANSWER_CALLS -> startActivity(Intent(this, AnswerCallsActivity::class.java))
             ExtraFeature.MEMORY, ExtraFeature.MINI_APPS -> Unit // TODO(ME-1, MA-1): their screens
         }
     }
@@ -302,6 +304,7 @@ private fun featureLook(f: ExtraFeature): Triple<Glyph, Color, Color> = when (f)
     ExtraFeature.MINI_APPS -> Triple(Glyph.GRID, MayaTints.AmberSoft, MayaTints.AmberLine)
     ExtraFeature.LOCAL_MODELS -> Triple(Glyph.CHIP, MayaTints.TealSoft, MayaColors.Teal)
     ExtraFeature.MORE_AGENTS -> Triple(Glyph.PROMPT, MayaTints.AccentSoft, MayaColors.Ink)
+    ExtraFeature.ANSWER_CALLS -> Triple(Glyph.PHONE, MayaTints.TealSoft, MayaColors.Teal)
 }
 
 @Composable

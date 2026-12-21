@@ -31,6 +31,8 @@ enum class ExtraFeature(val key: String, val title: String, val subtitle: String
     MINI_APPS("feature_mini_apps", "Mini apps and widgets", "Small tools Maya builds"),
     LOCAL_MODELS("feature_local_models", "Models on this phone", "Works offline, more private"),
     MORE_AGENTS("feature_more_agents", "More AI agents", "For coding and power users"),
+    // phone test 12 (user request): see who's calling; answer, decline or text back from Maya's notification
+    ANSWER_CALLS("feature_answer_calls", "Answer calls for me", "See who's calling, answer or text back"),
 }
 
 /** Reads and switches the extra features (UX-6). */
@@ -58,7 +60,8 @@ object SettingsRules {
 
     /** Features with a setup screen today (the others are only a switch for now). */
     fun hasSetUp(f: ExtraFeature): Boolean =
-        f == ExtraFeature.BACKGROUND || f == ExtraFeature.LOCAL_MODELS || f == ExtraFeature.MORE_AGENTS
+        f == ExtraFeature.BACKGROUND || f == ExtraFeature.LOCAL_MODELS || f == ExtraFeature.MORE_AGENTS ||
+            f == ExtraFeature.ANSWER_CALLS
 }
 
 /**

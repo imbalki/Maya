@@ -18,7 +18,9 @@ import java.util.concurrent.TimeUnit;
  */
 public class PhoneToolActivity extends Activity {
     static final String CLIPBOARD = "clipboard", PHOTO = "photo", LOCATION_PERMISSION = "location",
-            CALENDAR_PERMISSION = "calendar", CONTACTS_PERMISSION = "contacts";
+            CALENDAR_PERMISSION = "calendar", CONTACTS_PERMISSION = "contacts",
+            // AP-1, phone test 12: calls and SMS straight from Maya after the user's OK (explained first)
+            CALL_PERMISSION = "call", SMS_PERMISSION = "sms";
     private static final int REQ = 7;
 
     private static CompletableFuture<Object> pending;
@@ -70,6 +72,21 @@ public class PhoneToolActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.READ_CALENDAR}, REQ);
         } else if (CONTACTS_PERMISSION.equals(job)) { // AG-1, phone test 9: the light helper's call or text by name
             requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS}, REQ);
+        } else if (CALL_PERMISSION.equals(job) || SMS_PERMISSION.equals(job)) {
+            final boolean call = CALL_PERMISSION.equals(job);
+            // said in Maya's words before Android's own question, so the user knows why and that Maya still asks
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle(call ? "Let Maya place calls?" : "Let Maya send texts?")
+                    .setMessage(call
+                            ? "Then a call you approve on Maya's card starts right away, without Maya tapping through "
+                            + "the Phone app. Maya still asks you before every call."
+                            : "Then a text you approve on Maya's card goes right away, and Maya can tell you if it was "
+                            + "sent. Maya still asks you before every text, unless you chose Always for that contact.")
+                    .setPositiveButton("Continue", (d, w) -> requestPermissions(new String[]{call
+                            ? android.Manifest.permission.CALL_PHONE : android.Manifest.permission.SEND_SMS}, REQ))
+                    .setNegativeButton("Not now", (d, w) -> finish(false))
+                    .setOnCancelListener(d -> finish(false))
+                    .show();
         } else if (!CLIPBOARD.equals(job)) {
             finish(null);
         }

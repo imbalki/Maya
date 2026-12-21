@@ -24,7 +24,7 @@ class SettingsRowTapsTest {
     fun ux6_everyRowTap_neverToggles() {
         for (f in ExtraFeature.entries) taps.rowAction(f)?.invoke()
         assertTrue(toggled.isEmpty())
-        assertEquals(listOf(ExtraFeature.BACKGROUND, ExtraFeature.LOCAL_MODELS, ExtraFeature.MORE_AGENTS), opened)
+        assertEquals(listOf(ExtraFeature.BACKGROUND, ExtraFeature.LOCAL_MODELS, ExtraFeature.MORE_AGENTS, ExtraFeature.ANSWER_CALLS), opened)
     }
 
     @Test

@@ -27,6 +27,15 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- AG-1: the light helper's call or text by a contact's name, asked for the first time it's used -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- AP-1, phone test 12: after the user's OK on Maya's card, a call or an SMS goes straight from Maya (asked the
+         first time, with Maya's own explanation first; refused: Maya taps the Phone or Messages app as before) -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- "Answer calls for me" (off by default): who is calling, and answer, decline or text back from Maya -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- the location tool, asked for the first time it's used (not in the Play build) -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -103,6 +112,11 @@
         <!-- UX-6: the new Settings (Maya's brain, Voice, Show me how, Extra features) -->
         <activity
             android:name=".ui.settings.MayaSettingsActivity"
+            android:exported="false" />
+
+        <!-- "Answer calls for me" (off by default): what it does and the permissions it needs -->
+        <activity
+            android:name=".ui.settings.AnswerCallsActivity"
             android:exported="false" />
 
         <!-- LM-1..6, VO-5: models for this phone (catalogue, downloads, built-in server, own server). Kotlin + Compose. -->

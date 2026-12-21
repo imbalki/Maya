@@ -191,7 +191,9 @@ final class Triggers implements ChatHub.Listener {
 
     private static final long BURST_MS = 3000, HOUR = 3600_000L, RETRY_MS = 60_000L, OLD_MS = 10 * 60_000L;
     private static final int QUEUE_MAX = 30, LOG_MAX = 40;
-    private static final String RESULTS = "rules", APPROVALS = "rules_ok";
+    private static final String RESULTS = "rules";
+    /** The approvals' notification channel (also the heads-up notification of ApprovalAlert). */
+    static final String APPROVALS = "rules_ok";
     private static Triggers instance;
     /** Rule runs going on now, by chat id (the phone tools look them up from their own threads). */
     private static final Map<String, Job> active = new ConcurrentHashMap<>();
@@ -1094,7 +1096,7 @@ final class Triggers implements ChatHub.Listener {
         }
     }
 
-    private static PendingIntent openChat(Context c, String chat) {
+    static PendingIntent openChat(Context c, String chat) {
         return PendingIntent.getActivity(c, chat.hashCode(), new Intent(c, ChatActivity.class).putExtra("id", chat)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

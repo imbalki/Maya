@@ -658,6 +658,13 @@ final class Tools {
         if ("team".equals(name)) return text(Team.tool(svc, McpServer.CALLER_CHAT.get(), a));
         if ("team_change".equals(name)) return text(Team.change(svc, McpServer.CALLER_CHAT.get(), a));
         if ("team_start".equals(name)) return text(Team.start(svc, McpServer.CALLER_CHAT.get(), a));
+        // PC-2, PC-4, phone test 12: Maya's quick helper found an app blank on the hidden screen (realme), or locked with
+        // App Lock (only the user can unlock it): the chat moves to the real screen and works there (Watch)
+        if ("use_real_screen".equals(name)) {
+            if (!Background.onFor(svc, screenKey())) return text("Already working on the user's real screen.");
+            String why = a.optString("why", "").trim();
+            return text(toScreen("the app " + (why.isEmpty() ? "can't be used there" : why)));
+        }
         if (name.startsWith("browser_")) { // the background browser: it doesn't need the phone's screen
             svc.onToolActivity(name, false);
             return browser.call(name, a);
