@@ -150,7 +150,7 @@ object Fallback {
 
     private val CART = Regex("(?i)\\b(add to (cart|basket|bag)|buy now|buy with|place (your )?order|proceed to (buy|checkout|pay)|checkout|pay now)\\b")
     private val SIGN_IN = Regex("(?i)^(sign ?in|log ?in|login|continue with (google|facebook|apple|phone|email)|sign in with .*|log in with .*)$")
-    private val WANTS_BUY = Regex("(?i)\\b(buy|order|purchase|add (it |them |this )?to (my )?(cart|basket|bag)|checkout|pay for)\\b")
+    private val WANTS_BUY = Regex("(?i)\\b(buy|order|purchase|add\\b.{0,40}?\\bto (my |the )?(cart|basket|bag)|checkout|pay for)\\b")
 
     enum class TapRule { OK, NEVER_SIGN_IN, NO_CART, ASK_FIRST }
 
