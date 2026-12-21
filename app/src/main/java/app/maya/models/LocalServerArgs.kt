@@ -20,6 +20,78 @@ object LocalServerArgs {
         else -> 8192
     }
 
+    /**
+     * LM-3, phone test 8: what llama-server is started with. [tokens] is the context; [quantKv] puts the KV cache's
+     * keys and values at 8 bits (`-ctk q8_0 -ctv q8_0`, which needs flash attention, `-fa on`); [estimatedBytes] is
+     * the memory Maya expects the engine to use with it.
+     */
+    data class ContextPick(val tokens: Int, val quantKv: Boolean, val estimatedBytes: Long)
+
+    /** Bytes a weight takes in a GGUF of this quantisation (an estimate, scales included); 0.6 when unknown. */
+    fun bytesPerWeight(quant: String?): Double {
+        val q = quant?.uppercase()?.removePrefix("UD-") ?: return 0.6
+        return when {
+            q == "F32" -> 4.0
+            q == "F16" || q == "BF16" -> 2.0
+            q.startsWith("Q8") -> 1.07
+            q.startsWith("Q6") -> 0.82
+            q.startsWith("Q5") -> 0.69
+            q.startsWith("Q4") || q.startsWith("IQ4") || q == "MXFP4" -> 0.58
+            q.startsWith("Q3") || q.startsWith("IQ3") -> 0.46
+            q == "Q2_0" || q == "PQ2_0" -> 0.28
+            q.startsWith("Q2") || q.startsWith("IQ2") -> 0.34
+            q.startsWith("Q1") || q.startsWith("IQ1") || q == "PTQ1_0" -> 0.15
+            else -> 0.6
+        }
+    }
+
+    /**
+     * KV cache bytes for one token of context, from the model's size: about 90 KB times the square root of its
+     * billions of weights at 16 bits (Qwen3 1.7B: 28 layers x 8 heads x 128 x 2 x 2 bytes = 112 KB; 4B: 147 KB), at
+     * least 24 KB; about half at 8 bits.
+     */
+    fun kvBytesPerToken(modelBytes: Long, quant: String?, quantKv: Boolean): Long {
+        val billions = modelBytes / bytesPerWeight(quant) / 1e9
+        val f16 = maxOf(24_000.0, 90_000.0 * Math.sqrt(billions))
+        return (if (quantKv) f16 * 0.53 else f16).toLong()
+    }
+
+    /** The engine's own buffers besides the weights and the KV cache: 200 MB and 16 KB a token of context. */
+    private fun overhead(tokens: Int): Long = 200L * 1024 * 1024 + 16_000L * tokens
+
+    fun estimateBytes(modelBytes: Long, quant: String?, tokens: Int, quantKv: Boolean): Long =
+        modelBytes + kvBytesPerToken(modelBytes, quant, quantKv) * tokens + overhead(tokens)
+
+    /** OpenCode's tools and instructions take about 11,000 tokens; with room for its answer it needs this much. */
+    const val OPENCODE_NEEDS_TOKENS = 14_000
+
+    /**
+     * LM-3, phone test 8: the context for this model on this phone. OpenCode's prompt (about 11K tokens) didn't fit
+     * the 2,048 a 4 GB phone got. Now: the largest of 8,192 (4 GB phones; 16,384 under 9 GB; 32,768 above), 6,144,
+     * 4,096, 3,072 whose estimated memory stays under the 60% RAM rule (LM-1) and under the RAM free right now plus
+     * a quarter of the phone's (Android closes cached apps for it); 2,048 when none does. The KV cache is at 8 bits
+     * under 9 GB of RAM.
+     */
+    fun pickContext(totalRamBytes: Long, freeRamBytes: Long, modelBytes: Long, quant: String?): ContextPick {
+        val quantKv = totalRamBytes < 9 * GIB
+        val top = when {
+            totalRamBytes < 6 * GIB -> 8192
+            totalRamBytes < 9 * GIB -> 16384
+            else -> 32768
+        }
+        var budget = totalRamBytes * 6 / 10
+        if (freeRamBytes > 0) budget = minOf(budget, freeRamBytes + totalRamBytes / 4)
+        val sizes = listOf(32768, 16384, 12288, 8192, 6144, 4096, 3072).filter { it <= top }
+        for (n in sizes) {
+            val est = estimateBytes(modelBytes, quant, n, quantKv)
+            if (est <= budget) return ContextPick(n, quantKv, est)
+        }
+        return ContextPick(2048, quantKv, estimateBytes(modelBytes, quant, 2048, quantKv))
+    }
+
+    /** "8,192-token context" for the model's row. */
+    fun contextLine(tokens: Int): String = String.format(java.util.Locale.US, "%,d-token context", tokens)
+
     /** CPU threads: 4 at most (the Helio G85 has 2 fast cores and 6 slow ones; more threads only add waiting). */
     fun threadsFor(cores: Int): Int = cores.coerceIn(1, 4)
 
@@ -42,6 +114,16 @@ object LocalServerArgs {
         )
         // a 4 GB phone: the KV cache's keys at 8 bits halve their memory (values need flash attention for that)
         if (smallPhone) cmd += listOf("--cache-type-k", "q8_0")
+        return cmd
+    }
+
+    /**
+     * LM-3, phone test 8: the command with a context chosen by [pickContext]: keys and values at 8 bits with flash
+     * attention (`-ctk q8_0 -ctv q8_0 -fa on`, all in the pinned llama.cpp build) when [ContextPick.quantKv].
+     */
+    fun command(engineDir: File, model: File, alias: String, port: Int, pick: ContextPick, threads: Int): List<String> {
+        val cmd = command(engineDir, model, alias, port, pick.tokens, threads, smallPhone = false).toMutableList()
+        if (pick.quantKv) cmd += listOf("-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on")
         return cmd
     }
 

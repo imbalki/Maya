@@ -803,11 +803,14 @@ final class ChatHub {
         if (!sendingOwn) ses.carriedOn = 0; // (the user's word: the leader may carry on by itself again)
         final int[] run = {-1}; // this run's id, once it has started
         try {
-            // a rule's run works for someone else's message: no shell, files or web, even with Linux tools on
-            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
-                    "ask", ses.id, ses.backend, rule ? "rule" : devArg(ses), forAgent,
-                    model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
-                    lite ? "lite" : "", ses.folder);
+            // AG-1, phone test 8: a model on this phone too small for OpenCode's prompt: Maya's own light helper
+            if (rule || team != null || hasFiles || !ownHelper(ses, ask, lite ? earlier : liteHistory(ses, ses.messages.size(), null))) {
+                // a rule's run works for someone else's message: no shell, files or web, even with Linux tools on
+                Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
+                        "ask", ses.id, ses.backend, rule ? "rule" : devArg(ses), forAgent,
+                        model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
+                        lite ? "lite" : "", ses.folder);
+            }
         } catch (Exception e) {
             heardNow.clear();
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
@@ -860,6 +863,46 @@ final class ChatHub {
         run[0] = ses.runId;
         watch(ses);
         return null;
+    }
+
+    /** Chats told this run that Maya's own helper works for them (said once per chat while Maya runs). */
+    private final java.util.Set<String> ownHelperTold = new java.util.HashSet<>();
+
+    /**
+     * AG-1, LM-3, phone test 8: OpenCode's tools and instructions (about 11,000 tokens) didn't fit the context of a
+     * small model on this phone. When the chat's service is "Model on this phone" and the running model's context is
+     * under what OpenCode needs (LiteRoute), Maya's own light helper does the task: a short prompt and only the phone
+     * tools it needs, called here in Maya (so Guard's cards come as for any agent). True when it took the run.
+     */
+    private boolean ownHelper(Sessions.Session ses, String task, String earlier) {
+        Providers.P p = Providers.of(Models.effective(ses));
+        if (!app.maya.lite.LiteRoute.ownHelper(p == null ? null : p.id, app.maya.lite.LiteModel.runningContext())) return false;
+        final MayaService svc = MayaService.get();
+        if (svc == null) return false; // (the usual run says what's missing)
+        final String id = ses.id;
+        String note = ownHelperTold.add(id) ? app.maya.lite.LiteRoute.SWITCH_NOTE : null;
+        app.maya.lite.LiteAgent.start(id, task, earlier == null ? "" : earlier, note,
+                ev -> main.post(() -> onEvent(ev)),
+                (name, args) -> {
+                    McpServer.CALLER_CHAT.set(id);
+                    McpServer.CALLER_KEY.set(id);
+                    try {
+                        JSONObject r = svc.tools().call(name, args);
+                        JSONArray content = r == null ? null : r.optJSONArray("content");
+                        StringBuilder b = new StringBuilder();
+                        for (int i = 0; content != null && i < content.length(); i++) {
+                            JSONObject c = content.optJSONObject(i);
+                            if (c != null && "text".equals(c.optString("type"))) b.append(c.optString("text")).append('\n');
+                        }
+                        return b.toString().trim();
+                    } catch (Exception e) {
+                        return "ERROR: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+                    } finally {
+                        McpServer.CALLER_CHAT.remove();
+                        McpServer.CALLER_KEY.remove();
+                    }
+                });
+        return true;
     }
 
     /** A run has started: when its agent is slow, the chat says so, and after long enough the run is given up on. */
@@ -978,8 +1021,11 @@ final class ChatHub {
      */
     void adoptDefault(Sessions.Session ses) {
         if (ses == null || ses.running || !ses.messages.isEmpty() || !ses.parent.isEmpty() || !ses.member.isEmpty()) return;
-        if (SetupState.installed(app, ses.backend)) return;
         String def = Prefs.backend(app);
+        // phone test 8: also an installed agent that isn't signed in (the label must follow the agent that answers)
+        java.util.Set<String> ready = new java.util.HashSet<>();
+        if (SetupState.signedIn(app, ses.backend)) ready.add(ses.backend);
+        if (!app.maya.agents.DefaultAgent.shownAgent(ses.backend, true, def, ready).equals(def)) return;
         if (def.equals(ses.backend)) return;
         ses.backend = def;
         ses.model = "";
@@ -2087,6 +2133,12 @@ final class ChatHub {
         if (!ses.running) return;
         MayaService svc = MayaService.get();
         if (svc != null) svc.stopPaused();
+        if (app.maya.lite.LiteAgent.stopRun(ses.id)) { // Maya's own helper (phone test 8): it ends after its step
+            ses.outcome = "stopped";
+            ses.status = app.getString(R.string.hub_stopping);
+            changed();
+            return;
+        }
         try {
             Helper.run(app, "stop", ses.id);
             // set now: the run's own maya_done can arrive before maya_stopped, and must not send the notes

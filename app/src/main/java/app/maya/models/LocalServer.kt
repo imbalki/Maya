@@ -21,7 +21,11 @@ import java.security.SecureRandom
  */
 object LocalServer {
     private const val TAG = "Maya"
-    data class Running(val entryId: String, val baseUrl: String, val apiKey: String, val loadSeconds: Double)
+    /** [context]: the tokens the engine was started with (LM-3, phone test 8: shown on the model's row). */
+    data class Running(
+        val entryId: String, val baseUrl: String, val apiKey: String, val loadSeconds: Double,
+        val context: Int = 2048, val liteRt: Boolean = false,
+    )
 
     @Volatile
     private var proc: Process? = null
@@ -51,9 +55,12 @@ object LocalServer {
         val engine = LocalEngine.dir(c)
         val model = downloader.file(entry, entry.files.first())
         val ram = PhoneInfo.totalRam(c)
+        // LM-3, phone test 8: the context from free RAM and the model (8,192 with an 8-bit KV cache on a 4 GB phone)
+        val pick = LocalServerArgs.pickContext(ram, PhoneInfo.freeRam(c), model.length(), entry.quant)
+        Log.i(TAG, "llama-server context ${pick.tokens}, 8-bit KV ${pick.quantKv}, about ${pick.estimatedBytes / 1048576} MB")
         val cmd = LocalServerArgs.command(
-            engine, model, entry.id, LocalServerArgs.PORT, LocalServerArgs.contextFor(ram),
-            LocalServerArgs.threadsFor(java.lang.Runtime.getRuntime().availableProcessors()), ram < 6L * 1024 * 1024 * 1024,
+            engine, model, entry.id, LocalServerArgs.PORT, pick,
+            LocalServerArgs.threadsFor(java.lang.Runtime.getRuntime().availableProcessors()),
         )
         val key = newKey()
         val log = File(c.cacheDir, "local-server.log")
@@ -80,7 +87,7 @@ object LocalServer {
                     "and try again, or pick a smaller model.\n" + said
             }
             if (healthy()) {
-                val r = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0)
+                val r = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0, pick.tokens)
                 running = r
                 publish(c, entry)
                 return null
@@ -132,7 +139,7 @@ object LocalServer {
         val r = running ?: return
         try {
             app.maya.LocalEngine.publishPhoneModel(
-                c, r.entryId, entry.name, r.baseUrl, r.apiKey, LocalServerArgs.contextFor(PhoneInfo.totalRam(c)),
+                c, r.entryId, entry.name, r.baseUrl, r.apiKey, r.context,
             )
         } catch (e: Exception) {
             Log.w(TAG, "couldn't save the service for agents", e)
@@ -144,10 +151,10 @@ object LocalServer {
         val t0 = SystemClock.elapsedRealtime()
         val key = newKey()
         return try {
-            val b = LiteRtBackend(downloader.file(entry, entry.files.first()).absolutePath)
+            val b = LiteRtBackend(downloader.file(entry, entry.files.first()).absolutePath, LiteRtBackend.MAX_TOKENS)
             backend = b
             shim = OpenAiShim(LocalServerArgs.PORT, key, entry.id, b)
-            running = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0)
+            running = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0, b.maxTokens, liteRt = true)
             null
         } catch (e: Throwable) { // (an engine that can't load the file throws from native code)
             Log.e(TAG, "LiteRT-LM didn't load ${entry.id}", e)

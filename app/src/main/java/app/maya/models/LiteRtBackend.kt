@@ -16,11 +16,24 @@ import java.util.concurrent.TimeUnit
  * tiers (LM-1) keep such models out of the list. Each request is a fresh conversation built from the request's
  * messages (the OpenAI API sends the whole chat each time). Not on the main thread: loading takes seconds.
  */
-class LiteRtBackend(modelPath: String) : ChatBackend, AutoCloseable {
-    private val engine: Engine = Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU()))
+class LiteRtBackend(modelPath: String, requested: Int = MAX_TOKENS) : ChatBackend, AutoCloseable {
+    /**
+     * LM-4, phone test 8: the engine's token limit (prompt and answer together), asked as [requested] (8,192);
+     * when the engine refuses that, the model's own default is used and this is 0 (unknown).
+     */
+    var maxTokens: Int = requested
+        private set
 
-    init {
-        engine.initialize()
+    private val engine: Engine = try {
+        Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), maxNumTokens = requested)).also { it.initialize() }
+    } catch (e: Exception) {
+        maxTokens = 0
+        Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU())).also { it.initialize() }
+    }
+
+    companion object {
+        /** LM-4, phone test 8: at least 8,192 tokens, so a phone task's prompt and steps fit. */
+        const val MAX_TOKENS = 8192
     }
 
     override fun complete(messages: List<ChatMessage>, maxTokens: Int?, onText: (String) -> Unit): String {

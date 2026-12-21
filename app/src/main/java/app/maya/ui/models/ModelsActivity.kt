@@ -36,6 +36,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -266,7 +269,7 @@ class ModelsActivity : ComponentActivity() {
                 val name = entries.firstOrNull { it.id == r.entryId }?.name ?: r.entryId
                 LocalEngine.publishPhoneModel(
                     applicationContext, r.entryId, name, r.baseUrl, r.apiKey,
-                    LocalServerArgs.contextFor(PhoneInfo.totalRam(applicationContext)),
+                    r.context,
                 )
                 "Agents can now pick \"${PhoneModelProvider.NAME}\". It works while the model is running."
             } catch (x: Exception) {
@@ -383,7 +386,12 @@ class ModelsActivity : ComponentActivity() {
             cat.tests.badge(e.id, ram)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MayaColors.Teal) }
             if (e.license.isNotEmpty()) Text("Licence: ${e.license}", style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
             val isRunning = runningId.value == e.id
-            if (isRunning) Text("Running on this phone", style = MaterialTheme.typography.labelLarge, color = MayaColors.Teal)
+            if (isRunning) {
+                // LM-3, phone test 8: the context it runs with, on its row
+                val ctx = LocalServer.running?.takeIf { it.entryId == e.id }?.context ?: 0
+                Text("Running on this phone" + (if (ctx > 0) " · " + LocalServerArgs.contextLine(ctx) else ""),
+                    style = MaterialTheme.typography.labelLarge, color = MayaColors.Teal)
+            }
             if (p != null) {
                 LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                 TextButton(onClick = { cancels[e.id]?.set(true) }, contentPadding = RowPadding) { OneLine("Stop download") }
@@ -495,7 +503,7 @@ class ModelsActivity : ComponentActivity() {
                     Text(ModelText.fitLabel(modelFit(plan.memoryNeedBytes, ram)))
                     if (plan.fit == Fit.MAY_WORK) Text("Close other apps before you use it.")
                     if (!plan.enoughSpace) Text("Not enough free space. Free up ${ModelText.size(plan.downloadBytes + plan.downloadBytes / 10)} first.",
-                        color = MayaColors.Danger)
+                        color = MayaColors.Danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     Text("Use Wi-Fi for big downloads.")
                 }
             },
