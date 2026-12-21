@@ -6,6 +6,7 @@ import app.maya.lite.LiteAgent;
 import app.maya.lite.LiteBoot;
 import app.maya.lite.LiteModel;
 import app.maya.lite.LiteRoute;
+import app.maya.models.LocalServer;
 import app.maya.models.PhoneModelProvider;
 import app.maya.run.RunStop;
 import app.maya.run.SlowModel;
@@ -2182,7 +2183,7 @@ final class ChatHub {
         Prefs.setBusy(app, ses.id, false);
         Providers.P sp = Providers.of(Models.effective(ses));
         // (an agent on the model on this phone: the answer it is writing ends too; llama-server's ends with its client)
-        if (sp != null && PhoneModelProvider.ID.equals(sp.id)) app.maya.models.LocalServer.cancelGeneration();
+        if (sp != null && PhoneModelProvider.ID.equals(sp.id)) LocalServer.cancelGeneration();
         MayaService svc = MayaService.get();
         if (svc != null) svc.stopPaused();
         if (LiteAgent.stopRun(ses.id)) { // Maya's own helper: its model's answer is cancelled now

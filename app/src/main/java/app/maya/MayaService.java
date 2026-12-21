@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.RunStop;
 import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
@@ -1159,7 +1160,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         while (System.currentTimeMillis() < end) {
             if (done.await(1, TimeUnit.SECONDS)) return true;
             if (gone != null && gone.getAsBoolean()) return false;
-            if (app.maya.run.RunStop.isStopped(chat)) return false; // (phone test 10: the user's Stop closes it)
+            if (RunStop.isStopped(chat)) return false; // (phone test 10: the user's Stop closes it)
             if (stop != null && stop.get() != null) return false;
         }
         return false;
@@ -1359,8 +1360,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             long end = System.currentTimeMillis() + waitMs;
             while (ended == null && !done.await(1, TimeUnit.SECONDS)) {
                 // AG-1, AP-1, phone test 10: the user's Stop takes a card that waits down, and its answer is a no
-                if (app.maya.run.RunStop.isStopped(McpServer.CALLER_CHAT.get()) || app.maya.run.RunStop.isStopped(chat))
-                    ended = app.maya.run.RunStop.STOPPED;
+                if (RunStop.isStopped(McpServer.CALLER_CHAT.get()) || RunStop.isStopped(chat))
+                    ended = RunStop.STOPPED;
                 else if (stale != null && stale.getAsBoolean()) ended = STALE;
                 else if (System.currentTimeMillis() >= end || gone != null && gone.getAsBoolean()) ended = TIMED_OUT;
             }
@@ -1429,7 +1430,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (usedScreen) rereadNeeded = true;
         if (!answered) {
             main.post(() -> bubble.cancelConfirm(cb));
-            if (app.maya.run.RunStop.isStopped(chat)) return app.maya.run.RunStop.STOPPED;
+            if (RunStop.isStopped(chat)) return RunStop.STOPPED;
             String step = stepDone == null ? null : stepDone.get();
             if (step != null) {
                 return step + " Maya saw it and closed the question for them. Call read_screen before going on.";
