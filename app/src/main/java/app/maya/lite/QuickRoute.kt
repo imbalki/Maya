@@ -101,16 +101,37 @@ object QuickRoute {
     fun switchedNote(pin: String, agentName: String): String =
         if (pin == PIN_QUICK) "Your next messages in this chat go to $QUICK_NAME."
         else "Your next messages in this chat go to $agentName."
+
+    // AG-1, PR-1 (phone test): no model picked for the quick helper: asked once in the chat, never picked silently
+    private const val MODEL_ASK = "Which model should $QUICK_NAME use? Tap to choose."
+
+    /** The chat's question when no model is picked for the quick helper (this task goes to the agent meanwhile). */
+    @JvmStatic
+    fun modelAskNote(agentName: String): String = "$agentName is doing this. $MODEL_ASK"
+
+    /** Is this chat note that question (the chat makes it tappable, with a short list)? */
+    @JvmStatic
+    fun isModelAsk(text: String?): Boolean = text != null && text.endsWith(MODEL_ASK)
+
+    /** Said after a model was chosen there. */
+    @JvmStatic
+    fun modelChosenNote(model: String): String =
+        "$QUICK_NAME will use $model. You can change it in Settings, under Quick helper."
 }
 
 /**
- * AG-1: the service and model the quick helper uses. The chat's own model when it is an online service with an
- * OpenAI-style address Maya holds the key for; else the model set in Settings ([QuickSettings]); else the first
- * OpenRouter service, with [QuickModels.choose]. OpenCode Go's key lives only in OpenCode's own store (Maya keeps
- * none), so Go chats use the OpenRouter key when there is one.
+ * AG-1, PR-1 (phone test: Maya used Gemini 2.5 Flash Lite while the user had picked DeepSeek): the service and model
+ * the quick helper uses are always the user's own pick. The chat's model when it is an online service with an
+ * OpenAI-style address Maya holds the key for, or an OpenRouter model of the chat's agent ("openrouter/vendor/model",
+ * as OpenCode names them); else the model set in Settings ([QuickSettings]); else the model the user picked for the
+ * service ([Svc.defaultModel], their own pick only). With none of these the choice has no model: Maya asks once in the
+ * chat which one to use, and never picks one silently.
  */
 object QuickService {
-    /** A service as the quick helper sees it ([base]: its OpenAI-style address; [hasKey]: a key is saved, or none is needed). */
+    /**
+     * A service as the quick helper sees it ([base]: its OpenAI-style address; [hasKey]: a key is saved, or none is
+     * needed; [defaultModel]: the model the user picked for this service, "" when they picked none).
+     */
     data class Svc(
         val id: String,
         val name: String,
@@ -124,11 +145,15 @@ object QuickService {
         val openRouter: Boolean get() = base.contains("openrouter.ai", ignoreCase = true)
     }
 
-    data class Choice(val svc: Svc, val model: String)
+    /** [model] "": no model picked anywhere; ask the user ([needsModel]). */
+    data class Choice(val svc: Svc, val model: String) {
+        val needsModel: Boolean get() = model.isBlank()
+    }
 
     /**
-     * [chatRef]: the chat's model as "@id/model" (or a plan model, or ""). [setting]: the model set in Settings as
-     * "@id/model" or a bare OpenRouter model id ("" for the default). Null when no service can be used.
+     * [chatRef]: the chat's model as "@id/model", an agent's own model ("openrouter/vendor/model", a plan model) or "".
+     * [setting]: the model set in Settings as "@id/model" or a bare OpenRouter model id ("" for none). Null when no
+     * service can be used; a choice with no model when none was picked (PR-1: ask, don't pick).
      */
     @JvmStatic
     fun pick(chatRef: String?, setting: String?, services: List<Svc>): Choice? {
@@ -137,18 +162,22 @@ object QuickService {
         ref(chatRef)?.let { (id, model) ->
             usable.firstOrNull { it.id == id }?.let { if (model.isNotBlank()) return Choice(it, model) }
         }
+        val or = usable.firstOrNull { it.openRouter }
+        // the chat's agent runs an OpenRouter model of its own list: the same model, with Maya's OpenRouter key
+        val c = chatRef?.trim().orEmpty()
+        if (or != null && c.startsWith("openrouter/", ignoreCase = true) && c.length > "openrouter/".length) {
+            return Choice(or, c.substring("openrouter/".length))
+        }
         val s = setting?.trim().orEmpty()
         ref(s)?.let { (id, model) ->
             usable.firstOrNull { it.id == id }?.let { if (model.isNotBlank()) return Choice(it, model) }
         }
-        val or = usable.firstOrNull { it.openRouter }
         if (or != null) {
-            val model = if (s.isNotEmpty() && !s.startsWith("@")) s else QuickModels.choose(or.models)
+            val model = if (s.isNotEmpty() && !s.startsWith("@")) s else or.defaultModel
             return Choice(or, model)
         }
-        val any = usable.first()
-        val model = any.defaultModel.ifBlank { any.models.firstOrNull().orEmpty() }
-        return if (model.isBlank()) null else Choice(any, model)
+        val any = usable.firstOrNull { it.defaultModel.isNotBlank() } ?: usable.first()
+        return Choice(any, any.defaultModel)
     }
 
     private fun ref(r: String?): Pair<String, String>? {
@@ -157,9 +186,11 @@ object QuickService {
     }
 }
 
-/** AG-1: the quick helper's default OpenRouter model: fast, cheap, follows a JSON format well, no long thinking. */
+/**
+ * AG-1, PR-1: fast OpenRouter models that follow a JSON format well, offered (never picked) when the user hasn't chosen
+ * a model for the quick helper.
+ */
 object QuickModels {
-    /** Best first; the first one OpenRouter still lists is used (all when the list isn't known yet). */
     val PREFERRED = listOf(
         "google/gemini-2.5-flash-lite",
         "openai/gpt-4.1-mini",
@@ -169,14 +200,12 @@ object QuickModels {
         "meta-llama/llama-3.3-70b-instruct",
     )
 
+    /** A short list to offer: the service's own pick and the chat's first, then fast ones OpenRouter still lists. */
     @JvmStatic
-    val DEFAULT: String get() = PREFERRED.first()
-
-    @JvmStatic
-    fun choose(listed: List<String>): String {
-        if (listed.isEmpty()) return DEFAULT
+    fun suggestions(listed: List<String>, first: List<String> = emptyList(), max: Int = 5): List<String> {
         val set = listed.toHashSet()
-        return PREFERRED.firstOrNull { it in set } ?: DEFAULT
+        val fast = if (set.isEmpty()) PREFERRED else PREFERRED.filter { it in set }
+        return (first.filter { it.isNotBlank() } + fast).distinct().take(max)
     }
 }
 
@@ -200,5 +229,5 @@ object QuickSettings {
     /** The line under "Quick helper" in Settings. */
     @JvmStatic
     fun summary(on: Boolean, model: String): String =
-        if (!on) "Off: every task goes to your agent" else "Phone tasks, fast · " + model.ifBlank { QuickModels.DEFAULT + " (default)" }
+        if (!on) "Off: every task goes to your agent" else "Phone tasks, fast · " + model.ifBlank { "the model you picked for your chat" }
 }

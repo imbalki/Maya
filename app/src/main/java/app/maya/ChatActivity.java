@@ -4730,7 +4730,24 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             case NOTE: { // something that changed in the chat itself (its agent), not a step of a run
                 TextView tv = text(this, text, 12, MUTED);
                 tv.setGravity(Gravity.CENTER);
-                if (app.maya.lite.QuickRoute.isSwitchNote(text)) { // AG-1, UX-8: which helper works, and a one-tap switch
+                if (app.maya.lite.QuickRoute.isModelAsk(text)) { // PR-1: which model the quick helper uses, asked once
+                    tv.setTextColor(ACCENT_TEXT);
+                    tv.setPadding(dp(this, 8), dp(this, 10), dp(this, 8), dp(this, 10));
+                    tv.setBackgroundResource(Ui.ripple(this, false));
+                    tv.setOnClickListener(x -> {
+                        final java.util.List<String> models = hub.quickModelChoices(ses);
+                        if (models.isEmpty()) return;
+                        new android.app.AlertDialog.Builder(this)
+                                .setTitle("Model for the quick helper")
+                                .setItems(models.toArray(new String[0]), (d, which) -> {
+                                    hub.setQuickModel(ses, models.get(which));
+                                    tv.setOnClickListener(null);
+                                    tv.setTextColor(MUTED);
+                                })
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show();
+                    });
+                } else if (app.maya.lite.QuickRoute.isSwitchNote(text)) { // AG-1, UX-8: which helper works, and a one-tap switch
                     tv.setTextColor(ACCENT_TEXT);
                     tv.setPadding(dp(this, 8), dp(this, 10), dp(this, 8), dp(this, 10)); // (a finger-sized target)
                     tv.setBackgroundResource(Ui.ripple(this, false));

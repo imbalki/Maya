@@ -54,33 +54,46 @@ class QuickRouteTest {
     }
 
     private val or = QuickService.Svc("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", true, false,
-        listOf("openai/gpt-4.1-mini", "anthropic/claude-x"), "anthropic/claude-x")
+        listOf("openai/gpt-4.1-mini", "anthropic/claude-x"))
     private val ds = QuickService.Svc("deepseek", "DeepSeek", "https://api.deepseek.com", true, false, listOf("deepseek-chat"), "deepseek-chat")
 
     @Test
-    fun ag1_service_chatModelFirst_thenSetting_thenOpenRouterDefault() {
+    fun pr1_service_chatModelFirst_thenSetting_thenTheUsersOwnPick() {
         // the chat's own online model
         assertEquals("deepseek-chat", QuickService.pick("@deepseek/deepseek-chat", "", listOf(or, ds))!!.model)
-        // a plan model (OpenCode Go: Maya holds no key): the OpenRouter key, with the default fast model
-        val go = QuickService.pick("opencode-go/kimi-k2", "", listOf(or, ds))!!
-        assertEquals("openrouter", go.svc.id)
-        assertEquals("openai/gpt-4.1-mini", go.model) // (the first preferred one OpenRouter lists)
+        // the chat's agent runs an OpenRouter model (OpenCode's "openrouter/…"): the same model, never another
+        val oc = QuickService.pick("openrouter/deepseek/deepseek-v4.1-flash", "", listOf(or, ds))!!
+        assertEquals("openrouter", oc.svc.id)
+        assertEquals("deepseek/deepseek-v4.1-flash", oc.model)
         // the setting: a bare OpenRouter id, or a service's model
         assertEquals("x-ai/grok-fast", QuickService.pick("", "x-ai/grok-fast", listOf(or, ds))!!.model)
         assertEquals("deepseek", QuickService.pick("", "@deepseek/deepseek-chat", listOf(or, ds))!!.svc.id)
+        // the model the user picked for OpenRouter
+        assertEquals("qwen/qwen3-max", QuickService.pick("", "", listOf(or.copy(defaultModel = "qwen/qwen3-max")))!!.model)
         // no key, switched off, or nothing at all: none
         assertNull(QuickService.pick("", "", listOf(or.copy(hasKey = false))))
         assertNull(QuickService.pick("", "", listOf(or.copy(off = true))))
         assertNull(QuickService.pick("", "", emptyList()))
-        // another service alone: its own default model
+        // another service alone, with the user's pick for it
         assertEquals("deepseek-chat", QuickService.pick("", "", listOf(ds))!!.model)
     }
 
     @Test
-    fun ag1_defaultModel_isAFastOneOpenRouterStillLists() {
-        assertEquals(QuickModels.DEFAULT, QuickModels.choose(emptyList()))
-        assertEquals("google/gemini-2.5-flash-lite", QuickModels.DEFAULT)
-        assertEquals("openai/gpt-4o-mini", QuickModels.choose(listOf("x/y", "openai/gpt-4o-mini")))
-        assertEquals(QuickModels.DEFAULT, QuickModels.choose(listOf("x/y")))
+    fun pr1_noModelPicked_asksInsteadOfPicking() {
+        // a plan model (OpenCode Go: Maya holds no key) and nothing picked for OpenRouter: no silent default
+        val go = QuickService.pick("opencode-go/kimi-k2", "", listOf(or))!!
+        assertTrue(go.needsModel)
+        assertEquals("", go.model)
+        assertTrue(QuickService.pick("", "", listOf(ds.copy(defaultModel = "")))!!.needsModel)
+        assertTrue(QuickRoute.isModelAsk(QuickRoute.modelAskNote("OpenCode")))
+        assertFalse(QuickRoute.isSwitchNote(QuickRoute.modelAskNote("OpenCode")))
+        assertFalse(QuickRoute.isModelAsk(QuickRoute.quickNote("OpenCode")))
+    }
+
+    @Test
+    fun pr1_shortList_chatModelFirst_thenFastOnesStillListed() {
+        assertEquals(listOf("openai/gpt-4o-mini"), QuickModels.suggestions(listOf("x/y", "openai/gpt-4o-mini")))
+        assertEquals(listOf("deepseek/v4", "openai/gpt-4o-mini"), QuickModels.suggestions(listOf("openai/gpt-4o-mini"), listOf("deepseek/v4")))
+        assertEquals(5, QuickModels.suggestions(emptyList()).size)
     }
 }

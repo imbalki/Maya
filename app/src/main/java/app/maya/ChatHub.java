@@ -971,12 +971,8 @@ final class ChatHub {
                 JSONObject m = q.models.optJSONObject(i);
                 if (m != null) models.add(m.optString("id"));
             }
-            String def = "";
-            try {
-                def = q.defaultModel();
-            } catch (Exception ignored) {
-            }
-            out.add(new QuickService.Svc(q.id, q.name, q.openai, key, q.off, models, def == null ? "" : def));
+            // PR-1: only the model the user picked for the service, never its first listed one
+            out.add(new QuickService.Svc(q.id, q.name, q.openai, key, q.off, models, q.model == null ? "" : q.model));
         }
         return out;
     }
@@ -997,6 +993,16 @@ final class ChatHub {
         quickRun = false;
         if (!ses.parent.isEmpty()) return false; // (a team member's or sub-agent's chat: always its agent)
         QuickService.Choice choice = quickChoice(ses);
+        // PR-1 (phone test): no model picked anywhere: this task goes to the agent, and the chat asks once which
+        // model the quick helper should use (a short list on a tap), instead of Maya picking one silently
+        if (choice != null && choice.getNeedsModel()) {
+            if (QuickRoute.decide(task, ses.helper, true) == QuickRoute.Helper.QUICK && quickModelAsked.add(ses.id)) {
+                quickAskSvc = choice.getSvc();
+                helperNote = QuickRoute.modelAskNote(agentName(ses));
+                helperNoteIsSwitch = true;
+            }
+            choice = null;
+        }
         QuickRoute.Helper h = QuickRoute.decide(task, ses.helper, choice != null);
         String was = lastHelper.put(ses.id, h == QuickRoute.Helper.QUICK ? "quick" : "agent");
         if (h != QuickRoute.Helper.QUICK) {
@@ -1023,6 +1029,31 @@ final class ChatHub {
                 new LitePhoneImpl(app),
                 choice.getSvc().getBase(), key, choice.getModel());
         return true;
+    }
+
+    /** PR-1: chats asked which model the quick helper should use (once each while Maya runs). */
+    private final java.util.Set<String> quickModelAsked = new java.util.HashSet<>();
+    /** The service that question was about (its models make the short list). */
+    private QuickService.Svc quickAskSvc;
+
+    /** PR-1: the short list of models offered on that question: the chat's model first, then fast ones still listed. */
+    java.util.List<String> quickModelChoices(Sessions.Session ses) {
+        java.util.List<String> first = new ArrayList<>();
+        String eff = ses == null ? "" : Models.effective(ses);
+        if (eff != null && eff.startsWith("@") && eff.indexOf('/') > 0) first.add(Providers.model(eff));
+        QuickService.Svc svc = quickAskSvc;
+        return app.maya.lite.QuickModels.suggestions(svc == null ? java.util.Collections.<String>emptyList() : svc.getModels(), first, 5);
+    }
+
+    /** PR-1: the user chose the quick helper's model on the chat's question. Main thread. */
+    void setQuickModel(Sessions.Session ses, String model) {
+        if (ses == null || model == null || model.trim().isEmpty()) return;
+        QuickService.Svc svc = quickAskSvc;
+        String m = model.trim();
+        QuickSettings.set(app, true, svc == null || svc.getOpenRouter() ? m : "@" + svc.getId() + "/" + m);
+        add(ses, Bubble.Kind.NOTE, QuickRoute.modelChosenNote(m));
+        sessions.save(ses);
+        changed();
     }
 
     /** One of Maya's phone tools for a helper's step in chat [id] (as an agent's call through MCP would be). */

@@ -97,7 +97,7 @@ class MayaSettingsActivity : ComponentActivity() {
 
     /**
      * AG-1: the quick helper's setting: on or off, and its model (an OpenRouter model id, or "@service/model" for
-     * another service; empty: the default, [QuickModels.DEFAULT]).
+     * another service; empty: the model picked for the chat, PR-1).
      */
     private fun editQuick() {
         val pad = (20 * resources.displayMetrics.density).toInt()
@@ -111,12 +111,13 @@ class MayaSettingsActivity : ComponentActivity() {
         }
         val info = android.widget.TextView(this).apply {
             text = "Opening apps, tapping, calls, texts and searches go straight to an online model: much faster. " +
-                "Coding and building still go to your agent. Model (empty for the default, " + QuickModels.DEFAULT + "):"
+                "Coding and building still go to your agent. Model (empty: the one you picked for your chat; " +
+                "if none is picked, Maya asks you in the chat):"
             setPadding(0, pad / 2, 0, pad / 4)
         }
         val model = android.widget.EditText(this).apply {
             setSingleLine(true)
-            hint = QuickModels.DEFAULT
+            hint = "e.g. " + QuickModels.PREFERRED.first()
             setText(QuickSettings.model(this@MayaSettingsActivity))
         }
         box.addView(on)
@@ -129,7 +130,7 @@ class MayaSettingsActivity : ComponentActivity() {
                 QuickSettings.set(this, on.isChecked, model.text.toString())
                 quick = QuickSettings.summary(on.isChecked, model.text.toString().trim())
             }
-            .setNeutralButton("Use default") { _, _ ->
+            .setNeutralButton("Use my chat's model") { _, _ ->
                 QuickSettings.set(this, on.isChecked, "")
                 quick = QuickSettings.summary(on.isChecked, "")
             }
