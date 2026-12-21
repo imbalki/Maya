@@ -51,4 +51,8 @@ object LiteModel {
     /** The running model's context, 0 when none runs. */
     @JvmStatic
     fun runningContext(): Int = LocalServer.running?.context ?: 0
+
+    /** Is the running model on LiteRT-LM (phone test 9: the light helper, whatever its context)? */
+    @JvmStatic
+    fun runningLiteRt(): Boolean = LocalServer.running?.liteRt == true
 }

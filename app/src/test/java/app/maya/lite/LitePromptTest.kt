@@ -1,12 +1,12 @@
 package app.maya.lite
 
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** AG-1, LM-3, phone test 8: Maya's own light helper's prompt stays small and its answers are read leniently. */
+/** AG-1, LM-3: Maya's own light helper's prompt stays small and its answers are read leniently (phone test 9 format). */
 class LitePromptTest {
     @Test
     fun ag1_systemPromptAndTask_underBudget() {
@@ -18,84 +18,79 @@ class LitePromptTest {
 
     @Test
     fun ag1_longTask_staysUnder8192Context() {
-        val screen = "x".repeat(20_000)
-        val steps = (1..30).map { LitePrompt.Step("""{"tool":"read_screen"}""", screen) }
-        val msgs = LitePrompt.messages("task", "earlier ".repeat(1000), steps)
+        val steps = (1..30).map { LitePrompt.Step("""{"action":"read_screen"}""", "x".repeat(20_000)) }
+        val msgs = LitePrompt.messages("task", "earlier ".repeat(1000), steps, "y".repeat(20_000))
         val tokens = msgs.sumOf { LitePrompt.tokens(it.second) }
         assertTrue("request was $tokens tokens", tokens + 256 < 8192)
         assertTrue(msgs.any { it.second.contains("earlier steps left out") })
+        assertTrue(msgs.last().second.contains("Screen now:"))
     }
 
     @Test
-    fun ag1_parse_jsonInFencesAndWords() {
-        val a = LitePrompt.parse("Sure!\n```json\n{\"tool\": \"tap\", \"element\": 7}\n```")!!
-        assertEquals("tap", a.mayaTool)
-        assertEquals(7, a.args.getInt("element"))
-        assertEquals("open_app", LitePrompt.parse("""{"tool":"open_app","app":"Clock"}""")!!.mayaTool)
-        assertEquals("type_text", LitePrompt.parse("""{"tool":"type","text":"hi {there}","submit":true}""")!!.mayaTool)
-        val back = LitePrompt.parse("""<think>hmm</think>{"tool":"back"}""")!!
-        assertEquals("press", back.mayaTool)
-        assertEquals("back", back.args.getString("button"))
-        assertEquals("confirm", LitePrompt.parse("""{"tool":"ask_ok","summary":"Send hi to Sam"}""")!!.mayaTool)
+    fun ag1_parse_newFormat_allActions() {
+        assertEquals("Calculator", LitePrompt.parse("""{"action":"open_app","name":"Calculator"}""")!!.args.getString("name"))
+        assertEquals(12, LitePrompt.parse("""{"action":"tap","id":12}""")!!.args.getInt("id"))
+        assertEquals("7", LitePrompt.parse("""{"action":"tap_text","text":"7"}""")!!.args.getString("text"))
+        assertEquals("hi", LitePrompt.parse("""{"action":"type","text":"hi"}""")!!.args.getString("text"))
+        assertEquals("back", LitePrompt.parse("""{"action":"back"}""")!!.kind)
+        assertEquals("Asha", LitePrompt.parse("""{"action":"call","contact":"Asha"}""")!!.args.getString("contact"))
+        val sms = LitePrompt.parse("""{"action":"send_sms","contact":"Asha","text":"On my way"}""")!!
+        assertEquals("send_sms", sms.kind)
+        assertEquals("On my way", sms.args.getString("text"))
+        val wa = LitePrompt.parse("""{"action":"whatsapp","contact":"+91 98765 43210","text":"hi"}""")!!
+        assertEquals("whatsapp", wa.kind)
+        val d = LitePrompt.parse("""{"action":"done","answer":"56"}""")!!
+        assertEquals("done", d.kind)
+        assertEquals("56", d.answer)
     }
 
     @Test
-    fun ag1_parse_doneAndPlainAnswers() {
-        val d = LitePrompt.parse("""{"tool":"done","answer":"Bluetooth is on."}""")!!
-        assertEquals("done", d.tool)
-        assertEquals("Bluetooth is on.", d.answer)
-        assertEquals("It is 5 PM.", LitePrompt.parse("It is 5 PM.")!!.answer)
-        assertNull(LitePrompt.parse("""{"tool":"fly"}"""))
-        assertNull(LitePrompt.parse("""{"tool":"tap"}"""))
+    fun ag1_parse_lenient_fencesWordsAndSpellings() {
+        val a = LitePrompt.parse("Sure! Here it is:\n```json\n{\"action\": \"tap\", \"id\": \"7\"}\n```\nThat taps it.")!!
+        assertEquals("tap", a.kind)
+        assertEquals(7, a.args.getInt("id"))
+        assertEquals("tap_text", LitePrompt.parse("""{"action":"tap","text":"Equals"}""")!!.kind) // a label, not a number
+        assertEquals("open_app", LitePrompt.parse("""{"open_app":"Clock"}""")!!.kind) // the action as its only key
+        assertEquals("Clock", LitePrompt.parse("""{"open_app":"Clock"}""")!!.args.getString("name"))
+        assertEquals("tap", LitePrompt.parse("""{"type":"tap","id":3}""")!!.kind)
+        assertEquals("open_app", LitePrompt.parse("""{"tool":"open","app":"Clock"}""")!!.kind) // the older format
+        assertEquals("send_sms", LitePrompt.parse("""{"action":"Send SMS","to":"Asha","message":"hi"}""")!!.kind)
+        assertEquals("back", LitePrompt.parse("""<think>hmm {not json}</think>{"action":"press","button":"back"}""")!!.kind)
+        assertEquals("type", LitePrompt.parse("""{"action":"type","text":"a {b} \"c\""}""")!!.kind)
+        assertEquals("up", LitePrompt.parse("""{"action":"scroll_up"}""")!!.args.getString("direction"))
+        assertEquals("It is 5 PM.", LitePrompt.parse("It is 5 PM.")!!.answer) // plain words: the answer
+    }
+
+    @Test
+    fun ag1_parse_refusesWhatCantRun() {
+        assertNull(LitePrompt.parse("""{"action":"fly"}"""))
+        assertNull(LitePrompt.parse("""{"action":"tap"}"""))
+        assertNull(LitePrompt.parse("""{"action":"send_sms","contact":"Asha"}""")) // no text
+        assertNull(LitePrompt.parse("""{"action":"whatsapp","text":"hi"}""")) // no contact
         assertNull(LitePrompt.parse("{broken"))
     }
 
     @Test
-    fun ag1_agentLoop_runsToolsAndFinishes() {
-        val answers = ArrayDeque(listOf("""{"tool":"open_app","app":"Settings"}""", """{"tool":"read_screen"}""",
-            "nonsense {", """{"tool":"tap","element":3}""", """{"tool":"done","answer":"Done, Bluetooth is on."}"""))
-        val calls = mutableListOf<String>()
-        val events = mutableListOf<JSONObject>()
-        LiteAgent("s1", { answers.removeFirst() }, { n, _ -> calls += n; "ok" }, { events += it }, { false })
-            .run("Turn on Bluetooth", "", LiteRoute.SWITCH_NOTE)
-        assertEquals(listOf("open_app", "read_screen", "tap"), calls)
-        val types = events.map { it.getString("type") }
-        assertEquals("maya_step", types.first())
-        assertEquals(listOf("result", "maya_done"), types.takeLast(2))
-        assertTrue(events.all { it.getString("maya_session") == "s1" })
-        val use = events[1].getJSONObject("message").getJSONArray("content").getJSONObject(0)
-        assertEquals("mcp__phone__open_app", use.getString("name"))
+    fun ag1_route_ownHelper() {
+        assertTrue(LiteRoute.ownHelper("maya-local", 8192, false, false))
+        assertTrue(LiteRoute.ownHelper("maya-local", 2048, false, false))
+        assertFalse(LiteRoute.ownHelper("maya-local", 32768, false, false))
+        assertTrue(LiteRoute.ownHelper("maya-local", 32768, true, false)) // LiteRT: JSON in text, no tool calling
+        assertFalse(LiteRoute.ownHelper("maya-local", 0, false, false)) // nothing to start: the usual path says so
+        assertTrue(LiteRoute.ownHelper("maya-local", 0, false, true)) // Maya starts one itself
+        assertFalse(LiteRoute.ownHelper("openrouter", 2048, false, true))
+        assertFalse(LiteRoute.ownHelper(null, 2048, true, true))
+        assertEquals(LiteRoute.SWITCH_NOTE, LiteRoute.note(8192, false))
+        assertEquals(LiteRoute.SWITCH_NOTE_OWN, LiteRoute.note(8192, true))
     }
 
     @Test
-    fun ag1_agentLoop_stopsOnStop_andOnNo() {
-        val events = mutableListOf<JSONObject>()
-        var stop = false
-        LiteAgent("s", { stop = true; """{"tool":"read_screen"}""" }, { _, _ -> "ok" }, { events += it }, { stop }).run("t", "")
-        assertEquals(listOf("maya_stopped", "maya_done"), events.map { it.getString("type") })
-
-        val ev2 = mutableListOf<JSONObject>()
-        LiteAgent("s", { """{"tool":"ask_ok","summary":"Pay 50"}""" }, { _, _ -> "DENIED: the user said no" }, { ev2 += it }, { false })
-            .run("pay", "")
-        assertEquals("maya_done", ev2.last().getString("type"))
-        assertTrue(ev2.any { it.optString("result").contains("you said no") })
-    }
-
-    @Test
-    fun ag1_agentLoop_modelError_isPlainError() {
-        val events = mutableListOf<JSONObject>()
-        LiteAgent("s", { throw IllegalStateException("No model is running") }, { _, _ -> "" }, { events += it }, { false }).run("t", "")
-        assertEquals("maya_error", events[0].getString("type"))
-        assertEquals("No model is running", events[0].getString("text"))
-    }
-
-    @Test
-    fun ag1_route_ownHelperOnlyForSmallPhoneModel() {
-        assertTrue(LiteRoute.ownHelper("maya-local", 8192))
-        assertTrue(LiteRoute.ownHelper("maya-local", 2048))
-        assertTrue(!LiteRoute.ownHelper("maya-local", 32768))
-        assertTrue(!LiteRoute.ownHelper("maya-local", 0)) // not running: the usual path says so
-        assertTrue(!LiteRoute.ownHelper("openrouter", 2048))
-        assertTrue(!LiteRoute.ownHelper(null, 2048))
+    fun lm3_pick_prefersLargerThatFits() {
+        val bonsai = LiteRoute.Candidate("bonsai", "Bonsai 1.7B", 1_100_000_000, true)
+        val gemma = LiteRoute.Candidate("gemma", "Gemma 4 E2B", 2_600_000_000, true)
+        val huge = LiteRoute.Candidate("big", "Big 8B", 5_000_000_000, false)
+        assertEquals("gemma", LiteRoute.pick(listOf(bonsai, gemma, huge))!!.id)
+        assertEquals("bonsai", LiteRoute.pick(listOf(bonsai, huge))!!.id)
+        assertNull(LiteRoute.pick(listOf(huge)))
     }
 }

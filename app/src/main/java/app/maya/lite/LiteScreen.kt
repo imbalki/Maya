@@ -1,0 +1,193 @@
+package app.maya.lite
+
+import java.text.Normalizer
+import java.util.Locale
+
+/**
+ * AG-1, phone test 9: one read of the screen (the text Maya's read_screen tool gives), as items the light helper can
+ * act on. The item numbers are read_screen's own, so a tap by number goes to the node of this very read; a tap by
+ * label ([find]) picks the item whose words match; every item keeps its centre, for a tap where the node itself
+ * takes none.
+ */
+class LiteScreen private constructor(val items: List<Item>, val windows: List<Window>) {
+    data class Window(val kind: String, val pkg: String?, val title: String?, val active: Boolean, val unreadable: Boolean)
+
+    data class Item(
+        val id: Int,
+        val cls: String,
+        val text: String,
+        val desc: String,
+        val hint: String,
+        val x: Int,
+        val y: Int,
+        val flags: Set<String>,
+        /** The window it is in ([windows]' index). */
+        val window: Int,
+        val covered: Boolean,
+    ) {
+        val label: String get() = text.ifEmpty { desc }
+        val clickable: Boolean get() = "click" in flags
+        val editable: Boolean get() = "edit" in flags
+        val enabled: Boolean get() = "disabled" !in flags
+    }
+
+    fun byId(id: Int): Item? = items.firstOrNull { it.id == id }
+
+    /** Items Maya may act on: not in Maya's own windows (the bubble, its cards), enabled, not covered. */
+    private val usable: List<Item>
+        get() = items.filter { it.enabled && !it.covered && windows.getOrNull(it.window)?.pkg?.startsWith(OWN) != true }
+
+    /** The app window in front (the active one, else the last application window), or null. */
+    val front: Window? get() = windows.lastOrNull { it.active && it.kind == "App" } ?: windows.lastOrNull { it.kind == "App" }
+
+    /** Only windows Maya can't read are on the screen (realme's Settings, a protected app). */
+    val unreadable: Boolean get() = items.isEmpty() && windows.any { it.unreadable }
+
+    /**
+     * The item to tap for a label the model gave: the same words first (case, accents and spacing don't matter),
+     * then an item whose words start with it, then one that holds it (labels of three letters or more only, so "7"
+     * never taps "17"). Clickable, enabled items in the app in front win a tie. Null when none matches.
+     */
+    fun find(label: String): Item? {
+        val want = norm(label)
+        if (want.isEmpty()) return null
+        val all = usable
+        fun best(m: (Item) -> Boolean): Item? = all.filter(m).maxByOrNull { score(it) }
+        return best { norm(it.text) == want || norm(it.desc) == want }
+            ?: best { norm(it.hint) == want }
+            ?: if (want.length < 3) null else best { norm(it.text).startsWith(want) || norm(it.desc).startsWith(want) }
+                ?: best { norm(it.text).contains(want) || norm(it.desc).contains(want) }
+    }
+
+    private fun score(it: Item): Int {
+        var s = 0
+        if (it.clickable) s += 4
+        val w = windows.getOrNull(it.window)
+        if (w != null && w.kind == "App") s += 2
+        if (w != null && w.active) s += 1
+        return s
+    }
+
+    /** The first text box (focused first), or null. */
+    fun textBox(): Item? = usable.filter { it.editable }.let { e -> e.firstOrNull { "focused" in it.flags } ?: e.firstOrNull() }
+
+    /** A Send button (by its words: Send, Send message, Send SMS), or null. */
+    fun sendButton(): Item? = usable.filter { !it.editable && SEND.matches(norm(it.label)) }
+        .maxByOrNull { score(it) }
+
+    /** The dialer's call button (Call, Dial, Voice call), or null. */
+    fun callButton(): Item? = usable.filter { !it.editable && CALL.matches(norm(it.label)) }
+        .maxByOrNull { score(it) }
+
+    /** Does any item show these words (a sent message in the conversation, a result)? */
+    fun shows(words: String): Boolean {
+        val w = norm(words)
+        return w.isNotEmpty() && items.any { !it.editable && (norm(it.text).contains(w) || norm(it.desc).contains(w)) }
+    }
+
+    /** Does a text box still hold these words (the message wasn't sent)? */
+    fun boxHolds(words: String): Boolean {
+        val w = norm(words)
+        return w.isNotEmpty() && items.any { it.editable && "hint" !in it.flags && norm(it.text).contains(w) }
+    }
+
+    /**
+     * The screen as the model reads it: the app in front, then one short line an item ("12: "7" button"). Items
+     * with no words and no use are left out; the list stops at [max] characters.
+     */
+    fun compact(max: Int = LitePrompt.SCREEN_CHARS): String {
+        val b = StringBuilder()
+        front?.let { b.append("App: ").append(it.title ?: it.pkg ?: "?").append('\n') }
+        if (items.isEmpty()) {
+            b.append(if (unreadable) "(Maya can't read this screen. Try back, or open_app.)" else "(Nothing on the screen.)")
+            return b.toString()
+        }
+        for (it in items) {
+            if (windows.getOrNull(it.window)?.pkg?.startsWith(OWN) == true) continue // (Maya's own bubble and cards)
+            val words = it.label
+            val kind = when {
+                it.editable -> "text box"
+                it.cls.contains("Button", true) || it.clickable -> "button"
+                "checked" in it.flags -> "on"
+                "unchecked" in it.flags -> "off"
+                else -> ""
+            }
+            if (words.isEmpty() && !it.editable && !it.clickable) continue
+            val line = StringBuilder().append(it.id).append(": ")
+            if (words.isNotEmpty()) line.append('"').append(words.take(60)).append('"') else line.append("(no label)")
+            if (it.editable && it.hint.isNotEmpty() && words != it.hint) line.append(" hint \"").append(it.hint.take(40)).append('"')
+            if (kind.isNotEmpty()) line.append(' ').append(kind)
+            if ("checked" in it.flags && kind != "on") line.append(" on")
+            if (!it.enabled) line.append(" (disabled)")
+            if (b.length + line.length + 1 > max) {
+                b.append("…(more below: scroll)")
+                break
+            }
+            b.append(line).append('\n')
+        }
+        return b.toString().trimEnd()
+    }
+
+    /** What the app in front shows, in a few words (for the answer of a task with a visible result). */
+    fun summary(maxItems: Int = 6, maxChars: Int = 200): String {
+        val f = windows.indexOf(front)
+        val words = items.filter { (f < 0 || it.window == f) && it.text.isNotBlank() && !it.editable }
+            .map { it.text.trim() }.distinct().take(maxItems)
+        return LitePrompt.cut(words.joinToString(" · "), maxChars)
+    }
+
+    companion object {
+        /** Maya's own package: its windows are never acted on. */
+        const val OWN = "app.maya"
+        private val ITEM = Regex("""^(\s*)\[(\d+)]\s+(\S+)(.*?)\s@(-?\d+),(-?\d+)(?:\s\{([^}]*)\})?(\s\(covered by .*\))?\s*$""")
+        private val HEADER = Regex("""^##\s+(\S+)\s+window(?:\s+\[([^\]]+)])?(?:\s+"(.*?)")?(.*)$""")
+        private val UNREADABLE = Regex("""^##\s+App window(?:\s+"(.*?)")?.*can't read this window.*$""")
+        private val SEND = Regex("""^(send|send message|send sms|send text|send mms|sms senden|enviar|envoyer|invia)$""")
+        private val CALL = Regex("""^(call|dial|voice call|audio call|make a call|call button|place call|dial button)$""")
+
+        /** Reads read_screen's text. Lines it doesn't know are skipped. */
+        fun parse(text: String): LiteScreen {
+            val items = mutableListOf<Item>()
+            val windows = mutableListOf<Window>()
+            for (raw in text.lineSequence()) {
+                val line = raw.trimEnd()
+                if (line.startsWith("## ")) {
+                    val u = UNREADABLE.matchEntire(line)
+                    if (u != null) {
+                        windows += Window("App", null, u.groupValues[1].ifEmpty { null }, line.contains("(active)"), true)
+                        continue
+                    }
+                    val h = HEADER.matchEntire(line) ?: continue
+                    windows += Window(
+                        h.groupValues[1], h.groupValues[2].ifEmpty { null }, h.groupValues[3].ifEmpty { null },
+                        h.groupValues[4].contains("(active)"), false,
+                    )
+                    continue
+                }
+                val m = ITEM.matchEntire(line) ?: continue
+                val rest = m.groupValues[4]
+                val text0 = Regex("""^\s*"((?:[^"\\]|\\.)*)"""").find(rest)?.groupValues?.get(1) ?: ""
+                val desc = Regex("""\sdesc="((?:[^"\\]|\\.)*)"""").find(rest)?.groupValues?.get(1) ?: ""
+                val hint = Regex("""\shint="((?:[^"\\]|\\.)*)"""").find(rest)?.groupValues?.get(1) ?: ""
+                val flags = m.groupValues[7].split(' ').filter { it.isNotBlank() }.toMutableSet()
+                if (Regex("""\s\(hint\)""").containsMatchIn(rest)) flags += "hint"
+                items += Item(
+                    m.groupValues[2].toInt(), m.groupValues[3], text0, desc,
+                    if ("hint" in flags) text0 else hint,
+                    m.groupValues[5].toInt(), m.groupValues[6].toInt(), flags,
+                    windows.size - 1, m.groupValues[8].isNotEmpty(),
+                )
+            }
+            return LiteScreen(items, windows)
+        }
+
+        /** Words as compared: case, accents, punctuation at the ends and spacing don't matter. */
+        fun norm(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFKD)
+            .replace(Regex("\\p{M}+"), "")
+            .lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.', ',', ':', ';', '!', '?', '"', '\'', '“', '”')
+            .trim()
+    }
+}

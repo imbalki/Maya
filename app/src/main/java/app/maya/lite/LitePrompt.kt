@@ -3,36 +3,43 @@ package app.maya.lite
 import org.json.JSONObject
 
 /**
- * AG-1, LM-3, phone test 8: the words Maya's own light helper sends a small model on this phone. OpenCode's tools
- * and instructions take about 11,000 tokens; this prompt takes a few hundred (under [PROMPT_BUDGET] with the task),
- * so a 1.7B model with an 8,192-token context has room for the screens it reads.
+ * AG-1, LM-3: the words Maya's own light helper sends a small model on this phone, and how its answers are read.
+ * OpenCode's tools and instructions take about 11,000 tokens; this prompt takes a few hundred (under
+ * [PROMPT_BUDGET] with the task), so a 1.7B model with an 8,192-token context has room for the screen.
+ *
+ * Phone test 9: one JSON object per reply in a plain action format ({"action":"tap_text","text":"7"}), read
+ * leniently (the first object in the text). It needs no native tool calling, so it works the same on llama.cpp and
+ * on LiteRT-LM (Gemma 4 E2B). The screen is read by Maya after every action and given to the model as a short list,
+ * so item numbers always belong to the screen the model sees.
  */
 object LitePrompt {
-    /** The system prompt and tool list together stay under this many tokens (spec: about 1,500). */
+    /** The system prompt and the task together stay under this many tokens (spec: about 1,500). */
     const val PROMPT_BUDGET = 1500
 
-    /** A screen read is cut to this many characters (about 600 tokens); older ones are shortened further. */
-    const val SCREEN_CHARS = 2400
-    const val OLD_RESULT_CHARS = 240
+    /** The screen list is cut to this many characters (about 450 tokens). */
+    const val SCREEN_CHARS = 1800
+    const val OLD_RESULT_CHARS = 200
 
     /** Steps kept in each request besides the task: the newest ones. */
     const val KEEP_STEPS = 6
 
     val SYSTEM = """
 You are Maya's phone helper. You use an Android phone one step at a time to do the user's task.
-Reply with ONE JSON object and nothing else. The tools:
-{"tool":"open_app","app":"Settings"} opens an app by its name
-{"tool":"read_screen"} lists what is on the screen, each item with a number
-{"tool":"tap","element":12} taps item 12 of the latest read_screen
-{"tool":"type","text":"hello","submit":false} types into the selected text box
-{"tool":"back"} presses Back
-{"tool":"ask_ok","summary":"Send 'On my way' to Sam"} asks the user before you send a message, call, pay or delete
-{"tool":"done","answer":"short answer for the user"} ends the task
+Reply with ONE JSON object and nothing else. Actions:
+{"action":"open_app","name":"Calculator"}
+{"action":"tap_text","text":"7"} taps the item with this label
+{"action":"tap","id":12} taps item 12 of the screen list
+{"action":"type","text":"hello"} types into the text box
+{"action":"back"}
+{"action":"scroll","direction":"down"}
+{"action":"call","contact":"Asha"}
+{"action":"send_sms","contact":"Asha","text":"On my way"}
+{"action":"whatsapp","contact":"Asha","text":"On my way"}
+{"action":"done","answer":"short answer for the user"}
 Rules:
-- After open_app, tap, type or back, use read_screen before you tap again.
-- Use only item numbers from the latest read_screen.
-- Never send, call, pay or delete without ask_ok first. If the user says no, stop with done.
-- If you are stuck or the task is not possible, use done and say why in plain words.
+- After each action you get the screen as a list. Use only ids or labels from the newest list.
+- To text or call someone, use send_sms, whatsapp or call. Maya asks the user first.
+- If a step fails, try another way. If it is not possible, use done and say why.
 - When the task is a question, find the answer on the screen, then use done with it.
 """.trim()
 
@@ -45,68 +52,160 @@ Rules:
         return (if (e.isEmpty()) "" else "Earlier in this chat:\n" + e.takeLast(1200) + "\n\n") + "Task: " + task.trim()
     }
 
-    /** One step taken: what the model answered (its JSON) and what the phone said back. */
+    /** One step taken: what the model answered (its JSON) and what happened. */
     data class Step(val action: String, val result: String)
 
     /**
-     * The request's messages as (role, text): the system prompt, the task, then the newest [KEEP_STEPS] steps. Only
-     * the newest step's result is kept whole (up to [SCREEN_CHARS]); older ones are shortened, so the request stays
-     * small however long the task runs.
+     * The request's messages as (role, text): the system prompt, the task, the newest [KEEP_STEPS] steps (results
+     * shortened), then the screen as it is now ([screen], already short; none before anything was read).
      */
-    fun messages(task: String, earlier: String, steps: List<Step>): List<Pair<String, String>> {
+    fun messages(task: String, earlier: String, steps: List<Step>, screen: String? = null): List<Pair<String, String>> {
         val out = mutableListOf("system" to SYSTEM, "user" to taskMessage(task, earlier))
         val kept = steps.takeLast(KEEP_STEPS)
         if (steps.size > kept.size) out += "user" to "(${steps.size - kept.size} earlier steps left out.)"
         kept.forEachIndexed { i, s ->
-            val newest = i == kept.size - 1
             out += "assistant" to s.action
-            out += "user" to "Result: " + cut(s.result, if (newest) SCREEN_CHARS else OLD_RESULT_CHARS)
+            val last = i == kept.size - 1
+            val r = "Result: " + cut(s.result, OLD_RESULT_CHARS)
+            out += "user" to if (last && screen != null) r + "\n\nScreen now:\n" + cut(screen, SCREEN_CHARS) else r
         }
+        if (kept.isEmpty() && screen != null) out += "user" to "Screen now:\n" + cut(screen, SCREEN_CHARS)
         return out
     }
 
     fun cut(text: String, max: Int): String = if (text.length <= max) text else text.take(max) + " …(cut)"
 
-    /** A tool call the model asked for. [mayaTool] is the phone tool's name in Maya (null for done). */
-    data class Action(val tool: String, val mayaTool: String?, val args: JSONObject, val answer: String = "")
+    /** One action the model asked for: [kind] is one of [KINDS]; [args] holds its values under fixed names. */
+    data class Action(val kind: String, val args: JSONObject, val answer: String = "")
+
+    val KINDS = setOf(
+        "open_app", "tap", "tap_text", "type", "back", "scroll", "read_screen", "ask_ok",
+        "call", "send_sms", "whatsapp", "done",
+    )
+
+    /** Other words small models use for an action. */
+    private val ALIASES = mapOf(
+        "open" to "open_app", "launch" to "open_app", "start_app" to "open_app", "openapp" to "open_app",
+        "click" to "tap", "tap_id" to "tap", "press_id" to "tap",
+        "tap_label" to "tap_text", "click_text" to "tap_text", "press_text" to "tap_text", "tap_button" to "tap_text",
+        "press" to "tap_text", "click_button" to "tap_text", "taptext" to "tap_text",
+        "type_text" to "type", "input" to "type", "write" to "type", "enter_text" to "type",
+        "go_back" to "back", "press_back" to "back",
+        "swipe" to "scroll", "scroll_down" to "scroll", "scroll_up" to "scroll",
+        "read" to "read_screen", "look" to "read_screen", "screen" to "read_screen",
+        "confirm" to "ask_ok", "ask" to "ask_ok",
+        "dial" to "call", "phone" to "call", "call_contact" to "call", "make_call" to "call",
+        "sms" to "send_sms", "text" to "send_sms", "send_text" to "send_sms", "message" to "send_sms",
+        "send_message" to "send_sms", "sendsms" to "send_sms",
+        "send_whatsapp" to "whatsapp", "whatsapp_message" to "whatsapp", "wa" to "whatsapp",
+        "finish" to "done", "answer" to "done", "reply" to "done", "final" to "done", "end" to "done",
+    )
+
+    fun kindOf(word: String?): String? {
+        val w = word?.trim()?.lowercase()?.replace(Regex("[\\s-]+"), "_") ?: return null
+        if (w.isEmpty()) return null
+        return if (w in KINDS) w else ALIASES[w]
+    }
 
     /**
-     * The model's answer as an action, or null when it holds none. Small models wrap JSON in code fences or add
-     * words around it: the first {...} that parses is taken. A plain answer with no JSON at all counts as done.
+     * The model's answer as an action, or null when it holds none. Small models wrap JSON in code fences, add words
+     * around it, spell the action's name in other ways or put it as the object's only key ({"open_app":"Clock"}):
+     * the first {...} that parses is taken. A plain answer with no JSON at all counts as done.
      */
     fun parse(answer: String): Action? {
         val text = answer.replace(Regex("(?s)<think>.*?</think>"), "").trim()
         val o = firstObject(text)
         if (o == null) {
-            if (text.isNotEmpty() && !text.contains('{')) return Action("done", null, JSONObject(), text)
+            if (text.isNotEmpty() && !text.contains('{')) return Action("done", JSONObject(), text)
             return null
         }
-        val tool = o.optString("tool", o.optString("action", o.optString("name", ""))).trim().lowercase()
-        return when (tool) {
-            "open_app", "open" -> o.optString("app").takeIf { it.isNotBlank() }
-                ?.let { Action("open_app", "open_app", JSONObject().put("app", it)) }
-            "read_screen", "read" -> Action("read_screen", "read_screen", JSONObject())
-            "tap", "click" -> {
-                val a = JSONObject()
+        var kind = kindOf(str(o, "action", "tool", "cmd", "command", "step", "do"))
+        var only: String? = null
+        if (kind == null) kind = kindOf(str(o, "type"))?.takeIf { it != "type" } // {"type":"tap","id":3}
+        if (kind == null) { // {"open_app":"Clock"}, {"tap":12}
+            for (k in o.keys()) {
+                val kk = kindOf(k) ?: continue
+                kind = kk
+                only = o.opt(k)?.toString()
+                break
+            }
+        }
+        if (kind == null && o.has("answer")) kind = "done"
+        val kd: String = kind ?: return null
+        // {"action":"press","button":"back"}
+        if (kd == "tap_text" && str(o, "button", "key", "text")?.lowercase() == "back" && !o.has("id")) {
+            val word = str(o, "action", "tool")?.lowercase()
+            if (word == "press") return Action("back", JSONObject())
+        }
+        val a = JSONObject()
+        return when (kd) {
+            "open_app" -> (str(o, "name", "app", "app_name", "package", "text", "target") ?: only)
+                ?.let { Action(kd, a.put("name", it)) }
+            "tap" -> {
+                val id = int(o, "id", "element", "index", "item", "number", "element_id") ?: only?.trim()?.toIntOrNull()
                 when {
-                    o.has("element") && o.optInt("element", -1) >= 0 -> a.put("element", o.optInt("element"))
-                    o.has("x") && o.has("y") -> a.put("x", o.optInt("x")).put("y", o.optInt("y"))
-                    else -> return null
+                    id != null && id >= 0 -> Action("tap", a.put("id", id))
+                    int(o, "x") != null && int(o, "y") != null -> Action("tap", a.put("x", int(o, "x")).put("y", int(o, "y")))
+                    else -> (str(o, "text", "label", "name", "button") ?: only?.takeIf { it.isNotBlank() })
+                        ?.let { Action("tap_text", a.put("text", it)) }
                 }
-                Action("tap", "tap", a)
             }
-            "type", "type_text" -> {
-                if (!o.has("text")) return null
-                val a = JSONObject().put("text", o.optString("text")).put("submit", o.optBoolean("submit", false))
-                if (o.has("element")) a.put("element", o.optInt("element"))
-                Action("type", "type_text", a)
+            "tap_text" -> {
+                val t = str(o, "text", "label", "name", "button", "target") ?: only
+                val id = int(o, "id", "element")
+                when {
+                    !t.isNullOrBlank() -> Action(kd, a.put("text", t))
+                    id != null -> Action("tap", a.put("id", id))
+                    else -> null
+                }
             }
-            "back" -> Action("back", "press", JSONObject().put("button", "back"))
-            "ask_ok", "confirm" -> o.optString("summary").takeIf { it.isNotBlank() }
-                ?.let { Action("ask_ok", "confirm", JSONObject().put("summary", it)) }
-            "done", "finish", "answer" -> Action("done", null, JSONObject(), o.optString("answer", o.optString("text", "")).trim())
+            "type" -> (str(o, "text", "value", "message", "content", "input") ?: only)?.let {
+                a.put("text", it).put("submit", o.optBoolean("submit", o.optBoolean("enter", false)))
+                int(o, "id", "element")?.let { id -> a.put("id", id) }
+                Action(kd, a)
+            }
+            "back", "read_screen" -> Action(kd, a)
+            "scroll" -> {
+                val raw = (str(o, "direction", "dir", "to") ?: only ?: "").lowercase()
+                val word = str(o, "action", "tool")?.lowercase().orEmpty()
+                val dir = when {
+                    raw in setOf("up", "down", "left", "right") -> raw
+                    word.endsWith("up") -> "up"
+                    else -> "down"
+                }
+                Action(kd, a.put("direction", dir))
+            }
+            "ask_ok" -> (str(o, "summary", "text", "question", "message") ?: only)?.let { Action(kd, a.put("summary", it)) }
+            "call" -> (str(o, "contact", "name", "to", "number", "phone", "who") ?: only)?.let { Action(kd, a.put("contact", it)) }
+            "send_sms", "whatsapp" -> {
+                val to = str(o, "contact", "to", "name", "number", "phone", "recipient", "who")
+                val body = str(o, "text", "message", "body", "content", "msg")
+                if (to.isNullOrBlank() || body.isNullOrBlank()) null else Action(kd, a.put("contact", to).put("text", body))
+            }
+            "done" -> Action(kd, a, (str(o, "answer", "text", "result", "message", "reply") ?: only ?: "").trim())
             else -> null
         }
+    }
+
+    private fun str(o: JSONObject, vararg keys: String): String? {
+        for (k in keys) {
+            if (!o.has(k) || o.isNull(k)) continue
+            val v = o.opt(k)
+            if (v is JSONObject || v is org.json.JSONArray) continue
+            val s = v.toString().trim()
+            if (s.isNotEmpty()) return s
+        }
+        return null
+    }
+
+    private fun int(o: JSONObject, vararg keys: String): Int? {
+        for (k in keys) {
+            if (!o.has(k) || o.isNull(k)) continue
+            val v = o.opt(k)
+            if (v is Number) return v.toInt()
+            v?.toString()?.trim()?.removePrefix("#")?.toIntOrNull()?.let { return it }
+        }
+        return null
     }
 
     private fun firstObject(text: String): JSONObject? {
@@ -143,6 +242,6 @@ Rules:
         return null
     }
 
-    /** What the model is told when its answer held no tool call it could use. */
-    const val NOT_UNDERSTOOD = "Reply with one JSON object from the tool list, for example {\"tool\":\"read_screen\"}."
+    /** What the model is told when its answer held no action it could use. */
+    const val NOT_UNDERSTOOD = "Reply with one JSON object from the action list, for example {\"action\":\"tap_text\",\"text\":\"OK\"}."
 }

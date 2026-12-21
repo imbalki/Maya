@@ -22,7 +22,7 @@ object ModelText {
     /** What to know about a model's engine before using it, or null when there's nothing to say. */
     fun engineNote(e: ModelEntry): String? = when (e.runtime) {
         Runtime.LLAMA_CPP -> null
-        Runtime.LITERT_LM -> "Runs on Google's LiteRT-LM. Text answers only for now: agents can't use tools with it yet."
+        Runtime.LITERT_LM -> "Runs on Google's LiteRT-LM. Agents use it through Maya's own lighter helper."
         Runtime.PRISM_FORK -> "Needs an engine Maya doesn't have."
         Runtime.WHISPER_CPP, Runtime.SHERPA_ONNX -> null
     }

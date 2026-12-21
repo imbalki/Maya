@@ -2506,7 +2506,15 @@ final class Tools {
                 AccessibilityNodeInfo target = clickableAncestor(n, longPress);
                 boolean ok = target != null && target.performAction(longPress
                         ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
-                return ok ? "Clicked element via accessibility action." : "Element is not visible; scroll to it first.";
+                if (ok) return "Clicked element via accessibility action.";
+                // AG-1, phone test 9: the clickable parent that shows on screen, tapped in its middle as a finger does
+                Rect pr = new Rect();
+                if (target != null) target.getBoundsInScreen(pr);
+                if (target == null || !target.isVisibleToUser() || pr.isEmpty()) return "Element is not visible; scroll to it first.";
+                Stroke ps = new Stroke();
+                ps.moveTo(pr.centerX(), pr.centerY());
+                return gesture(ps, longPress ? 700 : 60) ? "Tapped (" + pr.centerX() + ", " + pr.centerY() + ")."
+                        : "Element is not visible; scroll to it first.";
             }
         } else {
             if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");

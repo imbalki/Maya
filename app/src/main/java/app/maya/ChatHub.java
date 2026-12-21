@@ -3,8 +3,10 @@ package app.maya;
 import app.maya.agents.DefaultAgent;
 import app.maya.agents.OpenCodeGoDefault;
 import app.maya.lite.LiteAgent;
+import app.maya.lite.LiteBoot;
 import app.maya.lite.LiteModel;
 import app.maya.lite.LiteRoute;
+import app.maya.models.PhoneModelProvider;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -866,6 +868,11 @@ final class ChatHub {
         changed();
         run[0] = ses.runId;
         watch(ses);
+        if (helperNote != null) { // (AG-1, phone test 9: the light helper's note, at once)
+            add(ses, Bubble.Kind.STEP, helperNote);
+            helperNote = null;
+            changed();
+        }
         return null;
     }
 
@@ -879,13 +886,22 @@ final class ChatHub {
      * tools it needs, called here in Maya (so Guard's cards come as for any agent). True when it took the run.
      */
     private boolean ownHelper(Sessions.Session ses, String task, String earlier) {
+        helperNote = null;
         Providers.P p = Providers.of(Models.effective(ses));
-        if (!LiteRoute.ownHelper(p == null ? null : p.id, LiteModel.runningContext())) return false;
+        String pid = p == null ? null : p.id;
+        if (!PhoneModelProvider.ID.equals(pid)) return false; // (no catalogue reads for other services)
+        int context = LiteModel.runningContext();
+        boolean liteRt = LiteModel.runningLiteRt();
+        // phone test 9: none running: the helper starts the larger downloaded model that fits (LiteBoot)
+        boolean canStart = context <= 0 && LiteBoot.canStart(app);
+        if (!LiteRoute.ownHelper(pid, context, liteRt, canStart)) return false;
         final MayaService svc = MayaService.get();
         if (svc == null) return false; // (the usual run says what's missing)
         final String id = ses.id;
-        String note = ownHelperTold.add(id) ? LiteRoute.SWITCH_NOTE : null;
-        LiteAgent.start(id, task, earlier == null ? "" : earlier, note,
+        // phone test 9: said at once, under the user's message (send adds it): it took minutes to show before
+        helperNote = ownHelperTold.add(id) ? LiteRoute.note(context, liteRt) : null;
+        final Context ctx = app;
+        LiteAgent.start(id, task, earlier == null ? "" : earlier, null,
                 ev -> main.post(() -> onEvent(ev)),
                 (name, args) -> {
                     McpServer.CALLER_CHAT.set(id);
@@ -905,9 +921,14 @@ final class ChatHub {
                         McpServer.CALLER_CHAT.remove();
                         McpServer.CALLER_KEY.remove();
                     }
-                });
+                },
+                new LitePhoneImpl(ctx),
+                say -> LiteBoot.prepare(ctx, say));
         return true;
     }
+
+    /** The light helper's note for the run being sent now (ownHelper), added under the user's message. */
+    private String helperNote;
 
     /** A run has started: when its agent is slow, the chat says so, and after long enough the run is given up on. */
     private void watch(final Sessions.Session ses) {
