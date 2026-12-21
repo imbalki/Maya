@@ -29,6 +29,11 @@ object AppFinder {
         val aliases: List<String> = emptyList(),
         val webNote: String? = null,
         val also: List<String> = emptyList(),
+        /**
+         * AG-9, phone test 11: an app built into the phone (Settings, Phone, Messages…): it is always there, has no
+         * web version and is never installed; [also] then holds its packages on the common phone makes.
+         */
+        val system: Boolean = false,
     )
 
     sealed class Match {
@@ -90,18 +95,39 @@ object AppFinder {
         Known("Wikipedia", "org.wikipedia", "https://en.m.wikipedia.org", "Wikimedia Foundation", listOf("wiki")),
         Known("Drive", "com.google.android.apps.docs", "https://drive.google.com", "Google LLC", listOf("google drive")),
         Known("Photos", "com.google.android.apps.photos", "https://photos.google.com", "Google LLC", listOf("google photos")),
+        Known("Google Tasks", "com.google.android.apps.tasks", "https://tasks.google.com", "Google LLC", listOf("tasks", "google task")),
+        Known("Google Keep", "com.google.android.keep", "https://keep.google.com", "Google LLC", listOf("keep", "keep notes")),
         Known("Calendar", "com.google.android.calendar", "https://calendar.google.com", "Google LLC", listOf("google calendar")),
-        Known("Play Store", "com.android.vending", null, "Google LLC", listOf("google play", "play", "playstore")),
-        // the phone maker's own apps: their package differs by phone, so they're found by their label
-        Known("Calculator", null, null, aliases = listOf("calc", "calculater")),
-        Known("Camera", null, null, aliases = listOf("cam")),
-        Known("Settings", null, null, aliases = listOf("setting", "phone settings")),
-        Known("Messages", null, null, aliases = listOf("sms", "messaging", "sms app", "text messages")),
-        Known("Phone", null, null, aliases = listOf("dialer", "dialler", "phone app", "call app")),
-        Known("Contacts", null, null, aliases = listOf("contact")),
-        Known("Clock", null, null, aliases = listOf("alarm", "alarms", "timer")),
-        Known("Gallery", null, null, aliases = listOf("photo gallery", "pictures")),
-        Known("File Manager", null, null, aliases = listOf("files", "my files", "file explorer")),
+        Known("Play Store", "com.android.vending", null, "Google LLC", listOf("google play", "play", "playstore", "google play store"),
+            system = true),
+        // the phone maker's own apps (AG-9, phone test 11): their package differs by phone, so they're found by the
+        // packages below (realme / OPPO / OnePlus, Samsung, Xiaomi, Google, stock Android) and else by their label
+        Known("Settings", null, null, aliases = listOf("setting", "phone settings", "android settings", "system settings"),
+            also = listOf("com.android.settings", "com.coloros.settings", "com.oplus.settings"), system = true),
+        Known("Phone", null, null, aliases = listOf("dialer", "dialler", "phone app", "call app", "phone dialer"),
+            also = listOf("com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.oplus.dialer",
+                "com.android.contacts"), system = true),
+        Known("Messages", null, null, aliases = listOf("sms", "messaging", "sms app", "text messages", "message"),
+            also = listOf("com.google.android.apps.messaging", "com.android.mms", "com.samsung.android.messaging",
+                "com.android.messaging", "com.oplus.mms"), system = true),
+        Known("Contacts", null, null, aliases = listOf("contact", "people"),
+            also = listOf("com.google.android.contacts", "com.android.contacts", "com.samsung.android.app.contacts",
+                "com.oplus.contacts"), system = true),
+        Known("Camera", null, null, aliases = listOf("cam"),
+            also = listOf("com.oplus.camera", "com.oppo.camera", "com.android.camera", "com.android.camera2",
+                "com.google.android.GoogleCamera", "com.sec.android.app.camera"), system = true),
+        Known("Gallery", null, null, aliases = listOf("photo gallery", "pictures", "album", "albums"),
+            also = listOf("com.coloros.gallery3d", "com.oplus.gallery", "com.android.gallery3d", "com.sec.android.gallery3d",
+                "com.miui.gallery"), system = true),
+        Known("Clock", null, null, aliases = listOf("alarm", "alarms", "timer", "stopwatch"),
+            also = listOf("com.google.android.deskclock", "com.android.deskclock", "com.coloros.alarmclock",
+                "com.oplus.alarmclock", "com.sec.android.app.clockpackage"), system = true),
+        Known("Calculator", null, null, aliases = listOf("calc", "calculater"),
+            also = listOf("com.google.android.calculator", "com.android.calculator2", "com.coloros.calculator",
+                "com.oplus.calculator", "com.sec.android.app.popupcalculator", "com.miui.calculator"), system = true),
+        Known("File Manager", null, null, aliases = listOf("files", "my files", "file explorer", "file manager app"),
+            also = listOf("com.coloros.filemanager", "com.oplus.filemanager", "com.google.android.apps.nbu.files",
+                "com.android.documentsui", "com.sec.android.app.myfiles", "com.mi.android.globalFileexplorer"), system = true),
     )
 
     private val FILLER = Regex("(?i)^(open|launch|start|use)\\s+|^(the|my)\\s+|\\s+(app|application)$")
@@ -156,10 +182,11 @@ object AppFinder {
         installed.firstOrNull { it.pkg.equals(raw, ignoreCase = true) }?.let { return Match.One(it) }
         val q = norm(raw)
         val k = known(raw)
-        // the known app's own package ("amazon" is Amazon Shopping, not Amazon Music or Alexa)
+        // the known app's own package ("amazon" is Amazon Shopping, not Amazon Music or Alexa); a built-in app by its
+        // packages in their order (the first one the phone has: realme's dialer before its contacts app)
         if (k != null) {
             val pkgs = listOfNotNull(k.pkg) + k.also
-            installed.firstOrNull { a -> pkgs.any { it.equals(a.pkg, ignoreCase = true) } }?.let { return Match.One(it) }
+            for (p in pkgs) installed.firstOrNull { it.pkg.equals(p, ignoreCase = true) }?.let { return Match.One(it) }
         }
         val wants = listOfNotNull(q, k?.let { norm(it.name) }) + (k?.aliases ?: emptyList())
         var best = 0
@@ -220,6 +247,64 @@ object AppFinder {
             prev = cur
         }
         return prev[b.length]
+    }
+
+    // ------------------------------------------------------------------ AG-9, phone test 11: built-in apps
+
+    /** Is [query] an app built into the phone (Settings, Phone, Messages…)? Never installed, never a web version. */
+    @JvmStatic
+    fun isSystem(query: String): Boolean = known(query)?.system == true || settingsPage(query) != null
+
+    /** The packages a built-in app has on the common phone makes (empty: not a built-in app). */
+    @JvmStatic
+    fun systemPackages(query: String): List<String> = known(query)?.takeIf { it.system }?.let { listOfNotNull(it.pkg) + it.also }
+        ?: emptyList()
+
+    /** A page of Settings: its name and Android's intent action for it. */
+    data class SettingsPage(val name: String, val action: String)
+
+    private val PAGES = listOf(
+        Regex("(?i)\\bwi-?fi\\b|\\bwireless\\b") to SettingsPage("Wi-Fi settings", "android.settings.WIFI_SETTINGS"),
+        Regex("(?i)\\bbluetooth\\b") to SettingsPage("Bluetooth settings", "android.settings.BLUETOOTH_SETTINGS"),
+        Regex("(?i)\\b(location|gps)\\b") to SettingsPage("Location settings", "android.settings.LOCATION_SOURCE_SETTINGS"),
+        Regex("(?i)\\b(airplane|aeroplane|flight) mode\\b") to SettingsPage("Airplane mode settings", "android.settings.AIRPLANE_MODE_SETTINGS"),
+        Regex("(?i)\\b(mobile data|data roaming|sim card|sim settings)\\b") to SettingsPage("Mobile network settings", "android.settings.DATA_ROAMING_SETTINGS"),
+        Regex("(?i)\\b(brightness|display|dark mode|screen timeout)\\b") to SettingsPage("Display settings", "android.settings.DISPLAY_SETTINGS"),
+        Regex("(?i)\\b(sound|volume|ringtone|vibrat\\w*)\\b") to SettingsPage("Sound settings", "android.settings.SOUND_SETTINGS"),
+        Regex("(?i)\\b(hotspot|tethering)\\b") to SettingsPage("Hotspot settings", "android.settings.WIRELESS_SETTINGS"),
+        Regex("(?i)\\b(battery|battery saver)\\b") to SettingsPage("Battery settings", "android.intent.action.POWER_USAGE_SUMMARY"),
+        Regex("(?i)\\b(date|time zone)\\b") to SettingsPage("Date and time settings", "android.settings.DATE_SETTINGS"),
+        Regex("(?i)\\b(nfc)\\b") to SettingsPage("NFC settings", "android.settings.NFC_SETTINGS"),
+    )
+
+    /**
+     * AG-9, phone test 11 ("Settings, turn on Wi-Fi"): the page of Settings that [words] name ("Wi-Fi settings",
+     * "bluetooth"), opened straight with its intent; null when they name none.
+     */
+    @JvmStatic
+    fun settingsPage(words: String): SettingsPage? = PAGES.firstOrNull { it.first.containsMatchIn(words) }?.second
+
+    /** Is [query] Settings itself ("Settings", "phone settings")? */
+    @JvmStatic
+    fun isSettings(query: String): Boolean = known(query)?.name == "Settings"
+
+    /** The known app whose web version [url] is (its site's host), or null. */
+    @JvmStatic
+    fun forSite(url: String): Known? {
+        val host = hostOf(url) ?: return null
+        return KNOWN.firstOrNull { k -> k.site != null && k.pkg != null && hostOf(k.site) == host }
+    }
+
+    private fun hostOf(url: String): String? {
+        val m = Regex("(?i)^https?://([^/:?#]+)").find(url.trim()) ?: return null
+        return m.groupValues[1].lowercase(Locale.ROOT).removePrefix("www.").removePrefix("m.")
+    }
+
+    /** Is [url] a Play Store link (market:// or play.google.com's app pages)? */
+    @JvmStatic
+    fun isStoreLink(url: String): Boolean {
+        val u = url.trim().lowercase(Locale.ROOT)
+        return u.startsWith("market://") || Regex("^https?://play\\.google\\.com/store/").containsMatchIn(u)
     }
 
     // ------------------------------------------------------------------ AG-9: Play Store and web version

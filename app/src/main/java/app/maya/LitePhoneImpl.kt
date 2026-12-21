@@ -247,6 +247,11 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         }
     }
 
+    /** AG-9, AP-1, phone test 11: the user's Install answer covers the Play Store's Install button once (Guard). */
+    override fun preApprove(session: String, summary: String) {
+        asCaller(session) { Guard.approved(summary) }
+    }
+
     /** AG-9: the app is on the phone now (its known package, or the one launchable app its name means). */
     override fun installed(app: String): Boolean? {
         val k = AppFinder.known(app)

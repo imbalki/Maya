@@ -1344,6 +1344,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return false;
     }
 
+    /** AP-1, phone test 11: a card or question had no answer in 10 minutes (ApprovalAlertState.CARD_CAP_MS). */
+    static final String NO_ANSWER_CAP = app.maya.approvals.ApprovalAlertState.CAP_PREFIX + ": the user didn't answer the card, so nothing was "
+            + "done. Stop here and say politely in one line: " + app.maya.approvals.ApprovalAlertState.CAP_TEXT;
+
     /** How a card that approved itself (a notification rule's countdown ran out) answers the agent. */
     static final String AUTO_APPROVED = "APPROVED after the countdown: the user didn't stop it, though they may not be "
             + "watching. Go ahead with this, and only this.";
@@ -1453,7 +1457,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         String answer = card(Helpers.cardText(this, chat, shown), Helpers.cardChat(this, chat), cd,
                 app.maya.approvals.ApprovalAlertState.waitMs(rule, cd), null, contact);
         if (!TIMED_OUT.equals(answer)) return answer;
-        return rule ? NOT_NOW : "NOT ANSWERED: the card was taken down before the user answered. Do not do it.";
+        // AP-1, phone test 11: open until answered or stopped; after 10 minutes the task ends politely
+        return rule ? NOT_NOW : NO_ANSWER_CAP;
     }
 
     /**
@@ -1602,9 +1607,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         main.post(() -> bubble.askQuestion(question, options, chat, handsOn, cb, key, from));
         Triggers.approvalShown(this, chat, question, 0, false, handsOn ? null : options);
         cardsOpen(chat, 1);
+        final long askedAt = System.currentTimeMillis();
         boolean answered;
         try {
             // AP-1, phone test 12: a question waits for the user too (Stop takes it down), not 5 minutes
+            // AP-1, phone test 11: open until the user answers or presses Stop, 10 minutes at most (never seconds)
             answered = awaitAnswer(done, app.maya.approvals.ApprovalAlertState.waitMs(rule, 0), stepDone);
         } finally {
             if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
@@ -1618,6 +1625,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             if (step != null) {
                 return step + " Maya saw it and closed the question for them. Call read_screen before going on.";
             }
+            if (!rule && System.currentTimeMillis() - askedAt >= app.maya.approvals.ApprovalAlertState.CARD_CAP_MS - 1000)
+                return NO_ANSWER_CAP;
             return "NO ANSWER: " + (rule ? "the user did not answer within a minute" : "the question was taken down before the user answered")
                     + ". Don't guess; stop and ask in your reply.";
         }

@@ -83,8 +83,9 @@ class ApprovalAlertStateTest {
 
     @Test
     fun ap1_waitsUntilAnswered_exceptInARulesRun() {
-        assertEquals(Long.MAX_VALUE, ApprovalAlertState.waitMs(false, 0))
-        assertEquals(Long.MAX_VALUE, ApprovalAlertState.waitMs(false, 30))
+        // phone test 11: open until answered or stopped, capped at 10 minutes (never seconds)
+        assertEquals(600_000L, ApprovalAlertState.waitMs(false, 0))
+        assertEquals(600_000L, ApprovalAlertState.waitMs(false, 30))
         assertEquals(90_000L, ApprovalAlertState.waitMs(true, 30))
         assertEquals(60_000L, ApprovalAlertState.waitMs(true, 0))
     }

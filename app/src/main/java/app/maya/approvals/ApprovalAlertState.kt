@@ -53,7 +53,19 @@ class ApprovalAlertState<K : Any> {
          */
         @JvmStatic
         fun waitMs(ruleRun: Boolean, countdown: Int): Long =
-            if (ruleRun) (countdown.coerceAtLeast(0) + 60) * 1000L else Long.MAX_VALUE
+            if (ruleRun) (countdown.coerceAtLeast(0) + 60) * 1000L else CARD_CAP_MS
+
+        /**
+         * AP-1, phone test 11: a card or a question stays open until the person answers it or presses Stop, never
+         * closing by itself after seconds; after 10 minutes with no answer the task ends politely (nothing is done).
+         */
+        const val CARD_CAP_MS = 10 * 60_000L
+
+        /** How the ask and confirm tools' answer starts when a card got no answer in [CARD_CAP_MS]. */
+        const val CAP_PREFIX = "NO ANSWER after 10 minutes"
+
+        /** What the chat says when a card got no answer in [CARD_CAP_MS] (nothing was done). */
+        const val CAP_TEXT = "I waited 10 minutes for your answer, so I stopped here. Nothing was done. Ask me again when you're ready."
 
         /** The answers the overlay and the notification offer for an approval (AP-6: three with a known contact). */
         @JvmStatic

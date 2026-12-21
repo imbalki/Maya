@@ -1,5 +1,6 @@
 package app.maya.lite
 
+import app.maya.approvals.ApprovalAlertState
 import app.maya.run.RunStop
 import app.maya.run.ScreenGate
 import org.json.JSONArray
@@ -41,6 +42,8 @@ class LiteAgent(
     private val cloud: Boolean = false,
     /** AG-1: timing lines for each step (null: none). */
     private val clock: LiteClock? = null,
+    /** The time now (ms), for how long a card has waited (tests give their own). */
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -54,6 +57,10 @@ class LiteAgent(
     /** Apps the user was already asked about (asked once a run). */
     private val offered = mutableSetOf<String>()
     private var task = ""
+    /** AG-9, phone test 11: a step found the app isn't installed before opening anything (an app's site): ask first. */
+    private var pendingTrouble: Fallback.Trouble? = null
+    /** The page of that app's site the model wanted (opened when the user picks the web version). */
+    private var wantedUrl: String? = null
 
     // PC-2, PC-4, phone test 12: the hidden screen. [lastRaw]: the newest read's text; [hidden]: the app the task
     // opened is on Maya's hidden screen; [sawApp]: Maya saw an app (or a page) the task opened at work, not blank.
@@ -172,12 +179,19 @@ class LiteAgent(
         return when (a.kind) {
             "open_app" -> {
                 web = false // (back to the phone's apps)
-                currentApp = x.getString("name")
+                val name = x.getString("name")
+                currentApp = name
                 failedTaps = 0
                 sawApp = false
-                openApp(x.getString("name"))
+                // AG-9, phone test 11 ("Settings, turn on Wi-Fi"): Settings for a task about one of its pages opens that
+                // page straight (Android's own intent for it)
+                val settings = if (AppFinder.isSettings(name)) AppFinder.settingsPage(task) else null
+                if (settings != null) {
+                    val o = openApp(settings.name)
+                    if (!o.failed) o else openApp(name)
+                } else openApp(name)
             }
-            "open_url" -> plainStep(QuickTools.OPEN_URL, JSONObject().put("url", x.getString("url")))
+            "open_url" -> openUrl(x.getString("url"))
             "read_screen" -> {
                 look()
                 Outcome("Read the screen.")
@@ -224,6 +238,37 @@ class LiteAgent(
             "whatsapp" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
             else -> Outcome("Maya doesn't know that step.", failed = true)
         }
+    }
+
+    /**
+     * AG-9, phone test 11 (Zomato opened in Chrome without asking): a web address the model gives. An app's own site
+     * while the app isn't on the phone: nothing opens yet, the user is asked first (Install / Use the web version /
+     * Cancel). A Play Store link: only through that question (Maya installs nothing unasked). Any other web page
+     * opens in Maya's own browser, never the phone's browser app. Other links (tel:, smsto:…) go to the phone.
+     */
+    private fun openUrl(url: String): Outcome {
+        if (AppFinder.isStoreLink(url)) {
+            return Outcome("Not opened: Maya installs apps only after asking the user. Use open_app with the app's name; " +
+                "if it isn't on the phone, Maya asks them (Install / Use the web version / Cancel).", failed = true)
+        }
+        if (!Regex("(?i)^https?://").containsMatchIn(url.trim())) return plainStep(QuickTools.OPEN_URL, JSONObject().put("url", url))
+        val k = AppFinder.forSite(url)
+        if (k != null && phone.installed(k.name) == false && LiteScreen.norm(k.name) !in offered) {
+            currentApp = k.name
+            sawApp = false
+            pendingTrouble = Fallback.Trouble.NOT_INSTALLED
+            wantedUrl = url // (its web version opens at this page, a search say, if the user picks it)
+            return Outcome("Not opened yet: ${k.name} isn't on the phone, so Maya asks the user first (install it, or use " +
+                "its web version in Maya's browser).")
+        }
+        val r = use(WEB_OPEN, JSONObject().put("url", url))
+        if (stepFailed(r)) return Outcome(r, failed = true)
+        web = true
+        failedTaps = 0
+        page = LitePage.parse(r)
+        sawApp = true
+        return Outcome(READ_MARK + "Opened $url in Maya's own browser. The list below is the web page: use tap_text, tap " +
+            "(item number), type, scroll, back and open_url the same way. Never sign in, never add to cart or buy.")
     }
 
     // ------------------------------------------------------------------ PC-2, PC-4, phone test 12: the hidden screen
@@ -284,7 +329,7 @@ class LiteAgent(
         for (round in 0 until 2) {
             val question = AppLock.question(app)
             emit(event("maya_step").put("text", question))
-            val r = use("ask", JSONObject().put("question", question).put("options", JSONArray(AppLock.options())))
+            val r = askCard(question, AppLock.options())
             if (stopped()) {
                 stop()
                 return true
@@ -386,9 +431,16 @@ class LiteAgent(
 
     /** After a step in an app: is it one Maya can't open or use? Asked about once per app. */
     private fun trouble(a: LitePrompt.Action, out: Outcome): Fallback.Trouble? {
+        pendingTrouble?.let {
+            pendingTrouble = null
+            return it
+        }
         if (web || out.denied) return null
         val app = currentApp ?: return null
         if (LiteScreen.norm(app) in offered) return null
+        // AG-9, phone test 11: Settings, Phone, Messages… are built into the phone: never "install it" or "use the
+        // web version" (the model is told how to open it instead)
+        if (AppFinder.isSystem(app)) return null
         return when (a.kind) {
             "open_app" -> Fallback.afterOpen(out.text) ?: screen?.let { Fallback.onScreen(it, opened = true) }
             "tap", "tap_text" -> {
@@ -417,12 +469,12 @@ class LiteAgent(
         var picked: String? = null
         var r = ""
         for (round in 0 until 2) { // (typed words Maya can't read as one of the buttons: asked once more)
-            r = use(QuickTools.ASK, JSONObject().put("question", question).put("options", JSONArray(options)))
+            r = askCard(question, options)
             if (stopped()) {
                 stop()
                 return true
             }
-            picked = Fallback.answer(r)
+            picked = if (skipped(r)) Fallback.CANCEL else Fallback.answer(r)
             if (picked != null || !r.trim().startsWith("ANSWER", ignoreCase = true)) break
         }
         when (picked) {
@@ -433,10 +485,29 @@ class LiteAgent(
                 return true
             }
             else -> {
-                finish("I couldn't use $name, and there was no answer to my question, so I stopped.")
+                finish(if (capped(r)) ApprovalAlertState.CAP_TEXT
+                else "I couldn't use $name, and there was no answer to my question, so I stopped.")
                 return true
             }
         }
+    }
+
+    /**
+     * AP-1, phone test 11 (question cards closed by themselves after about 10 seconds): asks on Maya's question card
+     * and waits for a real answer. A card that was taken down without one (not by the user's Skip, not by Stop) is
+     * shown again, so it stays until the user answers or presses Stop; after 10 minutes in all it ends politely.
+     * Returns the ask tool's last answer.
+     */
+    private fun askCard(question: String, options: List<String>): String {
+        val start = now()
+        var r = ""
+        for (round in 0 until MAX_REASKS) {
+            r = use(QuickTools.ASK, JSONObject().put("question", question).put("options", JSONArray(options)))
+            if (stopped() || !closedUnanswered(r)) return r
+            if (now() - start >= ApprovalAlertState.CARD_CAP_MS) return ApprovalAlertState.CAP_PREFIX + "."
+            pause(1000)
+        }
+        return r
     }
 
     /**
@@ -453,7 +524,9 @@ class LiteAgent(
         if (stopped()) return stop().let { true }
         emit(event("maya_step").put("text", "Opening $name in the Play Store…"))
         val url = AppFinder.playStoreUrl(app)
+        // AG-9, phone test 11: the Play Store itself (Tools opens it by its package: no chooser with other stores)
         val opened = use(QuickTools.OPEN_URL, JSONObject().put("url", url))
+        if (PlayInstall.noStore(opened)) return noStoreOffer(app, steps)
         if (stepFailed(opened)) {
             finish("I couldn't open the Play Store: " + plain(opened))
             return true
@@ -476,6 +549,8 @@ class LiteAgent(
             PlayInstall.Kind.SIGN_IN -> return finish(PlayInstall.signIn(app)).let { true }
             PlayInstall.Kind.INSTALL -> {
                 emit(event("maya_step").put("text", "Installing $name from the Play Store…"))
+                // AP-1: the user's Install answer on the question card is the approval for this one app's Install
+                phone.preApprove(session, PlayInstall.approvalText(app))
                 val t = tapItem(st.item!!)
                 if (t.denied) return finish("Stopped: you said no.").let { true }
                 if (t.failed) return finish("I couldn't tap Install in the Play Store: " + plain(t.text)).let { true }
@@ -500,6 +575,7 @@ class LiteAgent(
             // Install still shows a while later (the tap didn't take): once more
             if (st.kind == PlayInstall.Kind.INSTALL && waited >= 15_000L && !tappedAgain && PlayInstall.inStore(s)) {
                 tappedAgain = true
+                phone.preApprove(session, PlayInstall.approvalText(app))
                 tapItem(st.item!!)
             }
             if (waited >= PlayInstall.WAIT_MS) return finish(PlayInstall.timedOut(app)).let { true }
@@ -520,6 +596,23 @@ class LiteAgent(
         if (!o.read) look()
         steps += LitePrompt.Step(JSONObject().put("action", "install_app").put("app", name).toString(), PlayInstall.installedNote(app))
         return false
+    }
+
+    /**
+     * AG-9, phone test 11: the phone has no Play Store: Maya says so and offers the web version (Use the web version /
+     * Cancel). True when the run ended here.
+     */
+    private fun noStoreOffer(app: String, steps: MutableList<LitePrompt.Step>): Boolean {
+        val name = AppFinder.displayName(app)
+        val question = "This phone has no Play Store, so I can't install $name. Use the web version of $name in Maya's browser instead?"
+        emit(event("maya_step").put("text", question))
+        val r = askCard(question, Fallback.browserOptions())
+        if (stopped()) return stop().let { true }
+        return when (if (skipped(r)) Fallback.CANCEL else Fallback.answer(r)) {
+            Fallback.USE_WEB, Fallback.YES -> !toBrowser(app, steps)
+            Fallback.CANCEL -> finish("OK. This phone has no Play Store, so I stopped.").let { true }
+            else -> finish(if (capped(r)) ApprovalAlertState.CAP_TEXT else "This phone has no Play Store, so I stopped.").let { true }
+        }
     }
 
     /** Reads the screen until [ready] says it has loaded (a few tries, a second and a half apart). */
@@ -548,7 +641,9 @@ class LiteAgent(
      * opened.
      */
     private fun toBrowser(app: String, steps: MutableList<LitePrompt.Step>): Boolean {
-        val url = Fallback.siteFor(app, task)
+        val wanted = wantedUrl?.takeIf { w -> AppFinder.known(app)?.let { AppFinder.forSite(w) == it } == true }
+        wantedUrl = null
+        val url = wanted ?: Fallback.siteFor(app, task)
         val name = AppFinder.displayName(app)
         emit(event("maya_step").put("text", "Opening the web version of $name in Maya's browser…"))
         AppFinder.known(app)?.webNote?.let { emit(event("maya_step").put("text", it)) }
@@ -749,7 +844,7 @@ class LiteAgent(
         is Sims.Choice.Ask -> {
             val q = Sims.question(kind)
             emit(event("maya_step").put("text", q))
-            val r = use("ask", JSONObject().put("question", q).put("options", JSONArray(Sims.options(c.sims))))
+            val r = askCard(q, Sims.options(c.sims))
             val sim = Sims.answer(r, c.sims)
             when {
                 stopped() -> SimPick(stop = Outcome(RunStop.STOPPED, denied = true))
@@ -776,7 +871,7 @@ class LiteAgent(
             is ContactMatch.Match.Many -> {
                 val q = ContactMatch.question(c, m)
                 emit(event("maya_step").put("text", q))
-                val r = use("ask", JSONObject().put("question", q).put("options", JSONArray(ContactMatch.options(m))))
+                val r = askCard(q, ContactMatch.options(m))
                 val p = ContactMatch.answer(r, m)
                 when {
                     stopped() -> Who(null, "", Outcome(RunStop.STOPPED, denied = true))
@@ -877,6 +972,24 @@ class LiteAgent(
 
         /** AG-9: Maya's own built-in browser (BrowserTools, a WebView inside Maya), never the phone's browser app. */
         const val WEB_OPEN = "browser_open"
+
+        /** AP-1, phone test 11: how many times a card that closed by itself is shown again (10 minutes cap it first). */
+        private const val MAX_REASKS = 120
+
+        /** The ask tool's answer for a card taken down without an answer (not the user's Skip, not Stop). */
+        @JvmStatic
+        fun closedUnanswered(r: String): Boolean {
+            val t = r.trim()
+            return t.startsWith("NO ANSWER", ignoreCase = true) && t.contains("taken down before the user answered")
+        }
+
+        /** The user pressed Skip on the question (taken as Cancel). */
+        @JvmStatic
+        fun skipped(r: String): Boolean = r.trim().startsWith("NO ANSWER: the user closed the question")
+
+        /** The card had no answer in 10 minutes. */
+        @JvmStatic
+        fun capped(r: String): Boolean = r.trim().startsWith(ApprovalAlertState.CAP_PREFIX)
 
         /** (An outcome's text starts with it when its step read the screen at its end: not read twice. Never shown.) */
         private const val READ_MARK = "\u200B"
@@ -1076,6 +1189,12 @@ interface LitePhone {
      * Maya can't tell here (tests): then the Play Store's own Open button says it.
      */
     fun installed(app: String): Boolean? = null
+
+    /**
+     * AG-9, AP-1, phone test 11: the user's answer on Maya's own question card (Install) is their approval for one
+     * step Guard would ask about again (the Play Store's Install button for that app): it covers that step once.
+     */
+    fun preApprove(session: String, summary: String) {}
 
     /** PC-2, phone test 12: was this app (its package, or its name) found blank on the hidden screen before? */
     fun hiddenScreenFails(app: String): Boolean = false

@@ -1126,18 +1126,29 @@ final class ChatHub {
         }, SlowModel.AFTER_MS);
         main.postDelayed(new Runnable() {
             boolean again; // a check after the first: only an engine stuck on a request ends the run then
+            long cardSeenAt; // when a card of this chat was last seen waiting for the user
 
             @Override
             public void run() {
                 if (!ses.running || id != ses.runId) return;
+                // AP-1, phone test 11: a card or question that waits for the user is not an agent that stopped
+                // answering: the run waits with it (the card itself ends after 10 minutes, or on Stop)
+                MayaService cardSvc = MayaService.get();
+                if (cardSvc != null && cardSvc.bubble() != null && cardSvc.bubble().waitingIn(ses)) {
+                    cardSeenAt = SystemClock.elapsedRealtime(); // (the quiet time counts from the card's end)
+                    main.postDelayed(this, 30_000);
+                    return;
+                }
                 // a model on this phone counts as answering while its engine moves (a slow phone's CPU reads a long
                 // request for many minutes: the Nord CE4 Lite was given up on at 15 while still reading)
-                long last = onPhone ? Math.max(ses.lastEventAt, OnPhone.movedAt(app)) : ses.lastEventAt;
+                long last = Math.max(cardSeenAt, onPhone ? Math.max(ses.lastEventAt, OnPhone.movedAt(app)) : ses.lastEventAt);
                 long quiet = SystemClock.elapsedRealtime() - last;
                 // (later on, a quiet engine with no request is the agent waiting: on a card the user hasn't answered,
                 // a long tool; that isn't a model that stopped answering)
                 if (quiet >= giveUp - 100 && (!again || OnPhone.busy())) failRun(ses, app.getString(R.string.hub_no_answer));
-                else if (onPhone) {
+                else if (cardSeenAt != 0 && !onPhone && quiet < giveUp - 100) {
+                    main.postDelayed(this, giveUp - quiet); // (after a card: the usual check, from its end)
+                } else if (onPhone) {
                     again = true;
                     main.postDelayed(this, Math.max(60_000, giveUp - quiet));
                 }

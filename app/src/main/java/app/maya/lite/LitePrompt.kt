@@ -102,10 +102,12 @@ Rules:
 - After each action you get the screen (or the web page) as a list. Use only ids or labels from the newest list.
 - Work in the phone's apps first: open the app and search there before you answer from what you know.
 - open_app opens any installed app by its name. If it isn't installed, Maya asks the user to install it or use its web version.
+- Open apps (Settings, Phone, Messages, Zomato…) with open_app, never through a web page.
 - Never sign in, never type passwords or codes.
 - If a step fails, try another way (tap_text with other words, scroll, back). If it can't be done, use done and say why."""
     private const val RULE_SEND = "- To text or call someone, use send_sms, whatsapp or call. Maya asks the user before anything is sent."
-    private const val RULE_BROWSER = "- If an app can't be used, Maya offers the user its web version: carry on there with the same actions."
+    private const val RULE_BROWSER = "- If an app can't be used, Maya offers the user its web version: carry on there with the same actions.\n" +
+        "- open_url opens a web page in Maya's own browser (only for a site that is no app on the phone)."
     private const val RULE_SHOP = """- Never add to cart, buy or pay unless the task asks and the user approves.
 - For a question or a comparison, gather what you need from the screen, then use done with a short answer.
   A comparison may be a small Markdown table (item, price, where)."""

@@ -75,22 +75,10 @@ public class PhoneToolActivity extends Activity {
         } else if (CONTACTS_PERMISSION.equals(job)) { // AG-1, phone test 9: the light helper's call or text by name
             requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS}, REQ);
         } else if (CALL_PERMISSION.equals(job) || SMS_PERMISSION.equals(job)) {
-            final boolean call = CALL_PERMISSION.equals(job);
-            // said in Maya's words before Android's own question, so the user knows why and that Maya still asks
-            new android.app.AlertDialog.Builder(this)
-                    .setTitle(call ? "Let Maya place calls?" : "Let Maya send texts?")
-                    .setMessage(call
-                            ? "Then a call you approve on Maya's card starts right away, without Maya tapping through "
-                            + "the Phone app. Maya still asks you before every call."
-                            : "Then a text you approve on Maya's card goes right away, and Maya can tell you if it was "
-                            + "sent. Maya still asks you before every text, unless you chose Always for that contact.")
-                    // (with the phone state, to pick the right SIM on a dual-SIM phone)
-                    .setPositiveButton("Continue", (d, w) -> requestPermissions(new String[]{call
-                            ? android.Manifest.permission.CALL_PHONE : android.Manifest.permission.SEND_SMS,
-                            android.Manifest.permission.READ_PHONE_STATE}, REQ))
-                    .setNegativeButton("Not now", (d, w) -> finish(false))
-                    .setOnCancelListener(d -> finish(false))
-                    .show();
+            // AP-1, phone test 11: Android's own question straight away, the first time (no extra dialog of Maya's
+            // before it: with the per-call card that made three prompts for one call). Maya's card still comes
+            // before every call or text. (With the phone state, to pick the right SIM on a dual-SIM phone.)
+            requestPermissions(directPermissions(CALL_PERMISSION.equals(job)), REQ);
         } else if (SIMS_PERMISSION.equals(job)) {
             new android.app.AlertDialog.Builder(this)
                     .setTitle("Let Maya see your SIMs?")
@@ -104,6 +92,12 @@ public class PhoneToolActivity extends Activity {
         } else if (!CLIPBOARD.equals(job)) {
             finish(null);
         }
+    }
+
+    /** AP-1: what Android is asked for when Maya may call or text itself (no dialog of Maya's first). */
+    static String[] directPermissions(boolean call) {
+        return new String[]{call ? android.Manifest.permission.CALL_PHONE : android.Manifest.permission.SEND_SMS,
+                android.Manifest.permission.READ_PHONE_STATE};
     }
 
     @Override

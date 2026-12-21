@@ -58,4 +58,30 @@ class CardWaitTest {
         assertEquals(CardWait.End.STALE, CardWait.await(CountDownLatch(1), Long.MAX_VALUE, { false }, { true }, stepMs = 1))
         assertEquals(CardWait.End.TIMED_OUT, CardWait.await(CountDownLatch(1), Long.MAX_VALUE, { false }, null, { true }, stepMs = 1))
     }
+
+    @Test
+    fun ap1_phoneTest11_cardStaysOpenPastSeconds_endsOnlyAtTenMinutes() {
+        val done = CountDownLatch(1)
+        val clock = AtomicLong(0)
+        var polls = 0
+        // a poll every simulated 10 s: still open at 10 s, 1 minute and 9 minutes; ends at the 10-minute cap
+        val end = CardWait.await(done, ApprovalAlertState.waitMs(false, 0), {
+            polls++
+            false
+        }, now = { clock.addAndGet(10_000) }, stepMs = 1)
+        assertEquals(CardWait.End.TIMED_OUT, end)
+        assertTrue("open for 10 minutes, not seconds: $polls polls", polls >= 59)
+    }
+
+    @Test
+    fun ap1_phoneTest11_answerAfterFiveMinutes_counts() {
+        val done = CountDownLatch(1)
+        val clock = AtomicLong(0)
+        var polls = 0
+        val end = CardWait.await(done, ApprovalAlertState.waitMs(false, 0), {
+            if (++polls == 30) done.countDown() // 5 minutes in
+            false
+        }, now = { clock.addAndGet(10_000) }, stepMs = 1)
+        assertEquals(CardWait.End.ANSWERED, end)
+    }
 }

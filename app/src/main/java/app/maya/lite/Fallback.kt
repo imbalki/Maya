@@ -105,7 +105,8 @@ object Fallback {
     /** What the model is told when the browser takes over. */
     @JvmStatic
     fun browserNote(url: String): String =
-        "The user said yes: you are now in Maya's browser at $url. The list below is the web page: use tap_text, tap " +
+        "The user said yes: you are now in Maya's browser at $url. Go on with the same task here (search for what it " +
+            "needs, then finish it). The list below is the web page: use tap_text, tap " +
             "(item number), type, scroll, back and open_url the same way. Never sign in, never add to cart or buy."
 
     // ------------------------------------------------------------------ taps that need the user

@@ -3433,6 +3433,42 @@ final class Tools {
     private String openApp(String query) throws InterruptedException {
         PackageManager pm = svc.getPackageManager();
         List<String[]> top = matchApps(query);
+        // AG-9, phone test 11 ("Settings, turn on Wi-Fi"): a page of Settings ("Wi-Fi settings", "bluetooth") opens
+        // straight with Android's own intent for it, on the real screen
+        app.maya.lite.AppFinder.SettingsPage page = app.maya.lite.AppFinder.settingsPage(query);
+        if (page != null && !background() && (query.toLowerCase(java.util.Locale.ROOT).contains("setting") || top.isEmpty())) {
+            try {
+                svc.startActivity(new Intent(page.getAction()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Thread.sleep(1500);
+                return "Opened " + page.getName() + " (com.android.settings). Call read_screen to see it.";
+            } catch (android.content.ActivityNotFoundException e) {
+                top = matchApps("Settings"); // (no such page on this phone: Settings itself)
+            }
+        } else if (page != null && top.isEmpty()) {
+            top = matchApps("Settings");
+        }
+        if (top.isEmpty()) {
+            // AG-9, phone test 11: an app built into the phone is there even when the launcher list missed it: its
+            // known packages on the common phone makes
+            for (String p : app.maya.lite.AppFinder.systemPackages(query)) {
+                Intent li = pm.getLaunchIntentForPackage(p);
+                if (li == null) continue;
+                CharSequence lab = null;
+                try {
+                    lab = pm.getApplicationLabel(pm.getApplicationInfo(p, 0));
+                } catch (PackageManager.NameNotFoundException ignored) {
+                }
+                top.add(new String[]{p, lab == null ? app.maya.lite.AppFinder.displayName(query) : lab.toString()});
+                break;
+            }
+        }
+        if (top.isEmpty() && app.maya.lite.AppFinder.isSystem(query)) {
+            // never "install it" or "use the web version" for an app the phone comes with
+            String name = app.maya.lite.AppFinder.displayName(query);
+            return "Maya didn't find " + name + " by the name '" + query + "', but it is built into the phone (it is "
+                    + "never installed and has no web version). Call list_apps and open_app it by its exact label or "
+                    + "package.";
+        }
         if (top.isEmpty()) {
             // AG-9: not on the phone: the agent asks the user (Install / Use the web version / Cancel) before either
             String name = app.maya.lite.AppFinder.displayName(query);
@@ -3795,6 +3831,23 @@ final class Tools {
 
     private String openUrl(String url) throws InterruptedException {
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // AG-9, phone test 11: a Play Store link opens in the Play Store itself, never Android's chooser (F-Droid and
+        // other stores take market:// links too, and the install went nowhere)
+        if (app.maya.lite.AppFinder.isStoreLink(url)) {
+            String store = app.maya.lite.PlayInstall.STORE;
+            if (svc.getPackageManager().getLaunchIntentForPackage(store) == null) return app.maya.lite.PlayInstall.NO_STORE;
+            i = new Intent(Intent.ACTION_VIEW, Uri.parse(app.maya.lite.PlayInstall.marketUrl(url)))
+                    .setPackage(store).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (!background()) {
+                try {
+                    svc.startActivity(i);
+                } catch (android.content.ActivityNotFoundException e) {
+                    return app.maya.lite.PlayInstall.NO_STORE;
+                }
+                Thread.sleep(1500);
+                return "Opened " + url + " in the Play Store. Call read_screen to see it.";
+            }
+        }
         ResolveInfo to = svc.getPackageManager().resolveActivity(i, 0);
         if (to != null && to.activityInfo != null && svc.getPackageName().equals(to.activityInfo.packageName)
                 && !Prefs.agentsTapMaya(svc))

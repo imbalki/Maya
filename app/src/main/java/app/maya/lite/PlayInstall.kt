@@ -10,6 +10,34 @@ package app.maya.lite
 object PlayInstall {
     const val STORE = "com.android.vending"
 
+    /** AG-9, phone test 11: what open_url says when the phone has no Play Store (then Maya offers the web version). */
+    const val NO_STORE = "PLAY STORE NOT AVAILABLE: this phone has no Google Play Store, so Maya can't install apps from it."
+
+    /** Did open_url say the phone has no Play Store? */
+    @JvmStatic
+    fun noStore(result: String): Boolean = result.trim().startsWith("PLAY STORE NOT AVAILABLE")
+
+    /**
+     * AG-9, phone test 11: the market:// form of a Play Store link (opened with the Play Store's own package, so no
+     * other store or chooser takes it): play.google.com/store/apps/details?id=X becomes market://details?id=X, its
+     * search market://search?q=…; a market:// link stays as it is.
+     */
+    @JvmStatic
+    fun marketUrl(url: String): String {
+        val u = url.trim()
+        if (u.startsWith("market://", ignoreCase = true)) return u
+        val q = u.substringAfter('?', "")
+        return when {
+            u.contains("/store/apps/details", ignoreCase = true) -> "market://details?$q"
+            u.contains("/store/search", ignoreCase = true) -> "market://search?$q"
+            else -> u
+        }
+    }
+
+    /** AG-9, AP-1: the approval the user's Install answer gives, for the Play Store's Install button of this one app. */
+    @JvmStatic
+    fun approvalText(app: String): String = "Install ${AppFinder.displayName(app)} from the Play Store"
+
     /** How long Maya waits for the download and install (about five minutes), and how often it looks. */
     const val WAIT_MS = 5 * 60_000L
     const val POLL_MS = 3_000L
