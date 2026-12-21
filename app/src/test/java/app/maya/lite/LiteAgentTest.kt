@@ -235,6 +235,41 @@ class LiteAgentTest {
     }
 
     @Test
+    fun ag1_ap1_stopDuringModelAnswer_noToolActionRuns() {
+        // phone test 10: Stop while the model writes its step: the step it then gives (a WhatsApp) never runs
+        val p = Phone(calc)
+        val events = mutableListOf<JSONObject>()
+        var stop = false
+        LiteAgent("s", { stop = true; """{"action":"whatsapp","contact":"Asha","text":"I'm late"}""" }, p::tool,
+            { events += it }, { stop }).run("Tell Asha I'm late", "")
+        assertTrue(p.names().isEmpty())
+        assertEquals(listOf("maya_stopped", "maya_done"), events.map { it.getString("type") })
+    }
+
+    @Test
+    fun ag1_stopWhileACardWaits_nothingAfterIt() {
+        // Stop while Guard's card waits (the tool's answer is the no Stop gives): no step after it, ended as stopped
+        val p = Phone(calc)
+        var stop = false
+        p.on["open_app"] = { stop = true; app.maya.run.RunStop.STOPPED }
+        val events = mutableListOf<JSONObject>()
+        val q = ArrayDeque(listOf("""{"action":"open_app","name":"Calculator"}""", """{"action":"tap_text","text":"8"}"""))
+        LiteAgent("s", { q.removeFirst() }, p::tool, { events += it }, { stop }).run("t", "")
+        assertEquals(listOf("open_app"), p.names())
+        assertEquals("maya_stopped", events.map { it.getString("type") }.dropLast(1).last())
+    }
+
+    @Test
+    fun ag1_stopClosesTheModelRequest_isAStopNotAnError() {
+        // Stop closes the request in flight, which throws: the chat says Stopped, not an error
+        var stop = false
+        val events = mutableListOf<JSONObject>()
+        LiteAgent("s", { stop = true; throw java.io.IOException("Socket closed") }, { _, _ -> "" }, { events += it }, { stop })
+            .run("t", "")
+        assertEquals(listOf("maya_stopped", "maya_done"), events.map { it.getString("type") })
+    }
+
+    @Test
     fun ag1_failureWords() {
         assertTrue(LiteAgent.stepFailed("No installed app matches 'Calcu'. Use list_apps to see names."))
         assertTrue(LiteAgent.stepFailed("Several apps match 'Amazon', so nothing was opened:"))

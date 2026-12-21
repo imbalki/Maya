@@ -2666,6 +2666,8 @@
     <string name="onphone_untested_memory">Tried only on phones with 16 GB of memory so far. With less it may not start, or run slowly. If you try it, tell us how it went on GitHub.</string>
     <string name="onphone_note_qwen4">By Alibaba. Much bigger and slower than the others, for longer tasks such as building an app. Runs on Maya\'s own engine.</string>
     <string name="onphone_note_qwen_4b">By Alibaba. Bigger and about half as fast as the 2B.</string>
+    <!-- LM-5, phone test 10: a step of a model on this phone took over 2 minutes. Same words as SlowModel.NOTICE. -->
+    <string name="hub_slow_phone_model">This model is slow on this phone. Stop, or try an online model in Settings &gt; Maya\'s brain.</string>
     <string name="hub_still_reading_phone">Still working… The model on this phone needs a moment, mostly for the first answer.</string>
     <string name="onphone_too_hot">The phone is too hot to run a model now. Let it cool down for a few minutes, then try again.</string>
     <string name="onphone_think">Think before answering</string>

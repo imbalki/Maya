@@ -3,6 +3,7 @@ package app.maya;
 import app.maya.approvals.Approvals;
 import app.maya.approvals.Decision;
 import app.maya.approvals.Answer;
+import app.maya.run.RunStop;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
@@ -496,6 +497,10 @@ final class Tools {
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer"));
 
     JSONObject call(String name, JSONObject a) throws Exception {
+        // AG-1, AP-1, phone test 10: after the user's Stop no tool of a stopped chat runs (a call still in flight from
+        // a run being killed, or one the light helper had queued), and no approval card shows for it
+        String stopped = RunStop.refusal(McpServer.CALLER_CHAT.get());
+        if (stopped != null) return text(stopped);
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
         // call is then one arrival and one report by its agent, and the two are told apart (see ChatHub.ownStep)
         if ("team".equals(name) || "team_change".equals(name)) {
@@ -1720,6 +1725,10 @@ final class Tools {
         StringBuilder out = new StringBuilder();
         int done = 0;
         for (int i = 0; i < steps.length() && i < 12; i++) {
+            if (RunStop.isStopped(McpServer.CALLER_CHAT.get())) { // (phone test 10: Stop between steps)
+                out.append(RunStop.STOPPED).append('\n');
+                break;
+            }
             JSONObject st = steps.getJSONObject(i);
             String action = st.optString("action");
             String before = frontPkg();

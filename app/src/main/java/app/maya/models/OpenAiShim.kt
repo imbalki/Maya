@@ -21,6 +21,9 @@ interface ChatBackend {
      * it). Returns the whole answer. Called one request at a time.
      */
     fun complete(messages: List<ChatMessage>, maxTokens: Int?, onText: (String) -> Unit): String
+
+    /** AG-1, phone test 10: ends the answer being written now (Stop, or its client went). Not under the request lock. */
+    fun cancel() {}
 }
 
 /**
@@ -121,12 +124,19 @@ class OpenAiShim(
             out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n" +
                 "Connection: close\r\n\r\n").toByteArray())
             out.flush()
+            var gone = false
             fun event(delta: JSONObject, finish: String?) {
+                if (gone) return
                 val chunk = JSONObject().put("id", id).put("object", "chat.completion.chunk").put("created", created)
                     .put("model", modelId).put("choices", JSONArray().put(JSONObject().put("index", 0).put("delta", delta)
                         .put("finish_reason", finish ?: JSONObject.NULL)))
-                out.write("data: $chunk\n\n".toByteArray())
-                out.flush()
+                try {
+                    out.write("data: $chunk\n\n".toByteArray())
+                    out.flush()
+                } catch (e: java.io.IOException) { // the client closed the stream (Stop): no point writing on
+                    gone = true
+                    backend.cancel()
+                }
             }
             event(JSONObject().put("role", "assistant").put("content", ""), null)
             synchronized(lock) { backend.complete(messages, maxTokens) { piece -> if (piece.isNotEmpty()) event(JSONObject().put("content", piece), null) } }

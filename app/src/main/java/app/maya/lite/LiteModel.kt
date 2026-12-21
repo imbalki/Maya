@@ -3,6 +3,7 @@ package app.maya.lite
 import app.maya.models.LocalServer
 import app.maya.models.LocalServerArgs
 import app.maya.models.PhoneModelProvider
+import app.maya.run.RunStop
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -20,12 +21,26 @@ object LiteModel {
         return o.toString()
     }
 
-    /** Asks the running model; throws with a plain message when none runs or it gives an error. Not on the main thread. */
+    /**
+     * Asks the running model; throws with a plain message when none runs or it gives an error. Not on the main thread.
+     * [chat] (AG-1, phone test 10): the user's Stop in that chat closes this request at once ([RunStop]): llama.cpp's
+     * server stops generating when its client goes, and LiteRT-LM's conversation is cancelled.
+     */
     @JvmStatic
-    fun ask(messages: List<Pair<String, String>>): String {
+    @JvmOverloads
+    fun ask(messages: List<Pair<String, String>>, chat: String? = null): String {
         val r = LocalServer.running ?: throw IllegalStateException(PhoneModelProvider.NOT_RUNNING)
         val con = URL("${r.baseUrl}/chat/completions").openConnection() as HttpURLConnection
+        val cancel = Runnable {
+            try {
+                con.disconnect()
+            } catch (ignored: Exception) {
+            }
+            LocalServer.cancelGeneration()
+        }
+        if (chat != null) RunStop.whileWaiting(chat, cancel)
         try {
+            if (chat != null && RunStop.isStopped(chat)) throw IllegalStateException("Stopped.")
             con.connectTimeout = 5000
             con.readTimeout = 600_000 // (a slow phone reads a screen's worth of words for minutes)
             con.requestMethod = "POST"
@@ -44,6 +59,7 @@ object LiteModel {
             }
             return LocalServerArgs.answerText(con.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
         } finally {
+            if (chat != null) RunStop.done(chat, cancel)
             con.disconnect()
         }
     }

@@ -170,6 +170,18 @@ object LocalServer {
     @Volatile
     private var backend: LiteRtBackend? = null
 
+    /**
+     * AG-1, phone test 10: the user's Stop: the answer LiteRT-LM is writing now ends (llama-server ends its own when the
+     * request's connection closes). Not synchronized: it must not wait for a start or a stop.
+     */
+    @JvmStatic
+    fun cancelGeneration() {
+        try {
+            backend?.cancel()
+        } catch (ignored: Exception) {
+        }
+    }
+
     @Synchronized
     fun stop() {
         try {

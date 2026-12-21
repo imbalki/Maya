@@ -47,7 +47,10 @@ class LiteRtBackend(modelPath: String, requested: Int = MAX_TOKENS) : ChatBacken
         val out = StringBuilder()
         var error: Throwable? = null
         val done = CountDownLatch(1)
+        cancelled = false
         engine.createConversation(config).use { conversation ->
+            latch = done
+            canceller = Runnable { conversation.cancelProcess() }
             conversation.sendMessageAsync(split.last, object : MessageCallback {
                 override fun onMessage(message: Message) {
                     val piece = message.toString()
@@ -64,10 +67,36 @@ class LiteRtBackend(modelPath: String, requested: Int = MAX_TOKENS) : ChatBacken
                     done.countDown()
                 }
             })
-            if (!done.await(10, TimeUnit.MINUTES)) conversation.cancelProcess()
+            try {
+                if (!done.await(10, TimeUnit.MINUTES)) conversation.cancelProcess()
+                if (cancelled) conversation.cancelProcess() // (Stop: the native side ends before the conversation closes)
+            } finally {
+                canceller = null
+                latch = null
+            }
         }
+        if (cancelled) throw IllegalStateException("Stopped.")
         error?.let { throw it }
         return out.toString()
+    }
+
+    @Volatile
+    private var cancelled = false
+
+    @Volatile
+    private var canceller: Runnable? = null
+
+    @Volatile
+    private var latch: CountDownLatch? = null
+
+    /** AG-1, phone test 10: the user's Stop: the answer being written now ends at once ([complete] throws). */
+    override fun cancel() {
+        cancelled = true
+        try {
+            canceller?.run()
+        } catch (ignored: Exception) {
+        }
+        latch?.countDown()
     }
 
     override fun close() = engine.close()

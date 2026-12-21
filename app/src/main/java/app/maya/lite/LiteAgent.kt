@@ -1,5 +1,6 @@
 package app.maya.lite
 
+import app.maya.run.RunStop
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -87,6 +88,8 @@ class LiteAgent(
                 } catch (e: Exception) {
                     Outcome("ERROR: " + (e.message ?: e.javaClass.simpleName), failed = true)
                 }
+                // AG-1, phone test 10: Stop during the step (a card that waited, a tap): nothing more after it
+                if (stopped()) return stop()
                 steps += LitePrompt.Step(compact(action), tidy(out.text))
                 if (out.denied) return finish("Stopped: you said no.")
                 lastFailed = out.failed
@@ -98,7 +101,8 @@ class LiteAgent(
             }
             fail("Maya's helper stopped after $maxSteps steps without finishing. Try a shorter task.")
         } catch (e: Exception) {
-            fail(e.message ?: "The model on this phone stopped answering.")
+            // AG-1, phone test 10: Stop closes the model's request, which throws here: that is a stop, not a failure
+            if (stopped()) stop() else fail(e.message ?: "The model on this phone stopped answering.")
         }
     }
 
@@ -244,7 +248,7 @@ class LiteAgent(
     /** Reads the screen now (the tool's read: its numbers are the ones a tap uses). */
     private fun look(): LiteScreen {
         val s = LiteScreen.parse(try {
-            tool("read_screen", JSONObject())
+            if (stopped()) "" else tool("read_screen", JSONObject())
         } catch (e: Exception) {
             ""
         })
@@ -254,6 +258,8 @@ class LiteAgent(
 
     /** A phone tool's step, shown in the chat as the agent's (mcp__phone__…). */
     private fun use(name: String, args: JSONObject): String {
+        // AG-1, AP-1, phone test 10: after Stop no phone action runs, and no approval card shows
+        if (stopped()) return RunStop.STOPPED
         emit(toolUse(name, args))
         return try {
             tool(name, args)
@@ -299,7 +305,11 @@ class LiteAgent(
         emit(event("maya_done"))
     }
 
+    private var ended = false
+
     private fun stop() {
+        if (ended) return
+        ended = true
         emit(event("maya_stopped"))
         emit(event("maya_done"))
     }
@@ -364,19 +374,23 @@ class LiteAgent(
 
         private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-        /** Chats whose helper runs now, and those the user stopped. */
-        private val running = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-        private val stops = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        /** Chats whose helper runs now, with its thread. (Stopped chats: [RunStop].) */
+        private val running = java.util.concurrent.ConcurrentHashMap<String, Thread>()
 
         /** Is Maya's own helper at work in this chat? */
         @JvmStatic
-        fun isRunning(session: String): Boolean = session in running
+        fun isRunning(session: String): Boolean = running.containsKey(session)
 
-        /** Stop: the helper ends after the step it's on. False when it wasn't at work in this chat. */
+        /**
+         * AG-1, phone test 10: Stop, at once: the chat is marked stopped ([RunStop]: no tool runs after it, a card that
+         * waits is taken down within a second, MayaService.card), and the model's request in flight is closed (its
+         * canceller). (The thread isn't interrupted: a card it waits on must still be taken down by its own loop.)
+         * False when the helper wasn't at work in this chat.
+         */
         @JvmStatic
         fun stopRun(session: String): Boolean {
-            if (session !in running) return false
-            stops += session
+            if (!running.containsKey(session)) return false
+            RunStop.stop(session)
             return true
         }
 
@@ -394,9 +408,8 @@ class LiteAgent(
             phone: LitePhone,
             prepare: java.util.function.Function<java.util.function.Consumer<String>, String?>?,
         ) {
-            stops -= session
-            running += session
-            Thread({
+            RunStop.clear(session)
+            val thread = Thread({
                 try {
                     val say = java.util.function.Consumer<String> { line ->
                         emit.accept(JSONObject().put("type", "maya_step").put("maya_session", session).put("text", line))
@@ -407,13 +420,19 @@ class LiteAgent(
                         emit.accept(JSONObject().put("type", "maya_done").put("maya_session", session))
                         return@Thread
                     }
-                    LiteAgent(session, { LiteModel.ask(it) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
-                        { session in stops }, phone = phone).run(task, earlier, note)
+                    if (RunStop.isStopped(session)) { // stopped while the model was starting
+                        emit.accept(JSONObject().put("type", "maya_stopped").put("maya_session", session))
+                        emit.accept(JSONObject().put("type", "maya_done").put("maya_session", session))
+                        return@Thread
+                    }
+                    LiteAgent(session, { LiteModel.ask(it, session) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
+                        { RunStop.isStopped(session) }, phone = phone).run(task, earlier, note)
                 } finally {
-                    running -= session
-                    stops -= session
+                    running.remove(session, Thread.currentThread())
                 }
-            }, "maya-lite-$session").start()
+            }, "maya-lite-$session")
+            running[session] = thread
+            thread.start()
         }
     }
 }

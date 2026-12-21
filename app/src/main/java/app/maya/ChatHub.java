@@ -7,6 +7,8 @@ import app.maya.lite.LiteBoot;
 import app.maya.lite.LiteModel;
 import app.maya.lite.LiteRoute;
 import app.maya.models.PhoneModelProvider;
+import app.maya.run.RunStop;
+import app.maya.run.SlowModel;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -178,6 +180,8 @@ final class ChatHub {
 
     /** After a cut-off run: the agent checks what's done and goes on. */
     String resume(Sessions.Session ses) {
+        // phone test 10: only the user's own Continue tap carries a cut-off chat on, never a stopped or working one
+        if (!RunStop.mayResume(ses.interrupted, ses.running, true)) return null;
         boolean was = userSend;
         userSend = true; // (the user's tap: in a chat set to Auto, Auto picks the route, and a limit hands it on)
         resuming = true;
@@ -945,6 +949,21 @@ final class ChatHub {
                 changed();
             }
         }, NO_RESPONSE_MS);
+        // LM-5, phone test 10: a step of a model on this phone that takes over 2 minutes: say what the user can do
+        final boolean phoneModel = onPhone || (lp != null && PhoneModelProvider.ID.equals(lp.id));
+        if (phoneModel) main.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!ses.running || id != ses.runId) return;
+                long quiet = SystemClock.elapsedRealtime() - ses.lastEventAt;
+                if (SlowModel.shouldTell(true, ses.running, RunStop.isStopped(ses.id), quiet, false)) {
+                    add(ses, Bubble.Kind.STEP, app.getString(R.string.hub_slow_phone_model));
+                    changed();
+                    return; // (once a run)
+                }
+                main.postDelayed(this, 15_000);
+            }
+        }, SlowModel.AFTER_MS);
         main.postDelayed(new Runnable() {
             boolean again; // a check after the first: only an engine stuck on a request ends the run then
 
@@ -2156,11 +2175,20 @@ final class ChatHub {
             if (ses.team != null) ses.carriedOn = Team.MAX_CARRY_ON;
         }
         if (!ses.running) return;
+        // AG-1, AP-1, phone test 10: Stop holds at once, for every engine and agent: no phone tool runs after it and a
+        // card that waits is taken down (RunStop), and the chat is no longer "working", so a Maya that Android closes
+        // now never offers to continue it
+        RunStop.stop(ses.id);
+        Prefs.setBusy(app, ses.id, false);
+        Providers.P sp = Providers.of(Models.effective(ses));
+        // (an agent on the model on this phone: the answer it is writing ends too; llama-server's ends with its client)
+        if (sp != null && PhoneModelProvider.ID.equals(sp.id)) app.maya.models.LocalServer.cancelGeneration();
         MayaService svc = MayaService.get();
         if (svc != null) svc.stopPaused();
-        if (LiteAgent.stopRun(ses.id)) { // Maya's own helper (phone test 8): it ends after its step
+        if (LiteAgent.stopRun(ses.id)) { // Maya's own helper: its model's answer is cancelled now
             ses.outcome = "stopped";
             ses.status = app.getString(R.string.hub_stopping);
+            giveUpStop(ses, LITE_STOP_GIVE_UP_MS); // (an engine that doesn't let go: the chat is stopped anyway)
             changed();
             return;
         }
@@ -2171,24 +2199,32 @@ final class ChatHub {
             ses.status = app.getString(R.string.hub_stopping);
             // a run that can no longer speak (see maya-run's end_run) never says it has ended: the stop that killed
             // it is its end, and the chat doesn't stay on "Stopping" (issue #53)
-            final int id = ses.runId;
-            main.postDelayed(() -> {
-                if (!ses.running || ses.runId != id) return;
-                ses.running = false;
-                ses.status = "";
-                if (!sessions.all.contains(ses)) return; // deleted meanwhile: a line would bring the chat back
-                String stopped = app.getString(R.string.hub_stopped);
-                Sessions.Msg last = ses.messages.isEmpty() ? null : ses.messages.get(ses.messages.size() - 1);
-                if (last == null || !stopped.equals(last.text)) add(ses, Bubble.Kind.STEP, stopped);
-                autoEnd(ses); // (stopped: never handed on; Auto's try lets its held errors go)
-                runEnded(ses);
-                if (!ses.member.isEmpty()) Team.reported(this, ses); // (its team's leader isn't waiting for it any more)
-                changed();
-            }, STOP_GIVE_UP_MS);
+            giveUpStop(ses, STOP_GIVE_UP_MS);
         } catch (Exception e) {
             add(ses, Bubble.Kind.ERROR, e.getMessage());
         }
         changed();
+    }
+
+    /** After Stop the light helper gets this long to say it ended; then the chat is stopped without it. */
+    private static final long LITE_STOP_GIVE_UP_MS = 3000;
+
+    /** A stopped run that hasn't said it ended after delayMs: its end is the stop. */
+    private void giveUpStop(final Sessions.Session ses, long delayMs) {
+        final int id = ses.runId;
+        main.postDelayed(() -> {
+            if (!ses.running || ses.runId != id) return;
+            ses.running = false;
+            ses.status = "";
+            if (!sessions.all.contains(ses)) return; // deleted meanwhile: a line would bring the chat back
+            String stopped = app.getString(R.string.hub_stopped);
+            Sessions.Msg last = ses.messages.isEmpty() ? null : ses.messages.get(ses.messages.size() - 1);
+            if (last == null || !stopped.equals(last.text)) add(ses, Bubble.Kind.STEP, stopped);
+            autoEnd(ses); // (stopped: never handed on; Auto's try lets its held errors go)
+            runEnded(ses);
+            if (!ses.member.isEmpty()) Team.reported(this, ses); // (its team's leader isn't waiting for it any more)
+            changed();
+        }, delayMs);
     }
 
     void note(Sessions.Session ses, Bubble.Kind kind, String text) {
@@ -2397,10 +2433,13 @@ final class ChatHub {
                 CodexLive.agentSaid(ses, text);
                 break;
             }
-            case "maya_stopped":
+            case "maya_stopped": {
                 ses.outcome = "stopped";
-                add(ses, Bubble.Kind.STEP, app.getString(R.string.hub_stopped));
+                String stopped = app.getString(R.string.hub_stopped);
+                Sessions.Msg last = ses.messages.isEmpty() ? null : ses.messages.get(ses.messages.size() - 1);
+                if (last == null || !stopped.equals(last.text)) add(ses, Bubble.Kind.STEP, stopped); // (once)
                 break;
+            }
             case "rate_limit_event": { // Claude Code, Codex: how much of the plan's 5-hour and weekly limits is used
                 String warning = Usage.onEvent(app, ses.backend, ev);
                 if (warning != null) add(ses, Bubble.Kind.STEP, warning);
@@ -2710,6 +2749,7 @@ final class ChatHub {
     private static final long BACKGROUND_RELEASE_MS = 60_000;
 
     private void startRun(Sessions.Session ses) {
+        RunStop.clear(ses.id); // (a new run: its tools work again after an earlier Stop)
         foldThought(ses); // (one an earlier run left open, which never said it ended)
         ses.running = true;
         ses.stepsShown.clear();
