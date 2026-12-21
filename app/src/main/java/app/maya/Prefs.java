@@ -264,8 +264,21 @@ final class Prefs {
     }
 
     /** Which agent answers the bubble: "claude" (default), "codex", "opencode", "agy", "grok", "copilot" or "pi". */
+    /**
+     * The agent a new chat uses. AG-1, phone test 7: the one the user chose when it's installed, else one that is
+     * (ready first, OpenCode first), else OpenCode with its set-up step: never an agent that isn't there (the bubble
+     * opened "New Claude Code chat" with Claude Code not installed). See DefaultAgent.
+     */
     static String backend(Context c) {
-        return sp(c).getString("backend", "claude");
+        String chosen = sp(c).getString("backend", null);
+        java.util.List<String> order = new java.util.ArrayList<>();
+        java.util.Set<String> installed = new java.util.HashSet<>(), ready = new java.util.HashSet<>();
+        for (Account a : Account.ALL) {
+            order.add(a.agent);
+            if (SetupState.installed(c, a.agent)) installed.add(a.agent);
+            if (SetupState.signedIn(c, a.agent)) ready.add(a.agent);
+        }
+        return app.maya.agents.DefaultAgent.choose(chosen, order, installed, ready);
     }
 
     static void setBackend(Context c, String backend) {

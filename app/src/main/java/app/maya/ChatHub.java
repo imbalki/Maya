@@ -972,6 +972,23 @@ final class ChatHub {
     }
 
     /**
+     * AG-1, phone test 7: a chat nobody has written in yet, of an agent that isn't installed (the first chat was made
+     * with the old fallback, Claude Code), takes the agent a new chat uses now (Prefs.backend: an installed one, else
+     * OpenCode with its set-up step). Nothing was said in it, so there is nothing to hand over.
+     */
+    void adoptDefault(Sessions.Session ses) {
+        if (ses == null || ses.running || !ses.messages.isEmpty() || !ses.parent.isEmpty() || !ses.member.isEmpty()) return;
+        if (SetupState.installed(app, ses.backend)) return;
+        String def = Prefs.backend(app);
+        if (def.equals(ses.backend)) return;
+        ses.backend = def;
+        ses.model = "";
+        ses.effort = "";
+        sessions.save(ses);
+        changed();
+    }
+
+    /**
      * Another agent takes this chat over from the next message on. It has no part in what the first one did, so it
      * starts a conversation of its own and is given the chat so far as text (see handover): what was said, not the
      * steps, files and tool results the other agent had in mind. The model and effort go back to the new agent's

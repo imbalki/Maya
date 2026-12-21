@@ -77,3 +77,8 @@ User adds any other provider: base URL, key, model, Test button.
 | AG-7 | todo | | not touched in this branch |
 | PR-1 | todo | | OpenRouter PKCE sign-in exists (`OpenRouterAuth.java`), not touched |
 | PR-2 | todo | | custom provider exists (`ServiceEditor.java`), not touched |
+
+### Phone test 7 (Narzo 20, Android 11, 2026-12-21)
+
+- **AG-1:** the bubble opened "New Claude Code chat" with Claude Code not installed (the saved default was the old fallback, "claude"). A new chat now uses the agent the user chose when it's installed, else a ready one (OpenCode first), else an installed one, else OpenCode with its set-up step (`DefaultAgentTest`). An untouched first chat of an agent that isn't installed takes that agent when the bubble opens. OpenCode on Default runs on "Model on this phone" when a model runs and nothing else is connected.
+
