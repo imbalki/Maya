@@ -1067,6 +1067,9 @@ post_thinking() {
     | while IFS= read -r ev; do printf '%s' "$ev" | post; done
 }
 
+# A dropped connection to the model (Node's and curl's words for it), for OpenCode's one retry.
+NET_DROP='ECONNRESET|socket hang up|ECONNABORTED|EPIPE|ETIMEDOUT|UND_ERR_SOCKET|other side closed|fetch failed|network (error|connection was lost)|connection (reset|closed|was closed)|terminated'
+
 # Translate OpenCode's JSON events into the Claude Code stream format the bubble understands.
 # Only the text of the step that ends the turn is the answer. The chat shows the model's thinking, folded: its
 # reasoning (with --thinking), what it wrapped in <think>…</think> or wrote before a lone </think> (free models leak
@@ -1081,6 +1084,13 @@ stream_opencode() {
     [ -n "$sid" ] && printf '%s' "$sid" > "$S/opencode-session"
     typ=$(printf '%s' "$line" | jq -r '.type // empty' 2>/dev/null)
     [ "$typ" = error ] && failed=1
+    # AG-1 (phone test: "ECONNRESET at +111 s"): a dropped connection to the model is kept for the run's one retry,
+    # not shown as OpenCode's own error (see the run below)
+    if [ "$typ" = error ] && [ -e "$S/opencode-may-retry" ] \
+        && printf '%s' "$line" | grep -q -i -E "$NET_DROP" 2>/dev/null; then
+      printf '%s' "$line" | jq -r '.error.data.message // .error.message // .error.name // "connection reset"' > "$S/opencode-reset" 2>/dev/null
+      continue
+    fi
     case "$typ" in
       step_start) pending="" ;;
       reasoning) printf '%s' "$line" | jq -j '.part.text // ""' 2>/dev/null | post_thinking ;;
@@ -1096,6 +1106,7 @@ stream_opencode() {
           [ -n "$pending" ] && jq -cn --arg t "$pending" --arg s "$SID" \
             '{type:"assistant", message:{content:[{type:"text", text:$t}]}, maya_session:$s}' | post
           jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
+          rm -f "$S/opencode-may-retry" # (answered: a drop after this isn't tried again)
         else
           printf '%s' "$pending" | post_thinking # (a step that went on to tools: what it wrote is thinking)
         fi
@@ -2087,8 +2098,31 @@ fi
   trap - EXIT TERM INT HUP
   if [ "$BACKEND" = opencode ]; then
     if ! have opencode; then event maya_error "OpenCode isn't installed yet. Install it in Maya's Settings."; exit 0; fi
+    rm -f "$S/opencode-reset"; : > "$S/opencode-may-retry"
     ended run_opencode | stream_opencode
     status=${PIPESTATUS[0]}
+    # AG-1 (phone test: "ECONNRESET at +111 s", then the run ended): the connection to the model dropped. Tried once
+    # more, in the same conversation where there is one (so the agent carries on rather than starting over), and if
+    # it drops again the chat gets a plain message instead of OpenCode's error
+    if [ "$status" -ne 143 ] && [ -e "$S/opencode-may-retry" ] && { [ -s "$S/opencode-reset" ] || { [ "$status" -ne 0 ] \
+        && grep -q -i -E "$NET_DROP" "$S/last-error.log" 2>/dev/null; }; }; then
+      rm -f "$S/opencode-reset"
+      jq -cn --arg t "The connection to the model dropped. Trying once more…" --arg s "$SID" \
+        '{type:"maya_step", text:$t, maya_session:$s}' | post
+      [ -s "$S/opencode-session" ] && MSG="(From Maya, not the user) The connection to the model dropped in the middle \
+of your work. Carry on where you left off and finish the user's request. Don't repeat a step that already went \
+through (a message sent, a call made, an order placed): check the screen first."
+      : > "$S/opencode-may-retry"
+      ended run_opencode | stream_opencode
+      status=${PIPESTATUS[0]}
+      if [ "$status" -ne 143 ] && [ -e "$S/opencode-may-retry" ] && { [ -s "$S/opencode-reset" ] || { [ "$status" -ne 0 ] \
+          && grep -q -i -E "$NET_DROP" "$S/last-error.log" 2>/dev/null; }; }; then
+        event maya_error "The connection to the model dropped twice, so Maya stopped here. Check the phone's internet \
+connection, then send your message again."
+        status=0
+      fi
+    fi
+    rm -f "$S/opencode-may-retry" "$S/opencode-reset"
     # (not in lite: its run began a new conversation, whose id is there now; a retry would do the request twice)
     if [ "$status" -ne 0 ] && [ "${LITE:-0}" != 1 ] && [ -s "$S/opencode-session" ] && grep -q -i -E 'not found|no such|session' "$S/last-error.log" 2>/dev/null; then
       rm -f "$S/opencode-session"   # old session is gone; retry as a new conversation

@@ -243,6 +243,12 @@ jq -cn --arg s "\$sid" --arg t "\$title" --arg c "\$OPENCODE_CONFIG_CONTENT" \
   '{resumed:\$s, title:\$t, config:(\$c | fromjson? // "invalid")}' >> "$H/oc-log"
 echo '{"type":"step_start","sessionID":"'"\$sid"'"}'
 if [ -n "\${OC_FAIL:-}" ]; then echo "Error: session ended" >&2; exit 1; fi
+left=\$(cat "$H/oc-reset-left" 2>/dev/null || echo 0)
+if [ "\$left" -gt 0 ]; then
+  echo \$((left - 1)) > "$H/oc-reset-left"
+  echo '{"type":"error","sessionID":"'"\$sid"'","error":{"name":"APIError","data":{"message":"read ECONNRESET"}}}'
+  echo "Error: read ECONNRESET" >&2; exit 1
+fi
 echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"done"}}'
 echo '{"type":"step_finish","sessionID":"'"\$sid"'","part":{"reason":"stop"}}'
 EOF
@@ -273,6 +279,15 @@ oc_check opencode-full-ids "$(cat "$H/.maya/sessions/runfull/opencode-session") 
 oc_run runlite lite >/dev/null
 oc_check opencode-lite-failed-once "$(OC_FAIL=1 oc_run runlite lite | wc -l | tr -d ' ')" 1
 oc_check opencode-full-failed-retried "$(OC_FAIL=1 oc_run runfull | jq -r .resumed | paste -sd, -)" "ses_new3,ses_new$(( $(cat "$H/oc-calls") ))"
+# AG-1: a dropped connection (ECONNRESET) is tried once more in the same conversation, without OpenCode's error;
+# dropped twice, the chat gets one plain message
+echo 1 > "$H/oc-reset-left"; : > "$H/events-oc"
+oc_check opencode-reset-retried "$(oc_run runfull | jq -r .resumed | sort | uniq -c | awk '{print $1}') $(cat "$H/oc-reset-left")" "2 0"
+oc_check opencode-reset-quiet "$(jq -r 'select(.type == "result" and .is_error == true) | .result' "$H/events-oc" | wc -l | tr -d ' ')" 0
+oc_check opencode-reset-step "$(jq -r 'select(.type == "maya_step") | .text' "$H/events-oc")" "The connection to the model dropped. Trying once more…"
+echo 2 > "$H/oc-reset-left"; : > "$H/events-oc"
+oc_check opencode-reset-twice "$(oc_run runfull | wc -l | tr -d ' ') $(jq -r 'select(.type == "maya_error") | .text' "$H/events-oc" | grep -c 'dropped twice')" "2 1"
+rm -f "$H/oc-reset-left"
 rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull"
 
 # OpenCode's database for backups, without its sign-ins (linux/opencode-db.js)
