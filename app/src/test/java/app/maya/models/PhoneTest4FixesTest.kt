@@ -130,7 +130,8 @@ class PhoneTest4FixesTest {
         val o = org.json.JSONObject(LocalServerArgs.askRequest("bonsai", "Hi there"))
         assertTrue(o.getBoolean("stream"))
         assertEquals("bonsai", o.getString("model"))
-        assertEquals("Hi there", o.getJSONArray("messages").getJSONObject(0).getString("content"))
+        val m = o.getJSONArray("messages")
+        assertEquals("Hi there", m.getJSONObject(m.length() - 1).getString("content"))
     }
 
     @Test

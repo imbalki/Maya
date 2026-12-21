@@ -10,12 +10,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +37,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.maya.LegacyBridge
 import app.maya.LocalEngine
@@ -41,7 +51,7 @@ import app.maya.models.DownloadCancelled
 import app.maya.models.Fit
 import app.maya.models.Kind
 import app.maya.models.LocalServer
-import app.maya.models.LocalServerArgs
+import app.maya.models.MiniMarkdown
 import app.maya.models.ModelCatalogue
 import app.maya.models.ModelEntry
 import app.maya.models.ModelText
@@ -63,6 +73,11 @@ import kotlin.concurrent.thread
  * built-in server, a speed test whose result shows on the card, and a server of the user's own by address.
  */
 class ModelsActivity : ComponentActivity() {
+    private companion object {
+        /** UX-6 phone test 5: less side padding on row buttons so they fit a 360 dp wide screen. */
+        val RowPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private lateinit var cat: ModelCatalogue
     private var ram = 0L
@@ -224,6 +239,7 @@ class ModelsActivity : ComponentActivity() {
         val q = tryQuestion.value.trim()
         if (q.isEmpty() || tryBusy.value) return
         tryBusy.value = true
+        tryQuestion.value = "" // phone test 5: the box empties after Send; the answer stays shown
         tryAnswer.value = ""
         tryLine.value = "Waiting for the first word…"
         thread(name = "models-try") {
@@ -234,7 +250,7 @@ class ModelsActivity : ComponentActivity() {
                     tryLine.value = r.error
                 } else {
                     tryAnswer.value = r.text
-                    tryLine.value = LocalServerArgs.tryLine(r.firstWordMillis, r.wordsPerSecond)
+                    tryLine.value = r.line // LM-5 phone test 5: no "0.0 words a second" for a one-word answer
                 }
             }
         }
@@ -340,6 +356,7 @@ class ModelsActivity : ComponentActivity() {
         list.forEach { Card(it) }
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun Card(e: ModelEntry) {
         // LM-2 phone test 4: read here so the row itself redraws after a delete or download (it showed Delete still)
@@ -362,34 +379,62 @@ class ModelsActivity : ComponentActivity() {
             if (isRunning) Text("Running on this phone", style = MaterialTheme.typography.labelLarge, color = MayaColors.Teal)
             if (p != null) {
                 LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = { cancels[e.id]?.set(true) }) { Text("Stop download") }
+                TextButton(onClick = { cancels[e.id]?.set(true) }, contentPadding = RowPadding) { OneLine("Stop download") }
             } else if (!have) {
-                Button(onClick = { confirm.value = e }, shape = MayaShapes.Pill) { Text("Download") }
+                Button(onClick = { confirm.value = e }, shape = MayaShapes.Pill, contentPadding = RowPadding,
+                    modifier = Modifier.widthIn(min = 96.dp)) { OneLine("Download") }
             } else if (busy[e.id] == true) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             } else {
                 val canRun = e.kind == Kind.LLM && e.runtime in RUNNABLE_NOW
-                // LM-4 phone test 4: two short rows, so Stop is never pushed off a narrow screen
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // LM-4 phone test 4: two short rows, so Stop is never pushed off a narrow screen.
+                // UX-6 phone test 5: a button that doesn't fit moves to the next line; its label never wraps.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (canRun && isRunning) {
-                        Button(onClick = { stopModel(e) }, shape = MayaShapes.Pill) { Text("Stop") }
+                        Button(onClick = { stopModel(e) }, shape = MayaShapes.Pill, contentPadding = RowPadding,
+                            modifier = Modifier.widthIn(min = 72.dp)) { OneLine("Stop") }
                         OutlinedButton(onClick = {
-                            if (tryOpen.value == e.id) tryOpen.value = null
-                            else { tryOpen.value = e.id; tryAnswer.value = ""; tryLine.value = "" }
-                        }) { Text(if (tryOpen.value == e.id) "Close" else "Try it") }
+                            // phone test 5: each model's box starts empty (it kept text typed for another model)
+                            if (tryOpen.value == e.id) tryOpen.value = null else tryOpen.value = e.id
+                            tryQuestion.value = ""; tryAnswer.value = ""; tryLine.value = ""
+                        }, contentPadding = RowPadding) { OneLine(if (tryOpen.value == e.id) "Close" else "Try it") }
                     } else if (canRun) {
-                        Button(onClick = { start(e) }, shape = MayaShapes.Pill) { Text("Start") }
+                        Button(onClick = { start(e) }, shape = MayaShapes.Pill, contentPadding = RowPadding,
+                            modifier = Modifier.widthIn(min = 72.dp)) { OneLine("Start") }
                     }
-                    TextButton(onClick = { confirmDelete.value = e }) { Text("Delete") }
+                    TextButton(onClick = { confirmDelete.value = e }, contentPadding = RowPadding,
+                        modifier = Modifier.widthIn(min = 72.dp)) { OneLine("Delete") }
                 }
-                if (canRun && isRunning) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { benchmark(e) }) { Text("Test speed") }
-                    OutlinedButton(onClick = { shareWithAgents() }) { Text("Use with agents") }
+                if (canRun && isRunning) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = { benchmark(e) }, contentPadding = RowPadding) { OneLine("Test speed") }
+                    OutlinedButton(onClick = { shareWithAgents() }, contentPadding = RowPadding) { OneLine("Use with agents") }
                 }
                 if (canRun && isRunning && tryOpen.value == e.id) TryBox(e)
             }
             messages[e.id]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MayaColors.Ink) }
         }
+    }
+
+    /** UX-6 phone test 5: a button label on one line ("Delet / e" wrapped on a 720-px screen). */
+    @Composable
+    private fun OneLine(label: String) {
+        Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+    }
+
+    /** LM-5 phone test 5: [MiniMarkdown] marks turned into styled text. */
+    private fun markdown(md: String): AnnotatedString {
+        val r = MiniMarkdown.render(md)
+        val b = AnnotatedString.Builder(r.text)
+        for (sp in r.spans) {
+            val style = when (sp.style) {
+                MiniMarkdown.Style.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
+                MiniMarkdown.Style.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
+                MiniMarkdown.Style.CODE -> SpanStyle(fontFamily = FontFamily.Monospace, background = MayaColors.Border)
+            }
+            b.addStyle(style, sp.start, sp.end)
+        }
+        return b.toAnnotatedString()
     }
 
     /** LM-5 "Try it": ask the running model one question and see its answer and speed. */
@@ -398,11 +443,13 @@ class ModelsActivity : ComponentActivity() {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = tryQuestion.value, onValueChange = { tryQuestion.value = it },
                 label = { Text("Ask it something") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
-            Button(onClick = { ask(e) }, enabled = !tryBusy.value && tryQuestion.value.isNotBlank(), shape = MayaShapes.Pill) {
-                Text(if (tryBusy.value) "Answering…" else "Send")
+            Button(onClick = { ask(e) }, enabled = !tryBusy.value && tryQuestion.value.isNotBlank(), shape = MayaShapes.Pill,
+                contentPadding = RowPadding, modifier = Modifier.widthIn(min = 96.dp)) {
+                OneLine(if (tryBusy.value) "Answering…" else "Send")
             }
             if (tryAnswer.value.isNotEmpty()) {
-                Text(tryAnswer.value, style = MaterialTheme.typography.bodyMedium, color = MayaColors.Ink)
+                // LM-5 phone test 5: bold, lists and code shown as such, not as raw stars and backticks
+                Text(markdown(tryAnswer.value), style = MaterialTheme.typography.bodyMedium, color = MayaColors.Ink)
             }
             if (tryLine.value.isNotEmpty()) {
                 Text(tryLine.value, style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)

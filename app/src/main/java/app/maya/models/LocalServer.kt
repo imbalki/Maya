@@ -213,7 +213,11 @@ object LocalServer {
     }
 
     /** LM-5 "Try it": the answer, time to its first word and its speed; [error] set when there was no answer. */
-    data class TryResult(val text: String, val firstWordMillis: Long, val wordsPerSecond: Double, val error: String?)
+    data class TryResult(val text: String, val firstWordMillis: Long, val wordsPerSecond: Double, val error: String?,
+                         val endMillis: Long = 0, val words: Int = 0) {
+        /** LM-5 phone test 5: the speed only when there's enough answer to measure it. */
+        val line: String get() = LocalServerArgs.tryLine(firstWordMillis, endMillis, words)
+    }
 
     /**
      * LM-5 "Try it": sends [question] to the running model on 127.0.0.1 as one streamed chat message; [onText] gets
@@ -262,7 +266,9 @@ object LocalServer {
         val end = SystemClock.elapsedRealtime() - t0
         val answer = text.toString().trim()
         if (answer.isEmpty()) return TryResult("", 0, 0.0, "The model gave an empty answer.")
-        return TryResult(answer, first.coerceAtLeast(0), LocalServerArgs.wordsPerSecond(LocalServerArgs.words(answer), first, end), null)
+        val words = LocalServerArgs.words(answer)
+        val f = first.coerceAtLeast(0)
+        return TryResult(answer, f, LocalServerArgs.wordsPerSecond(words, f, end), null, end, words)
     }
 
     private fun healthy(): Boolean = try {

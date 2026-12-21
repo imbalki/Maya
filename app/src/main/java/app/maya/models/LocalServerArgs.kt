@@ -75,13 +75,33 @@ object LocalServerArgs {
             .put("content", "In two sentences, what is a smartphone?")))
         .toString()
 
-    /** LM-5 "Try it": one question to the running model, streamed, up to 512 tokens. */
-    fun askRequest(alias: String, question: String): String = JSONObject()
-        .put("model", alias)
-        .put("max_tokens", 512)
-        .put("stream", true)
-        .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", question)))
-        .toString()
+    /** LM-5 "Try it" (phone test 5): low temperature so short factual questions get steady answers. */
+    const val TRY_TEMPERATURE = 0.2
+
+    /** LM-5 "Try it" (phone test 5): a short system message; a later setting can pass its own or none. */
+    const val TRY_SYSTEM = "Answer briefly and accurately."
+
+    /**
+     * LM-5 "Try it": one question to the running model, streamed, up to 512 tokens, with [temperature] and, when
+     * [system] isn't blank, a system message first. Both have defaults so a later setting can override them.
+     */
+    fun askRequest(
+        alias: String,
+        question: String,
+        temperature: Double = TRY_TEMPERATURE,
+        system: String? = TRY_SYSTEM,
+    ): String {
+        val messages = org.json.JSONArray()
+        if (!system.isNullOrBlank()) messages.put(JSONObject().put("role", "system").put("content", system))
+        messages.put(JSONObject().put("role", "user").put("content", question))
+        return JSONObject()
+            .put("model", alias)
+            .put("max_tokens", 512)
+            .put("temperature", temperature)
+            .put("stream", true)
+            .put("messages", messages)
+            .toString()
+    }
 
     /**
      * One line of a streamed answer (`data: {...}`): the text it adds (`choices[0].delta.content`), "" for a line
@@ -116,4 +136,20 @@ object LocalServerArgs {
     /** "First word after 1.4 s · 6.2 words a second" */
     fun tryLine(firstMillis: Long, wordsPerSecond: Double): String =
         String.format(java.util.Locale.US, "First word after %.1f s · %.1f words a second", firstMillis / 1000.0, wordsPerSecond)
+
+    /** "First word after 1.4 s" */
+    fun firstWordLine(firstMillis: Long): String =
+        String.format(java.util.Locale.US, "First word after %.1f s", firstMillis / 1000.0)
+
+    /** LM-5 phone test 5: below this much writing time after the first word, a speed means nothing. */
+    const val MIN_SPEED_MILLIS = 200L
+
+    /**
+     * LM-5 phone test 5: the line under a "Try it" answer. With fewer than 2 words, or under [MIN_SPEED_MILLIS] of
+     * writing after the first word, only the time to the first word (it said "0.0 words a second" for one word).
+     */
+    fun tryLine(firstMillis: Long, endMillis: Long, words: Int): String {
+        if (words < 2 || endMillis - firstMillis < MIN_SPEED_MILLIS) return firstWordLine(firstMillis)
+        return tryLine(firstMillis, wordsPerSecond(words, firstMillis, endMillis))
+    }
 }
