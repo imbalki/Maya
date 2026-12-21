@@ -6,6 +6,9 @@ import app.maya.lite.LiteAgent;
 import app.maya.lite.LiteBoot;
 import app.maya.lite.LiteModel;
 import app.maya.lite.LiteRoute;
+import app.maya.lite.QuickRoute;
+import app.maya.lite.QuickService;
+import app.maya.lite.QuickSettings;
 import app.maya.models.LocalServer;
 import app.maya.models.PhoneModelProvider;
 import app.maya.run.RunStop;
@@ -881,7 +884,7 @@ final class ChatHub {
             changed();
         }
         if (quickRun) {
-            ses.status = app.maya.lite.QuickRoute.QUICK_STATUS;
+            ses.status = QuickRoute.QUICK_STATUS;
             quickRun = false;
             changed();
         }
@@ -958,8 +961,8 @@ final class ChatHub {
     }
 
     /** AG-1: the services the quick helper could use (OpenAI-style address; a key saved, or a server of the user's own). */
-    private java.util.List<app.maya.lite.QuickService.Svc> quickServices() {
-        java.util.List<app.maya.lite.QuickService.Svc> out = new ArrayList<>();
+    private java.util.List<QuickService.Svc> quickServices() {
+        java.util.List<QuickService.Svc> out = new ArrayList<>();
         for (Providers.P q : Providers.all()) {
             if (q.openai.isEmpty() || OnPhone.ID.equals(q.id) || PhoneModelProvider.ID.equals(q.id)) continue;
             boolean key = q.local() || Secrets.has(app, Providers.secretName(q.id));
@@ -973,15 +976,15 @@ final class ChatHub {
                 def = q.defaultModel();
             } catch (Exception ignored) {
             }
-            out.add(new app.maya.lite.QuickService.Svc(q.id, q.name, q.openai, key, q.off, models, def == null ? "" : def));
+            out.add(new QuickService.Svc(q.id, q.name, q.openai, key, q.off, models, def == null ? "" : def));
         }
         return out;
     }
 
     /** AG-1: the service and model the quick helper would use for this chat now, or null (none set up, or it's off). */
-    app.maya.lite.QuickService.Choice quickChoice(Sessions.Session ses) {
-        if (!app.maya.lite.QuickSettings.on(app)) return null;
-        return app.maya.lite.QuickService.pick(Models.effective(ses), app.maya.lite.QuickSettings.model(app), quickServices());
+    QuickService.Choice quickChoice(Sessions.Session ses) {
+        if (!QuickSettings.on(app)) return null;
+        return QuickService.pick(Models.effective(ses), QuickSettings.model(app), quickServices());
     }
 
     /**
@@ -993,13 +996,13 @@ final class ChatHub {
         helperNoteIsSwitch = false;
         quickRun = false;
         if (!ses.parent.isEmpty()) return false; // (a team member's or sub-agent's chat: always its agent)
-        app.maya.lite.QuickService.Choice choice = quickChoice(ses);
-        app.maya.lite.QuickRoute.Helper h = app.maya.lite.QuickRoute.decide(task, ses.helper, choice != null);
-        String was = lastHelper.put(ses.id, h == app.maya.lite.QuickRoute.Helper.QUICK ? "quick" : "agent");
-        if (h != app.maya.lite.QuickRoute.Helper.QUICK) {
+        QuickService.Choice choice = quickChoice(ses);
+        QuickRoute.Helper h = QuickRoute.decide(task, ses.helper, choice != null);
+        String was = lastHelper.put(ses.id, h == QuickRoute.Helper.QUICK ? "quick" : "agent");
+        if (h != QuickRoute.Helper.QUICK) {
             // routed by the words, with the quick helper ready: say so once, with its switch
-            if (choice != null && !app.maya.lite.QuickRoute.PIN_AGENT.equals(ses.helper) && "quick".equals(was)) {
-                helperNote = app.maya.lite.QuickRoute.agentNote(agentName(ses));
+            if (choice != null && !QuickRoute.PIN_AGENT.equals(ses.helper) && "quick".equals(was)) {
+                helperNote = QuickRoute.agentNote(agentName(ses));
                 helperNoteIsSwitch = true;
             }
             return false;
@@ -1008,7 +1011,7 @@ final class ChatHub {
         if (svc == null) return false; // (the usual run says what's missing)
         final String id = ses.id;
         if (!"quick".equals(was)) { // (said when the chat's helper changes, not under every message)
-            helperNote = app.maya.lite.QuickRoute.quickNote(agentName(ses));
+            helperNote = QuickRoute.quickNote(agentName(ses));
             helperNoteIsSwitch = true;
         }
         quickRun = true;
@@ -1050,8 +1053,8 @@ final class ChatHub {
     void pinHelper(Sessions.Session ses, String pin) {
         if (ses == null || pin == null) return;
         ses.helper = pin;
-        lastHelper.put(ses.id, app.maya.lite.QuickRoute.PIN_QUICK.equals(pin) ? "quick" : "agent");
-        add(ses, Bubble.Kind.NOTE, app.maya.lite.QuickRoute.switchedNote(pin, agentName(ses)));
+        lastHelper.put(ses.id, QuickRoute.PIN_QUICK.equals(pin) ? "quick" : "agent");
+        add(ses, Bubble.Kind.NOTE, QuickRoute.switchedNote(pin, agentName(ses)));
         sessions.save(ses);
         changed();
     }
@@ -1210,7 +1213,7 @@ final class ChatHub {
         // (not a sub-agent's chat; a team's member may move to another agent, see setTeam)
         if (ses.running || backend == null || backend.equals(ses.backend) || (!ses.parent.isEmpty() && ses.member.isEmpty())) return;
         leaveAuto(ses); // (an agent picked by hand, or the team's: the chat isn't on Auto any more)
-        ses.helper = app.maya.lite.QuickRoute.PIN_AGENT; // (AG-1: picked by hand: its messages go to that agent)
+        ses.helper = QuickRoute.PIN_AGENT; // (AG-1: picked by hand: its messages go to that agent)
         if (backend.equals(ses.handover)) { // straight back, before the other agent answered: as if never switched
             ses.backend = backend; // its own conversation is still there, with its steps and files
             ses.model = ses.handoverModel;
