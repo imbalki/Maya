@@ -38,4 +38,10 @@ object ModelText {
      */
     fun freeLine(freeBytes: Long): String =
         if (freeBytes <= 0) "Maya couldn't read how much space is free." else "${size(freeBytes)} free on this phone"
+
+    /** LM-2 phone test 4: "Delete Bonsai 1.7B? This frees 1.1 GB." */
+    fun deleteQuestion(name: String, bytes: Long): String = "Delete $name? This frees ${size(bytes)}."
+
+    /** LM-2 phone test 4: said under the question when the model is running (Maya stops it before deleting it). */
+    const val DELETE_RUNNING_NOTE = "It's running now: Maya stops it first."
 }

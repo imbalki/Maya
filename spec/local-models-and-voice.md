@@ -117,3 +117,11 @@ Local voice models listed by what the phone can run, like the AI models (Recomme
 | VO-3 | todo | | |
 | VO-4 | todo | | |
 | VO-5 | built, unit-tested; needs phone test | 2026-12-20 | `CatalogueTest.vo5_narzo20_whisperTinyAndSherpaEnglishRecommended`; Voice models tab |
+
+### Phone test 4 (Narzo 20, Android 11, build 55ee899, 2026-12-21)
+
+- **LM-3:** Start on a llama.cpp model failed with "The engine couldn't be downloaded: proot error: '/usr/bin/env' not found": the engine's fetch script runs in Maya's Linux, which a fresh install doesn't have. Start now sets up Maya's Linux first with the agents' own installer (Alpine about 4 MB, then bash, curl and binutils; about 15 MB shown), then downloads the engine (size shown), then loads the model, each step as a progress line. The engine itself still runs outside proot, through the system loader, as before. Failures are said in plain words per step (`EngineErrors`, `PhoneTest4FixesTest.lm3_*`) and logged with `Log.e("Maya", …)`.
+- **LM-1:** a cached Hub list from an older run still showed a "models-moved" row. Cached entries now pass the same rules as a fresh fetch when read (`HfCatalogueFetcher.keepCached`, `PhoneTest4FixesTest.lm1_*`).
+- **UX-6:** the "Models on this phone" switch only flipped when tapped dead centre. The switch now has its own touch area (full row height, at least 48 dp wide); the name still opens the page.
+- **LM-4/LM-2:** the running model's Stop was pushed off a narrow screen (three buttons in one row). Buttons are now in two rows with Stop first, and the row says "Running on this phone". Delete asks "Delete <name>? This frees <size>." (the size counts the engine's cache in the model's folder), stops a running model first, and the row shows Download straight after (`PhoneTest4FixesTest.lm2_*`). No notification: the local server doesn't run in a foreground service.
+- **LM-5:** "Try it" on the running model: a question box and Send; the answer streams in from 127.0.0.1:8773/v1/chat/completions with time to first word and words a second (`PhoneTest4FixesTest.lm5_*`).

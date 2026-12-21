@@ -41,6 +41,7 @@ import app.maya.models.DownloadCancelled
 import app.maya.models.Fit
 import app.maya.models.Kind
 import app.maya.models.LocalServer
+import app.maya.models.LocalServerArgs
 import app.maya.models.ModelCatalogue
 import app.maya.models.ModelEntry
 import app.maya.models.ModelText
@@ -79,6 +80,13 @@ class ModelsActivity : ComponentActivity() {
     private val busy = mutableStateMapOf<String, Boolean>()
     private val version = mutableStateOf(0) // bumped when files or results change
     private val confirm = mutableStateOf<ModelEntry?>(null)
+    private val confirmDelete = mutableStateOf<ModelEntry?>(null)
+    // LM-5 "Try it": the question box of the running model, its answer so far and the speed line
+    private val tryOpen = mutableStateOf<String?>(null)
+    private val tryQuestion = mutableStateOf("")
+    private val tryAnswer = mutableStateOf("")
+    private val tryLine = mutableStateOf("")
+    private val tryBusy = mutableStateOf(false)
     private val runningId = mutableStateOf<String?>(null)
     private val serverUrl = mutableStateOf("")
     private val serverKey = mutableStateOf("")
@@ -94,6 +102,13 @@ class ModelsActivity : ComponentActivity() {
         free.value = PhoneInfo.freeDisk(cat.root)
         load(refresh = false)
         setContent { MayaTheme { Screen() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // the model may have been stopped or started elsewhere meanwhile (e.g. the older list)
+        runningId.value = LocalServer.running?.entryId
+        version.value++
     }
 
     private fun ui(r: () -> Unit) {
@@ -149,7 +164,7 @@ class ModelsActivity : ComponentActivity() {
         busy[e.id] = true
         messages[e.id] = "Loading the model. This can take a minute…"
         thread(name = "models-start") {
-            val err = LocalServer.start(applicationContext, e, cat.downloader)
+            val err = LocalServer.start(applicationContext, e, cat.downloader) { line -> ui { messages[e.id] = line } }
             ui {
                 busy.remove(e.id)
                 runningId.value = LocalServer.running?.entryId
@@ -167,6 +182,60 @@ class ModelsActivity : ComponentActivity() {
                 busy.remove(e.id)
                 messages[e.id] = if (r.passed) "Test done." else "The test didn't pass: ${r.note}"
                 version.value++
+            }
+        }
+    }
+
+    /** LM-1/LM-4 phone test 4: stops the running model (the row then offers Start again). */
+    private fun stopModel(e: ModelEntry) {
+        busy[e.id] = true
+        thread(name = "models-stop") {
+            LocalServer.stop()
+            ui {
+                busy.remove(e.id)
+                runningId.value = LocalServer.running?.entryId
+                messages[e.id] = "Stopped."
+                if (tryOpen.value == e.id) tryOpen.value = null
+                version.value++
+            }
+        }
+    }
+
+    /** LM-2 phone test 4: deletes after the user said yes; a running model is stopped first. */
+    private fun delete(e: ModelEntry) {
+        busy[e.id] = true
+        thread(name = "models-delete") {
+            if (LocalServer.running?.entryId == e.id) LocalServer.stop()
+            val ok = cat.downloader.delete(e)
+            val left = PhoneInfo.freeDisk(cat.root)
+            ui {
+                busy.remove(e.id)
+                runningId.value = LocalServer.running?.entryId
+                if (tryOpen.value == e.id) tryOpen.value = null
+                if (ok) messages.remove(e.id) else messages[e.id] = "Some files couldn't be deleted. Try again."
+                free.value = left
+                version.value++
+            }
+        }
+    }
+
+    /** LM-5 "Try it": one question to the running model; the answer shows as it's written. */
+    private fun ask(e: ModelEntry) {
+        val q = tryQuestion.value.trim()
+        if (q.isEmpty() || tryBusy.value) return
+        tryBusy.value = true
+        tryAnswer.value = ""
+        tryLine.value = "Waiting for the first word…"
+        thread(name = "models-try") {
+            val r = LocalServer.ask(q) { soFar -> ui { tryAnswer.value = soFar } }
+            ui {
+                tryBusy.value = false
+                if (r.error != null) {
+                    tryLine.value = r.error
+                } else {
+                    tryAnswer.value = r.text
+                    tryLine.value = LocalServerArgs.tryLine(r.firstWordMillis, r.wordsPerSecond)
+                }
             }
         }
     }
@@ -255,6 +324,7 @@ class ModelsActivity : ComponentActivity() {
             Spacer(Modifier.height(24.dp))
         }
         confirm.value?.let { ConfirmDialog(it) }
+        confirmDelete.value?.let { DeleteDialog(it) }
     }
 
     @Composable
@@ -272,6 +342,8 @@ class ModelsActivity : ComponentActivity() {
 
     @Composable
     private fun Card(e: ModelEntry) {
+        // LM-2 phone test 4: read here so the row itself redraws after a delete or download (it showed Delete still)
+        @Suppress("UNUSED_VARIABLE") val v = version.value
         val d = cat.downloader
         val have = d.isDownloaded(e)
         val p = progress[e.id]
@@ -286,30 +358,73 @@ class ModelsActivity : ComponentActivity() {
             ModelText.engineNote(e)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MayaColors.AmberText) }
             cat.tests.badge(e.id, ram)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MayaColors.Teal) }
             if (e.license.isNotEmpty()) Text("Licence: ${e.license}", style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+            val isRunning = runningId.value == e.id
+            if (isRunning) Text("Running on this phone", style = MaterialTheme.typography.labelLarge, color = MayaColors.Teal)
             if (p != null) {
                 LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                 TextButton(onClick = { cancels[e.id]?.set(true) }) { Text("Stop download") }
-            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!have) {
-                    Button(onClick = { confirm.value = e }, shape = MayaShapes.Pill) { Text("Download") }
-                } else {
-                    val canRun = e.kind == Kind.LLM && e.runtime in RUNNABLE_NOW
-                    if (canRun && busy[e.id] != true) {
-                        if (runningId.value == e.id) {
-                            OutlinedButton(onClick = { benchmark(e) }) { Text("Test speed") }
-                            OutlinedButton(onClick = { shareWithAgents() }) { Text("Use with agents") }
-                            TextButton(onClick = { LocalServer.stop(); runningId.value = null; messages.remove(e.id) }) { Text("Stop") }
-                        } else {
-                            Button(onClick = { start(e) }, shape = MayaShapes.Pill) { Text("Start") }
-                        }
+            } else if (!have) {
+                Button(onClick = { confirm.value = e }, shape = MayaShapes.Pill) { Text("Download") }
+            } else if (busy[e.id] == true) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else {
+                val canRun = e.kind == Kind.LLM && e.runtime in RUNNABLE_NOW
+                // LM-4 phone test 4: two short rows, so Stop is never pushed off a narrow screen
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (canRun && isRunning) {
+                        Button(onClick = { stopModel(e) }, shape = MayaShapes.Pill) { Text("Stop") }
+                        OutlinedButton(onClick = {
+                            if (tryOpen.value == e.id) tryOpen.value = null
+                            else { tryOpen.value = e.id; tryAnswer.value = ""; tryLine.value = "" }
+                        }) { Text(if (tryOpen.value == e.id) "Close" else "Try it") }
+                    } else if (canRun) {
+                        Button(onClick = { start(e) }, shape = MayaShapes.Pill) { Text("Start") }
                     }
-                    if (runningId.value != e.id) {
-                        TextButton(onClick = { d.delete(e); version.value++ }) { Text("Delete") }
-                    }
+                    TextButton(onClick = { confirmDelete.value = e }) { Text("Delete") }
                 }
+                if (canRun && isRunning) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { benchmark(e) }) { Text("Test speed") }
+                    OutlinedButton(onClick = { shareWithAgents() }) { Text("Use with agents") }
+                }
+                if (canRun && isRunning && tryOpen.value == e.id) TryBox(e)
             }
             messages[e.id]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MayaColors.Ink) }
         }
+    }
+
+    /** LM-5 "Try it": ask the running model one question and see its answer and speed. */
+    @Composable
+    private fun TryBox(e: ModelEntry) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = tryQuestion.value, onValueChange = { tryQuestion.value = it },
+                label = { Text("Ask it something") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
+            Button(onClick = { ask(e) }, enabled = !tryBusy.value && tryQuestion.value.isNotBlank(), shape = MayaShapes.Pill) {
+                Text(if (tryBusy.value) "Answering…" else "Send")
+            }
+            if (tryAnswer.value.isNotEmpty()) {
+                Text(tryAnswer.value, style = MaterialTheme.typography.bodyMedium, color = MayaColors.Ink)
+            }
+            if (tryLine.value.isNotEmpty()) {
+                Text(tryLine.value, style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+            }
+        }
+    }
+
+    /** LM-2 phone test 4: delete only after a yes, saying what it frees; a running model is stopped first. */
+    @Composable
+    private fun DeleteDialog(e: ModelEntry) {
+        val bytes = cat.downloader.bytesInFolder(e)
+        val note: (@Composable () -> Unit)? =
+            if (runningId.value == e.id) ({ Text(ModelText.DELETE_RUNNING_NOTE) }) else null
+        AlertDialog(
+            onDismissRequest = { confirmDelete.value = null },
+            title = { Text(ModelText.deleteQuestion(e.name, bytes)) },
+            text = note,
+            confirmButton = {
+                Button(onClick = { confirmDelete.value = null; delete(e) }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete.value = null }) { Text("Cancel") } },
+        )
     }
 
     /** LM-2: size, memory need and fit shown before anything is downloaded. */

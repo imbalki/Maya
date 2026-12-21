@@ -140,7 +140,13 @@ class ModelDownloader(
         }
     }
 
-    /** Removes the entry's folder: finished files and unfinished ones. */
+    /**
+     * LM-2 phone test 4: everything in the entry's folder, the engine's own cache beside the model included (LiteRT-LM
+     * wrote about 788 MB there for Gemma 4 E2B): what deleting it frees.
+     */
+    fun bytesInFolder(e: ModelEntry): Long = dir(e).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    /** Removes the entry's folder: finished files, unfinished ones and the engine's cache in it. */
     fun delete(e: ModelEntry): Boolean = dir(e).deleteRecursively()
 
     companion object {
