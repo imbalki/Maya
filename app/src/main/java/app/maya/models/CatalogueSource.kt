@@ -171,6 +171,7 @@ class HfCatalogueFetcher(private val http: HttpGet = DEFAULT_HTTP, private val r
          * whisper.cpp / Sherpa-ONNX models from its own list, not llama.cpp audio models).
          */
         fun isChatRepo(repo: HfApi.Repo): Boolean {
+            if (NOT_A_MODEL.containsMatchIn(repo.id.substringAfter('/'))) return false
             val task = repo.pipelineTag?.lowercase()
             if (task != null && task !in CHAT_TASKS) return false
             if (NOT_CHAT.containsMatchIn(repo.id.substringAfter('/'))) return false
@@ -181,6 +182,12 @@ class HfCatalogueFetcher(private val http: HttpGet = DEFAULT_HTTP, private val r
             }
             return true
         }
+
+        /** Repos that only point elsewhere or hold old files (phone test 3 showed a "models-moved" repo). */
+        private val NOT_A_MODEL = Regex("""(?i)(^|[-_.])(moved|deprecated|archived?|old|placeholder|test)([-_.]|$)""")
+
+        /** No chat model Maya offers is smaller than this; anything smaller is a stub or a helper file. */
+        const val MIN_MODEL_BYTES = 50L * 1024 * 1024
 
         /** `35B-A3B` → 35e9, `gpt-oss-120b` → 120e9, `Bonsai-1.7B` → 1.7e9; null when the name gives no size (E2B). */
         private val PARAMS = Regex("""(?i)(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)([bm])(?![A-Za-z0-9])""")
@@ -198,7 +205,7 @@ class HfCatalogueFetcher(private val http: HttpGet = DEFAULT_HTTP, private val r
          * weight of the size in its name is a helper file or a wrong size, never the model.
          */
         fun plausibleSize(sizeBytes: Long, params: Long?): Boolean {
-            if (sizeBytes <= 0) return false
+            if (sizeBytes < MIN_MODEL_BYTES) return false
             if (params == null) return true
             return sizeBytes * 10 >= params
         }

@@ -216,4 +216,14 @@ class CatalogueHubFixTest {
         val f = listOf("src/main/assets/models/seed.json", "app/src/main/assets/models/seed.json").map(::File).first { it.isFile }
         return SeedJson.parse(f.readText())
     }
+
+    @Test
+    fun lm1_phoneTest3_movedRepoAndStubFilesLeftOut() {
+        assertFalse(HfCatalogueFetcher.isChatRepo(HfApi.Repo("prism-ml/models-moved", 10, false, emptyList())))
+        assertFalse(HfCatalogueFetcher.isChatRepo(HfApi.Repo("unsloth/deprecated-qwen", 10, false, emptyList())))
+        assertTrue(HfCatalogueFetcher.isChatRepo(HfApi.Repo("unsloth/Qwen3.5-2B-GGUF", 10, false, emptyList())))
+        // a 1 MB "model" is a stub
+        assertFalse(HfCatalogueFetcher.plausibleSize(1_048_576, null))
+        assertTrue(HfCatalogueFetcher.plausibleSize(229_000_000, 350_000_000))
+    }
 }
