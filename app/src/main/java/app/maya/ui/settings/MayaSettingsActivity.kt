@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.maya.LegacyBridge
 import app.maya.lite.QuickModels
+import app.maya.run.WorkMode
 import app.maya.lite.QuickSettings
 import app.maya.ui.components.Glyph
 import app.maya.ui.components.GlyphIcon
@@ -62,6 +63,7 @@ class MayaSettingsActivity : ComponentActivity() {
     private val on = mutableStateMapOf<ExtraFeature, Boolean>()
     private var brain by mutableStateOf("")
     private var quick by mutableStateOf("")
+    private var work by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +78,8 @@ class MayaSettingsActivity : ComponentActivity() {
                     onBrain = { LegacyBridge.openBrainSettings(this) },
                     quickStatus = quick,
                     onQuick = ::editQuick,
+                    workStatus = work,
+                    onWork = ::editWork,
                     onVoice = { LegacyBridge.openOldSettings(this, "voice") },
                     onShowMeHow = { startActivity(FirstRunActivity.replay(this)) },
                     onToggle = ::toggle,
@@ -93,6 +97,35 @@ class MayaSettingsActivity : ComponentActivity() {
         for (f in ExtraFeature.entries) on[f] = features.isOn(f)
         brain = SettingsRules.brainStatus(LegacyBridge.openRouterConnected(), LegacyBridge.openCodeGoConnected())
         quick = QuickSettings.summary(QuickSettings.on(this), QuickSettings.model(this))
+        work = workSummary()
+    }
+
+    /** UX-4: the line under "How Maya works" (new chats' default; each chat has its chip on the message box). */
+    private fun workSummary(): String {
+        val bg = LegacyBridge.workInBackground(this)
+        return WorkMode.describe(bg, LegacyBridge.backgroundReady(this))
+    }
+
+    /**
+     * UX-4, PC-2, PC-4: new chats' default: Watch (Maya works on the screen, step by step) or Background (Maya's hidden
+     * screen while the phone is in use). Each chat changes it with the chip on its message box.
+     */
+    private fun editWork() {
+        val bg = LegacyBridge.workInBackground(this)
+        val ready = LegacyBridge.backgroundReady(this)
+        val items = arrayOf(
+            "Watch: see each step on your screen",
+            "Background: work on a hidden screen" + if (ready) "" else " (set up Background mode first)",
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("How Maya works on your phone")
+            .setSingleChoiceItems(items, if (bg) 1 else 0) { d, which ->
+                LegacyBridge.setWorkInBackground(this, which == 1)
+                work = workSummary()
+                d.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /**
@@ -183,6 +216,8 @@ fun SettingsScreen(
     onTab: (MainTab) -> Unit,
     quickStatus: String = "",
     onQuick: () -> Unit = {},
+    workStatus: String = "",
+    onWork: () -> Unit = {},
 ) {
     Column(
         Modifier
@@ -209,6 +244,9 @@ fun SettingsScreen(
                 HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))
                 // AG-1: Maya's quick helper for phone tasks (on by default) and its model
                 LinkRow(Glyph.PLAY, MayaTints.TealSoft, MayaColors.Teal, "Quick helper", quickStatus, onQuick)
+                HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))
+                // UX-4: Watch or Background by default (each chat: the chip on its message box)
+                LinkRow(Glyph.PLAY, MayaTints.AccentSoft, MayaColors.Accent, "How Maya works", workStatus, onWork)
                 HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))
                 LinkRow(Glyph.MIC, MayaTints.TealSoft, MayaColors.Teal, "Voice", voiceStatus, onVoice)
                 HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))

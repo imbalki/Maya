@@ -18,6 +18,17 @@ object LegacyBridge {
     @JvmStatic
     fun onboarded(c: Context): Boolean = Prefs.onboarded(c)
 
+    /** UX-4: new chats work in the background (true) or visibly, Watch (false). */
+    @JvmStatic
+    fun workInBackground(c: Context): Boolean = Prefs.backgroundDefault(c)
+
+    @JvmStatic
+    fun setWorkInBackground(c: Context, on: Boolean) = Prefs.setBackgroundDefault(c, on)
+
+    /** UX-4: Background mode is set up (paired), so a background task can use the hidden screen. */
+    @JvmStatic
+    fun backgroundReady(c: Context): Boolean = Background.setUp(c)
+
     @JvmStatic
     fun setOnboarded(c: Context) = Prefs.setOnboarded(c, true)
 

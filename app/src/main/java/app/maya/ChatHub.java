@@ -869,6 +869,7 @@ final class ChatHub {
         }
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, um);
         startRun(ses);
+        workModeNote(ses); // (UX-4: Background asked for, not set up: this task works on the real screen)
         ses.autoRun = auto;
         if (auto) sessions.save(ses);
         ses.scheduledRun = scheduled;
@@ -2092,6 +2093,26 @@ final class ChatHub {
         ses.background = on;
         sessions.save(ses);
         if (!on) Background.close(MayaApp.context(), ses.id);
+        changed();
+    }
+
+    /** UX-4, PC-4: chats told that Background isn't set up yet (once each while Maya runs). */
+    private final java.util.Set<String> workModeTold = new java.util.HashSet<>();
+
+    /**
+     * UX-4, PC-2, PC-4: the chat's Watch / Background chip. Background is kept as the chat's choice even before
+     * Background mode is set up (its tasks then work on the real screen, Background.on), and the chat says so once.
+     */
+    void setWorkMode(Sessions.Session ses, boolean background) {
+        setBackground(ses, background);
+        workModeNote(ses);
+    }
+
+    /** The fallback note, once per chat: Background asked for, but the hidden screen can't be used yet. */
+    private void workModeNote(Sessions.Session ses) {
+        String note = app.maya.run.WorkMode.fallbackNote(ses.background, Background.setUp(app));
+        if (note == null || !workModeTold.add(ses.id)) return;
+        add(ses, Bubble.Kind.NOTE, note);
         changed();
     }
 

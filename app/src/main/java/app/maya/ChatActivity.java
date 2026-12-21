@@ -499,6 +499,18 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout.LayoutParams tcp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 36));
         tcp.setMarginStart(dp(this, 2));
         bar.addView(toChip, tcp);
+        // UX-4, PC-2, PC-4: Watch (on the real screen) or Background (Maya's hidden screen) for this chat's tasks;
+        // only the user switches it
+        workChip = protect(chip(this, app.maya.run.WorkMode.label(ses.background)));
+        workChip.setOnClickListener(v -> {
+            hub.setWorkMode(ses, app.maya.run.WorkMode.toggled(ses.background));
+            paintWorkChip();
+            paintBackgroundChip();
+        });
+        LinearLayout.LayoutParams wcp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        wcp.setMarginStart(dp(this, 2));
+        bar.addView(workChip, wcp);
         // agent · model · effort: tap to change (it shortens its text when the bar has little room)
         LinearLayout chip = chip(this, "");
         chipText = (TextView) chip.getChildAt(0);
@@ -2346,7 +2358,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 : bgState == 0 ? R.string.chat_bg_not_set_up : R.string.chat_bg_checking);
     }
 
+    /** UX-4: the message box's Watch / Background chip, as this chat's choice stands. */
+    private LinearLayout workChip;
+
+    private void paintWorkChip() {
+        if (workChip == null) return;
+        ((TextView) workChip.getChildAt(0)).setText(app.maya.run.WorkMode.label(ses.background));
+        workChip.setContentDescription(app.maya.run.WorkMode.describe(ses.background, Background.setUp(this)));
+    }
+
     private void paintBackgroundChip() {
+        paintWorkChip();
         if (bgChip == null) return;
         boolean on = ses.background && bgState != 0;
         bgChip.getChildAt(0).setBackground(oval(backgroundColor()));

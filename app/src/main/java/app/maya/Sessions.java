@@ -409,7 +409,8 @@ final class Sessions {
         Session s = new Session(UUID.randomUUID().toString().replace("-", "").substring(0, 12), backend);
         s.dev = dev;
         s.wantsOwn = true; // (a chat of the user's; a rule's, a team member's and an adopted one have it taken back)
-        s.background = Prefs.backgroundPaired(app) && Prefs.backgroundDefault(app);
+        // UX-4: the default from Settings (Watch or Background); Background before it is set up works on the real screen
+        s.background = Prefs.backgroundDefault(app);
         all.add(0, s);
         if (select || current == null || !all.contains(current)) current = s;
         save(s);
