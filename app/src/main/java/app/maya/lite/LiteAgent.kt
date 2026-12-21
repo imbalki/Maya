@@ -198,7 +198,6 @@ class LiteAgent(
                 if (box != null) args.put("element", box.id)
                 plainStep(QuickTools.TYPE, args)
             }
-<<<<<<< HEAD
             // AG-1 (plan point 3): Back and Home, scroll, swipe and find are the screen tools themselves (QuickTools)
             "back", "home" -> {
                 if (a.kind == "home") web = false // (Home leaves the browser for the phone's apps)
@@ -209,15 +208,8 @@ class LiteAgent(
                 .put("x2", x.getInt("x2")).put("y2", x.getInt("y2")), { tapFailed(it) })
             "find" -> plainStep(QuickTools.FIND, JSONObject().put("text", x.getString("text")),
                 { stepFailed(it) || it.trim().startsWith("NOT FOUND") })
-            "ask_ok" -> {
-                val r = use(QuickTools.CONFIRM, JSONObject().put("summary", x.getString("summary")))
-                Outcome(r, denied = !r.trim().startsWith("APPROVED", ignoreCase = true))
-            }
-=======
-            "back" -> plainStep("press", JSONObject().put("button", "back"))
-            "scroll" -> plainStep("scroll", JSONObject().put("direction", x.getString("direction")))
+            // AP-1: the model's own question goes on Maya's own card (no "trusted app" shortcut)
             "ask_ok" -> ownCard(x.getString("summary")) ?: Outcome("APPROVED by the user. Go ahead.")
->>>>>>> origin/plan-comms
             "call" -> call(x.getString("contact"))
             "send_sms" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = false)
             "whatsapp" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
