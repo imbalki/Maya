@@ -50,6 +50,12 @@ Switch agent and model from the chat.
 
 **Done when:** switch mid-chat; next reply comes from the new pair.
 
+### AG-9
+
+Maya opens and operates ANY installed app a task needs (owner's core requirement, Dec 21). It finds the app by its label, a common short name ("insta", "yt", "wa", "gpay"), its package or a near spelling ("flipcart"), from Android's launcher list. Not installed: it asks "<App> isn't on your phone. Install it from the Play Store, or use the web version?" with real buttons (Install / Use the web version / Cancel) in the chat, on the card over the real screen and in its notification, until answered. Install: Maya opens the app's Play Store page (or the store's search and picks the exact app by name and publisher), taps Install on the real screen, waits up to 5 minutes (progress in the chat), opens the app and goes on. Play Store only; a paid app is never bought. Use the web version: the app's site in Maya's own browser (never Chrome), never signing in or buying unless asked and approved. An installed app that can't be used (App Lock, sign-in wall, crash, 3 failed taps) is offered its web version too.
+
+**Done when:** on the phone, "Find RAM prices on Myntra" with Myntra not installed installs it on Install and searches in it; on Use the web version searches myntra.com in Maya's browser.
+
 ## Providers
 
 ### PR-1
@@ -75,6 +81,7 @@ User adds any other provider: base URL, key, model, Test button.
 | AG-5 | built, unit-tested; needs phone test | 2026-12-20 | `SignInParserTest`: OpenCode, Codex, Hermes (Nous Portal) device codes and links, Claude/Codex/Antigravity browser links; `Account.startLogin` uses `SignInParser` |
 | AG-6 | todo | | CLI-owned tokens (Codex, Claude Code, Hermes `~/.hermes/auth.json`) still sit in each CLI's file |
 | AG-7 | todo | | not touched in this branch |
+| AG-9 | built, unit-tested; needs phone test | 2026-12-21 | `AppFinderTest.ag9_*` (labels, aliases, fuzzy, package, no cousins, two equal matches asked), `PlayInstallTest.ag9_*` (3-button question, Play Store page or exact search result, Install tapped, paid app never bought, 5-minute wait with progress, opens the app; web version in Maya's browser with WhatsApp's pairing note; Cancel), `FallbackTest.ag9_*`; `Tools.matchApps` uses `AppFinder` for every agent |
 | PR-1 | todo | | OpenRouter PKCE sign-in exists (`OpenRouterAuth.java`), not touched |
 | PR-2 | todo | | custom provider exists (`ServiceEditor.java`), not touched |
 

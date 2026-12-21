@@ -125,7 +125,9 @@ final class Tools {
                 props().put("button", enumProp("back", "home", "recents", "notifications", "quick_settings")),
                 "button"));
         t.put(tool("open_app",
-                "Open an installed app by its name (e.g. 'Messenger') or package name.",
+                "Open any installed app by its name (e.g. 'Messenger'), a short name ('insta', 'yt'), a near spelling or "
+                        + "its package name. If it isn't installed, the answer says how to offer the user the Play Store or "
+                        + "its web version.",
                 props().put("app", strProp("App name or package")), "app"));
         t.put(tool("list_apps", "List launchable apps with their package names.", props()));
         t.put(tool("open_url",
@@ -3352,23 +3354,26 @@ final class Tools {
         return java.util.Collections.emptyList();
     }
 
-    /** Installed apps with the best score for a query: package name > exact label > label starts with it > contains it. */
+    /**
+     * AG-9: the installed apps a query means (AppFinder: package, label, common short names like "insta" or "yt", near
+     * spellings like "flipcart"); one is opened, several are asked about, none means it isn't installed.
+     */
     private List<String[]> matchApps(String query) {
         PackageManager pm = svc.getPackageManager();
-        String q = query.trim().toLowerCase(Locale.ROOT);
-        List<String[]> top = new ArrayList<>(); // {package, label} with the best score
-        int bestScore = 0;
+        List<app.maya.lite.AppFinder.App> apps = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (ResolveInfo ri : launchables()) {
             String pkg = ri.activityInfo.packageName;
-            String label = String.valueOf(ri.loadLabel(pm));
-            String l = label.toLowerCase(Locale.ROOT);
-            int score = pkg.equalsIgnoreCase(q) ? 4 : l.equals(q) ? 3 : l.startsWith(q) ? 2 : l.contains(q) ? 1 : 0;
-            if (score == 0 || score < bestScore) continue;
-            if (score > bestScore) {
-                bestScore = score;
-                top.clear();
-            }
-            top.add(new String[]{pkg, label});
+            if (seen.add(pkg)) apps.add(new app.maya.lite.AppFinder.App(pkg, String.valueOf(ri.loadLabel(pm))));
+        }
+        List<String[]> top = new ArrayList<>(); // {package, label}
+        app.maya.lite.AppFinder.Match m = app.maya.lite.AppFinder.resolve(query, apps);
+        if (m instanceof app.maya.lite.AppFinder.Match.One) {
+            app.maya.lite.AppFinder.App a = ((app.maya.lite.AppFinder.Match.One) m).getApp();
+            top.add(new String[]{a.getPkg(), a.getLabel()});
+        } else if (m instanceof app.maya.lite.AppFinder.Match.Many) {
+            for (app.maya.lite.AppFinder.App a : ((app.maya.lite.AppFinder.Match.Many) m).getApps())
+                top.add(new String[]{a.getPkg(), a.getLabel()});
         }
         return top;
     }
@@ -3376,7 +3381,17 @@ final class Tools {
     private String openApp(String query) throws InterruptedException {
         PackageManager pm = svc.getPackageManager();
         List<String[]> top = matchApps(query);
-        if (top.isEmpty()) return "No installed app matches '" + query + "'. Use list_apps to see names.";
+        if (top.isEmpty()) {
+            // AG-9: not on the phone: the agent asks the user (Install / Use the web version / Cancel) before either
+            String name = app.maya.lite.AppFinder.displayName(query);
+            return "No installed app matches '" + query + "'. " + name + " isn't on this phone. Ask the user with ask: \""
+                    + app.maya.lite.Fallback.askInstall(query) + "\" with the options Install, Use the web version, Cancel. "
+                    + "Install: open_url " + app.maya.lite.AppFinder.playStoreUrl(query) + " (the Play Store only, never "
+                    + "another source), pick the exact app by its name and publisher, tap Install (never a price or Buy: "
+                    + "if it costs money, stop and say so), wait until it is installed (up to 5 minutes), then open_app "
+                    + "it. Use the web version: browser_open " + app.maya.lite.AppFinder.webUrl(query, "")
+                    + " in Maya's own browser and do the task there (never sign in). Use list_apps to check names.";
+        }
         if (top.size() > 1) {
             // Don't guess between e.g. Amazon Shopping / Amazon Music / Amazon Alexa.
             StringBuilder sb = new StringBuilder("Several apps match '" + query + "', so nothing was opened:\n");

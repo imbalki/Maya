@@ -154,7 +154,7 @@ class LiteAgentHiddenScreenTest {
             """{"action":"open_app","name":"YouTube"}""", """{"action":"done","answer":"YouTube is open."}"""), FakeLitePhone())
         assertEquals(listOf("open_app", "ask"), p.names())
         val ask = p.calls.first { it.first == "ask" }.second
-        assertEquals("YouTube is locked with your App Lock. Unlock it on the screen, use the browser, or skip?", ask.getString("question"))
+        assertEquals("YouTube is locked with your App Lock. Unlock it on the screen, use the web version, or skip?", ask.getString("question"))
         assertTrue(r.result.startsWith("YouTube is open."))
     }
 

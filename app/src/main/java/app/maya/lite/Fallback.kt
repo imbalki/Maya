@@ -1,13 +1,13 @@
 package app.maya.lite
 
-import java.net.URLEncoder
-
 /**
- * AG-1, AP-1: when Maya can't open or use an app, it asks the user before doing the task in its built-in browser
- * instead. Not installed: "Install it from the Play Store, or use the browser?" (the Play Store page opens only on
- * Install). Can't use it (App Lock, a sign-in wall, a crash, taps that keep failing): "Should I do this in the browser
- * instead?". In the browser Maya never signs in, and never adds to a cart or buys unless the user asked for that and
- * approves it on a card ([guardTap]).
+ * AG-1, AG-9, AP-1: when Maya can't open or use an app, it asks the user with real buttons (in the chat, on the card
+ * over the real screen, in the notification), and the question stays until they answer. Not installed: "<App> isn't
+ * on your phone. Install it from the Play Store, or use the web version?" (Install / Use the web version / Cancel):
+ * Install has Maya itself install it from the Play Store (only there, never a paid app) and go on in it ([PlayInstall]).
+ * Can't use it (App Lock, a sign-in wall, a crash, taps that keep failing): "Use the web version … instead?". The web
+ * version opens in Maya's own browser, where Maya never signs in, and never adds to a cart or buys unless the user
+ * asked for that and approves it on a card ([guardTap]).
  */
 object Fallback {
     enum class Trouble { NOT_INSTALLED, CANT_USE }
@@ -50,24 +50,34 @@ object Fallback {
         return null
     }
 
-    /** The question for an app Maya can't use (asked with Yes / No). */
+    /** AG-9, UX-8: the question for an installed app Maya can't use (App Lock declined, a sign-in wall, a crash, taps). */
     @JvmStatic
-    fun askBrowser(app: String): String = "I can't use $app. Should I do this in the browser instead?"
+    fun askBrowser(app: String): String {
+        val name = AppFinder.displayName(app)
+        return "I can't use $name here. Use the web version of $name in Maya's browser instead?"
+    }
 
-    /** The question for an app that isn't installed. */
+    /** AG-9, UX-8: the question for an app that isn't on the phone (it stays until the user answers). */
     @JvmStatic
-    fun askInstall(app: String): String = "$app isn't installed. Install $app from the Play Store, or use the browser?"
+    fun askInstall(app: String): String {
+        val name = AppFinder.displayName(app)
+        return "$name isn't on your phone. Install it from the Play Store, or use the web version?"
+    }
 
     const val YES = "Yes"
     const val NO = "No"
     const val INSTALL = "Install"
-    const val USE_BROWSER = "Use the browser"
+    /** AG-9: go on with the same task on the app's web version, in Maya's own browser. */
+    const val USE_WEB = "Use the web version"
+    const val CANCEL = "Cancel"
 
+    /** The buttons for an app Maya can't use. */
     @JvmStatic
-    fun browserOptions(): List<String> = listOf(YES, NO)
+    fun browserOptions(): List<String> = listOf(USE_WEB, CANCEL)
 
+    /** The buttons for an app that isn't installed. */
     @JvmStatic
-    fun installOptions(): List<String> = listOf(INSTALL, USE_BROWSER, NO)
+    fun installOptions(): List<String> = listOf(INSTALL, USE_WEB, CANCEL)
 
     /** The user's answer to one of the questions above, as one of its options (typed words read loosely); null: none. */
     @JvmStatic
@@ -76,69 +86,21 @@ object Fallback {
         if (!t.startsWith("ANSWER", ignoreCase = true)) return null
         val said = t.substringAfter(':').trim().trim('"', '\u201c', '\u201d', ' ', '.').lowercase()
         return when {
-            said.startsWith("install") -> INSTALL
-            said.contains("browser") || Regex("\\bweb\\b").containsMatchIn(said) -> USE_BROWSER
+            said.startsWith("install") || said.contains("play store") -> INSTALL
+            said.contains("browser") || Regex("\\b(web|website|site)\\b").containsMatchIn(said) -> USE_WEB
             said.startsWith("yes") || said == "ok" || said == "okay" || said.startsWith("sure") || said == "y" -> YES
-            said.startsWith("no") || said == "n" || said.startsWith("don") || said.startsWith("stop") -> NO
+            said.startsWith("cancel") || said.startsWith("no") || said == "n" || said.startsWith("don") || said.startsWith("stop") -> CANCEL
             else -> null
         }
     }
 
-    /** Sites for apps people shop and search in (India first: the user's store pages). */
-    private val SITES = linkedMapOf(
-        "amazon" to "https://www.amazon.in",
-        "flipkart" to "https://www.flipkart.com",
-        "google shopping" to "https://www.google.com/search?tbm=shop",
-        "youtube" to "https://m.youtube.com",
-        "myntra" to "https://www.myntra.com",
-        "meesho" to "https://www.meesho.com",
-        "croma" to "https://www.croma.com",
-        "reliance digital" to "https://www.reliancedigital.in",
-        "swiggy" to "https://www.swiggy.com",
-        "zomato" to "https://www.zomato.com",
-        "maps" to "https://www.google.com/maps",
-        "gmail" to "https://mail.google.com",
-        "wikipedia" to "https://en.m.wikipedia.org",
-        "instagram" to "https://www.instagram.com",
-        "facebook" to "https://m.facebook.com",
-        "x" to "https://x.com",
-        "twitter" to "https://x.com",
-        "linkedin" to "https://www.linkedin.com",
-        "chrome" to "https://www.google.com",
-        "google" to "https://www.google.com",
-    )
-
-    /** Package names for the Play Store page (details); others get the store's search. */
-    private val PACKAGES = mapOf(
-        "amazon" to "in.amazon.mShop.android.shopping",
-        "flipkart" to "com.flipkart.android",
-        "youtube" to "com.google.android.youtube",
-        "whatsapp" to "com.whatsapp",
-        "myntra" to "com.myntra.android",
-        "meesho" to "com.meesho.supply",
-        "swiggy" to "in.swiggy.android",
-        "zomato" to "com.application.zomato",
-        "instagram" to "com.instagram.android",
-    )
-
-    private fun keyOf(app: String, table: Map<String, String>): String? {
-        val a = LiteScreen.norm(app)
-        return table.keys.firstOrNull { a == it } ?: table.keys.firstOrNull { k -> Regex("\\b" + Regex.escape(k) + "\\b").containsMatchIn(a) }
-    }
-
-    /** The web address that does what [app] does: its site, else a Google search for the app and the task. */
+    /** The web address that does what [app] does: its web version, else a search for its official site. */
     @JvmStatic
-    fun siteFor(app: String, task: String): String {
-        keyOf(app, SITES)?.let { return SITES.getValue(it) }
-        return "https://www.google.com/search?q=" + enc("$app ${task.take(80)}".trim())
-    }
+    fun siteFor(app: String, task: String): String = AppFinder.webUrl(app, task)
 
     /** The Play Store page for [app] (opened only after the user picked Install). */
     @JvmStatic
-    fun playStoreUrl(app: String): String {
-        keyOf(app, PACKAGES)?.let { return "market://details?id=" + PACKAGES.getValue(it) }
-        return "market://search?q=" + enc(app) + "&c=apps"
-    }
+    fun playStoreUrl(app: String): String = AppFinder.playStoreUrl(app)
 
     /** What the model is told when the browser takes over. */
     @JvmStatic
@@ -169,8 +131,6 @@ object Fallback {
 
     const val NEVER_SIGN_IN = "Maya never signs in for you. Do the task without signing in, or use done and say a sign-in is needed."
     const val NO_CART = "Maya doesn't add to a cart or buy unless you're asked to. Read the prices instead, or use done."
-
-    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 }
 
 /**

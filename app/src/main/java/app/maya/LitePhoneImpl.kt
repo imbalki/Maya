@@ -14,6 +14,7 @@ import android.telephony.SubscriptionManager
 import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 import app.maya.approvals.Answer
+import app.maya.lite.AppFinder
 import app.maya.approvals.Approvals
 import app.maya.approvals.Decision
 import app.maya.calls.SmsSend
@@ -246,6 +247,19 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         }
     }
 
+    /** AG-9: the app is on the phone now (its known package, or the one launchable app its name means). */
+    override fun installed(app: String): Boolean? {
+        val k = AppFinder.known(app)
+        for (p in listOfNotNull(k?.pkg) + (k?.also ?: emptyList())) {
+            try {
+                c.packageManager.getPackageInfo(p, 0)
+                return true
+            } catch (e: PackageManager.NameNotFoundException) {
+            }
+        }
+        return AppFinder.resolve(app, apps(c)) is AppFinder.Match.One
+    }
+
     // PC-2, phone test 12: apps that read blank on the hidden screen on this phone go to the real screen next time
     override fun hiddenScreenFails(app: String): Boolean =
         c.getSharedPreferences(HIDDEN, Context.MODE_PRIVATE).getBoolean(app, false)
@@ -268,6 +282,17 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
 
     companion object {
         private const val HIDDEN = "maya_hidden_screen_apps"
+
+        /** AG-9: the launchable apps on the phone (Android's launcher list), for AppFinder. */
+        @JvmStatic
+        fun apps(c: Context): List<AppFinder.App> = try {
+            val pm = c.packageManager
+            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { AppFinder.App(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
+                .distinctBy { it.pkg }
+        } catch (e: Exception) {
+            emptyList()
+        }
         private const val WHATSAPP = "com.whatsapp"
     }
 }

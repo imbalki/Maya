@@ -45,6 +45,23 @@ class FallbackTest {
 [0] TextView "Clock" @100,100 {click}
 """.trimIndent()
 
+    private val flipkartApp = """
+## App window [com.flipkart.android] "Flipkart" (active)
+[0] EditText "Search for products" (hint) @360,150 {click edit}
+""".trimIndent()
+
+    private val playFlipkart = """
+## App window [com.android.vending] "Google Play Store" (active)
+[0] Button "Install" @600,700 {click}
+[1] TextView "Flipkart Online Shopping App" @300,500
+""".trimIndent()
+
+    private val playOpen = """
+## App window [com.android.vending] "Google Play Store" (active)
+[0] Button "Uninstall" @200,700 {click}
+[1] Button "Open" @600,700 {click}
+""".trimIndent()
+
     private val amazonApp = """
 ## App window [in.amazon.mShop.android.shopping] "Amazon" (active)
 [0] EditText "Search Amazon.in" (hint) @360,150 {click edit}
@@ -64,25 +81,38 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
     }
 
     @Test
-    fun ag1_notInstalled_asksInstallOrBrowser_installOpensPlayStoreOnly() {
+    fun ag9_notInstalled_asksWithThreeButtons_installFromPlayStore_thenGoesOnInTheApp() {
         val p = Phone(home)
-        p.on["open_app"] = { "No installed app matches 'Flipkart'. Use list_apps to see names." }
+        var installed = false
+        p.on["open_app"] = { if (installed) { p.screen = flipkartApp; "Opened Flipkart (com.flipkart.android)." }
+            else "No installed app matches 'Flipkart'. Use list_apps to see names." }
         p.on["ask"] = { "ANSWER: \u201cInstall\u201d" }
-        val (r, _) = agent(p, "Find 16 GB DDR4 laptop RAM on Flipkart", listOf("""{"action":"open_app","name":"Flipkart"}"""))
+        p.on["open_url"] = { p.screen = playFlipkart; "Opened." }
+        p.on["tap"] = { p.screen = playOpen; installed = true; "Tapped." }
+        val seen = mutableListOf<List<Pair<String, String>>>()
+        val (r, a) = agent(p, "Find 16 GB DDR4 laptop RAM on Flipkart", listOf(
+            """{"action":"open_app","name":"Flipkart"}""",
+            """{"action":"done","answer":"Flipkart shows 16 GB DDR4 RAM from ₹3,199."}""",
+        ), seen)
         val ask = p.all("ask").single()
-        assertEquals("Flipkart isn't installed. Install Flipkart from the Play Store, or use the browser?", ask.getString("question"))
-        assertEquals(listOf("Install", "Use the browser", "No"), (0 until 3).map { ask.getJSONArray("options").getString(it) })
+        assertEquals("Flipkart isn't on your phone. Install it from the Play Store, or use the web version?", ask.getString("question"))
+        assertEquals(listOf("Install", "Use the web version", "Cancel"), (0 until 3).map { ask.getJSONArray("options").getString(it) })
         assertEquals("market://details?id=com.flipkart.android", p.all("open_url").single().getString("url"))
+        assertEquals(0, p.all("tap").single().getInt("element")) // the Play Store's Install button
+        assertEquals(2, p.all("open_app").size) // (asked for, then opened once installed)
+        assertFalse(a.inBrowser)
         assertFalse(p.names().contains("browser_open"))
-        assertTrue(r.result.contains("Play Store"))
         assertTrue(r.steps.contains(ask.getString("question"))) // (said in the chat too)
+        assertTrue(r.steps.any { it.contains("Flipkart is installed") })
+        assertTrue(seen[1].last().second.contains("installed from the Play Store now"))
+        assertTrue(r.result, r.result.startsWith("Flipkart shows"))
     }
 
     @Test
     fun ag1_notInstalled_useTheBrowser_continuesTheTaskThere() {
         val p = Phone(home)
         p.on["open_app"] = { "No installed app matches 'Amazon'. Use list_apps to see names." }
-        p.on["ask"] = { "ANSWER: \u201cUse the browser\u201d" }
+        p.on["ask"] = { "ANSWER: \u201cUse the web version\u201d" }
         p.on["browser_open"] = { AMAZON }
         p.on["browser_type"] = { "Typed into [1]." }
         val seen = mutableListOf<List<Pair<String, String>>>()
@@ -123,8 +153,8 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
         ))
         assertEquals(3, Fallback.FAILED_TAPS)
         val ask = p.all("ask").single()
-        assertEquals("I can't use Amazon. Should I do this in the browser instead?", ask.getString("question"))
-        assertEquals(listOf("Yes", "No"), (0 until 2).map { ask.getJSONArray("options").getString(it) })
+        assertEquals("I can't use Amazon here. Use the web version of Amazon in Maya's browser instead?", ask.getString("question"))
+        assertEquals(listOf("Use the web version", "Cancel"), (0 until 2).map { ask.getJSONArray("options").getString(it) })
         assertTrue(a.inBrowser)
         assertEquals(2, p.all("browser_click").single().getInt("ref"))
         assertTrue(r.result.startsWith("Done."))
@@ -159,7 +189,7 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
     fun ap1_inBrowser_neverSignsIn_neverAddsToCart() {
         val p = Phone(home)
         p.on["open_app"] = { "No installed app matches 'Amazon'." }
-        p.on["ask"] = { "ANSWER: \u201cUse the browser\u201d" }
+        p.on["ask"] = { "ANSWER: \u201cUse the web version\u201d" }
         p.on["browser_open"] = { AMAZON }
         val seen = mutableListOf<List<Pair<String, String>>>()
         agent(p, "Find RAM prices on Amazon", listOf(
@@ -207,11 +237,12 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
         assertEquals("https://www.amazon.in", Fallback.siteFor("Amazon", "x"))
         assertEquals("https://www.flipkart.com", Fallback.siteFor("Flipkart", "x"))
         assertTrue(Fallback.siteFor("Croma app", "x").startsWith("https://www.croma.com"))
-        assertTrue(Fallback.siteFor("Zepto", "milk").startsWith("https://www.google.com/search?q=Zepto"))
+        assertEquals("https://www.zeptonow.com", Fallback.siteFor("Zepto", "milk"))
+        assertEquals("https://www.google.com/search?q=Pocket+FM+official+site", Fallback.siteFor("Pocket FM", "stories"))
         assertEquals("market://details?id=in.amazon.mShop.android.shopping", Fallback.playStoreUrl("Amazon"))
-        assertTrue(Fallback.playStoreUrl("Zepto").startsWith("market://search?q=Zepto"))
+        assertTrue(Fallback.playStoreUrl("Pocket FM").startsWith("market://search?q=Pocket+FM"))
         assertEquals(Fallback.YES, Fallback.answer("ANSWER: \u201cYes\u201d"))
-        assertEquals(Fallback.USE_BROWSER, Fallback.answer("ANSWER (typed by the user): \u201cuse the web please\u201d"))
+        assertEquals(Fallback.USE_WEB, Fallback.answer("ANSWER (typed by the user): \u201cuse the web please\u201d"))
         assertNull(Fallback.answer("NO ANSWER: the user did not answer within 5 minutes."))
     }
 

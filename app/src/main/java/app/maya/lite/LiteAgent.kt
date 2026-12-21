@@ -143,7 +143,10 @@ class LiteAgent(
                 }
                 // AG-1, AP-1: an app Maya can't open or use: ask the user about the browser (or the Play Store)
                 val trouble = trouble(action, out)
-                if (trouble != null && offer(trouble, steps)) return
+                if (trouble != null) {
+                    if (offer(trouble, steps)) return
+                    lastFailed = false // (AG-9: it goes on, installed or on the web version: that step is past)
+                }
             }
             fail("Maya's helper stopped after $maxSteps steps without finishing. Try a shorter task.")
         } catch (e: Exception) {
@@ -289,7 +292,7 @@ class LiteAgent(
                         return false
                     }
                 }
-                AppLock.USE_BROWSER -> { // AG-1, AP-1: the same task goes on in Maya's browser
+                AppLock.USE_WEB -> { // AG-1, AG-9, AP-1: the same task goes on on its web version in Maya's browser
                     offered += LiteScreen.norm(app)
                     return !toBrowser(app, steps)
                 }
@@ -392,44 +395,158 @@ class LiteAgent(
     }
 
     /**
-     * Asks the user about [t] in the chat's card (Yes / No, or Install / Use the browser / No). True when the run ended
-     * here (no, no answer, the Play Store opened, Stop); false when it goes on in the browser.
+     * AG-9, AP-1: asks the user about [t] with real buttons (the chat's card, the card over the real screen and its
+     * notification; it stays until they answer): Install / Use the web version / Cancel for an app that isn't on the
+     * phone, Use the web version / Cancel for one Maya can't use. True when the run ended here (Cancel, no answer, a
+     * paid app, Stop); false when it goes on, in the installed app or on its web version in Maya's browser.
      */
     private fun offer(t: Fallback.Trouble, steps: MutableList<LitePrompt.Step>): Boolean {
         val app = currentApp ?: return false
+        val name = AppFinder.displayName(app)
         offered += LiteScreen.norm(app)
         val install = t == Fallback.Trouble.NOT_INSTALLED
         val question = if (install) Fallback.askInstall(app) else Fallback.askBrowser(app)
         val options = if (install) Fallback.installOptions() else Fallback.browserOptions()
         emit(event("maya_step").put("text", question))
-        val r = use("ask", JSONObject().put("question", question).put("options", JSONArray(options)))
-        if (stopped()) {
-            stop()
-            return true
-        }
-        when (Fallback.answer(r)) {
-            Fallback.INSTALL -> {
-                val opened = use("open_url", JSONObject().put("url", Fallback.playStoreUrl(app)))
-                finish(if (stepFailed(opened)) "I couldn't open the Play Store: " + plain(opened)
-                else "I opened $app in the Play Store. Tap Install there, then ask me again.")
+        var picked: String? = null
+        var r = ""
+        for (round in 0 until 2) { // (typed words Maya can't read as one of the buttons: asked once more)
+            r = use(QuickTools.ASK, JSONObject().put("question", question).put("options", JSONArray(options)))
+            if (stopped()) {
+                stop()
                 return true
             }
-            Fallback.YES, Fallback.USE_BROWSER -> return !toBrowser(app, steps)
-            Fallback.NO -> {
-                finish(if (install) "OK. $app isn't installed, so I stopped." else "OK, I stopped. I couldn't use $app.")
+            picked = Fallback.answer(r)
+            if (picked != null || !r.trim().startsWith("ANSWER", ignoreCase = true)) break
+        }
+        when (picked) {
+            Fallback.INSTALL -> return if (install) installFromPlay(app, steps) else !toBrowser(app, steps)
+            Fallback.YES, Fallback.USE_WEB -> return !toBrowser(app, steps)
+            Fallback.CANCEL -> {
+                finish(if (install) "OK. $name isn't on your phone, so I stopped." else "OK, I stopped. I couldn't use $name.")
                 return true
             }
             else -> {
-                finish("I couldn't use $app, and there was no answer about the browser, so I stopped.")
+                finish("I couldn't use $name, and there was no answer to my question, so I stopped.")
                 return true
             }
         }
     }
 
-    /** Opens the app's site in Maya's browser and tells the model. True when it opened. */
+    /**
+     * AG-9, AP-1: the user picked Install. Maya opens the app's Play Store page (or the store's search, and picks the
+     * app by its exact name and publisher), taps Install on the real screen, waits up to five minutes for Android to
+     * have it (saying how it goes), then opens it and the task goes on there. Only the Play Store; a paid app, a
+     * sign-in the store asks for, or no clear match stops it. True when the run ended here.
+     */
+    private fun installFromPlay(app: String, steps: MutableList<LitePrompt.Step>): Boolean {
+        val name = AppFinder.displayName(app)
+        // installs happen on the user's own screen, where they see them
+        if (hidden) hidden = false
+        use("use_real_screen", JSONObject().put("why", "apps are installed from the Play Store on the user's screen"))
+        if (stopped()) return stop().let { true }
+        emit(event("maya_step").put("text", "Opening $name in the Play Store…"))
+        val url = AppFinder.playStoreUrl(app)
+        val opened = use(QuickTools.OPEN_URL, JSONObject().put("url", url))
+        if (stepFailed(opened)) {
+            finish("I couldn't open the Play Store: " + plain(opened))
+            return true
+        }
+        var s = settle { PlayInstall.state(it).kind != PlayInstall.Kind.OTHER || PlayInstall.pickResult(it, app) != null }
+        if (url.startsWith("market://search")) {
+            val hit = PlayInstall.pickResult(s, app)
+            if (hit == null) {
+                finish(PlayInstall.notFound(app))
+                return true
+            }
+            val t = tapItem(hit)
+            if (t.denied) return finish("Stopped: you said no.").let { true }
+            s = settle { val k = PlayInstall.state(it).kind; k != PlayInstall.Kind.OTHER && k != PlayInstall.Kind.RESULTS }
+        }
+        if (stopped()) return stop().let { true }
+        var st = PlayInstall.state(s)
+        when (st.kind) {
+            PlayInstall.Kind.PAID -> return finish(PlayInstall.paid(app, st.price)).let { true }
+            PlayInstall.Kind.SIGN_IN -> return finish(PlayInstall.signIn(app)).let { true }
+            PlayInstall.Kind.INSTALL -> {
+                emit(event("maya_step").put("text", "Installing $name from the Play Store…"))
+                val t = tapItem(st.item!!)
+                if (t.denied) return finish("Stopped: you said no.").let { true }
+                if (t.failed) return finish("I couldn't tap Install in the Play Store: " + plain(t.text)).let { true }
+            }
+            PlayInstall.Kind.INSTALLED, PlayInstall.Kind.INSTALLING -> Unit
+            else -> return finish("The Play Store opened, but Maya couldn't find its Install button for $name. " +
+                "Tap Install yourself, then ask me again.").let { true }
+        }
+        // the wait: Android's own word when Maya can ask it, else the store's Open button
+        var waited = 0L
+        var said = 0L
+        var tappedAgain = false
+        while (true) {
+            if (stopped()) return stop().let { true }
+            val has = phone.installed(app)
+            if (has == true) break
+            s = look()
+            st = PlayInstall.state(s)
+            if (has == null && st.kind == PlayInstall.Kind.INSTALLED && PlayInstall.inStore(s)) break
+            if (st.kind == PlayInstall.Kind.PAID) return finish(PlayInstall.paid(app, st.price)).let { true }
+            if (st.kind == PlayInstall.Kind.SIGN_IN) return finish(PlayInstall.signIn(app)).let { true }
+            // Install still shows a while later (the tap didn't take): once more
+            if (st.kind == PlayInstall.Kind.INSTALL && waited >= 15_000L && !tappedAgain && PlayInstall.inStore(s)) {
+                tappedAgain = true
+                tapItem(st.item!!)
+            }
+            if (waited >= PlayInstall.WAIT_MS) return finish(PlayInstall.timedOut(app)).let { true }
+            pause(PlayInstall.POLL_MS)
+            waited += PlayInstall.POLL_MS
+            if (waited - said >= PlayInstall.PROGRESS_MS) {
+                said = waited
+                emit(event("maya_step").put("text", PlayInstall.progress(app, waited)))
+            }
+        }
+        if (stopped()) return stop().let { true }
+        emit(event("maya_step").put("text", "$name is installed. Opening it…"))
+        currentApp = app
+        failedTaps = 0
+        sawApp = false
+        val o = openApp(app)
+        if (o.failed || o.denied) return finish("$name is installed, but I couldn't open it: " + plain(o.text)).let { true }
+        if (!o.read) look()
+        steps += LitePrompt.Step(JSONObject().put("action", "install_app").put("app", name).toString(), PlayInstall.installedNote(app))
+        return false
+    }
+
+    /** Reads the screen until [ready] says it has loaded (a few tries, a second and a half apart). */
+    private fun settle(ready: (LiteScreen) -> Boolean): LiteScreen {
+        var s = look()
+        var tries = 0
+        while (!ready(s) && tries < 4 && !stopped()) {
+            pause(1500)
+            s = look()
+            tries++
+        }
+        return s
+    }
+
+    /** Waits [ms] with the phone tools' own wait (no step in the chat). */
+    private fun pause(ms: Long) {
+        try {
+            tool(QuickTools.WAIT, JSONObject().put("ms", ms))
+        } catch (e: Exception) {
+        }
+    }
+
+    /**
+     * AG-9: opens the app's web version in Maya's own browser (never Chrome: browser_open is Maya's WebView) and tells
+     * the model. A web version that needs something first (WhatsApp Web's pairing) is said in the chat. True when it
+     * opened.
+     */
     private fun toBrowser(app: String, steps: MutableList<LitePrompt.Step>): Boolean {
         val url = Fallback.siteFor(app, task)
-        val r = use("browser_open", JSONObject().put("url", url))
+        val name = AppFinder.displayName(app)
+        emit(event("maya_step").put("text", "Opening the web version of $name in Maya's browser…"))
+        AppFinder.known(app)?.webNote?.let { emit(event("maya_step").put("text", it)) }
+        val r = use(WEB_OPEN, JSONObject().put("url", url))
         val said = JSONObject().put("action", "use_browser").put("url", url).toString()
         if (stepFailed(r)) {
             finish("I couldn't open $url in Maya's browser: " + plain(r))
@@ -751,6 +868,9 @@ class LiteAgent(
         /** How the chat knows a step is the phone's (ChatHub's TOOL_PREFIX). */
         const val TOOL_PREFIX = "mcp__phone__"
 
+        /** AG-9: Maya's own built-in browser (BrowserTools, a WebView inside Maya), never the phone's browser app. */
+        const val WEB_OPEN = "browser_open"
+
         /** (An outcome's text starts with it when its step read the screen at its end: not read twice. Never shown.) */
         private const val READ_MARK = "\u200B"
 
@@ -943,6 +1063,12 @@ interface LitePhone {
      * (asked before this), and says whether Android sent it.
      */
     fun directSms(session: String, name: String?, number: String, text: String, sim: String?): Direct = Direct.UNSUPPORTED
+
+    /**
+     * AG-9: is the app [app] names installed now (its known package, or one launchable app matching it)? Null when
+     * Maya can't tell here (tests): then the Play Store's own Open button says it.
+     */
+    fun installed(app: String): Boolean? = null
 
     /** PC-2, phone test 12: was this app (its package, or its name) found blank on the hidden screen before? */
     fun hiddenScreenFails(app: String): Boolean = false
