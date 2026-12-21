@@ -40,7 +40,8 @@ class ModelCatalogue(private val c: Context) {
     val root: File get() = File(c.filesDir, "models")
     val downloader: ModelDownloader by lazy { ModelDownloader(root) }
     val tests: ModelTestStore by lazy { ModelTestStore(File(root, "tests.json")) }
-    private val cache get() = File(root, "hub-cache.json")
+    // "-2": lists cached before the LM-1 size and chat-only fixes (phone test 2) are not read again
+    private val cache get() = File(root, "hub-cache-2.json")
 
     fun seed(): List<ModelEntry> = c.assets.open("models/seed.json").use { SeedJson.parse(it.readBytes().toString(Charsets.UTF_8)) }
 

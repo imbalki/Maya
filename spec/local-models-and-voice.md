@@ -64,7 +64,7 @@ Connect to outside servers by URL (Ollama on PC, PocketPal).
   the Hub). Shown offline and first. `ramBytes` holds a published peak where known (Gemma 4 E2B .litertlm CPU: 1,733 MB);
   otherwise the file size is the memory need given to `modelFit` (45% / 60% of total RAM).
 - Hub endpoints (public, no token; gated repos skipped): `GET /api/models?author=<org>&filter=gguf|litert-lm&sort=downloads&direction=-1&limit=8`,
-  `GET /api/models/<repo>/tree/main` (sizes, LFS sha256), `GET /<repo>/resolve/main/<file>` (download, Range resume).
+  `GET /api/models/<repo>/tree/main?recursive=true` (whole tree with subfolders, paged by the `Link` header; sizes, LFS sha256), `GET /<repo>/resolve/main/<file>` (download, Range resume).
   Allow-list: google, litert-community, ggml-org, unsloth, prism-ml, Qwen, LiquidAI, openbmb. Cached 24 h.
 - Sizes on screen are decimal (as Android's Files app): Whisper Tiny shows "32 MB" (30.7 MiB, the "31 MB" above),
   Sherpa English "73 MB", Whisper Base "148 MB" (141 MiB). Voice engines: Sherpa-ONNX is in the APK; whisper.cpp is not
@@ -106,7 +106,7 @@ Local voice models listed by what the phone can run, like the AI models (Recomme
 
 | ID | State | Date | Evidence |
 |---|---|---|---|
-| LM-1 | built, unit-tested; needs phone test | 2026-12-20 | `CatalogueTest.lm1_narzo20_showsGemma4E2bLitertlmAndBonsai_hides8GbModels` (4 GiB and 3.6 GiB), Hub fetcher/parsing tests; screen `ui.models.ModelsActivity` (Settings → Models on this phone opens it directly; the older list only from its "Advanced" link). Phone test 1 (Narzo 20, 2026-12-21): Settings opened the older list; fixed. Upstream "Gemma 4 E2B Agent" fine-tune removed from the older list. Wording follows the chip: MediaTek says "Runs on the processor (CPU)", no Snapdragon NPU line (`ChipInfoTest`, Android 11 falls back to Build.HARDWARE `mt6768`) |
+| LM-1 | built, unit-tested; needs phone test | 2026-12-20 | `CatalogueTest.lm1_narzo20_showsGemma4E2bLitertlmAndBonsai_hides8GbModels` (4 GiB and 3.6 GiB), Hub fetcher/parsing tests; screen `ui.models.ModelsActivity` (Settings → Models on this phone opens it directly; the older list only from its "Advanced" link). Phone test 1 (Narzo 20, 2026-12-21): Settings opened the older list; fixed. Upstream "Gemma 4 E2B Agent" fine-tune removed from the older list. Wording follows the chip: MediaTek says "Runs on the processor (CPU)", no Snapdragon NPU line (`ChipInfoTest`, Android 11 falls back to Build.HARDWARE `mt6768`). Phone test 2 (2026-12-21): Hub sizes far too small and non-chat models listed; now the whole tree is read, split files summed, helper files (mmproj, MTP/DFlash/DSpark/EAGLE drafts, tokenizers, vocoders) skipped, sizes checked against the parameter count in the name, only text-generation / image-text-to-text repos kept, one row per repo and quant (`CatalogueHubFixTest`) |
 | LM-2 | built, unit-tested; needs phone test | 2026-12-20 | `ModelDownloaderTest` (progress, Range resume, SHA-256 check, cancel, delete, size/memory plan). Phone test 1 (2026-12-21): older screen said "0 B free" with 17 GB free (getUsableSpace of Linux's not-yet-made folder); now StatFs on the files folder, and the catalogue shows free space too (`PhoneTestFixesTest.lm2_*`) |
 | LM-3 | built, unit-tested; needs phone test | 2026-12-20 | `LocalServerArgsTest`, `OpenAiShimTest`; "Use with agents" adds the service "Maya on this phone"; OpenCode run not tried yet |
 | LM-4 | built (llama.cpp b12800 kept, LiteRT-LM 0.21.0 added); needs phone test | 2026-12-20 | see Engine decisions; `ConversationSplitTest` |

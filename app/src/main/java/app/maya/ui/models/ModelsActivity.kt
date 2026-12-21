@@ -123,7 +123,7 @@ class ModelsActivity : ComponentActivity() {
             val msg = try {
                 // LM-2: the Hub's checksums for this repo, when it answers (checked after the download)
                 val withSums = try {
-                    val tree = app.maya.models.HfApi.parseTree(app.maya.models.DEFAULT_HTTP.get(app.maya.models.HfApi.treeUrl(e.repo, e.revision)))
+                    val tree = app.maya.models.HfApi.fetchTree(app.maya.models.DEFAULT_HTTP, e.repo, e.revision)
                     e.copy(files = e.files.map { f -> f.copy(sha256 = f.sha256 ?: tree.firstOrNull { it.path == f.path }?.sha256) })
                 } catch (x: Exception) {
                     e

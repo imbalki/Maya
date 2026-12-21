@@ -103,7 +103,7 @@ class CatalogueTest {
             "https://huggingface.co/api/models?author=prism-ml&filter=gguf&sort=downloads&direction=-1&limit=8",
             HfApi.listUrl("prism-ml", "gguf", 8),
         )
-        assertEquals("https://huggingface.co/api/models/unsloth/Qwen3.5-2B-GGUF/tree/main", HfApi.treeUrl("unsloth/Qwen3.5-2B-GGUF"))
+        assertEquals("https://huggingface.co/api/models/unsloth/Qwen3.5-2B-GGUF/tree/main?recursive=true", HfApi.treeUrl("unsloth/Qwen3.5-2B-GGUF"))
         assertEquals(
             "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
             HfApi.resolveUrl("litert-community/gemma-4-E2B-it-litert-lm", "main", "gemma-4-E2B-it.litertlm"),
@@ -133,7 +133,7 @@ class CatalogueTest {
 
     @Test
     fun lm1_pickFiles_bonsaiKeepsUpstreamQ2_noAddOns() {
-        val picked = HfCatalogueFetcher.pickFiles(HfApi.parseTree(bonsaiTree)).map { it.path }
+        val picked = HfCatalogueFetcher.pickFiles(HfApi.parseTree(bonsaiTree)).map { it.single().path }
         assertEquals(listOf("Ternary-Bonsai-2-4B-Q2_0.gguf"), picked)
     }
 
@@ -145,7 +145,7 @@ class CatalogueTest {
             ModelFile("Qwen3.5-2B-Q4_0.gguf", 1_214_873_856), ModelFile("mmproj-F16.gguf", 600_000_000),
             ModelFile("Qwen3.5-2B-Q4_K_M-00001-of-00002.gguf", 10),
         )
-        assertEquals(listOf("Qwen3.5-2B-Q4_K_M.gguf", "Qwen3.5-2B-UD-IQ2_M.gguf"), HfCatalogueFetcher.pickFiles(files).map { it.path })
+        assertEquals(listOf("Qwen3.5-2B-Q4_K_M.gguf", "Qwen3.5-2B-UD-IQ2_M.gguf"), HfCatalogueFetcher.pickFiles(files).map { it.single().path })
     }
 
     @Test
@@ -155,7 +155,7 @@ class CatalogueTest {
             ModelFile("gemma-4-E2B-it.litertlm", 2481831936), ModelFile("gemma-4-E2B-it_Google_Tensor_G5.litertlm", 3206299658),
             ModelFile("gemma-4-E2B-it_NPU_Uncompiled.litertlm", 2614578293), ModelFile("README.md", 17519),
         )
-        assertEquals(listOf("gemma-4-E2B-it.litertlm"), HfCatalogueFetcher.pickFiles(files).map { it.path })
+        assertEquals(listOf("gemma-4-E2B-it.litertlm"), HfCatalogueFetcher.pickFiles(files).map { it.single().path })
     }
 
     @Test
