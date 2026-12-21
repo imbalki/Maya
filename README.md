@@ -5,6 +5,7 @@
 > **Status: work in progress.** Maya starts from an open-source Apache-2.0 project (see [docs/UPSTREAM.md](docs/UPSTREAM.md)) and is being reshaped against the requirements in [`spec/`](spec/README.md). The sections below describe the inherited code and will change as each spec module lands. Test device: realme Narzo 20 (Android 11).
 
 Builds: every push runs `.github/workflows/build.yml`, which uploads a debug APK (arm64) as a workflow artifact.
+Debug APKs are all signed with one fixed test key, `app/maya-debug.keystore` (standard Android debug passwords), so a new build installs over the last one. That key is public and only for test builds, never for releases.
 
 ## What it can do
 
