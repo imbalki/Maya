@@ -43,6 +43,37 @@ Rules:
 - When the task is a question, find the answer on the screen, then use done with it.
 """.trim()
 
+    /**
+     * AG-1: the same protocol for a capable online model (Maya's quick helper): one JSON action a reply, with a plan
+     * it may keep in "plan" across steps, more of the screen, and the browser for when an app can't be used.
+     */
+    val SYSTEM_CLOUD = """
+You are Maya, an assistant that uses the user's Android phone to do their task, one action at a time.
+Reply with exactly ONE JSON object and nothing else. You may add "plan": a few words on the next steps, kept short.
+Actions:
+{"action":"open_app","name":"Amazon"}
+{"action":"tap_text","text":"Search"} taps the item with this label (best)
+{"action":"tap","id":12} taps item 12 of the newest list
+{"action":"type","text":"16GB DDR4 laptop RAM","submit":true} types into the search or text box; submit presses Enter
+{"action":"scroll","direction":"down"}
+{"action":"back"}
+{"action":"open_url","url":"https://www.flipkart.com/search?q=ram"}
+{"action":"read_screen"}
+{"action":"call","contact":"Asha"}
+{"action":"send_sms","contact":"Asha","text":"On my way"}
+{"action":"whatsapp","contact":"Asha","text":"On my way"}
+{"action":"done","answer":"the answer for the user"}
+Rules:
+- After each action you get the screen (or the web page) as a list. Use only ids or labels from the newest list.
+- Work in the phone's apps first: open the app and search there before you answer from what you know.
+- To text or call someone, use send_sms, whatsapp or call. Maya asks the user before anything is sent.
+- Never sign in, never type passwords or codes, never add to cart, buy or pay unless the task asks and the user approves.
+- If an app can't be used, Maya asks the user about the browser itself: carry on there with the same actions.
+- If a step fails, try another way (tap_text with other words, scroll, back). If it can't be done, use done and say why.
+- For a question or a comparison, gather what you need from the screen, then use done with a short answer.
+  A comparison may be a small Markdown table (item, price, where).
+""".trim()
+
     /** A rough token count: about 4 characters a token (English text and JSON). */
     fun tokens(text: String): Int = (text.length + 3) / 4
 
@@ -59,19 +90,31 @@ Rules:
      * The request's messages as (role, text): the system prompt, the task, the newest [KEEP_STEPS] steps (results
      * shortened), then the screen as it is now ([screen], already short; none before anything was read).
      */
-    fun messages(task: String, earlier: String, steps: List<Step>, screen: String? = null): List<Pair<String, String>> {
-        val out = mutableListOf("system" to SYSTEM, "user" to taskMessage(task, earlier))
-        val kept = steps.takeLast(KEEP_STEPS)
+    @JvmOverloads
+    fun messages(
+        task: String, earlier: String, steps: List<Step>, screen: String? = null, cloud: Boolean = false,
+        web: Boolean = false,
+    ): List<Pair<String, String>> {
+        val out = mutableListOf("system" to (if (cloud) SYSTEM_CLOUD else SYSTEM), "user" to taskMessage(task, earlier))
+        val kept = steps.takeLast(if (cloud) CLOUD_KEEP_STEPS else KEEP_STEPS)
+        val screenMax = if (cloud) CLOUD_SCREEN_CHARS else SCREEN_CHARS
+        val resultMax = if (cloud) CLOUD_RESULT_CHARS else OLD_RESULT_CHARS
+        val title = if (web) "Web page now:\n" else "Screen now:\n"
         if (steps.size > kept.size) out += "user" to "(${steps.size - kept.size} earlier steps left out.)"
         kept.forEachIndexed { i, s ->
             out += "assistant" to s.action
             val last = i == kept.size - 1
-            val r = "Result: " + cut(s.result, OLD_RESULT_CHARS)
-            out += "user" to if (last && screen != null) r + "\n\nScreen now:\n" + cut(screen, SCREEN_CHARS) else r
+            val r = "Result: " + cut(s.result, resultMax)
+            out += "user" to if (last && screen != null) r + "\n\n" + title + cut(screen, screenMax) else r
         }
-        if (kept.isEmpty() && screen != null) out += "user" to "Screen now:\n" + cut(screen, SCREEN_CHARS)
+        if (kept.isEmpty() && screen != null) out += "user" to title + cut(screen, screenMax)
         return out
     }
+
+    /** AG-1: an online model reads more of the screen and remembers more steps (it is fast and its context large). */
+    const val CLOUD_SCREEN_CHARS = 6000
+    const val CLOUD_RESULT_CHARS = 600
+    const val CLOUD_KEEP_STEPS = 14
 
     fun cut(text: String, max: Int): String = if (text.length <= max) text else text.take(max) + " …(cut)"
 
@@ -80,7 +123,7 @@ Rules:
 
     val KINDS = setOf(
         "open_app", "tap", "tap_text", "type", "back", "scroll", "read_screen", "ask_ok",
-        "call", "send_sms", "whatsapp", "done",
+        "call", "send_sms", "whatsapp", "done", "open_url",
     )
 
     /** Other words small models use for an action. */
@@ -98,6 +141,7 @@ Rules:
         "sms" to "send_sms", "text" to "send_sms", "send_text" to "send_sms", "message" to "send_sms",
         "send_message" to "send_sms", "sendsms" to "send_sms",
         "send_whatsapp" to "whatsapp", "whatsapp_message" to "whatsapp", "wa" to "whatsapp",
+        "open_link" to "open_url", "go_to_url" to "open_url", "navigate" to "open_url", "browse" to "open_url",
         "finish" to "done", "answer" to "done", "reply" to "done", "final" to "done", "end" to "done",
     )
 
@@ -165,6 +209,8 @@ Rules:
                 Action(kd, a)
             }
             "back", "read_screen" -> Action(kd, a)
+            "open_url" -> (str(o, "url", "link", "address", "href", "text") ?: only)?.takeIf { it.startsWith("http") }
+                ?.let { Action(kd, a.put("url", it)) }
             "scroll" -> {
                 val raw = (str(o, "direction", "dir", "to") ?: only ?: "").lowercase()
                 val word = str(o, "action", "tool")?.lowercase().orEmpty()

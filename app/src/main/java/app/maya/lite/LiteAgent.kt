@@ -36,14 +36,32 @@ class LiteAgent(
     private val maxSteps: Int = 25,
     /** The phone's contacts and number formats (empty in tests unless given). */
     private val phone: LitePhone = LitePhone.NONE,
+    /** AG-1: an online model (Maya's quick helper): the longer prompt, more of the screen, plans across steps. */
+    private val cloud: Boolean = false,
+    /** AG-1: timing lines for each step (null: none). */
+    private val clock: LiteClock? = null,
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
+
+    // AG-1, AP-1: the browser fallback. [web]: the task goes on in Maya's built-in browser ([page]: its newest read).
+    private var web = false
+    private var page: LitePage? = null
+    /** The app the task last opened (what the fallback asks about), and failed taps in a row there. */
+    private var currentApp: String? = null
+    private var failedTaps = 0
+    /** Apps the user was already asked about (asked once a run). */
+    private val offered = mutableSetOf<String>()
+    private var task = ""
+
+    /** The task goes on in the browser now (tests). */
+    val inBrowser: Boolean get() = web
 
     /** What one action came to: [failed] it didn't work, [denied] the user said no, [sent] a text went or a call began. */
     data class Outcome(val text: String, val failed: Boolean = false, val denied: Boolean = false, val sent: Boolean = false)
 
     fun run(task: String, earlier: String, note: String? = null) {
+        this.task = task
         if (note != null) emit(event("maya_step").put("text", note))
         val steps = mutableListOf<LitePrompt.Step>()
         var misses = 0
@@ -55,11 +73,15 @@ class LiteAgent(
         try {
             while (steps.size < maxSteps) {
                 if (stopped()) return stop()
-                val answer = model(LitePrompt.messages(task, earlier, steps, screen?.compact()))
+                clock?.stepStart(steps.size + 1)
+                val shown = if (web) page?.compact(if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS)
+                else screen?.compact(if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS)
+                val answer = model(LitePrompt.messages(task, earlier, steps, shown, cloud, web))
                 if (stopped()) return stop()
                 val action = LitePrompt.parse(answer)
                 if (action == null) {
-                    if (++misses >= 3) return fail("The model on this phone didn't give a step Maya could use. Try a bigger model, or ask in fewer words.")
+                    if (++misses >= 3) return fail(if (cloud) "The model didn't give a step Maya could use. Try another model in Settings, under Quick helper."
+                    else "The model on this phone didn't give a step Maya could use. Try a bigger model, or ask in fewer words.")
                     steps += LitePrompt.Step(answer.trim().take(200), LitePrompt.NOT_UNDERSTOOD)
                     continue
                 }
@@ -88,6 +110,7 @@ class LiteAgent(
                 } catch (e: Exception) {
                     Outcome("ERROR: " + (e.message ?: e.javaClass.simpleName), failed = true)
                 }
+                clock?.actionDone(action.kind)
                 // AG-1, phone test 10: Stop during the step (a card that waited, a tap): nothing more after it
                 if (stopped()) return stop()
                 steps += LitePrompt.Step(compact(action), tidy(out.text))
@@ -97,12 +120,17 @@ class LiteAgent(
                 if (out.sent) sent = true
                 if (action.kind != "ask_ok") acted++
                 // the screen as it is after this step: what the model sees next, and what its numbers mean
-                if (action.kind != "ask_ok" && action.kind != "read_screen" && !out.read) look()
+                if (action.kind != "ask_ok" && action.kind != "read_screen" && !out.read) {
+                    if (web) lookPage() else look()
+                }
+                // AG-1, AP-1: an app Maya can't open or use: ask the user about the browser (or the Play Store)
+                val trouble = trouble(action, out)
+                if (trouble != null && offer(trouble, steps)) return
             }
             fail("Maya's helper stopped after $maxSteps steps without finishing. Try a shorter task.")
         } catch (e: Exception) {
             // AG-1, phone test 10: Stop closes the model's request, which throws here: that is a stop, not a failure
-            if (stopped()) stop() else fail(e.message ?: "The model on this phone stopped answering.")
+            if (stopped()) stop() else fail(e.message ?: if (cloud) "The model stopped answering." else "The model on this phone stopped answering.")
         }
     }
 
@@ -113,8 +141,15 @@ class LiteAgent(
 
     private fun perform(a: LitePrompt.Action): Outcome {
         val x = a.args
+        if (web) webPerform(a)?.let { return it }
         return when (a.kind) {
-            "open_app" -> plainStep("open_app", JSONObject().put("app", x.getString("name")))
+            "open_app" -> {
+                web = false // (back to the phone's apps)
+                currentApp = x.getString("name")
+                failedTaps = 0
+                plainStep("open_app", JSONObject().put("app", x.getString("name")))
+            }
+            "open_url" -> plainStep("open_url", JSONObject().put("url", x.getString("url")))
             "read_screen" -> {
                 look()
                 Outcome("Read the screen.")
@@ -124,14 +159,14 @@ class LiteAgent(
                 if (x.has("id")) {
                     val item = s.byId(x.getInt("id"))
                         ?: return Outcome("There's no item ${x.getInt("id")} on the screen now. Use an id or a label from the newest list.", failed = true)
-                    tapItem(item)
+                    guarded(item.label, s.front?.title ?: currentApp ?: "the app") { tapItem(item) }
                 } else plainStep("tap", JSONObject().put("x", x.getInt("x")).put("y", x.getInt("y")), { tapFailed(it) })
             }
             "tap_text" -> {
                 val s = screen ?: look()
                 val label = x.getString("text")
                 val item = s.find(label) ?: return Outcome("Nothing labelled \"$label\" on the screen now. Use a label or an id from the newest list.", failed = true)
-                tapItem(item)
+                guarded(item.label, s.front?.title ?: currentApp ?: "the app") { tapItem(item) }
             }
             "type" -> {
                 val args = JSONObject().put("text", x.getString("text")).put("submit", x.optBoolean("submit"))
@@ -152,6 +187,143 @@ class LiteAgent(
             "whatsapp" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
             else -> Outcome("Maya doesn't know that step.", failed = true)
         }
+    }
+
+    // ------------------------------------------------------------------ AG-1, AP-1: the browser fallback
+
+    /** A step in Maya's built-in browser; null for steps that stay the phone's (call, texts, open_app). */
+    private fun webPerform(a: LitePrompt.Action): Outcome? {
+        val x = a.args
+        val p = page ?: lookPage()
+        return when (a.kind) {
+            "read_screen" -> {
+                lookPage()
+                Outcome("Read the page.")
+            }
+            "tap" -> {
+                if (!x.has("id")) return Outcome("In the browser, tap an item by its number or its label.", failed = true)
+                val item = p.byRef(x.getInt("id"))
+                    ?: return Outcome("There's no item ${x.getInt("id")} on the page now. Use a number or a label from the newest list.", failed = true)
+                webTap(item)
+            }
+            "tap_text" -> {
+                val label = x.getString("text")
+                val item = p.find(label)
+                    ?: return Outcome("Nothing labelled \"$label\" on the page now. Use a label or a number from the newest list.", failed = true)
+                webTap(item)
+            }
+            "type" -> {
+                val box = (if (x.has("id")) p.byRef(x.getInt("id"))?.takeIf { it.typable } else null) ?: p.textBox()
+                    ?: return Outcome("Maya found no box to type in on this page.", failed = true)
+                plainStep("browser_type", JSONObject().put("ref", box.ref).put("text", x.getString("text"))
+                    .put("submit", x.optBoolean("submit")))
+            }
+            "scroll" -> plainStep("browser_scroll", JSONObject().put("direction", if (x.optString("direction") == "up") "up" else "down"))
+            "back" -> plainStep("browser_back", JSONObject())
+            "open_url" -> {
+                val r = use("browser_open", JSONObject().put("url", x.getString("url")))
+                if (stepFailed(r)) Outcome(r, failed = true) else {
+                    page = LitePage.parse(r)
+                    Outcome(READ_MARK + "Opened " + x.getString("url") + ".")
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun webTap(item: LitePage.Item): Outcome =
+        guarded(item.label, "the web page") { plainStep("browser_click", JSONObject().put("ref", item.ref), { tapFailed(it) }) }
+
+    /**
+     * AP-1: a tap on a sign-in button never happens (the user signs in themselves); one on a cart or buy button only
+     * when the task asks to buy, after the user's OK on a card.
+     */
+    private fun guarded(label: String, where: String, tap: () -> Outcome): Outcome = when (Fallback.guardTap(label, task)) {
+        Fallback.TapRule.NEVER_SIGN_IN -> Outcome(Fallback.NEVER_SIGN_IN, failed = true)
+        Fallback.TapRule.NO_CART -> Outcome(Fallback.NO_CART, failed = true)
+        Fallback.TapRule.ASK_FIRST -> {
+            val ok = use("confirm", JSONObject().put("summary", "Tap \"$label\" on $where"))
+            if (!ok.trim().startsWith("APPROVED", ignoreCase = true)) Outcome(ok, denied = true) else tap()
+        }
+        Fallback.TapRule.OK -> tap()
+    }
+
+    /** Reads the browser's page now. */
+    private fun lookPage(): LitePage {
+        val p = LitePage.parse(try {
+            if (stopped()) "" else tool("browser_read", JSONObject())
+        } catch (e: Exception) {
+            ""
+        })
+        page = p
+        return p
+    }
+
+    /** After a step in an app: is it one Maya can't open or use? Asked about once per app. */
+    private fun trouble(a: LitePrompt.Action, out: Outcome): Fallback.Trouble? {
+        if (web || out.denied) return null
+        val app = currentApp ?: return null
+        if (LiteScreen.norm(app) in offered) return null
+        return when (a.kind) {
+            "open_app" -> Fallback.afterOpen(out.text) ?: screen?.let { Fallback.onScreen(it, opened = true) }
+            "tap", "tap_text" -> {
+                failedTaps = if (out.failed) failedTaps + 1 else 0
+                if (failedTaps >= Fallback.FAILED_TAPS) Fallback.Trouble.CANT_USE
+                else screen?.let { Fallback.onScreen(it, opened = false) }
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Asks the user about [t] in the chat's card (Yes / No, or Install / Use the browser / No). True when the run ended
+     * here (no, no answer, the Play Store opened, Stop); false when it goes on in the browser.
+     */
+    private fun offer(t: Fallback.Trouble, steps: MutableList<LitePrompt.Step>): Boolean {
+        val app = currentApp ?: return false
+        offered += LiteScreen.norm(app)
+        val install = t == Fallback.Trouble.NOT_INSTALLED
+        val question = if (install) Fallback.askInstall(app) else Fallback.askBrowser(app)
+        val options = if (install) Fallback.installOptions() else Fallback.browserOptions()
+        emit(event("maya_step").put("text", question))
+        val r = use("ask", JSONObject().put("question", question).put("options", JSONArray(options)))
+        if (stopped()) {
+            stop()
+            return true
+        }
+        when (Fallback.answer(r)) {
+            Fallback.INSTALL -> {
+                val opened = use("open_url", JSONObject().put("url", Fallback.playStoreUrl(app)))
+                finish(if (stepFailed(opened)) "I couldn't open the Play Store: " + plain(opened)
+                else "I opened $app in the Play Store. Tap Install there, then ask me again.")
+                return true
+            }
+            Fallback.YES, Fallback.USE_BROWSER -> return !toBrowser(app, steps)
+            Fallback.NO -> {
+                finish(if (install) "OK. $app isn't installed, so I stopped." else "OK, I stopped. I couldn't use $app.")
+                return true
+            }
+            else -> {
+                finish("I couldn't use $app, and there was no answer about the browser, so I stopped.")
+                return true
+            }
+        }
+    }
+
+    /** Opens the app's site in Maya's browser and tells the model. True when it opened. */
+    private fun toBrowser(app: String, steps: MutableList<LitePrompt.Step>): Boolean {
+        val url = Fallback.siteFor(app, task)
+        val r = use("browser_open", JSONObject().put("url", url))
+        val said = JSONObject().put("action", "use_browser").put("url", url).toString()
+        if (stepFailed(r)) {
+            finish("I couldn't open $url in Maya's browser: " + plain(r))
+            return false
+        }
+        web = true
+        failedTaps = 0
+        page = LitePage.parse(r)
+        steps += LitePrompt.Step(said, Fallback.browserNote(url))
+        return true
     }
 
     private fun plainStep(name: String, args: JSONObject, failed: (String) -> Boolean = { stepFailed(it) }): Outcome {
@@ -270,7 +442,7 @@ class LiteAgent(
 
     /** The answer, with what the app in front shows when the task did something on the phone. */
     private fun withScreen(answer: String, acted: Boolean): String {
-        if (!acted) return answer
+        if (!acted || web) return answer
         val shown = try {
             look().summary()
         } catch (e: Exception) {
@@ -338,7 +510,7 @@ class LiteAgent(
 
         private val FAILED_STARTS = listOf(
             "ERROR", "BLOCKED", "DENIED", "Not ", "No ", "Unknown element", "Element ", "Could not", "Couldn't",
-            "Can't", "Cannot", "Phone is locked", "Give ", "That's not", "Several apps match",
+            "Can't", "Cannot", "Phone is locked", "Give ", "That's not", "Several apps match", "There's no item",
         )
 
         /** A tool's answer as the model reads it: without the tool's own "call read_screen" (Maya reads it anyway). */
@@ -431,6 +603,36 @@ class LiteAgent(
                     running.remove(session, Thread.currentThread())
                 }
             }, "maya-lite-$session")
+            running[session] = thread
+            thread.start()
+        }
+
+        /**
+         * AG-1: Maya's quick helper: the same loop with an online model, asked directly over HTTPS from Maya
+         * ([CloudModel]: [base] is the service's OpenAI-style address, [key] its key from Maya's Secrets, null for a
+         * server of the user's own). [note] is said first in the chat when not null. Timing lines go to the log.
+         */
+        @JvmStatic
+        fun startCloud(
+            session: String, task: String, earlier: String, note: String?,
+            emit: java.util.function.Consumer<JSONObject>,
+            tool: java.util.function.BiFunction<String, JSONObject, String>,
+            phone: LitePhone,
+            base: String, key: String?, model: String,
+        ) {
+            RunStop.clear(session)
+            val clock = LiteClock("quick helper ($model)")
+            val thread = Thread({
+                try {
+                    val cm = CloudModel(base, key, model, session, clock)
+                    LiteAgent(session, { cm.ask(it) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
+                        { RunStop.isStopped(session) }, maxSteps = 40, phone = phone, cloud = true, clock = clock)
+                        .run(task, earlier, note)
+                    clock.finished(if (RunStop.isStopped(session)) "stopped" else "ended")
+                } finally {
+                    running.remove(session, Thread.currentThread())
+                }
+            }, "maya-quick-$session")
             running[session] = thread
             thread.start()
         }

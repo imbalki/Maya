@@ -1,0 +1,86 @@
+package app.maya.lite
+
+import app.maya.lite.QuickRoute.Helper
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** AG-1, UX-8: phone tasks go to Maya's quick helper, coding to the chat's agent, the user's pick wins. */
+class QuickRouteTest {
+    private fun route(text: String, pin: String = "", ready: Boolean = true) = QuickRoute.decide(text, pin, ready)
+
+    @Test
+    fun ag1_phoneTasks_goToQuickHelper() {
+        for (t in listOf(
+            "open YouTube", "Open YouTube", "call big friend", "Call big friend and hang up after a few rings",
+            "compare RAM prices", "Compare 16 GB DDR4 laptop RAM prices on Amazon, Google and Flipkart",
+            "Send an SMS to Asha saying I'm late", "send a WhatsApp to big friend: Test message from Maya, please ignore",
+            "what's on my screen?", "search for cricket scores in Chrome", "set an alarm for 6 am", "open the GitHub app",
+            "Work out 7 times 8 in the calculator", "turn on wifi",
+        )) assertEquals(t, Helper.QUICK, route(t))
+    }
+
+    @Test
+    fun ag1_codingTasks_goToOpenCode() {
+        for (t in listOf(
+            "build a widget app", "Build me a widget that shows the weather", "make an app for my shop's bills",
+            "write a python script to rename my photos", "create a website for Kool Maxx", "fix the bug in my kotlin code",
+            "list the files in linux", "run git status in my repo", "debug this stack trace", "make a todo app",
+        )) assertEquals(t, Helper.AGENT, route(t))
+    }
+
+    @Test
+    fun ag1_pinAndReadiness() {
+        assertEquals(Helper.AGENT, route("open YouTube", pin = QuickRoute.PIN_AGENT))
+        assertEquals(Helper.QUICK, route("build a widget app", pin = QuickRoute.PIN_QUICK))
+        assertEquals(Helper.AGENT, route("open YouTube", ready = false)) // no online service: as before
+        assertEquals(Helper.AGENT, route("open YouTube", pin = QuickRoute.PIN_QUICK, ready = false))
+    }
+
+    @Test
+    fun ux8_switchNote_tapTargets() {
+        val q = QuickRoute.quickNote("OpenCode")
+        assertEquals("Maya's quick helper is doing this. Tap to use OpenCode instead.", q)
+        assertTrue(QuickRoute.isSwitchNote(q))
+        assertEquals(QuickRoute.PIN_AGENT, QuickRoute.switchTarget(q))
+        val a = QuickRoute.agentNote("OpenCode")
+        assertTrue(QuickRoute.isSwitchNote(a))
+        assertEquals(QuickRoute.PIN_QUICK, QuickRoute.switchTarget(a))
+        assertFalse(QuickRoute.isSwitchNote("Switched to OpenCode."))
+        assertFalse(QuickRoute.isSwitchNote(null))
+        assertFalse(QuickRoute.isSwitchNote(QuickRoute.switchedNote(QuickRoute.PIN_AGENT, "OpenCode")))
+    }
+
+    private val or = QuickService.Svc("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", true, false,
+        listOf("openai/gpt-4.1-mini", "anthropic/claude-x"), "anthropic/claude-x")
+    private val ds = QuickService.Svc("deepseek", "DeepSeek", "https://api.deepseek.com", true, false, listOf("deepseek-chat"), "deepseek-chat")
+
+    @Test
+    fun ag1_service_chatModelFirst_thenSetting_thenOpenRouterDefault() {
+        // the chat's own online model
+        assertEquals("deepseek-chat", QuickService.pick("@deepseek/deepseek-chat", "", listOf(or, ds))!!.model)
+        // a plan model (OpenCode Go: Maya holds no key): the OpenRouter key, with the default fast model
+        val go = QuickService.pick("opencode-go/kimi-k2", "", listOf(or, ds))!!
+        assertEquals("openrouter", go.svc.id)
+        assertEquals("openai/gpt-4.1-mini", go.model) // (the first preferred one OpenRouter lists)
+        // the setting: a bare OpenRouter id, or a service's model
+        assertEquals("x-ai/grok-fast", QuickService.pick("", "x-ai/grok-fast", listOf(or, ds))!!.model)
+        assertEquals("deepseek", QuickService.pick("", "@deepseek/deepseek-chat", listOf(or, ds))!!.svc.id)
+        // no key, switched off, or nothing at all: none
+        assertNull(QuickService.pick("", "", listOf(or.copy(hasKey = false))))
+        assertNull(QuickService.pick("", "", listOf(or.copy(off = true))))
+        assertNull(QuickService.pick("", "", emptyList()))
+        // another service alone: its own default model
+        assertEquals("deepseek-chat", QuickService.pick("", "", listOf(ds))!!.model)
+    }
+
+    @Test
+    fun ag1_defaultModel_isAFastOneOpenRouterStillLists() {
+        assertEquals(QuickModels.DEFAULT, QuickModels.choose(emptyList()))
+        assertEquals("google/gemini-2.5-flash-lite", QuickModels.DEFAULT)
+        assertEquals("openai/gpt-4o-mini", QuickModels.choose(listOf("x/y", "openai/gpt-4o-mini")))
+        assertEquals(QuickModels.DEFAULT, QuickModels.choose(listOf("x/y")))
+    }
+}

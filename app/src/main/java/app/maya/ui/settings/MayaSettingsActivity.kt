@@ -37,6 +37,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.maya.LegacyBridge
+import app.maya.lite.QuickModels
+import app.maya.lite.QuickSettings
 import app.maya.ui.components.Glyph
 import app.maya.ui.components.GlyphIcon
 import app.maya.ui.components.IconTile
@@ -59,6 +61,7 @@ class MayaSettingsActivity : ComponentActivity() {
     private lateinit var features: Features
     private val on = mutableStateMapOf<ExtraFeature, Boolean>()
     private var brain by mutableStateOf("")
+    private var quick by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,6 +74,8 @@ class MayaSettingsActivity : ComponentActivity() {
                     voiceStatus = "How Maya listens and speaks",
                     isOn = { on[it] ?: false },
                     onBrain = { LegacyBridge.openBrainSettings(this) },
+                    quickStatus = quick,
+                    onQuick = ::editQuick,
                     onVoice = { LegacyBridge.openOldSettings(this, "voice") },
                     onShowMeHow = { startActivity(FirstRunActivity.replay(this)) },
                     onToggle = ::toggle,
@@ -87,6 +92,49 @@ class MayaSettingsActivity : ComponentActivity() {
         super.onResume()
         for (f in ExtraFeature.entries) on[f] = features.isOn(f)
         brain = SettingsRules.brainStatus(LegacyBridge.openRouterConnected(), LegacyBridge.openCodeGoConnected())
+        quick = QuickSettings.summary(QuickSettings.on(this), QuickSettings.model(this))
+    }
+
+    /**
+     * AG-1: the quick helper's setting: on or off, and its model (an OpenRouter model id, or "@service/model" for
+     * another service; empty: the default, [QuickModels.DEFAULT]).
+     */
+    private fun editQuick() {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val on = android.widget.CheckBox(this).apply {
+            text = "Use the quick helper for phone tasks"
+            isChecked = QuickSettings.on(this@MayaSettingsActivity)
+        }
+        val info = android.widget.TextView(this).apply {
+            text = "Opening apps, tapping, calls, texts and searches go straight to an online model: much faster. " +
+                "Coding and building still go to your agent. Model (empty for the default, " + QuickModels.DEFAULT + "):"
+            setPadding(0, pad / 2, 0, pad / 4)
+        }
+        val model = android.widget.EditText(this).apply {
+            setSingleLine(true)
+            hint = QuickModels.DEFAULT
+            setText(QuickSettings.model(this@MayaSettingsActivity))
+        }
+        box.addView(on)
+        box.addView(info)
+        box.addView(model)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Quick helper")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                QuickSettings.set(this, on.isChecked, model.text.toString())
+                quick = QuickSettings.summary(on.isChecked, model.text.toString().trim())
+            }
+            .setNeutralButton("Use default") { _, _ ->
+                QuickSettings.set(this, on.isChecked, "")
+                quick = QuickSettings.summary(on.isChecked, "")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun toggle(f: ExtraFeature, value: Boolean) {
@@ -132,6 +180,8 @@ fun SettingsScreen(
     onMore: () -> Unit,
     onAbout: () -> Unit,
     onTab: (MainTab) -> Unit,
+    quickStatus: String = "",
+    onQuick: () -> Unit = {},
 ) {
     Column(
         Modifier
@@ -155,6 +205,9 @@ fun SettingsScreen(
                     .border(1.dp, MayaColors.Border, MayaShapes.Card),
             ) {
                 LinkRow(Glyph.SPARKLE, MayaTints.AccentSoft, MayaColors.Accent, "Maya's brain", brainStatus, onBrain)
+                HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))
+                // AG-1: Maya's quick helper for phone tasks (on by default) and its model
+                LinkRow(Glyph.PLAY, MayaTints.TealSoft, MayaColors.Teal, "Quick helper", quickStatus, onQuick)
                 HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))
                 LinkRow(Glyph.MIC, MayaTints.TealSoft, MayaColors.Teal, "Voice", voiceStatus, onVoice)
                 HorizontalDivider(color = MayaColors.Border, modifier = Modifier.padding(start = 76.dp))

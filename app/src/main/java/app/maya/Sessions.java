@@ -327,6 +327,11 @@ final class Sessions {
          */
         String autoPrompt = "", autoSteps = "";
         /** Lite (a small model): what its last run was for, told again on Continue (see ChatHub.liteBefore). Saved. */
+        /**
+         * AG-1, UX-8: which helper takes this chat's messages: "" (Maya decides: phone tasks to the quick helper,
+         * coding to the agent), "quick" or "agent" (the user's pick: the helper note's tap, or an agent picked by hand).
+         */
+        String helper = "";
         String liteAsk = "";
         /**
          * Lite: the chat in words its last run was given before liteAsk (ChatHub.liteHistory), given again with it on
@@ -696,6 +701,7 @@ final class Sessions {
                     .put("auto_files", new JSONArray(s.autoFiles)).put("auto_tried", new JSONArray(s.autoTried));
         }
         if (s.autoWaitAt > 0) o.put("auto_wait_at", s.autoWaitAt).put("auto_tried_at", s.autoTriedAt);
+        if (!s.helper.isEmpty()) o.put("helper", s.helper);
         if (!s.liteAsk.isEmpty()) o.put("lite_ask", s.liteAsk);
         if (!s.liteEarlier.isEmpty()) o.put("lite_earlier", s.liteEarlier);
         return o;
@@ -771,6 +777,7 @@ final class Sessions {
         for (int j = 0; ao != null && j < ao.length(); j++) s.autoOff.add(ao.optString(j));
         s.autoRoute = o.optString("auto_route", "");
         s.autoPrompt = o.optString("auto_prompt", "");
+        s.helper = o.optString("helper", "");
         s.liteAsk = o.optString("lite_ask", "");
         s.liteEarlier = o.optString("lite_earlier", "");
         s.autoSteps = o.optString("auto_steps", "");
