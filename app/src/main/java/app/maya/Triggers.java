@@ -979,6 +979,9 @@ final class Triggers implements ChatHub.Listener {
                               java.util.List<String> options, String from) {
         if (!locked(c)) return;
         new Handler(Looper.getMainLooper()).post(() -> { // chats are read on the main thread
+            // AP-1, AP-2: the card's own heads-up notification (all its answers, stays until answered) is up already
+            MayaService svc = MayaService.get();
+            if (svc != null && svc.bubble() != null && svc.bubble().alertNotifies(chat)) return;
             Job j = chat == null ? null : active.get(chat);
             Sessions.Session s = chat == null ? null : ChatHub.get(c).sessions.find(chat);
             String title = j != null ? c.getString(R.string.rules_approval_title, j.note.who(), j.note.app)

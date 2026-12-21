@@ -1,29 +1,31 @@
 package app.maya
 
 import android.Manifest
-import android.app.Activity
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.ContactsContract
+import android.os.Bundle
 import android.provider.Telephony
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
+import android.telephony.SubscriptionManager
 import android.telephony.PhoneNumberUtils
-import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import app.maya.approvals.Answer
 import app.maya.approvals.Approvals
 import app.maya.approvals.Decision
+import app.maya.calls.SmsSend
+import app.maya.lite.CommsCard
+import app.maya.lite.CommsKind
+import app.maya.lite.ContactMatch
 import app.maya.lite.Direct
+import app.maya.lite.Line
 import app.maya.lite.LitePhone
+import app.maya.lite.Sims
 import app.maya.run.RunStop
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * AG-1, phone test 9: the light helper's contacts and number formats. Contacts are read only for a call or a text
@@ -47,10 +49,11 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?", arrayOf("%" + name.trim() + "%"),
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC",
             )?.use { cur ->
+                // AG-1, AP-2: two people with the same name are both kept, so Maya asks which one (never picks)
                 while (cur.moveToNext() && out.size < 10) {
                     val n = cur.getString(0) ?: continue
                     val num = cur.getString(1) ?: continue
-                    if (out.none { it.first == n }) out += n to num
+                    if (out.none { it.first == n && ContactMatch.same(it.second) == ContactMatch.same(num) }) out += n to num
                 }
             }
         } catch (e: Exception) {
@@ -61,86 +64,157 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
 
     // ------------------------------------------------------------------ AP-1, phone test 12: calls and SMS from Maya
 
-    override fun directCall(session: String, label: String, number: String): Direct {
-        if (!permitted(Manifest.permission.CALL_PHONE, PhoneToolActivity.CALL_PERMISSION)) return Direct(Direct.Status.NO_PERMISSION)
+    /**
+     * AP-1, AP-2, AP-6: Maya's own card for a call or a text, straight from MayaService (never the confirm tool, whose
+     * "trusted app" shortcut must not approve a call or a text). The user's stored Always or Never for the contact
+     * decides without a card. An OK also covers the app's own button once (Guard), for when Maya has to tap the
+     * Phone, Messages or WhatsApp app instead of calling or texting itself.
+     */
+    override fun approve(session: String, kind: CommsKind, name: String?, number: String, text: String?): Direct {
+        val svc = MayaService.get() ?: return Direct.UNSUPPORTED
+        val policy = Approvals.policy(c)
+        val req = when (kind) {
+            CommsKind.CALL -> Approvals.call(name)
+            CommsKind.SMS -> Approvals.sendText(defaultSmsApp(), name)
+            CommsKind.WHATSAPP -> Approvals.sendText(WHATSAPP, name)
+        }
+        val label = if (name == null) number else "$name ($number)"
+        val card = CommsCard.text(kind, label, text)
+        val never = if (kind == CommsKind.CALL) "BLOCKED by Maya: the user chose never to call \u201c$name\u201d. Nothing was called. " +
+            "Only they can change it, in Maya's Settings."
+        else "BLOCKED by Maya: the user chose never to text \u201c$name\u201d. Nothing was sent. Only they can change it, in Maya's Settings."
+        when (policy.decide(req)) {
+            Decision.BLOCK -> return Direct(Direct.Status.DENIED, never)
+            Decision.ALLOW -> { // their Always for this contact
+                asCaller(session) { Guard.approved(card) }
+                return Direct(Direct.Status.DONE, "APPROVED by the user's Always for this contact.")
+            }
+            Decision.ASK -> Unit
+        }
+        val answer = try {
+            asCaller(session) { svc.askConfirm(card, false, name?.takeIf { policy.offersContactAnswers(req) }) }
+        } catch (e: InterruptedException) {
+            return Direct(Direct.Status.DENIED, RunStop.STOPPED)
+        }
+        if (MayaService.ALWAYS_APPROVED == answer) policy.answer(req, Answer.ALWAYS_WITH_CONTACT)
+        if (MayaService.NEVER_DENIED == answer) {
+            policy.answer(req, Answer.NEVER)
+            return Direct(Direct.Status.DENIED, never)
+        }
+        if (answer.startsWith("CHANGES")) return Direct(Direct.Status.CHANGES, "Not done: the user wants changes first. $answer")
+        if (!answer.startsWith("APPROVED")) return Direct(Direct.Status.DENIED, answer)
+        if (RunStop.isStopped(session)) return Direct(Direct.Status.DENIED, RunStop.STOPPED)
+        asCaller(session) { Guard.approved(card) } // covers the app's own Call or Send button once, if Maya taps it
+        return Direct(Direct.Status.DONE, answer)
+    }
+
+    /** AP-1: a plain card from Maya itself (no "trusted app" shortcut). */
+    override fun confirm(session: String, summary: String): Direct {
+        val svc = MayaService.get() ?: return Direct.UNSUPPORTED
+        val answer = try {
+            asCaller(session) { svc.askConfirm(summary, false) }
+        } catch (e: InterruptedException) {
+            return Direct(Direct.Status.DENIED, RunStop.STOPPED)
+        }
+        if (answer.startsWith("CHANGES")) return Direct(Direct.Status.CHANGES, answer)
+        if (!answer.startsWith("APPROVED")) return Direct(Direct.Status.DENIED, answer)
+        asCaller(session) { Guard.approved(summary) }
+        return Direct(Direct.Status.DONE, answer)
+    }
+
+    /**
+     * AP-1, AG-1: Maya may call (CALL_PHONE) or text (SEND_SMS) itself: asked once, explained first; after a no, the
+     * app's buttons. With "phone state" allowed too, the SIMs: for calls the phone accounts that can call, for texts
+     * the active SIMs, with the phone's default marked (none marked: "Ask every time", so Maya asks).
+     */
+    override fun line(kind: CommsKind): Line {
+        if (MayaService.get() == null) return Line.NONE
+        val ready = when (kind) {
+            CommsKind.CALL -> permitted(Manifest.permission.CALL_PHONE, PhoneToolActivity.CALL_PERMISSION)
+            CommsKind.SMS -> permitted(Manifest.permission.SEND_SMS, PhoneToolActivity.SMS_PERMISSION)
+            CommsKind.WHATSAPP -> false
+        }
+        if (!ready) return Line.NONE
+        return Line(true, sims(kind))
+    }
+
+    /** The SIMs for [kind] (empty: one SIM, or Maya may not look; Android then uses its default or asks). */
+    private fun sims(kind: CommsKind): List<Sims.Sim> {
+        val tm = c.getSystemService(TelephonyManager::class.java) ?: return emptyList()
+        val defaultId = if (kind == CommsKind.CALL) SubscriptionManager.getDefaultVoiceSubscriptionId()
+        else SubscriptionManager.getDefaultSmsSubscriptionId()
+        val slots = try {
+            tm.activeModemCount
+        } catch (e: Exception) {
+            1
+        }
+        if (slots < 2) return emptyList()
+        if (c.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            // a default is set: Android uses it, no need to look. None set: ask once to see the SIMs
+            if (defaultId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) return emptyList()
+            if (!permitted(Manifest.permission.READ_PHONE_STATE, PhoneToolActivity.SIMS_PERMISSION)) return emptyList()
+        }
         return try {
-            c.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val sm = c.getSystemService(SubscriptionManager::class.java) ?: return emptyList()
+            val subs = sm.activeSubscriptionInfoList.orEmpty()
+            if (kind == CommsKind.CALL) {
+                val tc = c.getSystemService(TelecomManager::class.java) ?: return emptyList()
+                handles.clear()
+                tc.callCapablePhoneAccounts.mapNotNull { h ->
+                    val id = try {
+                        tm.createForPhoneAccountHandle(h)?.subscriptionId ?: -1
+                    } catch (e: Exception) {
+                        -1
+                    }
+                    val info = subs.firstOrNull { it.subscriptionId == id } ?: return@mapNotNull null
+                    handles[id.toString()] = h
+                    Sims.Sim(id.toString(), Sims.label(info.simSlotIndex, info.displayName?.toString()), id == defaultId)
+                }
+            } else {
+                subs.map { Sims.Sim(it.subscriptionId.toString(), Sims.label(it.simSlotIndex, it.displayName?.toString()), it.subscriptionId == defaultId) }
+            }
+        } catch (e: SecurityException) {
+            emptyList()
+        } catch (e: RuntimeException) {
+            emptyList()
+        }
+    }
+
+    /** The phone accounts read with the SIMs (subscription id → its account), for a call from a chosen SIM. */
+    private val handles = java.util.concurrent.ConcurrentHashMap<String, PhoneAccountHandle>()
+
+    override fun directCall(session: String, label: String, number: String, sim: String?): Direct {
+        if (c.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) return Direct(Direct.Status.NO_PERMISSION)
+        if (RunStop.isStopped(session)) return Direct(Direct.Status.DENIED, RunStop.STOPPED)
+        val uri = Uri.fromParts("tel", number, null)
+        val handle = sim?.let { handles[it] }
+        return try {
+            if (handle != null) {
+                // AP-1, dual-SIM: from the SIM the phone uses by default or the one the user picked
+                c.getSystemService(TelecomManager::class.java)!!.placeCall(uri, Bundle().apply {
+                    putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                })
+            } else {
+                c.startActivity(Intent(Intent.ACTION_CALL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             Direct(Direct.Status.DONE)
+        } catch (e: SecurityException) {
+            Direct(Direct.Status.NO_PERMISSION)
         } catch (e: Exception) {
             Direct(Direct.Status.FAILED, "Maya couldn't start the call: " + (e.message ?: e.javaClass.simpleName))
         }
     }
 
-    override fun directSms(session: String, name: String?, number: String, text: String): Direct {
-        val svc = MayaService.get() ?: return Direct.UNSUPPORTED
-        if (!permitted(Manifest.permission.SEND_SMS, PhoneToolActivity.SMS_PERMISSION)) return Direct(Direct.Status.NO_PERMISSION)
-        // AP-6: the user's Always or Never for this contact, as texts in their SMS app are kept
-        val app = try {
-            Telephony.Sms.getDefaultSmsPackage(c)
-        } catch (e: Exception) {
-            null
-        }
-        val policy = Approvals.policy(c)
-        val req = Approvals.sendText(app, name)
-        when (policy.decide(req)) {
-            Decision.BLOCK -> return Direct(Direct.Status.DENIED, "BLOCKED by Maya: the user chose never to text \u201c$name\u201d. " +
-                "Nothing was sent. Only they can change it, in Maya's Settings.")
-            Decision.ALLOW -> Unit // their Always for this contact
-            Decision.ASK -> {
-                val label = if (name == null) number else "$name ($number)"
-                val answer = asCaller(session) { svc.askConfirm(Direct.smsCard(label, text), false, name) }
-                if (MayaService.ALWAYS_APPROVED == answer) policy.answer(req, Answer.ALWAYS_WITH_CONTACT)
-                if (MayaService.NEVER_DENIED == answer) {
-                    policy.answer(req, Answer.NEVER)
-                    return Direct(Direct.Status.DENIED, "BLOCKED by Maya: the user chose never to text \u201c$name\u201d. Nothing was sent.")
-                }
-                if (answer.startsWith("CHANGES")) return Direct(Direct.Status.CHANGES, "Not sent: the user wants changes first. $answer")
-                if (!answer.startsWith("APPROVED")) return Direct(Direct.Status.DENIED, answer)
-            }
-        }
+    override fun directSms(session: String, name: String?, number: String, text: String, sim: String?): Direct {
+        if (c.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return Direct(Direct.Status.NO_PERMISSION)
         if (RunStop.isStopped(session)) return Direct(Direct.Status.DENIED, RunStop.STOPPED)
-        return send(number, text)
+        return SmsSend.send(c, number, text, sim?.toIntOrNull())
     }
 
-    /** Sends the SMS and waits for Android's word on each part (a minute at most). */
-    private fun send(number: String, text: String): Direct {
-        val sm: SmsManager = (if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java) else null)
-            ?: SmsManager.getDefault()
-        val parts = sm.divideMessage(text)
-        val action = "app.maya.SMS_SENT." + System.nanoTime()
-        val left = CountDownLatch(parts.size)
-        val errors = java.util.Collections.synchronizedList(mutableListOf<Int>())
-        val rcv = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, i: Intent) {
-                if (resultCode != Activity.RESULT_OK) errors += resultCode
-                left.countDown()
-            }
-        }
-        val f = IntentFilter(action)
-        if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(rcv, f, Context.RECEIVER_NOT_EXPORTED) else c.registerReceiver(rcv, f)
-        try {
-            val sent = ArrayList((0 until parts.size).map {
-                PendingIntent.getBroadcast(c, it, Intent(action).setPackage(c.packageName), PendingIntent.FLAG_IMMUTABLE)
-            })
-            try {
-                if (parts.size <= 1) sm.sendTextMessage(number, null, text, sent[0], null)
-                else sm.sendMultipartTextMessage(number, null, parts, sent, null)
-            } catch (e: Exception) {
-                return Direct(Direct.Status.FAILED, "The SMS wasn't sent: " + (e.message ?: e.javaClass.simpleName) + ".")
-            }
-            if (!left.await(60, TimeUnit.SECONDS)) {
-                return Direct(Direct.Status.FAILED, "Maya asked the phone to send the SMS, but the phone didn't say whether " +
-                    "it went. Check Messages before sending it again.")
-            }
-            if (errors.isNotEmpty()) return Direct(Direct.Status.FAILED, "The SMS wasn't sent: " + Direct.smsFailure(errors[0]) + ".")
-            return Direct(Direct.Status.DONE)
-        } finally {
-            try {
-                c.unregisterReceiver(rcv)
-            } catch (ignored: Exception) {
-            }
-        }
+    private fun defaultSmsApp(): String? = try {
+        Telephony.Sms.getDefaultSmsPackage(c)
+    } catch (e: Exception) {
+        null
     }
 
     /**
@@ -194,5 +268,6 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
 
     companion object {
         private const val HIDDEN = "maya_hidden_screen_apps"
+        private const val WHATSAPP = "com.whatsapp"
     }
 }

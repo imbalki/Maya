@@ -74,9 +74,9 @@ class ApprovalPolicyTest {
     }
 
     @Test
-    fun ap6_payDeleteCallInstallNeverGetAnAlwaysRule() {
+    fun ap6_payDeleteInstallNeverGetAnAlwaysRule() {
         val p = policy()
-        for (k in listOf(ActionKind.PAY, ActionKind.DELETE, ActionKind.CALL, ActionKind.INSTALL, ActionKind.OTHER)) {
+        for (k in listOf(ActionKind.PAY, ActionKind.DELETE, ActionKind.INSTALL, ActionKind.OTHER)) {
             val req = ApprovalRequest(k, asha)
             assertFalse(k.name, ApprovalPolicy.canStoreRule(k))
             assertFalse(k.name, p.offersContactAnswers(req))
@@ -87,6 +87,23 @@ class ApprovalPolicyTest {
         }
         assertTrue(p.rules().isEmpty())
         assertTrue(ApprovalPolicy.canStoreRule(ActionKind.SEND_TEXT))
+        assertTrue(ApprovalPolicy.canStoreRule(ActionKind.CALL))
+    }
+
+    @Test
+    fun ap6_callAlwaysAndNever_areKeptApartFromTexts() {
+        val p = policy()
+        val call = ApprovalRequest(ActionKind.CALL, Contact("calls", "Big Friend"))
+        val text = ApprovalRequest(ActionKind.SEND_TEXT, Contact("calls", "Big Friend"))
+        assertTrue(p.offersContactAnswers(call))
+        assertEquals(Decision.ASK, p.decide(call))
+        assertEquals(Decision.ALLOW, p.answer(call, Answer.ALWAYS_WITH_CONTACT))
+        assertEquals(Decision.ALLOW, p.decide(ApprovalRequest(ActionKind.CALL, Contact("calls", "big  friend"))))
+        assertEquals(Decision.ASK, p.decide(text)) // a call's Always doesn't send texts
+        assertEquals(Decision.BLOCK, p.answer(call, Answer.NEVER))
+        assertEquals(Decision.BLOCK, p.decide(call))
+        assertEquals(Decision.ALLOW, p.answer(call, Answer.ONLY_THIS_TIME))
+        assertEquals(Decision.BLOCK, p.decide(call)) // only this time stores nothing
     }
 
     @Test

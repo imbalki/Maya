@@ -67,7 +67,7 @@ class AnswerCallsActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodyLarge, color = MayaColors.Ink,
                     )
                     Text(
-                        "Maya doesn't become your phone app, and it doesn't talk to callers yet.",
+                        IncomingCalls.talkNote(android.os.Build.VERSION.SDK_INT),
                         style = MaterialTheme.typography.bodyMedium, color = MayaColors.Quiet,
                     )
                     Text("What Maya needs", style = MaterialTheme.typography.titleLarge, color = MayaColors.Ink)

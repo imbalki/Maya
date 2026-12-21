@@ -22,6 +22,14 @@ object Approvals {
     fun sendText(app: String?, contact: String?): ApprovalRequest =
         ApprovalRequest(ActionKind.SEND_TEXT, contact?.takeIf { it.isNotBlank() }?.let { Contact(app, it.trim()) })
 
+    /** A call to this contact (AP-6: its own Always / Never, apart from texts), for [ApprovalPolicy.decide]. */
+    @JvmStatic
+    fun call(contact: String?): ApprovalRequest =
+        ApprovalRequest(ActionKind.CALL, contact?.takeIf { it.isNotBlank() }?.let { Contact(CALLS_APP, it.trim()) })
+
+    /** The app a call rule is kept under (calls go from Maya, whatever the phone app is). */
+    const val CALLS_APP = "calls"
+
     /** Settings: the stored Always and Never choices, newest first. */
     @JvmStatic
     fun rules(c: Context): List<ContactRule> = policy(c).rules()

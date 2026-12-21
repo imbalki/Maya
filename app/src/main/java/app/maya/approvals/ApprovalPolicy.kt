@@ -3,7 +3,10 @@ package app.maya.approvals
 import java.text.Normalizer
 import java.util.Locale
 
-/** What a risky action does. Only [SEND_TEXT] to a known contact can ever get a stored "Always" rule (AP-6). */
+/**
+ * What a risky action does. Only [SEND_TEXT] and [CALL] to a known contact can ever get a stored "Always" rule
+ * (AP-6; calls added with the owner's plan of Dec 21: the call card offers the same three answers as a text).
+ */
 enum class ActionKind { SEND_TEXT, PAY, DELETE, CALL, INSTALL, OTHER }
 
 /** What Maya does with an action before it happens. */
@@ -84,8 +87,9 @@ class MemoryRuleStore : RuleStore {
  * The approval rules, decided in the app (AP-1, AP-3, AP-6). Pure: no Android, so every rule here has a JVM test.
  *
  * - Sending a text, paying, deleting, calling and installing always ask (AP-1), unless the user stored a choice for
- *   texts to one contact: Always (send without asking) or Never (blocked until removed in Settings) (AP-6).
- * - Paying, deleting, calls and installs never get a stored rule: they ask every time.
+ *   texts or calls to one contact: Always (go ahead without asking) or Never (blocked until removed in Settings)
+ *   (AP-6). A choice for texts doesn't cover calls, and the other way round.
+ * - Paying, deleting and installs never get a stored rule: they ask every time.
  * - Nothing the agent passes with its tool call is read: no flag can skip the question (AP-3).
  */
 class ApprovalPolicy @JvmOverloads constructor(
@@ -136,8 +140,8 @@ class ApprovalPolicy @JvmOverloads constructor(
     fun remove(rule: ContactRule): Boolean = store.remove(rule)
 
     companion object {
-        /** AP-6: only texts to a contact can be allowed (or blocked) for good. Pay, delete, calls, installs: never. */
+        /** AP-6: only texts and calls to a contact can be allowed (or blocked) for good. Pay, delete, installs: never. */
         @JvmStatic
-        fun canStoreRule(kind: ActionKind): Boolean = kind == ActionKind.SEND_TEXT
+        fun canStoreRule(kind: ActionKind): Boolean = kind == ActionKind.SEND_TEXT || kind == ActionKind.CALL
     }
 }

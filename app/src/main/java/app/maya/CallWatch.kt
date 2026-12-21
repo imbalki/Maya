@@ -15,9 +15,10 @@ import android.os.Build
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
-import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import app.maya.calls.IncomingCalls
+import app.maya.calls.SmsSend
+import app.maya.lite.Direct
 import app.maya.ui.settings.ExtraFeature
 import app.maya.ui.settings.Features
 
@@ -119,14 +120,14 @@ class CallWatch(private val svc: MayaService) {
                     val number = i.getStringExtra("number")
                     endCall(tc, canControl)
                     if (IncomingCalls.canReply(number, granted(Manifest.permission.SEND_SMS))) {
-                        try {
-                            val sm: SmsManager = (if (Build.VERSION.SDK_INT >= 31) svc.getSystemService(SmsManager::class.java) else null)
-                                ?: SmsManager.getDefault()
-                            sm.sendTextMessage(number, null, IncomingCalls.REPLY, null, null)
-                            toast("Texted: " + IncomingCalls.REPLY)
-                        } catch (e: Exception) {
-                            toast("The text didn't go: " + (e.message ?: "the phone refused it"))
-                        }
+                        // from the default SIM for texts, and said only once Android says it went (not on the main
+                        // thread: Android's answer comes there)
+                        Thread({
+                            val r = SmsSend.send(svc, number!!, IncomingCalls.REPLY, null)
+                            svc.mainHandler().post {
+                                toast(if (r.status == Direct.Status.DONE) "Texted: " + IncomingCalls.REPLY else r.text)
+                            }
+                        }, "maya-call-reply").start()
                     } else {
                         toast("Maya can't text back: no number, or texting isn't allowed.")
                     }

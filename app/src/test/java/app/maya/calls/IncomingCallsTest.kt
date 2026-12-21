@@ -49,4 +49,14 @@ class IncomingCallsTest {
         assertEquals("the phone reported error 99", Direct.smsFailure(99))
         assertEquals("Send an SMS to Asha (+91 98765):\n\u201chi\u201d", Direct.smsCard("Asha (+91 98765)", "hi"))
     }
+
+    @Test
+    fun pc6_talkingToCallers_gatedToAndroid13_andNotClaimedBeforeItIsBuilt() {
+        assertFalse(IncomingCalls.canTalk(30, built = true)) // the Narzo 20: Android 11
+        assertTrue(IncomingCalls.canTalk(33, built = true))
+        assertFalse(IncomingCalls.canTalk(34)) // this build: not yet on any phone
+        assertTrue(IncomingCalls.talkNote(30).contains("needs Android 13 or newer"))
+        assertTrue(IncomingCalls.talkNote(34).contains("isn't ready yet"))
+        assertTrue(IncomingCalls.talkNote(34, built = true).contains("Background mode"))
+    }
 }

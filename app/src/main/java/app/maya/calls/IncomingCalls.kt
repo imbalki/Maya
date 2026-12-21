@@ -60,6 +60,29 @@ class IncomingCalls {
             else -> "Unknown number"
         }
 
+        /**
+         * PC-6 (owner's plan, Dec 21): Maya picking up a call and talking to the caller itself needs Android 13 or
+         * newer (call audio through Background mode's helper, as a call companion); older phones keep this tap-to-answer
+         * notification. That talking mode isn't in this build yet, so no phone gets it: [talkNote] says so plainly.
+         */
+        const val TALK_MIN_SDK = 33
+
+        @JvmStatic
+        fun canTalk(sdk: Int, built: Boolean = TALK_BUILT): Boolean = built && sdk >= TALK_MIN_SDK
+
+        /** Not built yet: turning this true is the job of the port that adds the call companion. */
+        const val TALK_BUILT = false
+
+        /** What the setup screen says about Maya talking to callers on this phone. */
+        @JvmStatic
+        fun talkNote(sdk: Int, built: Boolean = TALK_BUILT): String = when {
+            sdk < TALK_MIN_SDK -> "On this phone Maya shows the call and you choose. Maya picking up and talking to " +
+                "callers for you needs Android 13 or newer."
+            !built -> "Maya picking up and talking to callers for you (Android 13 and newer, with Background mode) " +
+                "isn't ready yet. For now Maya shows the call and you choose."
+            else -> "Maya can pick up and talk to callers for you when Background mode is on."
+        }
+
         /** Can Maya watch for calls now? The switch is on and Android lets it read the call state. */
         @JvmStatic
         fun canWatch(switchOn: Boolean, phoneState: Boolean): Boolean = switchOn && phoneState

@@ -83,13 +83,15 @@ object AppLock {
     }
 
     @JvmStatic
-    fun question(app: String): String = "$app is locked with your App Lock. Unlock it on the screen, or skip?"
+    fun question(app: String): String = "$app is locked with your App Lock. Unlock it on the screen, use the browser, or skip?"
 
     const val UNLOCKED = "Unlock done"
+    /** AG-1, AP-1: go on with the same task in Maya's browser instead (owner's plan, Dec 21). */
+    const val USE_BROWSER = "Use the browser"
     const val SKIP = "Skip"
 
     @JvmStatic
-    fun options(): List<String> = listOf(UNLOCKED, SKIP)
+    fun options(): List<String> = listOf(UNLOCKED, USE_BROWSER, SKIP)
 
     /** The user's answer as one of the options (typed words read loosely); null: none. */
     @JvmStatic
@@ -98,6 +100,7 @@ object AppLock {
         if (!t.startsWith("ANSWER", ignoreCase = true)) return null
         val said = t.substringAfter(':').trim().trim('"', '\u201c', '\u201d', ' ', '.').lowercase()
         return when {
+            said.contains("browser") || Regex("\\bweb\\b").containsMatchIn(said) -> USE_BROWSER
             said.startsWith("skip") || said.startsWith("no") || said.startsWith("stop") || said.startsWith("cancel") -> SKIP
             said.startsWith("unlock") || said.startsWith("done") || said.startsWith("yes") || said == "ok" || said.contains("unlocked") -> UNLOCKED
             else -> null
