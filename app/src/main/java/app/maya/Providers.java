@@ -398,7 +398,9 @@ final class Providers {
             if (online) refreshedAt = now;
             if (local) localRefreshedAt = now;
             // (models on this phone come from Maya itself: OnPhone lists them, its engine runs only while used)
-            for (P p : all()) if (!p.off && !OnPhone.ID.equals(p.id) && (p.local() ? local : online)) todo.add(p);
+            // (and the model in Maya's built-in server: its list is the running model, saved at its start)
+            for (P p : all()) if (!p.off && !OnPhone.ID.equals(p.id) && !app.maya.models.PhoneModelProvider.ID.equals(p.id)
+                    && (p.local() ? local : online)) todo.add(p);
             // a picker opened while a fetch runs (one started as the screen came back): it hears how that one ends
             if (changed != null && (inFlight > 0 || !todo.isEmpty())) waiting.add(changed);
             if (todo.isEmpty()) return;

@@ -242,6 +242,20 @@ public class AddConnectionActivity extends Screen implements Account.Listener, C
         fact(c, R.drawable.ms_shield_person, R.string.conn_fact_copilot_privacy);
         action(c, cp ? null : getString(R.string.signin_with_github), v -> agent("copilot"));
 
+        // phone test 7, fix 6: the model running in Maya itself, for agents with no account at all (OpenCode first)
+        app.maya.models.LocalServer.Running running = app.maya.models.LocalServer.INSTANCE.getRunning();
+        Providers.P local = Providers.find(app.maya.models.PhoneModelProvider.ID);
+        boolean localReady = running != null && local != null && !local.off;
+        c = card(iconTile(this, R.drawable.ms_memory), getString(R.string.conn_phone_model), runsIn("opencode"),
+                localReady ? getString(R.string.conn_ready) : null, OK);
+        fact(c, R.drawable.ms_speed, R.string.conn_fact_phone_model_get);
+        fact(c, R.drawable.ms_person, R.string.conn_fact_phone_model_account);
+        fact(c, R.drawable.ms_lock, R.string.conn_phone_private);
+        action(c, localReady ? null : getString(R.string.conn_phone_model_start), v -> {
+            if (localReady) open(local);
+            else startActivity(new android.content.Intent(this, app.maya.ui.models.ModelsActivity.class));
+        });
+
         // a key rather than a sign-in, but free to use within its limits: the one preset that belongs here too
         String[] gemini = preset("Google AI Studio");
         if (gemini != null) {

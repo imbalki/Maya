@@ -286,11 +286,29 @@ final class Models {
      * default runs on.
      */
     private static String serviceOnly(String backend) {
+        if ("opencode".equals(backend)) return phoneModel(MayaApp.context());
         if (!"pi".equals(backend)) return "";
         android.content.Context c = MayaApp.context();
         if (!SetupState.signedIn(c, backend) || SetupState.ownModels(c, backend)) return "";
         java.util.List<Providers.P> can = Providers.forAgent(backend);
         return can.isEmpty() ? "" : Providers.ref(can.get(0), can.get(0).defaultModel());
+    }
+
+    /**
+     * AG-1, phone test 7 (fix 6): OpenCode on Default runs on "Model on this phone" while a model runs in Maya's
+     * built-in server and nothing else is connected (no OpenCode account or Go key, no other service it can use), so
+     * an agent can be tried with no account at all. "" otherwise (OpenCode's own default, as before).
+     */
+    static String phoneModel(android.content.Context c) {
+        Providers.P p = Providers.find(app.maya.models.PhoneModelProvider.ID);
+        app.maya.models.LocalServer.Running r = app.maya.models.LocalServer.INSTANCE.getRunning();
+        if (c == null || p == null || p.off || r == null || p.modelInfo(r.getEntryId()) == null) return "";
+        boolean others = false;
+        for (Providers.P q : Providers.forAgent("opencode")) {
+            if (!q.id.equals(p.id) && !OnPhone.ID.equals(q.id)) others = true;
+        }
+        boolean account = Prefs.opencodeGo(c) || Prefs.opencodeAccount(c);
+        return app.maya.agents.DefaultAgent.phoneModelFirst(true, account, others) ? Providers.ref(p, r.getEntryId()) : "";
     }
 
     /** The chat's model as it will run: the one picked, or the agent's default. */

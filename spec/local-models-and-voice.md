@@ -118,6 +118,10 @@ Local voice models listed by what the phone can run, like the AI models (Recomme
 | VO-4 | todo | | |
 | VO-5 | built, unit-tested; needs phone test | 2026-12-20 | `CatalogueTest.vo5_narzo20_whisperTinyAndSherpaEnglishRecommended`; Voice models tab |
 
+### Phone test 7 (Narzo 20, Android 11, 2026-12-21)
+
+- **LM-3 / AG-1:** "Model on this phone" is now a service agents use with no sign-in. Each time a model starts in Maya's built-in server (127.0.0.1:8773, llama.cpp or LiteRT-LM), Maya saves the service (id `maya-local`, kept from "Use with agents") with that start's key and the running model, with its context size. Maya's Linux gets it like any service, and maya-run gives OpenCode a provider for it pointed at Maya's relay. The Free tab of Add a connection shows it (Ready while a model runs, else "Start a model"). OpenCode on Default uses it when a model runs and nothing else is connected (`DefaultAgentTest.ag1_phoneModel_*`); its chats are in lite mode, like "On this phone". With no model running, the relay answers in plain words. `PhoneModelProviderTest`.
+
 ### Phone test 4 (Narzo 20, Android 11, build 55ee899, 2026-12-21)
 
 - **LM-3:** Start on a llama.cpp model failed with "The engine couldn't be downloaded: proot error: '/usr/bin/env' not found": the engine's fetch script runs in Maya's Linux, which a fresh install doesn't have. Start now sets up Maya's Linux first with the agents' own installer (Alpine about 4 MB, then bash, curl and binutils; about 15 MB shown), then downloads the engine (size shown), then loads the model, each step as a progress line. The engine itself still runs outside proot, through the system loader, as before. Failures are said in plain words per step (`EngineErrors`, `PhoneTest4FixesTest.lm3_*`) and logged with `Log.e("Maya", …)`.

@@ -73,7 +73,8 @@ final class Lite {
         if (ses == null || !"opencode".equals(ses.backend)) return false;
         if (ses.lite != null) return ses.lite;
         Providers.P p = Providers.of(Models.effective(ses));
-        return p != null && OnPhone.ID.equals(p.id);
+        // (and the model in Maya's built-in server, phone test 7: as small, with a smaller window still)
+        return p != null && (OnPhone.ID.equals(p.id) || app.maya.models.PhoneModelProvider.ID.equals(p.id));
     }
 
     /** The calling chat, when it's in lite mode; else null. */

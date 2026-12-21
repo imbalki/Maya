@@ -104,6 +104,26 @@ public final class LocalEngine {
         }
     }
 
+    /**
+     * Phone test 7, fix 6: the service "Model on this phone" (PhoneModelProvider), saved again each time a model starts
+     * in Maya's built-in server: its key is new at every start, so the agents' requests (through Maya's relay, which
+     * adds the key) keep working with no sign-in. Its model list is the running model alone. Not on the main thread.
+     */
+    public static void publishPhoneModel(Context c, String entryId, String name, String baseUrl, String key, int window)
+            throws Exception {
+        Providers.P p;
+        synchronized (Providers.class) { // (as Providers itself changes them: the relay reads them meanwhile)
+            p = Providers.find(app.maya.models.PhoneModelProvider.ID);
+            if (p == null) p = new Providers.P(app.maya.models.PhoneModelProvider.ID);
+            p.name = app.maya.models.PhoneModelProvider.NAME;
+            p.openai = baseUrl;
+            p.anthropic = "";
+            p.models = new org.json.JSONArray(app.maya.models.PhoneModelProvider.modelsJson(entryId, name, window));
+            p.model = entryId;
+        }
+        Providers.save(c, p, key == null ? "" : key);
+    }
+
     /** A new service id from a name (unique). */
     public static String newServiceId(String name) {
         return Providers.newId(name);

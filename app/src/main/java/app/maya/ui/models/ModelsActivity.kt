@@ -57,6 +57,8 @@ import app.maya.models.ModelEntry
 import app.maya.models.ModelText
 import app.maya.models.OutsideServer
 import app.maya.models.PhoneInfo
+import app.maya.models.PhoneModelProvider
+import app.maya.models.LocalServerArgs
 import app.maya.models.RUNNABLE_NOW
 import app.maya.models.modelFit
 import app.maya.models.tiers
@@ -260,8 +262,13 @@ class ModelsActivity : ComponentActivity() {
         val r = LocalServer.running ?: return
         thread(name = "models-share") {
             val msg = try {
-                LocalEngine.saveService(applicationContext, "maya-local", "Maya on this phone", r.baseUrl, r.apiKey)
-                "Agents can now pick \"Maya on this phone\". It works while the model is running."
+                // phone test 7: the same service Maya now saves by itself at every start (with that start's key)
+                val name = entries.firstOrNull { it.id == r.entryId }?.name ?: r.entryId
+                LocalEngine.publishPhoneModel(
+                    applicationContext, r.entryId, name, r.baseUrl, r.apiKey,
+                    LocalServerArgs.contextFor(PhoneInfo.totalRam(applicationContext)),
+                )
+                "Agents can now pick \"${PhoneModelProvider.NAME}\". It works while the model is running."
             } catch (x: Exception) {
                 "Couldn't add it: ${x.message}"
             }

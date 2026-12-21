@@ -347,6 +347,12 @@ final class Relay {
             return;
         }
         String rest = parts.length == 3 ? "/" + parts[2] : "";
+        // phone test 7, fix 6: "Model on this phone" answers only while a model runs in Maya's built-in server
+        if (app.maya.models.PhoneModelProvider.ID.equals(p.id) && app.maya.models.LocalServer.INSTANCE.getRunning() == null) {
+            if (body == null) drain(from, length);
+            error(out, 503, "api_error", app.maya.models.PhoneModelProvider.NOT_RUNNING);
+            return;
+        }
         if (OnPhone.ID.equals(p.id)) { // a model on this phone: Maya runs it, started now if need be
             String model = "";
             String chat = McpServer.CALLER_CHAT.get();

@@ -45,7 +45,7 @@ object LocalServer {
         running?.let { if (it.entryId == entry.id && (proc?.isAlive == true || shim != null)) return null }
         stop()
         LocalEngine.stopBuiltIn()
-        if (entry.runtime == Runtime.LITERT_LM) return startLiteRt(entry, downloader)
+        if (entry.runtime == Runtime.LITERT_LM) return startLiteRt(entry, downloader).also { if (it == null) publish(c, entry) }
         prepareEngine(c, progress)?.let { return it }
         progress("Loading the model. This can take a minute…")
         val engine = LocalEngine.dir(c)
@@ -82,6 +82,7 @@ object LocalServer {
             if (healthy()) {
                 val r = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0)
                 running = r
+                publish(c, entry)
                 return null
             }
             Thread.sleep(500)
@@ -121,6 +122,21 @@ object LocalServer {
             return EngineErrors.plain(EngineStage.ENGINE_DOWNLOAD, it)
         }
         return null
+    }
+
+    /**
+     * Phone test 7, fix 6: the agents' service "Model on this phone" gets this start's key and model, so OpenCode
+     * (and Pi) can use it with no sign-in. A failure here leaves the model running; only agents can't reach it.
+     */
+    private fun publish(c: Context, entry: ModelEntry) {
+        val r = running ?: return
+        try {
+            app.maya.LocalEngine.publishPhoneModel(
+                c, r.entryId, entry.name, r.baseUrl, r.apiKey, LocalServerArgs.contextFor(PhoneInfo.totalRam(c)),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "couldn't save the service for agents", e)
+        }
     }
 
     /** LM-4: a .litertlm model on LiteRT-LM inside Maya, behind the same OpenAI-style address. */
