@@ -404,10 +404,13 @@ final class McpServer {
             }
 
             if ("/event".equals(path) && "POST".equals(method)) {
-                try {
-                    handler.onEvent(new JSONObject(new String(body, StandardCharsets.UTF_8)));
-                } catch (JSONException e) {
-                    Log.w(TAG, "bad event", e);
+                // PC-5, phone test 7: an empty request (a keep-alive, a helper's empty line) is no event: ignored quietly
+                if (!app.maya.mcp.EventBody.empty(body)) {
+                    try {
+                        handler.onEvent(new JSONObject(new String(body, StandardCharsets.UTF_8)));
+                    } catch (JSONException e) {
+                        Log.d(TAG, "an event that isn't JSON: " + e.getMessage());
+                    }
                 }
                 send(out, 204, null, null);
             } else if ("/mcp".equals(path)) {

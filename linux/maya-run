@@ -32,8 +32,10 @@ TOKEN=${1:-}
 CMD=${2:-}
 URL=http://127.0.0.1:8765
 
-post() { # post one JSON event to the bubble
-  curl -s -m 5 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" \
+post() { # post one JSON event to the bubble (nothing when there is none: Maya counted those as bad events)
+  local ev; ev=$(cat)
+  [ -n "${ev//[[:space:]]/}" ] || return 0
+  printf '%s' "$ev" | curl -s -m 5 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' --data-binary @- "$URL/event"
 }
 # Tests (linux/test/run.sh, the runs): events go to a file instead of the app.
