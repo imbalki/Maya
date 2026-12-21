@@ -209,7 +209,11 @@ class HfCatalogueFetcher(private val http: HttpGet = DEFAULT_HTTP, private val r
          */
         private fun units(files: List<ModelFile>): List<List<ModelFile>> {
             val groups = LinkedHashMap<String, MutableList<ModelFile>>()
-            for (f in files) groups.getOrPut(SHARD.replace(f.path, "")) { ArrayList() }.add(f)
+            // a whole file and the parts of a split one never share a group, even with the same base name
+            for (f in files) {
+                val key = if (SHARD.containsMatchIn(f.path)) "split:" + SHARD.replace(f.path, "") else "one:" + f.path
+                groups.getOrPut(key) { ArrayList() }.add(f)
+            }
             val out = ArrayList<List<ModelFile>>()
             for ((_, g) in groups) {
                 val m = SHARD.find(g.first().path)
