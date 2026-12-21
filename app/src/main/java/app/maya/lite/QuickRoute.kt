@@ -39,6 +39,15 @@ object QuickRoute {
             "yaml|source code|codebase|pull request|commit|branch|localhost|json file|markdown file|alpine|proot)\\b",
     )
 
+    /**
+     * AG-1, phone test 11: a source file named by its name ("write a hello.py that prints the date and run it"): a
+     * coding task, though no other coding word comes up.
+     */
+    private val CODE_FILE = Regex(
+        "(?i)(?<![\\w/.])[\\w-]+\\.(py|js|mjs|cjs|ts|tsx|jsx|kt|kts|java|sh|bash|cpp|go|rs|rb|php|pl|lua|swift|dart|sql|" +
+            "html?|css|ya?ml|toml|ipynb|gradle)\\b",
+    )
+
     /** Files and folders in Maya's Linux (not a file on the phone's screen). */
     private val FILES = Regex("(?i)\\b(files? in linux|in linux|in my workspace|folders?|directory|spreadsheet|excel|csv|zip file)\\b")
 
@@ -56,7 +65,7 @@ object QuickRoute {
         val build = BUILD.containsMatchIn(t)
         if (build) return true
         if (PHONE_FIRST.containsMatchIn(t)) return false
-        return TECH.containsMatchIn(t) || FILES.containsMatchIn(t)
+        return TECH.containsMatchIn(t) || FILES.containsMatchIn(t) || CODE_FILE.containsMatchIn(t)
     }
 
     /**
@@ -230,4 +239,18 @@ object QuickSettings {
     @JvmStatic
     fun summary(on: Boolean, model: String): String =
         if (!on) "Off: every task goes to your agent" else "Phone tasks, fast · " + model.ifBlank { "the model you picked for your chat" }
+}
+
+/**
+ * AG-1, PR-1 (phone test 11): the chat model reference ("@service/model") for the OpenRouter model the user picked,
+ * which OpenCode then runs through Maya's relay with the saved key. A model written as OpenCode names it
+ * ("openrouter/vendor/model") is taken as the same model.
+ */
+object OpenRouterPick {
+    @JvmStatic
+    fun ref(serviceId: String, model: String): String? {
+        val m = model.trim().removePrefix("openrouter/")
+        if (serviceId.isBlank() || m.isBlank()) return null
+        return "@$serviceId/$m"
+    }
 }

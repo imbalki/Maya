@@ -82,7 +82,8 @@ Rules:
     // groups the task needs. Apps and the screen always; messaging, calls, the browser and shopping on demand. The
     // parser still reads every action, so a step from a group left out still works.
     private const val CLOUD_HEAD = """You are Maya, an assistant that uses the user's Android phone to do their task, one action at a time.
-Reply with exactly ONE JSON object and nothing else. You may add "plan": a few words on the next steps, kept short.
+Reply with exactly ONE JSON object and nothing else. You may add "notes": short running notes (what is done, what you
+found, what is next). Maya keeps your newest notes for you across steps, so put found facts (store: item, price) there.
 Actions:
 {"action":"open_app","name":"Amazon"}
 {"action":"tap_text","text":"Search"} taps the item with this label (best)
@@ -97,6 +98,10 @@ Actions:
 {"action":"whatsapp","contact":"Asha","text":"On my way"}"""
     private const val CLOUD_CALLS = """{"action":"call","contact":"Asha"}"""
     private const val CLOUD_BROWSER = """{"action":"open_url","url":"https://www.flipkart.com/search?q=ram"}"""
+    // AG-1, phone test 11: a screenshot, kept in the phone's Pictures, or sent on WhatsApp in one step
+    private const val CLOUD_SCREENSHOT = """{"action":"screenshot"} saves a screenshot of the screen now in the phone's Pictures
+{"action":"send_screenshot","contact":"Asha","text":"short note"} takes a screenshot of the screen now and sends it on WhatsApp"""
+    private const val RULE_SCREENSHOT = "- To send a screenshot: first open what it should show (or use it as it is), then use send_screenshot once. Maya asks the user before it is sent."
     private const val CLOUD_DONE = """{"action":"done","answer":"the answer for the user"}
 Rules:
 - After each action you get the screen (or the web page) as a list. Use only ids or labels from the newest list.
@@ -109,10 +114,15 @@ Rules:
     private const val RULE_SHOP = """- Never add to cart, buy or pay unless the task asks and the user approves.
 - For a question or a comparison, gather what you need from the screen, then use done with a short answer.
   A comparison may be a small Markdown table (item, price, where)."""
+    // AG-1, phone test 11: a task over several stores or sites went round Amazon in a loop and never reached the rest
+    private const val RULE_SEVERAL = """- This task names several apps or sites: do them one at a time. Once you have what you need from one,
+  write it in "notes" (store: item, price) and go to the next. Never open one you finished again.
+  If one doesn't work after a few tries, note that and move on. End with done and a Markdown table."""
 
     private val NEEDS_MESSAGING = Regex("""(?i)\b(sms|text|texts|message|messages|msg|whatsapp|telegram|signal|send|reply|tell|chat|wish)\b""")
     private val NEEDS_CALLS = Regex("""(?i)\b(call|calls|dial|ring|phone him|phone her|phone them)\b""")
     private val NEEDS_BROWSER = Regex("""(?i)\b(web|browser|website|site|url|link|online|google|search for|look up|news|http|www)\b|\.(com|in|org|net)\b""")
+    private val NEEDS_SCREENSHOT = Regex("""(?i)\b(screen ?shots?|screen ?capture|capture (the|my|this) screen|snap ?shot)\b""")
     private val NEEDS_SHOP = Regex("""(?i)\b(buy|price|prices|cost|cheap|cheapest|compare|comparison|cart|order|shop|shopping|amazon|flipkart|myntra|meesho|deal|deals|ram|laptop|phone case)\b|₹|\brs\.?\s?\d""")
 
     /** Which on-demand groups a task needs (tests, and the timing log). */
@@ -123,6 +133,11 @@ Rules:
         val shop = NEEDS_SHOP.containsMatchIn(task)
         if (web || shop || NEEDS_BROWSER.containsMatchIn(task)) out += "browser"
         if (shop) out += "shopping"
+        if (NEEDS_SCREENSHOT.containsMatchIn(task)) {
+            out += "screenshot"
+            out += "messaging"
+        }
+        if (QuickBudget.several(task)) out += "several"
         return out
     }
 
@@ -133,10 +148,13 @@ Rules:
         if ("browser" in g) b.append('\n').append(CLOUD_BROWSER)
         if ("calls" in g) b.append('\n').append(CLOUD_CALLS)
         if ("messaging" in g) b.append('\n').append(CLOUD_MESSAGING)
+        if ("screenshot" in g) b.append('\n').append(CLOUD_SCREENSHOT)
         b.append('\n').append(CLOUD_DONE)
         if ("messaging" in g || "calls" in g) b.append('\n').append(RULE_SEND)
         if ("browser" in g) b.append('\n').append(RULE_BROWSER)
         if ("shopping" in g) b.append('\n').append(RULE_SHOP)
+        if ("screenshot" in g) b.append('\n').append(RULE_SCREENSHOT)
+        if ("several" in g) b.append('\n').append(RULE_SEVERAL)
         return b.toString()
     }
 
@@ -144,10 +162,16 @@ Rules:
     fun tokens(text: String): Int = (text.length + 3) / 4
 
     /** The first message: the task, with the chat before it (in words) when there is any. */
-    fun taskMessage(task: String, earlier: String): String {
+    @JvmOverloads
+    fun taskMessage(task: String, earlier: String, notes: String? = null): String {
         val e = earlier.trim()
-        return (if (e.isEmpty()) "" else "Earlier in this chat:\n" + e.takeLast(1200) + "\n\n") + "Task: " + task.trim()
+        val n = notes?.trim().orEmpty()
+        return (if (e.isEmpty()) "" else "Earlier in this chat:\n" + e.takeLast(1200) + "\n\n") + "Task: " + task.trim() +
+            (if (n.isEmpty()) "" else "\n\nYour notes so far:\n" + cut(n, NOTES_CHARS))
     }
+
+    /** AG-1: the model's running notes are kept up to this many characters. */
+    const val NOTES_CHARS = 1200
 
     /** One step taken: what the model answered (its JSON) and what happened. */
     data class Step(val action: String, val result: String)
@@ -159,9 +183,9 @@ Rules:
     @JvmOverloads
     fun messages(
         task: String, earlier: String, steps: List<Step>, screen: String? = null, cloud: Boolean = false,
-        web: Boolean = false,
+        web: Boolean = false, notes: String? = null, budget: String? = null,
     ): List<Pair<String, String>> {
-        val out = mutableListOf("system" to (if (cloud) systemCloud(task, web) else SYSTEM), "user" to taskMessage(task, earlier))
+        val out = mutableListOf("system" to (if (cloud) systemCloud(task, web) else SYSTEM), "user" to taskMessage(task, earlier, notes))
         val kept = steps.takeLast(if (cloud) CLOUD_KEEP_STEPS else KEEP_STEPS)
         val screenMax = if (cloud) CLOUD_SCREEN_CHARS else SCREEN_CHARS
         val resultMax = if (cloud) CLOUD_RESULT_CHARS else OLD_RESULT_CHARS
@@ -174,6 +198,11 @@ Rules:
             out += "user" to if (last && screen != null) r + "\n\n" + title + cut(screen, screenMax) else r
         }
         if (kept.isEmpty() && screen != null) out += "user" to title + cut(screen, screenMax)
+        // AG-1, phone test 11: the step budget is nearly used up: the answer comes now, with what was found
+        if (!budget.isNullOrBlank()) {
+            if (out.last().first == "user") out[out.size - 1] = "user" to out.last().second + "\n\n" + budget
+            else out += "user" to budget
+        }
         return out
     }
 
@@ -185,13 +214,15 @@ Rules:
     fun cut(text: String, max: Int): String = if (text.length <= max) text else text.take(max) + " …(cut)"
 
     /** One action the model asked for: [kind] is one of [KINDS]; [args] holds its values under fixed names. */
-    data class Action(val kind: String, val args: JSONObject, val answer: String = "")
+    data class Action(val kind: String, val args: JSONObject, val answer: String = "", val notes: String = "")
 
     val KINDS = setOf(
         "open_app", "tap", "tap_text", "type", "back", "scroll", "read_screen", "ask_ok",
         "call", "send_sms", "whatsapp", "done", "open_url",
         // AG-1 (plan point 3): more of Maya's screen tools (QuickTools)
         "home", "find", "swipe",
+        // AG-1, phone test 11: a screenshot, and one sent on WhatsApp
+        "screenshot", "send_screenshot",
     )
 
     /** Other words small models use for an action. */
@@ -212,6 +243,10 @@ Rules:
         "send_message" to "send_sms", "sendsms" to "send_sms",
         "send_whatsapp" to "whatsapp", "whatsapp_message" to "whatsapp", "wa" to "whatsapp",
         "open_link" to "open_url", "go_to_url" to "open_url", "navigate" to "open_url", "browse" to "open_url",
+        "take_screenshot" to "screenshot", "capture_screen" to "screenshot", "screen_shot" to "screenshot",
+        "save_screenshot" to "screenshot",
+        "share_screenshot" to "send_screenshot", "screenshot_whatsapp" to "send_screenshot",
+        "whatsapp_screenshot" to "send_screenshot", "send_screen_shot" to "send_screenshot",
         "finish" to "done", "answer" to "done", "reply" to "done", "final" to "done", "end" to "done",
     )
 
@@ -227,6 +262,13 @@ Rules:
      * the first {...} that parses is taken. A plain answer with no JSON at all counts as done.
      */
     fun parse(answer: String): Action? {
+        val a = parseAction(answer) ?: return null
+        val o = firstObject(answer.replace(Regex("(?s)<think>.*?</think>"), "").trim()) ?: return a
+        val n = str(o, "notes", "note", "plan", "progress", "found")
+        return if (n == null) a else a.copy(notes = n)
+    }
+
+    private fun parseAction(answer: String): Action? {
         val text = answer.replace(Regex("(?s)<think>.*?</think>"), "").trim()
         val o = firstObject(text)
         if (o == null) {
@@ -313,6 +355,13 @@ Rules:
                 val to = str(o, "contact", "to", "name", "number", "phone", "recipient", "who")
                 val body = str(o, "text", "message", "body", "content", "msg")
                 if (to.isNullOrBlank() || body.isNullOrBlank()) null else Action(kd, a.put("contact", to).put("text", body))
+            }
+            "screenshot", "send_screenshot" -> {
+                val to = str(o, "contact", "to", "name", "number", "phone", "recipient", "who")
+                if (kd == "screenshot" && to.isNullOrBlank()) Action(kd, a)
+                else if (to.isNullOrBlank()) null
+                else Action("send_screenshot", a.put("contact", to).put("text", str(o, "text", "message", "note", "caption", "body") ?: "")
+                    .put("app", str(o, "app", "via") ?: "whatsapp"))
             }
             "done" -> Action(kd, a, (str(o, "answer", "text", "result", "message", "reply") ?: only ?: "").trim())
             else -> null
