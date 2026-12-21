@@ -1,0 +1,379 @@
+package app.maya.approvals
+
+/**
+ * One node of a screen as Maya read it (Guard builds these from the accessibility tree). Pure data, so the rules
+ * below run in JVM tests with sample screens. top: the node's top edge on the screen (-1: not known).
+ */
+data class UiNode @JvmOverloads constructor(
+    val id: String? = null,
+    val text: String? = null,
+    val desc: String? = null,
+    val hint: String? = null,
+    val clickable: Boolean = false,
+    val editable: Boolean = false,
+    val focused: Boolean = false,
+    val showingHint: Boolean = false,
+    val top: Int = -1,
+)
+
+/** What a tap, a key or a gesture would commit: it can't be taken back once it lands. */
+enum class CommitKind { SEND_TEXT, CALL, PAY, POST, EMAIL }
+
+/**
+ * A commit Maya found: which app, who it goes to (read from the screen, never from the agent: AP-3), the words
+ * that go (the message box's text, or the amount for a payment) and the button's own label.
+ */
+data class Commit(
+    val kind: CommitKind,
+    val app: String?,
+    val recipient: String?,
+    val text: String?,
+    val label: String?,
+) {
+    /** AP-6: only a text to a contact Maya read can get Always or Never. */
+    val contact: String? get() = if (kind == CommitKind.SEND_TEXT) recipient else null
+
+    /** Sends words (a send-only approval may cover it); else it calls or pays. */
+    val sends: Boolean get() = kind == CommitKind.SEND_TEXT || kind == CommitKind.EMAIL || kind == CommitKind.POST
+
+    /** The approval card's text (UX-8 plain words): the app, who, and what. appName: the app's name, or null. */
+    fun summary(appName: String?): String {
+        val inApp = appName?.takeIf { it.isNotBlank() }?.let { " in $it" } ?: ""
+        val who = recipient?.takeIf { it.isNotBlank() }
+        val words = text?.trim()?.takeIf { it.isNotEmpty() }?.let { "\n“" + CommitGuard.cut(it, 300) + "”" } ?: ""
+        val btn = label?.trim()?.takeIf { it.isNotEmpty() }?.let { " (tap “" + CommitGuard.cut(it, 40) + "”)" } ?: ""
+        return when (kind) {
+            CommitKind.SEND_TEXT -> "Send a message$inApp to " + (who ?: "someone Maya can't read on the screen") + btn + words
+            CommitKind.EMAIL -> "Send an email$inApp to " + (who ?: "someone Maya can't read on the screen") + btn + words
+            CommitKind.POST -> "Post$inApp" + (who?.let { " to $it" } ?: "") + btn + words
+            CommitKind.CALL -> "Call " + (who ?: "a number Maya can't read on the screen") + (appName?.let { " from $it" } ?: "") + btn
+            CommitKind.PAY -> "Pay or place an order$inApp" + btn + (text?.trim()?.takeIf { it.isNotEmpty() }?.let { ": $it" } ?: "")
+        }
+    }
+}
+
+/**
+ * AP-1, AP-3 (phone test: an agent opened Messages by package name and typed into "Texting with 0000" with no card):
+ * before any tap, key or gesture that would send a message, place a call, post, pay or submit an order, in any app,
+ * Maya asks the user on its approval card. Decided here by the app and the button (its text, icon name and id) and
+ * read from the screen, never from the agent. Pure: no Android, every rule has a JVM test.
+ *
+ * This holds whatever the app's own setting (Trust, Smart) or the built-in words switch says: only the user's answer
+ * on the card, an approval they gave for this very action, or their Always for a contact (AP-6) lets it through.
+ */
+object CommitGuard {
+    /** What kind of app a package is. */
+    enum class AppKind { SMS, CHAT, DIALER, EMAIL, SOCIAL, MONEY, OTHER }
+
+    private val SMS_APPS = setOf(
+        "com.google.android.apps.messaging", "com.android.mms", "com.android.messaging", "com.samsung.android.messaging",
+        "com.oneplus.mms", "com.coloros.mms", "com.oppo.mms", "com.realme.mms", "com.miui.mms", "com.xiaomi.mms",
+        "com.motorola.messaging", "com.textra", "com.handcent.app.nextsms", "org.fossify.messages", "com.simplemobiletools.smsmessenger",
+        "com.truecaller.messenger",
+    )
+    private val CHAT_APPS = setOf(
+        "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram",
+        "org.thoughtcrime.securesms", "com.facebook.orca", "com.facebook.mlite", "com.viber.voip", "com.discord", "com.Slack",
+        "jp.naver.line.android", "com.kakao.talk", "com.tencent.mm", "com.imo.android.imoim", "com.google.android.apps.dynamite",
+        "com.microsoft.teams", "ch.threema.app", "im.vector.app", "com.snapchat.android", "com.skype.raider",
+        "com.google.android.apps.tachyon", "com.truecaller",
+    )
+    private val DIALER_APPS = setOf(
+        "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.oneplus.dialer",
+        "com.android.contacts", "com.google.android.contacts", "com.samsung.android.app.contacts", "com.coloros.dialer",
+        "com.android.incallui", "com.android.server.telecom", "org.fossify.phone", "com.simplemobiletools.dialer",
+    )
+    private val EMAIL_APPS = setOf(
+        "com.google.android.gm", "com.microsoft.office.outlook", "com.yahoo.mobile.client.android.mail", "ch.protonmail.android",
+        "com.samsung.android.email.provider", "com.android.email", "me.proton.android.mail", "com.fsck.k9", "com.zoho.mail",
+        "eu.faircode.email", "net.thunderbird.android",
+    )
+    private val SOCIAL_APPS = setOf(
+        "com.twitter.android", "com.facebook.katana", "com.facebook.lite", "com.instagram.android", "com.instagram.barcelona",
+        "com.linkedin.android", "com.reddit.frontpage", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
+        "com.pinterest", "org.joinmastodon.android", "xyz.blueskyweb.app", "com.google.android.youtube",
+    )
+
+    /** The app's kind by its package; moneyApp: Maya's own money-app check (banks, UPI, wallets: AP-4, AP-5). */
+    @JvmStatic
+    @JvmOverloads
+    fun appKind(pkg: String?, moneyApp: Boolean = false): AppKind = when {
+        pkg == null -> AppKind.OTHER
+        moneyApp || PaymentText.isUpiApp(pkg) -> AppKind.MONEY
+        pkg in SMS_APPS || pkg.endsWith(".mms") || pkg.endsWith(".messaging") -> AppKind.SMS
+        pkg in CHAT_APPS -> AppKind.CHAT
+        pkg in DIALER_APPS || pkg.endsWith(".dialer") || pkg.endsWith(".incallui") -> AppKind.DIALER
+        pkg in EMAIL_APPS || pkg.endsWith(".email") || pkg.endsWith(".mail") -> AppKind.EMAIL
+        pkg in SOCIAL_APPS -> AppKind.SOCIAL
+        else -> AppKind.OTHER
+    }
+
+    /** Apps where Enter in a text box (not a search box) sends what's typed to someone. */
+    @JvmStatic
+    fun enterSends(kind: AppKind): Boolean =
+        kind == AppKind.SMS || kind == AppKind.CHAT || kind == AppKind.EMAIL || kind == AppKind.SOCIAL
+
+    /** The groups a refusal holds for (Refusals): every messaging app is one route to the same message. */
+    @JvmStatic
+    fun group(kind: AppKind): String? = when (kind) {
+        AppKind.SMS, AppKind.CHAT -> "messaging"
+        AppKind.DIALER -> "calls"
+        AppKind.EMAIL -> "email"
+        AppKind.MONEY -> "money"
+        AppKind.SOCIAL -> "posting"
+        AppKind.OTHER -> null
+    }
+
+    // ------------------------------------------------------------------ the button
+
+    private const val END = """(?![\p{L}])"""
+
+    /**
+     * A send button's words. English as the whole label ("Send", "Send SMS", "Send end-to-end encrypted message",
+     * "Send to Asha"), so a chat preview that starts with the word ("Send me the doc") isn't taken for the button;
+     * Maya's other languages by the word at the start of a short label.
+     */
+    private val SEND_EN = Regex(
+        """(?iu)^[^\p{L}]*send(?: now| message| sms| mms| text| text message| rcs message| rcs| encrypted message|""" +
+                """ end-to-end encrypted message| end-to-end encrypted sms| chat message| reply| button| email| mail)?[^\p{L}]*$"""
+    )
+    private val SEND_OTHER = Regex(
+        """(?iu)^[^\p{L}]*(?:भेजें|भेजो|அனுப்பு|పంపు|পাঠান|ಕಳುಹಿಸಿ|അയയ്ക്കുക|envoyer|enviar|senden|absenden|invia|""" +
+                """verzenden|versturen|wyślij|отправить|надіслати|gönder|kirim|gửi|发送|送信|전송|보내기|إرسال|ارسال|أرسل)$END"""
+    )
+
+    private fun sendLabel(s: String): Boolean {
+        if (SEND_EN.matches(s) || SEND_OTHER.containsMatchIn(s)) return true
+        val l = s.trim()
+        return l.startsWith("send to ", ignoreCase = true) && names(l.substring(8))
+    }
+
+    /** A call button, in the same way: "Call", "Dial", "Video call", "Call Asha", "Call Mobile 98765 43210". */
+    private val CALL_WORD = Regex(
+        """(?iu)^[^\p{L}]*(?:call|dial|voice call|video call|audio call|start call|start voice call|start video call|""" +
+                """call back|redial|make a call|place call|call now|कॉल करें|कॉल|அழை|appeler|llamar|anrufen|chiama|bellen|""" +
+                """zadzwoń|позвонить|telepon|gọi|拨打|発信|전화 걸기)[^\p{L}\d]*$"""
+    )
+    private val CALL_PREFIX = Regex("""(?iu)^(?:call|dial|voice call|video call|audio call|start voice call with|start video call with)\s+""")
+    private val NUMBER_TYPE = Regex("""(?iu)^(?:mobile|work|home|main|other|phone|landline|office)\s+""")
+
+    private fun callLabel(s: String): Boolean {
+        val l = s.trim()
+        if (CALL_WORD.matches(l)) return true
+        val m = CALL_PREFIX.find(l) ?: return false
+        return names(l.substring(m.range.last + 1).replace(NUMBER_TYPE, ""))
+    }
+
+    /** A phone number, or a name of capitalised words (1 to 4): "Asha", "Asha Kumar", "098765 43210". */
+    private fun names(rest: String): Boolean {
+        val r = rest.trim()
+        if (r.isEmpty()) return false
+        if (r.count { it.isDigit() } >= 3 && Regex("""^\+?[\d\s().-]+$""").matches(r)) return true
+        val w = r.split(Regex("""\s+"""))
+        return w.size <= 4 && w.all { it.isNotEmpty() && (Character.isUpperCase(it[0]) || !Character.isLetter(it[0]) && it.any(Char::isLetter)) }
+    }
+
+    /** Posting words. ("Share" alone opens a share sheet: not a commit.) */
+    private val POST = Regex(
+        """(?iu)^[^\p{L}]*(?:post|post now|tweet|publish|share now|पोस्ट करें|publier|publicar|pubblica|posten|""" +
+                """veröffentlichen|opublikuj|опубликовать|yayınla|投稿|发布|게시)$END"""
+    )
+    /** Buying and ordering words (pay words come from PaymentText too). Not "Add to cart" (that buys nothing yet). */
+    private val ORDER = Regex(
+        """(?iu)^[^\p{L}]*(?:place (?:your )?order|place order and pay|buy now|buy|purchase|complete purchase|""" +
+                """complete order|confirm order|confirm purchase|confirm booking|book now|submit order|order now|""" +
+                """checkout|check out|proceed to checkout|proceed to buy|proceed to pay|continue to payment|""" +
+                """go to payment|pay|pay now|make payment|confirm and pay|confirm & pay|slide to pay|swipe to pay|""" +
+                """ऑर्डर करें|अभी खरीदें|खरीदें|commander|comprar|kaufen|jetzt kaufen|acquista|bestellen|kup teraz|""" +
+                """купить|satın al|beli sekarang|mua ngay|立即购买|下单|購入|구매하기)$END"""
+    )
+
+    /** Words that send only when a message is typed ("Reply" on a mail or a post opens a box; in a box it sends). */
+    private val REPLY = Regex("""(?iu)^[^\p{L}]*(?:reply|reply all|comment|respond|antworten|répondre|responder|rispondi|ответить|जवाब दें|回复|返信|답장)$END""")
+
+    /** Ids of such buttons (icon-only send and call buttons, order buttons). */
+    private val SEND_ID = Regex("""(?i)(?:^|[_.:/ -])(?:send|sendbutton|send_button|btn_send|send_btn|send_message|compose_send|""" +
+            """send_message_button|send_message_button_icon|compose_message_send_button|send_icon|sendbtn|reply_send)(?:$|[_ -])""")
+    private val CALL_ID = Regex("""(?i)(?:^|[_.:/ -])(?:dialpad_floating_action_button|dial_button|dialbutton|call_button|callbutton|""" +
+            """btn_call|call_btn|voice_call|video_call|audio_call|start_call|dial_action_button|floating_call_button|""" +
+            """menuitem_call|menu_call|call_icon|dialpad_voice_call_button)(?:$|[_ -])""")
+    private val ORDER_ID = Regex("""(?i)(?:^|[_.:/ -])(?:place_?order|placeyourorder\d*|buy_?now|buynow|checkout|proceed_?to_?checkout|""" +
+            """submit_?order|confirm_?order|pay_?now|paynow|pay_button|btn_pay)(?:$|[_ -]|button)""")
+
+    /** Screen words that say this is a review-and-pay page, for an unlabeled or "Continue" button on it. */
+    private val CHECKOUT_SCREEN = Regex(
+        """(?iu)(?<![\p{L}])(?:place (?:your )?order|order total|order summary|review (?:your )?order|payment method|""" +
+                """total payable|amount payable|grand total|pay now|proceed to pay|cash on delivery)(?![\p{L}])"""
+    )
+
+    private fun labels(n: UiNode): List<String> = listOfNotNull(n.text, n.desc).map { it.trim().replace(Regex("""\s+"""), " ") }
+        .filter { it.isNotEmpty() && it.length <= 40 && it.split(' ').size <= 6 }
+
+    private fun idTail(n: UiNode): String? = n.id?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+
+    /**
+     * Does a tap on this button commit something? target: the node the tap lands on, the button it belongs to and
+     * that button's label children (closest first); screen: the window's nodes, top first; moneyApp: Maya's own check.
+     * Null when it doesn't (Maya's other rules still apply).
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun classify(pkg: String?, target: List<UiNode>, screen: List<UiNode>, moneyApp: Boolean = false): Commit? {
+        if (target.isEmpty()) return null
+        val kind = appKind(pkg, moneyApp)
+        val words = target.flatMap { labels(it) }
+        val ids = target.mapNotNull { idTail(it) }
+        val label = words.firstOrNull() ?: ids.firstOrNull()?.replace('_', ' ')
+
+        // 1. a button whose own words or id pay, buy or order (in a money app a Send sends money)
+        val pays = words.any { PaymentText.isPaymentLabel(it) || ORDER.containsMatchIn(it) } || ids.any { ORDER_ID.containsMatchIn(it) }
+                || (kind == AppKind.MONEY && (words.any { sendLabel(it) } || ids.any { SEND_ID.containsMatchIn(it) }))
+        if (pays) return Commit(CommitKind.PAY, pkg, null, amount(screen), label)
+
+        // 2. send, call, post: by the button alone (a chat about money isn't a pay screen)
+        val typed = draft(screen)
+        val sends = words.any { sendLabel(it) } || ids.any { SEND_ID.containsMatchIn(it) }
+                || (typed != null && words.any { REPLY.containsMatchIn(it) })
+        if (sends) {
+            val k = when (kind) {
+                AppKind.EMAIL -> CommitKind.EMAIL
+                AppKind.SOCIAL -> if (recipient(CommitKind.SEND_TEXT, screen) == null) CommitKind.POST else CommitKind.SEND_TEXT
+                else -> CommitKind.SEND_TEXT
+            }
+            return Commit(k, pkg, recipient(k, screen), typed, label)
+        }
+        val calls = words.any { callLabel(it) } || ids.any { CALL_ID.containsMatchIn(it) }
+        if (calls) return Commit(CommitKind.CALL, pkg, recipient(CommitKind.CALL, screen), null, label)
+        if (words.any { POST.containsMatchIn(it) }) return Commit(CommitKind.POST, pkg, null, typed, label)
+
+        // 3. on a pay or review-your-order screen, a button that moves it on (Continue, a tick, no label)
+        if (words.isEmpty() || words.any { PaymentText.movesOn(it) }) {
+            val text = screenText(screen)
+            if (PaymentText.isPaymentScreen(text) || (words.isNotEmpty() && words.all { PROCEED.matches(it) } && CHECKOUT_SCREEN.containsMatchIn(text)))
+                return Commit(CommitKind.PAY, pkg, null, amount(screen), label)
+        }
+        return null
+    }
+
+    /** Enter pressed in this app's text box (not a search box): the message goes, as by its Send button. */
+    @JvmStatic
+    fun enterCommit(pkg: String?, typed: String?, screen: List<UiNode>, moneyApp: Boolean = false): Commit? {
+        val kind = appKind(pkg, moneyApp)
+        if (!enterSends(kind)) return null
+        val k = when (kind) {
+            AppKind.EMAIL -> CommitKind.EMAIL
+            AppKind.SOCIAL -> if (recipient(CommitKind.SEND_TEXT, screen) == null) CommitKind.POST else CommitKind.SEND_TEXT
+            else -> CommitKind.SEND_TEXT
+        }
+        return Commit(k, pkg, recipient(k, screen), typed?.takeIf { it.isNotBlank() } ?: draft(screen), "Enter")
+    }
+
+    private val PROCEED = Regex("""(?iu)^[^\p{L}\d]*(?:continue|proceed|next|confirm|done|submit)?[^\p{L}\d]*$""")
+
+    // ------------------------------------------------------------------ who and what
+
+    private val PHONE_STRICT = Regex("""^\+?[\d\s().-]{3,20}$""")
+    private val EMAIL_ADDR = Regex("""[\w.+-]+@[\w-]+(?:\.[\w-]+)+""")
+    /** A compose box's or title's own words that name who it is for: "Texting with 0000 (SMS/MMS)", "Message Asha". */
+    private val WITH = Regex(
+        """(?iu)^(?:texting|chatting|messaging|sms|mms|rcs chat|chat|conversation) with\s+(.+?)(?:\s*\((?:sms|mms|rcs|text)[^)]*\))?\s*$"""
+    )
+    private val MESSAGE_TO = Regex("""(?iu)^(?:message|text message|send message to|send a message to|reply to|write to|to:)\s+(.+?)\s*$""")
+    private val NOT_RECIPIENT = Regex("""(?iu)^(?:text message|sms message|rcs message|message|type a message|chat message|""" +
+            """write a message|aa|send message|search.*|new conversation|start chat)$""")
+    private val TO_ID = Regex("""(?i)(?:^|[_.:/])(?:to|to_field|to_recipients?|recipients?|recipient_text_view|recipient_chip|""" +
+            """chip_text|peoplekit_chip|contact_chip|to_address|recipients_editor)(?:$|[_])""")
+    private val DIGITS_ID = Regex("""(?i)(?:^|[_.:/])(?:digits|dialpad_digits|digits_text|number_field|phone_number|""" +
+            """dial_number|call_number|caller_name|name|contact_name|contactgrid_contact_name|calling_number)(?:$|[_])""")
+
+    /** Who this goes to, read from the screen; null when Maya can't tell surely. */
+    @JvmStatic
+    fun recipient(kind: CommitKind, screen: List<UiNode>): String? {
+        when (kind) {
+            CommitKind.PAY, CommitKind.POST -> return null
+            CommitKind.EMAIL -> {
+                val to = screen.filter { n -> idTail(n)?.let { TO_ID.containsMatchIn(it) } == true }
+                    .flatMap { listOfNotNull(it.text.takeIf { _ -> !it.showingHint }, it.desc) }
+                    .map { it.trim() }.filter { it.isNotEmpty() && !it.equals("to", true) }
+                if (to.isNotEmpty()) return cut(to.distinct().joinToString(", "), 120)
+                return screen.firstNotNullOfOrNull { n -> listOfNotNull(n.text, n.desc).firstNotNullOfOrNull { EMAIL_ADDR.find(it)?.value } }
+            }
+            CommitKind.CALL -> {
+                // the number in the dial pad's field, else a name or number the call screen shows
+                screen.firstOrNull { it.editable && !it.showingHint && it.text?.let { t -> PHONE_STRICT.matches(t.trim()) } == true }
+                    ?.let { return it.text!!.trim() }
+                screen.filter { n -> idTail(n)?.let { DIGITS_ID.containsMatchIn(it) } == true }
+                    .firstNotNullOfOrNull { ContactOnScreen.clean(it.text ?: "") }?.let { return it }
+                return byWords(screen) ?: titleContact(screen) ?: firstNumber(screen)
+            }
+            CommitKind.SEND_TEXT -> return titleContact(screen) ?: byWords(screen) ?: toChips(screen) ?: firstNumber(screen)
+        }
+    }
+
+    private fun titleContact(screen: List<UiNode>): String? =
+        ContactOnScreen.pick(screen.map { it.id to (it.text ?: it.desc) })
+
+    /** "Texting with 0000", "Message Asha" in a box's hint or a title. */
+    private fun byWords(screen: List<UiNode>): String? {
+        for (n in screen) {
+            for (s in listOfNotNull(n.hint, if (n.showingHint) n.text else null, if (!n.editable) n.text else null, n.desc)) {
+                val t = s.trim()
+                if (t.length > 80) continue
+                val m = WITH.find(t) ?: MESSAGE_TO.find(t) ?: continue
+                val who = ContactOnScreen.clean(m.groupValues[1]) ?: continue
+                if (!NOT_RECIPIENT.matches(who)) return who
+            }
+        }
+        return null
+    }
+
+    /** A new message's To chips (Google Messages' and Samsung's recipient fields). */
+    private fun toChips(screen: List<UiNode>): String? {
+        val to = screen.filter { n -> idTail(n)?.let { TO_ID.containsMatchIn(it) } == true }
+            .mapNotNull { n -> (n.text?.takeIf { !n.showingHint } ?: n.desc)?.let { ContactOnScreen.clean(it) } }
+            .filter { !it.equals("to", true) && !NOT_RECIPIENT.matches(it) }
+        return to.distinct().takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
+    /** A phone number shown on its own (a conversation with a number, not a contact). */
+    private fun firstNumber(screen: List<UiNode>): String? =
+        screen.filter { !it.editable }.firstNotNullOfOrNull { n ->
+            n.text?.trim()?.takeIf { PHONE_STRICT.matches(it) && it.count { c -> c.isDigit() } >= 3 }
+        }
+
+    /** The message about to go: the box's own text (not its hint), the focused box first. */
+    @JvmStatic
+    fun draft(screen: List<UiNode>): String? {
+        val boxes = screen.filter { it.editable && !it.showingHint && !it.text.isNullOrBlank() }
+        val box = boxes.firstOrNull { it.focused } ?: boxes.lastOrNull() // the compose box sits at the bottom
+        return box?.text?.trim()
+    }
+
+    /** A payment's amount on the screen: the line with a total, else the last rupee amount. */
+    @JvmStatic
+    fun amount(screen: List<UiNode>): String? {
+        val lines = screen.flatMap { listOfNotNull(it.text, it.desc) }.map { it.trim() }.filter { it.isNotEmpty() && it.length <= 60 }
+        val totalAt = lines.indexOfFirst { Regex("""(?iu)(?:order total|grand total|total payable|amount payable|total|to pay)""").containsMatchIn(it) }
+        if (totalAt >= 0) {
+            lines.getOrNull(totalAt)?.takeIf { PaymentText.hasRupeeAmount(it) || it.any(Char::isDigit) && it.contains('$') }?.let { return it }
+            lines.drop(totalAt + 1).take(3).firstOrNull { PaymentText.hasRupeeAmount(it) || Regex("""[$€£]\s?\d""").containsMatchIn(it) }
+                ?.let { return lines[totalAt] + " " + it }
+        }
+        return lines.lastOrNull { PaymentText.hasRupeeAmount(it) }
+    }
+
+    private fun screenText(screen: List<UiNode>): String =
+        screen.flatMap { listOfNotNull(it.text, it.desc) }.joinToString("\n").take(4000)
+
+    /** For a phone number or name compared across routes (Refusals): digits for a number, else the name. */
+    @JvmStatic
+    fun whoKey(who: String?): String? {
+        val w = who?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val digits = w.filter { it.isDigit() }
+        if (PHONE_STRICT.matches(w) && digits.length >= 3) return "n:" + digits.takeLast(10)
+        return "c:" + Contact.normName(w)
+    }
+
+    @JvmStatic
+    fun cut(s: String, max: Int): String = if (s.length <= max) s else s.take(max - 1) + "…"
+}

@@ -38,6 +38,7 @@ object RunStop {
         if (chat == null) return
         stopped -= chat
         cancellers.remove(chat)
+        app.maya.approvals.Refusals.INSTANCE.clear(chat) // AP-1: what the last task refused was for that task
     }
 
     @JvmStatic

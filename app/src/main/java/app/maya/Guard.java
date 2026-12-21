@@ -746,6 +746,50 @@ final class Guard {
         return ContactOnScreen.pick(ids);
     }
 
+    // ------------------------------------------------------------ AP-1 commits (CommitGuard)
+
+    private static String s(CharSequence cs) {
+        return cs == null ? null : cs.toString();
+    }
+
+    private static app.maya.approvals.UiNode ui(AccessibilityNodeInfo x, Rect r) {
+        x.getBoundsInScreen(r);
+        return new app.maya.approvals.UiNode(x.getViewIdResourceName(), s(x.getText()), s(x.getContentDescription()),
+                s(x.getHintText()), x.isClickable(), x.isEditable(), x.isFocused(), x.isShowingHintText(), r.top);
+    }
+
+    /** AP-1: the visible nodes of the window this node is on (at most 400, top-down), for CommitGuard. */
+    static java.util.List<app.maya.approvals.UiNode> uiNodes(AccessibilityNodeInfo n) {
+        java.util.List<app.maya.approvals.UiNode> out = new java.util.ArrayList<>();
+        Rect r = new Rect();
+        walk(n, x -> {
+            if (x.isVisibleToUser()) out.add(ui(x, r));
+        });
+        return out;
+    }
+
+    /**
+     * AP-1: what a tap on this node presses, for CommitGuard: the node, its parents up to the button it belongs to
+     * (4 at most), and that button's label children (an icon button's name sits on a child).
+     */
+    static java.util.List<app.maya.approvals.UiNode> targetNodes(AccessibilityNodeInfo n) {
+        java.util.List<app.maya.approvals.UiNode> out = new java.util.ArrayList<>();
+        Rect r = new Rect();
+        AccessibilityNodeInfo cur = n;
+        for (int i = 0; cur != null && i < 4; i++) {
+            out.add(ui(cur, r));
+            if (cur.isClickable()) {
+                for (int c = 0; c < Math.min(cur.getChildCount(), 6); c++) {
+                    AccessibilityNodeInfo ch = cur.getChild(c);
+                    if (ch != null && !ch.isEditable()) out.add(ui(ch, r));
+                }
+                break; // the button itself: not its surroundings
+            }
+            cur = cur.getParent();
+        }
+        return out;
+    }
+
     /**
      * The risky label of what would be tapped (the node, the button it belongs to, and that button's own
      * labels), or null when it looks harmless.

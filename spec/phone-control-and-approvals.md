@@ -88,7 +88,7 @@ The prompt offers three answers: Only this time (send now, ask next time), Alway
 | PC-4 | todo | | |
 | PC-5 | in progress | 2026-12-21 | Empty /event requests ignored quietly (`EventBodyTest.pc5_*`); tool listing not yet phone-tested |
 | PC-6 | todo | | |
-| AP-1 | built, needs phone test | 2026-12-20 | ApprovalPolicyTest.ap1_everyRiskyKindAsksByDefault; pay taps now always ask (Tools.guard) |
+| AP-1 | built, needs phone test | 2026-12-21 | ApprovalPolicyTest.ap1_everyRiskyKindAsksByDefault; CommitGuardTest.ap1_*, RefusalsTest.ap1_*: sends, calls, posts and payments ask in every app and mode; refusals hold across routes |
 | AP-2 | todo | | |
 | AP-3 | built, unit-tested | 2026-12-20 | ApprovalPolicyTest.ap3_*: decision lives in ApprovalPolicy, tool arguments never read |
 | AP-4 | todo | | |
@@ -124,3 +124,8 @@ The prompt offers three answers: Only this time (send now, ask next time), Alway
 - On Yes the app's site opens in Maya's browser (amazon.in, flipkart.com, google.com/shopping…, else a Google search for the app and the task) and the same task goes on there with the same actions: read the page, tap_text / tap by number (`browser_click`), type (the page's search box, `browser_type`), scroll, back, open_url (`LitePage`).
 - Everywhere in the helper: a sign-in button is never tapped (the user signs in themselves); add to cart, buy now, checkout or place order is refused unless the task asks to buy, and then only after the user's OK on a confirm card (`Fallback.guardTap`). Password and code fields are never typed into (the browser marks them).
 - Tests: `FallbackTest.ag1_*` / `ap1_*`: install question and Play Store link only on Install; Use the browser continues the task with the page's search box; 3 failed taps raise the browser question and Yes taps on the page; fewer don't; No stops; sign-in and cart taps refused. Status: built, unit-tested; needs phone test.
+
+### Phone test 11 follow-up: sends by any route (2026-12-21)
+
+- **AP-1 / AP-3:** asked to "Send an SMS to 0000", an agent opened Messages by its package name after a refused step and typed into "Texting with 0000" with no card. Now every tap, Enter or swipe that would send a message, place a call, post, pay or place an order asks on Maya's card in every app, whatever the app's mode (Trust, Smart), the built-in words switch, the "never ask" button list or a run rule: `approvals.CommitGuard` decides by the app (SMS, chat, dialer, mail, social, money) and the button (its words, icon name and id) and reads the recipient (conversation title, "Texting with …" hint, To chips, dialed number) and the text from the screen. The card names the app, the recipient and the words; a text keeps Only this time / Always with this contact / Never (AP-6). Only the user's answer, their Always for that contact, or an OK they gave just before for the same words lets it through. Enforced in Maya's tool layer (Tools.guard, typeText, swipe), so OpenCode, the quick helper and every agent get it. Phone commands can't text or call either (service call isms, CALL/SENDTO intents).
+- **AP-1 / AP-3:** a refused step stays refused for the task by every route (`approvals.Refusals`): an app refused by name is refused by its package, an sms:/smsto:/tel:/WhatsApp/intent link, or another app of its group (all messaging apps are one route to the same message); a "no" on a send refuses the same recipient elsewhere. Cleared when a new run starts. Tests: `CommitGuardTest.ap1_*` (Messages, WhatsApp, dialer, contacts, checkout, Gmail, social, harmless taps), `RefusalsTest.ap1_*`.

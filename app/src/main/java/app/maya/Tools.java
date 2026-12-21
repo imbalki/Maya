@@ -3,6 +3,10 @@ package app.maya;
 import app.maya.approvals.Approvals;
 import app.maya.approvals.Decision;
 import app.maya.approvals.Answer;
+import app.maya.approvals.Commit;
+import app.maya.approvals.CommitGuard;
+import app.maya.approvals.CommitKind;
+import app.maya.approvals.Refusals;
 import app.maya.run.RunStop;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
@@ -525,6 +529,7 @@ final class Tools {
         try {
             r = call0(name, a);
             failed = notDone(r);
+            if ("open_app".equals(name) || "open_url".equals(name)) noteRefusal(name, a, r);
             if (NOTED.contains(name)) {
                 JSONArray content = r.optJSONArray("content");
                 JSONObject first = content == null ? null : content.optJSONObject(0);
@@ -591,6 +596,21 @@ final class Tools {
                             + "asks something, answer it in your final reply too, not only the first task:\n" + notes));
         }
         return r;
+    }
+
+    /**
+     * AP-1, AP-3: an open_app or open_url step that was refused (by Maya or the user, not a card still waiting or a
+     * missing app) is kept for the task, so the same app by its package, a link or another app of its group is
+     * refused too.
+     */
+    private void noteRefusal(String name, JSONObject a, JSONObject r) {
+        JSONArray content = r.optJSONArray("content");
+        JSONObject first = content == null ? null : content.optJSONObject(0);
+        String said = first == null ? "" : first.optString("text");
+        if (!Refusals.isRefusal(said) || said.startsWith("BLOCKED: a card is waiting")
+                || said.startsWith("BLOCKED by Maya: this was refused earlier")) return;
+        String what = "open_app".equals(name) ? "open " + a.optString("app") : "open " + a.optString("url");
+        Refusals.INSTANCE.record(noteKey(), openKeys(name, a), what + ": " + said.split("\n", 2)[0]);
     }
 
     private JSONObject call0(String name, JSONObject a) throws Exception {
@@ -868,7 +888,10 @@ final class Tools {
      */
     private static final java.util.regex.Pattern SHELL_NO = java.util.regex.Pattern.compile(
             "(?:^|[\\s;&|(`])(?:/system/bin/)?(?:input|sendevent|monkey|uiautomator)(?:\\s|$)|cmd\\s+input"
-                    + "|app\\.maya\\.assistant|enabled_accessibility_services|accessibility_enabled");
+                    + "|app\\.maya\\.assistant|enabled_accessibility_services|accessibility_enabled"
+                    // AP-1: texts and calls by command skip the card: service call isms/phone, CALL and SENDTO intents
+                    + "|service\\s+call\\s+(?:isms|phone|telecom)|android\\.intent\\.action\\.(?:CALL|CALL_PRIVILEGED|SENDTO|SEND|SEND_MULTIPLE)\\b"
+                    + "|content\\s+(?:insert|update)\\s+[^;|&]*content://(?:sms|mms)");
 
     /**
      * Does a phone command of this chat ask first: the chat's own choice (its options, issue #101; a team member goes
@@ -1918,6 +1941,9 @@ final class Tools {
 
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
+        // AP-1, AP-3: a link to a refused step (sms:, tel:, WhatsApp's links, an intent for a refused app) is refused
+        String earlier = Refusals.INSTANCE.refused(noteKey(), Refusals.urlKeys(url));
+        if (earlier != null) return Refusals.answer(earlier);
         // a rule's run works for someone else's message: a link could carry the user's data away
         if (ruleRun() && !Guard.takeApproval(false, url)) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_open_url, url), false);
@@ -2663,6 +2689,9 @@ final class Tools {
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
         if (target == null) return null;
+        // AP-1, AP-3 (phone test): a tap that sends, calls, posts or pays asks in every app, whatever its mode
+        String commit = commitGuard(target, hit);
+        if (commit != NOT_A_COMMIT) return commit;
         String pkg = str(target.getPackageName());
         firstUse(pkg);
         String mode = mode(pkg);
@@ -2712,6 +2741,69 @@ final class Tools {
         if (!"smart".equals(mode)) return null;
         return review(what, card, target, draft == null ? null : draft.toString(),
                 () -> Guard.runRule(svc, str(target.getPackageName())));
+    }
+
+    /** commitGuard's answer for a tap that commits nothing: Maya's other rules decide. */
+    private static final String NOT_A_COMMIT = new String("not a commit");
+
+    /**
+     * AP-1, AP-3 (phone test: an agent opened Messages by package name and typed into "Texting with 0000" with no
+     * card): does this tap send a message, place a call, post, pay or place an order, in any app (CommitGuard, by the
+     * app and the button, read by Maya)? Then the user's yes on the card is needed, whatever the app's mode (Trust and
+     * Smart too), the built-in words switch, the user's "never ask" button list or a run rule say. NOT_A_COMMIT when
+     * it isn't one, null when it may go ahead, else why it didn't happen.
+     */
+    private String commitGuard(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) throws InterruptedException {
+        for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
+            if (n == null || Guard.isMaya(n)) continue;
+            String pkg = str(n.getPackageName());
+            boolean money = pkg != null && Guard.moneyApp(svc, pkg);
+            Commit c = CommitGuard.classify(pkg, Guard.targetNodes(n), Guard.uiNodes(n), money);
+            if (c != null) return approveCommit(c, money);
+            if (hit == null || hit.equals(target)) break;
+        }
+        return NOT_A_COMMIT;
+    }
+
+    /**
+     * AP-1, AP-6: the card for a commit, naming the app, who it goes to (read from the screen) and the words. A step
+     * refused before in this task by any route is refused at once (Refusals); the user's Never for a contact blocks,
+     * their Always lets a text through; an approval they gave for this very action just before (the agent's confirm
+     * naming the same words) covers it once. Otherwise Maya asks and waits. null: go ahead.
+     */
+    private String approveCommit(Commit c, boolean money) throws InterruptedException {
+        java.util.List<String> keys = Refusals.commitKeys(c, money);
+        String earlier = Refusals.INSTANCE.refused(noteKey(), keys);
+        if (earlier != null) return Refusals.answer(earlier);
+        String contact = c.getContact();
+        if (contact != null) {
+            Decision d = Approvals.policy(svc).decide(Approvals.sendText(c.getApp(), contact));
+            if (d == Decision.BLOCK) return neverText(contact);
+            if (d == Decision.ALLOW) {
+                noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.card_note_contact_always_used, contact));
+                return null;
+            }
+        }
+        boolean send = c.getSends();
+        String words = c.getText();
+        // a send whose words Maya can't read gets a card: an earlier OK can't be matched to it
+        boolean known = !send || (words != null && !words.trim().isEmpty());
+        if (known && Guard.takeApproval(send, send ? words : null, !send)) return null;
+        String summary = c.summary(frontName());
+        CARD_SHOWN.set(true);
+        String answer = ask(summary, c.getKind() == CommitKind.SEND_TEXT, summary, contact);
+        rememberChoice(c.getApp(), contact, answer);
+        String first = summary.split("\n", 2)[0];
+        if (MayaService.NEVER_DENIED.equals(answer)) {
+            Refusals.INSTANCE.record(noteKey(), keys, "the user chose never to text " + contact);
+            return neverText(contact);
+        }
+        if (answer.startsWith("APPROVED")) return null;
+        if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
+        Refusals.INSTANCE.record(noteKey(), keys, "the user said no to: " + first);
+        return "BLOCKED by Maya's safety rule: the user did not approve \u201c" + first + "\u201d. Nothing was sent, "
+                + "called or paid. Don't retry it or try another way (another app, a link, the package name); ask the "
+                + "user what they want.";
     }
 
     /**
@@ -2923,6 +3015,20 @@ final class Tools {
             }
         }
         if (a.optBoolean("submit")) {
+            // AP-1 (phone test): Enter in a messaging, mail or social app's box (not a search box) sends: the same
+            // card as its Send button, in every mode
+            boolean moneyField = Guard.moneyApp(svc, target.getPackageName());
+            boolean searchBox = !inWeb(target) && Guard.searchField(target) && !Guard.browser(svc, target.getPackageName());
+            Commit enter = searchBox ? null : CommitGuard.enterCommit(str(target.getPackageName()), value,
+                    Guard.uiNodes(target), moneyField);
+            if (enter != null) {
+                String no = approveCommit(enter, moneyField);
+                if (no != null) return result + " Not sent: " + no;
+                Thread.sleep(150);
+                boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                if (sent) used(target.getPackageName());
+                return result + (sent ? " Pressed enter." : " Enter action not supported here; tap the send button instead.");
+            }
             String mode = mode(str(target.getPackageName()));
             java.util.function.Function<String, String> card = in -> in == null ? svc.getString(R.string.tools_card_enter)
                     : svc.getString(R.string.tools_card_enter_in, in);
@@ -3044,6 +3150,10 @@ final class Tools {
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
         String blocked = tap ? guard(null, Guard.nodeAt(windows(), x1, y1)) : guardStroke(null, x1, y1, x2, y2);
         if (blocked != null) return blocked;
+        if (!tap) { // AP-1: a swipe that starts on "Slide to pay" or a send button commits as a tap would
+            String commit = commitGuard(Guard.nodeAt(windows(), x1, y1), null);
+            if (commit != NOT_A_COMMIT && commit != null) return commit;
+        }
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
@@ -3218,10 +3328,27 @@ final class Tools {
         return out;
     }
 
-    private String openApp(String query) throws InterruptedException {
+    /** The one installed app open_app would open for this query (by its package or name), or null. */
+    private String resolvePkg(String query) {
+        if (query == null) return null;
+        List<String[]> top = matchApps(query);
+        return top.size() == 1 ? top.get(0)[0] : null;
+    }
+
+    /** AP-1: keys of an open_app or open_url step, for Refusals (the app by its package, its group, a link's kind). */
+    private java.util.List<String> openKeys(String name, JSONObject a) {
+        if ("open_app".equals(name)) {
+            String pkg = resolvePkg(a.optString("app", null));
+            return Refusals.appKeys(pkg, pkg != null && Guard.moneyApp(svc, pkg));
+        }
+        if ("open_url".equals(name)) return Refusals.urlKeys(a.optString("url", null));
+        return java.util.Collections.emptyList();
+    }
+
+    /** Installed apps with the best score for a query: package name > exact label > label starts with it > contains it. */
+    private List<String[]> matchApps(String query) {
         PackageManager pm = svc.getPackageManager();
         String q = query.trim().toLowerCase(Locale.ROOT);
-        // Score every app: package name > exact label > label starts with query > label contains it.
         List<String[]> top = new ArrayList<>(); // {package, label} with the best score
         int bestScore = 0;
         for (ResolveInfo ri : launchables()) {
@@ -3236,6 +3363,12 @@ final class Tools {
             }
             top.add(new String[]{pkg, label});
         }
+        return top;
+    }
+
+    private String openApp(String query) throws InterruptedException {
+        PackageManager pm = svc.getPackageManager();
+        List<String[]> top = matchApps(query);
         if (top.isEmpty()) return "No installed app matches '" + query + "'. Use list_apps to see names.";
         if (top.size() > 1) {
             // Don't guess between e.g. Amazon Shopping / Amazon Music / Amazon Alexa.
@@ -3246,6 +3379,10 @@ final class Tools {
         }
         String best = top.get(0)[0];
         String bestLabel = top.get(0)[1];
+        // AP-1, AP-3: refused earlier in this task (by name, package, a link or a step in the app): refused by this
+        // route too
+        String earlier = Refusals.INSTANCE.refused(noteKey(), Refusals.appKeys(best, Guard.moneyApp(svc, best)));
+        if (earlier != null) return Refusals.answer(earlier);
         // Maya's own screens hold the safety settings: only the user opens them (unless they let agents in)
         if (best.equals(svc.getPackageName()) && !Prefs.agentsTapMaya(svc))
             return "BLOCKED: agents can't open Maya itself. Only the user uses Maya's screens.";
