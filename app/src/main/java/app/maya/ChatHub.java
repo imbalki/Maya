@@ -1,6 +1,10 @@
 package app.maya;
 
+import app.maya.agents.DefaultAgent;
 import app.maya.agents.OpenCodeGoDefault;
+import app.maya.lite.LiteAgent;
+import app.maya.lite.LiteModel;
+import app.maya.lite.LiteRoute;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -876,12 +880,12 @@ final class ChatHub {
      */
     private boolean ownHelper(Sessions.Session ses, String task, String earlier) {
         Providers.P p = Providers.of(Models.effective(ses));
-        if (!app.maya.lite.LiteRoute.ownHelper(p == null ? null : p.id, app.maya.lite.LiteModel.runningContext())) return false;
+        if (!LiteRoute.ownHelper(p == null ? null : p.id, LiteModel.runningContext())) return false;
         final MayaService svc = MayaService.get();
         if (svc == null) return false; // (the usual run says what's missing)
         final String id = ses.id;
-        String note = ownHelperTold.add(id) ? app.maya.lite.LiteRoute.SWITCH_NOTE : null;
-        app.maya.lite.LiteAgent.start(id, task, earlier == null ? "" : earlier, note,
+        String note = ownHelperTold.add(id) ? LiteRoute.SWITCH_NOTE : null;
+        LiteAgent.start(id, task, earlier == null ? "" : earlier, note,
                 ev -> main.post(() -> onEvent(ev)),
                 (name, args) -> {
                     McpServer.CALLER_CHAT.set(id);
@@ -1025,7 +1029,7 @@ final class ChatHub {
         // phone test 8: also an installed agent that isn't signed in (the label must follow the agent that answers)
         java.util.Set<String> ready = new java.util.HashSet<>();
         if (SetupState.signedIn(app, ses.backend)) ready.add(ses.backend);
-        if (!app.maya.agents.DefaultAgent.shownAgent(ses.backend, true, def, ready).equals(def)) return;
+        if (!DefaultAgent.shownAgent(ses.backend, true, def, ready).equals(def)) return;
         if (def.equals(ses.backend)) return;
         ses.backend = def;
         ses.model = "";
@@ -2133,7 +2137,7 @@ final class ChatHub {
         if (!ses.running) return;
         MayaService svc = MayaService.get();
         if (svc != null) svc.stopPaused();
-        if (app.maya.lite.LiteAgent.stopRun(ses.id)) { // Maya's own helper (phone test 8): it ends after its step
+        if (LiteAgent.stopRun(ses.id)) { // Maya's own helper (phone test 8): it ends after its step
             ses.outcome = "stopped";
             ses.status = app.getString(R.string.hub_stopping);
             changed();
