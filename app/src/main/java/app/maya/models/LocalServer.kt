@@ -3,6 +3,7 @@ package app.maya.models
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import app.maya.LocalEngine
 import java.io.File
 import java.net.HttpURLConnection
@@ -19,6 +20,7 @@ import java.security.SecureRandom
  * [OpenAiShim] at the same address (LM-4).
  */
 object LocalServer {
+    private const val TAG = "Maya"
     data class Running(val entryId: String, val baseUrl: String, val apiKey: String, val loadSeconds: Double)
 
     @Volatile
@@ -30,9 +32,12 @@ object LocalServer {
 
     val baseUrl: String get() = "http://127.0.0.1:${LocalServerArgs.PORT}/v1"
 
-    /** Starts [entry] (already downloaded). Returns null when it answers, else what went wrong in plain words. */
+    /**
+     * Starts [entry] (already downloaded). Returns null when it answers, else what went wrong in plain words.
+     * [progress] gets a line for each step that takes a while (setting up Linux, the engine's download, loading).
+     */
     @Synchronized
-    fun start(c: Context, entry: ModelEntry, downloader: ModelDownloader): String? {
+    fun start(c: Context, entry: ModelEntry, downloader: ModelDownloader, progress: (String) -> Unit = {}): String? {
         if (entry.runtime != Runtime.LLAMA_CPP && entry.runtime != Runtime.LITERT_LM) {
             return "${entry.name} needs an engine Maya doesn't have."
         }
@@ -41,7 +46,8 @@ object LocalServer {
         stop()
         LocalEngine.stopBuiltIn()
         if (entry.runtime == Runtime.LITERT_LM) return startLiteRt(entry, downloader)
-        LocalEngine.fetch(c)?.let { return "The engine couldn't be downloaded: $it" }
+        prepareEngine(c, progress)?.let { return it }
+        progress("Loading the model. This can take a minute…")
         val engine = LocalEngine.dir(c)
         val model = downloader.file(entry, entry.files.first())
         val ram = PhoneInfo.totalRam(c)
@@ -59,15 +65,19 @@ object LocalServer {
         val p = try {
             pb.start().also { it.outputStream.close() }
         } catch (e: Exception) {
-            return "The engine didn't start: ${e.message}"
+            Log.e(TAG, "llama-server didn't start", e)
+            return EngineErrors.plain(EngineStage.ENGINE_START, e.message)
         }
         proc = p
         val by = t0 + 180_000
         while (SystemClock.elapsedRealtime() < by) {
             if (!p.isAlive) {
                 proc = null
+                val said = tail(log)
+                Log.e(TAG, "llama-server stopped while loading ${entry.id} (exit ${p.exitValue()}): $said")
+                if (said.contains("CANNOT LINK", ignoreCase = true)) return EngineErrors.plain(EngineStage.ENGINE_START, said)
                 return "The model stopped while loading. The phone may not have enough free memory: close other apps " +
-                    "and try again, or pick a smaller model.\n" + tail(log)
+                    "and try again, or pick a smaller model.\n" + said
             }
             if (healthy()) {
                 val r = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0)
@@ -77,7 +87,40 @@ object LocalServer {
             Thread.sleep(500)
         }
         stop()
+        Log.e(TAG, "llama-server didn't get ready in 3 minutes: ${tail(log)}")
         return "It didn't get ready in 3 minutes."
+    }
+
+    /**
+     * LM-3 phone test 4: the engine (llama.cpp's official Android build) is fetched by a script in Maya's Linux, which
+     * a fresh install doesn't have yet. Set it up first, with the same installer agents use, saying what downloads.
+     * Null when the engine is there, else what went wrong in plain words (also logged).
+     */
+    private fun prepareEngine(c: Context, progress: (String) -> Unit): String? {
+        if (LocalEngine.ready(c)) return null
+        val linux = !LocalEngine.linuxReady(c)
+        // the engine's download is unpacked (about 230 MB) before its debug parts are stripped (about 30 MB left)
+        val need = (if (linux) LocalEngine.LINUX_SETUP_BYTES else 0L) + LocalEngine.downloadSize() * 4
+        val free = PhoneInfo.freeDisk(c.filesDir)
+        if (free in 1 until need) {
+            Log.e(TAG, "not enough space for the engine: $free free, $need needed")
+            return "Setting up the engine needs about ${ModelText.size(need)} free; this phone has ${ModelText.size(free)}. " +
+                "Free some space and try again."
+        }
+        if (linux) {
+            progress("Setting up Maya's Linux for the engine (about ${ModelText.size(LocalEngine.LINUX_SETUP_BYTES)} " +
+                "to download). This happens once…")
+            LocalEngine.setUpLinux(c)?.let {
+                Log.e(TAG, "Linux setup for the engine failed: $it")
+                return EngineErrors.plain(EngineStage.LINUX_SETUP, it)
+            }
+        }
+        progress("Downloading the engine (${ModelText.size(LocalEngine.downloadSize())}). This happens once…")
+        LocalEngine.fetch(c)?.let {
+            Log.e(TAG, "engine download failed: $it")
+            return EngineErrors.plain(EngineStage.ENGINE_DOWNLOAD, it)
+        }
+        return null
     }
 
     /** LM-4: a .litertlm model on LiteRT-LM inside Maya, behind the same OpenAI-style address. */
@@ -91,6 +134,7 @@ object LocalServer {
             running = Running(entry.id, baseUrl, key, (SystemClock.elapsedRealtime() - t0) / 1000.0)
             null
         } catch (e: Throwable) { // (an engine that can't load the file throws from native code)
+            Log.e(TAG, "LiteRT-LM didn't load ${entry.id}", e)
             stop()
             "The model didn't load: ${e.message ?: e.javaClass.simpleName}. The phone may not have enough free memory: " +
                 "close other apps and try again, or pick a smaller model."
@@ -166,6 +210,59 @@ object LocalServer {
         val rec = ModelTestRecord(r.entryId, Build.MODEL, PhoneInfo.totalRam(c), tps, peak, r.loadSeconds, passed, note)
         store.add(rec)
         return rec
+    }
+
+    /** LM-5 "Try it": the answer, time to its first word and its speed; [error] set when there was no answer. */
+    data class TryResult(val text: String, val firstWordMillis: Long, val wordsPerSecond: Double, val error: String?)
+
+    /**
+     * LM-5 "Try it": sends [question] to the running model on 127.0.0.1 as one streamed chat message; [onText] gets
+     * the answer so far as it's written. Not on the main thread.
+     */
+    fun ask(question: String, onText: (String) -> Unit): TryResult {
+        val r = running ?: return TryResult("", 0, 0.0, "Start the model first.")
+        val text = StringBuilder()
+        var first = -1L
+        val t0 = SystemClock.elapsedRealtime()
+        try {
+            val con = URL("$baseUrl/chat/completions").openConnection() as HttpURLConnection
+            con.connectTimeout = 5000
+            con.readTimeout = 300_000
+            con.requestMethod = "POST"
+            con.doOutput = true
+            con.setRequestProperty("Content-Type", "application/json")
+            con.setRequestProperty("Accept", "text/event-stream")
+            con.setRequestProperty("Authorization", "Bearer ${r.apiKey}")
+            con.outputStream.use { it.write(LocalServerArgs.askRequest(r.entryId, question).toByteArray()) }
+            if (con.responseCode != 200) {
+                val said = try {
+                    con.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+                } catch (e: Exception) {
+                    ""
+                }
+                con.disconnect()
+                Log.e(TAG, "Try it: error ${con.responseCode}: $said")
+                return TryResult("", 0, 0.0, "The model answered with error ${con.responseCode}.")
+            }
+            con.inputStream.bufferedReader(Charsets.UTF_8).use { rd ->
+                while (true) {
+                    val line = rd.readLine() ?: break
+                    val piece = LocalServerArgs.streamPiece(line) ?: break
+                    if (piece.isEmpty()) continue
+                    if (first < 0 && piece.isNotBlank()) first = SystemClock.elapsedRealtime() - t0
+                    text.append(piece)
+                    onText(text.toString())
+                }
+            }
+            con.disconnect()
+        } catch (e: Exception) {
+            Log.e(TAG, "Try it failed", e)
+            if (text.isEmpty()) return TryResult("", 0, 0.0, "No answer: ${e.message ?: "the model stopped"}.")
+        }
+        val end = SystemClock.elapsedRealtime() - t0
+        val answer = text.toString().trim()
+        if (answer.isEmpty()) return TryResult("", 0, 0.0, "The model gave an empty answer.")
+        return TryResult(answer, first.coerceAtLeast(0), LocalServerArgs.wordsPerSecond(LocalServerArgs.words(answer), first, end), null)
     }
 
     private fun healthy(): Boolean = try {

@@ -74,4 +74,46 @@ object LocalServerArgs {
         .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user")
             .put("content", "In two sentences, what is a smartphone?")))
         .toString()
+
+    /** LM-5 "Try it": one question to the running model, streamed, up to 512 tokens. */
+    fun askRequest(alias: String, question: String): String = JSONObject()
+        .put("model", alias)
+        .put("max_tokens", 512)
+        .put("stream", true)
+        .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", question)))
+        .toString()
+
+    /**
+     * One line of a streamed answer (`data: {...}`): the text it adds (`choices[0].delta.content`), "" for a line
+     * that adds none, null at the end (`data: [DONE]`).
+     */
+    fun streamPiece(line: String): String? {
+        val t = line.trim()
+        if (!t.startsWith("data:")) return ""
+        val data = t.removePrefix("data:").trim()
+        if (data == "[DONE]") return null
+        return try {
+            val delta = JSONObject(data).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return ""
+            if (delta.isNull("content")) "" else delta.optString("content", "")
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /** Words in a text (runs of non-space characters). */
+    fun words(text: String): Int = text.split(Regex("\\s+")).count { it.isNotEmpty() }
+
+    /**
+     * LM-5 "Try it": words a second while writing, from the first word on ([firstMillis] and [endMillis] since the
+     * question was sent); 0 when there's nothing to measure.
+     */
+    fun wordsPerSecond(words: Int, firstMillis: Long, endMillis: Long): Double {
+        val ms = endMillis - firstMillis
+        if (words <= 1 || ms <= 0) return 0.0
+        return (words - 1) * 1000.0 / ms // (the first word arrived at firstMillis: the rest took the time)
+    }
+
+    /** "First word after 1.4 s · 6.2 words a second" */
+    fun tryLine(firstMillis: Long, wordsPerSecond: Double): String =
+        String.format(java.util.Locale.US, "First word after %.1f s · %.1f words a second", firstMillis / 1000.0, wordsPerSecond)
 }

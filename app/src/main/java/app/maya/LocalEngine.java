@@ -36,6 +36,47 @@ public final class LocalEngine {
         return OnPhone.getEngine(c);
     }
 
+    /**
+     * LM-3 phone test 4: about how much setting up Maya's Linux for the engine downloads: Alpine's base (about 4 MB),
+     * then bash and curl (the engine's fetch script runs in Linux) and binutils (its strip makes the engine about
+     * 30 MB on the phone instead of 230 MB).
+     */
+    public static final long LINUX_SETUP_BYTES = 15L * 1000 * 1000;
+
+    /**
+     * The engine's fetch script can run: Maya's Linux is installed and has bash and curl. On a fresh install it
+     * isn't (Linux is set up with the first agent), and the fetch failed with proot's "'/usr/bin/env' not found".
+     */
+    public static boolean linuxReady(Context c) {
+        File r = Linux.root(c);
+        return Linux.installed(c) && has(new File(r, "bin/bash")) && has(new File(r, "usr/bin/curl"));
+    }
+
+    private static boolean has(File f) {
+        return f.exists() || Linux.isLink(f); // (Alpine's links point inside its own root: exists() can't follow them)
+    }
+
+    /**
+     * LM-3 phone test 4: sets up Maya's Linux far enough for the engine, with the same installer an agent's setup
+     * uses (Linux.install, then Alpine's packages). Null when it's ready, else what went wrong (raw words; the
+     * caller makes them plain). Waits for an agent's install that's running. Not on the main thread.
+     */
+    public static String setUpLinux(Context c) {
+        try {
+            synchronized (Account.class) { // (as Account.install: one apk run at a time)
+                Linux.install(c);
+                Helper.sync(c); // (puts onphone-get in place, and points apk at the chosen download server)
+                if (linuxReady(c)) return null;
+                String o = Linux.exec(c, Linux.apk(240) + "update -q && " + Linux.apk(240)
+                        + "add -q bash curl ca-certificates binutils && echo TOOLS_OK", 900);
+                if (!o.contains("TOOLS_OK")) return Linux.lockNote(c, o.length() > 600 ? o.substring(o.length() - 600) : o);
+            }
+            return linuxReady(c) ? null : "bash or curl is still missing after the install";
+        } catch (Exception e) {
+            return String.valueOf(e.getMessage());
+        }
+    }
+
     /** Bytes the engine download takes. */
     public static long downloadSize() {
         return OnPhone.engineSize();
