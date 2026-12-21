@@ -242,7 +242,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             }
         });
         ImageView face = new ImageView(this);
-        Face.set(face, R.drawable.bubble_face);
+        Face.set(face, R.drawable.maya_birdie_rest);
         int fs = dp(this, Face.size(this, 26, 32));
         tile.addView(face, new FrameLayout.LayoutParams(fs, fs, Gravity.CENTER));
         top.addView(tile, new LinearLayout.LayoutParams(dp(this, 36), dp(this, 36)));
