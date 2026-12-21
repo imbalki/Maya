@@ -130,7 +130,7 @@ class ApprovalAlert(private val svc: MayaService) {
             gravity = Gravity.TOP
             y = statusBar() + dp(8)
             horizontalMargin = 0f
-            title = "Maya approval"
+            setTitle("Maya approval")
         }
         val frame = LinearLayout(svc).apply {
             setPadding(dp(10), 0, dp(10), 0)
