@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.WorkMode;
 import android.content.Context;
 import android.os.SystemClock;
 
@@ -439,7 +440,7 @@ final class Team {
             if (!h.messages.isEmpty()) h.reseed = true;
             h.folder = folder;
         }
-        boolean screen = Background.setUp(hub.app) && !NONE.equals(t.apps);
+        boolean screen = WorkMode.supported() && Background.setUp(hub.app) && !NONE.equals(t.apps);
         if (!h.running) h.background = screen;
         hub.sessions.save(h);
         if (from == null) { // the user's own message lifts a Stop, as one to the chat's own agent does

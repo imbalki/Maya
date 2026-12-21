@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.WorkMode;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.io.ByteArrayOutputStream;
@@ -617,7 +618,7 @@ final class WebDevices {
             return new JSONObject().put("agent", s.backend).put("agents", agents).put("model", s.model).put("models", models)
                     .put("effort", s.effort).put("efforts", efforts).put("title", s.label()).put("pinned", s.pinned).put("archived", s.archived)
                     .put("running", s.running).put("dev", s.dev).put("folder", s.folder)
-                    .put("background", s.background).put("canBackground", Prefs.backgroundPaired(c)).put("linux", Linux.installed(c));
+                    .put("background", s.background).put("canBackground", Prefs.backgroundPaired(c) && WorkMode.supported()).put("linux", Linux.installed(c));
         });
         return out == null ? new JSONObject().put("error", "no such chat") : out;
     }
@@ -642,7 +643,7 @@ final class WebDevices {
             }
             return new JSONObject().put("agents", agents).put("agent", agent == null ? "" : agent).put("models", models)
                     .put("dev", Prefs.devMode(c)).put("linux", Linux.installed(c))
-                    .put("background", Prefs.backgroundPaired(c) && Prefs.backgroundDefault(c)).put("canBackground", Prefs.backgroundPaired(c));
+                    .put("background", Prefs.backgroundPaired(c) && Prefs.backgroundDefault(c)).put("canBackground", Prefs.backgroundPaired(c) && WorkMode.supported());
         });
     }
 
@@ -860,7 +861,7 @@ final class WebDevices {
             return new JSONObject().put("id", s.id).put("title", s.label()).put("agent", Account.cliOf(s.backend))
                     .put("running", s.running).put("status", s.running && s.status != null ? s.status : "")
                     .put("model", Models.chip(s)).put("dev", s.dev).put("background", s.background).put("archived", s.archived)
-                    .put("canBackground", Prefs.backgroundPaired(c)).put("linux", Linux.installed(c))
+                    .put("canBackground", Prefs.backgroundPaired(c) && WorkMode.supported()).put("linux", Linux.installed(c))
                     .put("screen", Prefs.webScreens(c) && Background.displayOf(s.id) != android.view.Display.DEFAULT_DISPLAY)
                     .put("first", first).put("messages", msgs).put("team", team0 == null ? JSONObject.NULL : team0).put("busy", busy0)
                     .put("memberOf", lead == null ? JSONObject.NULL : new JSONObject().put("id", lead.id).put("title", lead.label()));
@@ -930,7 +931,8 @@ final class WebDevices {
                 for (String[] o : Models.options(agent, true)) offered |= model.equals(o[0]);
                 if (!offered) return "that model isn't one this agent has";
                 s = hub.create(agent, false, in.has("dev") ? in.optBoolean("dev") && Linux.installed(c) : Prefs.devMode(c));
-                if (in.has("background")) s.background = in.optBoolean("background") && Prefs.backgroundPaired(c);
+                if (in.has("background")) s.background = in.optBoolean("background") && Prefs.backgroundPaired(c)
+                        && WorkMode.supported();
                 if (!model.isEmpty()) hub.setModel(s, model);
             } else s = hub.sessions.find(id);
             Sessions.Session lead = s == null || s.parent.isEmpty() ? null : memberParent(c, s);

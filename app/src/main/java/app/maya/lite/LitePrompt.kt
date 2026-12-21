@@ -31,6 +31,7 @@ Reply with ONE JSON object and nothing else. Actions:
 {"action":"tap","id":12} taps item 12 of the screen list
 {"action":"type","text":"hello"} types into the text box
 {"action":"back"}
+{"action":"home"}
 {"action":"scroll","direction":"down"}
 {"action":"call","contact":"Asha"}
 {"action":"send_sms","contact":"Asha","text":"On my way"}
@@ -56,7 +57,9 @@ Actions:
 {"action":"tap","id":12} taps item 12 of the newest list
 {"action":"type","text":"16GB DDR4 laptop RAM","submit":true} types into the search or text box; submit presses Enter
 {"action":"scroll","direction":"down"}
+{"action":"find","text":"Wi-Fi"} scrolls until this text shows
 {"action":"back"}
+{"action":"home"}
 {"action":"open_url","url":"https://www.flipkart.com/search?q=ram"}
 {"action":"read_screen"}
 {"action":"call","contact":"Asha"}
@@ -85,7 +88,9 @@ Actions:
 {"action":"tap","id":12} taps item 12 of the newest list
 {"action":"type","text":"hello","submit":true} types into the search or text box; submit presses Enter
 {"action":"scroll","direction":"down"}
+{"action":"find","text":"Wi-Fi"} scrolls until this text shows
 {"action":"back"}
+{"action":"home"}
 {"action":"read_screen"}"""
     private const val CLOUD_MESSAGING = """{"action":"send_sms","contact":"Asha","text":"On my way"}
 {"action":"whatsapp","contact":"Asha","text":"On my way"}"""
@@ -183,6 +188,8 @@ Rules:
     val KINDS = setOf(
         "open_app", "tap", "tap_text", "type", "back", "scroll", "read_screen", "ask_ok",
         "call", "send_sms", "whatsapp", "done", "open_url",
+        // AG-1 (plan point 3): more of Maya's screen tools (QuickTools)
+        "home", "find", "swipe",
     )
 
     /** Other words small models use for an action. */
@@ -193,7 +200,9 @@ Rules:
         "press" to "tap_text", "click_button" to "tap_text", "taptext" to "tap_text",
         "type_text" to "type", "input" to "type", "write" to "type", "enter_text" to "type",
         "go_back" to "back", "press_back" to "back",
-        "swipe" to "scroll", "scroll_down" to "scroll", "scroll_up" to "scroll",
+        "go_home" to "home", "press_home" to "home", "home_screen" to "home",
+        "scroll_to" to "find", "find_text" to "find", "search_screen" to "find",
+        "scroll_down" to "scroll", "scroll_up" to "scroll",
         "read" to "read_screen", "look" to "read_screen", "screen" to "read_screen",
         "confirm" to "ask_ok", "ask" to "ask_ok",
         "dial" to "call", "phone" to "call", "call_contact" to "call", "make_call" to "call",
@@ -235,10 +244,11 @@ Rules:
         }
         if (kind == null && o.has("answer")) kind = "done"
         val kd: String = kind ?: return null
-        // {"action":"press","button":"back"}
-        if (kd == "tap_text" && str(o, "button", "key", "text")?.lowercase() == "back" && !o.has("id")) {
+        // {"action":"press","button":"back"} (or "home")
+        val pressed = str(o, "button", "key", "text")?.lowercase()
+        if (kd == "tap_text" && (pressed == "back" || pressed == "home") && !o.has("id")) {
             val word = str(o, "action", "tool")?.lowercase()
-            if (word == "press") return Action("back", JSONObject())
+            if (word == "press") return Action(pressed, JSONObject())
         }
         val a = JSONObject()
         return when (kd) {
@@ -267,7 +277,22 @@ Rules:
                 int(o, "id", "element")?.let { id -> a.put("id", id) }
                 Action(kd, a)
             }
-            "back", "read_screen" -> Action(kd, a)
+            "back", "read_screen", "home" -> Action(kd, a)
+            "find" -> (str(o, "text", "label", "name", "target", "query") ?: only)?.takeIf { it.isNotBlank() }
+                ?.let { Action(kd, a.put("text", it)) }
+            // a swipe with its two points is Maya's swipe tool; without them it is a scroll that way
+            "swipe" -> {
+                val x1 = int(o, "x1")
+                val y1 = int(o, "y1")
+                val x2 = int(o, "x2")
+                val y2 = int(o, "y2")
+                if (x1 != null && y1 != null && x2 != null && y2 != null) {
+                    Action(kd, a.put("x1", x1).put("y1", y1).put("x2", x2).put("y2", y2))
+                } else {
+                    val raw = (str(o, "direction", "dir", "to") ?: only ?: "").lowercase()
+                    Action("scroll", a.put("direction", if (raw in setOf("up", "down", "left", "right")) raw else "down"))
+                }
+            }
             "open_url" -> (str(o, "url", "link", "address", "href", "text") ?: only)?.takeIf { it.startsWith("http") }
                 ?.let { Action(kd, a.put("url", it)) }
             "scroll" -> {

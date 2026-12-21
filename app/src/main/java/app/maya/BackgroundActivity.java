@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.WorkMode;
 import android.content.Intent;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -34,6 +35,12 @@ public class BackgroundActivity extends Screen {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // PC-2, UX-4: Background mode isn't offered before Android 13 (whatever opened this screen): one line, then back
+        if (!WorkMode.supported()) {
+            android.widget.Toast.makeText(this, WorkMode.OLD_PHONE, android.widget.Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
         // from the lock's "allow it on this Wi-Fi" notification: once more, so Android's question shows now
         // Android asks about an access point only when the user switches it on in Settings (switched on by Maya, it
         // just goes off again, measured): Settings opens on the switch

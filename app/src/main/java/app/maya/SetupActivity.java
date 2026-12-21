@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.WorkMode;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -1500,8 +1501,11 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     /** Background and automation: background mode and scheduled tasks (the background browser follows). */
     private void automationSection() {
         LinearLayout ex = card();
-        View bgm = navRow(R.drawable.ms_layers, getString(R.string.background_title), getString(R.string.background_row), false,
-                BackgroundActivity.class);
+        // PC-2, UX-4: Background mode only on Android 13+; on an older phone its row says why and opens nothing
+        boolean offered = WorkMode.supported();
+        View bgm = navRow(R.drawable.ms_layers, getString(R.string.background_title),
+                offered ? getString(R.string.background_row) : WorkMode.OLD_PHONE, false, BackgroundActivity.class);
+        if (!offered) bgm.setOnClickListener(null);
         bgm.setPaddingRelative(dp(this, 16), dp(this, 10), dp(this, 16), dp(this, 10));
         ex.addView(bgm, full());
         ex.addView(divider(), lineParams());

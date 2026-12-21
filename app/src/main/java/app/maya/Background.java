@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.WorkMode;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.util.DisplayMetrics;
@@ -115,6 +116,7 @@ final class Background {
     /** Does a call for this key (a chat id, or an outside key) work on a hidden screen? */
     static boolean onFor(Context c, String key) {
         if (!outside(key)) return on(c, key);
+        if (!WorkMode.supported()) return false; // (PC-2: Android 13+ only)
         // (asked from within the session's call, which counts as one going)
         if (outsideOnScreen.contains(key) && idle(key, 1)) outsideOnScreen.remove(key);
         return !outsideOnScreen.contains(key) && setUp(c) && (ROUTINES.equals(key) || Prefs.outsideBackground(c));
@@ -266,7 +268,8 @@ final class Background {
 
     /** Does this chat work in the background (its switch is on and the phone is set up for it)? */
     static boolean on(Context c, String chat) {
-        if (chat == null || !setUp(c)) return false;
+        // PC-2, UX-4: the hidden screen only on Android 13+ (its display flags); older phones always work as Watch
+        if (chat == null || !WorkMode.supported() || !setUp(c)) return false;
         Sessions.Session s = ChatHub.get(c).sessions.find(chat);
         return s != null && s.background;
     }

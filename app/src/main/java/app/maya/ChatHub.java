@@ -2092,6 +2092,7 @@ final class ChatHub {
 
     /** Background mode for a chat; switched off, its display goes (with what's on it). */
     void setBackground(Sessions.Session ses, boolean on) {
+        on = WorkMode.allowed(on, android.os.Build.VERSION.SDK_INT); // (PC-2: Android 13+ only)
         ses.background = on;
         sessions.save(ses);
         if (!on) Background.close(MayaApp.context(), ses.id);

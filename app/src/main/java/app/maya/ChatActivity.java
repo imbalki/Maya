@@ -223,7 +223,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         bip.setMarginStart(dp(this, 4));
         bgChip.addView(bgIcon, bip);
         bgChip.setOnClickListener(v -> backgroundSheet());
-        bgChip.setVisibility(Linux.installed(this) ? View.VISIBLE : View.GONE);
+        // (PC-2, UX-4: Background mode's chip only where it is offered, Android 13+)
+        bgChip.setVisibility(Linux.installed(this) && WorkMode.supported() ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams bcp = wrap();
         bcp.setMarginStart(dp(this, 5));
         chips.addView(bgChip, bcp);
@@ -504,6 +505,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // only the user switches it
         workChip = protect(chip(this, WorkMode.label(ses.background)));
         workChip.setOnClickListener(v -> {
+            // PC-2, UX-4: Background only on Android 13+; on an older phone the chip stays on Watch and says why
+            if (!WorkMode.supported()) {
+                android.widget.Toast.makeText(this, WorkMode.OLD_PHONE, android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
             hub.setWorkMode(ses, WorkMode.toggled(ses.background));
             paintWorkChip();
             paintBackgroundChip();
@@ -2365,7 +2371,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void paintWorkChip() {
         if (workChip == null) return;
         ((TextView) workChip.getChildAt(0)).setText(WorkMode.label(ses.background));
-        workChip.setContentDescription(WorkMode.describe(ses.background, Background.setUp(this)));
+        workChip.setContentDescription(WorkMode.describeFor(ses.background, Background.setUp(this),
+                android.os.Build.VERSION.SDK_INT));
     }
 
     private void paintBackgroundChip() {
@@ -2380,6 +2387,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** Background mode from the chat: its state, this chat's switch, and Connect / Set up / Pair again. */
     private void backgroundSheet() {
+        if (!WorkMode.supported()) { // (PC-2, UX-4: Android 13+ only)
+            android.widget.Toast.makeText(this, WorkMode.OLD_PHONE, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         LinearLayout c = protect(column(this));
         c.addView(title(this, getString(R.string.background_title), 18));
         LinearLayout st = row(this);

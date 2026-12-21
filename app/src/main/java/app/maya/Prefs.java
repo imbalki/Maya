@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.WorkMode;
 import android.content.Context;
 import android.content.SharedPreferences;
 
@@ -99,11 +100,13 @@ final class Prefs {
 
     /** New chats start in background mode (each chat has its own switch in Chat options). */
     static boolean backgroundDefault(Context c) {
-        return sp(c).getBoolean("bg_default", false);
+        // PC-2, UX-4: Watch by default; Background only where it is offered (Android 13+), so an older phone's saved
+        // Background reads as Watch
+        return WorkMode.defaultBackground(sp(c).getBoolean("bg_default", false), android.os.Build.VERSION.SDK_INT);
     }
 
     static void setBackgroundDefault(Context c, boolean on) {
-        sp(c).edit().putBoolean("bg_default", on).apply();
+        sp(c).edit().putBoolean("bg_default", WorkMode.allowed(on, android.os.Build.VERSION.SDK_INT)).apply();
     }
 
     /** The bubble's live picture is tiny, inside the pill (the user dragged it off a side, issue #36), until they tap it. */

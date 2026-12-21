@@ -37,7 +37,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.maya.LegacyBridge
-import app.maya.lite.QuickModels
 import app.maya.run.WorkMode
 import app.maya.lite.QuickSettings
 import app.maya.ui.components.Glyph
@@ -87,6 +86,7 @@ class MayaSettingsActivity : ComponentActivity() {
                     onMore = { LegacyBridge.openOldSettings(this, null) },
                     onAbout = { LegacyBridge.openOldSettings(this, "about") },
                     onTab = ::tab,
+                    backgroundOffered = WorkMode.showBackgroundOption(android.os.Build.VERSION.SDK_INT),
                 )
             }
         }
@@ -103,7 +103,7 @@ class MayaSettingsActivity : ComponentActivity() {
     /** UX-4: the line under "How Maya works" (new chats' default; each chat has its chip on the message box). */
     private fun workSummary(): String {
         val bg = LegacyBridge.workInBackground(this)
-        return WorkMode.describe(bg, LegacyBridge.backgroundReady(this))
+        return WorkMode.describeFor(bg, LegacyBridge.backgroundReady(this), android.os.Build.VERSION.SDK_INT)
     }
 
     /**
@@ -111,6 +111,17 @@ class MayaSettingsActivity : ComponentActivity() {
      * screen while the phone is in use). Each chat changes it with the chip on its message box.
      */
     private fun editWork() {
+        // PC-2, UX-4: on Android 11 and 12 there is no choice to make: Watch, and the one line why
+        if (!WorkMode.showBackgroundOption(android.os.Build.VERSION.SDK_INT)) {
+            LegacyBridge.setWorkInBackground(this, false)
+            android.app.AlertDialog.Builder(this)
+                .setTitle("How Maya works on your phone")
+                .setMessage(WorkMode.OLD_PHONE)
+                .setPositiveButton("OK", null)
+                .show()
+            work = workSummary()
+            return
+        }
         val bg = LegacyBridge.workInBackground(this)
         val ready = LegacyBridge.backgroundReady(this)
         val items = arrayOf(
@@ -150,7 +161,7 @@ class MayaSettingsActivity : ComponentActivity() {
         }
         val model = android.widget.EditText(this).apply {
             setSingleLine(true)
-            hint = "e.g. " + QuickModels.PREFERRED.first()
+            hint = "vendor/model, as OpenRouter lists it" // (PR-1: an example only; Maya never picks one)
             setText(QuickSettings.model(this@MayaSettingsActivity))
         }
         box.addView(on)
@@ -180,6 +191,8 @@ class MayaSettingsActivity : ComponentActivity() {
 
     /** The existing screen that sets a feature up, if there is one yet. */
     private fun setUp(f: ExtraFeature) {
+        // PC-2: Background mode isn't offered before Android 13 (its row shows why)
+        if (f == ExtraFeature.BACKGROUND && !WorkMode.showBackgroundOption(android.os.Build.VERSION.SDK_INT)) return
         when (f) {
             ExtraFeature.BACKGROUND -> LegacyBridge.openOldSettings(this, "background")
             // LM-1 phone-test fix: the catalogue sorted by this phone's memory, not the older list
@@ -220,6 +233,8 @@ fun SettingsScreen(
     onQuick: () -> Unit = {},
     workStatus: String = "",
     onWork: () -> Unit = {},
+    /** PC-2, UX-4: Background is offered on this phone (Android 13+); else its row is one line saying why. */
+    backgroundOffered: Boolean = true,
 ) {
     Column(
         Modifier
@@ -266,18 +281,38 @@ fun SettingsScreen(
                 val taps = FeatureRowTaps(onToggle, onSetUp)
                 for (f in ExtraFeature.entries) {
                     val (glyph, _, line) = featureLook(f)
-                    // UX-6: the name opens the feature's page; only the switch turns it on or off
-                    PageSwitchRow(
-                        title = f.title,
-                        subtitle = f.subtitle,
-                        checked = isOn(f),
-                        onCheckedChange = { taps.onSwitch(f, it) },
-                        onRowClick = taps.rowAction(f),
-                        icon = { GlyphIcon(glyph, line) },
-                    )
-                    if (isOn(f) && SettingsRules.hasSetUp(f)) {
-                        TextButton(onClick = { onSetUp(f) }, modifier = Modifier.padding(start = 8.dp)) {
-                            Text("Set up", color = MayaColors.Accent, fontWeight = FontWeight.SemiBold)
+                    if (f == ExtraFeature.BACKGROUND && !backgroundOffered) {
+                        // PC-2, UX-4: no switch on Android 11 and 12, only why
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(MayaShapes.Card)
+                                .background(MayaColors.Surface)
+                                .border(1.dp, MayaColors.Border, MayaShapes.Card)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            GlyphIcon(glyph, MayaColors.Quiet)
+                            Column(Modifier.weight(1f)) {
+                                Text(f.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MayaColors.Quiet)
+                                Text(WorkMode.OLD_PHONE, style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+                            }
+                        }
+                    } else {
+                        // UX-6: the name opens the feature's page; only the switch turns it on or off
+                        PageSwitchRow(
+                            title = f.title,
+                            subtitle = f.subtitle,
+                            checked = isOn(f),
+                            onCheckedChange = { taps.onSwitch(f, it) },
+                            onRowClick = taps.rowAction(f),
+                            icon = { GlyphIcon(glyph, line) },
+                        )
+                        if (isOn(f) && SettingsRules.hasSetUp(f)) {
+                            TextButton(onClick = { onSetUp(f) }, modifier = Modifier.padding(start = 8.dp)) {
+                                Text("Set up", color = MayaColors.Accent, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }

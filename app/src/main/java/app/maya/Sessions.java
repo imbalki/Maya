@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.WorkMode;
 import android.content.Context;
 import android.content.SharedPreferences;
 
@@ -729,7 +730,8 @@ final class Sessions {
         s.wantsOwn = o.optBoolean("wants_own") && s.folder.isEmpty();
         s.editCopy = o.optBoolean("edit_copy");
         s.madeFolder = FilePlaces.isOwnPath(o.optString("made_folder")) ? o.optString("made_folder") : s.ownFolder ? s.folder : "";
-        s.background = o.optBoolean("background");
+        // PC-2, UX-4: a chat saved as Background on a phone older than Android 13 works as Watch from now on
+        s.background = WorkMode.allowed(o.optBoolean("background"), android.os.Build.VERSION.SDK_INT);
         if (o.has("lite")) s.lite = o.optBoolean("lite");
         JSONObject tl = o.optJSONObject("tools");
         if (tl != null) for (java.util.Iterator<String> k = tl.keys(); k.hasNext(); ) {

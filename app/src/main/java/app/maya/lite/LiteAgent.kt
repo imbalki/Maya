@@ -168,7 +168,7 @@ class LiteAgent(
                 sawApp = false
                 openApp(x.getString("name"))
             }
-            "open_url" -> plainStep("open_url", JSONObject().put("url", x.getString("url")))
+            "open_url" -> plainStep(QuickTools.OPEN_URL, JSONObject().put("url", x.getString("url")))
             "read_screen" -> {
                 look()
                 Outcome("Read the screen.")
@@ -180,7 +180,7 @@ class LiteAgent(
                     val item = s.byId(x.getInt("id"))
                         ?: return Outcome("There's no item ${x.getInt("id")} on the screen now. Use an id or a label from the newest list.", failed = true)
                     guarded(item.label, s.front?.title ?: currentApp ?: "the app") { tapItem(item) }
-                } else plainStep("tap", JSONObject().put("x", x.getInt("x")).put("y", x.getInt("y")), { tapFailed(it) })
+                } else plainStep(QuickTools.TAP, JSONObject().put("x", x.getInt("x")).put("y", x.getInt("y")), { tapFailed(it) })
             }
             "tap_text" -> {
                 val s = screen ?: look()
@@ -196,12 +196,20 @@ class LiteAgent(
                 // rarely tap the box before typing
                 val box = (if (x.has("id")) screen?.byId(x.getInt("id"))?.takeIf { it.editable } else null) ?: screen?.textBox()
                 if (box != null) args.put("element", box.id)
-                plainStep("type_text", args)
+                plainStep(QuickTools.TYPE, args)
             }
-            "back" -> plainStep("press", JSONObject().put("button", "back"))
-            "scroll" -> plainStep("scroll", JSONObject().put("direction", x.getString("direction")))
+            // AG-1 (plan point 3): Back and Home, scroll, swipe and find are the screen tools themselves (QuickTools)
+            "back", "home" -> {
+                if (a.kind == "home") web = false // (Home leaves the browser for the phone's apps)
+                plainStep(QuickTools.PRESS, JSONObject().put("button", QuickTools.button(a.kind)))
+            }
+            "scroll" -> plainStep(QuickTools.SCROLL, JSONObject().put("direction", x.getString("direction")))
+            "swipe" -> plainStep(QuickTools.SWIPE, JSONObject().put("x1", x.getInt("x1")).put("y1", x.getInt("y1"))
+                .put("x2", x.getInt("x2")).put("y2", x.getInt("y2")), { tapFailed(it) })
+            "find" -> plainStep(QuickTools.FIND, JSONObject().put("text", x.getString("text")),
+                { stepFailed(it) || it.trim().startsWith("NOT FOUND") })
             "ask_ok" -> {
-                val r = use("confirm", JSONObject().put("summary", x.getString("summary")))
+                val r = use(QuickTools.CONFIRM, JSONObject().put("summary", x.getString("summary")))
                 Outcome(r, denied = !r.trim().startsWith("APPROVED", ignoreCase = true))
             }
             "call" -> call(x.getString("contact"))
@@ -218,7 +226,7 @@ class LiteAgent(
      * an app that stays blank there, or one remembered as such, moves to the real screen, and Maya says so once.
      */
     private fun openApp(name: String): Outcome {
-        val out = plainStep("open_app", JSONObject().put("app", name))
+        val out = plainStep(QuickTools.OPEN_APP, JSONObject().put("app", name))
         hidden = !out.failed && HiddenScreen.onHidden(out.text)
         if (!hidden) return out
         val pkg = HiddenScreen.packageOf(out.text)
@@ -445,11 +453,11 @@ class LiteAgent(
      * that fails for any reason but the user's no, once more at its centre, as a finger does.
      */
     private fun tapItem(item: LiteScreen.Item): Outcome {
-        val r = use("tap", JSONObject().put("element", item.id))
+        val r = use(QuickTools.TAP, JSONObject().put("element", item.id))
         if (userSaidNo(r)) return Outcome(r, denied = true)
         if (!tapFailed(r)) return Outcome(r)
         if (r.startsWith("BLOCKED")) return Outcome(r, failed = true) // (a card is up, or one of Maya's own screens)
-        val r2 = use("tap", JSONObject().put("x", item.x).put("y", item.y))
+        val r2 = use(QuickTools.TAP, JSONObject().put("x", item.x).put("y", item.y))
         return Outcome(r2, failed = tapFailed(r2), denied = userSaidNo(r2))
     }
 
@@ -549,7 +557,7 @@ class LiteAgent(
     /** Reads the screen now (the tool's read: its numbers are the ones a tap uses). */
     private fun look(): LiteScreen {
         val raw = try {
-            if (stopped()) "" else tool("read_screen", JSONObject())
+            if (stopped()) "" else tool(QuickTools.READ_SCREEN, JSONObject())
         } catch (e: Exception) {
             ""
         }
