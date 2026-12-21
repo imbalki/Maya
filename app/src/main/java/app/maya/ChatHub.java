@@ -9,6 +9,8 @@ import app.maya.lite.LiteRoute;
 import app.maya.lite.QuickRoute;
 import app.maya.lite.QuickService;
 import app.maya.lite.QuickSettings;
+import app.maya.lite.QuickModels;
+import app.maya.run.WorkMode;
 import app.maya.models.LocalServer;
 import app.maya.models.PhoneModelProvider;
 import app.maya.run.RunStop;
@@ -1043,7 +1045,7 @@ final class ChatHub {
         String eff = ses == null ? "" : Models.effective(ses);
         if (eff != null && eff.startsWith("@") && eff.indexOf('/') > 0) first.add(Providers.model(eff));
         QuickService.Svc svc = quickAskSvc;
-        return app.maya.lite.QuickModels.suggestions(svc == null ? java.util.Collections.<String>emptyList() : svc.getModels(), first, 5);
+        return QuickModels.suggestions(svc == null ? java.util.Collections.<String>emptyList() : svc.getModels(), first, 5);
     }
 
     /** PR-1: the user chose the quick helper's model on the chat's question. Main thread. */
@@ -2110,7 +2112,7 @@ final class ChatHub {
 
     /** The fallback note, once per chat: Background asked for, but the hidden screen can't be used yet. */
     private void workModeNote(Sessions.Session ses) {
-        String note = app.maya.run.WorkMode.fallbackNote(ses.background, Background.setUp(app));
+        String note = WorkMode.fallbackNote(ses.background, Background.setUp(app));
         if (note == null || !workModeTold.add(ses.id)) return;
         add(ses, Bubble.Kind.NOTE, note);
         changed();

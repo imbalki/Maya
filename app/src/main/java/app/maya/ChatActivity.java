@@ -1,6 +1,7 @@
 package app.maya;
 
 import android.app.Dialog;
+import app.maya.run.WorkMode;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.res.ColorStateList;
@@ -501,9 +502,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         bar.addView(toChip, tcp);
         // UX-4, PC-2, PC-4: Watch (on the real screen) or Background (Maya's hidden screen) for this chat's tasks;
         // only the user switches it
-        workChip = protect(chip(this, app.maya.run.WorkMode.label(ses.background)));
+        workChip = protect(chip(this, WorkMode.label(ses.background)));
         workChip.setOnClickListener(v -> {
-            hub.setWorkMode(ses, app.maya.run.WorkMode.toggled(ses.background));
+            hub.setWorkMode(ses, WorkMode.toggled(ses.background));
             paintWorkChip();
             paintBackgroundChip();
         });
@@ -2363,8 +2364,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private void paintWorkChip() {
         if (workChip == null) return;
-        ((TextView) workChip.getChildAt(0)).setText(app.maya.run.WorkMode.label(ses.background));
-        workChip.setContentDescription(app.maya.run.WorkMode.describe(ses.background, Background.setUp(this)));
+        ((TextView) workChip.getChildAt(0)).setText(WorkMode.label(ses.background));
+        workChip.setContentDescription(WorkMode.describe(ses.background, Background.setUp(this)));
     }
 
     private void paintBackgroundChip() {
