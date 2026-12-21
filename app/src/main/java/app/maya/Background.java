@@ -1444,9 +1444,12 @@ final class Background {
                         mdns.lost();
                         if (noticeUp) app.maya.background.PairingNotice.cancel(svc);
                         noticeUp = false;
+                        noticeShown(svc, false);
                     } else if (mdns.found(port) && typed == null) {
                         dialogSeen = true;
                         noticeUp = app.maya.background.PairingNotice.post(svc, false);
+                        // PC-1, phone test 9: the bubble sat on the notification's "Type code": away while it waits
+                        noticeShown(svc, noticeUp);
                         // no notifications (Android 13+ without the permission): the bubble's box asks instead
                         if (!noticeUp && !asking) {
                             asking = true;
@@ -1457,10 +1460,18 @@ final class Background {
                     return kotlin.Unit.INSTANCE;
                 }, port -> {
                     Prefs.setBackgroundAdbPort(svc, port); // where to connect once paired
+                    connectSeen = true; // (Wireless debugging is on: the guide's sign the user found its page)
                     return kotlin.Unit.INSTANCE;
                 }).start();
                 // Maya goes there itself, for 90 seconds at most; wherever that stops short, the user does the step
                 walkUntil = System.currentTimeMillis() + WALK_MS;
+                connectSeen = false;
+                pageStarted = false;
+                settingsChangedAt = 0;
+                // PC-1, phone test 9: after 15 s without progress a card on the screen guides the user instead
+                final app.maya.background.PairGuide guide = new app.maya.background.PairGuide(System.currentTimeMillis(),
+                        app.maya.background.PairGuide.GUIDE_AFTER_MS, false);
+                app.maya.background.PairGuide.Stage shownStage = app.maya.background.PairGuide.Stage.WALKING;
                 final java.util.concurrent.atomic.AtomicBoolean walked = new java.util.concurrent.atomic.AtomicBoolean();
                 new Thread(() -> {
                     try {
@@ -1484,6 +1495,16 @@ final class Background {
                     sleep(700);
                     found = typed;
                     long now = System.currentTimeMillis();
+                    // PC-1, phone test 9: guided mode. Maya's walk can't read realme's Developer options: after 15 s
+                    // without progress it stops (no swipes while the user scrolls) and a card says the next step.
+                    // mDNS still signals the dialog: then the card goes and the notification asks for the code
+                    app.maya.background.PairGuide.Stage st = guide.update(now, tappedPair || dialogSeen || pageStarted,
+                            connectSeen || wirelessDebuggingOn(svc), mdns.getPort() > 0, settingsChangedAt);
+                    if (guide.getGuiding()) walkUntil = 0; // (Maya's own walk stops at its next look)
+                    if (st != shownStage) {
+                        shownStage = st;
+                        guideCard(svc, app.maya.background.PairGuide.text(st));
+                    }
                     // the screen, read on a thread of its own with a time limit: a slow or stuck read never holds
                     // the wait (it is looked at again next round, and a new read starts only when it's over)
                     if (found == null && (reading == null || reading.isDone()) && now - readAt >= 1400) {
@@ -1521,7 +1542,8 @@ final class Background {
                     // waits for Maya's own walk any more (phone test 8: the walk didn't end, so nobody was asked)
                     if (found != null || noticeUp || !(settingsInFront || frontUnread || tappedPair)) inSettings = 0;
                     else if (inSettings == 0) inSettings = now;
-                    long need = tappedPair || dialogSeen || frontUnread ? 20_000 : 90_000;
+                    // (guided, the card does the asking: the bubble's box only once the dialog has had time to open)
+                    long need = guide.getGuiding() ? 90_000 : tappedPair || dialogSeen || frontUnread ? 20_000 : 90_000;
                     if (found == null && !asking && asks < 3 && inSettings != 0 && now - inSettings > need && now > askAgainAt) {
                         asking = true;
                         asks++;
@@ -1570,6 +1592,7 @@ final class Background {
             } catch (Exception e) {
                 fail(e.getMessage() == null ? e.toString() : e.getMessage(), true);
             } finally {
+                guideCard(svc, null);
                 outOfWay(svc, false);
                 endWait(svc);
             }
@@ -1584,6 +1607,8 @@ final class Background {
         app.maya.background.PairingNotice.setOnCode(null);
         app.maya.background.PairingNotice.cancel(c);
         noticeUp = false;
+        MayaService ms = MayaService.get();
+        if (ms != null) noticeShown(ms, false);
         walkUntil = 0; // (Maya's own walk through Settings stops at its next look)
     }
 
@@ -1634,6 +1659,63 @@ final class Background {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** PC-1, phone test 9: the guide's signs, set while the set-up waits (see PairGuide). */
+    private static volatile boolean connectSeen, pageStarted;
+    private static volatile long settingsChangedAt;
+
+    /** A Settings screen changed (MayaService's window events, which come even where its content can't be read). */
+    static void settingsWindowChanged(CharSequence pkg) {
+        if (step != Step.WAITING || pkg == null) return;
+        String p = pkg.toString();
+        if (p.equals("com.android.settings") || p.contains("settings")) settingsChangedAt = System.currentTimeMillis();
+    }
+
+    /** The bubble away while Maya's pairing notification waits for the code (PC-1, phone test 9). */
+    private static void noticeShown(final MayaService svc, final boolean on) {
+        svc.runOnMain(() -> {
+            Bubble b = svc.bubble();
+            if (b != null) b.setNoticePending(on);
+        });
+    }
+
+    private static android.view.View guideCard;
+
+    /**
+     * PC-1, phone test 9: the guide's card near the top of the screen (over Settings' title, not its list), or none
+     * (null). It takes no touches, so the user's taps go to Settings under it.
+     */
+    private static void guideCard(final MayaService svc, final String text) {
+        svc.runOnMain(() -> {
+            android.view.WindowManager wm = svc.getSystemService(android.view.WindowManager.class);
+            if (guideCard != null) {
+                try {
+                    wm.removeView(guideCard);
+                } catch (Exception ignored) {
+                }
+                guideCard = null;
+            }
+            if (text == null) return;
+            android.widget.TextView t = Ui.text(svc, text, 16, Ui.TEXT);
+            int pad = Ui.dp(svc, 16);
+            t.setPaddingRelative(pad, Ui.dp(svc, 12), pad, Ui.dp(svc, 12));
+            t.setBackground(Ui.rounded(svc, Ui.CARD2, 18));
+            t.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                    android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    android.graphics.PixelFormat.TRANSLUCENT);
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+            lp.y = Ui.dp(svc, 28);
+            lp.horizontalMargin = 0.04f;
+            try {
+                wm.addView(t, lp);
+                guideCard = t;
+            } catch (Exception ignored) { // then the notification and the bubble's box are the way, as before
+            }
+        });
     }
 
     /** The bubble out of the way while Maya works in Settings (a question it asks still shows: see Bubble). */
@@ -1855,14 +1937,29 @@ final class Background {
      * Settings does; on others the start is refused and Maya goes through Developer options). True when it opened.
      */
     private static boolean openWirelessPage(MayaService svc) {
-        try {
-            svc.startActivity(new android.content.Intent()
-                    .setClassName("com.android.settings", "com.android.settings.Settings$WirelessDebuggingActivity")
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
-            return true;
-        } catch (Exception e) { // (not there, or not open to other apps)
-            return false;
+        // PC-1, phone test 9: each door this phone may have, the first that opens (none is depended on)
+        android.content.Intent[] doors = {
+                new android.content.Intent().setClassName("com.android.settings", "com.android.settings.Settings$WirelessDebuggingActivity"),
+                new android.content.Intent("com.android.settings.WIRELESS_DEBUGGING"),
+                new android.content.Intent("android.settings.WIRELESS_DEBUGGING_SETTINGS"),
+                new android.content.Intent().setClassName("com.android.settings", "com.android.settings.SubSettings")
+                        .putExtra(":settings:show_fragment", "com.android.settings.development.WirelessDebuggingFragment"),
+        };
+        for (android.content.Intent i : doors) {
+            try {
+                if (i.getComponent() == null && svc.getPackageManager().resolveActivity(i, 0) == null) continue;
+                svc.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                pageStarted = true;
+                return true;
+            } catch (Exception e) { // (not there, or not open to other apps)
+            }
         }
+        return false;
+    }
+
+    /** Nothing on the screen that Maya can read (realme UI's Settings): only a window it can't see into. */
+    private static boolean nothingReadable(MayaService svc) {
+        return inSettings(svc, n -> n.getText() != null && n.getText().length() > 0) == null;
     }
 
     /**
@@ -1960,8 +2057,11 @@ final class Background {
         switches.addAll(wireless);
         final List<String> pair = labels(svc, "Pair device with pairing code", "adb_pair_method_code_title");
         // the page itself first, where the phone opens it straight (it has the switch and the pairing row)
-        boolean onPage = openWirelessPage(svc)
-                && await(svc, n -> textAny(pair).is(n) || textAny(switches).is(n), 4000) != null;
+        boolean opened = openWirelessPage(svc);
+        boolean onPage = opened && await(svc, n -> textAny(pair).is(n) || textAny(switches).is(n), 4000) != null;
+        // PC-1, phone test 9: the page opened but can't be read: it stays (Developer options over it would undo it);
+        // the guide's card tells the user to tap "Pair device with pairing code"
+        if (!onPage && opened && nothingReadable(svc)) return stopped("the " + wireless.get(0) + " page opened, but Maya can't read it");
         if (!onPage) {
             svc.runOnMain(() -> {
                 try {
@@ -2071,7 +2171,8 @@ final class Background {
                             java.util.Collections.singletonList(svc.getString(R.string.background_no_code)), true, () -> {
                                 if (read[0] == null && !over[0]) {
                                     // (or the code came in the notification meanwhile: PC-1, phone test 8)
-                                    if (step != Step.WAITING || attempt != mine || typed != null) over[0] = true;
+                                    // (PC-1, phone test 9: or the notification asks now: the bubble goes off its button)
+                                    if (step != Step.WAITING || attempt != mine || typed != null || noticeUp) over[0] = true;
                                     else read[0] = dialogRead; // (the wait's own reads: one reader at a time)
                                 }
                                 return read[0] != null || over[0] ? "read" : null;

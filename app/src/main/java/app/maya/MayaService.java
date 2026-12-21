@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityWindowInfo;
+import app.maya.background.ShadeCheck;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -254,9 +255,21 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         if (!Background.hiddenChats().isEmpty()) HiddenMute.check(this); // another app in front on a hidden screen?
         recheckLock();
+        // PC-1, phone test 9: a Settings screen opened (the pairing guide's sign, also where its content can't be read)
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) Background.settingsWindowChanged(event.getPackageName());
         int top = 0, bottom = 0;
         AccessibilityWindowInfo app = null;
+        java.util.List<ShadeCheck.Win> shade = new java.util.ArrayList<>();
         for (AccessibilityWindowInfo w : getWindows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM) { // (the notification shade: the bubble goes)
+                Rect sr = new Rect();
+                w.getBoundsInScreen(sr);
+                android.view.accessibility.AccessibilityNodeInfo sroot = w.getRoot();
+                CharSequence spkg = sroot == null ? null : sroot.getPackageName();
+                CharSequence stitle = w.getTitle();
+                shade.add(new ShadeCheck.Win(true, spkg == null ? null : spkg.toString(),
+                        stitle == null ? null : stitle.toString(), sr.height()));
+            }
             if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                 Rect r = new Rect();
                 w.getBoundsInScreen(r);
@@ -270,6 +283,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             }
         }
         if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) bubble.onKeyboardTop(top, bottom);
+        bubble.setShadeOpen(ShadeCheck.open(shade, getResources().getDisplayMetrics().heightPixels));
         // Opening Home or Recents folds the panel. Decided by the app actually in front changing: the home
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
         android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();

@@ -1245,6 +1245,9 @@ final class Bubble implements ChatHub.Listener {
         // PC-1, phone test 7: while Maya itself works in Settings (background mode's set-up) the bubble covered the
         // switch it had to tap. It stays away then, unless it has something to ask or the user opened it
         if (outOfWay && !expanded && pendingConfirm == null && !talkListening && !talkLocked) show = false;
+        // PC-1, phone test 9: it sat on the "Type code" button of Maya's pairing notification. Away while that
+        // notification waits and while the notification shade is open, unless the user opened its panel
+        if ((noticePending || shadeOpen) && !expanded) show = false;
         boolean wasHidden = root.getVisibility() != View.VISIBLE;
         root.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show && wasHidden && !expanded) popIn();
@@ -1263,6 +1266,21 @@ final class Bubble implements ChatHub.Listener {
     void setOutOfWay(boolean on) {
         if (outOfWay == on) return;
         outOfWay = on;
+        applyEnabled();
+    }
+
+    /** PC-1, phone test 9: Maya's pairing notification waits for the code; the shade is open (see applyEnabled). */
+    private boolean noticePending, shadeOpen;
+
+    void setNoticePending(boolean on) {
+        if (noticePending == on) return;
+        noticePending = on;
+        applyEnabled();
+    }
+
+    void setShadeOpen(boolean on) {
+        if (shadeOpen == on) return;
+        shadeOpen = on;
         applyEnabled();
     }
     /** Dragged onto ✕ while paused: it stays hidden until this pause ends (see applyEnabled). */
