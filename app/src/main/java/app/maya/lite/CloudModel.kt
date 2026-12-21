@@ -41,8 +41,10 @@ class CloudModel(
             con.setRequestProperty("Accept", "text/event-stream")
             if (!key.isNullOrBlank()) con.setRequestProperty("Authorization", "Bearer $key")
             if (base.contains("openrouter.ai")) con.setRequestProperty("X-Title", "Maya")
-            con.outputStream.use { it.write(body(model, messages).toByteArray()) }
-            clock?.requestSent()
+            val openRouter = base.contains("openrouter.ai")
+            con.outputStream.use { it.write(body(model, messages, openRouter).toByteArray()) }
+            clock?.requestSent(LitePrompt.tokens(messages.joinToString("\n") { it.second }),
+                LitePrompt.tokens(messages.firstOrNull { it.first == "system" }?.second.orEmpty()))
             val code = con.responseCode
             if (code != 200) {
                 val said = try {
@@ -55,7 +57,7 @@ class CloudModel(
             val type = con.contentType.orEmpty()
             val reader = BufferedReader(InputStreamReader(con.inputStream, Charsets.UTF_8))
             return reader.use {
-                if (type.contains("event-stream")) readStream(it.lineSequence()) { clock?.firstToken() }
+                if (type.contains("event-stream")) readStream(it.lineSequence(), { clock?.firstToken() }) { u -> clock?.usage(u) }
                 else {
                     clock?.firstToken()
                     plainAnswer(it.readText())
@@ -71,12 +73,42 @@ class CloudModel(
         /** Each step's answer is one short JSON object: room for a plan line and a long done answer (a price table). */
         const val MAX_TOKENS = 1200
 
+        /**
+         * The request. PR-2: through OpenRouter the system prompt is marked for prompt caching where the model's
+         * provider needs the mark (Anthropic's and Google's Gemini models: cache_control on the system block; OpenAI,
+         * DeepSeek, Grok and others cache by themselves), and the stream ends with the token counts (usage).
+         */
         @JvmStatic
-        fun body(model: String, messages: List<Pair<String, String>>): String {
+        @JvmOverloads
+        fun body(model: String, messages: List<Pair<String, String>>, openRouter: Boolean = false): String {
             val arr = JSONArray()
-            for ((role, text) in messages) arr.put(JSONObject().put("role", role).put("content", text))
-            return JSONObject().put("model", model).put("messages", arr).put("max_tokens", MAX_TOKENS)
-                .put("temperature", 0.2).put("stream", true).toString()
+            val mark = openRouter && cacheMark(model)
+            for ((role, text) in messages) {
+                val content: Any = if (mark && role == "system") JSONArray().put(JSONObject().put("type", "text")
+                    .put("text", text).put("cache_control", JSONObject().put("type", "ephemeral"))) else text
+                arr.put(JSONObject().put("role", role).put("content", content))
+            }
+            val o = JSONObject().put("model", model).put("messages", arr).put("max_tokens", MAX_TOKENS)
+                .put("temperature", 0.2).put("stream", true)
+            if (openRouter) o.put("usage", JSONObject().put("include", true))
+            return o.toString()
+        }
+
+        /** Models whose provider caches a prompt only where it is marked (OpenRouter's prompt caching). */
+        @JvmStatic
+        fun cacheMark(model: String): Boolean {
+            val m = model.lowercase()
+            return m.startsWith("anthropic/") || m.startsWith("google/gemini")
+        }
+
+        /** Token counts a stream reported: the prompt's, how many of them came from the cache, and the answer's. */
+        data class Usage(val prompt: Int, val cached: Int, val completion: Int)
+
+        @JvmStatic
+        fun usageOf(o: JSONObject): Usage? {
+            val u = o.optJSONObject("usage") ?: return null
+            val cached = u.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens", 0) ?: 0
+            return Usage(u.optInt("prompt_tokens", 0), cached, u.optInt("completion_tokens", 0))
         }
 
         /**
@@ -84,7 +116,8 @@ class CloudModel(
          * words (the timing log's request → first token). An error the service streams ({"error":…}) throws.
          */
         @JvmStatic
-        fun readStream(lines: Sequence<String>, first: () -> Unit = {}): String {
+        @JvmOverloads
+        fun readStream(lines: Sequence<String>, first: () -> Unit = {}, usage: (Usage) -> Unit = {}): String {
             val out = StringBuilder()
             var started = false
             for (raw in lines) {
@@ -99,6 +132,7 @@ class CloudModel(
                     continue
                 }
                 o.optJSONObject("error")?.let { throw IllegalStateException(errorText(it.optInt("code", 0), o.toString())) }
+                usageOf(o)?.let(usage)
                 val choice = o.optJSONArray("choices")?.optJSONObject(0) ?: continue
                 val d = choice.optJSONObject("delta") ?: choice.optJSONObject("message")
                 val piece = if (d == null || d.isNull("content")) "" else d.optString("content", "")
@@ -172,6 +206,18 @@ class LiteClock(
         requestAt = now()
         val from = if (step <= 1) sentAt else stepAt
         sink("timing: $label step $step send→request ${requestAt - from} ms")
+    }
+
+    /** PR-2: as above, with the request's size: about [promptTokens] tokens, [systemTokens] of them the system prompt. */
+    fun requestSent(promptTokens: Int, systemTokens: Int) {
+        requestAt = now()
+        val from = if (step <= 1) sentAt else stepAt
+        sink("timing: $label step $step send→request ${requestAt - from} ms, prompt ~$promptTokens tokens (system ~$systemTokens)")
+    }
+
+    /** PR-2: the token counts the service reported for this step (cached: read from its prompt cache). */
+    fun usage(u: CloudModel.Companion.Usage) {
+        sink("timing: $label step $step tokens: prompt ${u.prompt}, cached ${u.cached}, answer ${u.completion}")
     }
 
     fun firstToken() {

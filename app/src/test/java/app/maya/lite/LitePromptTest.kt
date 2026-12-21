@@ -93,4 +93,23 @@ class LitePromptTest {
         assertEquals("bonsai", LiteRoute.pick(listOf(bonsai, huge))!!.id)
         assertNull(LiteRoute.pick(listOf(huge)))
     }
+
+    @Test
+    fun pr2_cloudPrompt_holdsOnlyTheGroupsTheTaskNeeds() {
+        val plain = LitePrompt.systemCloud("Open the calculator and add 7 and 8")
+        assertTrue(!plain.contains("send_sms") && !plain.contains("open_url") && !plain.contains("\"call\""))
+        assertTrue(plain.contains("open_app") && plain.contains("done"))
+        val sms = LitePrompt.systemCloud("Send an SMS to big friend saying hi")
+        assertTrue(sms.contains("send_sms") && sms.contains("Maya asks the user"))
+        assertTrue(LitePrompt.systemCloud("Call big friend").contains("\"call\""))
+        val shop = LitePrompt.systemCloud("Compare the price of 16 GB DDR4 laptop RAM on Amazon and Flipkart")
+        assertTrue(shop.contains("open_url") && shop.contains("Never add to cart"))
+        assertTrue(LitePrompt.systemCloud("Open the calculator", web = true).contains("open_url"))
+        // a short task's prompt stays well under the full one
+        assertTrue(LitePrompt.tokens(plain) < LitePrompt.tokens(LitePrompt.SYSTEM_CLOUD))
+        assertEquals(setOf("messaging"), LitePrompt.cloudGroups("text Asha that I'm late"))
+        // the cloud request uses it
+        val m = LitePrompt.messages("Open the calculator", "", emptyList(), null, cloud = true)
+        assertEquals(plain, m[0].second)
+    }
 }

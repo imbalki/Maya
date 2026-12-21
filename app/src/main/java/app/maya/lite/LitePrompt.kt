@@ -74,6 +74,65 @@ Rules:
   A comparison may be a small Markdown table (item, price, where).
 """.trim()
 
+    // AG-1, PR-2 (phone test: slow steps after simple text): the quick helper's system prompt holds only the tool
+    // groups the task needs. Apps and the screen always; messaging, calls, the browser and shopping on demand. The
+    // parser still reads every action, so a step from a group left out still works.
+    private const val CLOUD_HEAD = """You are Maya, an assistant that uses the user's Android phone to do their task, one action at a time.
+Reply with exactly ONE JSON object and nothing else. You may add "plan": a few words on the next steps, kept short.
+Actions:
+{"action":"open_app","name":"Amazon"}
+{"action":"tap_text","text":"Search"} taps the item with this label (best)
+{"action":"tap","id":12} taps item 12 of the newest list
+{"action":"type","text":"hello","submit":true} types into the search or text box; submit presses Enter
+{"action":"scroll","direction":"down"}
+{"action":"back"}
+{"action":"read_screen"}"""
+    private const val CLOUD_MESSAGING = """{"action":"send_sms","contact":"Asha","text":"On my way"}
+{"action":"whatsapp","contact":"Asha","text":"On my way"}"""
+    private const val CLOUD_CALLS = """{"action":"call","contact":"Asha"}"""
+    private const val CLOUD_BROWSER = """{"action":"open_url","url":"https://www.flipkart.com/search?q=ram"}"""
+    private const val CLOUD_DONE = """{"action":"done","answer":"the answer for the user"}
+Rules:
+- After each action you get the screen (or the web page) as a list. Use only ids or labels from the newest list.
+- Work in the phone's apps first: open the app and search there before you answer from what you know.
+- Never sign in, never type passwords or codes.
+- If a step fails, try another way (tap_text with other words, scroll, back). If it can't be done, use done and say why."""
+    private const val RULE_SEND = "- To text or call someone, use send_sms, whatsapp or call. Maya asks the user before anything is sent."
+    private const val RULE_BROWSER = "- If an app can't be used, Maya asks the user about the browser itself: carry on there with the same actions."
+    private const val RULE_SHOP = """- Never add to cart, buy or pay unless the task asks and the user approves.
+- For a question or a comparison, gather what you need from the screen, then use done with a short answer.
+  A comparison may be a small Markdown table (item, price, where)."""
+
+    private val NEEDS_MESSAGING = Regex("""(?i)\b(sms|text|texts|message|messages|msg|whatsapp|telegram|signal|send|reply|tell|chat|wish)\b""")
+    private val NEEDS_CALLS = Regex("""(?i)\b(call|calls|dial|ring|phone him|phone her|phone them)\b""")
+    private val NEEDS_BROWSER = Regex("""(?i)\b(web|browser|website|site|url|link|online|google|search for|look up|news|http|www)\b|\.(com|in|org|net)\b""")
+    private val NEEDS_SHOP = Regex("""(?i)\b(buy|price|prices|cost|cheap|cheapest|compare|comparison|cart|order|shop|shopping|amazon|flipkart|myntra|meesho|deal|deals|ram|laptop|phone case)\b|₹|\brs\.?\s?\d""")
+
+    /** Which on-demand groups a task needs (tests, and the timing log). */
+    fun cloudGroups(task: String, web: Boolean = false): Set<String> {
+        val out = linkedSetOf<String>()
+        if (NEEDS_MESSAGING.containsMatchIn(task)) out += "messaging"
+        if (NEEDS_CALLS.containsMatchIn(task)) out += "calls"
+        val shop = NEEDS_SHOP.containsMatchIn(task)
+        if (web || shop || NEEDS_BROWSER.containsMatchIn(task)) out += "browser"
+        if (shop) out += "shopping"
+        return out
+    }
+
+    /** The quick helper's system prompt for this task: the head, the groups it needs, the rules. */
+    fun systemCloud(task: String, web: Boolean = false): String {
+        val g = cloudGroups(task, web)
+        val b = StringBuilder(CLOUD_HEAD)
+        if ("browser" in g) b.append('\n').append(CLOUD_BROWSER)
+        if ("calls" in g) b.append('\n').append(CLOUD_CALLS)
+        if ("messaging" in g) b.append('\n').append(CLOUD_MESSAGING)
+        b.append('\n').append(CLOUD_DONE)
+        if ("messaging" in g || "calls" in g) b.append('\n').append(RULE_SEND)
+        if ("browser" in g) b.append('\n').append(RULE_BROWSER)
+        if ("shopping" in g) b.append('\n').append(RULE_SHOP)
+        return b.toString()
+    }
+
     /** A rough token count: about 4 characters a token (English text and JSON). */
     fun tokens(text: String): Int = (text.length + 3) / 4
 
@@ -95,7 +154,7 @@ Rules:
         task: String, earlier: String, steps: List<Step>, screen: String? = null, cloud: Boolean = false,
         web: Boolean = false,
     ): List<Pair<String, String>> {
-        val out = mutableListOf("system" to (if (cloud) SYSTEM_CLOUD else SYSTEM), "user" to taskMessage(task, earlier))
+        val out = mutableListOf("system" to (if (cloud) systemCloud(task, web) else SYSTEM), "user" to taskMessage(task, earlier))
         val kept = steps.takeLast(if (cloud) CLOUD_KEEP_STEPS else KEEP_STEPS)
         val screenMax = if (cloud) CLOUD_SCREEN_CHARS else SCREEN_CHARS
         val resultMax = if (cloud) CLOUD_RESULT_CHARS else OLD_RESULT_CHARS

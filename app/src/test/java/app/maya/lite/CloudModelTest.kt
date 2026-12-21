@@ -72,4 +72,37 @@ class CloudModelTest {
         assertEquals("timing: quick step 2 send→request 20 ms", lines[3])
         assertTrue(lines.all { it.startsWith("timing: ") })
     }
+
+    @Test
+    fun pr2_openRouter_marksTheSystemPromptForCaching_andAsksForUsage() {
+        val o = JSONObject(CloudModel.body("anthropic/claude-haiku-4.5", listOf("system" to "s", "user" to "u"), true))
+        val sys = o.getJSONArray("messages").getJSONObject(0).getJSONArray("content").getJSONObject(0)
+        assertEquals("s", sys.getString("text"))
+        assertEquals("ephemeral", sys.getJSONObject("cache_control").getString("type"))
+        assertTrue(o.getJSONObject("usage").getBoolean("include"))
+        // the user's turn stays plain text; models that cache by themselves get no mark
+        assertEquals("u", o.getJSONArray("messages").getJSONObject(1).getString("content"))
+        val ds = JSONObject(CloudModel.body("deepseek/deepseek-v4.1-flash", listOf("system" to "s"), true))
+        assertEquals("s", ds.getJSONArray("messages").getJSONObject(0).getString("content"))
+        // another service: neither
+        assertTrue(!JSONObject(CloudModel.body("google/gemini-2.5-flash", listOf("system" to "s"), false)).has("usage"))
+    }
+
+    @Test
+    fun pr2_readStream_reportsUsage_andTheClockLogsIt() {
+        var got: CloudModel.Companion.Usage? = null
+        CloudModel.readStream(sequenceOf(
+            """data: {"choices":[{"delta":{"content":"{}"}}]}""",
+            """data: {"choices":[],"usage":{"prompt_tokens":900,"completion_tokens":12,"prompt_tokens_details":{"cached_tokens":700}}}""",
+            "data: [DONE]",
+        ), {}) { got = it }
+        assertEquals(CloudModel.Companion.Usage(900, 700, 12), got)
+        val lines = mutableListOf<String>()
+        val c = LiteClock("quick", { 0L }, { lines += it })
+        c.stepStart(1)
+        c.requestSent(950, 400)
+        c.usage(got!!)
+        assertEquals("timing: quick step 1 send→request 0 ms, prompt ~950 tokens (system ~400)", lines[0])
+        assertEquals("timing: quick step 1 tokens: prompt 900, cached 700, answer 12", lines[1])
+    }
 }
