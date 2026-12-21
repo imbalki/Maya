@@ -36,4 +36,14 @@ class DefaultAgentTest {
         assertFalse(DefaultAgent.phoneModelFirst(localRunning = true, openCodeAccount = true, otherServices = false))
         assertFalse(DefaultAgent.phoneModelFirst(localRunning = true, openCodeAccount = false, otherServices = true))
     }
+
+    @Test
+    fun uxLabels_emptyChatOfAnAgentNotReady_followsNewChatsAgent() {
+        // phone test 8: "New Claude Code chat" while new chats used OpenCode
+        assertEquals("opencode", DefaultAgent.shownAgent("claude", true, "opencode", emptySet()))
+        // the user's ready pick, or a chat with messages, keeps its agent
+        assertEquals("claude", DefaultAgent.shownAgent("claude", true, "opencode", setOf("claude")))
+        assertEquals("claude", DefaultAgent.shownAgent("claude", false, "opencode", emptySet()))
+        assertEquals("opencode", DefaultAgent.shownAgent("opencode", true, "opencode", emptySet()))
+    }
 }

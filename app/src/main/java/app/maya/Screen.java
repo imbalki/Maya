@@ -44,41 +44,53 @@ abstract class Screen extends Activity {
         return open > 0;
     }
 
-    /** This screen is one of the counted ones. */
-    private boolean counted;
+    /** The screens counted now (Maya's Compose screens too, see MayaApp: UX-x, phone test 8). */
+    private static final java.util.Set<Activity> COUNTED = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
     @Override
     protected void onStart() {
         super.onStart();
-        if (counted) return; // (it stayed counted while the phone's screen was off: see onStop)
-        // only a screen that has the user's whole display: not Maya in half of a split screen or in a small window,
-        // where the bubble belongs to the app beside it, and not a screen an agent opened on its hidden display
-        android.view.Display d = getDisplay();
-        if ((d != null && d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY) || isInMultiWindowMode()) return;
-        counted = true;
-        if (open++ == 0) bubbleFollows(0);
+        started(this);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-        // the phone's screen went off with Maya in front: it is still the screen the user comes back to, and uncounted
-        // the bubble would pop in over it at the unlock, before onStart counts it again
-        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
-        if (counted && !isFinishing() && !isChangingConfigurations() && pm != null && !pm.isInteractive()) return;
-        uncount();
+        stopped(this);
     }
 
     @Override
     protected void onDestroy() {
         STACK.remove(this);
-        uncount(); // (one that was kept counted over a dark screen)
+        destroyed(this);
         super.onDestroy();
     }
 
-    private void uncount() {
-        if (!counted) return;
-        counted = false;
+    /** One of Maya's screens started (main thread). Also for its Compose screens, which aren't Screens: see MayaApp. */
+    static void started(Activity a) {
+        if (COUNTED.contains(a)) return; // (it stayed counted while the phone's screen was off: see stopped)
+        // only a screen that has the user's whole display: not Maya in half of a split screen or in a small window,
+        // where the bubble belongs to the app beside it, and not a screen an agent opened on its hidden display
+        android.view.Display d = a.getDisplay();
+        if ((d != null && d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY) || a.isInMultiWindowMode()) return;
+        COUNTED.add(a);
+        if (open++ == 0) bubbleFollows(0);
+    }
+
+    static void stopped(Activity a) {
+        // the phone's screen went off with Maya in front: it is still the screen the user comes back to, and uncounted
+        // the bubble would pop in over it at the unlock, before onStart counts it again
+        android.os.PowerManager pm = a.getSystemService(android.os.PowerManager.class);
+        if (COUNTED.contains(a) && !a.isFinishing() && !a.isChangingConfigurations() && pm != null && !pm.isInteractive()) return;
+        uncount(a);
+    }
+
+    static void destroyed(Activity a) {
+        uncount(a); // (one that was kept counted over a dark screen)
+    }
+
+    private static void uncount(Activity a) {
+        if (!COUNTED.remove(a)) return;
         // a moment later: a screen that rebuilds itself (a new theme) is gone for an instant, and the bubble would blink.
         // Going from one of Maya's screens to the next needs no wait: the next one starts before this one stops.
         if (--open <= 0) {

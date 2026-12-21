@@ -15,6 +15,40 @@ public class MayaApp extends Application {
         // Android dropped it and Maya may put it back
         MayaService.restoreAccess(this);
         HomeShortcuts.routinesChanged(this); // routine buttons on the home screen: those of deleted routines greyed out
+        // UX-x, phone test 8: the bubble keeps out of Maya's own screens; the Compose ones (first run, home, models,
+        // settings) aren't Screens, so they are counted here (the bubble covered a Start button)
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityStarted(android.app.Activity a) {
+                if (a instanceof androidx.activity.ComponentActivity) Screen.started(a);
+            }
+
+            @Override
+            public void onActivityStopped(android.app.Activity a) {
+                if (a instanceof androidx.activity.ComponentActivity) Screen.stopped(a);
+            }
+
+            @Override
+            public void onActivityDestroyed(android.app.Activity a) {
+                if (a instanceof androidx.activity.ComponentActivity) Screen.destroyed(a);
+            }
+
+            @Override
+            public void onActivityCreated(android.app.Activity a, android.os.Bundle b) {
+            }
+
+            @Override
+            public void onActivityResumed(android.app.Activity a) {
+            }
+
+            @Override
+            public void onActivityPaused(android.app.Activity a) {
+            }
+
+            @Override
+            public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) {
+            }
+        });
     }
 
     static Context context() {

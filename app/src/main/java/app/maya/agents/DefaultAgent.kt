@@ -26,6 +26,16 @@ object DefaultAgent {
     }
 
     /**
+     * UX-x, phone test 8: the agent a chat nobody has written in yet ([untouched]) shows and uses. The bubble still
+     * said "New Claude Code chat" and "Ask Claude Code…" while new chats used OpenCode: an empty chat of an agent
+     * that isn't ready (not installed, or not signed in) takes the agent new chats use ([newChats]). A chat with
+     * messages, or of a ready agent (the user's own pick), keeps its agent. The labels follow what this returns.
+     */
+    @JvmStatic
+    fun shownAgent(chatAgent: String, untouched: Boolean, newChats: String, ready: Set<String>): String =
+        if (untouched && chatAgent != newChats && chatAgent !in ready) newChats else chatAgent
+
+    /**
      * Phone test 7, fix 6: OpenCode on Default runs on the model on this phone when that model is running and nothing
      * else is connected: no OpenCode account or Go key ([openCodeAccount]) and no service of the user's that OpenCode
      * can use ([otherServices]). So an agent can be tried with no account at all.

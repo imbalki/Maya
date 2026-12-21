@@ -70,3 +70,9 @@ Plain words on everyday screens: no technical terms such as API, MCP or model fi
 
 - **UX-4:** after turning on Maya's accessibility service, Maya didn't come back (two Back presses). Now the screen that sent the user there (the permission guide, Setup, Check Maya, the old guide) is remembered, and when the service connects it brings that screen to the front itself (`ReturnAfterGrantTest`).
 
+
+### Phone test 8 (2026-12-21)
+
+- The bubble covered a Start button in Maya's own screens: it now keeps out of every Maya screen (the Compose ones too, counted through the app's activity callbacks), also before Maya's first reply.
+- The bubble's new-chat list wrapped "free · limited" one word per line: badges are one line now, and a long agent name is cut with "…" instead.
+- Red error text is a polite live region, so TalkBack reads it when it shows or changes (`Ui.text` with the error colour; the Models page's space warning).

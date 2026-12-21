@@ -92,6 +92,8 @@ final class Ui {
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
         t.setTypeface(sans(c, 400));
+        // UX-x, phone test 8: red error text is read out by TalkBack when it shows or changes
+        if (color == ERR) t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         return t;
     }
 
@@ -103,13 +105,45 @@ final class Ui {
 
     static TextView monoText(Context c, String s, int sp, int color) {
         TextView t = text(c, s, sp, color);
+        t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE); // (a red label, not an error)
         t.setTypeface(mono(c, 400));
         return t;
     }
 
+    /**
+     * UX-x, phone test 8: a name with badges after it ("Default", "free · limited") in a narrow list (the bubble's
+     * new-chat list wrapped the badge one word a line). The row only takes the width it needs; when name and badges
+     * don't fit, the name is cut with "…" and the badges stay whole on one line.
+     */
+    static TextView tagRowName(TextView name) {
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        return name;
+    }
+
+    /** The name's place in such a row: it gives way first (weight), as wide as its words otherwise. */
+    static android.widget.LinearLayout.LayoutParams tagRowNameParams() {
+        return new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    /** The row itself in its column: only as wide as it needs (so the name doesn't stretch and push the badges away). */
+    static android.widget.LinearLayout.LayoutParams tagRowParams() {
+        return new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+    }
+
+    /** A badge on one line, never wrapped (UX-x, phone test 8). */
+    static TextView badge(TextView tag) {
+        tag.setSingleLine(true);
+        tag.setMaxLines(1);
+        tag.setEllipsize(null);
+        return tag;
+    }
+
     /** The quiet "free · limited" tag beside an agent's name in the pickers (Account.freeTier). */
     static TextView freeTag(Context c) {
-        TextView tag = monoText(c, c.getString(R.string.agent_tag_free), 11, MUTED);
+        TextView tag = badge(monoText(c, c.getString(R.string.agent_tag_free), 11, MUTED));
         tag.setPaddingRelative(dp(c, 6), dp(c, 1), dp(c, 6), dp(c, 1));
         tag.setBackground(rounded(c, CARD2, 6));
         return tag;

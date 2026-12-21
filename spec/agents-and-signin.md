@@ -82,3 +82,8 @@ User adds any other provider: base URL, key, model, Test button.
 
 - **AG-1:** the bubble opened "New Claude Code chat" with Claude Code not installed (the saved default was the old fallback, "claude"). A new chat now uses the agent the user chose when it's installed, else a ready one (OpenCode first), else an installed one, else OpenCode with its set-up step (`DefaultAgentTest`). An untouched first chat of an agent that isn't installed takes that agent when the bubble opens. OpenCode on Default runs on "Model on this phone" when a model runs and nothing else is connected.
 
+
+### Phone test 8 (2026-12-21)
+
+- **AG-1 / UX:** the bubble said "New Claude Code chat" and "Ask Claude Code…" while new chats used OpenCode. An empty chat whose agent isn't ready (not installed or not signed in) now takes the agent new chats use whenever the bubble shows it, so its labels name the agent that will answer (`DefaultAgent.shownAgent`, `DefaultAgentTest.uxLabels_*`).
+- **AG-1:** small models on this phone run phone tasks with Maya's own light helper (see local-models-and-voice.md, phone test 8).

@@ -1233,7 +1233,8 @@ final class Bubble implements ChatHub.Listener {
         // Maya's first reply either: until then the setup card and the guide tell the user to tap the bubble. And not
         // during a live voice call, which only its own chat's screen can end otherwise.
         liveUp = CodexLive.on();
-        boolean inMaya = Screen.anyOpen() && Prefs.bubbleHideInApp(svc) && Prefs.hadReply(svc) && !noteListening && !liveUp;
+        // UX-x, phone test 8: also before Maya's first reply (it covered a Start button in Maya's own screens)
+        boolean inMaya = Screen.anyOpen() && Prefs.bubbleHideInApp(svc) && !noteListening && !liveUp;
         // a chat's card while Maya lists it (the chat list's Waiting rows, or its own chat's inline card): it's there,
         // so no bubble over it (issue #73). A card from outside Maya has no chat to show it in: the bubble does
         boolean cardListed = pendingConfirm != null && cardChat != null && inMaya && (MainActivity.shown || hub.onScreen(cardChat));
@@ -2268,11 +2269,11 @@ final class Bubble implements ChatHub.Listener {
             t.setPaddingRelative(dp(14), 0, 0, 0);
             LinearLayout tr = new LinearLayout(svc);
             tr.setGravity(Gravity.CENTER_VERTICAL);
-            tr.addView(Ui.title(svc, svc.getString(R.string.auto_name), 15));
+            tr.addView(Ui.tagRowName(Ui.title(svc, svc.getString(R.string.auto_name), 15)), Ui.tagRowNameParams());
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             tp.setMarginStart(dp(8));
             tr.addView(Ui.freeTag(svc), tp);
-            t.addView(tr);
+            t.addView(tr, Ui.tagRowParams()); // (UX-x, phone test 8: its badges never wrap)
             t.addView(Ui.text(svc, svc.getString(R.string.auto_row_help), 13, Ui.MUTED));
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             r.setOnClickListener(v -> {
@@ -2505,11 +2506,11 @@ final class Bubble implements ChatHub.Listener {
             t.setPaddingRelative(dp(14), 0, 0, 0);
             LinearLayout tr = new LinearLayout(svc);
             tr.setGravity(Gravity.CENTER_VERTICAL);
-            tr.addView(Ui.title(svc, svc.getString(R.string.auto_name), 15));
+            tr.addView(Ui.tagRowName(Ui.title(svc, svc.getString(R.string.auto_name), 15)), Ui.tagRowNameParams());
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             tp.setMarginStart(dp(8));
             tr.addView(Ui.freeTag(svc), tp);
-            t.addView(tr);
+            t.addView(tr, Ui.tagRowParams()); // (UX-x, phone test 8: its badges never wrap)
             t.addView(Ui.text(svc, svc.getString(R.string.auto_new_chat_sub), 13, Ui.MUTED));
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             r.addView(Ui.icon(svc, R.drawable.ms_chevron_right, Ui.MUTED, 22));
@@ -2533,9 +2534,9 @@ final class Bubble implements ChatHub.Listener {
             t.setPaddingRelative(dp(14), 0, 0, 0);
             LinearLayout tr = new LinearLayout(svc);
             tr.setGravity(Gravity.CENTER_VERTICAL);
-            tr.addView(Ui.title(svc, acc.name(), 15));
+            tr.addView(Ui.tagRowName(Ui.title(svc, acc.name(), 15)), Ui.tagRowNameParams());
             if (acc.agent.equals(def)) {
-                TextView tag = Ui.monoText(svc, svc.getString(R.string.bubble_agent_default), 11, Ui.ACCENT_TEXT);
+                TextView tag = Ui.badge(Ui.monoText(svc, svc.getString(R.string.bubble_agent_default), 11, Ui.ACCENT_TEXT));
                 tag.setPaddingRelative(dp(6), dp(1), dp(6), dp(1));
                 tag.setBackground(rounded(Ui.ACCENT_SOFT, 6, 0, 0));
                 LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -2547,7 +2548,7 @@ final class Bubble implements ChatHub.Listener {
                 tp.setMarginStart(dp(8));
                 tr.addView(Ui.freeTag(svc), tp);
             }
-            t.addView(tr);
+            t.addView(tr, Ui.tagRowParams()); // (UX-x, phone test 8: its badges never wrap)
             t.addView(Ui.text(svc, ready ? acc.tagline() : svc.getString(SetupState.installed(svc, acc.agent)
                     ? R.string.bubble_agent_not_signed_in : R.string.bubble_agent_not_installed), 13, Ui.MUTED));
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -2568,6 +2569,8 @@ final class Bubble implements ChatHub.Listener {
 
     /** Show the current chat's history in the panel. */
     private void renderCurrent() {
+        // UX-x, phone test 8: an empty chat's labels ("New … chat", "Ask …") name the agent that will answer
+        if (sessions.current != null && sessions.current.messages.isEmpty() && !sessions.current.running) hub.adoptDefault(sessions.current);
         if (!showingList) picking = pickingModel = false;
         showListMode();
         messages.removeAllViews();
