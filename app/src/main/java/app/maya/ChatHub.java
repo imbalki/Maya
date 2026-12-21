@@ -10,6 +10,7 @@ import app.maya.lite.QuickRoute;
 import app.maya.lite.QuickService;
 import app.maya.lite.QuickSettings;
 import app.maya.lite.QuickModels;
+import app.maya.lite.OpenRouterPick;
 import app.maya.run.WorkMode;
 import app.maya.models.LocalServer;
 import app.maya.models.PhoneModelProvider;
@@ -979,6 +980,20 @@ final class ChatHub {
             out.add(new QuickService.Svc(q.id, q.name, q.openai, key, q.off, models, q.model == null ? "" : q.model));
         }
         return out;
+    }
+
+    /**
+     * AG-1, PR-1: the OpenRouter model the user picked themselves ("@service/model"), for a chat that has none of its
+     * own; null when none was picked or OpenRouter isn't set up with a key.
+     */
+    String userOpenRouterModel() {
+        try {
+            QuickService.Choice c = QuickService.pick("", QuickSettings.model(app), quickServices());
+            if (c == null || c.getNeedsModel() || !c.getSvc().getOpenRouter()) return null;
+            return OpenRouterPick.ref(c.getSvc().getId(), c.getModel());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** AG-1: the service and model the quick helper would use for this chat now, or null (none set up, or it's off). */
@@ -2744,9 +2759,14 @@ final class ChatHub {
         return ses.dev ? "1" : "0";
     }
 
-    private static String model(Sessions.Session ses) {
+    private String model(Sessions.Session ses) {
         String eff = Models.effective(ses); // the chat's pick, or a service the agent uses by default
         if (!eff.isEmpty() || !"opencode".equals(ses.backend)) return eff;
+        // AG-1, PR-1 (phone test 11: "use only my selected OpenRouter model everywhere"): a chat with no model of its
+        // own runs OpenCode on the OpenRouter model the user picked (Settings, Quick helper, or the service's own
+        // pick), through Maya's saved OpenRouter key, the same model the quick helper uses. Never one Maya picks
+        String own = userOpenRouterModel();
+        if (own != null) return own;
         String plan = Account.OPENCODE.plan;
         // AG-1: OpenCode Go is the default provider: a Go model (opencode-go/<id>) once OpenCode lists them (its
         // account with a Go plan, or a Go key, signed in). Before that, with no account: the quick free model
@@ -3313,7 +3333,9 @@ final class ChatHub {
         String n = name.startsWith(TOOL_PREFIX) ? name.substring(TOOL_PREFIX.length()) : name;
         switch (n) {
             case "read_screen": return MayaApp.str(R.string.hub_tool_read_screen);
-            case "screenshot": return MayaApp.str(R.string.hub_tool_screenshot);
+            case "screenshot":
+            case "save_screenshot": return MayaApp.str(R.string.hub_tool_screenshot);
+            case "share_image": return MayaApp.str(R.string.hub_tool_share);
             case "tap": return in.has("element") ? MayaApp.str(R.string.hub_tool_tap_element, in.optInt("element"))
                     : MayaApp.str(R.string.hub_tool_tap_point, in.optInt("x"), in.optInt("y"));
             case "long_press": return MayaApp.str(R.string.hub_tool_long_press);

@@ -40,6 +40,7 @@ object QuickTools {
         "open_url" -> OPEN_URL
         "back", "home" -> PRESS
         "ask_ok" -> CONFIRM
+        "screenshot" -> ScreenshotShare.SAVE
         else -> null
     }
 

@@ -32,6 +32,31 @@ class QuickRouteTest {
     }
 
     @Test
+    fun ag1_phoneTest11_aNamedSourceFile_goesToOpenCode() {
+        for (t in listOf(
+            "write a hello.py that prints the date and run it", "Write hello.py that prints the date, then run it",
+            "make index.html with a red title", "run test.sh", "edit main.kt",
+        )) assertEquals(t, Helper.AGENT, route(t))
+        // links and app names with a dot stay phone tasks
+        for (t in listOf("open google.com", "open flipkart.com and search for RAM", "Take a screenshot and send it on WhatsApp to big friend")) {
+            assertEquals(t, Helper.QUICK, route(t))
+        }
+    }
+
+    @Test
+    fun pr1_phoneTest11_openCodeRunsTheUsersOpenRouterModel() {
+        assertEquals("@openrouter/deepseek/deepseek-v4.1-flash", OpenRouterPick.ref("openrouter", "deepseek/deepseek-v4.1-flash"))
+        assertEquals("@openrouter/deepseek/deepseek-v4.1-flash", OpenRouterPick.ref("openrouter", "openrouter/deepseek/deepseek-v4.1-flash"))
+        assertNull(OpenRouterPick.ref("openrouter", " "))
+        // the pick itself: the Settings model on the OpenRouter service, never a model Maya chose
+        val or = QuickService.Svc("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", true, false, emptyList(), "")
+        val c = QuickService.pick("", "deepseek/deepseek-v4.1-flash", listOf(or))!!
+        assertTrue(c.svc.openRouter)
+        assertEquals("deepseek/deepseek-v4.1-flash", c.model)
+        assertTrue(QuickService.pick("", "", listOf(or))!!.needsModel)
+    }
+
+    @Test
     fun ag1_pinAndReadiness() {
         assertEquals(Helper.AGENT, route("open YouTube", pin = QuickRoute.PIN_AGENT))
         assertEquals(Helper.QUICK, route("build a widget app", pin = QuickRoute.PIN_QUICK))

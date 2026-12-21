@@ -46,7 +46,7 @@ class QuickToolsTest {
         assertEquals("home", QuickTools.button("home"))
         assertNull(QuickTools.toolFor("done"))
         // every action the model may give is either a screen tool or one of the helper's own built from them
-        val own = setOf("call", "send_sms", "whatsapp", "done")
+        val own = setOf("call", "send_sms", "whatsapp", "done", "send_screenshot")
         for (k in LitePrompt.KINDS) assertTrue(k, QuickTools.toolFor(k) != null || k in own)
     }
 

@@ -42,8 +42,10 @@ class LiteAgent(
     private val cloud: Boolean = false,
     /** AG-1: timing lines for each step (null: none). */
     private val clock: LiteClock? = null,
-    /** The time now (ms), for how long a card has waited (tests give their own). */
-    private val now: () -> Long = System::currentTimeMillis,
+    /** AG-1, phone test 11: the run's time cap in ms (0: none); the model then answers with what it found. */
+    private val timeCapMs: Long = 0L,
+    /** The time now in ms (tests give their own). */
+    private val now: () -> Long = { System.currentTimeMillis() },
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -73,6 +75,18 @@ class LiteAgent(
     /** PC-5, phone test 13: a screen tool said Maya's accessibility service isn't connected: the task ends. */
     private var screenGone = false
 
+    // AG-1, phone test 11: the model's running notes (what is done, what it found), kept across steps; the loop check;
+    // the newest screenshot's share name (send_screenshot right after screenshot sends that one)
+    private var notes = ""
+    private val loops = LoopGuard()
+    private var lastShot: String? = null
+    private var lastShotStep = -1
+    /** Steps taken before the one running now. */
+    private var stepsTaken = 0
+
+    /** The model's newest notes (tests). */
+    val runningNotes: String get() = notes
+
     /** The task goes on in the browser now (tests). */
     val inBrowser: Boolean get() = web
 
@@ -89,13 +103,20 @@ class LiteAgent(
         var refused = 0
         var acted = 0
         var sent = false
+        val started = now()
+        // AP-1, phone test 11: what the model reads never holds a key, a token or a card number
+        val earlierSafe = SecretMask.maskText(earlier)
         try {
             while (steps.size < maxSteps) {
                 if (stopped()) return stop()
+                // AG-1, phone test 11: out of time (or going round in loops): the answer with what was found
+                if (timeCapMs > 0 && now() - started >= timeCapMs) return wrapUp(earlierSafe, steps)
                 clock?.stepStart(steps.size + 1)
-                val shown = if (web) page?.compact(if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS)
-                else screen?.compact(if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS)
-                val answer = model(LitePrompt.messages(task, earlier, steps, shown, cloud, web))
+                val shown = SecretMask.mask(shownNow())
+                val budget = QuickBudget.wrapNote(maxSteps - steps.size,
+                    if (timeCapMs > 0) timeCapMs - (now() - started) else Long.MAX_VALUE)
+                    ?: if (loops.stuck) QuickBudget.wrapNote(0, 0) else null
+                val answer = model(LitePrompt.messages(task, earlierSafe, steps, shown, cloud, web, notes.ifBlank { null }, budget))
                 if (stopped()) return stop()
                 val action = LitePrompt.parse(answer)
                 if (action == null) {
@@ -105,6 +126,7 @@ class LiteAgent(
                     continue
                 }
                 misses = 0
+                if (action.notes.isNotBlank()) notes = LitePrompt.cut(SecretMask.maskText(action.notes.trim()), LitePrompt.NOTES_CHARS)
                 if (action.kind == "done") {
                     val why = when {
                         lastFailed && !admitsFailure(action.answer) -> "failed"
@@ -129,7 +151,11 @@ class LiteAgent(
                         else -> withScreen(action.answer.ifBlank { "Done." }, acted > 0)
                     })
                 }
-                val out = try {
+                // AG-1, phone test 11: the same app or link a third time is a loop: not opened, the model is told
+                val loop = if (action.kind == "open_app" || action.kind == "open_url")
+                    loops.beforeOpen(action.kind, action.args.optString(if (action.kind == "open_app") "name" else "url")) else null
+                stepsTaken = steps.size
+                val out = if (loop != null) Outcome(loop) else try {
                     perform(action)
                 } catch (e: Exception) {
                     Outcome("ERROR: " + (e.message ?: e.javaClass.simpleName), failed = true)
@@ -139,15 +165,24 @@ class LiteAgent(
                 if (stopped()) return stop()
                 // PC-5, phone test 13: no accessibility service: nothing more can work; the user is told how to fix it
                 if (screenGone) return finish(ScreenGate.CHAT_TEXT)
-                steps += LitePrompt.Step(compact(action), tidy(out.text))
+                if (action.kind == "screenshot" && !out.failed) {
+                    lastShot = ScreenshotShare.shareName(out.text)
+                    lastShotStep = steps.size
+                }
+                steps += LitePrompt.Step(compact(action), SecretMask.maskText(tidy(out.text)))
                 if (out.denied) return finish("Stopped: you said no.")
                 lastFailed = out.failed
                 lastWhy = out.text
                 if (out.sent) sent = true
                 if (action.kind != "ask_ok") acted++
                 // the screen as it is after this step: what the model sees next, and what its numbers mean
-                if (action.kind != "ask_ok" && action.kind != "read_screen" && !out.read) {
+                if (action.kind != "ask_ok" && action.kind != "read_screen" && !out.read && loop == null) {
                     if (web) lookPage() else look()
+                }
+                // AG-1, phone test 11: the same screen three steps in a row: the model is told to try another way
+                if (loop == null && action.kind != "ask_ok") loops.afterStep(shownNow())?.let { said ->
+                    val last = steps.removeAt(steps.size - 1)
+                    steps += last.copy(result = last.result + "\n" + said)
                 }
                 // AG-1, AP-1, phone test 12: App Lock over the app: the user unlocks it, or it's skipped
                 if (!web && currentApp != null && screen?.let { AppLock.locked(it) } == true && !out.denied) {
@@ -161,10 +196,37 @@ class LiteAgent(
                     lastFailed = false // (AG-9: it goes on, installed or on the web version: that step is past)
                 }
             }
-            fail("Maya's helper stopped after $maxSteps steps without finishing. Try a shorter task.")
+            wrapUp(earlierSafe, steps)
         } catch (e: Exception) {
             // AG-1, phone test 10: Stop closes the model's request, which throws here: that is a stop, not a failure
             if (stopped()) stop() else fail(e.message ?: if (cloud) "The model stopped answering." else "The model on this phone stopped answering.")
+        }
+    }
+
+    /** What the model sees of the screen (or the web page) now, before masking. */
+    private fun shownNow(): String? = if (web) page?.compact(if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS)
+    else screen?.compact(if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS)
+
+    /**
+     * AG-1, phone test 11: the step budget or the time cap ran out without an answer. The model is asked once more,
+     * for done with what it found so far (the table so far); without one, its notes are the answer. Only with neither
+     * does the run end empty.
+     */
+    private fun wrapUp(earlier: String, steps: MutableList<LitePrompt.Step>) {
+        if (stopped()) return stop()
+        val answer = try {
+            LitePrompt.parse(model(LitePrompt.messages(task, earlier, steps, SecretMask.mask(shownNow()), cloud, web,
+                notes.ifBlank { null }, QuickBudget.LAST_CALL)))
+        } catch (e: Exception) {
+            null
+        }
+        if (stopped()) return stop()
+        if (answer != null && answer.notes.isNotBlank()) notes = LitePrompt.cut(SecretMask.maskText(answer.notes.trim()), LitePrompt.NOTES_CHARS)
+        val said = answer?.takeIf { it.kind == "done" }?.answer?.trim().orEmpty()
+        when {
+            said.isNotEmpty() -> finish(QuickBudget.CUT_SHORT + said)
+            notes.isNotBlank() -> finish(QuickBudget.fromNotes(notes))
+            else -> fail("Maya's helper stopped after ${steps.size} steps without finishing. Try a shorter task.")
         }
     }
 
@@ -236,6 +298,9 @@ class LiteAgent(
             "call" -> call(x.getString("contact"))
             "send_sms" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = false)
             "whatsapp" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
+            // AG-1, phone test 11: a screenshot kept in the phone's Pictures, or sent on WhatsApp in one step
+            "screenshot" -> plainStep(ScreenshotShare.SAVE, JSONObject())
+            "send_screenshot" -> sendScreenshot(x.getString("contact"), x.optString("text"))
             else -> Outcome("Maya doesn't know that step.", failed = true)
         }
     }
@@ -802,6 +867,90 @@ class LiteAgent(
     }
 
     /**
+     * AG-1, AP-1, phone test 11 ("take a screenshot and send it on WhatsApp to big friend with a short note"): Maya
+     * takes the screenshot first (the screen as it is now, before any card covers it), then asks the user on its own
+     * card (Only this time / Always with this contact / Never, as for any WhatsApp message), then hands the picture to
+     * WhatsApp with Android's share (its send screen for that chat, by the number), and taps Send on the user's
+     * screen. A Send that Maya's card didn't cover still gets Guard's card (CommitGuard), so nothing goes unasked. Sent
+     * only when WhatsApp's send screen is gone after the tap.
+     */
+    private fun sendScreenshot(contact: String, note: String): Outcome {
+        val who = resolve(contact) ?: return notFound(contact)
+        who.stop?.let { return it }
+        val intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
+        val digits = intl?.let { WhatsAppLink.number(it) }
+        // the screenshot: the one just taken (screenshot, then send_screenshot), else the screen now
+        var shot = lastShot?.takeIf { lastShotStep >= 0 && lastShotStep == stepsTaken - 1 }
+        if (shot == null) {
+            val r = use(ScreenshotShare.SAVE, JSONObject())
+            if (stepFailed(r)) return Outcome(r, failed = true, denied = userSaidNo(r))
+            shot = ScreenshotShare.shareName(r) ?: return Outcome("The screenshot was taken, but Maya couldn't find it to send.", failed = true)
+        }
+        val card = phone.approve(session, CommsKind.WHATSAPP, who.name, intl ?: who.number, ScreenshotShare.cardWords(note))
+        when (card.status) {
+            Direct.Status.DENIED -> return Outcome(card.text, denied = true)
+            Direct.Status.CHANGES -> return Outcome(card.text, failed = true)
+            else -> Unit // DONE: approved (covers WhatsApp's Send once); UNSUPPORTED: Guard asks at the Send button
+        }
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        if (hidden) { // sent on the user's own screen, where they see it
+            use("use_real_screen", JSONObject().put("why", "the picture is sent on the user's screen, where they see it"))
+            hidden = false
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        }
+        val args = JSONObject().put("name", shot).put("package", ScreenshotShare.WHATSAPP).put("text", note.trim())
+        if (digits != null) args.put("jid", ScreenshotShare.jid(digits))
+        val opened = use(ScreenshotShare.SHARE, args)
+        if (stepFailed(opened)) return Outcome("WhatsApp didn't open with the screenshot. Is it installed? (${plain(opened)})", failed = true)
+        var taps = 0
+        var pickedContact = false
+        var waited = 0
+        while (!stopped()) {
+            val s = look()
+            val pkg = s.front?.pkg
+            if (pkg != null && !pkg.startsWith(ScreenshotShare.WHATSAPP) && !s.unreadable) {
+                if (taps > 0) break // (back in another app after the send: it went)
+                if (waited++ < 2) {
+                    pause(1000)
+                    continue
+                }
+                return Outcome(READ_MARK + "WhatsApp didn't open its send screen (${s.front?.title ?: pkg}).", failed = true)
+            }
+            val send = s.sendButton()
+            if (send == null) {
+                if (taps > 0) break // the send screen is gone: sent
+                // WhatsApp's own list of chats (it didn't take the number): pick the contact, once
+                val row = if (pickedContact) null else ScreenshotShare.contactRow(s, who.name, who.number)
+                if (row != null) {
+                    pickedContact = true
+                    val t = tapItem(row)
+                    if (t.denied) return t
+                    continue
+                }
+                if (waited++ < 2) {
+                    pause(1000)
+                    continue
+                }
+                return Outcome(READ_MARK + "WhatsApp's send screen is open with the screenshot, but Maya couldn't find " +
+                    (who.name ?: who.number) + " or its Send button. Tap the contact, then Send (tap_text).", failed = true)
+            }
+            if (taps >= 3) return Outcome(READ_MARK + "Send was tapped, but WhatsApp still shows its send screen: the screenshot may not have gone.", failed = true)
+            // the note as the picture's caption, where WhatsApp didn't fill it in
+            if (note.isNotBlank() && !s.boxHolds(note)) ScreenshotShare.captionBox(s)?.let { box ->
+                use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", note.trim()))
+            }
+            val t = tapItem(if (note.isNotBlank()) look().sendButton() ?: send else send)
+            if (t.denied || t.failed) return t
+            taps++
+            pause(1500)
+        }
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        emit(event("maya_step").put("text", "Sent the screenshot to ${who.label} on WhatsApp."))
+        return Outcome(READ_MARK + "Sent the screenshot to ${who.label} on WhatsApp" +
+            (if (note.isBlank()) "." else " with \"${note.trim()}\"."), sent = true)
+    }
+
+    /**
      * The user's OK for a call (AP-1, AP-6) on Maya's own card; null when approved, else what stops it. Where Maya has
      * no card of its own (tests), the confirm tool asks.
      */
@@ -1124,8 +1273,10 @@ class LiteAgent(
             val thread = Thread({
                 try {
                     val cm = CloudModel(base, key, model, session, clock)
+                    // AG-1, phone test 11: 120 steps for a task over several apps or sites (40 otherwise), ten minutes
                     LiteAgent(session, { cm.ask(it) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
-                        { RunStop.isStopped(session) }, maxSteps = 40, phone = phone, cloud = true, clock = clock)
+                        { RunStop.isStopped(session) }, maxSteps = QuickBudget.steps(task), phone = phone, cloud = true,
+                        clock = clock, timeCapMs = QuickBudget.TIME_CAP_MS)
                         .run(task, earlier, note)
                     clock.finished(if (RunStop.isStopped(session)) "stopped" else "ended")
                 } finally {

@@ -5,6 +5,7 @@ import app.maya.approvals.Decision;
 import app.maya.approvals.Answer;
 import app.maya.approvals.Commit;
 import app.maya.approvals.CommitGuard;
+import app.maya.lite.SecretMask;
 import app.maya.approvals.CommitKind;
 import app.maya.approvals.Refusals;
 import app.maya.run.RunStop;
@@ -583,7 +584,9 @@ final class Tools {
         for (int i = 0; parts != null && i < parts.length(); i++) {
             JSONObject part = parts.optJSONObject(i);
             if (part == null || !"text".equals(part.optString("type"))) continue;
-            String t = part.optString("text");
+            // AP-1, phone test 11: keys, tokens and card numbers on the screen or a page never reach the model
+            String t = SecretMask.maskText(part.optString("text"));
+            if (!t.equals(part.optString("text"))) part.put("text", t);
             boolean real = t.contains(Untrusted.MARK);
             String[] cut = real ? t.split(java.util.regex.Pattern.quote(Untrusted.MARK), -1) : new String[]{t};
             StringBuilder safe = new StringBuilder();
@@ -752,6 +755,8 @@ final class Tools {
             case "list_apps": return text(listApps());
             case "open_url": return text(openUrlChecked(a.getString("url")));
             case "screenshot": return screenshot();
+            case "save_screenshot": return text(saveScreenshot());
+            case "share_image": return text(shareImage(a));
             case "wait_for": return text(waitFor(a));
             case "do_steps": return text(doSteps(a.getJSONArray("steps")));
             case "routine": return text(routine(a));
@@ -1122,7 +1127,7 @@ final class Tools {
 
     private static final java.util.Set<String> SCREEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "read_screen", "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url",
-            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine"));
+            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine", "save_screenshot", "share_image"));
 
     /** What a working helper (which works like its chat, see Helpers) still may not: what belongs to the chat itself. */
     private static final java.util.Set<String> WORKER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -3884,6 +3889,11 @@ final class Tools {
     }
 
     private JSONObject screenshotOnce() throws Exception {
+        return picture(grabScreen());
+    }
+
+    /** The real screen as a bitmap (the bubble let through meanwhile); throws when Android gives none. */
+    private Bitmap grabScreen() throws Exception {
         svc.setBubblePassThrough(true);
         Thread.sleep(150);
         final CountDownLatch done = new CountDownLatch(1);
@@ -3919,7 +3929,110 @@ final class Tools {
         }
         Bitmap full = shot.get();
         if (full == null) throw new IllegalStateException(error.get() != null ? error.get() : "Screenshot timed out.");
-        return picture(full);
+        return full;
+    }
+
+    /**
+     * AG-1, phone test 11 ("take a screenshot and send it on WhatsApp"): the screen now (or this chat's hidden screen)
+     * saved as a picture in the phone's Pictures/Maya, where the user's gallery shows it, and kept as the share copy
+     * that share_image hands to an app. The answer names both.
+     */
+    private String saveScreenshot() throws Exception {
+        if (!ToolSwitch.onForCaller(svc, "screenshot")) return ToolSwitch.refusal("screenshot");
+        Bitmap full;
+        if (background()) {
+            byte[] jpg = Background.frame(svc, screenKey(), 0, 92);
+            full = jpg == null ? null : android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
+            if (full == null) return "Couldn't take a screenshot: the background screen shows nothing yet.";
+        } else {
+            try {
+                full = grabScreen();
+            } catch (IllegalStateException e) { // too soon after another one: once more, a second later
+                if (!String.valueOf(e.getMessage()).startsWith("Screenshots are rate-limited")) return "Couldn't take a screenshot: " + e.getMessage();
+                Thread.sleep(1100);
+                full = grabScreen();
+            }
+        }
+        String name = "Maya_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date()) + ".jpg";
+        ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+        full.compress(Bitmap.CompressFormat.JPEG, 90, jpg);
+        full.recycle();
+        byte[] bytes = jpg.toByteArray();
+        java.io.File share = FilesProvider.shareFile(svc, name);
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(share)) {
+            out.write(bytes);
+        }
+        String saved = "";
+        try { // the gallery's copy (Pictures/Maya); the share copy works without it
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+            v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Maya");
+            v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+            android.content.ContentResolver cr = svc.getContentResolver();
+            Uri u = cr.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (u != null) {
+                try (java.io.OutputStream o = cr.openOutputStream(u)) {
+                    if (o != null) o.write(bytes);
+                }
+                v.clear();
+                v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                cr.update(u, v, null, null);
+                saved = " Saved in the phone's Pictures/Maya.";
+            }
+        } catch (Exception ignored) {
+        }
+        return "Took a screenshot." + saved + " share name: " + name;
+    }
+
+    /**
+     * AG-1, phone test 11: hands the screenshot (its share name, from save_screenshot) to one app with Android's
+     * share (ACTION_SEND image/jpeg): WhatsApp opens its send screen with it, for the chat of jid when it takes one
+     * (number@s.whatsapp.net), else its own contact list. Nothing is sent by this: the app's Send button is still
+     * tapped on the screen, where Maya's approval card asks (CommitGuard).
+     */
+    private String shareImage(JSONObject a) throws Exception {
+        String name = a.optString("name", "").trim();
+        if (name.isEmpty() || name.contains("/") || name.startsWith(".")) return "Give the screenshot's share name from save_screenshot.";
+        java.io.File f = new java.io.File(new java.io.File(svc.getCacheDir(), "share"), name);
+        if (!f.isFile()) return "Not found: that screenshot isn't kept any more. Take it again with save_screenshot.";
+        Uri u = FilesProvider.shareUri(name);
+        Intent send = new Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, u)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        send.setClipData(ClipData.newRawUri(name, u));
+        String text = a.optString("text", "").trim();
+        if (!text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
+        String pkg = a.optString("package", "").trim();
+        if (!pkg.isEmpty()) send.setPackage(pkg);
+        String jid = a.optString("jid", "").trim();
+        if (!jid.isEmpty()) send.putExtra("jid", jid);
+        final AtomicReference<String> err = new AtomicReference<>();
+        final CountDownLatch started = new CountDownLatch(1);
+        svc.runOnMain(() -> {
+            try {
+                svc.startActivity(send);
+            } catch (android.content.ActivityNotFoundException e) {
+                err.set("Not installed: no app " + (pkg.isEmpty() ? "" : pkg + " ") + "takes a picture on this phone.");
+            } catch (Exception e) {
+                err.set("Couldn't open the app to send the picture: " + e.getMessage());
+            }
+            started.countDown();
+        });
+        started.await(3, TimeUnit.SECONDS);
+        if (err.get() != null) return err.get();
+        Thread.sleep(1800);
+        return "Opened " + (pkg.isEmpty() ? "the app" : frontNameOr(pkg)) + " with the screenshot. Nothing is sent yet: "
+                + "pick the chat if it asks, then tap Send.";
+    }
+
+    /** The app in front's name, or the package given. */
+    private String frontNameOr(String pkg) {
+        try {
+            String n = frontName();
+            return n == null || n.isEmpty() ? pkg : n;
+        } catch (Exception e) {
+            return pkg;
+        }
     }
 
     /**
