@@ -17,7 +17,7 @@ data class UiNode @JvmOverloads constructor(
 )
 
 /** What a tap, a key or a gesture would commit: it can't be taken back once it lands. */
-enum class CommitKind { SEND_TEXT, CALL, PAY, POST, EMAIL }
+enum class CommitKind { SEND_TEXT, CALL, PAY, POST, EMAIL, INSTALL }
 
 /**
  * A commit Maya found: which app, who it goes to (read from the screen, never from the agent: AP-3), the words
@@ -48,6 +48,7 @@ data class Commit(
             CommitKind.POST -> "Post$inApp" + (who?.let { " to $it" } ?: "") + btn + words
             CommitKind.CALL -> "Call " + (who ?: "a number Maya can't read on the screen") + (appName?.let { " from $it" } ?: "") + btn
             CommitKind.PAY -> "Pay or place an order$inApp" + btn + (text?.trim()?.takeIf { it.isNotEmpty() }?.let { ": $it" } ?: "")
+            CommitKind.INSTALL -> "Install an app$inApp" + btn + (text?.trim()?.takeIf { it.isNotEmpty() }?.let { ": $it" } ?: "")
         }
     }
 }
@@ -63,7 +64,7 @@ data class Commit(
  */
 object CommitGuard {
     /** What kind of app a package is. */
-    enum class AppKind { SMS, CHAT, DIALER, EMAIL, SOCIAL, MONEY, OTHER }
+    enum class AppKind { SMS, CHAT, DIALER, EMAIL, SOCIAL, MONEY, STORE, OTHER }
 
     private val SMS_APPS = setOf(
         "com.google.android.apps.messaging", "com.android.mms", "com.android.messaging", "com.samsung.android.messaging",
@@ -94,12 +95,24 @@ object CommitGuard {
         "com.pinterest", "org.joinmastodon.android", "xyz.blueskyweb.app", "com.google.android.youtube",
     )
 
+    /** App stores and Android's installer: their Install button puts a new app on the phone (phone test 11). */
+    private val STORE_APPS = setOf(
+        "com.android.vending", "com.google.android.packageinstaller", "com.android.packageinstaller",
+        "com.samsung.android.packageinstaller", "com.sec.android.app.samsungapps", "com.heytap.market", "com.oppo.market",
+        "com.xiaomi.market", "com.huawei.appmarket", "com.amazon.venezia", "org.fdroid.fdroid", "com.looker.droidify",
+        "com.aurora.store", "com.machiav3lli.fdroid", "app.obtainium", "com.aptoide.pt", "com.apkpure.aegon",
+        "com.uptodown", "com.bbk.appstore", "com.vivo.appstore", "com.oplus.market",
+    )
+    private val STORE_NAME = Regex("""(?i)(packageinstaller|fdroid|droidify|obtainium|aptoide|apkpure|uptodown|appmarket|appstore|""" +
+            """\.market$|\.market\.|samsungapps|appgallery|galaxystore)""")
+
     /** The app's kind by its package; moneyApp: Maya's own money-app check (banks, UPI, wallets: AP-4, AP-5). */
     @JvmStatic
     @JvmOverloads
     fun appKind(pkg: String?, moneyApp: Boolean = false): AppKind = when {
         pkg == null -> AppKind.OTHER
         moneyApp || PaymentText.isUpiApp(pkg) -> AppKind.MONEY
+        pkg in STORE_APPS || STORE_NAME.containsMatchIn(pkg) -> AppKind.STORE
         pkg in SMS_APPS || pkg.endsWith(".mms") || pkg.endsWith(".messaging") -> AppKind.SMS
         pkg in CHAT_APPS -> AppKind.CHAT
         pkg in DIALER_APPS || pkg.endsWith(".dialer") || pkg.endsWith(".incallui") -> AppKind.DIALER
@@ -121,6 +134,7 @@ object CommitGuard {
         AppKind.EMAIL -> "email"
         AppKind.MONEY -> "money"
         AppKind.SOCIAL -> "posting"
+        AppKind.STORE -> "installs"
         AppKind.OTHER -> null
     }
 
@@ -136,6 +150,38 @@ object CommitGuard {
     private val SEND_EN = Regex(
         """(?iu)^[^\p{L}]*send(?: now| message| sms| mms| text| text message| rcs message| rcs| encrypted message|""" +
                 """ end-to-end encrypted message| end-to-end encrypted sms| chat message| reply| button| email| mail)?[^\p{L}]*$"""
+    )
+
+    /**
+     * Phone test 11 (an SMS went as an RCS chat in Google Messages with no card): a messaging app's send button
+     * names how it sends, often with the SIM or the person ("Send RCS message", "Send end-to-end encrypted message
+     * with SIM 1", "Send SMS via Jio", "Send message to Big Friend"). Read at any length (the 40-character cut for
+     * other labels dropped these), in messaging apps only.
+     */
+    private val SEND_TRANSPORT = Regex(
+        """(?iu)^[^\p{L}]*send(?:\s+(?:an?|the|your))?(?:\s+end-to-end)?(?:\s+encrypted)?(?:\s+(?:rcs|sms|mms|chat|text|""" +
+                """whatsapp|signal|telegram|group|voice|media|photo|video|file|attachment))*\s+(?:message|messages|text|sms|mms|""" +
+                """rcs|chat|reply|now)(?![\p{L}])"""
+    )
+
+    /** Any label that starts with the send word: counts as the send button in a messaging app while a message is typed. */
+    private val SEND_WORD = Regex("""(?iu)^[^\p{L}]*send(?![\p{L}])""")
+
+    /** What Google Messages and others print on their send button instead of a name: how it goes, or the SIM. */
+    private val TRANSPORT_TAG = Regex("""(?iu)^[^\p{L}\d]*(?:sms|mms|rcs|chat|text|rcs chat|sim\s?\d|\d)(?:\s?\d)?[^\p{L}\d]*$""")
+
+    /** Ids and names of the buttons beside a compose box that send nothing (attach, emoji, camera, voice note…). */
+    private val NOT_SEND = Regex(
+        """(?iu)(attach|emoji|sticker|gif|camera|gallery|photo|media|mic|voice|record|audio|plus|more|add|keyboard|""" +
+                """location|contact|expand|collapse|back|navigate|cancel|close|delete|clear|search|menu|option|schedule|smart|suggest)"""
+    )
+
+    /** Install words, in an app store or Android's installer only (phone test 11: installing always asks). */
+    private val INSTALL = Regex(
+        """(?iu)^[^\p{L}]*(?:install|install anyway|install app|install update|reinstall|update|update all|update app|get|""" +
+                """download|installieren|aktualisieren|instalar|actualizar|installa|aggiorna|installer|mettre à jour|""" +
+                """установить|обновить|yükle|güncelle|pasang|perbarui|cài đặt|cập nhật|इंस्टॉल करें|इंस्टॉल|अपडेट करें|""" +
+                """நிறுவு|安装|更新|インストール|설치|업데이트|تثبيت|تحديث)$END"""
     )
     private val SEND_OTHER = Regex(
         """(?iu)^[^\p{L}]*(?:भेजें|भेजो|அனுப்பு|పంపు|পাঠান|ಕಳುಹಿಸಿ|അയയ്ക്കുക|envoyer|enviar|senden|absenden|invia|""" +
@@ -197,6 +243,7 @@ object CommitGuard {
     private val CALL_ID = Regex("""(?i)(?:^|[_.:/ -])(?:dialpad_floating_action_button|dial_button|dialbutton|call_button|callbutton|""" +
             """btn_call|call_btn|voice_call|video_call|audio_call|start_call|dial_action_button|floating_call_button|""" +
             """menuitem_call|menu_call|call_icon|dialpad_voice_call_button)(?:$|[_ -])""")
+    private val INSTALL_ID = Regex("""(?i)(?:^|[_.:/ -])(?:install|install_button|ok_button|button_install|update_button)(?:$|[_ -])""")
     private val ORDER_ID = Regex("""(?i)(?:^|[_.:/ -])(?:place_?order|placeyourorder\d*|buy_?now|buynow|checkout|proceed_?to_?checkout|""" +
             """submit_?order|confirm_?order|pay_?now|paynow|pay_button|btn_pay)(?:$|[_ -]|button)""")
 
@@ -210,6 +257,42 @@ object CommitGuard {
         .filter { it.isNotEmpty() && it.length <= 40 && it.split(' ').size <= 6 }
 
     private fun idTail(n: UiNode): String? = n.id?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+
+    /** Every label at any length (up to 120 characters), for the messaging send rules. */
+    private fun longLabels(n: UiNode): List<String> = listOfNotNull(n.text, n.desc).map { it.trim().replace(Regex("""\s+"""), " ") }
+        .filter { it.isNotEmpty() && it.length <= 120 }
+
+    /**
+     * Phone test 11: in a messaging app (texts, chats; mail too) with words typed in its box, is this the button that
+     * sends them? A label that starts with "send" at any length; how it sends or the SIM as its only words ("RCS",
+     * "SMS", "1"); or a button with no words in the box's row (an icon only, no name, no telling id). Without words
+     * in the box, a send label that names how it sends ("Send RCS message with SIM 1").
+     */
+    private fun messagingSend(kind: AppKind, target: List<UiNode>, screen: List<UiNode>, typed: String?): Boolean {
+        if (kind != AppKind.SMS && kind != AppKind.CHAT && kind != AppKind.EMAIL) return false
+        val long = target.flatMap { longLabels(it) }
+        if (long.any { SEND_TRANSPORT.containsMatchIn(it) }) return true
+        // a suggested reply under the last message: one tap sends it (Google Messages)
+        if (kind != AppKind.EMAIL && target.any { n -> idTail(n)?.let { SMART_REPLY_ID.containsMatchIn(it) } == true }) return true
+        if (typed == null) return false
+        if (long.any { SEND_WORD.containsMatchIn(it) }) return true
+        if (kind == AppKind.EMAIL) return false // (a mail's body sits mid-screen: no "row" of its own)
+        if (target.any { it.editable } || long.any { NOT_SEND.containsMatchIn(it) }) return false
+        val ids = target.mapNotNull { idTail(it) }
+        if (ids.any { NOT_SEND.containsMatchIn(it.replace('_', ' ')) }) return false
+        if (long.isNotEmpty() && !long.all { TRANSPORT_TAG.matches(it) }) return false
+        // an icon with no words (or only "RCS", "SMS", "1"): the one in the compose box's row sends
+        val box = screen.filter { it.editable && !it.showingHint && !it.text.isNullOrBlank() }.let { b -> b.firstOrNull { it.focused } ?: b.lastOrNull() }
+        val top = target.firstOrNull { it.clickable }?.top ?: target.first().top
+        return box == null || box.top < 0 || top < 0 || top >= box.top - ROW_SLACK
+    }
+
+    /** Ids of suggested-reply chips, which send their words at one tap. */
+    private val SMART_REPLY_ID = Regex("""(?i)(smart_?reply|suggested_?repl|quick_?reply|reply_?chip|reply_?suggestion|""" +
+            """suggestion_?chip|conversation_?suggestion)""")
+
+    /** How far above a compose box's top edge its row's buttons may start (pixels: a tall icon beside a one-line box). */
+    private const val ROW_SLACK = 160
 
     /**
      * Does a tap on this button commit something? target: the node the tap lands on, the button it belongs to and
@@ -230,10 +313,15 @@ object CommitGuard {
                 || (kind == AppKind.MONEY && (words.any { sendLabel(it) } || ids.any { SEND_ID.containsMatchIn(it) }))
         if (pays) return Commit(CommitKind.PAY, pkg, null, amount(screen), label)
 
+        // 1b. an app store's or the installer's Install (phone test 11: installing always asks, in every mode)
+        if (kind == AppKind.STORE && (words.any { INSTALL.containsMatchIn(it) } || ids.any { INSTALL_ID.containsMatchIn(it) }))
+            return Commit(CommitKind.INSTALL, pkg, null, null, label)
+
         // 2. send, call, post: by the button alone (a chat about money isn't a pay screen)
         val typed = draft(screen)
         val sends = words.any { sendLabel(it) } || ids.any { SEND_ID.containsMatchIn(it) }
                 || (typed != null && words.any { REPLY.containsMatchIn(it) })
+                || messagingSend(kind, target, screen, typed)
         if (sends) {
             val k = when (kind) {
                 AppKind.EMAIL -> CommitKind.EMAIL
@@ -266,6 +354,20 @@ object CommitGuard {
             else -> CommitKind.SEND_TEXT
         }
         return Commit(k, pkg, recipient(k, screen), typed?.takeIf { it.isNotBlank() } ?: draft(screen), "Enter")
+    }
+
+    /** A keyboard key that ends a line or sends: Enter, Return, Send, Go, Done, the return arrow. */
+    private val IME_ENTER = Regex("""(?iu)^[^\p{L}\d]*(?:enter|return|send|go|done|ok|new line|newline|eingabe|entrée|intro|invio|ввод|enter key|""" +
+            """भेजें|發送|发送|送信|전송|↵|⏎|⮐)[^\p{L}\d]*$""")
+
+    /**
+     * Phone test 11: a tap on the keyboard's own Enter or Send key while a messaging app's box has the focus sends the
+     * message as Enter would. keyLabels: the key's words (empty for an unnamed key, which isn't taken for Enter).
+     */
+    @JvmStatic
+    fun imeEnterKey(keyLabels: List<String?>): Boolean {
+        val l = keyLabels.mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        return l.any { IME_ENTER.matches(it) }
     }
 
     private val PROCEED = Regex("""(?iu)^[^\p{L}\d]*(?:continue|proceed|next|confirm|done|submit)?[^\p{L}\d]*$""")

@@ -172,4 +172,110 @@ class CommitGuardTest {
         assertEquals(CommitGuard.AppKind.MONEY, CommitGuard.appKind("com.phonepe.app"))
         assertEquals(CommitGuard.group(CommitGuard.appKind(gm)), CommitGuard.group(CommitGuard.appKind("com.whatsapp")))
     }
+
+    // ------------------------------------------------------------------ phone test 11: an SMS went out as RCS, no card
+
+    /** Google Messages in RCS mode on a dual-SIM phone: a long send name, no id (Compose), "RCS" printed on the button. */
+    private val messagesRcs = listOf(
+        UiNode(id = "$gm:id/conversation_title", text = "Big Friend", top = 80),
+        UiNode(desc = "Navigate up", clickable = true, top = 80),
+        UiNode(text = "Test message from Maya, please ignore", hint = "RCS message", editable = true, focused = true, top = 1880),
+        UiNode(desc = "Add attachment", clickable = true, top = 1890),
+        UiNode(desc = "Send end-to-end encrypted message with SIM 1", clickable = true, top = 1880),
+        UiNode(text = "RCS", top = 1950),
+    )
+
+    @Test
+    fun pt11_rcsSendWithALongNameAsks() {
+        val c = CommitGuard.classify(gm, listOf(messagesRcs[4], messagesRcs[5]), messagesRcs)
+        assertNotNull(c)
+        assertEquals(CommitKind.SEND_TEXT, c!!.kind)
+        assertEquals("Test message from Maya, please ignore", c.text)
+        assertEquals("Big Friend", c.recipient)
+    }
+
+    @Test
+    fun pt11_rcsSendNamesAndComposeTagsAsk() {
+        for (d in listOf("Send RCS message", "Send message", "Send SMS via Jio", "Send encrypted RCS message",
+                "Send message to Big Friend", "Send SMS with SIM 2")) {
+            val btn = UiNode(desc = d, clickable = true, top = 1880)
+            assertEquals(d, CommitKind.SEND_TEXT, CommitGuard.classify(gm, listOf(btn), messagesRcs)?.kind)
+            // named how it sends: asks with nothing readable in the box too
+            if (d != "Send message to Big Friend")
+                assertEquals(d, CommitKind.SEND_TEXT, CommitGuard.classify(gm, listOf(btn), listOf(messagesRcs[0]))?.kind)
+        }
+        val tag = UiNode(id = "Compose:Draft:Send", clickable = true, top = 1880)
+        assertEquals(CommitKind.SEND_TEXT, CommitGuard.classify(gm, listOf(tag), messagesRcs)?.kind)
+    }
+
+    @Test
+    fun pt11_iconOnlyOrTransportTagButtonInTheBoxRowSends() {
+        val unnamed = UiNode(clickable = true, top = 1880)
+        assertEquals(CommitKind.SEND_TEXT, CommitGuard.classify(gm, listOf(unnamed), messagesRcs)?.kind)
+        // only "RCS" or the SIM number on it
+        for (t in listOf("RCS", "SMS", "1")) {
+            assertEquals(t, CommitKind.SEND_TEXT, CommitGuard.classify(gm, listOf(unnamed, UiNode(text = t, top = 1950)), messagesRcs)?.kind)
+        }
+        // the same in WhatsApp, Telegram and Signal
+        for (app in listOf("com.whatsapp", "org.telegram.messenger", "org.thoughtcrime.securesms")) {
+            assertEquals(app, CommitKind.SEND_TEXT, CommitGuard.classify(app, listOf(unnamed), messagesRcs)?.kind)
+        }
+    }
+
+    @Test
+    fun pt11_otherButtonsBesideTheBoxAndAboveItDontSend() {
+        // the attach button, an unnamed picture higher up, the box itself, Navigate up
+        assertNull(CommitGuard.classify(gm, listOf(messagesRcs[3]), messagesRcs))
+        assertNull(CommitGuard.classify(gm, listOf(UiNode(clickable = true, top = 900)), messagesRcs))
+        assertNull(CommitGuard.classify(gm, listOf(messagesRcs[2]), messagesRcs))
+        assertNull(CommitGuard.classify(gm, listOf(messagesRcs[1]), messagesRcs))
+        assertNull(CommitGuard.classify(gm, listOf(UiNode(id = "$gm:id/emoji_button", clickable = true, top = 1880)), messagesRcs))
+        // nothing typed: an unnamed button isn't taken for Send
+        val empty = listOf(messagesRcs[0], UiNode(hint = "RCS message", text = "RCS message", editable = true, showingHint = true, top = 1880))
+        assertNull(CommitGuard.classify(gm, listOf(UiNode(clickable = true, top = 1880)), empty))
+        // an unnamed button in an app that isn't for messages keeps Maya's other rules
+        assertNull(CommitGuard.classify("com.android.chrome", listOf(UiNode(clickable = true, top = 1880)), messagesRcs))
+    }
+
+    @Test
+    fun pt11_suggestedReplySends() {
+        val chip = UiNode(id = "$gm:id/smart_reply_chip", text = "Sounds good", clickable = true, top = 1700)
+        val c = CommitGuard.classify(gm, listOf(chip), listOf(messagesRcs[0]))
+        assertEquals(CommitKind.SEND_TEXT, c?.kind)
+    }
+
+    @Test
+    fun pt11_enterSendsInEveryMessagingApp() {
+        for (app in listOf(gm, "com.whatsapp", "org.telegram.messenger", "org.thoughtcrime.securesms", "com.samsung.android.messaging")) {
+            val c = CommitGuard.enterCommit(app, "hi", messagesRcs)
+            assertEquals(app, CommitKind.SEND_TEXT, c?.kind)
+            assertEquals("hi", c!!.text)
+        }
+    }
+
+    @Test
+    fun pt11_keyboardEnterKeyIsEnter() {
+        for (k in listOf("Enter", "Send", "Go", "Done", "\u21b5", "Return")) assertTrue(k, CommitGuard.imeEnterKey(listOf(k)))
+        for (k in listOf("Search", "a", "Space", "\ud83d\ude00", "Delete")) assertTrue(k, !CommitGuard.imeEnterKey(listOf(k)))
+        assertTrue(!CommitGuard.imeEnterKey(listOf(null, "")))
+    }
+
+    @Test
+    fun pt11_installInAStoreOrTheInstallerAlwaysAsks() {
+        val store = "com.android.vending"
+        val page = listOf(UiNode(text = "WhatsApp Messenger"), UiNode(text = "Install", clickable = true))
+        val c = CommitGuard.classify(store, listOf(page.last()), page)
+        assertEquals(CommitKind.INSTALL, c?.kind)
+        assertTrue(c!!.summary("Google Play Store"), c.summary("Google Play Store").startsWith("Install an app in Google Play Store"))
+        assertEquals(CommitKind.INSTALL, CommitGuard.classify("com.google.android.packageinstaller",
+            listOf(UiNode(id = "com.google.android.packageinstaller:id/ok_button", text = "Install", clickable = true)), emptyList())?.kind)
+        assertEquals(CommitKind.INSTALL, CommitGuard.classify("com.heytap.market", listOf(UiNode(text = "Get", clickable = true)), emptyList())?.kind)
+        // Open and Uninstall don't install; "Install" in another app keeps Maya's other rules
+        assertNull(CommitGuard.classify(store, listOf(UiNode(text = "Open", clickable = true)), page))
+        assertNull(CommitGuard.classify(store, listOf(UiNode(text = "Uninstall", clickable = true)), page))
+        assertNull(CommitGuard.classify("com.example.files", listOf(UiNode(text = "Install", clickable = true)), emptyList()))
+        assertEquals(CommitGuard.AppKind.STORE, CommitGuard.appKind(store))
+        assertEquals("installs", CommitGuard.group(CommitGuard.appKind(store)))
+        assertTrue(Refusals.commitKeys(c).contains("group:installs"))
+    }
 }

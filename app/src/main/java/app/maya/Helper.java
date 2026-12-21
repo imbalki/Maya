@@ -137,8 +137,10 @@ final class Helper {
         String text = "";
         if (trusted.length() > 0) text += "Apps the user set to Trust:\n" + trusted;
         if (Prefs.autonomousDefault(c)) {
-            text += (text.isEmpty() ? "" : "\n") + "The user also trusts every app they haven't set, except messaging, "
-                    + "social, calls, email, shopping, payment and banking apps.\n";
+            text += (text.isEmpty() ? "" : "\n") + "The user also trusts every app they haven't set (messaging and social "
+                    + "apps too), except payment and banking apps, app stores and Settings. Open and use those apps without "
+                    + "asking. Maya itself still asks the user on its card before a message is sent, a call placed, a post "
+                    + "made, a payment or order made, or an app installed, in every app.\n";
         }
         StringBuilder never = new StringBuilder();
         for (Guard.Rule r : Guard.rules(c, "allow")) never.append("- “").append(r.label).append("” in ")

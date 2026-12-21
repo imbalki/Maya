@@ -365,14 +365,16 @@ final class Prefs {
 
     /**
      * The first time an agent acts in an app the user has set no mode for, Maya asks which it gets: Trust or Hard
-     * (see Tools.firstUse). On for a new install, off for one set up before 2.3.11, until the user turns it on.
+     * (see Tools.firstUse). Off unless the user turns it on in Settings (phone test 11: "don't ask for permissions to
+     * access every app"): ordinary apps just work, and sending, calling, paying and installing still ask (CommitGuard).
      */
     static boolean askNewApps(Context c) {
-        return sp(c).getBoolean("ask_new_apps", false);
+        // (earlier builds turned it on by themselves at the end of first setup: only the user's own switch counts)
+        return sp(c).getBoolean("ask_new_apps_by_user", false) && sp(c).getBoolean("ask_new_apps", false);
     }
 
     static void setAskNewApps(Context c, boolean on) {
-        sp(c).edit().putBoolean("ask_new_apps", on).apply();
+        sp(c).edit().putBoolean("ask_new_apps", on).putBoolean("ask_new_apps_by_user", true).apply();
     }
 
     /** Notify when a new Maya release is out (checked about once a day). */
@@ -401,9 +403,12 @@ final class Prefs {
         sp(c).edit().putString("update_notified", v).apply();
     }
 
-    /** First-setup choice: apps the user hasn't set (and that aren't on Hard by default) start on Trust, else Hard. */
+    /**
+     * First-setup choice: apps the user hasn't set (and that aren't on Hard by default) start on Trust, else Hard.
+     * Trust unless the user picked "Ask first" (phone test 11): sending, calling, paying and installing ask anyway.
+     */
     static boolean autonomousDefault(Context c) {
-        return sp(c).getBoolean("autonomous_default", false);
+        return sp(c).getBoolean("autonomous_default", true);
     }
 
     static void setAutonomousDefault(Context c, boolean on) {
@@ -859,8 +864,6 @@ final class Prefs {
     }
 
     static void setOnboarded(Context c, boolean on) {
-        // a new install asks about each new app (see askNewApps); one set up before that existed keeps working as it did
-        if (on && !onboarded(c) && !sp(c).contains("ask_new_apps")) setAskNewApps(c, true);
         sp(c).edit().putBoolean("onboarded", on).apply();
     }
 

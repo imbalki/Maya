@@ -99,14 +99,12 @@ final class Guard {
     /** What the pending approval's confirm said: a message whose text is known must be that one (see takeApproval). */
     private static String approvedText;
 
-    /** Apps that start on "hard limit": messaging, email, social, calls, shopping, payments, banking. */
+    /**
+     * Apps that start on "hard limit" by their package. Phone test 11 ("don't ask for permissions to access every app"):
+     * messaging, social, mail and phone apps start on Trust like any other, since what can't be taken back there
+     * (sending, calling, posting, paying, installing) gets Maya's card in every mode (CommitGuard). The store stays.
+     */
     private static final java.util.Set<String> HARD_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(
-            "com.whatsapp", "com.whatsapp.w4b", "com.google.android.apps.messaging", "com.samsung.android.messaging",
-            "com.android.mms", "org.telegram.messenger", "org.thoughtcrime.securesms", "com.facebook.orca",
-            "com.facebook.katana", "com.instagram.android", "com.snapchat.android", "com.twitter.android",
-            "com.zhiliaoapp.musically", "com.linkedin.android", "com.discord", "com.Slack", "com.viber.voip",
-            "com.google.android.gm", "com.microsoft.office.outlook", "com.yahoo.mobile.client.android.mail",
-            "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.oneplus.dialer",
             "com.android.vending"));
     private static final Pattern HARD_NAME = Pattern.compile(
             "(?i)(bank|banking|pay|wallet|finance|credit|crypto|trading|broker)");
@@ -291,14 +289,14 @@ final class Guard {
         if (label != null && (m = HARD_NAME.matcher(label)).find()) return new String[]{"hard", c.getString(R.string.guard_why_name, m.group(1))};
         try {
             android.content.pm.ApplicationInfo ai = c.getPackageManager().getApplicationInfo(pkg, 0);
-            if (ai.category == android.content.pm.ApplicationInfo.CATEGORY_SOCIAL) return new String[]{"hard", c.getString(R.string.guard_why_social)};
+            // (a social app, WhatsApp and the like, follows the setup choice too: its sends and calls ask anyway)
             if (label == null) {
                 CharSequence l = c.getPackageManager().getApplicationLabel(ai);
                 if (l != null && (m = HARD_NAME.matcher(l)).find()) return new String[]{"hard", c.getString(R.string.guard_why_name, m.group(1))};
             }
         } catch (Exception ignored) {
         }
-        // the rest follow the first-setup choice: work on its own, or ask first
+        // the rest follow the first-setup choice: work on its own (unless the user picked "Ask first"), or ask first
         return Prefs.autonomousDefault(c) ? new String[]{"trust", c.getString(R.string.guard_why_suggested)}
                 : new String[]{"hard", c.getString(R.string.guard_why_setup)};
     }

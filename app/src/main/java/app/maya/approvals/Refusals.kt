@@ -100,6 +100,7 @@ class Refusals {
                 CommitKind.EMAIL -> out += "group:email"
                 CommitKind.PAY -> out += "group:money"
                 CommitKind.POST -> out += "group:posting"
+                CommitKind.INSTALL -> out += "group:installs"
             }
             CommitGuard.whoKey(c.recipient)?.let { out += "to:$it" }
             return out.distinct()

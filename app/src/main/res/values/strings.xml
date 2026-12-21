@@ -154,11 +154,11 @@
     <!-- Guide, step: how much the agent asks before acting. -->
     <string name="onboarding_safety_title">How much should it ask?</string>
     <!-- Ends with a colon: the two options follow. -->
-    <string name="onboarding_safety_text">Messaging, social, shopping, payment and banking apps always need your OK before Maya sends, posts, buys or deletes. For your other apps:</string>
+    <string name="onboarding_safety_text">In every app, Maya asks you before it sends a message, makes a call, posts, pays or installs an app. For everything else:</string>
     <string name="onboarding_safety_ask_title">Ask me first</string>
     <string name="onboarding_safety_ask_text">The agent asks before anything risky, like changing a setting. Safer, but more popups.</string>
     <string name="onboarding_safety_auto_title">Work on its own</string>
-    <string name="onboarding_safety_auto_text">No popups: the agent just does what you asked, like turning on a camera or a light.</string>
+    <string name="onboarding_safety_auto_text">Fewer popups: the agent just does what you asked in your apps, like opening a chat or turning on a light.</string>
     <!-- "Settings → App permissions" = Maya's own screens. "Trust" and "Hard" = names of approval modes; use the same translations as those mode labels. -->
     <string name="onboarding_safety_note">You can change this per app any time: Settings → Safety and approvals → App permissions. Set an app to Trust to let the agent work there without popups, or to Hard so Maya itself asks you.</string>
 
@@ -1833,7 +1833,7 @@
     <!-- Why an app has its mode, in small text under the app's name. Here: the user picked it. -->
     <string name="guard_why_choice">Your choice</string>
     <!-- Maya suggests Hard for this app because of the kind of app it is. -->
-    <string name="guard_why_category">Suggested: messages, social, calls or money</string>
+    <string name="guard_why_category">Suggested: money, app store or settings</string>
     <!-- Maya suggests Hard because the app's name contains a word like bank or pay. %1$s = that word, as found (usually English). -->
     <string name="guard_why_name">Suggested: name has “%1$s”</string>
     <!-- Maya suggests Hard because Android lists the app as a social app. -->

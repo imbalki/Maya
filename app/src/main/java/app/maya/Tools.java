@@ -2712,11 +2712,18 @@ final class Tools {
         firstUse(pkg);
         String mode = mode(pkg);
         if ("trust".equals(mode)) {
-            // AP-6: the user's Never for a contact holds in a trusted app too; Always has nothing to add there
+            // phone test 11: on Trust the agent works on its own, but a button Maya's other words take for a send
+            // (one CommitGuard didn't read as such) still gets the card, as every send does (AP-1). The user's Never
+            // for a contact (AP-6) is checked there too
             if (!Guard.sends(svc, target)) return null;
-            String contact = Guard.contactOnScreen(target);
-            boolean never = Approvals.policy(svc).decide(Approvals.sendText(pkg, contact)) == Decision.BLOCK;
-            return never ? neverText(contact) : null;
+            boolean money = pkg != null && Guard.moneyApp(svc, pkg);
+            AccessibilityNodeInfo box = findFocusedInput();
+            CharSequence typed = box == null || box.isShowingHintText() ? null : box.getText();
+            String said = Guard.riskyLabel(target);
+            // ("Reply" with nothing typed opens a box: it sends nothing yet)
+            if ((typed == null || typed.toString().trim().isEmpty()) && said != null && REPLY_ONLY.matcher(said).matches()) return null;
+            return approveCommit(new Commit(CommitKind.SEND_TEXT, pkg, Guard.contactOnScreen(target),
+                    typed == null ? null : typed.toString(), Guard.buttonLabel(target)), money);
         }
         String label = Guard.buttonLabel(target);
         String app = frontName();
@@ -2759,6 +2766,25 @@ final class Tools {
                 () -> Guard.runRule(svc, str(target.getPackageName())));
     }
 
+    /** Is this node on the keyboard (the input method's window, or the phone's current keyboard app)? */
+    private boolean onKeyboard(AccessibilityNodeInfo n) {
+        try {
+            AccessibilityWindowInfo w = n.getWindow();
+            if (w != null && w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return true;
+        } catch (Exception ignored) {
+        }
+        String pkg = str(n.getPackageName());
+        if (pkg == null) return false;
+        String ime = android.provider.Settings.Secure.getString(svc.getContentResolver(),
+                android.provider.Settings.Secure.DEFAULT_INPUT_METHOD);
+        return ime != null && ime.startsWith(pkg + "/");
+    }
+
+    /** A reply word alone: on Trust it asks only once words are typed. */
+    private static final java.util.regex.Pattern REPLY_ONLY = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(reply|reply all|antworten|répondre|responder|rispondi|ответить|відповісти|जवाब दें|"
+                    + "回复|返信|답장|balas|yanıtla|odpowiedz|beantwoorden|trả lời|رد)[^\\p{L}]*$");
+
     /** commitGuard's answer for a tap that commits nothing: Maya's other rules decide. */
     private static final String NOT_A_COMMIT = new String("not a commit");
 
@@ -2770,6 +2796,25 @@ final class Tools {
      * it isn't one, null when it may go ahead, else why it didn't happen.
      */
     private String commitGuard(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) throws InterruptedException {
+        // phone test 11: the keyboard's own Enter or Send key, while a messaging app's box has the focus, sends the
+        // message as Enter would: the same card (an unnamed key is not taken for Enter)
+        for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
+            if (n == null || !onKeyboard(n)) continue;
+            java.util.List<String> key = new java.util.ArrayList<>();
+            for (app.maya.approvals.UiNode u : Guard.targetNodes(n)) {
+                key.add(u.getText());
+                key.add(u.getDesc());
+            }
+            if (!CommitGuard.imeEnterKey(key)) return NOT_A_COMMIT;
+            AccessibilityNodeInfo field = findFocusedInput();
+            if (field == null || Guard.isMaya(field)) return NOT_A_COMMIT;
+            String fpkg = str(field.getPackageName());
+            boolean money = fpkg != null && Guard.moneyApp(svc, fpkg);
+            if (!inWeb(field) && Guard.searchField(field) && !Guard.browser(svc, field.getPackageName())) return NOT_A_COMMIT;
+            CharSequence typed = field.isShowingHintText() ? null : field.getText();
+            Commit c = CommitGuard.enterCommit(fpkg, typed == null ? null : typed.toString(), Guard.uiNodes(field), money);
+            return c == null ? NOT_A_COMMIT : approveCommit(c, money);
+        }
         for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
             if (n == null || Guard.isMaya(n)) continue;
             String pkg = str(n.getPackageName());

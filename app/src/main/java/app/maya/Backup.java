@@ -73,7 +73,7 @@ final class Backup {
      */
     private static final java.util.Set<String> SAFETY = new java.util.HashSet<>(java.util.Arrays.asList(
             "bg_shell", "bg_shell_ask", "agents_tap_maya", "dev", "autonomous_default", "guard_builtin", "guard_allow",
-            "ssh_server", "remote_session", "codex_remote", "mcp_servers", "ask_new_apps", "tailnet_tools", "outside_background",
+            "ssh_server", "remote_session", "codex_remote", "mcp_servers", "ask_new_apps", "ask_new_apps_by_user", "tailnet_tools", "outside_background",
             "sms_codes", // (whether sms_list shows codes in messages)
             "bg_restart", // (Maya switching Wireless debugging on by itself after a restart)
             "bg_install")); // (installing apps without Android's dialog)
