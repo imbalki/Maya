@@ -51,7 +51,7 @@ class ModelCatalogue(private val c: Context) {
         if (!f.isFile) return null
         if (!anyAge && System.currentTimeMillis() - f.lastModified() > 24 * 3600_000L) return null
         return try {
-            SeedJson.parse(f.readText())
+            SeedJson.parse(f.readText()).filter { HfCatalogueFetcher.keepCached(it) } // LM-1 phone test 4
         } catch (e: Exception) {
             null
         }

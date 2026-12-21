@@ -272,6 +272,25 @@ class HfCatalogueFetcher(private val http: HttpGet = DEFAULT_HTTP, private val r
             return if (small != null && size(small) < size(main) * 0.85) listOf(main, small) else listOf(main)
         }
 
+        /**
+         * LM-1 phone test 4: the same rules as a fresh fetch, for a Hub entry read back from the cache (a cache
+         * written before a rule was added kept a "models-moved" row until the list was fetched again). The cache
+         * keeps no Hub task or tags, so the repo's name stands in for them. Voice entries are kept as they are.
+         */
+        fun keepCached(e: ModelEntry): Boolean {
+            if (e.kind != Kind.LLM) return true
+            val name = e.repo.substringAfter('/')
+            if (NOT_A_MODEL.containsMatchIn(name) || NOT_CHAT.containsMatchIn(name)) return false
+            if (e.files.isEmpty()) return false
+            if (e.files.any { f -> f.path.substringAfterLast('/').let { HELPER.containsMatchIn(it) || quantOf(it) in FULL_PRECISION } }) {
+                return false
+            }
+            if (e.files.any { f -> SKIP_LITERT.containsMatchIn(f.path.substringAfterLast('/')) && f.path.endsWith(".litertlm", true) }) {
+                return false
+            }
+            return plausible(e)
+        }
+
         /** Size check on a finished entry (seed or Hub): its total against the size in its name. */
         fun plausible(e: ModelEntry): Boolean = plausibleSize(e.sizeBytes, paramsOf(e.repo))
 
