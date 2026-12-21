@@ -78,6 +78,16 @@ final class Bubble implements ChatHub.Listener {
      * AP-1, phone test 12: shows the card that waits now on top of the real screen and in a heads-up notification, and
      * takes both down once it ended (answered, or taken down because its task stopped). Cheap: called on every change.
      */
+    /**
+     * AP-1, AP-2: is ApprovalAlert's heads-up notification (with all of the card's answers, ongoing) up for this chat?
+     * Then the lock screen's older notice (Triggers.approvalShown, same tag and id) must not replace it: it had fewer
+     * answers (no Always / Never; no Allow on Android 11) and could be swiped away unanswered.
+     */
+    boolean alertNotifies(String chat) {
+        Card n = alertState.getNotified();
+        return n != null && java.util.Objects.equals(n.chat, chat);
+    }
+
     private void syncAlert() {
         if (root == null) return;
         if (alert == null) alert = new ApprovalAlert(svc);

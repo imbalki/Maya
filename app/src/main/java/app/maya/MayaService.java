@@ -250,7 +250,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             boolean ok = i.getBooleanExtra("ok", false);
             // AP-1: a yes from the lock screen needs the phone unlocked (Android 12+ asks itself; before, it's ignored
             // here and the card waits for an answer on the unlocked phone)
-            if (ok && android.os.Build.VERSION.SDK_INT < 31 && getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+            if (ok && android.os.Build.VERSION.SDK_INT < 31 && getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+                // (the card keeps waiting; say why nothing happened)
+                android.widget.Toast.makeText(MayaService.this, R.string.card_unlock_first, android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
             if (bubble != null) bubble.answerFromNotice(i.getStringExtra("chat"), i.getStringExtra("text"),
                     ok, i.getStringExtra("option"), i.getStringExtra("choice"));
             if (bubble == null || !bubble.confirming()) Triggers.approvalDone(MayaService.this, i.getStringExtra("chat"));
@@ -1376,14 +1380,16 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         String ended = null;
         try {
             java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
-            long end = waitMs == Long.MAX_VALUE ? Long.MAX_VALUE : System.currentTimeMillis() + waitMs;
-            while (ended == null && !done.await(1, TimeUnit.SECONDS)) {
-                // AG-1, AP-1, phone test 10: the user's Stop takes a card that waits down, and its answer is a no
-                if (RunStop.isStopped(McpServer.CALLER_CHAT.get()) || RunStop.isStopped(chat))
-                    ended = RunStop.STOPPED;
-                else if (stale != null && stale.getAsBoolean()) ended = STALE;
-                else if (System.currentTimeMillis() >= end || gone != null && gone.getAsBoolean()) ended = TIMED_OUT;
-            }
+            final String caller = McpServer.CALLER_CHAT.get();
+            // AG-1, AP-1, phone tests 10 and 12: wakes on any answer at once; the user's Stop takes a card that waits
+            // down, and its answer is a no; never a silent no by time unless waitMs says so (CardWait)
+            app.maya.approvals.CardWait.End e = app.maya.approvals.CardWait.await(done, waitMs,
+                    () -> RunStop.isStopped(caller) || RunStop.isStopped(chat),
+                    stale == null ? null : stale::getAsBoolean,
+                    gone == null ? null : gone::getAsBoolean);
+            if (e == app.maya.approvals.CardWait.End.STOPPED) ended = RunStop.STOPPED;
+            else if (e == app.maya.approvals.CardWait.End.STALE) ended = STALE;
+            else if (e == app.maya.approvals.CardWait.End.TIMED_OUT) ended = TIMED_OUT;
         } finally {
             if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
         }

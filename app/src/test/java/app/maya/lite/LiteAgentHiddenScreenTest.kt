@@ -27,17 +27,25 @@ class LiteAgentHiddenScreenTest {
         val contactsMap: Map<String, String> = emptyMap(),
         val call: Direct = Direct.UNSUPPORTED,
         val sms: Direct = Direct.UNSUPPORTED,
+        val approval: Direct = Direct.UNSUPPORTED,
     ) : LitePhone {
         val remembered = mutableSetOf<String>()
         val texts = mutableListOf<Triple<String?, String, String>>()
         var placed = 0
+        var asked = 0
         override fun contacts(name: String) = contactsMap.filterKeys { it.contains(name, true) }.toList()
         override fun international(number: String): String? = null
-        override fun directCall(session: String, label: String, number: String): Direct {
+        override fun approve(session: String, kind: CommsKind, name: String?, number: String, text: String?): Direct {
+            asked++
+            return approval
+        }
+        override fun line(kind: CommsKind): Line =
+            Line(if (kind == CommsKind.CALL) call != Direct.UNSUPPORTED else sms != Direct.UNSUPPORTED)
+        override fun directCall(session: String, label: String, number: String, sim: String?): Direct {
             placed++
             return call
         }
-        override fun directSms(session: String, name: String?, number: String, text: String): Direct {
+        override fun directSms(session: String, name: String?, number: String, text: String, sim: String?): Direct {
             texts += Triple(name, number, text)
             return sms
         }
@@ -146,7 +154,7 @@ class LiteAgentHiddenScreenTest {
             """{"action":"open_app","name":"YouTube"}""", """{"action":"done","answer":"YouTube is open."}"""), FakeLitePhone())
         assertEquals(listOf("open_app", "ask"), p.names())
         val ask = p.calls.first { it.first == "ask" }.second
-        assertEquals("YouTube is locked with your App Lock. Unlock it on the screen, or skip?", ask.getString("question"))
+        assertEquals("YouTube is locked with your App Lock. Unlock it on the screen, use the browser, or skip?", ask.getString("question"))
         assertTrue(r.result.startsWith("YouTube is open."))
     }
 
@@ -195,10 +203,12 @@ class LiteAgentHiddenScreenTest {
     @Test
     fun ap1_directSms_sent_noMessagesAppTaps() {
         val p = Phone(calc)
-        val lp = FakeLitePhone(mapOf("big friend" to "+91 98765 43210"), sms = Direct(Direct.Status.DONE))
+        val lp = FakeLitePhone(mapOf("big friend" to "+91 98765 43210"), sms = Direct(Direct.Status.DONE),
+            approval = Direct(Direct.Status.DONE))
         val r = agent(p, "SMS big friend Test message from Maya", listOf(
             """{"action":"send_sms","contact":"big friend","text":"Test message from Maya, please ignore"}"""), lp)
-        assertTrue(p.names().isEmpty())
+        assertTrue(p.names().isEmpty()) // Maya's own card (approve), then SmsManager: no app, no confirm tool
+        assertEquals(1, lp.asked)
         assertEquals(Triple<String?, String, String>("big friend", "+919876543210", "Test message from Maya, please ignore"), lp.texts.single())
         assertFalse(r.result.startsWith("I couldn't"))
     }
@@ -207,7 +217,7 @@ class LiteAgentHiddenScreenTest {
     fun ap1_directSms_failed_saysWhy_andIsNotTriedAgainInTheApp() {
         val p = Phone(calc)
         val lp = FakeLitePhone(mapOf("big friend" to "+91 98765 43210"),
-            sms = Direct(Direct.Status.FAILED, "The SMS wasn't sent: there is no mobile signal."))
+            sms = Direct(Direct.Status.FAILED, "The SMS wasn't sent: there is no mobile signal."), approval = Direct(Direct.Status.DONE))
         val r = agent(p, "SMS big friend hi", listOf("""{"action":"send_sms","contact":"big friend","text":"hi"}""",
             """{"action":"done","answer":"Sent."}""", """{"action":"done","answer":"Sent."}"""), lp)
         assertFalse(p.names().contains("open_url"))
@@ -217,18 +227,21 @@ class LiteAgentHiddenScreenTest {
     @Test
     fun ap6_directSms_neverForContact_isTheUsersNo() {
         val p = Phone(calc)
-        val lp = FakeLitePhone(mapOf("big friend" to "+91 98765 43210"),
-            sms = Direct(Direct.Status.DENIED, "BLOCKED by Maya: the user chose never to text \u201cbig friend\u201d. Nothing was sent."))
+        val lp = FakeLitePhone(mapOf("big friend" to "+91 98765 43210"), sms = Direct(Direct.Status.DONE),
+            approval = Direct(Direct.Status.DENIED, "BLOCKED by Maya: the user chose never to text \u201cbig friend\u201d. Nothing was sent."))
         val r = agent(p, "SMS big friend hi", listOf("""{"action":"send_sms","contact":"big friend","text":"hi"}"""), lp)
         assertEquals("Stopped: you said no.", r.result)
+        assertTrue(lp.texts.isEmpty())
     }
 
     @Test
     fun ap1_noSmsPermission_usesTheMessagesAppAsBefore() {
         val p = Phone(calc)
         p.on["open_url"] = { "Opened." }
-        val lp = FakeLitePhone(mapOf("big friend" to "+91 98765 43210"), sms = Direct(Direct.Status.NO_PERMISSION))
+        val lp = FakeLitePhone(mapOf("big friend" to "+91 98765 43210"), sms = Direct(Direct.Status.NO_PERMISSION),
+            approval = Direct(Direct.Status.DONE))
         agent(p, "SMS big friend hi", listOf("""{"action":"send_sms","contact":"big friend","text":"hi"}"""), lp)
         assertTrue(p.names().contains("open_url"))
+        assertFalse(p.names().contains("confirm")) // the card was Maya's own, before; Guard takes that OK at Send
     }
 }

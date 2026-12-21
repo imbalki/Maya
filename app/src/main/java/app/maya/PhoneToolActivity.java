@@ -20,7 +20,9 @@ public class PhoneToolActivity extends Activity {
     static final String CLIPBOARD = "clipboard", PHOTO = "photo", LOCATION_PERMISSION = "location",
             CALENDAR_PERMISSION = "calendar", CONTACTS_PERMISSION = "contacts",
             // AP-1, phone test 12: calls and SMS straight from Maya after the user's OK (explained first)
-            CALL_PERMISSION = "call", SMS_PERMISSION = "sms";
+            CALL_PERMISSION = "call", SMS_PERMISSION = "sms",
+            // AP-1, dual-SIM: see the phone's SIMs, when no default SIM is set for calls or texts
+            SIMS_PERMISSION = "sims";
     private static final int REQ = 7;
 
     private static CompletableFuture<Object> pending;
@@ -82,8 +84,20 @@ public class PhoneToolActivity extends Activity {
                             + "the Phone app. Maya still asks you before every call."
                             : "Then a text you approve on Maya's card goes right away, and Maya can tell you if it was "
                             + "sent. Maya still asks you before every text, unless you chose Always for that contact.")
+                    // (with the phone state, to pick the right SIM on a dual-SIM phone)
                     .setPositiveButton("Continue", (d, w) -> requestPermissions(new String[]{call
-                            ? android.Manifest.permission.CALL_PHONE : android.Manifest.permission.SEND_SMS}, REQ))
+                            ? android.Manifest.permission.CALL_PHONE : android.Manifest.permission.SEND_SMS,
+                            android.Manifest.permission.READ_PHONE_STATE}, REQ))
+                    .setNegativeButton("Not now", (d, w) -> finish(false))
+                    .setOnCancelListener(d -> finish(false))
+                    .show();
+        } else if (SIMS_PERMISSION.equals(job)) {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Let Maya see your SIMs?")
+                    .setMessage("Your phone has two SIMs and no default one. Maya can then ask you which SIM to use "
+                            + "for this call or text.")
+                    .setPositiveButton("Continue", (d, w) -> requestPermissions(new String[]{
+                            android.Manifest.permission.READ_PHONE_STATE}, REQ))
                     .setNegativeButton("Not now", (d, w) -> finish(false))
                     .setOnCancelListener(d -> finish(false))
                     .show();

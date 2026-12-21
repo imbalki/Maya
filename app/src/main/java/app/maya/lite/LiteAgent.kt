@@ -198,6 +198,7 @@ class LiteAgent(
                 if (box != null) args.put("element", box.id)
                 plainStep(QuickTools.TYPE, args)
             }
+<<<<<<< HEAD
             // AG-1 (plan point 3): Back and Home, scroll, swipe and find are the screen tools themselves (QuickTools)
             "back", "home" -> {
                 if (a.kind == "home") web = false // (Home leaves the browser for the phone's apps)
@@ -212,6 +213,11 @@ class LiteAgent(
                 val r = use(QuickTools.CONFIRM, JSONObject().put("summary", x.getString("summary")))
                 Outcome(r, denied = !r.trim().startsWith("APPROVED", ignoreCase = true))
             }
+=======
+            "back" -> plainStep("press", JSONObject().put("button", "back"))
+            "scroll" -> plainStep("scroll", JSONObject().put("direction", x.getString("direction")))
+            "ask_ok" -> ownCard(x.getString("summary")) ?: Outcome("APPROVED by the user. Go ahead.")
+>>>>>>> origin/plan-comms
             "call" -> call(x.getString("contact"))
             "send_sms" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = false)
             "whatsapp" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
@@ -291,6 +297,10 @@ class LiteAgent(
                         return false
                     }
                 }
+                AppLock.USE_BROWSER -> { // AG-1, AP-1: the same task goes on in Maya's browser
+                    offered += LiteScreen.norm(app)
+                    return !toBrowser(app, steps)
+                }
                 AppLock.SKIP -> {
                     finish("OK, I skipped this: $app is locked with your App Lock.")
                     return true
@@ -357,10 +367,7 @@ class LiteAgent(
     private fun guarded(label: String, where: String, tap: () -> Outcome): Outcome = when (Fallback.guardTap(label, task)) {
         Fallback.TapRule.NEVER_SIGN_IN -> Outcome(Fallback.NEVER_SIGN_IN, failed = true)
         Fallback.TapRule.NO_CART -> Outcome(Fallback.NO_CART, failed = true)
-        Fallback.TapRule.ASK_FIRST -> {
-            val ok = use("confirm", JSONObject().put("summary", "Tap \"$label\" on $where"))
-            if (!ok.trim().startsWith("APPROVED", ignoreCase = true)) Outcome(ok, denied = true) else tap()
-        }
+        Fallback.TapRule.ASK_FIRST -> ownCard("Tap \"$label\" on $where") ?: tap()
         Fallback.TapRule.OK -> tap()
     }
 
@@ -461,17 +468,30 @@ class LiteAgent(
         return Outcome(r2, failed = tapFailed(r2), denied = userSaidNo(r2))
     }
 
-    /** A call: the user's OK on a card first (every time), then the dialer with the number and its Call button. */
+    /**
+     * A call (AP-1, AP-6): Maya's card first (Only this time / Always with this contact / Never), then the call from
+     * Maya itself with the phone's default SIM (asked which SIM when none is set); without the permission, the dialer
+     * with the number and its Call button (covered by the OK just given).
+     */
     private fun call(contact: String): Outcome {
         val who = resolve(contact) ?: return notFound(contact)
-        val ok = use("confirm", JSONObject().put("summary", "Call ${who.label}"))
-        if (!ok.trim().startsWith("APPROVED", ignoreCase = true)) return Outcome(ok, denied = true)
+        who.stop?.let { return it }
+        approval(CommsKind.CALL, who, null)?.let { return it }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
-        // AP-1, phone test 12: straight from Maya after the OK; the dialer's button only without the permission
-        val direct = phone.directCall(session, who.label, who.number)
-        if (direct.status == Direct.Status.DONE) {
-            emit(event("maya_step").put("text", "Calling ${who.label}."))
-            return Outcome("Calling ${who.label}: the call started.", sent = true)
+        val line = phone.line(CommsKind.CALL)
+        if (line.ready) {
+            val sim = pickSim(CommsKind.CALL, line)
+            if (sim.stop != null) return sim.stop
+            val direct = phone.directCall(session, who.label, who.number, sim.id)
+            when (direct.status) {
+                Direct.Status.DONE -> {
+                    emit(event("maya_step").put("text", "Calling ${who.label}."))
+                    return Outcome("Calling ${who.label}: the call started" + (sim.label?.let { " from $it" } ?: "") + ".", sent = true)
+                }
+                Direct.Status.FAILED -> return Outcome(direct.text, failed = true)
+                Direct.Status.DENIED -> return Outcome(direct.text, denied = true)
+                else -> Unit // the dialer, as before
+            }
         }
         val opened = use("open_url", JSONObject().put("url", "tel:" + who.number))
         if (stepFailed(opened)) return Outcome("Maya couldn't open the phone app: $opened", failed = true)
@@ -484,34 +504,72 @@ class LiteAgent(
     }
 
     /**
-     * A text by SMS or WhatsApp: the conversation opened with the words filled in (Android's smsto: link, WhatsApp's
-     * own link), typed into its box where the app didn't fill them, then its Send button tapped through the tap tool,
-     * where Guard asks the user (AP-6: Only this time / Always with this contact / Never). Sent only when the box
-     * is empty afterwards.
+     * A text by SMS or WhatsApp (AP-1, AP-2, AP-6): Maya's card first, with the exact words (Only this time / Always
+     * with this contact / Never). An SMS then goes from Maya itself (SmsManager, the default SIM or the one the user
+     * picks), and Android says whether it went. WhatsApp (and an SMS without the permission) opens the conversation
+     * with the words filled in (WhatsApp's own link, or smsto:), types them where the app didn't, and taps Send on
+     * the user's screen; the OK just given covers that tap. Sent only when the box is empty afterwards.
      */
     private fun sendText(contact: String, text: String, whatsapp: Boolean): Outcome {
         val who = resolve(contact) ?: return notFound(contact)
-        if (!whatsapp) { // AP-1, AP-6, phone test 12: straight from Maya after its card, where the permission is given
-            val d = phone.directSms(session, who.name, who.number, text)
-            when (d.status) {
-                Direct.Status.DONE -> {
-                    emit(event("maya_step").put("text", "Sent to ${who.label}."))
-                    return Outcome("Sent to ${who.label}: \"$text\" (Android confirmed it was sent).", sent = true)
-                }
-                Direct.Status.DENIED -> return Outcome(d.text, denied = true)
-                Direct.Status.CHANGES -> return Outcome(d.text, failed = true)
-                Direct.Status.FAILED -> return Outcome(d.text, failed = true)
-                Direct.Status.NO_PERMISSION, Direct.Status.UNSUPPORTED -> Unit // the Messages app, as before
+        who.stop?.let { return it }
+        val kind = if (whatsapp) CommsKind.WHATSAPP else CommsKind.SMS
+        var intl: String? = null
+        if (whatsapp) {
+            intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
+            if (intl == null || WhatsAppLink.number(intl) == null) {
+                return Outcome("WhatsApp needs ${who.label}'s number with its country code (like +91…). Give the number that way.", failed = true)
             }
         }
-        val url = if (whatsapp) {
-            val intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
-                ?: return Outcome("WhatsApp needs ${who.label}'s number with its country code (like +91…). Give the number that way.", failed = true)
-            "whatsapp://send?phone=" + intl.filter { it.isDigit() } + "&text=" + enc(text)
-        } else "smsto:" + who.number + "?body=" + enc(text)
-        val opened = use("open_url", JSONObject().put("url", url))
+        // (no card of Maya's here, as in tests: Guard asks at the app's Send button; a direct SMS asks first below)
+        var asked = false
+        val card = phone.approve(session, kind, who.name, intl ?: who.number, text)
+        when (card.status) {
+            Direct.Status.DONE -> asked = true
+            Direct.Status.DENIED -> return Outcome(card.text, denied = true)
+            Direct.Status.CHANGES -> return Outcome(card.text, failed = true)
+            else -> Unit
+        }
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        if (!whatsapp) {
+            val line = phone.line(CommsKind.SMS)
+            if (line.ready) {
+                if (!asked) {
+                    val ok = use("confirm", JSONObject().put("summary", CommsCard.text(kind, who.label, text)))
+                    if (!ok.trim().startsWith("APPROVED", ignoreCase = true)) return Outcome(ok, denied = true)
+                }
+                val sim = pickSim(CommsKind.SMS, line)
+                if (sim.stop != null) return sim.stop
+                val d = phone.directSms(session, who.name, who.number, text, sim.id)
+                when (d.status) {
+                    Direct.Status.DONE -> {
+                        emit(event("maya_step").put("text", "Sent to ${who.label}."))
+                        return Outcome("Sent to ${who.label}: \"$text\" (Android confirmed it was sent" +
+                            (sim.label?.let { ", from $it" } ?: "") + ").", sent = true)
+                    }
+                    Direct.Status.DENIED -> return Outcome(d.text, denied = true)
+                    Direct.Status.CHANGES, Direct.Status.FAILED -> return Outcome(d.text, failed = true)
+                    Direct.Status.NO_PERMISSION, Direct.Status.UNSUPPORTED -> Unit // the Messages app, as before
+                }
+            }
+        }
+        val url = if (whatsapp) WhatsAppLink.build(intl!!, text)!! else "smsto:" + who.number + "?body=" + enc(text)
+        var opened = use("open_url", JSONObject().put("url", url))
+        if (whatsapp && stepFailed(opened)) {
+            // WhatsApp's web link opens the same chat where its own link isn't handled
+            val again = use("open_url", JSONObject().put("url", WhatsAppLink.web(intl!!, text)!!))
+            if (!stepFailed(again)) opened = again
+        }
         if (stepFailed(opened)) {
             return Outcome(if (whatsapp) "WhatsApp didn't open. Is it installed? ($opened)" else "Messages didn't open: $opened", failed = true)
+        }
+        // the Send tap happens on the user's own screen, where they see it (and WhatsApp reads blank when hidden)
+        if (HiddenScreen.onHidden(opened)) {
+            use("use_real_screen", JSONObject().put("why", "the message is sent on the user's screen, where they see it"))
+            hidden = false
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+            opened = use("open_url", JSONObject().put("url", url))
+            if (stepFailed(opened)) return Outcome("The chat didn't open on your screen: $opened", failed = true)
         }
         var s = look()
         if (whatsapp && s.front?.pkg?.contains("whatsapp") == false && !s.unreadable) {
@@ -533,18 +591,86 @@ class LiteAgent(
         } else Outcome(READ_MARK + "Sent to ${who.label}: \"$text\".", sent = true)
     }
 
-    private data class Who(val name: String?, val number: String) {
+    /**
+     * The user's OK for a call (AP-1, AP-6) on Maya's own card; null when approved, else what stops it. Where Maya has
+     * no card of its own (tests), the confirm tool asks.
+     */
+    private fun approval(kind: CommsKind, who: Who, text: String?): Outcome? {
+        val d = phone.approve(session, kind, who.name, who.number, text)
+        return when (d.status) {
+            Direct.Status.DONE -> null
+            Direct.Status.DENIED -> Outcome(d.text, denied = true)
+            Direct.Status.CHANGES -> Outcome(d.text, failed = true)
+            else -> {
+                val ok = use("confirm", JSONObject().put("summary", CommsCard.text(kind, who.label, text)))
+                if (ok.trim().startsWith("APPROVED", ignoreCase = true)) null else Outcome(ok, denied = true)
+            }
+        }
+    }
+
+    /**
+     * AP-1: the user's OK on Maya's own card (no "trusted app" shortcut, which the confirm tool has); null when approved,
+     * else what stops it. Where Maya has no card of its own (tests), the confirm tool asks.
+     */
+    private fun ownCard(summary: String): Outcome? {
+        val d = phone.confirm(session, summary)
+        return when (d.status) {
+            Direct.Status.DONE -> null
+            Direct.Status.CHANGES -> Outcome(d.text, failed = true)
+            Direct.Status.DENIED -> Outcome(d.text, denied = true)
+            else -> {
+                val ok = use("confirm", JSONObject().put("summary", summary))
+                if (ok.trim().startsWith("APPROVED", ignoreCase = true)) null else Outcome(ok, denied = true)
+            }
+        }
+    }
+
+    private data class SimPick(val id: String? = null, val label: String? = null, val stop: Outcome? = null)
+
+    /** AP-1, AG-1: the phone's default SIM, the only one, or (dual-SIM with no default) the one the user picks. */
+    private fun pickSim(kind: CommsKind, line: Line): SimPick = when (val c = Sims.choose(line.sims)) {
+        Sims.Choice.UseSystem -> SimPick()
+        is Sims.Choice.Use -> SimPick(c.sim.id, if (line.sims.size > 1) c.sim.label else null)
+        is Sims.Choice.Ask -> {
+            val q = Sims.question(kind)
+            emit(event("maya_step").put("text", q))
+            val r = use("ask", JSONObject().put("question", q).put("options", JSONArray(Sims.options(c.sims))))
+            val sim = Sims.answer(r, c.sims)
+            when {
+                stopped() -> SimPick(stop = Outcome(RunStop.STOPPED, denied = true))
+                sim == null -> SimPick(stop = Outcome("No SIM was chosen, so nothing was sent or called. ($r)", failed = true))
+                else -> SimPick(sim.id, sim.label)
+            }
+        }
+    }
+
+    private data class Who(val name: String?, val number: String, val stop: Outcome? = null) {
         val label: String get() = if (name == null) number else "$name ($number)"
     }
 
-    /** A number as it was given, or the contact's number (its exact name first). Null when none is found. */
+    /**
+     * AG-1, AP-2: a number as it was given, or the one contact the name points to. With several, Maya asks which
+     * one (never picks for the user); [Who.stop] then says why it stopped. Null when nobody is found.
+     */
     private fun resolve(contact: String): Who? {
         val c = contact.trim()
-        if (looksLikeNumber(c)) return Who(null, c.filter { it.isDigit() || it == '+' })
-        val found = phone.contacts(c)
-        if (found.isEmpty()) return null
-        val exact = found.firstOrNull { LiteScreen.norm(it.first) == LiteScreen.norm(c) } ?: found.first()
-        return Who(exact.first, exact.second.filter { it.isDigit() || it == '+' })
+        if (looksLikeNumber(c)) return Who(null, ContactMatch.digits(c))
+        return when (val m = ContactMatch.pick(c, phone.contacts(c))) {
+            ContactMatch.Match.None -> null
+            is ContactMatch.Match.One -> Who(m.name, m.number)
+            is ContactMatch.Match.Many -> {
+                val q = ContactMatch.question(c, m)
+                emit(event("maya_step").put("text", q))
+                val r = use("ask", JSONObject().put("question", q).put("options", JSONArray(ContactMatch.options(m))))
+                val p = ContactMatch.answer(r, m)
+                when {
+                    stopped() -> Who(null, "", Outcome(RunStop.STOPPED, denied = true))
+                    p == null -> Who(null, "", Outcome("The user didn't pick one of the contacts named \"$c\", so nothing was sent " +
+                        "or called. Ask them for the full name or the number. ($r)", failed = true))
+                    else -> Who(p.first, p.second)
+                }
+            }
+        }
     }
 
     private fun notFound(contact: String) = Outcome(
@@ -780,6 +906,14 @@ class LiteAgent(
     }
 }
 
+/** AP-1, AG-1: what [LitePhone.line] found: Maya may call or text itself, and the phone's SIMs (empty: one, or not known). */
+data class Line(val ready: Boolean, val sims: List<Sims.Sim> = emptyList()) {
+    companion object {
+        @JvmField
+        val NONE = Line(false)
+    }
+}
+
 /** AG-1, phone test 9: what the light helper needs of the phone besides its tools (contacts, number formats). */
 interface LitePhone {
     /** Contacts whose name matches [name], as (name, number); empty when none, or when the user didn't allow it. */
@@ -789,16 +923,34 @@ interface LitePhone {
     fun international(number: String): String?
 
     /**
-     * AP-1, phone test 12: places the call itself (Android's call intent), after the user's OK on the card (asked
-     * before this). NO_PERMISSION or UNSUPPORTED: Maya taps the Phone app instead.
+     * AP-1, AP-2, AP-6: Maya's own card for this call or text (Only this time / Always with this contact / Never, or
+     * the user's stored choice for [name]), shown on the real screen and in a notification until answered or stopped.
+     * Asked directly, never through the confirm tool (whose "trusted app" shortcut must not cover a call or a text).
+     * DONE: approved (the next app button for it is covered once); DENIED / CHANGES: not approved; UNSUPPORTED: no
+     * card here (tests): the agent uses the confirm tool, or Guard asks at the app's button.
      */
-    fun directCall(session: String, label: String, number: String): Direct = Direct.UNSUPPORTED
+    fun approve(session: String, kind: CommsKind, name: String?, number: String, text: String?): Direct = Direct.UNSUPPORTED
+
+    /** AP-1: a plain yes/no card from Maya itself (a cart or buy button the user asked for). UNSUPPORTED as above. */
+    fun confirm(session: String, summary: String): Direct = Direct.UNSUPPORTED
 
     /**
-     * AP-1, AP-6, phone test 12: sends the SMS itself (SmsManager), after its own card (Only this time / Always with
-     * this contact / Never, or the user's stored choice for [name]), and says whether Android sent it.
+     * AP-1, AG-1: can Maya call or text itself (the permission, asked once and explained first), and from which SIMs
+     * (with the phone's default marked)? Not ready: Maya uses the Phone or Messages app instead.
      */
-    fun directSms(session: String, name: String?, number: String, text: String): Direct = Direct.UNSUPPORTED
+    fun line(kind: CommsKind): Line = Line.NONE
+
+    /**
+     * AP-1, phone test 12: places the call itself (Android's call intent, or Telecom with the chosen [sim]), after the
+     * user's OK on the card (asked before this). NO_PERMISSION or UNSUPPORTED: Maya taps the Phone app instead.
+     */
+    fun directCall(session: String, label: String, number: String, sim: String?): Direct = Direct.UNSUPPORTED
+
+    /**
+     * AP-1, phone test 12: sends the SMS itself (SmsManager, from [sim] when given) after the user's OK on the card
+     * (asked before this), and says whether Android sent it.
+     */
+    fun directSms(session: String, name: String?, number: String, text: String, sim: String?): Direct = Direct.UNSUPPORTED
 
     /** PC-2, phone test 12: was this app (its package, or its name) found blank on the hidden screen before? */
     fun hiddenScreenFails(app: String): Boolean = false
