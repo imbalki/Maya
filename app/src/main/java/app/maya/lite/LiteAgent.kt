@@ -1,6 +1,7 @@
 package app.maya.lite
 
 import app.maya.run.RunStop
+import app.maya.run.ScreenGate
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -61,6 +62,9 @@ class LiteAgent(
     private var sawApp = false
     /** Apps told about once this run (HiddenScreen.NOTE). */
     private val movedApps = mutableSetOf<String>()
+
+    /** PC-5, phone test 13: a screen tool said Maya's accessibility service isn't connected: the task ends. */
+    private var screenGone = false
 
     /** The task goes on in the browser now (tests). */
     val inBrowser: Boolean get() = web
@@ -126,6 +130,8 @@ class LiteAgent(
                 clock?.actionDone(action.kind)
                 // AG-1, phone test 10: Stop during the step (a card that waited, a tap): nothing more after it
                 if (stopped()) return stop()
+                // PC-5, phone test 13: no accessibility service: nothing more can work; the user is told how to fix it
+                if (screenGone) return finish(ScreenGate.CHAT_TEXT)
                 steps += LitePrompt.Step(compact(action), tidy(out.text))
                 if (out.denied) return finish("Stopped: you said no.")
                 lastFailed = out.failed
@@ -796,6 +802,7 @@ class LiteAgent(
         } catch (e: Exception) {
             ""
         }
+        if (ScreenGate.isNotConnected(raw)) screenGone = true
         val s = LiteScreen.parse(raw)
         lastRaw = raw
         screen = s
@@ -810,7 +817,7 @@ class LiteAgent(
         if (stopped()) return RunStop.STOPPED
         emit(toolUse(name, args))
         return try {
-            tool(name, args)
+            tool(name, args).also { if (ScreenGate.isNotConnected(it)) screenGone = true }
         } catch (e: Exception) {
             "ERROR: " + (e.message ?: e.javaClass.simpleName)
         }

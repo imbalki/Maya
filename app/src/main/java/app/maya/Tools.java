@@ -507,6 +507,13 @@ final class Tools {
         // a run being killed, or one the light helper had queued), and no approval card shows for it
         String stopped = RunStop.refusal(McpServer.CALLER_CHAT.get());
         if (stopped != null) return text(stopped);
+        // PC-5, phone test 13: without the accessibility service a screen tool did nothing yet said it was done
+        String gone = app.maya.run.ScreenGate.SCREEN_TOOLS.contains(name)
+                ? app.maya.run.ScreenGate.refusal(name, svc.isConnected()) : null; // (asks Android only for these)
+        if (gone != null) {
+            AccessNotice.tell(svc, null); // (a notification that opens Accessibility at Maya; the agent tells the chat)
+            return text(gone).put("isError", true);
+        }
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
         // call is then one arrival and one report by its agent, and the two are told apart (see ChatHub.ownStep)
         if ("team".equals(name) || "team_change".equals(name)) {

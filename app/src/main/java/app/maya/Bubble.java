@@ -263,7 +263,24 @@ final class Bubble implements ChatHub.Listener {
         applyEnabled();
     }
 
+    /**
+     * PC-5, phone test 13: applies lp to the bubble's window. It crashed Maya ("not attached to window manager") when
+     * a question card opened the panel while the service had lost its connection and Android had taken the window
+     * away. Now: the window is updated when it's there, added again when it's gone, and false when neither works
+     * (the caller then leaves the panel closed; the card's notification and its chat still take the answer).
+     */
+    boolean relayout() {
+        if (root == null || lp == null || removed) return false; // (taken down on purpose: never back by itself)
+        // added: its parent is the window's root (null once Android took the window away)
+        return app.maya.ui.WindowSafe.relayout(root.getParent() != null, () -> wm.updateViewLayout(root, lp),
+                () -> wm.addView(root, lp), null);
+    }
+
+    /** remove() took the bubble down (the service ended, or a new bubble took over): relayout adds nothing back. */
+    private boolean removed;
+
     void remove() {
+        removed = true;
         if (alert != null) alert.hideOverlay();
         if (arcs != null) {
             try {
@@ -1139,7 +1156,7 @@ final class Bubble implements ChatHub.Listener {
                 int h = Math.max(dp(220), usable().bottom - dp(8) - loc[1]);
                 if (Math.abs(h - lp.height) <= 1) return;
                 lp.height = h;
-                wm.updateViewLayout(root, lp);
+                relayout();
             }
         });
     }
@@ -1153,7 +1170,7 @@ final class Bubble implements ChatHub.Listener {
         } else {
             applyCollapsedParams();
         }
-        wm.updateViewLayout(root, lp);
+        relayout();
         updateThumb();
         if (expanded) {
             fitPanelHeight();
@@ -1212,7 +1229,11 @@ final class Bubble implements ChatHub.Listener {
         }
         applyExpandedParams();
         Voice.prepare(svc); // so the mic is quick
-        wm.updateViewLayout(root, lp);
+        if (!relayout()) { // PC-5, phone test 13: the bubble's window is gone (the service lost its connection)
+            expanded = false; // (a card stays answerable from its notification and in its chat)
+            svc.marks().setPanelOpen(false);
+            return;
+        }
         fitPanelHeight();
         boolean right = Prefs.bubblePos(svc)[0] != 0;
         panel.setPivotX(headButtons != null ? lp.width / 2f : right ? lp.width : 0); // chat heads: from Maya's face
@@ -1251,7 +1272,7 @@ final class Bubble implements ChatHub.Listener {
         root.setPaddingRelative(0, 0, 0, 0);
         root.addView(collapsed);
         applyCollapsedParams();
-        wm.updateViewLayout(root, lp);
+        relayout();
         applyEnabled();
         popIn();
         if (themeDirty) restyle();
@@ -1321,6 +1342,9 @@ final class Bubble implements ChatHub.Listener {
         // PC-1, phone test 9: it sat on the "Type code" button of Maya's pairing notification. Away while that
         // notification waits and while the notification shade is open, unless the user opened its panel
         if ((noticePending || shadeOpen) && !expanded) show = false;
+        // phone test 13: it covered Maya's own switch on the phone's Accessibility settings page; away there and on
+        // Maya's own permission screens, unless the user opened its panel (a card's notification still asks)
+        if (permissionPage && !expanded) show = false;
         boolean wasHidden = root.getVisibility() != View.VISIBLE;
         root.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show && wasHidden && !expanded) popIn();
@@ -1348,6 +1372,15 @@ final class Bubble implements ChatHub.Listener {
     void setNoticePending(boolean on) {
         if (noticePending == on) return;
         noticePending = on;
+        applyEnabled();
+    }
+
+    /** Phone test 13: the phone's Accessibility settings (or one of Maya's permission screens) is in front. */
+    private boolean permissionPage;
+
+    void setPermissionPage(boolean on) {
+        if (permissionPage == on) return;
+        permissionPage = on;
         applyEnabled();
     }
 
@@ -1537,7 +1570,7 @@ final class Bubble implements ChatHub.Listener {
                     if (svc.paused()) hiddenInPause = true;
                     HiddenNotice.show(svc, svc.paused()); // (with Resume while paused: no pill shows it now)
                     applyCollapsedParams();
-                    wm.updateViewLayout(root, lp);
+                    relayout();
                     applyEnabled();
                     head.setScaleX(1f);
                     head.setScaleY(1f);
@@ -1569,7 +1602,7 @@ final class Bubble implements ChatHub.Listener {
             lp.x = Math.round(x0 + (x - x0) * f);
             lp.y = Math.round(y0 + (y - y0) * f);
             try {
-                wm.updateViewLayout(root, lp);
+                relayout();
             } catch (Exception ignored) {
             }
             followWaves();
@@ -1672,7 +1705,7 @@ final class Bubble implements ChatHub.Listener {
         lp.flags = (lp.flags & ~(WindowManager.LayoutParams.FLAG_DIM_BEHIND | WindowManager.LayoutParams.FLAG_BLUR_BEHIND))
                 | dimFlags();
         try {
-            wm.updateViewLayout(root, lp);
+            relayout();
         } catch (Exception ignored) {
         }
     }
@@ -3025,7 +3058,7 @@ final class Bubble implements ChatHub.Listener {
         }
         if (expanded) {
             applyExpandedParams();
-            wm.updateViewLayout(root, lp);
+            relayout();
             if (!on) fitPanelHeight();
         }
     }
@@ -3555,7 +3588,7 @@ final class Bubble implements ChatHub.Listener {
         }
         if (!expanded) {
             try {
-                wm.updateViewLayout(root, lp);
+                relayout();
             } catch (Exception ignored) {
             }
         }
@@ -4707,7 +4740,7 @@ final class Bubble implements ChatHub.Listener {
                         if (wasOver && windowAnim != null) windowAnim.cancel();
                         lp.x = x;
                         lp.y = y;
-                        wm.updateViewLayout(root, lp);
+                        relayout();
                         followWaves();
                         feedArcs();
                     }
@@ -4743,7 +4776,7 @@ final class Bubble implements ChatHub.Listener {
                         animateWindowTo(edgeX, y, 340, new OvershootInterpolator(1.4f), () -> {
                             Prefs.saveBubblePos(svc, right ? 1 : 0, lp.y);
                             applyCollapsedParams();
-                            wm.updateViewLayout(root, lp);
+                            relayout();
                             followWaves();
                             updateThumb();
                         });

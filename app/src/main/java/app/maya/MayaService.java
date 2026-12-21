@@ -30,7 +30,21 @@ import java.util.concurrent.atomic.AtomicReference;
 public class MayaService extends AccessibilityService implements McpServer.Handler {
     private static volatile MayaService instance;
 
-    private final Handler main = new Handler(Looper.getMainLooper());
+    /**
+     * The main thread's handler for everything Maya posts. Phone test 13: an exception in one posted step (a card
+     * drawn while the bubble's window was gone) ended the process, and Android then reported the service as
+     * malfunctioning. Such an exception is logged and the step is skipped; Maya and its service stay up.
+     */
+    private final Handler main = new Handler(Looper.getMainLooper()) {
+        @Override
+        public void dispatchMessage(android.os.Message msg) {
+            try {
+                super.dispatchMessage(msg);
+            } catch (RuntimeException e) {
+                android.util.Log.e("Maya", "a step on the main thread failed (skipped)", e);
+            }
+        }
+    };
     private Bubble bubble;
     /** "Answer calls for me" (off by default): who's calling, with Answer, Decline and a text back. */
     private CallWatch callWatch;
@@ -95,74 +109,171 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
     };
 
+    /**
+     * Phone test 13 (Narzo 20, Android 11): the service was reported as malfunctioning right after an update and Android
+     * never connected it. onServiceConnected did all of Maya's start on the main thread in one go (reading chats and
+     * settings from disk, drawing the bubble, the tools server, call watching, permission screens), and any exception
+     * on the main thread ended the whole process, which Android counts as the service crashing. Now (PC-5):
+     * - onServiceConnected only marks the service connected and returns at once;
+     * - disk work (settings, chats, the tools server's tokens) runs on a background thread first;
+     * - the UI part runs after, on the main thread, each step on its own (one that fails is logged, the others go on),
+     *   with what is not needed at once (call watching, return-after-grant) a moment later;
+     * - an exception in anything posted to the main handler is logged, never a crash (see main);
+     * - a watchdog logs the main thread's stack when it is blocked for seconds while starting (tag "Maya").
+     */
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        instance = this;
-        Prefs.setAccessWanted(this, true); // the user has it on (see restoreAccess)
-        Theme.load(this);
-        orientation = getResources().getConfiguration().orientation;
-        Models.set("claude", Prefs.claudeModels(this));
-        Models.setClaudeDefault(Prefs.claudeDefault(this));
-        Models.set("codex", Prefs.codexModels(this));
-        Models.set("opencode", Prefs.opencodeModels(this));
-        Models.set("agy", Prefs.agyModels(this));
-        Models.set("grok", Prefs.grokModels(this));
-        Models.set("copilot", Prefs.copilotModels(this));
-        Models.set("pi", Prefs.piModels(this));
-        Models.set("vibe", Prefs.vibeModels(this));
-        Models.set("muse", Prefs.museModels(this));
-        new Thread(() -> Attachments.cleanup(this)).start();
-        new Thread(() -> { // the services saved in Maya: the key saved per agent by earlier builds, then fresh model lists
-            Providers.migrate(this);
-            Providers.rewrite(this); // fields added by this build, before any run reads them
-            OnPhone.sync(this); // models on this phone as this build lists them (a context size changed)
-            OnPhone.killOrphans(); // an engine left by Maya's earlier process holds GBs
-            McpServers.rewrite(this);
-            Providers.refresh(this);
-        }, "providers").start();
-        tools = new Tools(this);
-        autoPause = new AutoPause(this);
-        marks = new Marks(this);
-        bubble = new Bubble(this);
-        control = new ControlIndicator(this);
-        ChatHub.get(this).addListener(workNotice);
-        workNotice.update(); // (clears one left by a process that was killed mid-run)
-        bubble.show();
-        McpServer.load(this); // the tokens of runs that outlived an earlier process of Maya's
-        if (server != null) server.stop(); // (connected again without a destroy: the old server's loop ends first)
-        server = new McpServer(Prefs.token(this), this);
-        server.start();
+        final long t0 = android.os.SystemClock.uptimeMillis();
+        unbound = false;
+        destroyed = false;
+        final int gen = ++startGen;
+        android.util.Log.i(TAG, "startup: service connected, preparing off the main thread");
+        StartupWatchdog.watch(main, 15_000);
+        Thread prep = new Thread(() -> {
+            // settings and chats from disk: the first read of a large preferences file, or many chats, took seconds
+            step("settings", () -> {
+                Prefs.accessWanted(this);
+                Prefs.onboarded(this);
+            });
+            step("chats", () -> ChatHub.get(this));
+            step("tools tokens", () -> McpServer.load(this)); // the tokens of runs that outlived an earlier process
+            main.post(() -> {
+                if (gen != startGen || destroyed) return; // (disconnected, or connected again, meanwhile)
+                startUi();
+                android.util.Log.i(TAG, "startup: ready after " + (android.os.SystemClock.uptimeMillis() - t0) + " ms");
+            });
+        }, "maya-start");
+        prep.setPriority(Thread.NORM_PRIORITY + 1);
+        prep.start();
+    }
 
-        // Hide the bubble on the lock screen.
-        IntentFilter f = new IntentFilter();
-        f.addAction(Intent.ACTION_SCREEN_OFF);
-        f.addAction(Intent.ACTION_SCREEN_ON);
-        f.addAction(Intent.ACTION_USER_PRESENT);
-        registerReceiver(lockReceiver, f);
-        // The same from the screen itself. A background chat's display has a power state of its own, and while one is
-        // up Android may not announce that the real screen went off: the bubble would then stay on the lock screen.
-        getSystemService(android.hardware.display.DisplayManager.class).registerDisplayListener(screenListener, main);
-        // Approve and Deny on an approval's notification (the lock screen's way to answer a card)
-        IntentFilter cards = new IntentFilter(Triggers.ACTION_CARD);
-        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(cardReceiver, cards, Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(cardReceiver, cards);
-        bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
-        if (callWatch != null) callWatch.stop();
-        callWatch = new CallWatch(this);
-        callWatch.refresh();
+    private static final String TAG = "Maya";
+    /** onServiceConnected's count: a start that a newer one or a destroy overtook doesn't finish (startUi). */
+    private int startGen;
+    private volatile boolean unbound, destroyed, uiReady;
+
+    /** Runs one start step: how long it took is logged, and an exception is logged instead of ending Maya. */
+    private static void step(String name, Runnable r) {
+        long t = android.os.SystemClock.uptimeMillis();
+        try {
+            r.run();
+        } catch (Throwable e) {
+            android.util.Log.e(TAG, "startup: " + name + " failed", e);
+        }
+        long ms = android.os.SystemClock.uptimeMillis() - t;
+        if (ms > 100) android.util.Log.w(TAG, "startup: " + name + " took " + ms + " ms");
+        else android.util.Log.d(TAG, "startup: " + name + " " + ms + " ms");
+    }
+
+    /**
+     * Is the accessibility service connected and working now: started, not unbound or destroyed, and Android still
+     * has its connection (getServiceInfo is null once that is gone)? Screen tools refuse without it (ScreenGate).
+     */
+    boolean isConnected() {
+        if (!uiReady || unbound || destroyed || instance != this) return false;
+        try {
+            return getServiceInfo() != null;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** The service is connected and working (see isConnected). */
+    static boolean connected() {
+        MayaService s = instance;
+        return s != null && s.isConnected();
+    }
+
+    /** The UI part of the start (main thread), after the disk work: see onServiceConnected. */
+    private void startUi() {
+        instance = this;
+        step("prefs", () -> {
+            Prefs.setAccessWanted(this, true); // the user has it on (see restoreAccess)
+            Theme.load(this);
+            orientation = getResources().getConfiguration().orientation;
+        });
+        step("models", () -> {
+            Models.set("claude", Prefs.claudeModels(this));
+            Models.setClaudeDefault(Prefs.claudeDefault(this));
+            Models.set("codex", Prefs.codexModels(this));
+            Models.set("opencode", Prefs.opencodeModels(this));
+            Models.set("agy", Prefs.agyModels(this));
+            Models.set("grok", Prefs.grokModels(this));
+            Models.set("copilot", Prefs.copilotModels(this));
+            Models.set("pi", Prefs.piModels(this));
+            Models.set("vibe", Prefs.vibeModels(this));
+            Models.set("muse", Prefs.museModels(this));
+        });
+        new Thread(() -> step("attachments", () -> Attachments.cleanup(this)), "maya-attachments").start();
+        new Thread(() -> { // the services saved in Maya: the key saved per agent by earlier builds, then fresh model lists
+            step("providers migrate", () -> Providers.migrate(this));
+            step("providers rewrite", () -> Providers.rewrite(this)); // fields added by this build, before any run reads them
+            step("on-phone sync", () -> OnPhone.sync(this)); // models on this phone as this build lists them
+            step("on-phone orphans", OnPhone::killOrphans); // an engine left by Maya's earlier process holds GBs
+            step("mcp servers", () -> McpServers.rewrite(this));
+            step("providers refresh", () -> Providers.refresh(this));
+        }, "providers").start();
+        step("tools", () -> {
+            tools = new Tools(this);
+            autoPause = new AutoPause(this);
+            marks = new Marks(this);
+        });
+        step("bubble", () -> {
+            if (bubble != null) { // (connected again without a destroy: the old one's windows go first)
+                try {
+                    bubble.remove();
+                } catch (Exception ignored) {
+                }
+            }
+            bubble = new Bubble(this);
+            control = new ControlIndicator(this);
+            ChatHub.get(this).addListener(workNotice);
+            workNotice.update(); // (clears one left by a process that was killed mid-run)
+            bubble.show();
+        });
+        step("tools server", () -> {
+            if (server != null) server.stop(); // (connected again without a destroy: the old server's loop ends first)
+            server = new McpServer(Prefs.token(this), this);
+            server.start();
+        });
+        step("receivers", () -> {
+            // Hide the bubble on the lock screen.
+            IntentFilter f = new IntentFilter();
+            f.addAction(Intent.ACTION_SCREEN_OFF);
+            f.addAction(Intent.ACTION_SCREEN_ON);
+            f.addAction(Intent.ACTION_USER_PRESENT);
+            registerReceiver(lockReceiver, f);
+            // The same from the screen itself. A background chat's display has a power state of its own, and while one
+            // is up Android may not announce that the real screen went off: the bubble would then stay on the lock screen.
+            getSystemService(android.hardware.display.DisplayManager.class).registerDisplayListener(screenListener, main);
+            // Approve and Deny on an approval's notification (the lock screen's way to answer a card)
+            IntentFilter cards = new IntentFilter(Triggers.ACTION_CARD);
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(cardReceiver, cards, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(cardReceiver, cards);
+            if (bubble != null) bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
+        });
+        uiReady = true;
+        AccessNotice.clear(this); // (connected again: the "turn on Maya" notification goes)
+        // not needed in the first second: after the service is up (each on its own; a failure is logged)
+        main.postDelayed(() -> step("call watch", () -> {
+            if (instance != this) return;
+            if (callWatch != null) callWatch.stop();
+            callWatch = new CallWatch(this);
+            callWatch.refresh();
+        }), 1500);
         if (!Prefs.onboarded(this)) main.postDelayed(this::showGuide, 600);
         // UX-4, phone test 7: a screen that sent the user to turn this service on comes back by itself
-        app.maya.ui.permission.ReturnAfterGrant.accessibilityOn(this);
+        step("return after grant", () -> app.maya.ui.permission.ReturnAfterGrant.accessibilityOn(this));
         main.postDelayed(() -> RemoteSession.ensure(this), 4000);
         main.postDelayed(() -> SshServer.ensure(this), 4000);
         main.postDelayed(() -> CodexRemote.ensure(this), 4000);
         main.postDelayed(updateCheck, 20_000);
-        Schedules.serviceStarted(this); // scheduled tasks' alarms, again after an update or a restart
-        WarmUp.start(this); // the on-phone engine reads an agent's saved instructions again after an update
-        Events.start(this); // and the events that start them (charger, Wi-Fi, Bluetooth, the day's first unlock)
-        HiddenMute.check(this); // apps an earlier Maya silenced on a hidden screen are heard again
-        DebugLock.start(this); // Wireless debugging back on when the phone switches it off
+        step("schedules", () -> Schedules.serviceStarted(this)); // scheduled tasks' alarms, again after an update or a restart
+        step("warm up", () -> WarmUp.start(this)); // the on-phone engine reads an agent's saved instructions again
+        step("events", () -> Events.start(this)); // and the events that start them (charger, Wi-Fi, Bluetooth, first unlock)
+        step("hidden mute", () -> HiddenMute.check(this)); // apps an earlier Maya silenced on a hidden screen are heard again
+        step("debug lock", () -> DebugLock.start(this)); // Wireless debugging back on when the phone switches it off
         // background mode's helper, when the phone was restarted and the user asked for that (not right away: the
         // phone is still busy starting up, and Wi-Fi may not be there yet)
         main.postDelayed(() -> Background.afterRestart(this), 20_000);
@@ -309,6 +420,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
         android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();
         CharSequence pkg = root == null ? null : root.getPackageName();
+        // phone test 13: the bubble away from the phone's Accessibility settings (Maya's switch) and Maya's own
+        // permission screens (see PermissionPage)
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getClassName() != null) {
+            frontClass = event.getClassName().toString();
+        }
+        checkPermissionPage(root, pkg == null ? null : pkg.toString(), app == null ? null : app.getTitle());
         // Maya's own windows don't count (the text cursor's handle over the bubble is one)
         if (pkg == null || pkg.toString().equals(getPackageName())) return;
         String front = pkg.toString();
@@ -318,6 +435,41 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             marks.clear("LEFT: the user switched to another app before doing it.");
         }
         frontApp = front;
+    }
+
+    /** The class of the front window's screen (its last state change), for checkPermissionPage. */
+    private String frontClass;
+    /** Maya's own permission screens open now (MayaApp counts them). */
+    private static int ownPermissionScreens;
+
+    /** One of Maya's own screens that send the user to a permission started (+1) or stopped (-1). Main thread. */
+    static void ownPermissionScreen(int by) {
+        ownPermissionScreens = Math.max(0, ownPermissionScreens + by);
+        MayaService s = instance;
+        if (s != null && s.bubble != null) s.bubble.setPermissionPage(s.onSettingsPermission || ownPermissionScreens > 0);
+    }
+
+    private boolean onSettingsPermission;
+
+    /** Is a page where the user turns Maya on in front (PermissionPage)? The bubble keeps away then. */
+    private void checkPermissionPage(android.view.accessibility.AccessibilityNodeInfo root, String pkg, CharSequence title) {
+        boolean on = false;
+        if (root != null && app.maya.ui.permission.PermissionPage.isSettings(pkg)) {
+            java.util.List<String> texts = new java.util.ArrayList<>();
+            collectTexts(root, texts, new int[]{0});
+            on = app.maya.ui.permission.PermissionPage.isMayaPermissionPage(pkg, frontClass,
+                    title == null ? null : title.toString(), texts, getString(R.string.app_name));
+        }
+        if (pkg != null && !pkg.equals(getPackageName())) onSettingsPermission = on; // (Maya's own windows: no change)
+        bubble.setPermissionPage(onSettingsPermission || ownPermissionScreens > 0);
+    }
+
+    /** Some of a page's texts (at most 150 nodes looked at), for checkPermissionPage. */
+    private static void collectTexts(android.view.accessibility.AccessibilityNodeInfo n, java.util.List<String> out, int[] seen) {
+        if (n == null || seen[0]++ > 150) return;
+        CharSequence t = n.getText();
+        if (t != null && t.length() > 0 && t.length() < 200) out.add(t.toString());
+        for (int i = 0; i < n.getChildCount(); i++) collectTexts(n.getChild(i), out, seen);
     }
 
     private String toast;
@@ -378,6 +530,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     @Override
     public boolean onUnbind(Intent intent) {
+        unbound = true; // (screen tools refuse from now on: isConnected)
+        uiReady = false;
         Prefs.setAccessWanted(this, false);
         return super.onUnbind(intent);
     }
@@ -512,6 +666,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     @Override
     public void onDestroy() {
+        destroyed = true;
+        uiReady = false;
+        startGen++; // (a start still preparing doesn't finish)
         try {
             Background.stopWifiWait(this);
             Events.stop(this);

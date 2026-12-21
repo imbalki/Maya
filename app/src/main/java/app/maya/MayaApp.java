@@ -21,11 +21,18 @@ public class MayaApp extends Application {
             @Override
             public void onActivityStarted(android.app.Activity a) {
                 if (a instanceof androidx.activity.ComponentActivity) Screen.started(a);
+                // phone test 13: the bubble keeps off Maya's own permission screens
+                if (app.maya.ui.permission.PermissionPage.isOwnPermissionScreen(a.getClass().getSimpleName())) {
+                    MayaService.ownPermissionScreen(1);
+                }
             }
 
             @Override
             public void onActivityStopped(android.app.Activity a) {
                 if (a instanceof androidx.activity.ComponentActivity) Screen.stopped(a);
+                if (app.maya.ui.permission.PermissionPage.isOwnPermissionScreen(a.getClass().getSimpleName())) {
+                    MayaService.ownPermissionScreen(-1);
+                }
             }
 
             @Override

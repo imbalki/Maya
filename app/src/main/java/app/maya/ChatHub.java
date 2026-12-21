@@ -718,8 +718,9 @@ final class ChatHub {
         // the phone tools live in Maya's accessibility service: without it the agent can't reach them and its run
         // ends a few seconds in, which looked like Maya's Linux had failed. Said as what it is (issue #54).
         // (before Auto picks a route: a message refused here must not move the chat to another agent)
-        if (MayaService.get() == null) {
-            MayaService.restoreAccess(app); // dropped by Android: back on for the next message, where Maya may
+        // (PC-5, phone test 13: also a service that is there but not connected: it said done and did nothing)
+        if (!MayaService.connected()) {
+            if (MayaService.get() == null) MayaService.restoreAccess(app); // dropped by Android: back on for the next message, where Maya may
             return app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
                     : R.string.hub_accessibility_off);
         }
@@ -1620,7 +1621,7 @@ final class ChatHub {
         liteBefore(ses);
         boolean fresh = ses.handover != null || ses.reseed;
         String err = null;
-        if (MayaService.get() == null) err = app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
+        if (!MayaService.connected()) err = app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
                 : R.string.hub_accessibility_off);
         if (err == null) err = autoLaunch(ses, autoText(ses, fromName, fresh, same), fresh, hold);
         if (err == null) return;
