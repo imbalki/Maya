@@ -152,10 +152,10 @@ class FirstRunActivity : ComponentActivity() {
         }
     }
 
-    /** End of the tour: Home, running the chosen first task if there is one. */
+    /** End of the tour: Home, with the chosen first task in its message box (sent when the user presses Send). */
     private fun finishTour(task: Suggestion?) {
         FirstRunPrefs.markDone(this)
-        startActivity(if (task != null) HomeActivity.runIntent(this, task.text, task.id) else HomeActivity.open(this))
+        startActivity(if (task != null) HomeActivity.fillIntent(this, task.text, task.id) else HomeActivity.open(this))
         overridePendingTransition(0, 0)
         finish()
     }

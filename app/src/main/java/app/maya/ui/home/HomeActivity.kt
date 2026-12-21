@@ -25,6 +25,9 @@ import app.maya.ui.theme.MayaTheme
  */
 class HomeActivity : ComponentActivity() {
     private var text by mutableStateOf("")
+
+    /** The suggestion the box was filled from (UX-5), so Send checks its switches first; null once the box is empty. */
+    private var picked by mutableStateOf<String?>(null)
     private var running by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,9 +43,12 @@ class HomeActivity : ComponentActivity() {
             MayaTheme {
                 HomeScreen(
                     text = text,
-                    onTextChange = { text = it },
+                    onTextChange = {
+                        text = it
+                        if (it.isBlank()) picked = null
+                    },
                     running = running,
-                    onSuggestion = { run(it.text, it.needs, it.purpose, it.id) },
+                    onSuggestion = ::fill, // (phone test 10: fills the box only; Send runs it)
                     onSend = ::sendTyped,
                     onMic = { LegacyBridge.talk(this) },
                     onHelp = { startActivity(FirstRunActivity.replay(this)) },
@@ -65,17 +71,40 @@ class HomeActivity : ComponentActivity() {
         running = LegacyBridge.runningCount(this)
     }
 
-    /** A task handed over: from the tour's last screen, or back from the permission guide. */
+    /**
+     * A task handed over: from the tour's last screen (it fills the box: the user presses Send, phone test 10), or back
+     * from the permission guide after the user pressed Send (it runs).
+     */
     private fun handle(i: Intent?) {
+        i?.getStringExtra(EXTRA_FILL_TASK)?.let { task ->
+            i.removeExtra(EXTRA_FILL_TASK) // (once)
+            val s = Suggestions.byId(i.getStringExtra(EXTRA_SUGGESTION))
+            if (s != null) fill(s) else text = task
+            return
+        }
         val task = i?.getStringExtra(EXTRA_RUN_TASK) ?: return
         i.removeExtra(EXTRA_RUN_TASK) // (once)
         val s = Suggestions.byId(i.getStringExtra(EXTRA_SUGGESTION))
         run(task, s?.needs ?: emptySet(), s?.purpose, s?.id)
     }
 
+    /** UX-5, phone test 10: a suggestion's tap puts its words in the box; nothing is sent until the user presses Send. */
+    private fun fill(s: Suggestion) {
+        val f = Suggestions.tap(s)
+        text = f.text
+        picked = f.suggestionId
+    }
+
     private fun sendTyped() {
         val t = text.trim()
         if (t.isEmpty()) return
+        val s = Suggestions.picked(t, picked)
+        if (s != null) { // (filled from a suggestion: the switches it needs first, UX-3)
+            text = ""
+            picked = null
+            run(t, s.needs, s.purpose, s.id)
+            return
+        }
         if (LegacyBridge.sendToChat(this, t)) text = ""
     }
 
@@ -106,6 +135,15 @@ class HomeActivity : ComponentActivity() {
     companion object {
         const val EXTRA_RUN_TASK = "run_task"
         const val EXTRA_SUGGESTION = "suggestion"
+        const val EXTRA_FILL_TASK = "fill_task"
+
+        /** Opens Home with [task] in its message box, for the user to edit and send (the tour's first task). */
+        @JvmStatic
+        fun fillIntent(c: Context, task: String, suggestionId: String?): Intent =
+            Intent(c, HomeActivity::class.java)
+                .putExtra(EXTRA_FILL_TASK, task)
+                .putExtra(EXTRA_SUGGESTION, suggestionId)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         /** Opens Home (the one that's open, if any) and runs [task] there. */
         @JvmStatic

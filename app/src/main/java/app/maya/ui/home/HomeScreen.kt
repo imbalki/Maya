@@ -6,12 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -54,7 +57,7 @@ fun TileTone.colors(): Pair<Color, Color> = when (this) {
     TileTone.AMBER -> MayaTints.AmberSoft to MayaTints.AmberLine
 }
 
-/** A suggestion as a card: its tile and its words. Tapping runs it. */
+/** A suggestion as a card: its tile and its words. Tapping it is the caller's (Home: fills the message box, UX-5). */
 @Composable
 fun SuggestionCard(s: Suggestion, onClick: () -> Unit) {
     val (bg, line) = s.tone.colors()
@@ -75,6 +78,7 @@ fun SuggestionCard(s: Suggestion, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     text: String,
@@ -132,7 +136,9 @@ fun HomeScreen(
                 color = MayaColors.Ink,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-            for (s in Suggestions.home) SuggestionCard(s) { onSuggestion(s) }
+            // UX-5, phone test 10: a tap only fills the box below. While the keyboard is up the suggestions step aside, so
+            // none slides into the place where the box sits when the keyboard goes down (a mis-tap there started tasks)
+            if (!WindowInsets.isImeVisible) for (s in Suggestions.home) SuggestionCard(s) { onSuggestion(s) }
             if (running > 0) {
                 Row(
                     Modifier

@@ -76,3 +76,7 @@ Plain words on everyday screens: no technical terms such as API, MCP or model fi
 - The bubble covered a Start button in Maya's own screens: it now keeps out of every Maya screen (the Compose ones too, counted through the app's activity callbacks), also before Maya's first reply.
 - The bubble's new-chat list wrapped "free · limited" one word per line: badges are one line now, and a long agent name is cut with "…" instead.
 - Red error text is a polite live region, so TalkBack reads it when it shows or changes (`Ui.text` with the error colour; the Models page's space warning).
+
+### Phone test 10 (2026-12-21)
+
+- **UX-5 / AP-1:** one tap on a Home suggestion ("Tell someone I'm late") started a real task; a mis-tap did so three times. A suggestion now only fills the message box (the user edits it and presses Send; Send still checks the switches it needs, UX-3), the tour's first task does the same, and the suggestions step aside while the keyboard is up, so none slides into where the box sits when the keyboard goes down. Tests: `ChipTapTest.ux5_*`, `ux3_*`.

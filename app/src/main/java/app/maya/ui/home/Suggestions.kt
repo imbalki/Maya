@@ -37,4 +37,19 @@ object Suggestions {
     )
 
     fun byId(id: String?): Suggestion? = (home + firstTask).firstOrNull { it.id == id }
+
+    /**
+     * UX-5, AP-1, phone test 10: a tap on a suggestion only fills the message box with its words (a mis-tap started real
+     * tasks three times); the user edits them and presses Send. Nothing is ever sent by the tap.
+     */
+    fun tap(s: Suggestion): BoxFill = BoxFill(s.text, s.id, send = false)
+
+    /**
+     * What Send does with the box: the suggestion the box was filled from (its switches are checked first, UX-3),
+     * as long as the box still holds words; null for a message the user typed themselves.
+     */
+    fun picked(text: String, pickedId: String?): Suggestion? = if (text.isBlank()) null else byId(pickedId)
 }
+
+/** The message box after a suggestion's tap: [text] to edit, the suggestion's [suggestionId], and [send] (never). */
+data class BoxFill(val text: String, val suggestionId: String, val send: Boolean)
