@@ -142,53 +142,95 @@ final class McpServer {
         }
     }
 
-    private final ExecutorService pool = Executors.newCachedThreadPool();
+    // phone test (crash): accessibility off and on again stopped this server (pool shut down) while its accept loop
+    // still ran and handed the next connection to the dead pool: RejectedExecutionException. Each start makes a new
+    // pool and a new generation; a loop of an older generation ends by itself, and a refused hand-over closes the
+    // connection instead of crashing (PC-5)
+    private volatile ExecutorService pool = Executors.newCachedThreadPool();
     private volatile ServerSocket socket;
     private volatile boolean running;
+    private final java.util.concurrent.atomic.AtomicInteger generation = new java.util.concurrent.atomic.AtomicInteger();
 
     McpServer(String token, Handler handler) {
         this.token = token;
         this.handler = handler;
     }
 
-    void start() {
+    synchronized void start() {
+        if (pool.isShutdown()) pool = Executors.newCachedThreadPool();
         running = true;
-        Thread t = new Thread(this::acceptLoop, "maya-mcp");
+        final int gen = generation.incrementAndGet();
+        Thread t = new Thread(() -> acceptLoop(gen), "maya-mcp");
         t.setDaemon(true);
         t.start();
-        Thread tn = new Thread(this::tailnetLoop, "maya-mcp-tailnet");
+        Thread tn = new Thread(() -> tailnetLoop(gen), "maya-mcp-tailnet");
         tn.setDaemon(true);
         tn.start();
     }
 
-    void stop() {
+    synchronized void stop() {
         running = false;
-        try {
-            if (socket != null) socket.close();
-            if (tailnetSocket != null) tailnetSocket.close();
-        } catch (IOException ignored) {
-        }
+        generation.incrementAndGet();
+        closeQuietly(socket);
+        closeQuietly(tailnetSocket);
         pool.shutdownNow();
     }
 
-    private void acceptLoop() {
-        while (running) {
+    private static void closeQuietly(java.io.Closeable c) {
+        try {
+            if (c != null) c.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    /** This loop's generation is still the server's own, and the server runs. */
+    private boolean live(int gen) {
+        return running && generation.get() == gen;
+    }
+
+    /**
+     * Hands a connection to the pool; false (and the connection closed) when the pool is shut down: the server is
+     * stopping, or was stopped and started again with a new pool.
+     */
+    private boolean submit(int gen, Socket s, boolean tailnet) {
+        if (!live(gen)) {
+            closeQuietly(s);
+            return false;
+        }
+        try {
+            pool.execute(() -> handle(s, tailnet));
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            closeQuietly(s);
+            return false;
+        }
+    }
+
+    private void acceptLoop(int gen) {
+        while (live(gen)) {
+            ServerSocket ss = null;
             try {
-                ServerSocket ss = new ServerSocket();
+                ss = new ServerSocket();
                 ss.setReuseAddress(true);
                 ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT));
                 socket = ss;
-                while (running) {
+                if (!live(gen)) return; // stopped while binding
+                while (live(gen)) {
                     final Socket s = ss.accept();
-                    pool.execute(() -> handle(s));
+                    if (!submit(gen, s, false) && !live(gen)) return;
                 }
             } catch (IOException e) {
-                if (!running) return;
+                if (!live(gen)) return;
                 Log.w(TAG, "server error, retrying", e);
                 try {
                     Thread.sleep(2000);
                 } catch (InterruptedException ie) {
                     return;
+                }
+            } finally {
+                if (!live(gen)) {
+                    if (socket == ss) socket = null;
+                    closeQuietly(ss);
                 }
             }
         }
@@ -202,8 +244,8 @@ final class McpServer {
      * The same port on the phone's Tailscale address, while the user has "Phone tools on Tailscale" on and a paired
      * computer: it follows the address (Tailscale off, another address) and closes when the switch goes off.
      */
-    private void tailnetLoop() {
-        while (running) {
+    private void tailnetLoop(int gen) {
+        while (live(gen)) {
             java.net.InetAddress at = Tailnet.address(MayaApp.context());
             if (at == null) {
                 pause(5000);
@@ -214,10 +256,10 @@ final class McpServer {
                 ss.bind(new InetSocketAddress(at, PORT));
                 ss.setSoTimeout(5000);
                 tailnetSocket = ss;
-                while (running && at.equals(Tailnet.address(MayaApp.context()))) {
+                while (live(gen) && at.equals(Tailnet.address(MayaApp.context()))) {
                     try {
                         final Socket s = ss.accept();
-                        pool.execute(() -> handle(s, true));
+                        if (!submit(gen, s, true) && !live(gen)) break;
                     } catch (java.net.SocketTimeoutException again) {
                         // look at the address and the switch again
                     }
