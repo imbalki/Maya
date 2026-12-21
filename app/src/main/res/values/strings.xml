@@ -2321,7 +2321,7 @@
     <string name="helper_of">Sub-agent of “%1$s”</string>
     <string name="helper_this_chat">This chat</string>
     <!-- "USB debugging" is Android's name of that developer option: use the name this language's Android shows. -->
-    <string name="background_usb_note">Maya also turns on USB debugging. With it, the helper keeps running when Wi-Fi drops and Android switches Wireless debugging off. Leave it on.</string>
+    <string name="background_usb_note">Where the phone allows it, Maya also turns on USB debugging. With it, the helper keeps running when Wi-Fi drops and Android switches Wireless debugging off. Leave it on.</string>
     <string name="background_security">Wireless debugging lets paired devices control this phone. Maya pairs only itself, on this phone, and its helper listens only here.</string>
     <!-- Note in the chat when a step needs the user and the app moves from the background screen to the real one. -->
     <string name="background_brought">Moved to your screen: this step needs you. Background mode is off for this chat now.</string>
@@ -3067,6 +3067,11 @@
     <string name="conn_opencode_free">OpenCode’s free models</string>
     <string name="conn_fact_opencode_get">A changing list of models, each free for a limited time.</string>
     <string name="conn_fact_opencode_account">No account and no sign-in: they work once OpenCode is installed.</string>
+    <!-- Phone test 7: the Free tab's card for the model that runs in Maya itself (Settings → Models) -->
+    <string name="conn_phone_model">Model on this phone</string>
+    <string name="conn_fact_phone_model_get">The model you started in Models. Slower than online models, and it works only while it runs.</string>
+    <string name="conn_fact_phone_model_account">No account, no sign-in and no key: OpenCode uses it once it\'s installed.</string>
+    <string name="conn_phone_model_start">Start a model</string>
     <string name="conn_fact_opencode_privacy">Some of the free models keep what you send and use it to improve the model. OpenCode’s Zen page says which.</string>
     <string name="conn_agy_free">Antigravity’s free plan</string>
     <string name="conn_fact_agy_get">Google’s $0 plan, with a quota that refills every week. In Maya’s own use it stopped after about 300 requests and came back about a week later. Google sets the quota and can change it.</string>
@@ -3481,7 +3486,7 @@
     <string name="team_started_busy">The team is on. The leader was still working, so it gets its follow-up questions with its next step.</string>
     <string name="team_started_busy_agent">The team is on. The leader was still working, so the agent and model you picked for it weren’t changed (change them in the header once it’s done).</string>
     <string name="team_carry_on">%1$s answered: the leader carries on.</string>
-    <string name="background_type_code">Maya hasn’t picked up the pairing code. If “Pair device with pairing code” is open, keep it open and type its 6-digit code here.</string>
+    <string name="background_type_code">Maya couldn’t read the code. Type the 6-digit code and port shown in “Pair with device” (under IP address &amp; Port), for example 482913 192.168.1.7:37555. Keep that window open while you type.</string>
     <string name="background_no_code">It isn’t open yet</string>
     <string name="takeover_nothing">Nothing is open on its hidden screen.</string>
     <string name="takeover_bar_title">You have %1$s’s screen</string>

@@ -1117,6 +1117,7 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
         if (expanded) return;
+        hub.adoptDefault(sessions.current); // (AG-1, phone test 7: not "New Claude Code chat" without Claude Code)
         Sessions.Session call = CodexLive.session(); // during a live call the bubble opens its chat (unless a chat
         if (call != null && call != sessions.current && pendingConfirm == null) hub.select(call); // asks for an OK)
         expanded = true;
@@ -1240,6 +1241,9 @@ final class Bubble implements ChatHub.Listener {
         boolean show = talkLocked || (!locked && (((Prefs.bubbleEnabled(svc) || controlling) && !inMaya) || expanded
                 || (pendingConfirm != null && !cardListed)
                 || (svc.paused() && !hiddenInPause) || talkListening)); // (it listens: it stays till that's done)
+        // PC-1, phone test 7: while Maya itself works in Settings (background mode's set-up) the bubble covered the
+        // switch it had to tap. It stays away then, unless it has something to ask or the user opened it
+        if (outOfWay && !expanded && pendingConfirm == null && !talkListening && !talkLocked) show = false;
         boolean wasHidden = root.getVisibility() != View.VISIBLE;
         root.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show && wasHidden && !expanded) popIn();
@@ -1251,6 +1255,15 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private boolean locked, controlling;
+    /** Maya works in Settings itself for a moment (see setOutOfWay). */
+    private boolean outOfWay;
+
+    /** PC-1: out of the way while Maya walks Settings (background mode's set-up and Start now); back after. */
+    void setOutOfWay(boolean on) {
+        if (outOfWay == on) return;
+        outOfWay = on;
+        applyEnabled();
+    }
     /** Dragged onto ✕ while paused: it stays hidden until this pause ends (see applyEnabled). */
     private boolean hiddenInPause;
 

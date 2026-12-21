@@ -82,11 +82,11 @@ The prompt offers three answers: Only this time (send now, ask next time), Alway
 
 | ID | State | Date | Evidence |
 |---|---|---|---|
-| PC-1 | todo | | |
+| PC-1 | built, unit-tested; needs phone test | 2026-12-21 | Phone test 7 fixes below; `PairingTextTest.pc1_*` (code and port from every window, typed code and port) |
 | PC-2 | todo | | |
 | PC-3 | todo | | |
 | PC-4 | todo | | |
-| PC-5 | todo | | |
+| PC-5 | in progress | 2026-12-21 | Empty /event requests ignored quietly (`EventBodyTest.pc5_*`); tool listing not yet phone-tested |
 | PC-6 | todo | | |
 | AP-1 | built, needs phone test | 2026-12-20 | ApprovalPolicyTest.ap1_everyRiskyKindAsksByDefault; pay taps now always ask (Tools.guard) |
 | AP-2 | todo | | |
@@ -94,3 +94,13 @@ The prompt offers three answers: Only this time (send now, ask next time), Alway
 | AP-4 | todo | | |
 | AP-5 | built, unit-tested | 2026-12-20 | PaymentTextTest.ap5_* (₹/Rs/INR, UPI labels and pay screens, UPI apps); Guard.payTap; needs phone test |
 | AP-6 | built, unit-tested | 2026-12-20 | ApprovalPolicyTest.ap6_*, ContactRuleFileTest, ContactOnScreenTest; three answers on the card; Settings screen still to build (list/remove in Approvals); needs phone test |
+
+### Phone test 7 (Narzo 20, Android 11, Realme UI 2, 2026-12-21)
+
+- **PC-1:** pairing failed 3 of 3: "Pair device with pairing code" was open for 280 s and Maya read only the Settings page behind it (19 texts, no code). Maya now reads every window on the screen (the interactive list, the default display's windows and the active window; dialogs and system windows too), and `PairingText` picks the window that is the dialog (its field ids, an address:port beside the code, the dialog's own words, or a settings app). Notifications and Maya's own windows are never read, so a texted code is never taken for it.
+- **PC-1:** Realme's Developer options didn't say it scrolls. Maya first tries the Wireless debugging page directly (where the phone has a door to it), then finds the row by Settings' own names (and the English), scrolling the list or swiping as a finger does, and stops when the screen no longer changes. A row without its own switch opens the page, where Maya turns the page's switch on. A row's switch is looked for only inside that row, never in the list around it.
+- **PC-1:** the bubble covered Wireless debugging's switch: it stays out of the way while Maya works in Settings (a question it asks still shows). The wait is now 5 minutes from when the dialog is likely open (10 minutes at most). If Maya still can't read it, the bubble asks: "Type the 6-digit code and port shown in “Pair with device”", and Maya pairs with what was typed.
+- **PC-1:** Realme refuses secure-settings changes (WRITE_SECURE_SETTINGS). The "turn on USB debugging" step is asked only when it's off and a refusal is noted quietly (debug log); the Background mode screen says "Where the phone allows it".
+- **PC-5:** the tools server logged "bad event" 63 times for empty /event requests: those are ignored quietly now, and maya-run no longer posts empty events.
+- Chrome's "unsupported feature flag: CommandLineOnNonRooted": nothing in Maya writes a Chrome command-line file or sets Chrome's flags (Maya's browser is its own Chromium in Linux, driven over a pipe). That flag is set in Chrome's own chrome://flags page; it may have been set on this phone earlier, by hand or by a PC tool.
+

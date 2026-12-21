@@ -893,8 +893,12 @@ final class Background {
     /** The helper switches USB debugging on, so it outlives Wireless debugging going off (see Shell's "stay"). */
     private static void stay(Context c) {
         try {
-            call(c, "stay");
-        } catch (IOException ignored) {
+            // PC-1, phone test 7: some phones (realme UI 2) refuse changes to secure settings, even the helper's. Asked
+            // only when USB debugging is off, and a refusal is noted quietly: background mode works without it
+            if (android.provider.Settings.Global.getInt(c.getContentResolver(), android.provider.Settings.Global.ADB_ENABLED, 0) == 1) return;
+            String r = String.valueOf(call(c, "stay")).trim();
+            if (!"0".equals(r)) android.util.Log.d("Maya", "USB debugging not switched on by the helper (" + r + ")");
+        } catch (Exception ignored) {
         }
     }
 
@@ -1415,6 +1419,9 @@ final class Background {
                 askAgainAt = 0;
                 asks = 0;
                 waitUntil = System.currentTimeMillis() + 5 * 60_000;
+                final long latest = System.currentTimeMillis() + 10 * 60_000;
+                boolean extended = false;
+                outOfWay(svc, true); // PC-1, phone test 7: the bubble covered Wireless debugging's switch
                 set(Step.WAITING, "");
                 // Maya goes there itself; wherever that stops short, the user does the step and it carries on
                 final java.util.concurrent.atomic.AtomicBoolean walked = new java.util.concurrent.atomic.AtomicBoolean();
@@ -1444,6 +1451,12 @@ final class Background {
                     // read), a minute and a half otherwise (someone still turning Developer options or Wi-Fi on isn't
                     // asked for a code they can't have yet). "It isn't open yet" asks again later; setup goes on
                     long now = System.currentTimeMillis();
+                    // PC-1, phone test 7: 5 minutes from when the pairing dialog is likely open, not only from the start
+                    // (the user may still be finding the page by hand), and 10 minutes at most in all
+                    if (!extended && found == null && (tappedPair || dialogSeen)) {
+                        extended = true;
+                        waitUntil = Math.min(latest, Math.max(waitUntil, now + 5 * 60_000));
+                    }
                     if (found != null || !walked.get() || !(settingsInFront || frontUnread)) inSettings = 0;
                     else if (inSettings == 0) inSettings = now;
                     long need = tappedPair || dialogSeen || frontUnread ? 20_000 : 90_000;
@@ -1488,8 +1501,18 @@ final class Background {
                 set(Step.READY, "");
             } catch (Exception e) {
                 fail(e.getMessage() == null ? e.toString() : e.getMessage(), true);
+            } finally {
+                outOfWay(svc, false);
             }
         }).start();
+    }
+
+    /** The bubble out of the way while Maya works in Settings (a question it asks still shows: see Bubble). */
+    private static void outOfWay(final MayaService svc, final boolean on) {
+        svc.runOnMain(() -> {
+            Bubble b = svc.bubble();
+            if (b != null) b.setOutOfWay(on);
+        });
     }
 
     static void cancelSetup() {
@@ -1542,22 +1565,21 @@ final class Background {
         return null;
     }
 
-    /** The first node in a window of Settings that matches, or null. */
+    /**
+     * The first node that matches in a window of Settings, or null. PC-1, phone test 7: any window on the screen but
+     * Maya's own and the status bar's, so a maker's settings app (another package) and Android's dialogs count too.
+     */
     private static AccessibilityNodeInfo inSettings(MayaService svc, Match m) {
         try {
-            for (AccessibilityWindowInfo w : svc.getWindows()) {
-                AccessibilityNodeInfo root = w.getRoot();
-                if (root == null || !"com.android.settings".contentEquals(String.valueOf(root.getPackageName()))) continue;
+            String own = svc.getPackageName();
+            for (AccessibilityNodeInfo root : allRoots(svc)) {
+                if (app.maya.background.PairingText.INSTANCE.ignored(String.valueOf(root.getPackageName()), own)) continue;
                 AccessibilityNodeInfo f = first(root, m, 0);
                 if (f != null) return f;
             }
         } catch (Exception ignored) {
         }
         return null;
-    }
-
-    private static Match text(final String label) {
-        return n -> n.getText() != null && label.contentEquals(n.getText().toString().trim()) && n.isVisibleToUser();
     }
 
     private static AccessibilityNodeInfo await(MayaService svc, Match m, long ms) {
@@ -1612,12 +1634,14 @@ final class Background {
             walking = true;
             alwaysAllow = always;
             walkNote(svc, true);
+            outOfWay(svc, true);
             try {
                 return openWireless(svc, pairToo);
             } finally {
                 walking = false;
                 alwaysAllow = false;
                 walkNote(svc, false);
+                outOfWay(svc, false);
             }
         }
     }
@@ -1674,70 +1698,199 @@ final class Background {
         });
     }
 
-    private static int openWireless(final MayaService svc, boolean pairToo) {
-        walkStopped = "";
-        final String wireless = settingsLabel(svc, "enable_adb_wireless"), pair = settingsLabel(svc, "adb_pair_method_code_title");
-        svc.runOnMain(() -> {
+    /** The phone's own words for one row or switch (Settings' texts by name, in its language), then the English. */
+    private static List<String> labels(Context c, String english, String... names) {
+        List<String> out = new ArrayList<>();
+        for (String n : names) {
+            String s = settingsLabel(c, n);
+            if (s != null && !s.trim().isEmpty() && !out.contains(s.trim())) out.add(s.trim());
+        }
+        if (!out.contains(english)) out.add(english);
+        return out;
+    }
+
+    private static Match textAny(final List<String> labels) {
+        return n -> {
+            if (n.getText() == null || !n.isVisibleToUser()) return false;
+            String t = n.getText().toString().trim();
+            for (String l : labels) if (l.equalsIgnoreCase(t)) return true;
+            return false;
+        };
+    }
+
+    /**
+     * PC-1, phone test 7: the Wireless debugging page itself, where the phone has a door to it (newer Android's
+     * Settings does; on others the start is refused and Maya goes through Developer options). True when it opened.
+     */
+    private static boolean openWirelessPage(MayaService svc) {
+        try {
+            svc.startActivity(new android.content.Intent()
+                    .setClassName("com.android.settings", "com.android.settings.Settings$WirelessDebuggingActivity")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            return true;
+        } catch (Exception e) { // (not there, or not open to other apps)
+            return false;
+        }
+    }
+
+    /**
+     * A swipe up the middle of the screen, Maya's own: for a Developer options list that doesn't say it scrolls
+     * (realme UI 2 on the Narzo 20, phone test 7). False when Android didn't take it.
+     */
+    private static boolean swipeUp(MayaService svc) {
+        try {
+            android.util.DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(dm.widthPixels / 2f, dm.heightPixels * 0.72f);
+            path.lineTo(dm.widthPixels / 2f, dm.heightPixels * 0.32f);
+            android.accessibilityservice.GestureDescription g = new android.accessibilityservice.GestureDescription.Builder()
+                    .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 350)).build();
+            svc.autoPauser().ownGesture(350); // Maya's own touch: not the user taking the phone
+            boolean ok = svc.dispatchGesture(g, null, null);
+            sleep(700);
+            return ok;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** What's on the screen, in short: when a scroll leaves it the same, the list is at its end. */
+    private static String screenShape(MayaService svc) {
+        StringBuilder b = new StringBuilder();
+        for (AccessibilityNodeInfo r : allRoots(svc)) {
+            if (svc.getPackageName().contentEquals(String.valueOf(r.getPackageName()))) continue;
+            List<String> t = new ArrayList<>();
+            collect(r, t, new boolean[1], 0, new java.util.HashSet<>(), new int[1]);
+            b.append(t.size() > 30 ? t.subList(0, 30) : t);
+        }
+        return b.toString();
+    }
+
+    /** Android's question about this Wi-Fi after the switch ("Allow"), answered, with "Always allow" where asked for. */
+    private static void allowOnWifi(MayaService svc) {
+        AccessibilityNodeInfo allow = await(svc, n -> "android:id/button1".equals(n.getViewIdResourceName()), 4000);
+        if (allow != null && alwaysAllow) {
+            // "Always allow on this network" ticked too, as the lock's notification asks for, or the phone asks again at
+            // every access point change (its own check box, by its id; where a maker named it otherwise nothing is ticked)
             try {
-                // Android's own Settings scrolls to a row named this way and marks it (its key has been the same since
-                // Android 11); a maker's Settings that doesn't know the extras just opens the page
-                android.os.Bundle row = new android.os.Bundle();
-                row.putString(":settings:fragment_args_key", "toggle_adb_wireless");
-                svc.startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                        .putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
-                        .putExtra(":settings:show_fragment_args", row)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                android.view.accessibility.AccessibilityWindowInfo w = allow.getWindow();
+                AccessibilityNodeInfo root = w == null ? null : w.getRoot();
+                AccessibilityNodeInfo always = root == null ? null : first(root, n -> n.isCheckable() && !n.isChecked()
+                        && n.getViewIdResourceName() != null && n.getViewIdResourceName().endsWith(":id/alwaysUse"), 0);
+                if (always != null) {
+                    always.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    sleep(200);
+                }
             } catch (Exception ignored) {
             }
-        });
-        if (wireless == null || pair == null) return stopped("Settings has no text named " + (wireless == null ? "enable_adb_wireless" : "adb_pair_method_code_title"));
-        if (await(svc, n -> n.isScrollable(), 5000) == null) return stopped("Developer options didn't open as a list");
-        sleep(500);
-        AccessibilityNodeInfo title = null;
-        for (int i = 0; i < 40 && going() && title == null; i++) {
-            title = inSettings(svc, text(wireless));
-            if (title != null) break;
-            // the list itself: on stock Android the page's collapsing title bar is scrollable too, comes first, and
-            // answers "scrolled" for ever without moving the list (issue #29, a Pixel)
-            AccessibilityNodeInfo list = inSettings(svc, n -> n.isScrollable() && isList(n));
-            if (list == null) list = inSettings(svc, n -> n.isScrollable());
-            if (list == null || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break;
-            sleep(450);
         }
-        if (title == null) return stopped("no row named \"" + wireless + "\" in Developer options");
-        sleep(400); // the list comes to rest
-        title = inSettings(svc, text(wireless));
-        if (title == null) return stopped("the row \"" + wireless + "\" went out of sight");
-        AccessibilityNodeInfo row = title, sw = null;
-        for (int i = 0; i < 4 && row != null && sw == null; i++, row = row.getParent()) sw = first(row, n -> n.isCheckable(), 0);
-        if (sw != null && !sw.isChecked()) {
-            if (!sw.isEnabled() || !click(sw)) return stopped("the switch of \"" + wireless + "\" can't be turned on (no Wi-Fi?)"); // the user sees why
-            AccessibilityNodeInfo allow = await(svc, n -> "android:id/button1".equals(n.getViewIdResourceName()), 4000);
-            if (allow != null && alwaysAllow) {
-                // Android's question about this Wi-Fi: "Always allow on this network" ticked too, as the lock's
-                // notification asks for, or the phone asks again at every access point change (its own check box, by
-                // its id; where a maker named it otherwise nothing is ticked)
+        if (allow != null) click(allow);
+        sleep(1500);
+    }
+
+    /**
+     * The Wireless debugging page's own switch, when it's off: the one named as Settings names it, or the only switch
+     * on the page (realme UI and ColorOS put it there, not in Developer options' row). Null when none is off.
+     */
+    private static AccessibilityNodeInfo pageSwitch(MayaService svc, List<String> names) {
+        AccessibilityNodeInfo sw = rowSwitch(inSettings(svc, textAny(names)));
+        if (sw != null) return sw.isChecked() ? null : sw;
+        // the only switch on the page, and only on that page: never on Developer options (its other switches)
+        if (inSettings(svc, textAny(labels(svc, "Developer options", "development_settings_title"))) != null) return null;
+        final List<AccessibilityNodeInfo> all = new ArrayList<>();
+        inSettings(svc, n -> {
+            if (n.isCheckable() && n.isVisibleToUser()) all.add(n);
+            return false;
+        });
+        return all.size() == 1 && !all.get(0).isChecked() ? all.get(0) : null;
+    }
+
+    /**
+     * The switch in the row of this label, or null. It looks up to the row and never into the list that holds the
+     * rows: in a row with no switch of its own (realme UI's Wireless debugging), that would find another row's switch.
+     */
+    private static AccessibilityNodeInfo rowSwitch(AccessibilityNodeInfo label) {
+        AccessibilityNodeInfo row = label;
+        for (int i = 0; i < 4 && row != null; i++, row = row.getParent()) {
+            if (i > 0 && (row.isScrollable() || isList(row))) return null;
+            AccessibilityNodeInfo sw = first(row, n -> n.isCheckable(), 0);
+            if (sw != null) return sw;
+        }
+        return null;
+    }
+
+    private static int openWireless(final MayaService svc, boolean pairToo) {
+        walkStopped = "";
+        final List<String> wireless = labels(svc, "Wireless debugging", "enable_adb_wireless", "adb_wireless_settings");
+        final List<String> switches = new ArrayList<>(labels(svc, "Use wireless debugging", "wireless_debugging_main_switch_title"));
+        switches.addAll(wireless);
+        final List<String> pair = labels(svc, "Pair device with pairing code", "adb_pair_method_code_title");
+        // the page itself first, where the phone opens it straight (it has the switch and the pairing row)
+        boolean onPage = openWirelessPage(svc)
+                && await(svc, n -> textAny(pair).is(n) || textAny(switches).is(n), 4000) != null;
+        if (!onPage) {
+            svc.runOnMain(() -> {
                 try {
-                    android.view.accessibility.AccessibilityWindowInfo w = allow.getWindow();
-                    AccessibilityNodeInfo root = w == null ? null : w.getRoot();
-                    AccessibilityNodeInfo always = root == null ? null : first(root, n -> n.isCheckable() && !n.isChecked()
-                            && n.getViewIdResourceName() != null && n.getViewIdResourceName().endsWith(":id/alwaysUse"), 0);
-                    if (always != null) {
-                        always.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                        sleep(200);
-                    }
+                    // Android's own Settings scrolls to a row named this way and marks it (its key has been the same since
+                    // Android 11); a maker's Settings that doesn't know the extras just opens the page
+                    android.os.Bundle row = new android.os.Bundle();
+                    row.putString(":settings:fragment_args_key", "toggle_adb_wireless");
+                    svc.startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                            .putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+                            .putExtra(":settings:show_fragment_args", row)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
                 } catch (Exception ignored) {
                 }
+            });
+            // Developer options open: their title or a list (realme UI 2's doesn't say it scrolls: phone test 7)
+            final List<String> dev = labels(svc, "Developer options", "development_settings_title");
+            await(svc, n -> n.isScrollable() || textAny(dev).is(n) || textAny(wireless).is(n), 5000);
+            sleep(500);
+            AccessibilityNodeInfo title = null;
+            String before = null;
+            int same = 0;
+            for (int i = 0; i < 40 && going() && title == null; i++) {
+                title = inSettings(svc, textAny(wireless));
+                if (title != null) break;
+                // the list itself: on stock Android the page's collapsing title bar is scrollable too, comes first, and
+                // answers "scrolled" for ever without moving the list (issue #29, a Pixel)
+                AccessibilityNodeInfo list = inSettings(svc, n -> n.isScrollable() && isList(n));
+                if (list == null) list = inSettings(svc, n -> n.isScrollable());
+                boolean moved = list != null && list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                if (moved) sleep(450);
+                else moved = swipeUp(svc); // a list that doesn't say it scrolls: a swipe, as a finger does
+                String now = screenShape(svc);
+                same = now.equals(before) ? same + 1 : 0; // (scrolled to the end: nothing moves any more)
+                before = now;
+                if (!moved || same >= 2) break;
             }
-            if (allow != null) click(allow);
-            sleep(1500);
-            title = inSettings(svc, text(wireless));
-            if (title == null) return stopped("the row \"" + wireless + "\" was gone after switching it on");
+            if (title == null) return stopped("no row named \"" + wireless.get(0) + "\" in Developer options");
+            sleep(400); // the list comes to rest
+            title = inSettings(svc, textAny(wireless));
+            if (title == null) return stopped("the row \"" + wireless.get(0) + "\" went out of sight");
+            AccessibilityNodeInfo sw = rowSwitch(title);
+            if (sw != null && !sw.isChecked()) { // a switch in the row itself (stock Android)
+                if (!sw.isEnabled() || !click(sw)) return stopped("the switch of \"" + wireless.get(0) + "\" can't be turned on (no Wi-Fi?)"); // the user sees why
+                allowOnWifi(svc);
+                title = inSettings(svc, textAny(wireless));
+                if (title == null) return stopped("the row \"" + wireless.get(0) + "\" was gone after switching it on");
+            }
+            if (!pairToo && sw != null) return 0; // switched on (or on already): the page itself is only for pairing
+            if (!click(title)) return stopped("the row \"" + wireless.get(0) + "\" took no tap");
+            sleep(800); // (the page opens over the list, whose row has the same name)
+            await(svc, n -> textAny(pair).is(n) || textAny(switches).is(n), 4000);
         }
-        if (!pairToo) return 0; // switched on (or on already): the page itself is only for pairing
-        if (!click(title)) return stopped("the row \"" + wireless + "\" took no tap");
-        AccessibilityNodeInfo code = await(svc, text(pair), 6000);
-        if (code == null) return stopped("no \"" + pair + "\" on the " + wireless + " screen");
+        // on the Wireless debugging page: its own switch where it's off (realme UI and ColorOS keep it here)
+        if (!wirelessDebuggingOn(svc)) {
+            AccessibilityNodeInfo sw = pageSwitch(svc, switches);
+            if (sw != null) {
+                if (!sw.isEnabled() || !click(sw)) return stopped("the switch of \"" + wireless.get(0) + "\" can't be turned on (no Wi-Fi?)");
+                allowOnWifi(svc);
+            }
+        }
+        if (!pairToo) return 0;
+        AccessibilityNodeInfo code = await(svc, textAny(pair), 6000);
+        if (code == null) return stopped("no \"" + pair.get(0) + "\" on the " + wireless.get(0) + " screen");
         // this screen also shows the port to connect to: no need to look for it
         int port = 0;
         AccessibilityNodeInfo address = inSettings(svc, n -> n.getText() != null && ADDRESS.matcher(n.getText().toString().trim()).matches());
@@ -1746,14 +1899,12 @@ final class Background {
             if (m.matches()) port = Integer.parseInt(m.group(1));
         }
         if (port > 0) Prefs.setBackgroundAdbPort(svc, port);
-        if (pairToo) {
-            click(code);
-            tappedPair = true; // (the dialog is likely open now: see beginSetup's wait)
-        }
+        click(code);
+        tappedPair = true; // (the dialog is likely open now: see beginSetup's wait)
         return port;
     }
 
-    /** The pairing code the user typed into the bubble (askForCode), as {code, null}, or null. */
+    /** The pairing code the user typed into the bubble (askForCode), as {code, port or null}, or null. */
     private static volatile String[] typed;
     /** That question is open; not before when it is asked again (after "It isn't open yet"); how often it was asked. */
     private static volatile boolean asking;
@@ -1796,9 +1947,11 @@ final class Background {
                         return;
                     }
                     if (over[0] || !a.startsWith("ANSWER (typed")) return; // the button, closed, or no answer in time
-                    String code = codeIn(a.substring(a.indexOf(':') + 1));
-                    if (code != null) {
-                        typed = new String[]{code, null};
+                    // PC-1, phone test 7: the code and the port the dialog shows under "IP address & Port" (that one is
+                    // tried first; Maya finds the port itself when only the code was typed, see pairingPorts)
+                    app.maya.background.PairingText.Found t = app.maya.background.PairingText.INSTANCE.typed(a.substring(a.indexOf(':') + 1));
+                    if (t != null) {
+                        typed = new String[]{t.getCode(), t.getPort() == null ? null : String.valueOf(t.getPort())};
                         return;
                     }
                 }
@@ -1835,13 +1988,59 @@ final class Background {
         return cls.endsWith("RecyclerView") || cls.endsWith("ListView") || id.endsWith(":id/recycler_view") || id.endsWith(":id/list");
     }
 
-    private static final Pattern CODE = Pattern.compile("^\\d{6}$");
     private static final Pattern ADDRESS = Pattern.compile("^(?:\\d{1,3}\\.){3}\\d{1,3}:(\\d{4,5})$");
 
     /**
-     * {code, port} when Settings shows its "Pair with device" dialog right now, else null. The port is null when the
-     * dialog doesn't show it: Android 17 moved the address to a page of its own (issue #29), so it's found another
-     * way (see pairingPorts).
+     * Every window on the user's screen (PC-1, phone test 7): the ones Android lists as interactive, those of the
+     * default display (dialogs and system windows too, on Android 11 the dialog can be a window of its own that the
+     * first list leaves out), and the active window's root. One entry per window.
+     */
+    static List<AccessibilityNodeInfo> allRoots(MayaService svc) {
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        java.util.Set<Integer> seen = new java.util.HashSet<>();
+        List<AccessibilityWindowInfo> ws = new ArrayList<>();
+        try {
+            ws.addAll(svc.getWindows());
+        } catch (Exception ignored) {
+        }
+        try {
+            List<AccessibilityWindowInfo> d = svc.getWindowsOnAllDisplays().get(Display.DEFAULT_DISPLAY);
+            if (d != null) ws.addAll(d);
+        } catch (Exception ignored) {
+        }
+        for (AccessibilityWindowInfo w : ws) {
+            if (w == null || !seen.add(w.getId())) continue;
+            AccessibilityNodeInfo r = null;
+            try {
+                r = w.getRoot();
+            } catch (Exception ignored) {
+            }
+            if (r != null) roots.add(r);
+        }
+        try {
+            AccessibilityNodeInfo active = svc.getRootInActiveWindow();
+            if (active != null && seen.add(active.getWindowId())) roots.add(active);
+        } catch (Exception ignored) {
+        }
+        return roots;
+    }
+
+    /** The phone's own words for the pairing dialog (Settings' texts by name, in its language), for PairingText. */
+    private static List<String> pairingLabels(Context c) {
+        List<String> out = new ArrayList<>();
+        for (String name : new String[]{"adb_pairing_device_dialog_title", "adb_pairing_device_dialog_pairing_code_label",
+                "adb_pair_method_code_title"}) {
+            String s = settingsLabel(c, name);
+            if (s != null && !s.trim().isEmpty()) out.add(s);
+        }
+        return out;
+    }
+
+    /**
+     * {code, port} when "Pair with device" shows right now, else null. The port is null when the dialog doesn't show
+     * it: Android 17 moved the address to a page of its own (issue #29), so it's found another way (see pairingPorts).
+     * PC-1, phone test 7: every window is read (dialogs and system windows too), not only Settings' page behind the
+     * dialog; PairingText decides which window is the dialog. Notifications and Maya's own windows are never read.
      */
     private static String[] pairingDialog(MayaService svc) {
         try {
@@ -1850,26 +2049,38 @@ final class Background {
             sawDialogFields = false;
             java.util.Set<String> shapes = new java.util.LinkedHashSet<>();
             int[] texts = {0};
-            for (AccessibilityWindowInfo w : svc.getWindows()) {
-                AccessibilityNodeInfo root = w.getRoot();
-                String pkg = root == null ? "(a window Maya can't read)" : String.valueOf(root.getPackageName());
-                // (an app's window, as the dialog would be: bars and overlays that give nothing don't count)
-                if (root == null && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) unread = true;
-                apps.add(pkg);
-                if (root == null || !"com.android.settings".contentEquals(pkg)) continue;
-                settings = true;
-                String[] found = new String[2];
-                scan(root, found, 0, shapes, texts);
-                if (found[0] != null) return found;
+            List<app.maya.background.PairingText.Window> windows = new ArrayList<>();
+            String own = svc.getPackageName();
+            try {
+                for (AccessibilityWindowInfo w : svc.getWindows()) {
+                    // (an app's window, as the dialog would be: bars and overlays that give nothing don't count)
+                    if (w.getRoot() == null && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) unread = true;
+                }
+            } catch (Exception ignored) {
             }
+            for (AccessibilityNodeInfo root : allRoots(svc)) {
+                String pkg = String.valueOf(root.getPackageName());
+                apps.add(pkg);
+                if (app.maya.background.PairingText.INSTANCE.ignored(pkg, own)) continue;
+                if (pkg.toLowerCase(java.util.Locale.ROOT).contains("settings")) settings = true;
+                List<String> all = new ArrayList<>();
+                boolean[] fields = {false};
+                collect(root, all, fields, 0, shapes, texts);
+                if (fields[0]) sawDialogFields = true;
+                windows.add(new app.maya.background.PairingText.Window(pkg, all, fields[0]));
+            }
+            if (unread) apps.add("(a window Maya can't read)");
+            app.maya.background.PairingText.Found f = app.maya.background.PairingText.INSTANCE.pick(windows, pairingLabels(svc), own);
+            if (f != null) return new String[]{f.getCode(), f.getPort() == null ? null : String.valueOf(f.getPort())};
             settingsInFront = settings;
             frontUnread = unread;
             dialogSeen = sawDialogFields;
-            // what Maya could see instead, for the reason when setup gives up (issue #93): the apps in front and, in
-            // Settings, how many texts and the shapes of the numbers among them (digits as #, never the numbers)
-            String now = "in front: " + (apps.isEmpty() ? "no window" : android.text.TextUtils.join(", ", apps)) + (settings
-                    ? "; in Settings " + texts[0] + " texts, numbers shaped: " + (shapes.isEmpty() ? "none" : shapes) : "");
-            if (settings || lastSeen == null || !lastSeen.contains("in Settings")) lastSeen = now; // (Settings' last look stays)
+            // what Maya could see instead, for the reason when setup gives up (issue #93): the apps in front and how
+            // many texts all their windows had, with the shapes of the numbers among them (digits as #, never the numbers)
+            String now = "in front: " + (apps.isEmpty() ? "no window" : android.text.TextUtils.join(", ", apps))
+                    + "; " + windows.size() + " windows read, " + texts[0] + " texts, numbers shaped: "
+                    + (shapes.isEmpty() ? "none" : shapes);
+            if (settings || lastSeen == null || !lastSeen.contains("texts")) lastSeen = now;
         } catch (Exception e) {
             lastSeen = "reading the screen failed: " + e;
             frontUnread = true;
@@ -1883,26 +2094,25 @@ final class Background {
     /** What pairingDialog last saw in place of the dialog (see there), for the reason when setup gives up. */
     private static volatile String lastSeen;
 
-    private static void scan(AccessibilityNodeInfo n, String[] found, int depth, java.util.Set<String> shapes, int[] texts) {
-        if (n == null || depth > 30) return;
+    /** A window's texts in order (text, else content description), and whether the dialog's own fields are there. */
+    private static void collect(AccessibilityNodeInfo n, List<String> out, boolean[] fields, int depth,
+                                java.util.Set<String> shapes, int[] texts) {
+        if (n == null || depth > 40 || out.size() > 600) return;
         CharSequence t = n.getText();
+        if (t == null || t.toString().trim().isEmpty()) t = n.getContentDescription();
+        String id = String.valueOf(n.getViewIdResourceName());
+        // (Android's own names for the dialog's fields: it is open, also where its code isn't one Maya knows)
+        if (id.endsWith(":id/pairing_code") || id.endsWith(":id/ip_addr") || id.endsWith(":id/pairing_caption")) fields[0] = true;
         if (t != null) {
-            String s = t.toString().trim(), id = String.valueOf(n.getViewIdResourceName());
-            texts[0]++;
-            // (Android's own names for the dialog's fields: it is open, also where its code isn't one Maya knows)
-            if (id.endsWith(":id/pairing_code") || id.endsWith(":id/ip_addr") || id.endsWith(":id/pairing_caption")) sawDialogFields = true;
-            if (s.length() <= 30 && s.matches(".*\\d.*") && shapes.size() < 12) shapes.add(s.replaceAll("\\d", "#").replaceAll("[^#:. -]", "x"));
-            if (CODE.matcher(s).matches()) found[0] = s;
-            Matcher m = ADDRESS.matcher(s);
-            if (m.matches()) found[1] = m.group(1);
-            else if (id.endsWith(":id/ip_addr")) { // the dialog's own address field, whatever kind of address it shows
-                Matcher last = Pattern.compile(":(\\d{4,5})$").matcher(s);
-                if (last.find()) found[1] = last.group(1);
+            String s = t.toString().trim();
+            if (!s.isEmpty()) {
+                texts[0]++;
+                out.add(s);
+                if (s.length() <= 30 && s.matches(".*\\d.*") && shapes.size() < 12) shapes.add(s.replaceAll("\\d", "#").replaceAll("[^#:. -]", "x"));
             }
         }
-        for (int i = 0; i < n.getChildCount(); i++) scan(n.getChild(i), found, depth + 1, shapes, texts);
+        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), out, fields, depth + 1, shapes, texts);
     }
-
     /**
      * Opens a screen on the user's real screen, not a session's hidden one: Android's installer and its "allow from
      * this source" page are for the user to tap (an agent's taps are refused there), so on a hidden screen they'd
