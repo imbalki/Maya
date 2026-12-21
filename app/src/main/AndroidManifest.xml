@@ -298,6 +298,11 @@
             android:name=".HiddenNotice"
             android:exported="false" />
 
+        <!-- PC-1: the pairing code typed into Maya's own notification (background mode's set-up) -->
+        <receiver
+            android:name=".background.PairingNotice$Receiver"
+            android:exported="false" />
+
         <receiver
             android:name=".Updates"
             android:exported="false" />

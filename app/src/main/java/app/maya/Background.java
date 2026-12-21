@@ -1410,6 +1410,7 @@ final class Background {
                 // (this attempt's: a question left open by an earlier one counts for nothing in it, see askForCode)
                 final int mine = ++attempt;
                 typed = null;
+                dialogRead = null;
                 lastSeen = null;
                 settingsInFront = false;
                 frontUnread = false;
@@ -1418,12 +1419,48 @@ final class Background {
                 asking = false;
                 askAgainAt = 0;
                 asks = 0;
+                noticeUp = false;
                 waitUntil = System.currentTimeMillis() + 5 * 60_000;
                 final long latest = System.currentTimeMillis() + 10 * 60_000;
                 boolean extended = false;
                 outOfWay(svc, true); // PC-1, phone test 7: the bubble covered Wireless debugging's switch
                 set(Step.WAITING, "");
-                // Maya goes there itself; wherever that stops short, the user does the step and it carries on
+                // PC-1, phone test 8: the pairing and connect ports come from this phone's own mDNS (as Shizuku finds
+                // them on Android 11, on any skin), and the code from a notification with a reply box, asked the moment
+                // the pairing service appears (the dialog opened). Reading the dialog is only an extra try: on realme
+                // UI accessibility can't see it at all
+                final app.maya.background.PairingAsk mdns = new app.maya.background.PairingAsk();
+                pairAsk = mdns;
+                app.maya.background.PairingNotice.setOnCode(code -> {
+                    if (attempt == mine && step == Step.WAITING) {
+                        int p = mdns.getPort();
+                        typed = new String[]{code, p > 0 ? String.valueOf(p) : null};
+                    }
+                    return kotlin.Unit.INSTANCE;
+                });
+                watcher = new app.maya.background.PairingWatcher(svc, port -> {
+                    if (attempt != mine || step != Step.WAITING) return kotlin.Unit.INSTANCE;
+                    if (port == 0) { // the dialog closed: its code no longer pairs
+                        mdns.lost();
+                        if (noticeUp) app.maya.background.PairingNotice.cancel(svc);
+                        noticeUp = false;
+                    } else if (mdns.found(port) && typed == null) {
+                        dialogSeen = true;
+                        noticeUp = app.maya.background.PairingNotice.post(svc, false);
+                        // no notifications (Android 13+ without the permission): the bubble's box asks instead
+                        if (!noticeUp && !asking) {
+                            asking = true;
+                            asks++;
+                            askForCode(svc, mine);
+                        }
+                    }
+                    return kotlin.Unit.INSTANCE;
+                }, port -> {
+                    Prefs.setBackgroundAdbPort(svc, port); // where to connect once paired
+                    return kotlin.Unit.INSTANCE;
+                }).start();
+                // Maya goes there itself, for 90 seconds at most; wherever that stops short, the user does the step
+                walkUntil = System.currentTimeMillis() + WALK_MS;
                 final java.util.concurrent.atomic.AtomicBoolean walked = new java.util.concurrent.atomic.AtomicBoolean();
                 new Thread(() -> {
                     try {
@@ -1437,27 +1474,52 @@ final class Background {
                     } finally {
                         walked.set(true);
                     }
-                }).start();
+                }, "pair-walk").start();
                 String[] found = null;
                 long inSettings = 0; // since when Settings has been in front with Maya's walk over, unread
+                long lastTap = 0;
+                java.util.concurrent.Future<String[]> reading = null;
+                long readAt = 0;
                 while (step == Step.WAITING && System.currentTimeMillis() < waitUntil && found == null) {
                     sleep(700);
-                    found = pairingDialog(svc);
-                    if (found == null) found = typed;
-                    // some phones don't let Maya read that dialog (a Pixel on Android 17, issue #93): the user types
-                    // the code into the bubble instead, over Settings, as the code only works while the dialog is open.
-                    // Asked once Settings has been in front for a while after Maya's own way there ended: 20 s where
-                    // the dialog is likely open (Maya tapped its row, sees its fields, or an app window it can't
-                    // read), a minute and a half otherwise (someone still turning Developer options or Wi-Fi on isn't
-                    // asked for a code they can't have yet). "It isn't open yet" asks again later; setup goes on
+                    found = typed;
                     long now = System.currentTimeMillis();
+                    // the screen, read on a thread of its own with a time limit: a slow or stuck read never holds
+                    // the wait (it is looked at again next round, and a new read starts only when it's over)
+                    if (found == null && (reading == null || reading.isDone()) && now - readAt >= 1400) {
+                        if (reading != null) {
+                            try {
+                                found = reading.get();
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        if (found == null) {
+                            readAt = now;
+                            final boolean tap = !mdns.getSeen() && walked.get() && now - lastTap > 8000;
+                            if (tap) lastTap = now;
+                            reading = READER.submit(() -> {
+                                String[] f = pairingDialog(svc);
+                                if (f != null) dialogRead = f;
+                                // on the Wireless debugging page with the dialog not open yet: Maya taps "Pair device
+                                // with pairing code" itself (also when the user found the page by hand)
+                                if (f == null && tap) tapPairRow(svc);
+                                return f;
+                            });
+                        }
+                    } else if (found == null && reading != null && !reading.isDone() && now - readAt > READ_LIMIT_MS) {
+                        reading.cancel(true); // (over its time: the next round starts a new one)
+                        reading = null;
+                    }
                     // PC-1, phone test 7: 5 minutes from when the pairing dialog is likely open, not only from the start
                     // (the user may still be finding the page by hand), and 10 minutes at most in all
-                    if (!extended && found == null && (tappedPair || dialogSeen)) {
+                    if (!extended && found == null && (tappedPair || dialogSeen || mdns.getSeen())) {
                         extended = true;
                         waitUntil = Math.min(latest, Math.max(waitUntil, now + 5 * 60_000));
                     }
-                    if (found != null || !walked.get() || !(settingsInFront || frontUnread)) inSettings = 0;
+                    // without mDNS's word (a network that drops it): the bubble's box asks once Settings has been in
+                    // front a while, 20 s where the dialog is likely open, a minute and a half otherwise. It never
+                    // waits for Maya's own walk any more (phone test 8: the walk didn't end, so nobody was asked)
+                    if (found != null || noticeUp || !(settingsInFront || frontUnread || tappedPair)) inSettings = 0;
                     else if (inSettings == 0) inSettings = now;
                     long need = tappedPair || dialogSeen || frontUnread ? 20_000 : 90_000;
                     if (found == null && !asking && asks < 3 && inSettings != 0 && now - inSettings > need && now > askAgainAt) {
@@ -1466,6 +1528,8 @@ final class Background {
                         askForCode(svc, mine);
                     }
                 }
+                if (reading != null) reading.cancel(true);
+                if (found == null && step == Step.WAITING) found = typed;
                 if (step != Step.WAITING) return; // cancelled
                 if (found == null) { // the likeliest reason comes along when the phone says Developer options are off
                     fail(svc.getString(R.string.background_no_dialog)
@@ -1474,8 +1538,12 @@ final class Background {
                     return;
                 }
                 set(Step.PAIRING, "");
+                if (noticeUp) app.maya.background.PairingNotice.pairing(svc);
                 StringBuilder tryPorts = new StringBuilder();
-                for (int port : pairingPorts(svc, found[1])) tryPorts.append(' ').append(port);
+                // the port the dialog shows or the user typed, else the one this phone announces for pairing (mDNS)
+                String shownPort = found[1];
+                if (shownPort == null && pairAsk != null && pairAsk.getPort() > 0) shownPort = String.valueOf(pairAsk.getPort());
+                for (int port : pairingPorts(svc, shownPort)) tryPorts.append(' ').append(port);
                 if (tryPorts.length() == 0) {
                     fail(svc.getString(R.string.background_no_dialog) + "\n(no pairing port found)", true);
                     return;
@@ -1503,8 +1571,69 @@ final class Background {
                 fail(e.getMessage() == null ? e.toString() : e.getMessage(), true);
             } finally {
                 outOfWay(svc, false);
+                endWait(svc);
             }
-        }).start();
+        }, "pair-setup").start();
+    }
+
+    /** PC-1, phone test 8: every wait of the set-up ends here: mDNS stops, the notification and its listener go. */
+    private static void endWait(Context c) {
+        app.maya.background.PairingWatcher w = watcher;
+        watcher = null;
+        if (w != null) w.stop();
+        app.maya.background.PairingNotice.setOnCode(null);
+        app.maya.background.PairingNotice.cancel(c);
+        noticeUp = false;
+        walkUntil = 0; // (Maya's own walk through Settings stops at its next look)
+    }
+
+    /** The set-up's mDNS discovery while it waits, its pairing service's state, and whether its notification is up. */
+    private static volatile app.maya.background.PairingWatcher watcher;
+    private static volatile app.maya.background.PairingAsk pairAsk;
+    /** What the wait's last read of the screen found in the dialog (the bubble's question closes on it). */
+    private static volatile String[] dialogRead;
+    private static volatile boolean noticeUp;
+    /** Maya's own walk through Settings stops by then (ms, wall clock): PC-1, phone test 8, no wait without an end. */
+    private static volatile long walkUntil;
+    private static final long WALK_MS = 90_000;
+    /** A read of the screen while the set-up waits gets this long; its rounds come one at a time on READER. */
+    private static final long READ_LIMIT_MS = 2500;
+    private static final ExecutorService READER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "pair-read");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * PC-1, phone test 8: "Pair device with pairing code" tapped by Maya when it's on the screen (the Wireless
+     * debugging page, reached by Maya's walk or by the user). A row that takes no tap is tapped where it shows, as a
+     * finger does. True when it was tapped.
+     */
+    private static boolean tapPairRow(MayaService svc) {
+        AccessibilityNodeInfo row = inSettings(svc, textAny(labels(svc, "Pair device with pairing code", "adb_pair_method_code_title")));
+        if (row == null) return false;
+        boolean ok = click(row) || tapAt(svc, row);
+        if (ok) tappedPair = true;
+        return ok;
+    }
+
+    /** A tap in the middle of a node, Maya's own gesture (for a row Android says can't be clicked). */
+    private static boolean tapAt(MayaService svc, AccessibilityNodeInfo n) {
+        try {
+            android.graphics.Rect r = new android.graphics.Rect();
+            n.getBoundsInScreen(r);
+            if (r.isEmpty()) return false;
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(r.exactCenterX(), r.exactCenterY());
+            android.accessibilityservice.GestureDescription g = new android.accessibilityservice.GestureDescription.Builder()
+                    .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 60)).build();
+            svc.autoPauser().ownGesture(60); // Maya's own touch: not the user taking the phone
+            boolean ok = svc.dispatchGesture(g, null, null);
+            sleep(500);
+            return ok;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** The bubble out of the way while Maya works in Settings (a question it asks still shows: see Bubble). */
@@ -1517,6 +1646,8 @@ final class Background {
 
     static void cancelSetup() {
         if (step == Step.WAITING) set(Step.IDLE, "");
+        Context c = MayaApp.context();
+        if (c != null) endWait(c);
     }
 
     /** Forget the pairing and stop the helper (its displays go with it). */
@@ -1596,7 +1727,7 @@ final class Background {
     private static volatile boolean walking;
 
     private static boolean going() {
-        return step == Step.WAITING || walking;
+        return (step == Step.WAITING || walking) && System.currentTimeMillis() < walkUntil;
     }
 
     private static boolean click(AccessibilityNodeInfo n) {
@@ -1632,6 +1763,7 @@ final class Background {
     private static int walk(MayaService svc, boolean pairToo, boolean always) {
         synchronized (WALK) {
             walking = true;
+            walkUntil = System.currentTimeMillis() + WALK_MS; // (PC-1, phone test 8: every walk ends)
             alwaysAllow = always;
             walkNote(svc, true);
             outOfWay(svc, true);
@@ -1758,10 +1890,12 @@ final class Background {
     private static String screenShape(MayaService svc) {
         StringBuilder b = new StringBuilder();
         for (AccessibilityNodeInfo r : allRoots(svc)) {
-            if (svc.getPackageName().contentEquals(String.valueOf(r.getPackageName()))) continue;
-            List<String> t = new ArrayList<>();
-            collect(r, t, new boolean[1], 0, new java.util.HashSet<>(), new int[1]);
-            b.append(t.size() > 30 ? t.subList(0, 30) : t);
+            if (!svc.getPackageName().contentEquals(String.valueOf(r.getPackageName()))) {
+                List<String> t = new ArrayList<>();
+                collect(r, t, new boolean[1], 0, new java.util.HashSet<>(), new int[1]);
+                b.append(t.size() > 30 ? t.subList(0, 30) : t);
+            }
+            recycle(r);
         }
         return b.toString();
     }
@@ -1936,8 +2070,9 @@ final class Background {
                     String a = svc.askQuestion(svc.getString(R.string.background_type_code),
                             java.util.Collections.singletonList(svc.getString(R.string.background_no_code)), true, () -> {
                                 if (read[0] == null && !over[0]) {
-                                    if (step != Step.WAITING || attempt != mine) over[0] = true;
-                                    else read[0] = pairingDialog(svc);
+                                    // (or the code came in the notification meanwhile: PC-1, phone test 8)
+                                    if (step != Step.WAITING || attempt != mine || typed != null) over[0] = true;
+                                    else read[0] = dialogRead; // (the wait's own reads: one reader at a time)
                                 }
                                 return read[0] != null || over[0] ? "read" : null;
                             });
@@ -2042,7 +2177,15 @@ final class Background {
      * PC-1, phone test 7: every window is read (dialogs and system windows too), not only Settings' page behind the
      * dialog; PairingText decides which window is the dialog. Notifications and Maya's own windows are never read.
      */
+    private static final Object READING = new Object();
+
     private static String[] pairingDialog(MayaService svc) {
+        synchronized (READING) { // (one read at a time: the wait's and the bubble question's)
+            return pairingDialog0(svc);
+        }
+    }
+
+    private static String[] pairingDialog0(MayaService svc) {
         try {
             java.util.Set<String> apps = new java.util.LinkedHashSet<>();
             boolean settings = false, unread = false;
@@ -2054,20 +2197,27 @@ final class Background {
             try {
                 for (AccessibilityWindowInfo w : svc.getWindows()) {
                     // (an app's window, as the dialog would be: bars and overlays that give nothing don't count)
-                    if (w.getRoot() == null && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) unread = true;
+                    if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    AccessibilityNodeInfo r = w.getRoot();
+                    if (r == null) unread = true;
+                    else recycle(r);
                 }
             } catch (Exception ignored) {
             }
             for (AccessibilityNodeInfo root : allRoots(svc)) {
-                String pkg = String.valueOf(root.getPackageName());
-                apps.add(pkg);
-                if (app.maya.background.PairingText.INSTANCE.ignored(pkg, own)) continue;
-                if (pkg.toLowerCase(java.util.Locale.ROOT).contains("settings")) settings = true;
-                List<String> all = new ArrayList<>();
-                boolean[] fields = {false};
-                collect(root, all, fields, 0, shapes, texts);
-                if (fields[0]) sawDialogFields = true;
-                windows.add(new app.maya.background.PairingText.Window(pkg, all, fields[0]));
+                try {
+                    String pkg = String.valueOf(root.getPackageName());
+                    apps.add(pkg);
+                    if (app.maya.background.PairingText.INSTANCE.ignored(pkg, own)) continue;
+                    if (pkg.toLowerCase(java.util.Locale.ROOT).contains("settings")) settings = true;
+                    List<String> all = new ArrayList<>();
+                    boolean[] fields = {false};
+                    collect(root, all, fields, 0, shapes, texts);
+                    if (fields[0]) sawDialogFields = true;
+                    windows.add(new app.maya.background.PairingText.Window(pkg, all, fields[0]));
+                } finally {
+                    recycle(root); // (read for its texts only: PC-1, phone test 8)
+                }
             }
             if (unread) apps.add("(a window Maya can't read)");
             app.maya.background.PairingText.Found f = app.maya.background.PairingText.INSTANCE.pick(windows, pairingLabels(svc), own);
@@ -2111,7 +2261,20 @@ final class Background {
                 if (s.length() <= 30 && s.matches(".*\\d.*") && shapes.size() < 12) shapes.add(s.replaceAll("\\d", "#").replaceAll("[^#:. -]", "x"));
             }
         }
-        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), out, fields, depth + 1, shapes, texts);
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo ch = n.getChild(i);
+            collect(ch, out, fields, depth + 1, shapes, texts);
+            recycle(ch); // (PC-1, phone test 8: Maya's memory grew from 11 to 62 MB while it read the screen in a loop)
+        }
+    }
+
+    /** Gives a node read only for its texts back to Android's pool (Android 11 and 12; later ones need nothing). */
+    static void recycle(AccessibilityNodeInfo n) {
+        if (n == null || android.os.Build.VERSION.SDK_INT >= 33) return;
+        try {
+            n.recycle();
+        } catch (Exception ignored) { // (already given back)
+        }
     }
     /**
      * Opens a screen on the user's real screen, not a session's hidden one: Android's installer and its "allow from

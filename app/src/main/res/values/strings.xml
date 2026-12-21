@@ -2264,15 +2264,15 @@
     <string name="background_how">Android lets only Wireless debugging make such a screen, so Maya pairs with it once, here on this phone. No computer needed.</string>
     <!-- The three steps of the set-up. "Developer options", "Wireless debugging", "Build number" and "Pair device with pairing code" are Android's own names: use the ones this language's Android shows. -->
     <string name="background_step1">1. Tap Set up. Maya opens Developer options and finds Wireless debugging for you.</string>
-    <string name="background_step2">2. It turns Wireless debugging on (Wi-Fi must be connected) and opens “Pair device with pairing code”.</string>
-    <string name="background_step3">3. It reads the code, pairs, and brings you back here. If it stops somewhere, do that step yourself and Maya carries on.</string>
+    <string name="background_step2">2. It turns Wireless debugging on (Wi-Fi must be connected) and taps “Pair device with pairing code”. If it doesn\'t, tap that yourself.</string>
+    <string name="background_step3">3. A 6-digit code shows on the screen. Pull down Maya\'s notification, tap Type code, and type those 6 digits. Maya pairs and brings you back here.</string>
     <!-- Button: starts the set-up. -->
     <string name="background_setup">Set up</string>
     <!-- Button while the set-up waits: opens Android's Developer options again. -->
     <string name="background_open_options">Open Developer options</string>
     <!-- Progress lines of the set-up. adb is a program's name. -->
     <string name="background_installing">Getting adb for Maya\'s Linux…</string>
-    <string name="background_waiting">Waiting for “Pair device with pairing code” in Wireless debugging…</string>
+    <string name="background_waiting">Waiting for the pairing code. Tap “Pair device with pairing code” in Wireless debugging, then type the 6 digits in Maya\'s notification.</string>
     <string name="background_pairing">Pairing…</string>
     <string name="background_starting">Starting the helper…</string>
     <!-- A line shown at the bottom of the screen while Maya itself taps through Android's Settings (it switches Wireless debugging on for background mode). -->
@@ -3486,7 +3486,14 @@
     <string name="team_started_busy">The team is on. The leader was still working, so it gets its follow-up questions with its next step.</string>
     <string name="team_started_busy_agent">The team is on. The leader was still working, so the agent and model you picked for it weren’t changed (change them in the header once it’s done).</string>
     <string name="team_carry_on">%1$s answered: the leader carries on.</string>
-    <string name="background_type_code">Maya couldn’t read the code. Type the 6-digit code and port shown in “Pair with device” (under IP address &amp; Port), for example 482913 192.168.1.7:37555. Keep that window open while you type.</string>
+    <string name="background_type_code">Type the 6-digit code shown in “Pair with device”, for example 482913. Keep that window open while you type.</string>
+    <!-- PC-1, phone test 8: the notification that asks for the pairing code while "Pair with device" is open. -->
+    <string name="pairing_channel">Pairing for background mode</string>
+    <string name="pairing_code_title">Type the pairing code</string>
+    <string name="pairing_code_text">Type the pairing code shown on screen. Tap Type code below and enter the 6 digits from “Pair with device”. Keep that window open.</string>
+    <string name="pairing_code_again">That wasn\'t a 6-digit code. Type the 6 digits shown in “Pair with device”.</string>
+    <string name="pairing_code_action">Type code</string>
+    <string name="pairing_code_hint">6-digit code</string>
     <string name="background_no_code">It isn’t open yet</string>
     <string name="takeover_nothing">Nothing is open on its hidden screen.</string>
     <string name="takeover_bar_title">You have %1$s’s screen</string>
