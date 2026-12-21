@@ -1603,7 +1603,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
 
     /** The version, the licences and the privacy policy. */
     private void footer() {
-        TextView ver = monoText(this, "maya " + BuildInfo.VERSION + " · " + getPackageName(), 12, MUTED);
+        TextView ver = monoText(this, "Maya " + BuildInfo.VERSION + " · " + getPackageName(), 12, MUTED);
         ver.setGravity(Gravity.CENTER);
         ver.setPaddingRelative(0, dp(this, 24), 0, 0);
         list.addView(ver, full());
@@ -2250,7 +2250,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     private void parakeetStart() {
         long need = Math.max(0, Parakeet.size() - Parakeet.progress(this));
         long room = need + Parakeet.copyRoom(this); // (each file is copied out of Linux once it's checked)
-        long free = Linux.root(this).getUsableSpace();
+        long free = OnPhone.freeSpace(this);
         if (free < room + 500L * 1024 * 1024) {
             Toast.makeText(this, getString(R.string.onphone_no_space, android.text.format.Formatter.formatShortFileSize(this, room),
                     android.text.format.Formatter.formatShortFileSize(this, free)), Toast.LENGTH_LONG).show();

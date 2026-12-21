@@ -41,11 +41,12 @@ import app.maya.ui.components.Glyph
 import app.maya.ui.components.GlyphIcon
 import app.maya.ui.components.IconTile
 import app.maya.ui.components.MayaTints
-import app.maya.ui.components.SwitchRow
+import app.maya.ui.components.PageSwitchRow
 import app.maya.ui.firstrun.FirstRunActivity
 import app.maya.ui.home.HomeActivity
 import app.maya.ui.home.MainTab
 import app.maya.ui.home.MainTabBar
+import app.maya.ui.models.ModelsActivity
 import app.maya.ui.theme.MayaColors
 import app.maya.ui.theme.MayaShapes
 import app.maya.ui.theme.MayaTheme
@@ -98,7 +99,8 @@ class MayaSettingsActivity : ComponentActivity() {
     private fun setUp(f: ExtraFeature) {
         when (f) {
             ExtraFeature.BACKGROUND -> LegacyBridge.openOldSettings(this, "background")
-            ExtraFeature.LOCAL_MODELS -> LegacyBridge.openOnPhoneModels(this)
+            // LM-1 phone-test fix: the catalogue sorted by this phone's memory, not the older list
+            ExtraFeature.LOCAL_MODELS -> startActivity(Intent(this, ModelsActivity::class.java))
             ExtraFeature.MORE_AGENTS -> LegacyBridge.openOldSettings(this, "agents")
             ExtraFeature.MEMORY, ExtraFeature.MINI_APPS -> Unit // TODO(ME-1, MA-1): their screens
         }
@@ -167,13 +169,16 @@ fun SettingsScreen(
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val taps = FeatureRowTaps(onToggle, onSetUp)
                 for (f in ExtraFeature.entries) {
                     val (glyph, _, line) = featureLook(f)
-                    SwitchRow(
+                    // UX-6: the name opens the feature's page; only the switch turns it on or off
+                    PageSwitchRow(
                         title = f.title,
                         subtitle = f.subtitle,
                         checked = isOn(f),
-                        onCheckedChange = { onToggle(f, it) },
+                        onCheckedChange = { taps.onSwitch(f, it) },
+                        onRowClick = taps.rowAction(f),
                         icon = { GlyphIcon(glyph, line) },
                     )
                     if (isOn(f) && SettingsRules.hasSetUp(f)) {

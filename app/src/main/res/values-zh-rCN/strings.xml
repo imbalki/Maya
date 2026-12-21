@@ -2338,7 +2338,6 @@
     <string name="onphone_source">引擎是 GitHub 上 llama.cpp 的官方 Android 版本（%s），模型来自 Hugging Face。Maya 会用校验和检查每次下载。</string>
     <string name="onphone_service">本机</string>
     <string name="onphone_note_gemma_e2b">Google 出品。在骁龙 NPU 上很快：适合简单的一步请求。</string>
-    <string name="onphone_note_gemma_e2b_maya">经过训练、能用 Maya 的 Lite 工具操作手机的 Gemma 4 E2B：适合在应用里完成任务。</string>
     <string name="onphone_note_gemma_e4b">Google 出品。比 E2B 大，速度约为一半。需要较多空闲内存。</string>
     <string name="onphone_note_qwen_2b">阿里巴巴出品。下载最小，回答最快。</string>
     <string name="onphone_free_title">释放内存</string>

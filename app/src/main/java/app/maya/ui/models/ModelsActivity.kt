@@ -34,7 +34,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import app.maya.LegacyBridge
 import app.maya.LocalEngine
+import app.maya.models.ChipInfo
 import app.maya.models.DownloadCancelled
 import app.maya.models.Fit
 import app.maya.models.Kind
@@ -63,6 +65,8 @@ class ModelsActivity : ComponentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var cat: ModelCatalogue
     private var ram = 0L
+    private val free = mutableStateOf(0L)
+    private val chip = ChipInfo.ofThisPhone()
 
     private val entries = mutableStateListOf<ModelEntry>()
     private val online = mutableStateOf(true)
@@ -87,6 +91,7 @@ class ModelsActivity : ComponentActivity() {
         cat = ModelCatalogue(applicationContext)
         ram = PhoneInfo.totalRam(this)
         runningId.value = LocalServer.running?.entryId
+        free.value = PhoneInfo.freeDisk(cat.root)
         load(refresh = false)
         setContent { MayaTheme { Screen() } }
     }
@@ -130,9 +135,11 @@ class ModelsActivity : ComponentActivity() {
             } catch (x: Exception) {
                 "The download didn't finish: ${x.message}"
             }
+            val left = PhoneInfo.freeDisk(cat.root)
             ui {
                 progress.remove(e.id); cancels.remove(e.id)
                 if (msg != null) messages[e.id] = msg
+                free.value = left
                 version.value++
             }
         }
@@ -217,6 +224,10 @@ class ModelsActivity : ComponentActivity() {
             }
             Text("Models for this phone", style = MaterialTheme.typography.headlineSmall, color = MayaColors.Ink)
             Text(ModelText.phoneLine(ram), style = MaterialTheme.typography.bodyMedium, color = MayaColors.Quiet)
+            // LM-1/LM-4 phone-test fix: where models run, said for this phone's own chip (no NPU promise on MediaTek)
+            Text(ChipInfo.runsOnLine(chip), style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
+            // LM-2 phone-test fix: free space from StatFs on the app's files folder (it showed "0 B free" before)
+            Text(ModelText.freeLine(free.value), style = MaterialTheme.typography.bodySmall, color = MayaColors.Quiet)
             if (!online.value) {
                 Text("Offline: showing Maya's own list. Connect to see more models.", color = MayaColors.AmberText,
                     style = MaterialTheme.typography.bodySmall)
@@ -230,13 +241,17 @@ class ModelsActivity : ComponentActivity() {
             }
             val kind = if (voiceTab.value) Kind.VOICE else Kind.LLM
             val t = tiers(entries.filter { it.kind == kind }, ram)
-            Section("Recommended", t.recommended)
-            Section("May work", t.mayWork)
+            Section("Recommended for this phone", t.recommended)
+            Section("May work (may be tight on memory)", t.mayWork)
             SwitchRow(title = "Show models too big for this phone", checked = showAll.value,
                 onCheckedChange = { showAll.value = it })
             if (showAll.value) Section("Too big for this phone", t.hidden)
             if (!voiceTab.value) OutsideServerCard()
             TextButton(onClick = { load(refresh = true) }) { Text("Check for new models") }
+            // LM-1 phone-test fix: the older list (where models run, thinking, models downloaded before) only here
+            TextButton(onClick = { LegacyBridge.openOnPhoneModels(this@ModelsActivity) }) {
+                Text("Advanced: where models run and older downloads")
+            }
             Spacer(Modifier.height(24.dp))
         }
         confirm.value?.let { ConfirmDialog(it) }

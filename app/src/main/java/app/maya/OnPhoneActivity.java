@@ -21,6 +21,7 @@ import static app.maya.Ui.*;
 
 /** Settings → Agents and models → Models on this phone: download a model and pick where it runs (see OnPhone). */
 public class OnPhoneActivity extends Screen {
+    static final String FROM_CATALOGUE = "fromCatalogue";
     private LinearLayout body;
     private OnPhonePanel panel;
 
@@ -53,7 +54,12 @@ public class OnPhoneActivity extends Screen {
         panel = new OnPhonePanel(this, body, true);
         // LM-1: the full catalogue, sorted by what this phone's memory holds (Kotlin, named by string so build.sh still compiles)
         Button more = button(this, getString(R.string.catalogue_open), false);
-        more.setOnClickListener(v -> startActivity(new android.content.Intent().setClassName(this, "app.maya.ui.models.ModelsActivity")));
+        // opened from the catalogue's Advanced link: back to it rather than a second copy on top
+        boolean fromCatalogue = getIntent().getBooleanExtra(FROM_CATALOGUE, false);
+        more.setOnClickListener(v -> {
+            if (fromCatalogue) finish();
+            else startActivity(new android.content.Intent().setClassName(this, "app.maya.ui.models.ModelsActivity"));
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(this, 16);

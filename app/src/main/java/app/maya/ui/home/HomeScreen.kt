@@ -151,7 +151,7 @@ fun HomeScreen(
                         color = MayaColors.Ink,
                         modifier = Modifier.weight(1f),
                     )
-                    Text("See", style = MaterialTheme.typography.titleMedium, color = MayaColors.Teal)
+                    Text("See", style = MaterialTheme.typography.titleMedium, color = MayaColors.Teal, maxLines = 1, softWrap = false)
                 }
             }
         }

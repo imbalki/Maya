@@ -31,4 +31,11 @@ object ModelText {
     fun phoneLine(totalRamBytes: Long): String =
         if (totalRamBytes <= 0) "Maya couldn't read this phone's memory, so nothing is marked as fitting."
         else "This phone has ${ModelTestRecord.ramClassGb(totalRamBytes)} GB of memory. Models that fit it are shown first."
+
+    /**
+     * LM-2 phone-test fix: "17.2 GB free on this phone". The figure is StatFs.availableBytes of the app's own files
+     * folder (PhoneInfo.freeDisk); 0 or less means it couldn't be read, never that the phone is full.
+     */
+    fun freeLine(freeBytes: Long): String =
+        if (freeBytes <= 0) "Maya couldn't read how much space is free." else "${size(freeBytes)} free on this phone"
 }

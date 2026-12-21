@@ -2338,7 +2338,6 @@
     <string name="onphone_source">Il motore è la build Android ufficiale di llama.cpp (%s) da GitHub; i modelli arrivano da Hugging Face. Maya controlla ogni download con il suo checksum.</string>
     <string name="onphone_service">Su questo telefono</string>
     <string name="onphone_note_gemma_e2b">Di Google. Veloce su una NPU Snapdragon: per richieste semplici, in un passaggio.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B, addestrato a usare il telefono con gli strumenti Lite di Maya: per compiti nelle tue app.</string>
     <string name="onphone_note_gemma_e4b">Di Google. Più grande e circa la metà veloce di E2B. Serve molta memoria libera.</string>
     <string name="onphone_note_qwen_2b">Di Alibaba. Il download più piccolo e il più rapido a rispondere.</string>
     <string name="onphone_free_title">Libera memoria</string>

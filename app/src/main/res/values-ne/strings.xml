@@ -1785,7 +1785,6 @@
     <string name="onphone_source">इन्जिन GitHub बाट llama.cpp को आधिकारिक Android बिल्ड (%s) हो; मोडेलहरू Hugging Face बाट आउँछन्। Maya ले हरेक डाउनलोड यसको चेकसमसँग जाँच्छ।</string>
     <string name="onphone_service">यो फोनमा</string>
     <string name="onphone_note_gemma_e2b">Google को। Snapdragon NPU मा छिटो: सजिला, एक चरणका अनुरोधका लागि।</string>
-    <string name="onphone_note_gemma_e2b_maya">Maya का लाइट टूलहरूसँग फोन चलाउन प्रशिक्षित Gemma 4 E2B: तपाईंका एपहरूमा कामका लागि।</string>
     <string name="onphone_note_gemma_e4b">Google को। ठूलो र E2B भन्दा करिब आधा गतिको। धेरै खाली मेमोरी चाहिन्छ।</string>
     <string name="onphone_note_qwen_2b">Alibaba को। सबैभन्दा सानो डाउनलोड, र जवाफ दिन सबैभन्दा छिटो।</string>
     <string name="onphone_free_title">मेमोरी खाली गर्नुहोस्</string>

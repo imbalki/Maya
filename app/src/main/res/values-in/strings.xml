@@ -2339,7 +2339,6 @@
     <string name="onphone_source">Mesinnya adalah build Android resmi llama.cpp (%s) dari GitHub; modelnya dari Hugging Face. Maya memeriksa setiap unduhan dengan checksum-nya.</string>
     <string name="onphone_service">Di ponsel ini</string>
     <string name="onphone_note_gemma_e2b">Dari Google. Cepat di NPU Snapdragon: untuk permintaan sederhana satu langkah.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B, dilatih memakai ponsel dengan alat Lite Maya: untuk tugas di aplikasi Anda.</string>
     <string name="onphone_note_gemma_e4b">Dari Google. Lebih besar dan kira-kira setengah kecepatan E2B. Butuh banyak memori kosong.</string>
     <string name="onphone_note_qwen_2b">Dari Alibaba. Unduhan terkecil dan paling cepat menjawab.</string>
     <string name="onphone_free_title">Kosongkan memori</string>

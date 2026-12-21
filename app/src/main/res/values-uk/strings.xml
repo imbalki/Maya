@@ -2377,7 +2377,6 @@
     <string name="onphone_source">Рушій — офіційна збірка llama.cpp для Android (%s) з GitHub; моделі надходять із Hugging Face. Maya перевіряє кожне завантаження за контрольною сумою.</string>
     <string name="onphone_service">На цьому телефоні</string>
     <string name="onphone_note_gemma_e2b">Від Google. Швидка на NPU Snapdragon: для простих прохань в один крок.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B, навчена керувати телефоном інструментами Lite у Maya: для завдань у ваших застосунках.</string>
     <string name="onphone_note_gemma_e4b">Від Google. Більша і приблизно вдвічі повільніша за E2B. Потрібно багато вільної пам\'яті.</string>
     <string name="onphone_note_qwen_2b">Від Alibaba. Найменше завантаження і найшвидші відповіді.</string>
     <string name="onphone_free_title">Звільнити пам\'ять</string>

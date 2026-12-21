@@ -2377,7 +2377,6 @@
     <string name="onphone_source">Движок — официальная сборка llama.cpp для Android (%s) с GitHub; модели загружаются с Hugging Face. Maya проверяет каждую загрузку по контрольной сумме.</string>
     <string name="onphone_service">На этом телефоне</string>
     <string name="onphone_note_gemma_e2b">От Google. Быстрая на NPU Snapdragon: для простых просьб в один шаг.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B, обученная управлять телефоном с помощью инструментов Lite в Maya: для задач в ваших приложениях.</string>
     <string name="onphone_note_gemma_e4b">От Google. Больше и примерно вдвое медленнее E2B. Нужно много свободной памяти.</string>
     <string name="onphone_note_qwen_2b">От Alibaba. Самая маленькая загрузка и самые быстрые ответы.</string>
     <string name="onphone_free_title">Освободить память</string>

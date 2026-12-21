@@ -62,6 +62,8 @@ fun MainTabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier: Modifie
                         fontSize = 12.sp,
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (on) MayaColors.Ink else MayaColors.Quiet,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }

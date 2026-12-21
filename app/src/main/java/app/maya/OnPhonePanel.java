@@ -179,7 +179,7 @@ final class OnPhonePanel {
         }
 
         body.addView(header(a.getString(R.string.onphone_models), a.getString(R.string.onphone_free_space,
-                Formatter.formatShortFileSize(a, Linux.root(a).getUsableSpace()))), full());
+                Formatter.formatShortFileSize(a, OnPhone.freeSpace(a)))), full());
         boolean first = true;
         for (OnPhone.Model m : OnPhone.MODELS) {
             if (!OnPhone.offered(a, m)) continue;
@@ -279,7 +279,7 @@ final class OnPhonePanel {
         });
         head.addView(b, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(a, 44)));
         r.addView(head, full());
-        TextView note = text(a, a.getString(m.note), 13, TEXT2);
+        TextView note = text(a, a.getString(OnPhone.note(m)), 13, TEXT2);
         note.setPaddingRelative(0, dp(a, 10), 0, 0);
         r.addView(note, full());
         int untested = OnPhone.untested(a, m);
@@ -365,7 +365,7 @@ final class OnPhonePanel {
     private void start(OnPhone.Model m) {
         // (only what is still to come: a model in parts may have some of them already, as after a failed download)
         long need = Math.max(0, m.size - OnPhone.progress(a, m)) + (OnPhone.backendReady(a, m) ? 0 : 300L * 1024 * 1024);
-        long free = Linux.root(a).getUsableSpace();
+        long free = OnPhone.freeSpace(a);
         if (free < need + 500L * 1024 * 1024) {
             android.widget.Toast.makeText(a, a.getString(R.string.onphone_no_space, Formatter.formatShortFileSize(a, need),
                     Formatter.formatShortFileSize(a, free)), android.widget.Toast.LENGTH_LONG).show();

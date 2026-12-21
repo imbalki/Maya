@@ -1904,7 +1904,6 @@
     <string name="onphone_source">De engine is de officiële Android-build van llama.cpp (%s) van GitHub; de modellen komen van Hugging Face. Maya controleert elke download met zijn checksum.</string>
     <string name="onphone_service">Op deze telefoon</string>
     <string name="onphone_note_gemma_e2b">Van Google. Snel op een Snapdragon-NPU: voor eenvoudige verzoeken in één stap.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B, getraind om de telefoon te bedienen met de Lite-tools van Maya: voor taken in je apps.</string>
     <string name="onphone_note_gemma_e4b">Van Google. Groter en ongeveer half zo snel als E2B. Heeft veel vrij geheugen nodig.</string>
     <string name="onphone_note_qwen_2b">Van Alibaba. De kleinste download en het snelst met antwoorden.</string>
     <string name="onphone_free_title">Geheugen vrijmaken</string>

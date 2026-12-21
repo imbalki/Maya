@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -322,6 +324,7 @@ private fun ColumnScope.ConnectBrainBody(choice: BrainChoice, connected: Boolean
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrainOption(
     c: BrainChoice,
@@ -347,15 +350,15 @@ private fun BrainOption(
     ) {
         IconTile(tint = tileBg) { GlyphIcon(glyph, tileLine) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // UX-2 phone-test fix: on a narrow phone the tag ("Free to start", "$10 a month") moves under the title
+            // instead of being squeezed to one letter per line; it never wraps or shrinks below its text.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(c.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MayaColors.Ink)
-                Text(
-                    c.tag,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = tagText,
-                    modifier = Modifier.clip(RoundedCornerShape(11.dp)).background(tagBg).padding(horizontal = 10.dp, vertical = 3.dp),
-                )
+                Tag(c.tag, tagBg, tagText)
             }
             Text(c.line, style = MaterialTheme.typography.bodyMedium, color = MayaColors.Quiet)
         }
@@ -369,6 +372,20 @@ private fun BrainOption(
             if (selected) Box(Modifier.size(12.dp).clip(CircleShape).background(MayaColors.Accent))
         }
     }
+}
+
+/** A small coloured label. One line, never wrapped: a FlowRow around it moves it to the next line instead. */
+@Composable
+private fun Tag(text: String, bg: Color, fg: Color) {
+    Text(
+        text,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = fg,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.clip(RoundedCornerShape(11.dp)).background(bg).padding(horizontal = 10.dp, vertical = 3.dp),
+    )
 }
 
 /** UX-2: the picture of what happens after Sign in: tap, sign in on the service's page, come back. */
@@ -385,18 +402,19 @@ private fun WhatHappensNext() {
     ) {
         Text("What happens next", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MayaColors.Quiet)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween) {
-            NextStep(Glyph.PHONE, MayaTints.AccentSoft, MayaColors.Accent, "Tap Sign in")
+            // equal shares, not fixed widths: three steps and two arrows fit a 360dp-wide phone (phone test)
+            NextStep(Glyph.PHONE, MayaTints.AccentSoft, MayaColors.Accent, "Tap Sign in", Modifier.weight(1f))
             Box(Modifier.padding(top = 10.dp)) { GlyphIcon(Glyph.ARROW, MayaTints.Hint, size = 20.dp) }
-            NextStep(Glyph.BROWSER, MayaTints.AccentSoft, MayaColors.Accent, "Sign in or create account")
+            NextStep(Glyph.BROWSER, MayaTints.AccentSoft, MayaColors.Accent, "Sign in or create account", Modifier.weight(1f))
             Box(Modifier.padding(top = 10.dp)) { GlyphIcon(Glyph.ARROW, MayaTints.Hint, size = 20.dp) }
-            NextStep(Glyph.CHECK, MayaTints.TealSoft, MayaColors.Teal, "Come back here")
+            NextStep(Glyph.CHECK, MayaTints.TealSoft, MayaColors.Teal, "Come back here", Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun NextStep(glyph: Glyph, bg: Color, line: Color, label: String) {
-    Column(Modifier.width(84.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun NextStep(glyph: Glyph, bg: Color, line: Color, label: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
             GlyphIcon(glyph, line, size = 20.dp)
         }

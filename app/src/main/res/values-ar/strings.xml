@@ -1950,7 +1950,6 @@
     <string name="onphone_source">المحرّك هو إصدار llama.cpp الرسمي لأندرويد (%s) من GitHub؛ والنماذج من Hugging Face. يتحقق Maya من كل تنزيل بمجموعه الاختباري.</string>
     <string name="onphone_service">على هذا الهاتف</string>
     <string name="onphone_note_gemma_e2b">من Google. سريع على وحدة NPU في Snapdragon: للطلبات البسيطة ذات الخطوة الواحدة.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B، مدرَّب على استخدام الهاتف بأدوات Maya في الوضع الخفيف: للمهام داخل تطبيقاتك.</string>
     <string name="onphone_note_gemma_e4b">من Google. أكبر وأبطأ بنحو النصف من E2B. يحتاج إلى ذاكرة حرة كثيرة.</string>
     <string name="onphone_note_qwen_2b">من Alibaba. أصغر تنزيل وأسرع في الرد.</string>
     <string name="onphone_free_title">تحرير الذاكرة</string>

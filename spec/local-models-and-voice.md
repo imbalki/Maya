@@ -106,8 +106,8 @@ Local voice models listed by what the phone can run, like the AI models (Recomme
 
 | ID | State | Date | Evidence |
 |---|---|---|---|
-| LM-1 | built, unit-tested; needs phone test | 2026-12-20 | `CatalogueTest.lm1_narzo20_showsGemma4E2bLitertlmAndBonsai_hides8GbModels` (4 GiB and 3.6 GiB), Hub fetcher/parsing tests; screen `ui.models.ModelsActivity` (Settings → Models on this phone → More models for this phone) |
-| LM-2 | built, unit-tested; needs phone test | 2026-12-20 | `ModelDownloaderTest` (progress, Range resume, SHA-256 check, cancel, delete, size/memory plan) |
+| LM-1 | built, unit-tested; needs phone test | 2026-12-20 | `CatalogueTest.lm1_narzo20_showsGemma4E2bLitertlmAndBonsai_hides8GbModels` (4 GiB and 3.6 GiB), Hub fetcher/parsing tests; screen `ui.models.ModelsActivity` (Settings → Models on this phone opens it directly; the older list only from its "Advanced" link). Phone test 1 (Narzo 20, 2026-12-21): Settings opened the older list; fixed. Upstream "Gemma 4 E2B Agent" fine-tune removed from the older list. Wording follows the chip: MediaTek says "Runs on the processor (CPU)", no Snapdragon NPU line (`ChipInfoTest`, Android 11 falls back to Build.HARDWARE `mt6768`) |
+| LM-2 | built, unit-tested; needs phone test | 2026-12-20 | `ModelDownloaderTest` (progress, Range resume, SHA-256 check, cancel, delete, size/memory plan). Phone test 1 (2026-12-21): older screen said "0 B free" with 17 GB free (getUsableSpace of Linux's not-yet-made folder); now StatFs on the files folder, and the catalogue shows free space too (`PhoneTestFixesTest.lm2_*`) |
 | LM-3 | built, unit-tested; needs phone test | 2026-12-20 | `LocalServerArgsTest`, `OpenAiShimTest`; "Use with agents" adds the service "Maya on this phone"; OpenCode run not tried yet |
 | LM-4 | built (llama.cpp b12800 kept, LiteRT-LM 0.21.0 added); needs phone test | 2026-12-20 | see Engine decisions; `ConversationSplitTest` |
 | LM-5 | built, unit-tested; needs phone test | 2026-12-20 | `ModelTestsTest` (store, badge per RAM size); "Test speed" records tokens/s and peak memory |

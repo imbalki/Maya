@@ -125,10 +125,6 @@ final class OnPhone {
                     "675cff42a74c774d6cb76f76d8eacb49b48c9b93", "gemma-4-E2B_q4_0-it.gguf", 3349516256L,
                     "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634", "Apache-2.0",
                     R.string.onphone_note_gemma_e2b, CONTEXT),
-            new Model("gemma-4-e2b-agent", "Gemma 4 E2B Agent", "ghorbelhamdi/gemma-4-E2B-buddy-GGUF",
-                    "6237eb0d49ab9569a09357b4e709ae4ca2ed7aac", "gemma-4-E2B-buddy-Q6_K.gguf", 3829835456L,
-                    "fde0fabf9b595f32952dc02e6a2906a192e7c7e4e64e1e5ff0a4dc07ab5e146b", "Apache-2.0",
-                    R.string.onphone_note_gemma_e2b_maya, CONTEXT),
             new Model("gemma-4-e4b", "Gemma 4 E4B", "google/gemma-4-E4B-it-qat-q4_0-gguf",
                     "4b4a2c1d584be7264f87aac328a1bc739ce81b6c", "gemma-4-E4B_q4_0-it.gguf", 5154941280L,
                     "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee", "Apache-2.0",
@@ -170,6 +166,28 @@ final class OnPhone {
 
     private static File dir(Context c) {
         return new File(Linux.root(c), "root/.maya/onphone");
+    }
+
+    /**
+     * Free storage for models, in bytes (LM-2 phone-test fix): StatFs on the app's own files folder, which always
+     * exists. Linux's folder (where the files go) may not exist yet, and File.getUsableSpace() of a missing folder
+     * is 0, which showed "0 B free" on a phone with 17 GB free. 0 only if Android doesn't say.
+     */
+    static long freeSpace(Context c) {
+        try {
+            return new android.os.StatFs(c.getFilesDir().getPath()).getAvailableBytes();
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * The note shown under a model (LM-1 phone-test fix): Gemma 4 E2B's speaks of the Snapdragon NPU only on a
+     * Snapdragon phone the NPU engine runs on; elsewhere it says the model runs on the processor (CPU).
+     */
+    static int note(Model m) {
+        if (m.note == R.string.onphone_note_gemma_e2b && !snapdragon()) return R.string.onphone_note_gemma_e2b_cpu;
+        return m.note;
     }
 
     /** The phone's memory as Android reports it (0 if it doesn't say). */

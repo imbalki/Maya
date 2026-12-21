@@ -1890,7 +1890,6 @@
     <string name="onphone_source">エンジンは GitHub にある llama.cpp の公式 Android ビルド（%s）、モデルは Hugging Face から取得します。Maya は各ダウンロードをチェックサムで確認します。</string>
     <string name="onphone_service">このスマホ</string>
     <string name="onphone_note_gemma_e2b">Google 製。Snapdragon の NPU で速く、1 ステップの簡単な依頼向け。</string>
-    <string name="onphone_note_gemma_e2b_maya">Maya の Lite ツールでスマホを操作するよう学習した Gemma 4 E2B。アプリ内の作業向け。</string>
     <string name="onphone_note_gemma_e4b">Google 製。E2B より大きく、速度はおよそ半分。空きメモリが多く必要です。</string>
     <string name="onphone_note_qwen_2b">Alibaba 製。いちばん小さなダウンロードで、返答もいちばん速い。</string>
     <string name="onphone_free_title">メモリを解放</string>

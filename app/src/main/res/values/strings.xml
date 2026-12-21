@@ -2648,7 +2648,7 @@
     <string name="onphone_source">The engine is llama.cpp\'s official Android build (%s) from GitHub; the models come from Hugging Face. Maya checks each download against its checksum.</string>
     <string name="onphone_service">On this phone</string>
     <string name="onphone_note_gemma_e2b">By Google. Quick on a Snapdragon NPU: for simple, one-step requests.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B, trained to use the phone with Maya\'s Lite tools: for tasks in your apps.</string>
+    <string name="onphone_note_gemma_e2b_cpu">By Google. Runs on the processor (CPU) on this phone: for simple, one-step requests.</string>
     <string name="onphone_note_gemma_e4b">By Google. Bigger and about half as fast as E2B. Needs plenty of free memory.</string>
     <string name="onphone_note_qwen_2b">By Alibaba. The smallest download, and the quickest to answer.</string>
     <!-- Models page, Qwen4 section: a row to free memory by closing the apps resting in the background. -->

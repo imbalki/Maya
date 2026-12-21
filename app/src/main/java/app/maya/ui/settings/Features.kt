@@ -60,3 +60,17 @@ object SettingsRules {
     fun hasSetUp(f: ExtraFeature): Boolean =
         f == ExtraFeature.BACKGROUND || f == ExtraFeature.LOCAL_MODELS || f == ExtraFeature.MORE_AGENTS
 }
+
+/**
+ * UX-6 phone-test fix: what a tap on an extra feature's row does. Tapping its name opens its page (where it has
+ * one) and never flips its switch; only the switch turns it on or off. Pure, so it is unit-tested.
+ */
+class FeatureRowTaps(
+    private val toggle: (ExtraFeature, Boolean) -> Unit,
+    private val open: (ExtraFeature) -> Unit,
+) {
+    /** The row's own tap action, or null when the feature has no page yet (then the row isn't tappable). */
+    fun rowAction(f: ExtraFeature): (() -> Unit)? = if (SettingsRules.hasSetUp(f)) ({ open(f) }) else null
+
+    fun onSwitch(f: ExtraFeature, on: Boolean) = toggle(f, on)
+}

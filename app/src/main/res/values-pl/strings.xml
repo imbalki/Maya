@@ -1932,7 +1932,6 @@
     <string name="onphone_source">Silnik to oficjalna wersja llama.cpp na Androida (%s) z GitHuba; modele pochodzą z Hugging Face. Maya sprawdza każde pobranie sumą kontrolną.</string>
     <string name="onphone_service">Na tym telefonie</string>
     <string name="onphone_note_gemma_e2b">Od Google. Szybki na NPU Snapdragon: do prostych próśb w jednym kroku.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B, wytrenowany do obsługi telefonu narzędziami Lite Maya: do zadań w Twoich aplikacjach.</string>
     <string name="onphone_note_gemma_e4b">Od Google. Większy i mniej więcej o połowę wolniejszy od E2B. Potrzebuje dużo wolnej pamięci.</string>
     <string name="onphone_note_qwen_2b">Od Alibaba. Najmniejszy do pobrania i najszybciej odpowiada.</string>
     <string name="onphone_free_title">Zwolnij pamięć</string>

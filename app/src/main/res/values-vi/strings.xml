@@ -2479,7 +2479,6 @@
     <string name="onphone_source">Bộ máy là bản Android chính thức của llama.cpp (%s) trên GitHub; các mô hình lấy từ Hugging Face. Maya kiểm tra mỗi lần tải bằng mã checksum.</string>
     <string name="onphone_service">Trên điện thoại này</string>
     <string name="onphone_note_gemma_e2b">Của Google. Nhanh trên NPU Snapdragon: cho yêu cầu đơn giản, một bước.</string>
-    <string name="onphone_note_gemma_e2b_maya">Gemma 4 E2B, được huấn luyện để dùng điện thoại bằng công cụ Lite của Maya: cho các việc trong ứng dụng.</string>
     <string name="onphone_note_gemma_e4b">Của Google. Lớn hơn và chậm khoảng một nửa so với E2B. Cần nhiều bộ nhớ trống.</string>
     <string name="onphone_note_qwen_2b">Của Alibaba. Tải nhỏ nhất và trả lời nhanh nhất.</string>
     <string name="onphone_free_title">Giải phóng bộ nhớ</string>

@@ -125,10 +125,13 @@ object LegacyBridge {
         a.startActivity(Intent(a, AddConnectionActivity::class.java))
     }
 
-    /** Models on this phone: the existing screen. */
+    /**
+     * The older "Models on this phone" screen (where models run, thinking, models downloaded before). Since the
+     * first phone test it is reached only from the catalogue's Advanced link (LM-1); Settings opens the catalogue.
+     */
     @JvmStatic
     fun openOnPhoneModels(a: Activity) {
-        a.startActivity(Intent(a, OnPhoneActivity::class.java))
+        a.startActivity(Intent(a, OnPhoneActivity::class.java).putExtra(OnPhoneActivity.FROM_CATALOGUE, true))
     }
 
     // ------------------------------------------------------------------ permissions (UX-3, UX-4)

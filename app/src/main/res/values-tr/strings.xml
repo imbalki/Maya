@@ -1906,7 +1906,6 @@
     <string name="onphone_source">Motor, llama.cpp\'nin GitHub\'daki resmi Android sürümüdür (%s); modeller Hugging Face\'ten gelir. Maya her indirmeyi sağlama toplamıyla kontrol eder.</string>
     <string name="onphone_service">Bu telefonda</string>
     <string name="onphone_note_gemma_e2b">Google\'dan. Snapdragon NPU\'da hızlı: basit, tek adımlı istekler için.</string>
-    <string name="onphone_note_gemma_e2b_maya">Maya\'nın Lite araçlarıyla telefonu kullanmak için eğitilmiş Gemma 4 E2B: uygulamalarınızdaki işler için.</string>
     <string name="onphone_note_gemma_e4b">Google\'dan. Daha büyük ve E2B\'nin yaklaşık yarı hızında. Bolca boş bellek ister.</string>
     <string name="onphone_note_qwen_2b">Alibaba\'dan. En küçük indirme ve en hızlı yanıt veren.</string>
     <string name="onphone_free_title">Belleği boşalt</string>

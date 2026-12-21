@@ -24,19 +24,46 @@ fun SwitchRow(
         modifier = modifier,
         icon = icon,
         onClick = if (enabled) ({ onCheckedChange(!checked) }) else null,
-        trailing = {
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                enabled = enabled,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = MayaColors.Accent,
-                    checkedThumbColor = MayaColors.Surface,
-                    uncheckedTrackColor = MayaColors.Border,
-                    uncheckedThumbColor = MayaColors.Surface,
-                    uncheckedBorderColor = MayaColors.Border,
-                ),
-            )
-        },
+        trailing = { MayaSwitch(checked, onCheckedChange, enabled) },
+    )
+}
+
+/**
+ * UX-6 phone-test fix: a row whose name opens a page and whose switch alone turns the thing on or off. Tapping the
+ * row runs [onRowClick] (nothing when null) and never flips the switch.
+ */
+@Composable
+fun PageSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onRowClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    icon: (@Composable BoxScope.() -> Unit)? = null,
+) {
+    CardRow(
+        title = title,
+        subtitle = subtitle,
+        modifier = modifier,
+        icon = icon,
+        onClick = onRowClick,
+        trailing = { MayaSwitch(checked, onCheckedChange, true) },
+    )
+}
+
+@Composable
+private fun MayaSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedTrackColor = MayaColors.Accent,
+            checkedThumbColor = MayaColors.Surface,
+            uncheckedTrackColor = MayaColors.Border,
+            uncheckedThumbColor = MayaColors.Surface,
+            uncheckedBorderColor = MayaColors.Border,
+        ),
     )
 }
