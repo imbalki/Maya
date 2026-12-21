@@ -392,7 +392,7 @@ object CommitGuard {
     @JvmStatic
     fun recipient(kind: CommitKind, screen: List<UiNode>): String? {
         when (kind) {
-            CommitKind.PAY, CommitKind.POST -> return null
+            CommitKind.PAY, CommitKind.POST, CommitKind.INSTALL -> return null
             CommitKind.EMAIL -> {
                 val to = screen.filter { n -> idTail(n)?.let { TO_ID.containsMatchIn(it) } == true }
                     .flatMap { listOfNotNull(it.text.takeIf { _ -> !it.showingHint }, it.desc) }
