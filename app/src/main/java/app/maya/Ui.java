@@ -1860,7 +1860,11 @@ final class Ui {
 
     /** declined: run when the user says no to the disclosure (or closes it), so a setup walk can go on; may be null. */
     static void openAccessibilitySettings(Activity a, Runnable declined) {
-        Runnable open = () -> a.startActivity(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        Runnable open = () -> {
+            // UX-4, phone test 7: once the switch is on, the service brings this screen back (no Back presses)
+            if (MayaService.get() == null) app.maya.ui.permission.ReturnAfterGrant.expectAccessibility(new android.content.Intent(a, a.getClass()));
+            a.startActivity(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        };
         if (Prefs.a11yConsent(a)) {
             open.run();
             return;

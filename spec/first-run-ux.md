@@ -65,3 +65,8 @@ Plain words on everyday screens: no technical terms such as API, MCP or model fi
 | UX-6 | built, unit-tested; needs phone test | 2026-12-20 | `ui.settings.MayaSettingsActivity`, flags in `ui.settings.Features` (file `maya_ux`); switches are flags only for now, the features don't read them yet; `HomeAndSettingsTest.ux6_*`. Phone test 1 (2026-12-21): tapping a row's name toggled its switch; now the name opens the page and only the switch toggles (`ui.components.PageSwitchRow`, `SettingsRowTapsTest.ux6_*`); Models on this phone opens the new catalogue |
 | UX-7 | built, needs phone test | 2026-12-20 | Show me how (new Settings and old Settings' guide link) and Home's help button open `FirstRunActivity.replay` |
 | UX-8 | built, unit-tested | 2026-12-20 | `PlainWordsTest` scans every string literal of the first run, Home, permission guide and Settings |
+
+### Phone test 7 (Narzo 20, Android 11, 2026-12-21)
+
+- **UX-4:** after turning on Maya's accessibility service, Maya didn't come back (two Back presses). Now the screen that sent the user there (the permission guide, Setup, Check Maya, the old guide) is remembered, and when the service connects it brings that screen to the front itself (`ReturnAfterGrantTest`).
+

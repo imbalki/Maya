@@ -165,13 +165,19 @@ class PermissionGuideActivity : ComponentActivity() {
     private fun takeMeThere() {
         logic.onTakeMeThere()
         stillOff = false
-        if (!PermissionChecks.open(this, kind)) stillOff = true
+        // phone test 7: the accessibility service, once on, brings this guide back by itself
+        ReturnAfterGrant.expect(kind, Intent(this, PermissionGuideActivity::class.java).putExtras(intent))
+        if (!PermissionChecks.open(this, kind)) {
+            ReturnAfterGrant.clear()
+            stillOff = true
+        }
     }
 
     /** The switch is on: the task goes on, and the guide closes. */
     private fun goOn() {
         if (resumed) return
         resumed = true
+        ReturnAfterGrant.clear()
         main.removeCallbacks(watch)
         resume?.let {
             try {

@@ -138,6 +138,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         else registerReceiver(cardReceiver, cards);
         bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
         if (!Prefs.onboarded(this)) main.postDelayed(this::showGuide, 600);
+        // UX-4, phone test 7: a screen that sent the user to turn this service on comes back by itself
+        app.maya.ui.permission.ReturnAfterGrant.accessibilityOn(this);
         main.postDelayed(() -> RemoteSession.ensure(this), 4000);
         main.postDelayed(() -> SshServer.ensure(this), 4000);
         main.postDelayed(() -> CodexRemote.ensure(this), 4000);
