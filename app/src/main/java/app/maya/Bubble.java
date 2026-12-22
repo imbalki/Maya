@@ -1274,7 +1274,7 @@ final class Bubble implements ChatHub.Listener {
         tabPending = false;
         if (!tabbed) return;
         if (!instant && !expanded && canTab()) {
-            pageObstacles = svc.pagePopups();
+            pageObstacles = svc.pagePopupsQuick();
             if (!spotClear()) return;
         }
         tabbed = false;
@@ -1744,7 +1744,7 @@ final class Bubble implements ChatHub.Listener {
         root.addView(tabView, tabParams());
         // phone test 19: closed, it doesn't pop back out over a pop-up near its edge (the page's own ones count):
         // it moves out of their way, and where no spot is clear, or it was tucked when the panel opened, it stays tucked
-        pageObstacles = svc.pagePopups();
+        pageObstacles = svc.pagePopupsQuick();
         boolean backToTab = canTab() && (tabbedBeforeExpand || !spotClear());
         tabbedBeforeExpand = false;
         if (backToTab) {
@@ -2218,6 +2218,7 @@ final class Bubble implements ChatHub.Listener {
             toast(err);
             return;
         }
+        hub.releaseRestartHold(); // AP-1, phone test 21 r24: the user's own Send
         input.setText("");
         collapse();
     }

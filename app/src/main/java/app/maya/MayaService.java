@@ -400,7 +400,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
         if (type == AccessibilityEvent.TYPE_VIEW_FOCUSED) { // PC-6: a text box got focus: the bubble keeps clear of it
             CharSequence fp = event.getPackageName();
-            if (fp != null && !fp.toString().equals(getPackageName())) checkObstacles(getWindows());
+            if (fp != null && !fp.toString().equals(getPackageName())) requestScan(false);
             return;
         }
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
@@ -408,10 +408,113 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         recheckLock();
         // PC-1, phone test 9: a Settings screen opened (the pairing guide's sign, also where its content can't be read)
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) Background.settingsWindowChanged(event.getPackageName());
-        int top = 0, bottom = 0;
+        // phone test 13: the bubble away from the phone's Accessibility settings (Maya's switch) and Maya's own
+        // permission screens (see PermissionPage)
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getClassName() != null) {
+            frontClass = event.getClassName().toString();
+        }
+        // phone test 21 (ANR): the windows and their items are read on the scan thread, never here
+        requestScan(type == AccessibilityEvent.TYPE_WINDOWS_CHANGED);
+    }
+
+    // ------------------------------------------------------------------ phone test 21: the window scan, off the main thread
+
+    /**
+     * Phone test 21 (ANR "Maya approval (server) is not responding": the main thread waited in getRoot() inside
+     * secretScreen, called from onAccessibilityEvent): every read of the windows and their items for the bubble (the
+     * keyboard, the notification shade, what it must keep clear of, the permission pages, a lock screen in front) runs
+     * on this thread. The main thread only asks for a scan (ScanThrottle) and applies what it found; the approval card
+     * never waits on an accessibility call.
+     */
+    private android.os.HandlerThread scanThread;
+    private volatile Handler scanHandler;
+    private final app.maya.background.ScanThrottle scanThrottle = new app.maya.background.ScanThrottle();
+    /** A WINDOWS_CHANGED came since the last scan (the keyboard's place is told then). */
+    private final java.util.concurrent.atomic.AtomicBoolean scanWindowsChanged = new java.util.concurrent.atomic.AtomicBoolean();
+    /** The bubble asked for the front-screen check (Bubble.wantsFrontCheck), read on the main thread at the request. */
+    private volatile boolean scanWantsFront;
+    /** The app in front as the last window scan read it (Maya's own windows too), for the main thread. */
+    private volatile String scannedFront;
+    /** The last front-screen check's answer (a lock, password or PIN screen in front), for when no new one came. */
+    private volatile boolean lastSecret;
+
+    /** What one scan found (read on the scan thread, applied on the main thread). */
+    private static final class Scan {
+        boolean windowsChanged;
+        int keyboardTop, keyboardBottom;
+        boolean shadeOpen;
+        java.util.List<app.maya.ui.BubbleDodge.Box> obstacles = java.util.Collections.emptyList();
+        boolean keyboard;
+        String pkg;
+        CharSequence title;
+        boolean permissionPage;
+        Boolean secret; // (null: not asked for)
+    }
+
+    /** The scan thread, started with the service (and again if it went away). Main thread. */
+    private Handler scanHandler() {
+        Handler h = scanHandler;
+        if (h != null) return h;
+        scanThread = new android.os.HandlerThread("maya-windows");
+        scanThread.start();
+        h = new Handler(scanThread.getLooper()) {
+            @Override
+            public void dispatchMessage(android.os.Message msg) {
+                try {
+                    super.dispatchMessage(msg);
+                } catch (Throwable t) { // (a window gone mid-read: the next event scans again)
+                    android.util.Log.w("Maya", "window scan skipped: " + t);
+                }
+            }
+        };
+        scanHandler = h;
+        return h;
+    }
+
+    /** An event that changes what's on the screen: a scan is posted (one for a burst). Main thread. */
+    private void requestScan(boolean windowsChanged) {
+        if (bubble == null || destroyed) return;
+        if (windowsChanged) scanWindowsChanged.set(true);
+        scanWantsFront = bubble.wantsFrontCheck();
+        if (scanThrottle.request()) scanHandler().postDelayed(scanJob, scanThrottle.getDelayMs());
+    }
+
+    private final Runnable scanJob = new Runnable() {
+        @Override
+        public void run() {
+            scanThrottle.begin();
+            Scan s = null;
+            long t0 = android.os.SystemClock.uptimeMillis();
+            try {
+                s = scanWindows(scanThrottle.deadline(t0));
+            } catch (Throwable t) {
+                android.util.Log.w("Maya", "window scan skipped: " + t);
+            } finally {
+                if (scanThrottle.over(t0, android.os.SystemClock.uptimeMillis())) {
+                    android.util.Log.i("Maya", "window scan took " + (android.os.SystemClock.uptimeMillis() - t0) + " ms");
+                }
+                if (scanThrottle.end()) {
+                    Handler h = scanHandler;
+                    if (h != null) h.postDelayed(this, scanThrottle.getDelayMs());
+                }
+            }
+            if (s != null) {
+                final Scan found = s;
+                main.post(() -> applyScan(found));
+            }
+        }
+    };
+
+    /** Reads the windows and their items (scan thread). Walks stop at deadline (uptime ms). */
+    private Scan scanWindows(long deadline) {
+        Scan s = new Scan();
+        s.windowsChanged = scanWindowsChanged.getAndSet(false);
+        java.util.List<AccessibilityWindowInfo> windows = getWindows();
+        if (windows == null) windows = java.util.Collections.emptyList();
         AccessibilityWindowInfo app = null;
         java.util.List<ShadeCheck.Win> shade = new java.util.ArrayList<>();
-        for (AccessibilityWindowInfo w : getWindows()) {
+        for (AccessibilityWindowInfo w : windows) {
+            if (w == null) continue;
             if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM) { // (the notification shade: the bubble goes)
                 Rect sr = new Rect();
                 w.getBoundsInScreen(sr);
@@ -425,32 +528,45 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 Rect r = new Rect();
                 w.getBoundsInScreen(r);
                 if (!r.isEmpty()) {
-                    top = r.top;
-                    bottom = r.bottom;
+                    s.keyboardTop = r.top;
+                    s.keyboardBottom = r.bottom;
                 }
             } else if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
                     && (app == null || w.getLayer() > app.getLayer())) {
                 app = w;
             }
         }
-        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) bubble.onKeyboardTop(top, bottom);
-        checkObstacles(getWindows()); // PC-6
-        bubble.setShadeOpen(ShadeCheck.open(shade, getResources().getDisplayMetrics().heightPixels));
-        // Opening Home or Recents folds the panel. Decided by the app actually in front changing: the home
-        // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
+        s.shadeOpen = ShadeCheck.open(shade, getResources().getDisplayMetrics().heightPixels);
+        obstacles(windows, s); // PC-6
         android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();
         CharSequence pkg = root == null ? null : root.getPackageName();
-        // phone test 13: the bubble away from the phone's Accessibility settings (Maya's switch) and Maya's own
-        // permission screens (see PermissionPage)
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getClassName() != null) {
-            frontClass = event.getClassName().toString();
+        s.pkg = pkg == null ? null : pkg.toString();
+        s.title = app == null ? null : app.getTitle();
+        s.permissionPage = permissionPage(root, s.pkg, s.title, deadline);
+        // AP-1, phone test 12: a lock, password or PIN screen in front while a card waits (asked for only then)
+        if (scanWantsFront) s.secret = secretScreen(root, pkg, s.title, windows, deadline);
+        return s;
+    }
+
+    /** What a scan found, for the bubble (main thread). */
+    private void applyScan(Scan s) {
+        if (bubble == null || destroyed) return;
+        if (s.windowsChanged) bubble.onKeyboardTop(s.keyboardTop, s.keyboardBottom);
+        bubble.onObstacles(s.obstacles, s.keyboard); // PC-6
+        bubble.setShadeOpen(s.shadeOpen);
+        if (s.pkg != null && !s.pkg.equals(getPackageName())) onSettingsPermission = s.permissionPage; // (Maya's own: no change)
+        bubble.setPermissionPage(onSettingsPermission || ownPermissionScreens > 0);
+        if (s.secret != null) lastSecret = s.secret;
+        scannedFront = s.pkg;
+        if (bubble.wantsFrontCheck()) {
+            if (s.secret != null) bubble.onFrontScreen(s.secret);
+            else requestScan(false); // (a card came after this scan began: the next one checks the front screen)
         }
-        checkPermissionPage(root, pkg == null ? null : pkg.toString(), app == null ? null : app.getTitle());
-        // AP-1, phone test 12: a lock, password or PIN screen in front while a card waits: the card shrinks to a banner
-        if (bubble.wantsFrontCheck()) bubble.onFrontScreen(secretScreen(root, pkg, app == null ? null : app.getTitle()));
+        // Opening Home or Recents folds the panel. Decided by the app actually in front changing: the home
+        // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
         // Maya's own windows don't count (the text cursor's handle over the bubble is one)
-        if (pkg == null || pkg.toString().equals(getPackageName())) return;
-        String front = pkg.toString();
+        if (s.pkg == null || s.pkg.equals(getPackageName())) return;
+        String front = s.pkg;
         // Recents may belong to another launcher than Home (e.g. the phone's own while Nova handles Home)
         if (!front.equals(frontApp) && isLauncher(front)) bubble.onLauncherShown();
         if (!front.equals(frontApp)) { // what they pointed at was in the app that's gone
@@ -459,13 +575,18 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         frontApp = front;
     }
 
+    /** The last front-screen check's answer (main thread, without reading the screen). */
+    boolean lastSecretScreen() {
+        return lastSecret;
+    }
+
     /**
      * PC-6, phone test (Narzo 20): the bubble covered WhatsApp's "Select all" menu and took the tap. What's on the
      * screen that the bubble must keep clear of: another app's popups, menus, toolbars and dialogs (its windows smaller
      * than half the screen), the keyboard, and the focused text box. Maya's own windows don't count.
      */
-    private void checkObstacles(java.util.List<AccessibilityWindowInfo> windows) {
-        if (bubble == null || windows == null) return;
+    private void obstacles(java.util.List<AccessibilityWindowInfo> windows, Scan out) {
+        if (windows == null) return;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         app.maya.ui.BubbleDodge.Box screen = new app.maya.ui.BubbleDodge.Box(0, 0, dm.widthPixels, dm.heightPixels);
         java.util.List<app.maya.ui.BubbleDodge.Box> obs = new java.util.ArrayList<>();
@@ -506,7 +627,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 if (app.maya.ui.BubbleDodge.editableCounts(b, screen, keyboard)) obs.add(b);
             }
         }
-        bubble.onObstacles(obs, keyboard);
+        out.obstacles = obs;
+        out.keyboard = keyboard;
     }
 
     /**
@@ -518,15 +640,44 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     java.util.List<app.maya.ui.BubbleDodge.Box> pagePopups() {
         java.util.List<app.maya.ui.BubbleDodge.Box> out = new java.util.ArrayList<>();
         try {
+            readPagePopups(out);
+        } finally {
+            pageCache = out; // (phone test 21: the last ones read, for pagePopupsQuick)
+        }
+        return out;
+    }
+
+    /** Phone test 21: the page's pop-ups last read (pagePopups), for when a new read doesn't come in time. */
+    private volatile java.util.List<app.maya.ui.BubbleDodge.Box> pageCache = java.util.Collections.emptyList();
+
+    /**
+     * Phone test 21 (ANR): the bubble's main thread never reads the page itself. pagePopups runs on the scan thread;
+     * the bubble waits for it at most ScanThrottle.PAGE_WAIT_MS, else it takes the last ones read (the late read still
+     * updates them).
+     */
+    java.util.List<app.maya.ui.BubbleDodge.Box> pagePopupsQuick() {
+        if (destroyed) return pageCache;
+        Handler h = scanHandler();
+        java.util.concurrent.FutureTask<java.util.List<app.maya.ui.BubbleDodge.Box>> f = new java.util.concurrent.FutureTask<>(this::pagePopups);
+        if (!h.post(f)) return pageCache;
+        try {
+            return f.get(app.maya.background.ScanThrottle.PAGE_WAIT_MS, TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            return pageCache;
+        }
+    }
+
+    private void readPagePopups(java.util.List<app.maya.ui.BubbleDodge.Box> out) {
+        try {
             AccessibilityWindowInfo front = null;
             for (AccessibilityWindowInfo w : getWindows()) {
                 if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 if (front == null || w.isFocused() || (!front.isFocused() && w.getLayer() > front.getLayer())) front = w;
             }
             android.view.accessibility.AccessibilityNodeInfo root = front == null ? null : front.getRoot();
-            if (root == null) return out;
+            if (root == null) return;
             CharSequence pkg = root.getPackageName();
-            if (pkg != null && pkg.toString().equals(getPackageName())) return out; // Maya's own
+            if (pkg != null && pkg.toString().equals(getPackageName())) return; // Maya's own
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             app.maya.ui.BubbleDodge.Box screen = new app.maya.ui.BubbleDodge.Box(0, 0, dm.widthPixels, dm.heightPixels);
             java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
@@ -555,11 +706,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             }
         } catch (RuntimeException ignored) { // (the window went away meanwhile: what was found so far)
         }
-        return out;
+        return;
     }
 
-    /** The class of the front window's screen (its last state change), for checkPermissionPage. */
-    private String frontClass;
+    /** The class of the front window's screen (its last state change), for permissionPage (read on the scan thread). */
+    private volatile String frontClass;
     /** Maya's own permission screens open now (MayaApp counts them). */
     private static int ownPermissionScreens;
 
@@ -573,24 +724,23 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     private boolean onSettingsPermission;
 
     /** Is a page where the user turns Maya on in front (PermissionPage)? The bubble keeps away then. */
-    private void checkPermissionPage(android.view.accessibility.AccessibilityNodeInfo root, String pkg, CharSequence title) {
-        boolean on = false;
-        if (root != null && app.maya.ui.permission.PermissionPage.isSettings(pkg)) {
-            java.util.List<String> texts = new java.util.ArrayList<>();
-            collectTexts(root, texts, new int[]{0});
-            on = app.maya.ui.permission.PermissionPage.isMayaPermissionPage(pkg, frontClass,
-                    title == null ? null : title.toString(), texts, getString(R.string.app_name));
+    private boolean permissionPage(android.view.accessibility.AccessibilityNodeInfo root, String pkg, CharSequence title, long deadline) {
+        if (root == null || !app.maya.ui.permission.PermissionPage.isSettings(pkg)) return false;
+        java.util.List<String> texts = new java.util.ArrayList<>();
+        try {
+            collectTexts(root, texts, new int[]{0}, deadline);
+        } catch (RuntimeException ignored) { // (the window went away meanwhile: what was read so far)
         }
-        if (pkg != null && !pkg.equals(getPackageName())) onSettingsPermission = on; // (Maya's own windows: no change)
-        bubble.setPermissionPage(onSettingsPermission || ownPermissionScreens > 0);
+        return app.maya.ui.permission.PermissionPage.isMayaPermissionPage(pkg, frontClass,
+                title == null ? null : title.toString(), texts, getString(R.string.app_name));
     }
 
-    /** Some of a page's texts (at most 150 nodes looked at), for checkPermissionPage. */
-    private static void collectTexts(android.view.accessibility.AccessibilityNodeInfo n, java.util.List<String> out, int[] seen) {
-        if (n == null || seen[0]++ > 150) return;
+    /** Some of a page's texts (at most 150 nodes looked at, until deadline), for permissionPage. */
+    private static void collectTexts(android.view.accessibility.AccessibilityNodeInfo n, java.util.List<String> out, int[] seen, long deadline) {
+        if (n == null || seen[0]++ > 150 || android.os.SystemClock.uptimeMillis() > deadline) return;
         CharSequence t = n.getText();
         if (t != null && t.length() > 0 && t.length() < 200) out.add(t.toString());
-        for (int i = 0; i < n.getChildCount(); i++) collectTexts(n.getChild(i), out, seen);
+        for (int i = 0; i < n.getChildCount(); i++) collectTexts(n.getChild(i), out, seen, deadline);
     }
 
     private String toast;
@@ -813,6 +963,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (bubble != null) bubble.remove();
         if (callWatch != null) callWatch.stop();
         if (control != null) control.end();
+        Handler sh = scanHandler; // phone test 21: the window scan's thread ends with the service
+        scanHandler = null;
+        if (sh != null) sh.removeCallbacksAndMessages(null);
+        if (scanThread != null) scanThread.quitSafely();
         instance = null;
         super.onDestroy();
     }
@@ -1255,11 +1409,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     void onScreenTouched() {
         if (bubble == null || paused || bubble.expanded()) return; // the keyboard over Maya's panel, say
         // the agent waits on them (a card, marks, Android's installer): the touch is them doing their part
-        if (bubble.confirming() || marks.waiting() || installWaits > 0 || installerInFront()) {
+        // (phone test 21: the app in front as the last window scan read it: a touch never waits on accessibility calls)
+        if (bubble.confirming() || marks.waiting() || installWaits > 0 || installerInFront(scannedFront)) {
             cardTouches++;
             return;
         }
-        if (getPackageName().equals(foregroundPkg()) || onlyRuleRuns()) return;
+        if (getPackageName().equals(scannedFront) || onlyRuleRuns()) return;
         // every agent at work has a hidden screen of its own (background mode): the user's touches aren't in its way
         if (!anyOnRealScreen()) return;
         autoPause(R.string.service_autopaused_touch);
@@ -1279,8 +1434,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     volatile int installWaits;
 
     /** Android's package installer is in front (its Install/Update dialog). */
-    private boolean installerInFront() {
-        String pkg = foregroundPkg();
+    private boolean installerInFront(String pkg) {
         return pkg != null && pkg.contains("packageinstaller");
     }
 
@@ -1300,21 +1454,23 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * AP-1, phone test 12: is the app in front a lock, password or PIN screen (realme's App Lock, an app's own lock)?
      * Reads its package, title and the words and password fields of its first items (CardButtons.secretScreen).
      */
-    boolean secretScreen(android.view.accessibility.AccessibilityNodeInfo root, CharSequence pkg, CharSequence title) {
+    private boolean secretScreen(android.view.accessibility.AccessibilityNodeInfo root, CharSequence pkg, CharSequence title,
+                                 java.util.List<AccessibilityWindowInfo> ws, long deadline) {
         try {
-            return secretScreenOrThrow(root, pkg, title);
+            return secretScreenOrThrow(root, pkg, title, ws, deadline);
         } catch (RuntimeException e) { // phone test 13: a node recycled or gone under low memory
             return false;
         }
     }
 
-    private boolean secretScreenOrThrow(android.view.accessibility.AccessibilityNodeInfo root, CharSequence pkg, CharSequence title) {
+    /** Phone test 21: on the scan thread only (it reads the windows: never from onAccessibilityEvent's main thread). */
+    private boolean secretScreenOrThrow(android.view.accessibility.AccessibilityNodeInfo root, CharSequence pkg, CharSequence title,
+                                        java.util.List<AccessibilityWindowInfo> ws, long deadline) {
         String p = pkg == null ? null : pkg.toString();
         if (p != null && p.equals(getPackageName())) return false; // (Maya's own screens)
         String t = title == null ? null : title.toString();
         // a lock window of its own over the app (some App Locks are a system window): by its package
         try {
-            java.util.List<AccessibilityWindowInfo> ws = getWindows();
             if (ws != null) for (AccessibilityWindowInfo w : ws) {
                 if (w == null) continue;
                 android.view.accessibility.AccessibilityNodeInfo r = w.getRoot();
@@ -1329,6 +1485,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         boolean[] password = {false};
         // phone test 13: NodeWalk skips a null child and an item that went away (the crash was a null child)
         app.maya.lite.NodeWalk.breadthFirst(root, 150, 300, n -> {
+            if (android.os.SystemClock.uptimeMillis() > deadline) return java.util.Collections.emptyList(); // (phone test 21)
             int count = n.getChildCount();
             java.util.List<android.view.accessibility.AccessibilityNodeInfo> kids = new java.util.ArrayList<>(count);
             for (int i = 0; i < count; i++) kids.add(n.getChild(i));

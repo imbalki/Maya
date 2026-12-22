@@ -778,6 +778,10 @@ final class Tools {
         svc.onToolActivity(name, background());
         String step = activity(name, a);
         if (step != null) svc.showActivity(step, pictureKey());
+        // AP-1, phone test 21 r24 (a stray run opened Settings while a question card was still up): no phone action
+        // runs while a card waits for the user's answer
+        if (ACTIONS.contains(name) && svc.bubble() != null && svc.bubble().confirming())
+            return text(app.maya.approvals.SystemGuard.CARD_WAITING);
         if (ACTIONS.contains(name)) svc.runOnMain(() -> svc.marks().clear()); // the screen is about to change
         if (PhoneTools.NAMES.contains(name)) return phone.call(name, a, ruleRun());
         switch (name) {
@@ -795,6 +799,7 @@ final class Tools {
             case "save_screenshot": return text(saveScreenshot());
             case "save_screenshot_region": return text(saveScreenshotRegion(a));
             case "keep_note_image": return text(keepNoteImage(a));
+            case "keep_note_text": return text(keepNoteText(a));
             case "compose_mail": return text(composeMail(a));
             case "share_image": return text(shareImage(a));
             case "share_text": return text(shareText(a));
@@ -999,9 +1004,17 @@ final class Tools {
                     + "phone tools, which ask the user where they should; Maya's own settings are the user's.";
         }
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
+        // AP-1, phone test 21 r24: a command that force-stops, uninstalls, clears data, restarts or changes a system
+        // setting always asks on the card (no earlier OK covers it), and never while another card waits
+        app.maya.approvals.SystemAct sys = app.maya.approvals.SystemGuard.shellAct(cmd);
+        if (sys != null) {
+            if (svc.bubble() != null && svc.bubble().confirming()) return app.maya.approvals.SystemGuard.CARD_WAITING;
+            String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
+            if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
+        }
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        if ((shellAsk(chat) || remote) && !Guard.takeApproval(false, cmd)) {
+        if (sys == null && (shellAsk(chat) || remote) && !Guard.takeApproval(false, cmd)) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
@@ -1167,7 +1180,7 @@ final class Tools {
     private static final java.util.Set<String> SCREEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "read_screen", "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url",
             "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine", "save_screenshot", "share_image", "share_text",
-            "save_screenshot_region", "keep_note_image", "compose_mail"));
+            "save_screenshot_region", "keep_note_image", "keep_note_text", "compose_mail"));
 
     /** What a working helper (which works like its chat, see Helpers) still may not: what belongs to the chat itself. */
     private static final java.util.Set<String> WORKER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -2796,6 +2809,10 @@ final class Tools {
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
         if (target == null) return null;
+        // AP-1, phone test 21 r24 (a stray run opened Settings to force-stop Gmail): force stop, uninstall, clear data,
+        // restart and a change of a system setting always get the card, in every mode (Trust too)
+        String system = systemGuard(target, hit);
+        if (system != NOT_A_COMMIT) return system;
         // AP-1, AP-3 (phone test): a tap that sends, calls, posts or pays asks in every app, whatever its mode
         String commit = commitGuard(target, hit);
         if (commit != NOT_A_COMMIT) return commit;
@@ -2875,6 +2892,49 @@ final class Tools {
     private static final java.util.regex.Pattern REPLY_ONLY = java.util.regex.Pattern.compile(
             "(?iu)^[^\\p{L}]*(reply|reply all|antworten|répondre|responder|rispondi|ответить|відповісти|जवाब दें|"
                     + "回复|返信|답장|balas|yanıtla|odpowiedz|beantwoorden|trả lời|رد)[^\\p{L}]*$");
+
+    /**
+     * AP-1, phone test 21 r24: a tap that force-stops or uninstalls an app, clears its data, restarts or turns off the
+     * phone, or changes a system setting (SystemGuard, by the app and the button, read by Maya): the user's yes on the
+     * card, every time, whatever the app's mode; no earlier OK covers it. NOT_A_COMMIT when it isn't one.
+     */
+    private String systemGuard(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) throws InterruptedException {
+        for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
+            if (n == null || Guard.isMaya(n) || onKeyboard(n)) continue;
+            java.util.List<String> labels = new java.util.ArrayList<>();
+            java.util.List<String> ids = new java.util.ArrayList<>();
+            boolean checkable = false;
+            for (app.maya.approvals.UiNode u : Guard.targetNodes(n)) {
+                if (u.getText() != null) labels.add(u.getText());
+                if (u.getDesc() != null) labels.add(u.getDesc());
+                if (u.getId() != null) ids.add(u.getId());
+            }
+            checkable = n.isCheckable();
+            for (int i = 0; !checkable && i < Math.min(8, n.getChildCount()); i++) { // (a row's own switch)
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null && c.isCheckable()) checkable = true;
+            }
+            app.maya.approvals.SystemAct act = app.maya.approvals.SystemGuard.tapAct(str(n.getPackageName()), labels, ids, checkable);
+            if (act == null) continue;
+            return approveSystem(act, Guard.buttonLabel(n));
+        }
+        return NOT_A_COMMIT;
+    }
+
+    /** AP-1, phone test 21 r24: the card for a system change (SystemGuard); null: the user said yes. */
+    private String approveSystem(app.maya.approvals.SystemAct act, String label) throws InterruptedException {
+        if (svc.bubble() != null && svc.bubble().confirming()) return app.maya.approvals.SystemGuard.CARD_WAITING;
+        String summary = app.maya.approvals.SystemGuard.summary(act, label, frontName());
+        java.util.List<String> keys = java.util.Collections.singletonList("system:" + act.name().toLowerCase(Locale.ROOT)
+                + ":" + (label == null ? "" : label.toLowerCase(Locale.ROOT)));
+        String earlier = Refusals.INSTANCE.refused(noteKey(), keys);
+        if (earlier != null) return Refusals.answer(earlier);
+        CARD_SHOWN.set(true);
+        String answer = svc.askConfirm(summary, false);
+        if (answer.startsWith("APPROVED")) return null;
+        Refusals.INSTANCE.record(noteKey(), keys, "the user said no to: " + summary);
+        return app.maya.approvals.SystemGuard.refused(summary);
+    }
 
     /** commitGuard's answer for a tap that commits nothing: Maya's other rules decide. */
     private static final String NOT_A_COMMIT = new String("not a commit");
@@ -4219,6 +4279,27 @@ final class Tools {
         if (err != null) return err.startsWith("Not installed") ? "Not installed: Google Keep isn't on this phone." : err;
         Thread.sleep(1800);
         return "Opened Google Keep with the picture" + (title.isEmpty() ? "" : " and the title \"" + title + "\"") + ". Not saved yet.";
+    }
+
+    /**
+     * AG-1, phone test 21 r24 (Maya typed the title into Keep's search box twice and left an empty note): a plain note
+     * goes to Google Keep by Android's share (ACTION_SEND text/plain, the title as EXTRA_SUBJECT, the words as
+     * EXTRA_TEXT), on the user's screen. Not saved by this: Keep's Save (or Back) saves it, and Maya then looks for it
+     * in Keep's list.
+     */
+    private String keepNoteText(JSONObject a) throws Exception {
+        String title = a.optString("title", "").trim();
+        String words = a.optString("text", "").trim();
+        if (title.isEmpty() && words.isEmpty()) return "Give the note's title or words.";
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .setPackage(app.maya.lite.MailTask.KEEP);
+        if (!title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TITLE, title);
+        send.putExtra(Intent.EXTRA_TEXT, words.isEmpty() ? title : words);
+        String err = startShare(send, app.maya.lite.MailTask.KEEP);
+        if (err != null) return err.startsWith("Not installed") ? "Not installed: Google Keep isn't on this phone." : err;
+        Thread.sleep(1500);
+        return "Opened Google Keep with the note" + (title.isEmpty() ? "" : " \"" + title + "\"") + ". Not saved yet.";
     }
 
     /**

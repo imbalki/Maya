@@ -100,10 +100,12 @@ final class ChatHub {
         // phone test 19: when Maya itself crashed (CrashNote), the chat says so with a short reason. Either way the
         // line is an error that ends the run, so its steps show as failed (✗), not done, and it isn't a step
         String crash = CrashNote.take(app);
+        int cut = 0;
         for (String id : Prefs.busyChats(app)) {
             Sessions.Session s = sessions.find(id);
             Prefs.setBusy(app, id, false);
             if (s == null) continue;
+            cut++;
             s.interrupted = true;
             s.crashNote = crash == null ? "" : crash;
             int n = s.messages.size();
@@ -114,6 +116,8 @@ final class ChatHub {
                 sessions.save(s);
             }
         }
+        // AP-1, phone test 21 r24: after a restart that cut a task off, nothing starts by itself until the user speaks
+        restartHeld = app.maya.run.RestartGate.holdAtStart(cut, crash != null);
         // incognito chats don't outlive Maya: they go, with what their agent kept of them
         List<String> forgetting = new ArrayList<>();
         for (Sessions.Session s : new ArrayList<>(sessions.all)) {
@@ -199,8 +203,22 @@ final class ChatHub {
         changed();
     }
 
+    /** AP-1, phone test 21 r24: Maya restarted after cutting a task off; no message is sent by itself until released. */
+    private volatile boolean restartHeld;
+
+    /** Is Maya holding messages that would send by themselves (RestartGate)? */
+    boolean restartHeld() {
+        return restartHeld;
+    }
+
+    /** The user's own Send, Continue or Dismiss: the hold after a restart ends (RestartGate.release). */
+    void releaseRestartHold() {
+        restartHeld = false;
+    }
+
     /** After a cut-off run: the agent checks what's done and goes on. */
     String resume(Sessions.Session ses) {
+        restartHeld = false; // (the user's own Continue)
         // phone test 10: only the user's own Continue tap carries a cut-off chat on, never a stopped or working one
         if (!RunStop.mayResume(ses.interrupted, ses.running, true)) return null;
         boolean was = userSend;
@@ -3055,6 +3073,7 @@ final class ChatHub {
 
     /** The user dismissed the offer to continue a cut-off run. */
     void dismissInterrupted(Sessions.Session ses) {
+        restartHeld = false; // (the user's own Dismiss)
         ses.interrupted = false;
         sessions.save(ses);
         changed();

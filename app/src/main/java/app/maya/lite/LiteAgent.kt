@@ -219,9 +219,20 @@ class LiteAgent(
         if (note != null) emit(event("maya_step").put("text", note))
         // AP-1, phone test 20: one SMS is Maya's own steps, start to end (no plan, no model step, no screen for it)
         if (ownSms && SmsTask.applies(task) && !MailTask.applies(task)) return smsTask(task)
+        // AG-1, phone test 21 r24: a plain Google Keep note is Maya's own steps too (share, save, check in Keep's list)
+        if (ownSms && NoteTask.keepPlain(task)) return keepTextTask(task)
         // AG-1, r19: the plan first, and its questions answered, before anything on the phone
         if (planner != null && !planFirst(forModelText(earlier))) return
         val steps = mutableListOf<LitePrompt.Step>()
+        // AG-1, AP-1, phone test 21 r24 (the model filled only Gmail's To box and pressed Enter there): a mail to an
+        // address the user typed is opened by Maya itself before the first model step, To, Subject and the words filled
+        // in by Android's mailto: link (ACTION_SENDTO to Gmail); the model goes on from there
+        if (ownSms && !web && mailTo == null && MailTask.applies(task)) MailTask.address(task)?.let { to ->
+            val r = composeMail(JSONObject().put("to", to))
+            if (stopped()) return stop()
+            if (r.denied) return finish(saidNo())
+            steps += LitePrompt.Step(JSONObject().put("action", "compose_mail").put("to", to).toString(), forModelText(tidy(r.text)))
+        }
         var misses = 0
         var markupMisses = 0
         var lastFailed = false
@@ -1606,7 +1617,8 @@ class LiteAgent(
     private fun smsTask(task: String) {
         smsOwn = true
         try {
-            val ask = SmsTask.parse(task) ?: extractSms(task)
+            // (phone test 21 r24: "text X Y" with no word between: who is the longest start the contacts know)
+            val ask = SmsTask.parse(task, java.util.function.Predicate { n -> knownContact(n) }) ?: extractSms(task)
             if (stopped()) return stop()
             if (ask == null) return finish(SmsTask.UNCLEAR)
             val out = smsOnly(ask.contact, ask.text)
@@ -1623,6 +1635,103 @@ class LiteAgent(
             finish(SmsTask.notSent(who, plain(out.text)))
         } catch (e: Exception) {
             if (stopped()) stop() else fail(e.message ?: "The SMS step stopped with an error.")
+        }
+    }
+
+    /**
+     * Google Keep's note screen, opened by a share: the title typed where Keep left it empty, then saved (Keep's Save,
+     * else Back). Null when the screen closed (saved); else why not.
+     */
+    private fun saveKeepNote(title: String): Outcome? {
+        var typed = title.isEmpty()
+        var saveTapped = false
+        var backs = 0
+        var waited = 0
+        var closed = false
+        var rounds = 0
+        while (!stopped() && rounds++ < 12) {
+            val s = look()
+            val inKeep = s.front?.pkg?.startsWith(MailTask.KEEP) == true
+            if (!inKeep || !MailTask.keepEditor(s)) {
+                if (saveTapped || backs > 0) {
+                    closed = true
+                    break
+                }
+                if (waited++ < 3) {
+                    pause(1000)
+                    continue
+                }
+                return Outcome(READ_MARK + "Google Keep didn't show its note screen (" + (s.front?.title ?: s.front?.pkg ?: "nothing") + ").", failed = true)
+            }
+            val box = MailTask.keepTitleBox(s)
+            if (!typed) {
+                typed = true
+                if (box != null && !s.boxHolds(title)) {
+                    use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", title))
+                    continue
+                }
+            }
+            val save = if (saveTapped) null else MailTask.keepSaveButton(s)
+            if (save != null) {
+                saveTapped = true
+                val t = plainStep(QuickTools.TAP, JSONObject().put("element", save.id), { tapFailed(it) })
+                if (t.denied) return t
+                pause(1200)
+                continue
+            }
+            if (backs >= 3) break
+            backs++
+            use(QuickTools.PRESS, JSONObject().put("button", "back"))
+            pause(1000)
+        }
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        if (!closed) {
+            log.add(ActionLog.Kind.KEEP_NOTE, title.ifEmpty { "note" }, false, "Keep's note screen didn't close")
+            return Outcome(READ_MARK + "Maya couldn't close Keep's note screen, so the note may not be saved.", failed = true)
+        }
+        return null
+    }
+
+    /** Is the note [title] in Keep's list (Keep opened, the title looked for)? */
+    private fun keepListShows(title: String): Boolean {
+        var seen = false
+        if (title.isNotEmpty() && !openApp("Keep Notes").failed) {
+            seen = readUntil(1) { it.shows(title) }.shows(title)
+            if (!seen) {
+                val f = use(QuickTools.FIND, JSONObject().put("text", title))
+                seen = !stepFailed(f) && !f.trim().startsWith("NOT FOUND") && look().shows(title)
+            }
+        }
+        return seen
+    }
+
+    /**
+     * AG-1, phone test 21 r24 ("Make a note in Google Keep: Maya test 21": the model typed the title into Keep's search
+     * box twice, tapped other notes, left an empty one, and the summary said the note was made). A plain Keep note is
+     * Maya's own steps, no model-driven tap: Android's share to Keep (the title as its subject, the words as its text),
+     * Keep's Save (else Back), then the note looked for in Keep's list. The answer comes only from that check.
+     */
+    private fun keepTextTask(task: String) {
+        try {
+            val title = NoteTask.keepTitle(task) ?: return finish(NoteTask.keepAnswer(task, saved = false, seen = false))
+            val body = NoteTask.keepBody(task) ?: title
+            toUserScreen("the note is made on the user's screen, where they see it")?.let { return stop() }
+            emit(event("maya_step").put("text", "Making a Keep note: $title."))
+            val r = use(QuickTools.KEEP_TEXT, JSONObject().put("title", title).put("text", body))
+            if (stopped()) return stop()
+            if (stepFailed(r)) return finish(NoteTask.keepAnswer(task, saved = false, seen = false, why = plain(r)))
+            currentApp = "Keep"
+            sawApp = true
+            val failed = saveKeepNote(title)
+            if (stopped()) return stop()
+            if (failed != null) return finish(NoteTask.keepAnswer(task, saved = false, seen = false, why = plain(failed.text)))
+            val seen = keepListShows(title)
+            if (stopped()) return stop()
+            noteMade = seen
+            noteApp = MailTask.KEEP
+            finish(NoteTask.keepAnswer(task, saved = true, seen = seen))
+        } catch (e: Exception) {
+            if (stopped()) stop() else fail(e.message ?: "The note step stopped with an error.")
         }
     }
 
@@ -1647,6 +1756,14 @@ class LiteAgent(
 
     /** AP-1, phone test 20: this run is Maya's own SMS steps (Send is pressed once, never by its place). */
     private var smsOwn = false
+
+    /** Phone test 21 r24: is [name] a contact's own name (not just a part of one)? */
+    private fun knownContact(name: String): Boolean = try {
+        val n = ContactMatch.norm(name).lowercase()
+        n.isNotEmpty() && phone.contacts(name).any { ContactMatch.norm(it.first).lowercase() == n }
+    } catch (e: Exception) {
+        false
+    }
 
     /** The model reads who and the words from the task (words only, never a step), or null. */
     private fun extractSms(task: String): SmsTask.Ask? {
@@ -2322,61 +2439,8 @@ class LiteAgent(
         x.optString("text").trim().takeIf { it.isNotEmpty() }?.let { args.put("text", it) }
         val opened = use(QuickTools.KEEP_NOTE, args)
         if (stepFailed(opened)) return Outcome("Google Keep didn't open with the picture: " + plain(opened), failed = true, denied = userSaidNo(opened))
-        var typed = title.isEmpty()
-        var saveTapped = false
-        var backs = 0
-        var waited = 0
-        var closed = false
-        var rounds = 0
-        while (!stopped() && rounds++ < 12) {
-            val s = look()
-            val inKeep = s.front?.pkg?.startsWith(MailTask.KEEP) == true
-            if (!inKeep || !MailTask.keepEditor(s)) {
-                if (saveTapped || backs > 0) {
-                    closed = true
-                    break
-                }
-                if (waited++ < 3) {
-                    pause(1000)
-                    continue
-                }
-                return Outcome(READ_MARK + "Google Keep didn't show its note screen (" + (s.front?.title ?: s.front?.pkg ?: "nothing") + ").", failed = true)
-            }
-            val box = MailTask.keepTitleBox(s)
-            if (!typed) {
-                typed = true
-                if (box != null && !s.boxHolds(title)) {
-                    use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", title))
-                    continue
-                }
-            }
-            val save = if (saveTapped) null else MailTask.keepSaveButton(s)
-            if (save != null) {
-                saveTapped = true
-                val t = plainStep(QuickTools.TAP, JSONObject().put("element", save.id), { tapFailed(it) })
-                if (t.denied) return t
-                pause(1200)
-                continue
-            }
-            if (backs >= 3) break
-            backs++
-            use(QuickTools.PRESS, JSONObject().put("button", "back"))
-            pause(1000)
-        }
-        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
-        if (!closed) {
-            log.add(ActionLog.Kind.KEEP_NOTE, title.ifEmpty { "note" }, false, "Keep's note screen didn't close")
-            return Outcome(READ_MARK + "Maya couldn't close Keep's note screen, so the note may not be saved.", failed = true)
-        }
-        // the note in Keep's list: Keep opened, its title looked for
-        var seen = false
-        if (title.isNotEmpty() && !openApp("Keep Notes").failed) {
-            seen = readUntil(1) { it.shows(title) }.shows(title)
-            if (!seen) {
-                val f = use(QuickTools.FIND, JSONObject().put("text", title))
-                seen = !stepFailed(f) && !f.trim().startsWith("NOT FOUND") && look().shows(title)
-            }
-        }
+        saveKeepNote(title)?.let { return it }
+        val seen = keepListShows(title)
         mailDone += MailTask.KEEP_NOTE
         log.add(ActionLog.Kind.KEEP_NOTE, title.ifEmpty { "note" }, true, at = now())
         emit(event("maya_step").put("text", "Saved a Keep note" + (if (title.isEmpty()) "" else " titled $title") + " with the picture."))

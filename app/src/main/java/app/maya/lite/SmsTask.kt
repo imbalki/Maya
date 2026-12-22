@@ -56,8 +56,46 @@ object SmsTask {
     private val ASK = Regex(
         """(?iu)^(?:please |pls |can you |could you |maya,? )*(?:send|text|sms|message|msg)(?: (?:an?|the))?""" +
             """(?: (?:sms|text message|text|message|msg))?(?: (?:message))?(?: (?:to|for))? (.+?)""" +
-            """(?:\s*:\s*| saying | that says | which says | telling (?:him|her|them) | to say | with (?:the |a )?(?:text|message|words|note) | that )(.+)$""",
+            """(?:\s*:\s*| saying(?:\s*:\s*|\s+)| that says(?:\s*:\s*|\s+)| which says(?:\s*:\s*|\s+)| telling (?:him|her|them)(?:\s*:\s*|\s+)| to say(?:\s*:\s*|\s+)|""" +
+            """ with (?:the |a )?(?:text|message|words|note)(?:\s*:\s*|\s+)| that )(.+)$""",
     )
+
+    /**
+     * Phone test 21 r24 ("send an SMS to big friend saying: Test message…" looked for "Big Friend saying" in the
+     * contacts): "saying:", "that says:" and the rest take a colon after them. Without any of those words, "text X Y":
+     * a phone number first, or the longest start of the rest (up to 4 words) that [isContact] knows, is who; the rest
+     * is the words. Null when that can't be told.
+     */
+    @JvmStatic
+    fun parse(task: String?, isContact: java.util.function.Predicate<String>?): Ask? {
+        parse(task)?.let { return it }
+        val t = task?.trim()?.replace(Regex("""\s+"""), " ") ?: return null
+        val m = LOOSE.find(t) ?: return null
+        val rest = m.groupValues[1].trim()
+        NUMBER_HEAD.find(rest)?.let { n ->
+            val words = cleanWords(rest.substring(n.range.last + 1))
+            val who = n.groupValues[1].trim()
+            if (words.isNotEmpty() && who.count { it.isDigit() } >= 3) return Ask(who, words)
+        }
+        if (isContact == null) return null
+        val parts = rest.split(' ')
+        for (k in minOf(4, parts.size - 1) downTo 1) {
+            val who = cleanWho(parts.take(k).joinToString(" "))
+            val words = cleanWords(parts.drop(k).joinToString(" "))
+            if (who.isEmpty() || words.isEmpty()) continue
+            if (isContact.test(who)) return Ask(who, words)
+        }
+        return null
+    }
+
+    /** "text / send an SMS (to) REST": who and the words with nothing between them. */
+    private val LOOSE = Regex(
+        """(?iu)^(?:please |pls |can you |could you |maya,? )*(?:send|text|sms|message|msg)(?: (?:an?|the))?""" +
+            """(?: (?:sms|text message|text|message|msg))?(?: (?:message))?(?: (?:to|for))? (.+)$""",
+    )
+
+    /** A phone number at the start ("+91 98765 43210 on my way"). */
+    private val NUMBER_HEAD = Regex("""^(\+?\d[\d\- ]{4,18}\d)(?=\s+\D)""")
 
     private fun cleanWho(s: String): String = s.trim()
         .replace(Regex("""(?iu)\s+(?:by|via|over|on|through|using) (?:sms|text|messages?)$"""), "")

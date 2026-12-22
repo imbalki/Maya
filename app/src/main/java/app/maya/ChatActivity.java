@@ -703,7 +703,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (draft != null && state == null) {
             input.setText(draft);
             input.setSelection(draft.length());
-            if (getIntent().getBooleanExtra(EXTRA_SEND_DRAFT, false)) input.post(this::send);
+            // AP-1, phone test 21 r24: never again from Recents or saved state, and not right after Maya restarted
+            // with a task cut off (it waits in the box for the user's own Send)
+            boolean sendDraft = getIntent().getBooleanExtra(EXTRA_SEND_DRAFT, false);
+            boolean fromHistory = (getIntent().getFlags() & android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+            getIntent().removeExtra(EXTRA_SEND_DRAFT);
+            if (app.maya.run.RestartGate.autoSend(sendDraft, fromHistory, false, hub.restartHeld())) input.post(this::send);
+            else if (sendDraft && hub.restartHeld()) hub.note(ses, Bubble.Kind.NOTE, app.maya.run.RestartGate.KEPT);
         } else if (state == null) { // The box as it was when this chat was left (back)
             String kept = KEPT.get(ses.id);
             if (kept != null) {
@@ -1148,6 +1154,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
         }
+        hub.releaseRestartHold(); // AP-1, phone test 21 r24: the user's own Send
         input.setText("");
         setQuote(null);
         pending.clear();

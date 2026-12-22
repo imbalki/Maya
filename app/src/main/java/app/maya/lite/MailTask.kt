@@ -194,7 +194,7 @@ object MailTask {
     /** On Keep's screen: its title box (hint or words "Title"), or null. */
     @JvmStatic
     fun keepTitleBox(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
-        it.editable && (LiteScreen.norm(it.hint) == "title" || LiteScreen.norm(it.desc) == "title" || it.vid.endsWith("editable_title") ||
+        it.editable && !keepSearch(it) && (LiteScreen.norm(it.hint) == "title" || LiteScreen.norm(it.desc) == "title" || it.vid.endsWith("editable_title") ||
             ("hint" in it.flags && LiteScreen.norm(it.text) == "title"))
     }
 
@@ -210,5 +210,13 @@ object MailTask {
     /** Keep's editor is open (a box to write in, in Keep's window). */
     @JvmStatic
     fun keepEditor(s: LiteScreen): Boolean = s.front?.pkg?.startsWith(KEEP) == true &&
-        s.items.any { it.editable && s.windows.getOrNull(it.window)?.pkg?.startsWith(KEEP) == true }
+        s.items.any { it.editable && !keepSearch(it) && s.windows.getOrNull(it.window)?.pkg?.startsWith(KEEP) == true }
+
+    /**
+     * Phone test 21 r24 (the note's title typed into Keep's search box twice): Keep's search box ("Search your notes",
+     * an id with "search") is never the note's editor or its title box.
+     */
+    @JvmStatic
+    fun keepSearch(it: LiteScreen.Item): Boolean = it.vid.contains("search", true) ||
+        LiteScreen.norm(it.hint).startsWith("search") || ("hint" in it.flags && LiteScreen.norm(it.text).startsWith("search"))
 }

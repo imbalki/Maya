@@ -24,6 +24,8 @@ object QuickTools {
     /** AG-1, phone test 21: Tools' screenshot of part of the screen (RegionShot), a Keep note with a picture, a new mail. */
     const val REGION = "save_screenshot_region"
     const val KEEP_NOTE = "keep_note_image"
+    /** AG-1, phone test 21 r24: Tools' plain Keep note (Android's share, text/plain, the title as its subject). */
+    const val KEEP_TEXT = "keep_note_text"
     const val MAIL = "compose_mail"
     const val WAIT = "wait"
     const val CONFIRM = "confirm"

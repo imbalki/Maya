@@ -23,12 +23,14 @@ enum class CommitKind { SEND_TEXT, CALL, PAY, POST, EMAIL, INSTALL }
  * A commit Maya found: which app, who it goes to (read from the screen, never from the agent: AP-3), the words
  * that go (the message box's text, or the amount for a payment) and the button's own label.
  */
-data class Commit(
+data class Commit @JvmOverloads constructor(
     val kind: CommitKind,
     val app: String?,
     val recipient: String?,
     val text: String?,
     val label: String?,
+    /** Phone test 21: a mail's subject, read from its Subject box (the card names it). */
+    val subject: String? = null,
 ) {
     /** AP-6: only a text to a contact Maya read can get Always or Never. */
     val contact: String? get() = if (kind == CommitKind.SEND_TEXT) recipient else null
@@ -44,7 +46,8 @@ data class Commit(
         val btn = label?.trim()?.takeIf { it.isNotEmpty() }?.let { " (tap “" + CommitGuard.cut(it, 40) + "”)" } ?: ""
         return when (kind) {
             CommitKind.SEND_TEXT -> "Send a message$inApp to " + (who ?: "someone Maya can't read on the screen") + btn + words
-            CommitKind.EMAIL -> "Send an email$inApp to " + (who ?: "someone Maya can't read on the screen") + btn + words
+            CommitKind.EMAIL -> "Send an email$inApp to " + (who ?: "someone Maya can't read on the screen") +
+                (subject?.trim()?.takeIf { it.isNotEmpty() }?.let { ", subject \u201C" + CommitGuard.cut(it, 120) + "\u201D" } ?: "") + btn + words
             CommitKind.POST -> "Post$inApp" + (who?.let { " to $it" } ?: "") + btn + words
             CommitKind.CALL -> "Call " + (who ?: "a number Maya can't read on the screen") + (appName?.let { " from $it" } ?: "") + btn
             CommitKind.PAY -> "Pay or place an order$inApp" + btn + (text?.trim()?.takeIf { it.isNotEmpty() }?.let { ": $it" } ?: "")
@@ -121,10 +124,10 @@ object CommitGuard {
         else -> AppKind.OTHER
     }
 
-    /** Apps where Enter in a text box (not a search box) sends what's typed to someone. */
+    /** Apps where Enter in a text box (not a search box) sends what's typed to someone. Phone test 21: never a mail app. */
     @JvmStatic
     fun enterSends(kind: AppKind): Boolean =
-        kind == AppKind.SMS || kind == AppKind.CHAT || kind == AppKind.EMAIL || kind == AppKind.SOCIAL
+        kind == AppKind.SMS || kind == AppKind.CHAT || kind == AppKind.SOCIAL
 
     /**
      * AP-1, phone test 21: a mail (Gmail's Send, an email send like any message send) to an address the user typed in
@@ -366,7 +369,8 @@ object CommitGuard {
                 AppKind.SOCIAL -> if (recipient(CommitKind.SEND_TEXT, screen) == null) CommitKind.POST else CommitKind.SEND_TEXT
                 else -> CommitKind.SEND_TEXT
             }
-            return Commit(k, pkg, recipient(k, screen), typed, label)
+            return Commit(k, pkg, recipient(k, screen), if (k == CommitKind.EMAIL) mailBody(screen) ?: typed else typed, label,
+                if (k == CommitKind.EMAIL) mailSubject(screen) else null)
         }
         val calls = words.any { callLabel(it) } || ids.any { CALL_ID.containsMatchIn(it) }
         if (calls) return Commit(CommitKind.CALL, pkg, recipient(CommitKind.CALL, screen), null, label)
@@ -381,13 +385,16 @@ object CommitGuard {
         return null
     }
 
-    /** Enter pressed in this app's text box (not a search box): the message goes, as by its Send button. */
+    /**
+     * Enter pressed in this app's text box (not a search box): the message goes, as by its Send button. Phone test 21
+     * (Enter in Gmail's To box was carded as "Send an email … to <the signed-in account>"): in a mail app Enter never
+     * sends (in To it ends an address, in the words it starts a new line); only the Send button does.
+     */
     @JvmStatic
     fun enterCommit(pkg: String?, typed: String?, screen: List<UiNode>, moneyApp: Boolean = false): Commit? {
         val kind = appKind(pkg, moneyApp)
-        if (!enterSends(kind)) return null
+        if (!enterSends(kind) || kind == AppKind.EMAIL) return null
         val k = when (kind) {
-            AppKind.EMAIL -> CommitKind.EMAIL
             AppKind.SOCIAL -> if (recipient(CommitKind.SEND_TEXT, screen) == null) CommitKind.POST else CommitKind.SEND_TEXT
             else -> CommitKind.SEND_TEXT
         }
@@ -436,7 +443,25 @@ object CommitGuard {
                     .flatMap { listOfNotNull(it.text.takeIf { _ -> !it.showingHint }, it.desc) }
                     .map { it.trim() }.filter { it.isNotEmpty() && !it.equals("to", true) }
                 if (to.isNotEmpty()) return cut(to.distinct().joinToString(", "), 120)
-                return screen.firstNotNullOfOrNull { n -> listOfNotNull(n.text, n.desc).firstNotNullOfOrNull { EMAIL_ADDR.find(it)?.value } }
+                // phone test 21: never the From line (the signed-in account): an address by a From label or in a From box
+                // doesn't count; the first other address on the screen does
+                var afterFrom = false
+                for (n in screen) {
+                    val words = listOfNotNull(n.text?.takeIf { _ -> !n.showingHint }, n.desc).map { it.trim() }
+                    if (words.any { FROM_LABEL.matches(it) }) {
+                        afterFrom = true
+                        continue
+                    }
+                    val addr = words.firstNotNullOfOrNull { EMAIL_ADDR.find(it)?.value }
+                    if (addr == null) continue
+                    val fromBox = idTail(n)?.let { FROM_ID.containsMatchIn(it) } == true || words.any { FROM_WORDS.containsMatchIn(it) }
+                    if (afterFrom || fromBox) {
+                        afterFrom = false
+                        continue
+                    }
+                    return addr
+                }
+                return null
             }
             CommitKind.CALL -> {
                 // the number in the dial pad's field, else a name or number the call screen shows
@@ -480,6 +505,24 @@ object CommitGuard {
         screen.filter { !it.editable }.firstNotNullOfOrNull { n ->
             n.text?.trim()?.takeIf { PHONE_STRICT.matches(it) && it.count { c -> c.isDigit() } >= 3 }
         }
+
+    private val FROM_LABEL = Regex("""(?iu)^(?:from|from:|von|de|da|desde|от|से|发件人|差出人|보낸사람)$""")
+    private val FROM_ID = Regex("""(?i)(?:^|[_.:/])(?:from|from_account|from_account_name|from_address|sender|account_address|account_name)(?:$|[_])""")
+    private val FROM_WORDS = Regex("""(?iu)^from[:\s]""")
+    private val SUBJECT_ID = Regex("""(?i)(?:^|[_.:/])(?:subject|subject_field|subject_text|compose_subject)(?:$|[_])""")
+    private val BODY_ID = Regex("""(?i)(?:^|[_.:/])(?:body|compose_body|body_field|wc_body|message_content|composearea_tap_trap_bottom)(?:$|[_])""")
+
+    /** Phone test 21: a new mail's subject, from its Subject box (its own words, not the hint), or null. */
+    @JvmStatic
+    fun mailSubject(screen: List<UiNode>): String? = screen.firstOrNull { n ->
+        idTail(n)?.let { SUBJECT_ID.containsMatchIn(it) } == true && !n.showingHint && !n.text.isNullOrBlank()
+    }?.text?.trim()?.takeIf { !it.equals("subject", true) }
+
+    /** Phone test 21: a new mail's words, from its body box (not the hint), or null. */
+    @JvmStatic
+    fun mailBody(screen: List<UiNode>): String? = screen.firstOrNull { n ->
+        idTail(n)?.let { BODY_ID.containsMatchIn(it) } == true && n.editable && !n.showingHint && !n.text.isNullOrBlank()
+    }?.text?.trim()?.takeIf { !it.equals("compose email", true) }
 
     /** The message about to go: the box's own text (not its hint), the focused box first. */
     @JvmStatic

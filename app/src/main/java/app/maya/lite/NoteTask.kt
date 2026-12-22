@@ -110,5 +110,66 @@ object NoteTask {
         return AppFinder.displayName(a)
     }
 
+    // ------------------------------------------------------------------ phone test 21 r24: a plain Google Keep note
+
+    private val KEEP = Regex("""(?iu)(?<![\p{L}])(?:google\s+)?keep(?:\s+notes?)?(?![\p{L}])""")
+    private val PICTURE = Regex("""(?iu)(?<![\p{L}])(?:photos?|pictures?|pics?|images?|screen ?shots?|files?|videos?|attach\w*|checklist|list)(?![\p{L}])""")
+    private val TITLED = Regex("""(?iu)\b(?:titled|called|named|with the title)\s+["\u201C]?(.+?)["\u201D]?(?=\s+(?:saying|that says|with the (?:text|words))\b|[.,;]?\s*$)""")
+    private val SAYING = Regex("""(?iu)\b(?:saying|that says|with the (?:text|words))\s*:?\s*["\u201C]?(.+?)["\u201D]?\.?\s*$""")
+
+    /**
+     * Phone test 21 r24: is [task] one plain note in Google Keep ("Make a note in Google Keep: Maya test 21")? Then Maya
+     * makes it with its own steps (Android's share to Keep, Save, then a look in Keep's list), no model-driven tap.
+     * Not when it is part of a mail task, holds a picture or a list, or gives no words.
+     */
+    @JvmStatic
+    fun keepPlain(task: String?): Boolean {
+        if (!applies(task) || MailTask.applies(task)) return false
+        val head = WORDS.find(task!!)?.let { task.substring(0, it.range.first) } ?: task
+        if (!KEEP.containsMatchIn(head) || PICTURE.containsMatchIn(task)) return false
+        return keepTitle(task) != null
+    }
+
+    /** "titled X" before any colon (after one it is part of the note's words: "Note: the book called Dune"). */
+    private fun titled(t: String): MatchResult? {
+        val m = TITLED.find(t) ?: return null
+        val colon = t.indexOf(':')
+        return if (colon in 0 until m.range.first) null else m
+    }
+
+    /** The note's title: "titled X", else its words ("Maya test 21"). */
+    @JvmStatic
+    fun keepTitle(task: String?): String? {
+        val t = task?.trim() ?: return null
+        titled(t)?.groupValues?.get(1)?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }?.let { return it }
+        return words(t)
+    }
+
+    /** The note's words: "titled X saying Y" gives Y; else the same words as the title. */
+    @JvmStatic
+    fun keepBody(task: String?): String? {
+        val t = task?.trim() ?: return null
+        if (titled(t) != null) SAYING.find(t)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return keepTitle(t)
+    }
+
+    /**
+     * The answer of a plain Keep note, only from Maya's own check: [seen] the note shows in Keep's list; [saved] Keep's
+     * note screen closed after Save (or Back) but the list didn't show it; neither: it wasn't made ([why]: Maya's own
+     * words for it).
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun keepAnswer(task: String?, saved: Boolean, seen: Boolean, why: String? = null): String {
+        val t = keepTitle(task)
+        val name = if (t != null) " \u201C$t\u201D" else ""
+        return when {
+            seen -> "Made a Keep note" + (if (t != null) ": $t." else ".")
+            saved -> "I saved the note$name in Keep, but I couldn't find it in Keep's list to check that it's there."
+            else -> "I couldn't make the note$name in Keep" + (why?.trim()?.lineSequence()?.firstOrNull()?.trim()?.trimEnd('.')
+                ?.takeIf { it.isNotEmpty() }?.let { ": $it." } ?: ".")
+        }
+    }
+
     private fun norm(s: String): String = LiteScreen.norm(s).replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 }
