@@ -65,6 +65,62 @@ return JSON.stringify(res);
 })()
 """.trim()
 
+    /**
+     * AG-1, phone test 22 (Apple's row said "from Rs 92,000" while its picture showed Rs 99,900): the row's price as
+     * digits for [toPrice] ("₹1,34,900" → "134900"); null for none (under four digits).
+     */
+    @JvmStatic
+    fun digits(price: String?): String? {
+        val d = app.maya.lite.PriceText.digits(price.orEmpty()) ?: return null
+        return d.takeIf { it.length >= 4 && it.all(Char::isDigit) }
+    }
+
+    /**
+     * Scrolls the page so the smallest visible element showing exactly the amount [digits] (commas and spaces
+     * ignored; never one in the header, navigation or footer) sits about a third down the window. Answers "FOUND" or
+     * "NONE". A JavaScript expression.
+     */
+    @JvmStatic
+    fun toPrice(digits: String): String {
+        val d = digits.filter(Char::isDigit)
+        return """
+(function(D){
+function chrome(e){for(var p=e;p&&p!==document.body;p=p.parentElement){if(/^(HEADER|NAV|FOOTER)${'$'}/.test(p.tagName))return true;}return false;}
+var R=new RegExp('(^|[^0-9])'+D+'([^0-9]|${'$'})'),H=window.innerHeight,best=null,bl=1e9;
+var all=document.body?document.body.getElementsByTagName('*'):[];
+for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|SELECT)${'$'}/.test(e.tagName))continue;
+var t=(e.innerText||'');if(t.length>300||t.length<4)continue;if(!R.test(t.replace(/[,\s\u00a0]/g,'')))continue;
+var r=e.getBoundingClientRect();if(r.width<2||r.height<2)continue;if(chrome(e))continue;
+if(t.length<bl){best=e;bl=t.length;}}
+if(!best)return 'NONE';
+var q=best.getBoundingClientRect();window.scrollTo(0,Math.max(0,q.top+(window.pageYOffset||0)-Math.round(H*0.35)));
+return 'FOUND';
+})('$d')
+""".trim()
+    }
+
+    /**
+     * AG-1, phone test 22: the part of the real screen's picture ([screenW] by [screenH]) that is Maya's browser page
+     * (at [x], [y], [w] by [h] on the screen), kept inside the picture: {x, y, width, height}; null when less than a
+     * fifth of it is on the screen (no picture of the page).
+     */
+    @JvmStatic
+    fun cropBox(x: Int, y: Int, w: Int, h: Int, screenW: Int, screenH: Int): IntArray? {
+        if (w <= 0 || h <= 0 || screenW <= 0 || screenH <= 0) return null
+        val left = x.coerceIn(0, screenW)
+        val top = y.coerceIn(0, screenH)
+        val right = (x + w).coerceIn(0, screenW)
+        val bottom = (y + h).coerceIn(0, screenH)
+        val cw = right - left
+        val ch = bottom - top
+        if (cw <= 0 || ch <= 0 || cw.toLong() * ch < w.toLong() * h / 5) return null
+        return intArrayOf(left, top, cw, ch)
+    }
+
+    /** [toPrice]'s answer: was the row's price found (and scrolled to)? */
+    @JvmStatic
+    fun priceFound(answer: String?): Boolean = answer?.trim()?.trim('"')?.equals("FOUND", ignoreCase = true) == true
+
     /** How long the picture waits for the price to show (Croma builds its page late). */
     const val PRICE_WAIT_MS = 8_000L
 

@@ -355,6 +355,8 @@ object ProductReport {
     @JvmStatic
     @JvmOverloads
     fun matchWords(r: PriceTable.Row, query: String, detail: Detail? = null): String {
+        // AG-1, phone test 22: nothing pinned (a phone with no storage named): the listing's own variant, never "exact"
+        if (!TableAnswer.pinned(query)) return TableAnswer.variantWords(r).let { if (it.isBlank()) "variant not shown" else "listed as $it" }
         rowVerdict(r, query, detail)?.let { return it.words }
         if (r.closest.isNotBlank()) return "closest: " + r.closest.trim()
         if (r.exact == false) return "closest match"

@@ -4350,7 +4350,15 @@ final class Tools {
     private String webShot(JSONObject a, boolean visible) throws Exception {
         String store = a.optString("store", "");
         boolean software = app.maya.web.PageShot.softwareFirst(store);
-        MayaWeb.Shot shot = MayaWeb.shot(svc, visible, a.optBoolean("product", true), software);
+        String rowPrice = a.optString("price", "");
+        MayaWeb.Shot shot = MayaWeb.shot(svc, visible, a.optBoolean("product", true), software, rowPrice);
+        // AG-1, phone test 22 (Croma's picture still black though the log said "picture ok"): in Watch mode the page is
+        // in front, so its picture is the real screen's (Android's own screenshot, cropped to Maya's browser), never a
+        // drawing of the WebView; the saved file is checked before it counts. A drawing only when that can't be had.
+        if (visible) {
+            String real = realPageShot(shot, store);
+            if (real != null) return real;
+        }
         // AG-1, phone test 21 (Croma's picture was black on WhatsApp though the drawing passed): the file that is kept and
         // shared is checked itself (decoded, its pixels sampled); a black one is drawn again on a software layer, and
         // if that is black too, the page-text card goes in its place
@@ -4393,6 +4401,85 @@ final class Tools {
         String name = app.maya.web.PageShot.fileName(store, stamp);
         return "Took a picture of the page in Maya's browser (capture: " + shot.how + checked + ")." + keepPicture(name, bytes, "image/jpeg")
                 + " share name: " + name;
+    }
+
+    /**
+     * AG-1, phone test 22: the page's picture from the real screen: Android's screenshot (AccessibilityService) cropped
+     * to where Maya's browser shows the page, masked like every step picture, saved, and its saved file checked (not
+     * black, not blank). Its answer, or null when it can't be had (the page isn't in front, the screenshot failed, or
+     * it came out black), and the drawing goes on as before. The drawn picture in [shot] is let go when this one is kept.
+     */
+    private String realPageShot(MayaWeb.Shot shot, String store) {
+        Bitmap full = null;
+        Bitmap crop = null;
+        try {
+            int[] r = MayaWeb.viewOnScreen();
+            if (r == null) {
+                shot.how = shot.how + ", real screen: the page wasn't in front";
+                return null;
+            }
+            try {
+                full = grabScreen();
+            } catch (IllegalStateException e) { // too soon after another screenshot: once more, a second later
+                Thread.sleep(1100);
+                full = grabScreen();
+            }
+            int[] box = app.maya.web.PageShot.cropBox(r[0], r[1], r[2], r[3], full.getWidth(), full.getHeight());
+            if (box == null) {
+                shot.how = shot.how + ", real screen: the page's place was off the screen";
+                return null;
+            }
+            crop = Bitmap.createBitmap(full, box[0], box[1], box[2], box[3]);
+            if (MayaWeb.isBlank(crop)) {
+                shot.how = shot.how + ", real screen black or blank";
+                return null;
+            }
+            app.maya.web.PageShot.View v = app.maya.web.PageShot.items(shot.items);
+            Bitmap pic = ShotRedact.redact(crop, v.getItems(), app.maya.web.PageShot.scale(crop.getWidth(), v.getWidth()), true);
+            ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+            pic.compress(Bitmap.CompressFormat.JPEG, 88, jpg);
+            if (pic != crop) pic.recycle();
+            byte[] bytes = jpg.toByteArray();
+            if (savedBlack(bytes) || savedBlank(bytes)) {
+                shot.how = shot.how + ", real screen's saved picture black";
+                return null;
+            }
+            if (shot.picture != null) {
+                shot.picture.recycle();
+                shot.picture = null;
+            }
+            String rowPrice = shot.how.contains("row's price") ? shot.how.substring(shot.how.indexOf(", the row's price")) : "";
+            String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date());
+            String name = app.maya.web.PageShot.fileName(store, stamp);
+            return "Took a picture of the page on the screen (capture: real screen, file checked" + rowPrice + ")."
+                    + keepPicture(name, bytes, "image/jpeg") + " share name: " + name;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            shot.how = shot.how + ", real screen failed: " + e.getMessage();
+            return null;
+        } finally {
+            if (crop != null && crop != full) crop.recycle();
+            if (full != null) full.recycle();
+        }
+    }
+
+    /** AG-1, phone test 22: is this saved picture (JPEG bytes, decoded small) blank (PageShot.blank: no page below its header)? */
+    private static boolean savedBlank(byte[] jpg) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = 8;
+            Bitmap b = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length, o);
+            if (b == null) return true;
+            int w = b.getWidth(), h = b.getHeight();
+            int[] px = new int[w * h];
+            b.getPixels(px, 0, w, 0, 0, w, h);
+            b.recycle();
+            return app.maya.web.PageShot.blank(px, w, h);
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     /** AG-1, phone test 21: is this saved picture (JPEG bytes, decoded small) mostly black (PageShot.mostlyBlack)? */
