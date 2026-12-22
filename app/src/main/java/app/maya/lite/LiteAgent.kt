@@ -171,6 +171,9 @@ class LiteAgent(
     // AG-1, phone test 17: each store's product page as Maya read it (its specs and its picture), by the table's store
     private val details = LinkedHashMap<String, ProductReport.Detail>()
     private var runStarted = 0L
+
+    /** Phone test 24: when this run began (before Maya's own first steps), for the rows Gmail lists from this run. */
+    private var startedAt = 0L
     // (Send taps on WhatsApp's picture screens in the share running now: none means the pictures never got that far)
     private var pictureTaps = 0
 
@@ -223,6 +226,7 @@ class LiteAgent(
     fun run(taskIn: String, earlier: String, note: String? = null) {
         // (the task is the field from here on: an answer the user gives to Maya's question joins it, AP-1 phone test 23)
         this.task = taskIn
+        startedAt = now() // (phone test 24: what Gmail's lists show from this run is told by this time)
         // AP-1, phone test 15: Maya's tools know what this task asks for (a text never calls; a call's Always counts
         // only when the task is a call)
         TaskIntent.begin(session, task)
@@ -1775,7 +1779,9 @@ class LiteAgent(
         if (!web) app.maya.approvals.CallSafety.tapRefusal(task, screen?.windows?.getOrNull(item.window)?.pkg ?: screen?.front?.pkg,
             listOf(item.text, item.desc))?.let { return Outcome(it, failed = true) }
         // AP-1, phone test 15: a text task never taps a call button (Guard refuses it too, whatever Always says)
-        if (LiteScreen.callLike(item)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
+        // AP-1, phone test 24: never in an app where no tap places a call (Google Keep's "+", a note titled "Call Mom")
+        if (LiteScreen.callLike(item) && !TaskIntent.noCallApp(screen?.windows?.getOrNull(item.window)?.pkg ?: screen?.front?.pkg))
+            TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
         // AP-1, phone test 18: a text task never taps a microphone, voice-record, attach, emoji or camera button
         extraRefusal(item, screen)?.let { return Outcome(it, failed = true) }
         val r = use(QuickTools.TAP, JSONObject().put("element", item.id))
@@ -2887,9 +2893,16 @@ class LiteAgent(
         val body = x.optString("text").trim().ifEmpty { MailTask.body(task).orEmpty() }
         val label = "The new mail to $to in Gmail"
         toUserScreen("the mail is written on the user's screen, where they see it")?.let { return it }
-        if (mailTo != null && MailTask.composeOpen(screen ?: look())) {
-            ledger.ok(MailTask.K_COMPOSE, label)
-            return Outcome(READ_MARK + "The new mail to $mailTo is open in Gmail already." + mailNext())
+        // AG-1, phone test 24 (the mail was written a second time after the Keep note: the send card named the address
+        // twice and 3 unsent drafts were left): once Maya opened the mail in this run, compose_mail goes back to that
+        // same mail (on the screen, else from Drafts), never a new one
+        if (mailTo != null) {
+            if (backToMail()) {
+                ledger.ok(MailTask.K_COMPOSE, label)
+                return Outcome(READ_MARK + "The mail to $mailTo is open in Gmail (the same mail as before, not a new one)." + mailNext())
+            }
+            return Outcome(READ_MARK + "Maya couldn't get back to the mail to $mailTo it opened earlier, and it never writes a second " +
+                "copy. Go on with the other steps, or use done and say so." + mailNext(), failed = true)
         }
         val r = use(QuickTools.MAIL, JSONObject().put("to", to).put("subject", subject).put("text", body))
         if (stepFailed(r)) {
@@ -2931,38 +2944,120 @@ class LiteAgent(
      * Maya opens it from there once; failing that, the same mail is opened again with its fields, once a run.
      */
     private fun backToMail(): Boolean {
-        val to = mailTo ?: return MailTask.composeOpen(screen ?: look())
-        if (MailTask.composeOpen(look())) return true
+        if (mailTo == null) return MailTask.composeOpen(screen ?: look())
+        if (MailTask.ourMailOpen(look(), mailSubject)) return true
         openApp("Gmail")
-        if (MailTask.composeOpen(readUntil(2) { MailTask.composeOpen(it) })) return true
-        if (!draftTried) {
-            draftTried = true
-            if (openDraft()) return true
+        if (MailTask.ourMailOpen(readUntil(2) { MailTask.ourMailOpen(it, mailSubject) }, mailSubject)) return true
+        // AG-1, phone test 24: the same mail from Drafts; a new mail is never written again (no second copy, no
+        // address twice, no pile of drafts)
+        if (draftTries < 2) {
+            draftTries++
+            if (openDraft()) {
+                mailCopies++
+                return true
+            }
         }
-        if (reopened) return false
-        reopened = true
-        val r = use(QuickTools.MAIL, JSONObject().put("to", to).put("subject", mailSubject).put("text", mailBody))
-        if (stepFailed(r)) return false
-        val s = readUntil(3) { MailTask.composeOpen(it) }
-        if (!MailTask.composeOpen(s)) return false
-        fillBody(s, mailBody)
-        return true
+        return false
     }
 
-    /** AG-1, phone test 22: the mail was opened again once already in this run (never a second copy). */
-    private var reopened = false
+    /** AG-1, phone test 23/24: how often Drafts was tried in this run (twice at most). */
+    private var draftTries = 0
 
-    /** AG-1, phone test 23: Drafts was tried once already in this run. */
-    private var draftTried = false
+    /**
+     * Phone test 24: how often this run's mail was opened in a second editor (from Drafts) or put back in Drafts: Gmail
+     * may then keep a copy of it, which Maya discards after the mail went ([discardLeftoverDrafts]).
+     */
+    private var mailCopies = 0
+
+    /** Minutes of the day (the phone's time zone) at [ms]. */
+    private fun minuteOf(ms: Long): Int {
+        val c = java.util.Calendar.getInstance()
+        c.timeInMillis = ms
+        return c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE)
+    }
+
+    /** Opens a folder of Gmail's menu ([pick]: Drafts or Sent) from Gmail's list; the list read after, or null. */
+    private fun gmailFolder(pick: (LiteScreen) -> LiteScreen.Item?): LiteScreen? {
+        var s = look()
+        if (s.front?.pkg?.startsWith(MailTask.GMAIL) != true || MailTask.composeOpen(s)) return null
+        val drawer = MailTask.drawerButton(s) ?: return null
+        if (tapItem(drawer).let { it.failed || it.denied }) return null
+        pause(800)
+        val folder = pick(look()) ?: return null
+        if (tapItem(folder).let { it.failed || it.denied }) return null
+        pause(800)
+        s = look()
+        return s
+    }
+
+    /** This run's mail in Gmail's list now (rows with its subject from this run's time). */
+    private fun runRows(s: LiteScreen): List<LiteScreen.Item> =
+        MailTask.runRows(s, mailSubject, mailBody, minuteOf(startedAt), minuteOf(now()))
+
+    /**
+     * AG-1, phone test 24 (the mail went, but Maya's check didn't see it and asked "Did it work?"): with this run's mail
+     * still on the screen after Send, Gmail's Sent folder settles it: back (Gmail keeps the mail in Drafts if it didn't
+     * go), Sent, and the mail with its subject from this run. Not there: the mail is opened again from Drafts.
+     */
+    private fun sentFolderShows(): Boolean {
+        use(QuickTools.PRESS, JSONObject().put("button", "back"))
+        pause(800)
+        val list = readUntil(2) { !MailTask.composeOpen(it) }
+        if (MailTask.composeOpen(list)) return false
+        mailCopies++ // (the screen left was the mail itself, or a copy: Gmail may keep it in Drafts)
+        val sent = gmailFolder { MailTask.sentItem(it) }
+        val found = sent != null && runRows(readUntil(2) { runRows(it).isNotEmpty() }).isNotEmpty()
+        if (!found) {
+            openApp("Gmail")
+            openDraft(inPlace = false)
+        }
+        return found
+    }
+
+    /**
+     * AG-1, phone test 24 (3 unsent copies of the mail were left in Drafts): after the mail went, copies of it that this
+     * run left in Drafts (its subject, a time from this run) are discarded: each opened, then Discard. Only this run's,
+     * and only when Maya opened the mail a second time; never another draft.
+     */
+    private fun discardLeftoverDrafts() {
+        if (!mailSent || mailCopies == 0 || web) return
+        openApp("Gmail")
+        var s = gmailFolder { MailTask.draftsItem(it) } ?: return
+        var gone = 0
+        var tries = 0
+        while (tries++ < mailCopies + 2 && !stopped()) {
+            val row = runRows(readUntil(1) { runRows(it).isNotEmpty() }).firstOrNull() ?: break
+            if (tapItem(row).let { it.failed || it.denied }) break
+            s = readUntil(3) { MailTask.composeOpen(it) || MailTask.editDraftButton(it) != null }
+            if (!MailTask.composeOpen(s) && MailTask.editDraftButton(s) == null) break // (no draft open: nothing is discarded)
+            var discard = MailTask.discardItem(s)
+            if (discard == null) {
+                val more = MailTask.moreButton(s) ?: break
+                if (tapItem(more).let { it.failed || it.denied }) break
+                pause(600)
+                discard = MailTask.discardItem(look()) ?: break
+            }
+            if (tapItem(discard).let { it.failed || it.denied }) break
+            pause(800)
+            // a confirm ("Discard draft?" with its Discard button: that word only)
+            MailTask.discardConfirm(look())?.let { tapItem(it); pause(800) }
+            gone++
+            if (MailTask.composeOpen(look())) break
+        }
+        if (gone > 0) emit(event("maya_step").put("text", "Discarded $gone unsent cop" + (if (gone == 1) "y" else "ies") +
+            " of this mail that Gmail kept in Drafts."))
+    }
 
     /**
      * AG-1, phone test 23: the mail from Gmail's Drafts (the menu, Drafts, the draft by its subject; its Edit button
      * where Gmail shows it to read first). True when the mail's screen with its Send shows.
      */
-    private fun openDraft(): Boolean {
+    private fun openDraft(inPlace: Boolean = true): Boolean {
         var s = look()
         if (s.front?.pkg?.startsWith(MailTask.GMAIL) != true) return false
-        var row = MailTask.draftRow(s, mailSubject, mailBody)
+        // phone test 24: on the list in front only a row from this run (an older mail with the same subject in the
+        // inbox, or in Sent, is never opened); in Drafts, this run's draft first
+        var row = if (inPlace) runRows(s).firstOrNull() else null
         if (row == null) {
             val drawer = MailTask.drawerButton(s) ?: return false
             if (tapItem(drawer).let { it.failed || it.denied }) return false
@@ -2970,7 +3065,7 @@ class LiteAgent(
             val drafts = MailTask.draftsItem(look()) ?: return false
             if (tapItem(drafts).let { it.failed || it.denied }) return false
             s = readUntil(2) { MailTask.draftRow(it, mailSubject, mailBody) != null }
-            row = MailTask.draftRow(s, mailSubject, mailBody) ?: return false
+            row = runRows(s).firstOrNull() ?: MailTask.draftRow(s, mailSubject, mailBody) ?: return false
         }
         if (tapItem(row).let { it.failed || it.denied }) return false
         s = readUntil(3) { MailTask.composeOpen(it) || MailTask.editDraftButton(it) != null }
@@ -3021,9 +3116,12 @@ class LiteAgent(
         pause(1500)
         // AG-1, phone test 23 (the summary said the mail "might not have gone" when it went): Gmail's own "Sending…" or
         // "Sent" notice counts as gone, also with another mail's screen in front (a copy opened again earlier)
+        // AG-1, phone test 24: this run's mail screen closing (another mail's screen in front counts as closed), Gmail's
+        // "Sending…"/"Sent" bar, or the mail in Gmail's Sent folder: each is proof that it went
         var noticed = false
-        val after = readUntil(6) { noticed = noticed || MailTask.sentNotice(it); !MailTask.composeOpen(it) || noticed }
-        if (MailTask.composeOpen(after) && !noticed) {
+        val after = readUntil(6) { noticed = noticed || MailTask.sentNotice(it); !MailTask.ourMailOpen(it, mailSubject) || noticed }
+        val inSent = MailTask.ourMailOpen(after, mailSubject) && !noticed && sentFolderShows()
+        if (MailTask.ourMailOpen(after, mailSubject) && !noticed && !inSent) {
             ledger.unsure(MailTask.K_SEND, label, "Send was tapped, but Gmail still showed the mail")
             log.add(ActionLog.Kind.MAIL, who, false, "Gmail still showed the mail after Send")
             return Outcome(READ_MARK + "Send was tapped, but Gmail still shows the mail: it may not have gone. Don't press Send again; use done and say so.", failed = true)
@@ -3033,7 +3131,9 @@ class LiteAgent(
         log.add(ActionLog.Kind.MAIL, who, true, at = now())
         emit(event("maya_step").put("text", "Sent the mail to $who."))
         val bar = if (noticed || MailTask.sentNotice(after)) " and Gmail showed its Sent notice" else ""
-        return Outcome(READ_MARK + "Sent the mail to $who from Gmail (its mail screen closed after Send$bar).", sent = true)
+        val proof = if (inSent) "it shows in Gmail's Sent folder" else "its mail screen closed after Send$bar"
+        discardLeftoverDrafts()
+        return Outcome(READ_MARK + "Sent the mail to $who from Gmail ($proof).", sent = true)
     }
 
     /**

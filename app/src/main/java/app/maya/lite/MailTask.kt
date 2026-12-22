@@ -283,9 +283,139 @@ object MailTask {
 
     private val SENT_NOTE = setOf("sent", "sending", "sending…", "sending...", "message sent", "sent.")
 
+    /**
+     * Phone test 24 (the mail went, but Maya asked "Did it work?"): Gmail's bar after Send in any of its wordings
+     * ("Sending…", "Sending 1 message", "Sent", "Message sent", "Sent. Undo"), as the item's words or its description.
+     */
+    private val SENT_BAR = Regex("""(?iu)^(?:sending(?:\s+(?:\d+\s+)?(?:messages?|mail|e-?mail))?|(?:message|mail|e-?mail)\s+sent|sent)(?:\s*[.…]+)?(?:\s*[.,]?\s*undo)?\s*$""")
+
+    private fun sentWords(w: String): Boolean {
+        val n = LiteScreen.norm(w)
+        return n.isNotEmpty() && n.length <= 30 && (n in SENT_NOTE || SENT_BAR.matches(n))
+    }
+
     /** Phone test 22: Gmail's "Sending…" / "Sent" notice (its bar at the bottom after Send) on this screen. */
     @JvmStatic
-    fun sentNotice(s: LiteScreen): Boolean = s.items.any { inGmail(s, it) && !it.editable && LiteScreen.norm(it.text) in SENT_NOTE }
+    fun sentNotice(s: LiteScreen): Boolean = s.items.any { inGmail(s, it) && !it.editable && (sentWords(it.text) || sentWords(it.desc)) }
+
+    // ------------------------------------------------------------------ phone test 24: one mail, proof of Send
+
+    /** Gmail's Subject box on its mail screen (id "subject", hint or description "Subject"), or null. */
+    @JvmStatic
+    fun subjectBox(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        it.editable && inGmail(s, it) && (it.vid == "subject" || it.vid.endsWith(":id/subject") || LiteScreen.norm(it.hint) == "subject" ||
+            LiteScreen.norm(it.desc) == "subject")
+    }
+
+    /**
+     * Phone test 24: the mail screen in front is this run's mail (its subject box holds [subject], or shows no subject
+     * to compare). Another mail's screen in front (a copy opened earlier, another draft) is not.
+     */
+    @JvmStatic
+    fun ourMailOpen(s: LiteScreen, subject: String?): Boolean {
+        if (!composeOpen(s)) return false
+        val want = LiteScreen.norm(subject.orEmpty())
+        if (want.isEmpty()) return true
+        val box = subjectBox(s) ?: return true
+        if ("hint" in box.flags) return false
+        return LiteScreen.norm(box.text) == want
+    }
+
+    /** Recipients in a To line, each address once (Gmail's chip text "a@b.com, " and its description "a@b.com"). */
+    @JvmStatic
+    fun recipients(values: List<String?>): List<String> {
+        val out = LinkedHashMap<String, String>()
+        for (v in values) for (m in ADDR.findAll(v.orEmpty())) {
+            val a = m.value.trimEnd('.')
+            out.putIfAbsent(a.lowercase(), a)
+        }
+        return out.values.toList()
+    }
+
+    private val SENT_FOLDER = Regex("""(?iu)^sent(?:\s+mail)?(?:\s+\d+)?$""")
+
+    /** The Sent folder in Gmail's menu, or null. */
+    @JvmStatic
+    fun sentItem(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (SENT_FOLDER.matches(LiteScreen.norm(it.text)) || SENT_FOLDER.matches(LiteScreen.norm(it.desc)))
+    }
+
+    private val CLOCK = Regex("""(?iu)^(\d{1,2})[:.](\d{2})\s*([ap]\.?\s?m\.?)?$""")
+    private val MINUTES_AGO = Regex("""(?iu)^(?:now|just now|(\d{1,2})\s*(?:m|min|mins|minutes?)(?:\s+ago)?)$""")
+
+    /** A list row's time as Gmail shows it ("11:42 PM", "23:42", "now", "5 min") as minutes of the day, or null. */
+    @JvmStatic
+    fun rowMinute(text: String?, nowMinute: Int): Int? {
+        val t = LiteScreen.norm(text ?: return null)
+        MINUTES_AGO.matchEntire(t)?.let { m ->
+            val ago = m.groupValues[1].toIntOrNull() ?: 0
+            return ((nowMinute - ago) % 1440 + 1440) % 1440
+        }
+        val m = CLOCK.matchEntire(t) ?: return null
+        var h = m.groupValues[1].toInt()
+        val min = m.groupValues[2].toInt()
+        if (min > 59) return null
+        val ap = m.groupValues[3].replace(Regex("[^apAP]"), "").lowercase()
+        if (ap.isNotEmpty()) {
+            if (h !in 1..12) return null
+            if (ap == "p" && h != 12) h += 12
+            if (ap == "a" && h == 12) h = 0
+        } else if (h > 23) return null
+        return h * 60 + min
+    }
+
+    /**
+     * Phone test 24: a row shown at [minute] (minutes of the day) was made in this run, which started at [startMinute]
+     * and is at [nowMinute] now (a run over midnight too). A row with a date or no time is never this run's.
+     */
+    @JvmStatic
+    fun inRun(minute: Int?, startMinute: Int, nowMinute: Int): Boolean {
+        val m = minute ?: return false
+        return if (nowMinute >= startMinute) m in startMinute..nowMinute else m >= startMinute || m <= nowMinute
+    }
+
+    /** The time shown on [row]'s line in a Gmail list (an item of the same window at about its height), or null. */
+    @JvmStatic
+    fun rowTimeText(s: LiteScreen, row: LiteScreen.Item, nowMinute: Int): String? = s.items
+        .filter { it.window == row.window && !it.editable && kotlin.math.abs(it.y - row.y) <= 70 }
+        .flatMap { listOf(it.text, it.desc) }
+        .firstOrNull { rowMinute(it, nowMinute) != null }
+
+    /**
+     * Phone test 24: rows in a Gmail list (Drafts or Sent) with this run's [subject] (else the start of its [words]),
+     * made in this run (their time between [startMinute] and [nowMinute]). Never a box, never on a mail's screen.
+     */
+    @JvmStatic
+    fun runRows(s: LiteScreen, subject: String?, words: String?, startMinute: Int, nowMinute: Int): List<LiteScreen.Item> {
+        if (composeOpen(s)) return emptyList()
+        val want = LiteScreen.norm(subject.orEmpty()).ifEmpty { LiteScreen.norm(words.orEmpty()).take(30) }
+        if (want.length < 3) return emptyList()
+        return s.items.filter { !it.editable && inGmail(s, it) && (LiteScreen.norm(it.text).contains(want) || LiteScreen.norm(it.desc).contains(want)) }
+            .filter { inRun(rowTimeText(s, it, nowMinute)?.let { t -> rowMinute(t, nowMinute) }, startMinute, nowMinute) }
+            .distinctBy { it.y / 70 }
+    }
+
+    private val MORE = setOf("more options", "more", "overflow", "options")
+    /** (Never "Discard drafts", which removes every selected draft.) */
+    private val DISCARD = setOf("discard", "discard draft", "delete draft")
+
+    /** The mail screen's More options button (its menu holds Discard), or null. */
+    @JvmStatic
+    fun moreButton(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (LiteScreen.norm(it.desc) in MORE || LiteScreen.norm(it.text) in MORE)
+    }
+
+    /** A confirm's Discard button (its word alone), or null. */
+    @JvmStatic
+    fun discardConfirm(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (LiteScreen.norm(it.text) == "discard" || LiteScreen.norm(it.desc) == "discard")
+    }
+
+    /** Gmail's Discard (in a mail's menu, or a draft's bar), or null. */
+    @JvmStatic
+    fun discardItem(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (LiteScreen.norm(it.desc) in DISCARD || LiteScreen.norm(it.text) in DISCARD)
+    }
 
     // ------------------------------------------------------------------ phone test 23: the mail back from Drafts
 
@@ -327,7 +457,7 @@ object MailTask {
     }
 
     /** What the user is told when the mail's screen couldn't be found again. */
-    const val LOST = "Maya couldn't get back to the mail in Gmail (it looked in Drafts and opened it again once), so it wasn't sent"
+    const val LOST = "Maya couldn't get back to the mail in Gmail (it looked for it in Gmail and in Drafts; it never writes a second copy), so it wasn't sent"
 
     // ------------------------------------------------------------------ Google Keep's note screen
 

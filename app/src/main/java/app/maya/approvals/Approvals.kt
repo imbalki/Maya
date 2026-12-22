@@ -19,6 +19,23 @@ object Approvals {
     }
 
     /**
+     * AP-6, phone test 24: vague Always and Never rules (anyone, the share sheet's pick, a pattern) are dropped when
+     * Maya starts ([ApprovalPolicy.cleanUp]), off the main thread; a failure is only logged. Returns at once.
+     */
+    @JvmStatic
+    fun cleanUpOnStart(c: Context) {
+        val app = c.applicationContext ?: c
+        Thread({
+            try {
+                val n = policy(app).cleanUp()
+                if (n > 0) android.util.Log.i("Maya", "approvals: dropped $n vague rule(s) at start")
+            } catch (t: Throwable) {
+                android.util.Log.w("Maya", "approvals: rule clean-up at start failed", t)
+            }
+        }, "maya-rules-cleanup").start()
+    }
+
+    /**
      * A text to this contact in this app (contact null: not known), for [ApprovalPolicy.decide]. [number]: the
      * contact's number when Maya knows it (phone test 12: a rule then matches by name or number). A contact given only
      * as a number is that number.

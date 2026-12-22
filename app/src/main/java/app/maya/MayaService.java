@@ -138,6 +138,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             });
             step("chats", () -> ChatHub.get(this));
             step("tools tokens", () -> McpServer.load(this)); // the tokens of runs that outlived an earlier process
+            // AP-6, phone test 24: vague Always rules dropped at the service's start too (the rules file is read here)
+            step("rules", () -> app.maya.approvals.Approvals.policy(this).cleanUp());
             main.post(() -> {
                 if (gen != startGen || destroyed) return; // (disconnected, or connected again, meanwhile)
                 startUi();

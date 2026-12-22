@@ -2970,7 +2970,7 @@ final class Tools {
             }
             String no = app.maya.approvals.CallSafety.tapRefusal(task, str(n.getPackageName()), tapWords);
             if (no != null) return no;
-            no = TaskIntent.tapRefusal(task, Guard.targetNodes(n));
+            no = TaskIntent.tapRefusal(task, str(n.getPackageName()), Guard.targetNodes(n)); // (phone test 24: not in Keep)
             if (no != null) return no;
             // AP-1, phone test 16 (after the SMS went Maya opened the contact's details): a text task never opens
             // the contact's details, info or profile, nor the Contacts app

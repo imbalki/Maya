@@ -386,10 +386,10 @@ class ApprovalPolicy @JvmOverloads constructor(
 
     // AP-1, AP-3, AP-6: request.toolArgs is deliberately never looked at
     fun decide(request: ApprovalRequest): Decision {
+        purge() // (phone test 24: whatever the request, before any early answer)
         if (!canStoreRule(request.kind) || request.contact == null || request.contact.key.isEmpty()) return Decision.ASK
         // AP-6, phone test 23: a recipient that isn't one named contact never matches a rule
         if (!RuleNames.named(request.contact.name)) return Decision.ASK
-        purge()
         migrate()
         val c = whole(request) ?: return Decision.ASK
         // Never wins over Always if a file somehow holds both
@@ -410,8 +410,20 @@ class ApprovalPolicy @JvmOverloads constructor(
     /** AP-6, phone test 23: rules stored under words that stand for anyone (or with no app) are dropped, once. */
     private fun purge() {
         if (purged) return
+        cleanUp()
+    }
+
+    /**
+     * AP-6, phone test 24 (a vague WhatsApp Always stayed in the file until a rule was first checked): drops every
+     * stored rule that isn't one named contact (or an Always with no app), now. Run when Maya starts (the app and its
+     * accessibility service), not only at the first check. Returns how many were dropped.
+     */
+    @Synchronized
+    fun cleanUp(): Int {
         purged = true
-        for (r in store.all()) if (!RuleNames.usable(r)) store.remove(r)
+        var n = 0
+        for (r in store.all()) if (!RuleNames.usable(r) && store.remove(r)) n++
+        return n
     }
 
     /**

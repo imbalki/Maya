@@ -168,8 +168,28 @@ object TaskIntent {
         """(?i)(?:^|[_.:/ -])(?:call|dial|redial|voip|voicecall|videocall|audiocall|callbutton|phonecall|startcall|makecall)(?:$|[_.: -])"""
     )
 
-    /** Ids that hold the word but open a list, not a call (the call log, a Calls tab, call settings). */
-    private val NOT_CALL_ID = Regex("""(?i)(log|history|tab|list|setting|ringtone|record|filter|block)""")
+    /**
+     * Ids that hold the word but open a list, not a call (the call log, a Calls tab, call settings). Phone test 24
+     * (Google Keep's "+" button, id speed_dial_create_close_button, was taken for a Dial button and every tap in Keep
+     * was refused): Material's "speed dial" (a button that opens more buttons) places no call, in any app.
+     */
+    private val NOT_CALL_ID = Regex("""(?i)(log|history|tab|list|setting|ringtone|record|filter|block|speed_?dial|speeddial|fab_?dial)""")
+
+    /**
+     * Phone test 24: apps with no way to place a call from a tap (notes, calculator, clock, camera, gallery, files).
+     * A label there that reads like a call ("Call Mom" as a note's title) is the app's own text, never a call button.
+     */
+    private val NO_CALL_APPS = setOf(
+        "com.google.android.keep", "com.google.android.calculator", "com.coloros.calculator", "com.oplus.calculator",
+        "com.android.calculator2", "com.google.android.deskclock", "com.coloros.alarmclock", "com.oplus.alarmclock",
+        "com.android.deskclock", "com.oplus.camera", "com.coloros.camera", "com.android.camera", "com.google.android.GoogleCamera",
+        "com.coloros.gallery3d", "com.oplus.gallery", "com.google.android.apps.photos", "com.coloros.filemanager",
+        "com.google.android.apps.nbu.files", "com.coloros.note", "com.oplus.note", "com.samsung.android.app.notes",
+    )
+
+    /** Is [pkg] an app where no tap places a call (Keep, Calculator, Clock…)? */
+    @JvmStatic
+    fun noCallApp(pkg: String?): Boolean = pkg?.trim()?.lowercase()?.let { p -> NO_CALL_APPS.any { it.lowercase() == p } } == true
 
     /** One node that looks like a call button: its label, its description or its id say call, dial, voip. */
     @JvmStatic
@@ -193,6 +213,11 @@ object TaskIntent {
     @JvmStatic
     fun tapRefusal(task: String?, target: List<UiNode>): String? =
         if (target.isNotEmpty() && callLike(target)) callRefusal(task) else null
+
+    /** The same, in the app [pkg]: in an app where no tap places a call ([noCallApp]) nothing is refused as a call. */
+    @JvmStatic
+    fun tapRefusal(task: String?, pkg: String?, target: List<UiNode>): String? =
+        if (noCallApp(pkg)) null else tapRefusal(task, target)
 
     /** A link or intent that places or dials a call: tel:, voicemail:, android.intent.action.CALL / DIAL. */
     private val CALL_URL = Regex("""(?i)^\s*(?:tel:|voicemail:|intent:.*action=android\.intent\.action\.(?:call|dial|call_button|call_privileged))""")

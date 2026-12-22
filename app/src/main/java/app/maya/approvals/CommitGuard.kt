@@ -442,7 +442,12 @@ object CommitGuard {
                 val to = screen.filter { n -> idTail(n)?.let { TO_ID.containsMatchIn(it) } == true }
                     .flatMap { listOfNotNull(it.text.takeIf { _ -> !it.showingHint }, it.desc) }
                     .map { it.trim() }.filter { it.isNotEmpty() && !it.equals("to", true) }
-                if (to.isNotEmpty()) return cut(to.distinct().joinToString(", "), 120)
+                // phone test 24 (the send card listed the recipient twice: Gmail's chip text "a@b.com, " and its
+                // description "a@b.com"): each address once, whatever its case or the commas around it
+                val addrs = LinkedHashMap<String, String>()
+                for (v in to) for (m in EMAIL_ADDR.findAll(v)) addrs.putIfAbsent(m.value.trimEnd('.').lowercase(), m.value.trimEnd('.'))
+                if (addrs.isNotEmpty()) return cut(addrs.values.joinToString(", "), 120)
+                if (to.isNotEmpty()) return cut(to.map { it.trim(',', ' ', ';') }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(", "), 120)
                 // phone test 21: never the From line (the signed-in account): an address by a From label or in a From box
                 // doesn't count; the first other address on the screen does
                 var afterFrom = false

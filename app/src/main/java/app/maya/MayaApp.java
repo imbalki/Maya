@@ -16,6 +16,8 @@ public class MayaApp extends Application {
         // Android dropped it and Maya may put it back
         MayaService.restoreAccess(this);
         StepLog.upgradeOnce(this); // AP-1, phone test 14: step pictures saved before this build's masking go, once
+        // AP-6, phone test 24: vague Always rules go when Maya starts, not only when a rule is first checked
+        app.maya.approvals.Approvals.cleanUpOnStart(this);
         HomeShortcuts.routinesChanged(this); // routine buttons on the home screen: those of deleted routines greyed out
         // UX-x, phone test 8: the bubble keeps out of Maya's own screens; the Compose ones (first run, home, models,
         // settings) aren't Screens, so they are counted here (the bubble covered a Start button)
