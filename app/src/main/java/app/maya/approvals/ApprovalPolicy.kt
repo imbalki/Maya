@@ -287,7 +287,7 @@ object RuleNames {
     private val VAGUE = Regex(
         """(?iu)(?<![\p{L}])(?:any|anyone|anybody|everyone|everybody|all|someone|somebody|whoever|whomever|recipients?|""" +
             """chosen|selected|picked|share|sheet|contacts?|unknown|people|persons?|users?|wildcard|chats?|list|""" +
-            """one or more|others?|whatsapp|sms|messages)(?![\p{L}])"""
+            """one or more|others?)(?![\p{L}])"""
     )
     private val PATTERN = Regex("""[*?<>|\[\]{}=%]""")
 
@@ -297,7 +297,9 @@ object RuleNames {
         val n = name?.trim() ?: return false
         if (n.isEmpty() || n.length > 40) return false
         if (Channels.digits(n) != null) return true
-        if (PATTERN.containsMatchIn(n) || VAGUE.containsMatchIn(n)) return false
+        // (a trailing message count, "Asha (2 messages)", is no part of the name)
+        val bare = n.replace(Regex("""\s*\(\d+[^)]*\)\s*$"""), "")
+        if (PATTERN.containsMatchIn(bare) || VAGUE.containsMatchIn(bare) || bare.contains("share sheet", ignoreCase = true)) return false
         if (n.split(Regex("""\s+""")).size > 5) return false
         return Contact.normName(n).any { it.isLetterOrDigit() }
     }

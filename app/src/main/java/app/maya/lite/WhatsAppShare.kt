@@ -70,9 +70,9 @@ object WhatsAppShare {
 
     /** WhatsApp's "Discard?" question's Discard button (after Back on an edited preview), or null. */
     @JvmStatic
-    fun discardButton(s: LiteScreen): LiteScreen.Item? = if (!inWhatsApp(s)) null else s.items.firstOrNull {
+    fun discardButton(s: LiteScreen): LiteScreen.Item? = if (!inWhatsApp(s)) null else s.items.filter {
         !it.editable && (LiteScreen.norm(it.text) in DISCARD || LiteScreen.norm(it.desc) in DISCARD)
-    }
+    }.let { l -> l.firstOrNull { it.clickable } ?: l.firstOrNull { !it.text.trim().endsWith("?") } }
 
     private val PHOTO = Regex("""(?i)\b(photo|image|picture)\b""")
 

@@ -213,8 +213,9 @@ class LiteAgent(
 
     private fun forModelText(t: String): String = PhoneMask.forModelText(t, keep)
 
-    fun run(task: String, earlier: String, note: String? = null) {
-        this.task = task
+    fun run(taskIn: String, earlier: String, note: String? = null) {
+        // (the task is the field from here on: an answer the user gives to Maya's question joins it, AP-1 phone test 23)
+        this.task = taskIn
         // AP-1, phone test 15: Maya's tools know what this task asks for (a text never calls; a call's Always counts
         // only when the task is a call)
         TaskIntent.begin(session, task)
@@ -447,8 +448,8 @@ class LiteAgent(
                     continue
                 }
                 // AP-1, phone test 23: a task that isn't a call never opens or taps in the Phone, Dialer or Contacts app
-                val msgNo = if (opened == null) phoneRefusal(action, target) ?: pictureAgainRefusal(target)
-                    ?: messageRefusal(action, target, sendTap, typedBefore) ?: noteRefusal(target) else null
+                val msgNo = if (opened == null) messageRefusal(action, target, sendTap, typedBefore) ?: phoneRefusal(action, target)
+                    ?: pictureAgainRefusal(target) ?: noteRefusal(target) else null
                 // AP-1, phone test 23: was a call showing before this step (then a call after it isn't Maya's doing)
                 val callBefore = !web && screen?.let { callShowing(it) } == true
                 val rkey = if (opened == null && msgNo == null) repeatKey(action, target) else null

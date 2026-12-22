@@ -281,6 +281,7 @@ class PhoneTest22MailTest {
         assertEquals(0, gmailSendTaps(p))
         // the mail was opened again at most once (never a pile of drafts)
         assertTrue(p.count("compose_mail") <= 2)
-        assertTrue(r.result, r.result.contains("\u2717 Mail not sent: Maya couldn't get back to the mail in Gmail."))
+        // (phone test 23: it looked in Drafts first, and the summary says so)
+        assertTrue(r.result, r.result.contains("\u2717 Mail not sent: " + MailTask.LOST + "."))
     }
 }
