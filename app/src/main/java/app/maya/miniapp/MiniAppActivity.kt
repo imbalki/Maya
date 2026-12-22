@@ -32,7 +32,7 @@ class MiniAppActivity : ComponentActivity() {
     private var web: WebView? = null
     private var container: android.widget.FrameLayout? = null
     private var id: String = ""
-    private var title: TextView? = null
+    private var nameView: TextView? = null
     private var loaded = false
     private val shares = ArrayDeque<String>()
     private var pickCb: String? = null
@@ -55,13 +55,13 @@ class MiniAppActivity : ComponentActivity() {
             setPadding(px(16), px(8), px(4), px(8))
             setBackgroundColor(Color.parseColor("#FFF7F2"))
         }
-        title = TextView(this).apply {
+        nameView = TextView(this).apply {
             textSize = 17f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#2A2320"))
             maxLines = 1
         }
-        bar.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(nameView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val more = TextView(this).apply {
             text = "\u22ee"
             textSize = 22f
@@ -104,7 +104,7 @@ class MiniAppActivity : ComponentActivity() {
         if (want != id) {
             id = want
             loaded = false
-            title?.text = app.manifest.name
+            nameView?.text = app.manifest.name
             val old = web
             val w = WebView(this)
             container?.removeAllViews()

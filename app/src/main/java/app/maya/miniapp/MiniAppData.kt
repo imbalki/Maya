@@ -46,7 +46,7 @@ object MiniAppData {
         val v = try {
             org.json.JSONTokener(t).nextValue()
         } catch (e: Exception) {
-            why?.append("not valid JSON: ").append(e.message)
+            why?.append("not valid JSON: ")?.append(e.message)
             return null
         }
         val o = when (v) {
