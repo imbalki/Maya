@@ -42,6 +42,7 @@ Rules:
 - To text or call someone, use send_sms, whatsapp or call. Maya asks the user first.
 - If a step fails, try another way. If it is not possible, use done and say why.
 - When the task is a question, find the answer on the screen, then use done with it.
+- Finish in the app: press =, Send or Save so the app shows the result, then read it there.
 """.trim()
 
     /**
@@ -76,6 +77,8 @@ Rules:
 - If a step fails, try another way (tap_text with other words, scroll, back). If it can't be done, use done and say why.
 - For a question or a comparison, gather what you need from the screen, then use done with a short answer.
   A comparison may be a small Markdown table (item, price, where).
+- Finish the task inside the app: press the button that completes it (= in Calculator, Send, Save, Done, OK) so the app itself shows the result, then read the answer from the screen. Never work out the app's result yourself.
+- Never open Termux or any other terminal app. Commands, code and files are the coding agent's work: use done and say so.
 """.trim()
 
     // AG-1, PR-2 (phone test: slow steps after simple text): the quick helper's system prompt holds only the tool
@@ -109,7 +112,9 @@ Rules:
 - open_app opens any installed app by its name. If it isn't installed, Maya asks the user to install it or use its web version.
 - Open apps (Settings, Phone, Messages, Zomato…) with open_app, never through a web page.
 - Never sign in, never type passwords or codes.
-- If a step fails, try another way (tap_text with other words, scroll, back). If it can't be done, use done and say why."""
+- If a step fails, try another way (tap_text with other words, scroll, back). If it can't be done, use done and say why.
+- Finish the task inside the app: press the button that completes it (= in Calculator, Send, Save, Done, OK) so the app itself shows the result, then read the answer from the screen. Never work out the app's result yourself.
+- Never open Termux or any other terminal app. Commands, code and files are the coding agent's work: use done and say so."""
     private const val RULE_SEND = "- To text or call someone, use send_sms, whatsapp or call. Maya asks the user before anything is sent."
     private const val RULE_BROWSER = "- If an app can't be used, Maya offers the user its web version: carry on there with the same actions.\n" +
         "- open_url opens a web page in Maya's own browser (only for a site that is no app on the phone).\n" +

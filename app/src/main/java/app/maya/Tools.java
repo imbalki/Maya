@@ -510,8 +510,13 @@ final class Tools {
         String stopped = RunStop.refusal(McpServer.CALLER_CHAT.get());
         if (stopped != null) return text(stopped);
         // PC-5, phone test 13: without the accessibility service a screen tool did nothing yet said it was done
+        // (phone test 13: the live service is asked, not only the one these tools were made with, which a newer start
+        // of the service may have replaced; one that is still starting gets a moment, off the main thread)
         String gone = app.maya.run.ScreenGate.SCREEN_TOOLS.contains(name)
-                ? app.maya.run.ScreenGate.refusal(name, svc.isConnected()) : null; // (asks Android only for these)
+                ? app.maya.run.ScreenGate.refusal(name, app.maya.run.ScreenGate.connectedNow(
+                        () -> svc.isConnected() || MayaService.connected(),
+                        android.os.Looper.myLooper() == android.os.Looper.getMainLooper() ? 0 : 1500,
+                        android.os.SystemClock::sleep)) : null; // (asks Android only for these)
         if (gone != null) {
             AccessNotice.tell(svc, null); // (a notification that opens Accessibility at Maya; the agent tells the chat)
             return text(gone).put("isError", true);

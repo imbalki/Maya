@@ -142,6 +142,11 @@ class LiteAgent(
                         wantsSend(task) && !sent && !admitsFailure(action.answer) -> "unsent"
                         // AG-1, phone test 12: "use the calculator" answered from the model's own maths
                         HiddenScreen.wantsApp(task) && !sawApp && !sent && !admitsFailure(action.answer) -> "noapp"
+                        // AG-1, phone test 13: "Calculator 17×23" typed but = never pressed, 391 from the model's maths
+                        !web && acted > 0 && !admitsFailure(action.answer) &&
+                            FinishInApp.resultMissing(task, action.answer, lastRaw) -> "unshown"
+                        // AG-1, PC-5, phone test 13: "accessibility isn't connected" while the screen steps worked
+                        !screenGone && FinishInApp.claimsNoAccess(action.answer) -> "access"
                         else -> null
                     }
                     if (why != null && refused < 1) { // told once; the model may still put it right
@@ -149,6 +154,8 @@ class LiteAgent(
                         steps += LitePrompt.Step(compact(action), when (why) {
                             "failed" -> "Not finished: your last step didn't work (${LitePrompt.cut(plain(lastWhy), 120)}). Try another way, or use done and say it didn't work."
                             "noapp" -> HiddenScreen.NO_APP_SEEN
+                            "unshown" -> FinishInApp.NOT_SHOWN
+                            "access" -> FinishInApp.ACCESS_IS_ON
                             else -> "Nothing was sent or called yet. Use send_sms, whatsapp or call, or use done and say why you can't."
                         })
                         continue
@@ -157,8 +164,14 @@ class LiteAgent(
                         "failed" -> "I couldn't finish this. The last step didn't work: " + LitePrompt.cut(plain(lastWhy), 200)
                         "unsent" -> "I couldn't do this: nothing was sent or called."
                         "noapp" -> HiddenScreen.NO_APP_ANSWER
+                        "unshown" -> FinishInApp.NOT_SHOWN_ANSWER
+                        "access" -> FinishInApp.ACCESS_IS_ON_ANSWER
                         else -> withScreen(action.answer.ifBlank { "Done." }, acted > 0)
                     })
+                }
+                // AG-1, phone test 13: the quick helper never opens a terminal app for commands (Maya's Linux runs them)
+                if (action.kind == "open_app" && FinishInApp.blocksTerminal(action.args.optString("name"), task)) {
+                    return finish(FinishInApp.TERMINAL_ANSWER)
                 }
                 // AG-1, phone test 11: the same app or link a third time is a loop: not opened, the model is told
                 val loop = if (action.kind == "open_app" || action.kind == "open_url")
