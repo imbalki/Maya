@@ -393,14 +393,14 @@ class PhoneTest23ResearchTest {
 
         private fun title(): String = when {
             url.contains("reliancedigital") -> "Access Denied"
-            url.contains("apple.com") -> "Buy iPhone 17 Pro"
+            url.contains("apple.com") -> "Buy iPhone"
             url.contains("/dp/") -> "Apple iPhone 17 Pro (256 GB) - Deep Blue"
             else -> "Search results"
         }
 
         private fun body(): String = when {
             url.contains("reliancedigital") -> "Access Denied You don't have permission to access this page on this server. Reference #18.2f"
-            url.contains("apple.com") -> "Buy iPhone 17 Pro Model. Which is best for you?"
+            url.contains("apple.com") -> "Buy iPhone. Model. Which is best for you?"
             else -> "results"
         }
 

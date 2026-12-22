@@ -189,7 +189,10 @@ object AppleStore {
         val text = spaced(raw)
         val name = Regex("(?i)" + Regex.escape(model).replace(" ", "\\E\\s*\\Q") + "(?!\\s*(pro|max|plus|mini|air|e)\\b)")
         for (m in name.findAll(text)) {
-            val after = text.substring(m.range.last + 1, minOf(text.length, m.range.last + 1 + 400))
+            var end = minOf(text.length, m.range.last + 1 + 400)
+            // AG-1, phone test 23 (Apple's row took another model's price): never past the next model's name
+            ANY_MODEL.find(text, m.range.last + 1)?.let { n -> if (n.range.first < end) end = n.range.first }
+            val after = text.substring(m.range.last + 1, end)
             for (p in MONEY.findAll(after)) {
                 if (MONTHLY.containsMatchIn(after.substring(p.range.last + 1).take(14))) continue
                 if (offer(after, p.range)) continue

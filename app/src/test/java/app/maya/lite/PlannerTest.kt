@@ -133,6 +133,12 @@ class PlannerTest {
     fun ag1_r19_clarify_onlyOneModelOrSize_isTakenWithoutAsking_andNoPagePlannerOptions() {
         val one = listOf(ProductCards.Card("Apple iPhone 17 Pro Max (512 GB) - Silver", "₹1,69,900", "https://x/dp/1"))
         val c = Clarify(Planner.parse(IPHONE_PLAN)!!, IPHONE_TASK, one)
+        // AG-1, phone test 23: the one model is taken; its storage is still asked, with the sizes it is sold in (a page
+        // that lists one size never decides it: Maya searched 256 GB without asking)
+        val q = c.next()!!
+        assertEquals("Which storage for the iPhone 17 Pro Max?", q.text)
+        assertEquals(listOf("256 GB", "512 GB", "1 TB", "2 TB", Clarify.OTHER), q.options)
+        c.answer("512 GB")
         assertNull(c.next())
         assertEquals("iPhone 17 Pro Max 512GB", c.query("iPhone 17"))
         // the page couldn't be read: the planner's options
