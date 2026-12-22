@@ -398,6 +398,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             marks.onClicked(event.getSource(), event.getEventTime());
             return;
         }
+        if (type == AccessibilityEvent.TYPE_VIEW_FOCUSED) { // PC-6: a text box got focus: the bubble keeps clear of it
+            CharSequence fp = event.getPackageName();
+            if (fp != null && !fp.toString().equals(getPackageName())) checkObstacles(getWindows());
+            return;
+        }
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         if (!Background.hiddenChats().isEmpty()) HiddenMute.check(this); // another app in front on a hidden screen?
         recheckLock();
@@ -429,6 +434,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             }
         }
         if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) bubble.onKeyboardTop(top, bottom);
+        checkObstacles(getWindows()); // PC-6
         bubble.setShadeOpen(ShadeCheck.open(shade, getResources().getDisplayMetrics().heightPixels));
         // Opening Home or Recents folds the panel. Decided by the app actually in front changing: the home
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
@@ -451,6 +457,56 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             marks.clear("LEFT: the user switched to another app before doing it.");
         }
         frontApp = front;
+    }
+
+    /**
+     * PC-6, phone test (Narzo 20): the bubble covered WhatsApp's "Select all" menu and took the tap. What's on the
+     * screen that the bubble must keep clear of: another app's popups, menus, toolbars and dialogs (its windows smaller
+     * than half the screen), the keyboard, and the focused text box. Maya's own windows don't count.
+     */
+    private void checkObstacles(java.util.List<AccessibilityWindowInfo> windows) {
+        if (bubble == null || windows == null) return;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        app.maya.ui.BubbleDodge.Box screen = new app.maya.ui.BubbleDodge.Box(0, 0, dm.widthPixels, dm.heightPixels);
+        java.util.List<app.maya.ui.BubbleDodge.Box> obs = new java.util.ArrayList<>();
+        boolean keyboard = false;
+        AccessibilityWindowInfo front = null;
+        Rect r = new Rect();
+        for (AccessibilityWindowInfo w : windows) {
+            if (w == null) continue;
+            int t = w.getType();
+            if (t == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                w.getBoundsInScreen(r);
+                if (!r.isEmpty() && r.top > dm.heightPixels / 4) { // (a keyboard: along the bottom, not a tiny strip)
+                    keyboard = true;
+                    obs.add(new app.maya.ui.BubbleDodge.Box(r.left, r.top, r.right, r.bottom));
+                }
+            } else if (t == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                android.view.accessibility.AccessibilityNodeInfo root = w.getRoot();
+                CharSequence pkg = root == null ? null : root.getPackageName();
+                if (pkg != null && pkg.toString().equals(getPackageName())) continue; // Maya's own
+                w.getBoundsInScreen(r);
+                app.maya.ui.BubbleDodge.Box b = new app.maya.ui.BubbleDodge.Box(r.left, r.top, r.right, r.bottom);
+                if (app.maya.ui.BubbleDodge.isPopup(b, screen)) obs.add(b);
+                if (w.isFocused() || front == null) front = w;
+            }
+        }
+        // the focused text box of the app in front (the one being typed in, or about to be)
+        android.view.accessibility.AccessibilityNodeInfo focus = null;
+        try {
+            android.view.accessibility.AccessibilityNodeInfo froot = front == null ? null : front.getRoot();
+            focus = froot == null ? null : froot.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT);
+        } catch (RuntimeException ignored) { // (the window went away meanwhile)
+        }
+        if (focus != null && focus.isEditable() && focus.isVisibleToUser()) {
+            CharSequence fpkg = focus.getPackageName();
+            if (fpkg == null || !fpkg.toString().equals(getPackageName())) {
+                focus.getBoundsInScreen(r);
+                app.maya.ui.BubbleDodge.Box b = new app.maya.ui.BubbleDodge.Box(r.left, r.top, r.right, r.bottom);
+                if (app.maya.ui.BubbleDodge.editableCounts(b, screen, keyboard)) obs.add(b);
+            }
+        }
+        bubble.onObstacles(obs, keyboard);
     }
 
     /** The class of the front window's screen (its last state change), for checkPermissionPage. */

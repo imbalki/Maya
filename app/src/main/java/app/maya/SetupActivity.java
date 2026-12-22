@@ -1364,6 +1364,14 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             if (svc != null) svc.applyBubbleSetting();
         }), full());
         ex.addView(divider(), lineParams());
+        // PC-6: away while another app's keyboard is up (off: it moves above the keyboard instead)
+        ex.addView(switchRow(this, getString(R.string.setup_bubble_hide_typing), getString(R.string.setup_bubble_hide_typing_info),
+                Prefs.bubbleHideTyping(this), on -> {
+            Prefs.setBubbleHideTyping(this, on);
+            MayaService svc = MayaService.get();
+            if (svc != null) svc.applyBubbleSetting();
+        }), full());
+        ex.addView(divider(), lineParams());
         // what a tap on the bubble does, and how big the chat panel is (issue #3)
         LinearLayout tap = column(this);
         tap.setPaddingRelative(dp(this, 16), dp(this, 14), dp(this, 16), dp(this, 14));

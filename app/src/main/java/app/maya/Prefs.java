@@ -249,8 +249,12 @@ final class Prefs {
         sp(c).edit().putLong("a11y_restored_at", at).apply();
     }
 
+    /**
+     * Where the user left the bubble: its edge (0: left, else right; -1, never moved: right) and its top in screen
+     * pixels (-1, never moved: PC-6's default, a little below the middle, see ui.BubbleDodge).
+     */
     static int[] bubblePos(Context c) {
-        return new int[]{sp(c).getInt("bx", -1), sp(c).getInt("by", 400)};
+        return new int[]{sp(c).getInt("bx", -1), sp(c).getInt("by", -1)};
     }
 
     /** Agents installed in Maya's Linux from the last helper ping ("claude,codex", "none"), or null if never answered. */
@@ -489,6 +493,15 @@ final class Prefs {
 
     static void setBubbleHideInApp(Context c, boolean on) {
         sp(c).edit().putBoolean("bubble_hide_in_app", on).apply();
+    }
+
+    /** PC-6: the bubble goes away while another app's keyboard is up ("Hide while typing"). Off: it moves above it. */
+    static boolean bubbleHideTyping(Context c) {
+        return sp(c).getBoolean("bubble_hide_typing", false);
+    }
+
+    static void setBubbleHideTyping(Context c, boolean on) {
+        sp(c).edit().putBoolean("bubble_hide_typing", on).apply();
     }
 
     /**

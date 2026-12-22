@@ -1590,10 +1590,13 @@
     <string name="setup_removed">Removed.</string>
 
     <!-- Settings screen: Experience. -->
-    <string name="setup_chat_bubble">Chat bubble</string>
+    <string name="setup_chat_bubble">Show the Birdie bubble</string>
     <!-- ✕ is the close target that appears while dragging the bubble. -->
     <string name="setup_chat_bubble_info">Floats over other apps. Drag it onto the ✕ to hide it; approval cards still pop up when an agent needs your OK.</string>
     <!-- Switch under "Chat bubble": the bubble doesn't show over Maya's own screens (the app, its settings). -->
+    <!-- PC-6: switch under the bubble: it goes away while another app's keyboard is up. -->
+    <string name="setup_bubble_hide_typing">Hide while typing</string>
+    <string name="setup_bubble_hide_typing_info">No bubble while the keyboard is up in another app. When this is off, the bubble moves above the keyboard instead.</string>
     <string name="setup_bubble_hide_in_app">Hide while Maya is open</string>
     <string name="setup_bubble_hide_in_app_info">No bubble over Maya\'s own screens. It still comes up there for an approval card or a question, and it\'s back when you leave Maya.</string>
     <!-- Setting: what a tap on the floating bubble does. Title above three short choices. -->
