@@ -14,6 +14,7 @@ import app.maya.lite.OpenRouterPick;
 import app.maya.lite.LinuxAsk;
 import app.maya.lite.PhoneMask;
 import app.maya.lite.SecretMask;
+import app.maya.lite.StopNote;
 import app.maya.run.WorkMode;
 import app.maya.models.LocalServer;
 import app.maya.models.PhoneModelProvider;
@@ -2607,7 +2608,7 @@ final class ChatHub {
             if (m.kind == Bubble.Kind.MAYA || m.kind == Bubble.Kind.ERROR) return null;
             if (m.kind == Bubble.Kind.STEP && m.thought == null && !stopped.equals(m.text)) steps++;
         }
-        return app.maya.lite.StopNote.fallback(steps);
+        return StopNote.fallback(steps);
     }
 
     /** After Stop the light helper gets this long to say it ended; then the chat is stopped without it. */
