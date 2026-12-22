@@ -25,18 +25,41 @@ object QuickRoute {
     /** Status line while it works. */
     const val QUICK_STATUS = "Maya's quick helper is working…"
 
-    /** "build / make / write … app / widget / code …": a coding task. */
+    /**
+     * AG-1, phone test 13: "build / make / write <a few words> app / widget / code / script …": the thing made is
+     * the verb's own object (at most a few words between, none of them "in", "on", "to"…), so "make a note in the
+     * Keep app" or "make a note: Maya test" is no coding task.
+     */
     private val BUILD = Regex(
-        "(?i)\\b(build|make|create|write|code|develop|program|generate|scaffold)\\b.{0,40}?\\b" +
-            "(apps?|widgets?|apk|code|scripts?|programs?|website|web ?site|web ?page|games?|bots?|extensions?|" +
-            "plugins?|functions?|class|api|server|tool|cli|library|tests?|repo|project)\\b",
+        "(?i)\\b(build|make|create|write|code|develop|program|generate|scaffold)\\s+(me\\s+)?" +
+            "(?:(?!(?:in|on|at|into|to|for|with|from|using|and|then|called|named|saying)\\b)[\\w'-]+\\s+){0,4}?" +
+            "(?<!qr |promo |otp |coupon |discount |pin )(apps?|widgets?|apk|code|scripts?|programs?|website|web ?site|web ?page|web ?app|games?|bots?|" +
+            "extensions?|plugins?|functions?|class(es)?|api|server|cli|library|repo|project|modules?|components?)\\b",
     )
 
-    /** Words that only come up in coding or in Maya's Linux. */
+    /** Words that only come up in Maya's Linux, a terminal or a codebase: coding even after a phone verb. */
+    private val STRONG_TECH = Regex(
+        "(?i)\\b(linux|terminal|shell|bash|zsh|command line|command prompt|alpine|proot|npm|pip3?|gradle|docker(file)?|" +
+            "compile|compiler|debug|debugger|stack ?trace|refactor|unit tests?|localhost|source code|codebase|" +
+            "pull request|git (clone|commit|push|pull|status|init|log|diff|add|checkout|branch|merge|rebase|stash))\\b",
+    )
+
+    /** "run the date command", "run a script", "execute it in the terminal": terminal work. */
+    private val RUN_CMD = Regex(
+        "(?i)\\b(run|rerun|re-run|execute|exec)\\b.{0,30}?\\b(commands?|scripts?|code|programs?|tests?|in (the )?terminal)\\b|" +
+            "\\b(the|a|this|that)\\s+[\\w-]+\\s+command\\b|^\\s*(ls|pwd|whoami|uname|mkdir|chmod)(\\s|$)",
+    )
+
+    /** Words that come up in coding, but also in a phone task ("search python tutorials on YouTube"). */
     private val TECH = Regex(
-        "(?i)\\b(python|kotlin|javascript|typescript|java|html|css|node(js)?|npm|pip|gradle|git|repo|repository|" +
-            "compile|compiler|debug|stack ?trace|refactor|unit tests?|linux|terminal|shell|bash|sql|docker(file)?|regex|" +
-            "yaml|source code|codebase|pull request|commit|branch|localhost|json file|markdown file|alpine|proot)\\b",
+        "(?i)\\b(python|kotlin|javascript|typescript|java|html|css|node(js)?|git|repo|repository|sql|regex|yaml|" +
+            "json file|markdown file|commit|script|scripts|folders?|directory|zip file)\\b",
+    )
+
+    /** Installing a language or a tool for code ("install python", "install git"): Linux work. */
+    private val INSTALL_TECH = Regex(
+        "(?i)\\b(install|uninstall|update|upgrade)\\b.{0,20}?\\b(python3?|node(js)?|npm|pip3?|git|gcc|clang|rust|" +
+            "cargo|golang|jdk|openjdk|ffmpeg|apk add)\\b(?!\\s+app)",
     )
 
     /**
@@ -49,23 +72,87 @@ object QuickRoute {
     )
 
     /** Files and folders in Maya's Linux (not a file on the phone's screen). */
-    private val FILES = Regex("(?i)\\b(files? in linux|in linux|in my workspace|folders?|directory|spreadsheet|excel|csv|zip file)\\b")
+    private val FILES = Regex("(?i)\\b(files? in linux|in linux|in my workspace|in the workspace)\\b")
 
-    /** A phone action said first ("open …", "call …"): the quick helper even when a tech word follows ("open GitHub"). */
-    private val PHONE_FIRST = Regex(
-        "(?i)^\\s*(please\\s+|hey maya,?\\s+|maya,?\\s+)?(open|launch|start|go to|call|dial|ring|text|sms|whatsapp|" +
-            "message|play)\\b",
+    /**
+     * AG-1, phone test 13: what the user does with the phone's apps: open, install, use an app, notes, messages,
+     * calls, settings, search, alarms. With one of these, a weak coding word doesn't make it a coding task.
+     */
+    private val PHONE_VERB = Regex(
+        "(?i)\\b(open|launch|start the|go to|install|uninstall|download the app|update the app|call|dial|ring|text|" +
+            "sms|whatsapp|message|messages|send|reply|email|e-mail|mail|play|pause|search|look up|find|note|notes|" +
+            "remind|reminder|alarm|timer|stopwatch|calendar|event|meeting|settings|wi-?fi|bluetooth|hotspot|" +
+            "brightness|volume|ringtone|wallpaper|screenshot|screen shot|photo|photos|picture|selfie|camera|video|" +
+            "navigate|directions|map|maps|order|buy|price|prices|compare|book|weather|news|tap|scroll|type|" +
+            "contact|contacts|notification|notifications|battery|flashlight|torch|airplane mode|dark mode)\\b",
     )
 
-    /** Is this a coding or building task (the chat's agent)? */
+    /** Apps people name in a phone task. */
+    private val APP_NAME = Regex(
+        "(?i)\\b(google keep|keep notes|keep app|whatsapp|telegram|instagram|facebook|messenger|twitter|" +
+            "snapchat|linkedin|gmail|outlook|chrome|firefox|youtube|spotify|netflix|prime video|hotstar|amazon|" +
+            "flipkart|myntra|meesho|swiggy|zomato|uber|paytm|phonepe|google pay|gpay|play store|google play|" +
+            "calculator|clock|calendar|camera|gallery|google photos|files app|file manager|google maps|maps|" +
+            "settings|contacts|phone app|dialer|messages app|google docs|google sheets|google drive|notion|" +
+            "evernote|onenote|todoist|discord|slack|zoom|truecaller|github app|termux)\\b",
+    )
+
+    /** A phone action said first ("open …", "call …"): the quick helper even when a weak tech word follows ("open GitHub"). */
+    private val PHONE_FIRST = Regex(
+        "(?i)^\\s*(please\\s+|hey maya,?\\s+|maya,?\\s+)?(open|launch|start|go to|install|call|dial|ring|text|sms|" +
+            "whatsapp|message|play|search|set|turn|take|send)\\b",
+    )
+
+    /**
+     * Is this a coding or building task (the chat's agent)? AG-1, phone test 13: strong signs of code (a source file,
+     * Linux or terminal words, a command to run, "build an app") win; then a phone verb or an app's name makes it a
+     * phone task (the quick helper); only then do weaker coding words (python, git, html…) count.
+     */
     @JvmStatic
     fun isCoding(text: String): Boolean {
         val t = text.trim()
         if (t.isEmpty()) return false
-        val build = BUILD.containsMatchIn(t)
-        if (build) return true
+        if (CODE_FILE.containsMatchIn(t) || STRONG_TECH.containsMatchIn(t) || RUN_CMD.containsMatchIn(t) ||
+            INSTALL_TECH.containsMatchIn(t) || FILES.containsMatchIn(t)) return true
+        if (BUILD.containsMatchIn(t)) return true
+        if (isPhoneTask(t)) return false
+        return TECH.containsMatchIn(t)
+    }
+
+    /** Does the message name an app the phone has (Keep, WhatsApp, Calculator…)? */
+    @JvmStatic
+    fun namesApp(text: String): Boolean = APP_NAME.containsMatchIn(text)
+
+    /** AG-1, phone test 13: a task done with the phone's apps (a phone verb, said first or anywhere, or an app's name). */
+    @JvmStatic
+    fun isPhoneTask(text: String): Boolean =
+        PHONE_FIRST.containsMatchIn(text) || PHONE_VERB.containsMatchIn(text) || APP_NAME.containsMatchIn(text)
+
+    /**
+     * AG-1, phone test 13 (in a chat where OpenCode had just run hello.py, "run the date command" went to the quick
+     * helper, which opened a terminal app): words that carry on a coding turn ("run it again", "what's the output",
+     * "fix the error", "now print the time too"). Said right after a coding turn, the message stays with the agent,
+     * unless it is plainly a phone task (an app's name, or a phone verb said first).
+     */
+    private val FOLLOW_UP = Regex(
+        "(?i)\\b(run|rerun|re-run|execute|command|commands|script|scripts|file|files|folder|output|error|errors|bug|" +
+            "bugs|fix|print|prints|again|code|function|line|lines|edit|rename|delete it|change it|add|test|tests|" +
+            "ls|cd|cat|echo|pwd|whoami|uname|mkdir|rm|chmod|date|time|log|logs|result|it)\\b",
+    )
+
+    /** Follow-up words that are about the code itself ("open the file", "show the output"): the agent's, said any way. */
+    private val CODE_FOLLOW = Regex("(?i)\\b(commands?|scripts?|files?|folders?|output|errors?|code|function|terminal)\\b")
+
+    /** Does [text], said right after a coding turn, carry it on (the agent keeps it)? */
+    @JvmStatic
+    fun continuesCoding(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        if (isCoding(t)) return true
+        if (APP_NAME.containsMatchIn(t)) return false
+        if (CODE_FOLLOW.containsMatchIn(t)) return true
         if (PHONE_FIRST.containsMatchIn(t)) return false
-        return TECH.containsMatchIn(t) || FILES.containsMatchIn(t) || CODE_FILE.containsMatchIn(t)
+        return FOLLOW_UP.containsMatchIn(t)
     }
 
     /**
@@ -74,11 +161,19 @@ object QuickRoute {
      * without it every message goes to the agent, as before.
      */
     @JvmStatic
-    fun decide(text: String, pin: String?, quickReady: Boolean): Helper = when {
+    fun decide(text: String, pin: String?, quickReady: Boolean): Helper = decide(text, pin, quickReady, false)
+
+    /**
+     * As above; [afterCoding]: the chat's last message was a coding task its agent took. AG-1, phone test 13: a
+     * follow-up that carries that work on ([continuesCoding]) stays with the agent.
+     */
+    @JvmStatic
+    fun decide(text: String, pin: String?, quickReady: Boolean, afterCoding: Boolean): Helper = when {
         !quickReady -> Helper.AGENT
         pin == PIN_AGENT -> Helper.AGENT
         pin == PIN_QUICK -> Helper.QUICK
         isCoding(text) -> Helper.AGENT
+        afterCoding && continuesCoding(text) -> Helper.AGENT
         else -> Helper.QUICK
     }
 

@@ -393,7 +393,7 @@ final class ChatHub {
         // AG-1, phone test 12: a coding task for the agent while this chat's Linux tools are off: asked first on a
         // card (Turn on / Not now) instead of an agent's run that can only say they're off
         if (!ses.running && !linuxAskSkip.contains(ses.id) && text != null && LinuxAsk.needed(ses.dev, text,
-                QuickRoute.decide(text, ses.helper, quickChoice(ses) != null), !ses.parent.isEmpty())) {
+                QuickRoute.decide(text, ses.helper, quickChoice(ses) != null, codingTurn.contains(ses.id)), !ses.parent.isEmpty())) {
             linuxAsks.put(ses.id, new LinuxPending(text, files == null ? null : new ArrayList<>(files)));
             add(ses, Bubble.Kind.NOTE, LinuxAsk.NOTE);
             sessions.save(ses);
@@ -982,7 +982,7 @@ final class ChatHub {
                     McpServer.CALLER_CHAT.set(id);
                     McpServer.CALLER_KEY.set(id);
                     try {
-                        JSONObject r = svc.tools().call(name, args);
+                        JSONObject r = liveService(svc).tools().call(name, args);
                         JSONArray content = r == null ? null : r.optJSONArray("content");
                         StringBuilder b = new StringBuilder();
                         for (int i = 0; content != null && i < content.length(); i++) {
@@ -1010,6 +1010,8 @@ final class ChatHub {
     private boolean quickRun;
     /** Each chat's helper for its last message ("quick" or "agent"): the switch note shows when it changes. */
     private final java.util.Map<String, String> lastHelper = new java.util.HashMap<>();
+    /** AG-1, phone test 13: chats whose last message was a coding task its agent took (its follow-ups stay there). */
+    private final java.util.Set<String> codingTurn = new java.util.HashSet<>();
 
     /** The chat's agent's name, as the chat shows it ("OpenCode"). */
     private String agentName(Sessions.Session ses) {
@@ -1067,14 +1069,20 @@ final class ChatHub {
         // PR-1 (phone test): no model picked anywhere: this task goes to the agent, and the chat asks once which
         // model the quick helper should use (a short list on a tap), instead of Maya picking one silently
         if (choice != null && choice.getNeedsModel()) {
-            if (QuickRoute.decide(task, ses.helper, true) == QuickRoute.Helper.QUICK && quickModelAsked.add(ses.id)) {
+            if (QuickRoute.decide(task, ses.helper, true, codingTurn.contains(ses.id)) == QuickRoute.Helper.QUICK
+                    && quickModelAsked.add(ses.id)) {
                 quickAskSvc = choice.getSvc();
                 helperNote = QuickRoute.modelAskNote(agentName(ses));
                 helperNoteIsSwitch = true;
             }
             choice = null;
         }
-        QuickRoute.Helper h = QuickRoute.decide(task, ses.helper, choice != null);
+        // AG-1, phone test 13: a follow-up of a coding turn ("run the date command" after hello.py) stays with the agent
+        boolean afterCoding = codingTurn.contains(ses.id);
+        QuickRoute.Helper h = QuickRoute.decide(task, ses.helper, choice != null, afterCoding);
+        if (h == QuickRoute.Helper.QUICK) codingTurn.remove(ses.id);
+        else if (QuickRoute.isCoding(task) || (afterCoding && QuickRoute.continuesCoding(task))) codingTurn.add(ses.id);
+        else codingTurn.remove(ses.id);
         String was = lastHelper.put(ses.id, h == QuickRoute.Helper.QUICK ? "quick" : "agent");
         if (h != QuickRoute.Helper.QUICK) {
             // routed by the words, with the quick helper ready: say so once, with its switch
@@ -1096,7 +1104,7 @@ final class ChatHub {
         String key = Secrets.get(app, Providers.secretName(choice.getSvc().getId()));
         LiteAgent.startCloud(id, task, earlier == null ? "" : earlier, null,
                 ev -> main.post(() -> onEvent(ev)),
-                (name, args) -> callTool(svc, id, name, args),
+                (name, args) -> callTool(liveService(svc), id, name, args),
                 new LitePhoneImpl(app),
                 choice.getSvc().getBase(), key, choice.getModel());
         return true;
@@ -1125,6 +1133,16 @@ final class ChatHub {
         add(ses, Bubble.Kind.NOTE, QuickRoute.modelChosenNote(m));
         sessions.save(ses);
         changed();
+    }
+
+    /**
+     * PC-5, phone test 13 (the quick helper said Maya's accessibility service wasn't connected while it was): the
+     * service a run started with can have been replaced by a newer start of the same service; each step uses the one
+     * running now.
+     */
+    private static MayaService liveService(MayaService started) {
+        MayaService now = MayaService.get();
+        return now != null && now.tools() != null ? now : started;
     }
 
     /** One of Maya's phone tools for a helper's step in chat [id] (as an agent's call through MCP would be). */

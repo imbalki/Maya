@@ -33,6 +33,26 @@ object ScreenGate {
     fun refusal(tool: String, connected: Boolean): String? =
         if (!connected && tool in SCREEN_TOOLS) NOT_CONNECTED else null
 
+    /**
+     * PC-5, phone test 13 (the quick helper was told the service wasn't connected while it was): is the service
+     * connected now? [check] asks the live service; when it says no, it is asked again every [STEP_MS] for up to
+     * [waitMs] (a service that is starting, or was just started again, connects within a moment). Pure.
+     */
+    @JvmStatic
+    fun connectedNow(check: java.util.function.BooleanSupplier, waitMs: Long, sleep: java.util.function.LongConsumer): Boolean {
+        if (check.asBoolean) return true
+        var waited = 0L
+        while (waited < waitMs) {
+            sleep.accept(STEP_MS)
+            waited += STEP_MS
+            if (check.asBoolean) return true
+        }
+        return false
+    }
+
+    /** How often [connectedNow] asks again. */
+    const val STEP_MS = 250L
+
     /** Is this tool answer the refusal above? */
     @JvmStatic
     fun isNotConnected(answer: String?): Boolean = answer != null && answer.trim().startsWith(PREFIX)
