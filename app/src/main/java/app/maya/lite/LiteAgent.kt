@@ -117,6 +117,15 @@ class LiteAgent(
     private var pageUrl: String? = null
     private var stepNow = 0L
 
+    // AG-1, phone test 17: each store's product page as Maya read it (its specs and its picture), by the table's store
+    private val details = LinkedHashMap<String, ProductReport.Detail>()
+    private var runStarted = 0L
+    // (Send taps on WhatsApp's picture screens in the share running now: none means the pictures never got that far)
+    private var pictureTaps = 0
+
+    /** The store pages Maya read (tests). */
+    val storeDetails: List<ProductReport.Detail> get() = details.values.toList()
+
     /** The stores' queue (tests). */
     val storeQueue: StoreResearch.Queue? get() = queue
 
@@ -166,6 +175,7 @@ class LiteAgent(
         var acted = 0
         var sent = false
         val started = now()
+        runStarted = started
         // AP-1, phone test 11: what the model reads never holds a key, a token or a card number
         val earlierSafe = forModelText(earlier)
         try {
@@ -1317,9 +1327,9 @@ class LiteAgent(
      * AG-1, AP-1: hands a kept picture ([shot], its share name) to WhatsApp for [who]'s chat and taps Send on the
      * user's screen, after the user's OK on Maya's card (asked before this). [what] names the picture in the chat.
      */
-    private fun sharePicture(who: Who, digits: String?, shot: String, note: String, what: String): Outcome =
+    private fun sharePicture(who: Who, digits: String?, shot: String, note: String, what: String, more: List<String> = emptyList()): Outcome =
         try {
-            sharePictureOnce(who, digits, shot, note, what)
+            sharePictureOnce(who, digits, shot, note, what, more)
         } finally {
             phone.preApprovePicture(session, "") // (the OK for this picture's Send taps ends with it)
         }
@@ -1331,7 +1341,7 @@ class LiteAgent(
      * contact list instead, the contact is picked (searched for when not in the first rows), then its Send. Afterwards
      * Maya looks for the picture in the chat.
      */
-    private fun sharePictureOnce(who: Who, digits: String?, shot: String, note: String, what: String): Outcome {
+    private fun sharePictureOnce(who: Who, digits: String?, shot: String, note: String, what: String, more: List<String> = emptyList()): Outcome {
         if (hidden) { // sent on the user's own screen, where they see it
             use("use_real_screen", JSONObject().put("why", "the picture is sent on the user's screen, where they see it"))
             hidden = false
@@ -1339,6 +1349,8 @@ class LiteAgent(
         }
         val args = JSONObject().put("name", shot).put("package", ScreenshotShare.WHATSAPP).put("text", note.trim())
         if (digits != null) args.put("jid", ScreenshotShare.jid(digits))
+        // phone test 17: several pictures as one share (share_image's ACTION_SEND_MULTIPLE)
+        if (more.isNotEmpty()) args.put("names", JSONArray(listOf(shot) + more))
         val opened = use(ScreenshotShare.SHARE, args)
         if (stepFailed(opened)) return Outcome("WhatsApp didn't open with $what. Is it installed? (${plain(opened)})", failed = true)
         var taps = 0
@@ -1398,6 +1410,7 @@ class LiteAgent(
             val t = tapItem(target)
             if (t.denied || t.failed) return t
             taps++
+            pictureTaps++
             pause(1500)
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
@@ -1487,7 +1500,7 @@ class LiteAgent(
         val store = PriceTable.display(cur)
         val best = found[cur]?.firstOrNull()?.takeIf { it.match.exact }
         val said = if (best != null) {
-            table.put(PriceTable.Row(store, best.card.title, best.card.price, LinkTidy.clean(best.card.href), starting = best.card.starting))
+            table.put(PriceTable.Row(store, best.card.title, best.card.price, LinkTidy.clean(best.card.href), starting = best.card.starting, exact = true))
             q.finish(cur, best.card.price)
             "Moving on: $store took its share of steps, so Maya added its exact match (${best.id}, ${best.card.price})."
         } else {
@@ -1562,11 +1575,15 @@ class LiteAgent(
             // phone test 15: what differs from the variant asked for is kept apart (the WhatsApp text says "closest
             // match"), and Apple's price for another configuration is only where the asked one starts from
             val row = PriceTable.Row(store, item.card.title, item.card.price, link,
-                closest = item.match.differs.joinToString(", "), starting = item.card.starting || key == "apple" && !item.match.exact)
+                closest = item.match.differs.joinToString(", "), starting = item.card.starting || key == "apple" && !item.match.exact,
+                exact = item.match.exact)
             table.put(row)
-            key?.let { queue?.finish(it, item.card.price) }
-            return Outcome("Added to the table: $store – ${StoreResearch.product(item)} – ${row.priceWords} – " +
-                link.ifEmpty { "no link" } + ". " + table.summary(task) + nextLine())
+            // phone test 17: its product page, for the specs and a picture
+            val seen = visitProduct(key, store, link, item.match.exact)
+            val kept = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) } ?: row
+            key?.let { queue?.finish(it, kept.price) }
+            return Outcome("Added to the table: $store – ${StoreResearch.product(item)} – ${kept.priceWords} – " +
+                link.ifEmpty { "no link" } + "." + seen + " " + table.summary(task) + nextLine())
         }
         if (price.isEmpty() || PriceTable.saysNotFound(status)) {
             val note = PriceTable.note(status)
@@ -1580,7 +1597,8 @@ class LiteAgent(
         val exact = key?.let { found[it] }?.firstOrNull { it.match.exact }
         if (key == "apple" && exact != null && PriceText.digits(exact.card.price) != PriceText.digits(price)) {
             val link = LinkTidy.clean(exact.card.href)
-            table.put(PriceTable.Row(store, exact.card.title, exact.card.price, link, starting = exact.card.starting))
+            table.put(PriceTable.Row(store, exact.card.title, exact.card.price, link, starting = exact.card.starting, exact = true))
+            visitProduct("apple", store, link, true)
             queue?.finish("apple", exact.card.price)
             return Outcome("Added to the table: $store – ${exact.card.title} – ${exact.card.price} – " + link.ifEmpty { "no link" } +
                 " (the configuration asked for, ${exact.id} in Maya's list, instead of $price). " + table.summary(task) + nextLine())
@@ -1602,10 +1620,62 @@ class LiteAgent(
         val starting = PriceText.startsFrom(shown, pageText) || key == "apple" && StoreResearch.appleGeneralPage(page?.url)
         val row = PriceTable.Row(store, product, shown, link, starting = starting)
         table.put(row)
+        // phone test 17: the product page it came from (in Maya's browser), for the specs and a picture
+        val seen = if (web && link.isNotEmpty()) visitProduct(key, store, link, ProductReport.exact(row, query.ifEmpty { StoreResearch.query(task) }) == true) else ""
         key?.let { queue?.finish(it, shown) }
         return Outcome("Added to the table: $store – ${product.ifEmpty { "(no name)" }} – ${row.priceWords} – " +
-            link.ifEmpty { "no link (seen in an app)" } + said + ". " + table.summary(task) + nextLine())
+            link.ifEmpty { "no link (seen in an app)" } + said + "." + seen + " " + table.summary(task) + nextLine())
     }
+
+    /**
+     * AG-1, phone test 17: the store's product page ([link], the listing picked for the table) opened in Maya's browser:
+     * what it says of the product (its name, price, description and key specs: [app.maya.web.ProductInfo]) and a
+     * picture of it scrolled to its title and price (masked like every step picture, kept in Pictures/Maya). Read only
+     * in store research, with enough of the store's slice and of the run's time left. Where the page shows another
+     * price than the search card did (an offer that changed), the table takes the page's. Its words for the step's
+     * result ("" when the page wasn't read).
+     */
+    private fun visitProduct(key: String?, store: String, link: String, exact: Boolean): String {
+        val q = queue ?: return ""
+        if (link.isBlank() || stopped()) return ""
+        val t = now()
+        if (key != null && q.timeLeft(key, t) < VISIT_MIN_MS) return ""
+        if (timeCapMs > 0 && timeCapMs - (t - runStarted) < VISIT_RESERVE_MS) return ""
+        val onIt = web && LinkTidy.clean(page?.url) == link
+        if (!onIt) {
+            val r = use(WEB_OPEN, JSONObject().put("url", link))
+            if (stepFailed(r)) return " (Its product page didn't open, so there's no picture of it.)"
+            web = true
+            page = LitePage.parse(r)
+        }
+        if (stopped()) return ""
+        val info = app.maya.web.ProductInfo.parse(use(WEB_PAGE_INFO, JSONObject()))
+        if (stopped()) return ""
+        val shotAnswer = use(WEB_SHOT, JSONObject().put("store", key ?: store).put("product", true))
+        val shot = if (stepFailed(shotAnswer)) null else ScreenshotShare.shareName(shotAnswer)
+        details[LiteScreen.norm(store)] = ProductReport.Detail(key.orEmpty(), store, link, info, shot, exact)
+        var said = ""
+        val row = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }
+        val pagePrice = info?.price
+        if (row != null && row.found && !row.starting && pagePrice != null && PriceText.digits(pagePrice) != PriceText.digits(row.price)) {
+            val a = PriceText.digits(pagePrice)?.toDoubleOrNull()
+            val b = PriceText.digits(row.price)?.toDoubleOrNull()
+            if (a != null && b != null && b > 0 && a / b in 0.6..1.4) {
+                table.put(row.copy(price = pagePrice))
+                said += " Its product page shows $pagePrice (the search card showed ${row.price}): the table has the page's price."
+            }
+        }
+        val specs = info?.specs?.lines()?.filter { it.second != app.maya.web.ProductInfo.NOT_LISTED }?.joinToString("; ") { "${it.first} ${it.second}" }
+        said += when {
+            info == null && shot == null -> " (Maya couldn't read its product page.)"
+            else -> " Read its product page" + (if (!specs.isNullOrBlank()) " ($specs)" else "") + (if (shot != null) " and took a picture of it" else "") + "."
+        }
+        return said
+    }
+
+    /** AG-1, phone test 17: the product's bio from the store pages Maya read (null when none could be read). */
+    private fun bioNow(): ProductReport.Bio? =
+        ProductReport.bio(details.values.toList(), PriceTable.title(tableTitle.ifBlank { null }, task).removePrefix("Prices: "))
 
     /**
      * AG-1, AP-1, phone test 14: sends Maya's table to [contact] on WhatsApp: first the message (every row, with its
@@ -1627,12 +1697,15 @@ class LiteAgent(
         sendTries[once]?.let { return SendOnce.again(it, who.label) }
         val title = PriceTable.title(titleIn, task)
         tableTitle = title
-        val message = table.whatsappText(title)
+        // AG-1, phone test 17: the bio (name, what it is, key specs) first, then a line a store with its listing, exact
+        // or closest match, price and link; the store pages' pictures after the table's
+        val message = ProductReport.whatsappText(table, title, bioNow(), query.ifEmpty { StoreResearch.query(task) }, details)
         val caption = captionIn.trim().ifEmpty { PriceTable.caption(title) }
-        // the picture first, so the one card names both sends
+        val pages = ProductReport.shots(table, details)
+        // the picture first, so the one card names every send
         val made = use(TABLE_IMAGE, table.toJson(title))
         val shot = if (stepFailed(made)) null else ScreenshotShare.shareName(made)
-        val words = PriceTable.cardWords(message, shot != null, caption)
+        val words = ProductReport.cardWords(message, shot != null, caption, pages.map { it.second })
         val card = phone.approve(session, CommsKind.WHATSAPP, who.name, intl, words)
         when (card.status) {
             Direct.Status.DENIED -> return Outcome(card.text, denied = true).also { sendTries[once] = it }
@@ -1664,13 +1737,57 @@ class LiteAgent(
         plainStep(QuickTools.PRESS, JSONObject().put("button", "home"))
         val pic = sharePicture(who, digits, shot, caption, "the picture of the table")
         log.add(ActionLog.Kind.TABLE_PICTURE, who.label, pic.sent, if (pic.sent) "" else plain(pic.text).lineSequence().firstOrNull().orEmpty())
+        // phone test 17: then the store pages' pictures (the same one OK covers them)
+        val more = if (pic.denied || pages.isEmpty() || stopped()) null else {
+            val p = sendStorePictures(who, digits, pages, card.status == Direct.Status.DONE)
+            log.add(ActionLog.Kind.STORE_PICTURES, who.label, p.sent, if (p.sent) "" else plain(p.text).lineSequence().firstOrNull().orEmpty())
+            p
+        }
+        val pagesWords = when {
+            more == null -> ""
+            more.sent -> ", then the store pages' pictures"
+            else -> " (the store pages' pictures didn't go: " + plain(more.text) + ")"
+        }
         val out = when {
-            pic.sent -> Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp: the message with every link, then the picture of the table.", sent = true)
+            pic.sent -> Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp: the message with every link, then the picture of the table" + pagesWords + ".", sent = true)
             pic.denied -> pic
-            else -> Outcome(READ_MARK + "Sent the table's message with every link to ${who.label} on WhatsApp, but the picture didn't go: " + plain(pic.text), sent = true)
+            else -> Outcome(READ_MARK + "Sent the table's message with every link to ${who.label} on WhatsApp, but the picture didn't go: " + plain(pic.text) + pagesWords, sent = true)
         }
         sendTries[once] = out
         return out
+    }
+
+    /**
+     * AG-1, AP-1, phone test 17: the store pages' pictures to [who] on WhatsApp after the table: together as one share
+     * (ACTION_SEND_MULTIPLE to the contact's chat, one caption naming each store and price); where WhatsApp doesn't
+     * take them together (its send screen never got to a Send), one by one, each with its caption "Store – Rs price".
+     * [approved]: the user's one OK on Maya's card covered them, so it covers WhatsApp's Send for these pictures too.
+     */
+    private fun sendStorePictures(who: Who, digits: String, pages: List<Pair<String, String>>, approved: Boolean): Outcome {
+        fun ready() {
+            if (approved) phone.preApprovePicture(session, ScreenshotShare.WHATSAPP)
+            plainStep(QuickTools.PRESS, JSONObject().put("button", "home"))
+        }
+        if (pages.size == 1) {
+            ready()
+            return sharePicture(who, digits, pages[0].first, pages[0].second, "the picture of the store page")
+        }
+        ready()
+        pictureTaps = 0
+        val album = sharePicture(who, digits, pages[0].first, ProductReport.albumCaption(pages.map { it.second }),
+            "the store pages' pictures", pages.drop(1).map { it.first })
+        if (album.sent || album.denied || pictureTaps > 0 || stopped()) return album
+        var sent = 0
+        var last = album
+        for ((name, cap) in pages) {
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+            ready()
+            val o = sharePicture(who, digits, name, cap, "the picture of $cap")
+            if (o.denied) return o
+            if (o.sent) sent++ else last = o
+        }
+        return if (sent > 0) Outcome(READ_MARK + "Sent $sent of ${pages.size} store pages' pictures to ${who.label} on WhatsApp, one by one.", sent = true)
+        else last
     }
 
     /**
@@ -1828,7 +1945,9 @@ class LiteAgent(
         // user's own); Maya's table (its links) is added after
         var text = forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
         if (!table.isEmpty()) {
-            val md = table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) })
+            // AG-1, phone test 17: the bio (name, what it is, key specs) above the table, the store pages' pictures after
+            val md = listOf(ProductReport.chatBio(bioNow()), table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) }),
+                ProductReport.picturesNote(details.values.toList())).filter { it.isNotBlank() }.joinToString("\n\n")
             text = if (text == "Done.") md else "$text\n\n$md"
         }
         emit(event("assistant").put("message", JSONObject().put("content",
@@ -1882,6 +2001,14 @@ class LiteAgent(
 
         /** AG-1, phone test 14: draws Maya's price table as a picture, kept in Pictures/Maya (Tools). */
         const val TABLE_IMAGE = "save_table_image"
+
+        /** AG-1, phone test 17: what a product page says of the product (ProductInfo), and its picture (PageShot). */
+        const val WEB_PAGE_INFO = "web_page_info"
+        const val WEB_SHOT = "web_shot"
+
+        /** A store's product page is read only with this much of its slice left (and of the run's time, [VISIT_RESERVE_MS]). */
+        const val VISIT_MIN_MS = 25_000L
+        const val VISIT_RESERVE_MS = 150_000L
 
         /** A store the run never got to (phone test 15): its row in the table. */
         const val NOT_CHECKED = "not checked"

@@ -312,12 +312,17 @@ class PhoneTest15ResearchTest {
             """{"action":"share_table","contact":"big friend"}""",
         ))
         val r = run(p, lp, 40) { q.removeFirstOrNull() ?: """{"action":"done","answer":"Here is the table."}""" }
-        // each store's own search page, in Maya's browser, then its cards read by Maya
-        assertEquals("https://www.amazon.in/s?k=MacBook+Pro+M5+48GB+1TB", p.opened[0])
-        assertTrue(p.opened[1].startsWith("https://www.flipkart.com/search?q="))
-        assertTrue(p.opened[2].startsWith("https://www.croma.com/"))
-        assertTrue(p.opened[3].startsWith("https://www.reliancedigital.in/"))
-        assertEquals("https://www.apple.com/in/shop/buy-mac/macbook-pro", p.opened[4])
+        // each store's own search page, in Maya's browser, then its cards read by Maya (phone test 17: and each picked
+        // listing's own page after it, for its specs and a picture)
+        val links = r.agent.priceTable.all.map { it.link }
+        val searched = p.opened.filter { it !in links }
+        assertEquals("https://www.amazon.in/s?k=MacBook+Pro+M5+48GB+1TB", searched[0])
+        assertTrue(searched[1].startsWith("https://www.flipkart.com/search?q="))
+        assertTrue(searched[2].startsWith("https://www.croma.com/"))
+        assertTrue(searched[3].startsWith("https://www.reliancedigital.in/"))
+        assertEquals("https://www.apple.com/in/shop/buy-mac/macbook-pro", searched[4])
+        assertEquals("https://www.amazon.in/dp/B0FAKE1234", p.opened[1])
+        assertEquals(4, p.calls.count { it.first == "web_page_info" })
         assertEquals(5, p.calls.count { it.first == "web_products" })
         // the model saw Maya's list above the page (not a page to scroll)
         val seen = r.requests[1].last().second
@@ -341,10 +346,10 @@ class PhoneTest15ResearchTest {
         assertEquals(1, lp.cards.size)
         val words = lp.cards.single().second!!
         assertTrue(words, words.contains("1. Amazon: Apple 2025 MacBook Pro Laptop with M5 Pro chip"))
-        assertTrue(words, words.contains("Rs 2,89,900, https://www.amazon.in/dp/B0FAKE1234\n"))
+        assertTrue(words, words.contains("exact match, Rs 2,89,900, https://www.amazon.in/dp/B0FAKE1234\n"))
         assertTrue(words, words.contains("3. Croma: not found"))
         assertTrue(words, words.contains("5. Apple Store India: MacBook Pro 14-inch M5 Pro chip"))
-        assertTrue(words, words.contains("(closest match: 24GB RAM, wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch"))
+        assertTrue(words, words.contains("closest match (24GB RAM, wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch"))
         assertEquals(1, p.calls.count { it.first == "share_image" })
         assertTrue(r.result, r.result.contains("| Amazon |"))
     }

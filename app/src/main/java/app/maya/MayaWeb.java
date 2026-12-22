@@ -69,6 +69,11 @@ final class MayaWeb {
         t.put(Tools.tool("web_back", "Go back a page in Maya's built-in browser.", Tools.props()));
         t.put(Tools.tool("web_products", "The products on a shop's search page in Maya's built-in browser (each card's "
                 + "name, price and link, read from the page), as JSON.", Tools.props()));
+        t.put(Tools.tool("web_page_info", "What the product page in Maya's built-in browser says of the product (its "
+                + "name, price, description and spec tables), as JSON.", Tools.props()));
+        t.put(Tools.tool("web_shot", "A picture of the page in Maya's built-in browser, scrolled to the product's title "
+                + "and price, saved in the phone's Pictures/Maya; answers its share name for share_image.",
+                Tools.props().put("store", Tools.strProp("The store's name, for the picture's file name"))));
         t.put(Tools.tool("web_link", "The web address of an item on the page in Maya's built-in browser (a product's link), "
                 + "by its number from web_read.", Tools.props().put("ref", Tools.intProp("The item's number")), "ref"));
     }
@@ -90,6 +95,7 @@ final class MayaWeb {
                     case "web_back": return back(c, visible);
                     case "web_link": return link(c, a.optInt("ref", -1), visible);
                     case "web_products": return products(c, visible);
+                    case "web_page_info": return pageInfo(c, visible);
                     default: return "ERROR: Maya's browser has no step called " + name + ".";
                 }
             } catch (InterruptedException e) {
@@ -203,6 +209,65 @@ final class MayaWeb {
         }
         if (json == null) return "Couldn't read the products on this page. Read the page instead.";
         return json;
+    }
+
+    /**
+     * AG-1, phone test 17: the parts of a product page that describe the product (ProductInfo.SCRIPT: title,
+     * description, structured data, price block, spec tables and lists), read once the page has settled. The JSON,
+     * or why there is none.
+     */
+    private static String pageInfo(Context c, boolean visible) throws Exception {
+        ensure(c, visible, true);
+        waitLoad(15_000);
+        settle(6000);
+        closePopups();
+        String json = js(app.maya.web.ProductInfo.SCRIPT, 20_000);
+        if (json == null) return "Couldn't read the product on this page. Read the page instead.";
+        return json;
+    }
+
+    /** A picture of the page in view ([picture]) and its words with their places ([items], PageShot.ITEMS), or why not. */
+    static final class Shot {
+        Bitmap picture;
+        String items;
+        String error;
+    }
+
+    /**
+     * AG-1, phone test 17: the page in Maya's browser drawn into a picture of the part in view, after scrolling to the
+     * product's title and price (product). The page is drawn as it is laid out, in sight or not.
+     */
+    static Shot shot(Context c, boolean visible, boolean product) {
+        Shot out = new Shot();
+        synchronized (LOCK) {
+            try {
+                ensure(c, visible, true);
+                waitLoad(15_000);
+                settle(5000);
+                closePopups();
+                if (product) {
+                    js(app.maya.web.PageShot.TO_PRODUCT, 5000);
+                    Thread.sleep(900); // (pictures that load as they come into view)
+                }
+                out.items = js(app.maya.web.PageShot.ITEMS, 10_000);
+                out.picture = onMain(() -> {
+                    WebView v = view;
+                    if (v == null || v.getWidth() <= 0 || v.getHeight() <= 0) return null;
+                    Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
+                    android.graphics.Canvas cv = new android.graphics.Canvas(b);
+                    cv.drawColor(android.graphics.Color.WHITE);
+                    v.draw(cv);
+                    return b;
+                }, 8000);
+                if (out.picture == null) out.error = "Couldn't take a picture of the page: Maya's browser shows nothing yet.";
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                out.error = "ERROR: stopped.";
+            } catch (Exception e) {
+                out.error = "Couldn't take a picture of the page: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+            }
+        }
+        return out;
     }
 
     private static int cardCount(String json) {
