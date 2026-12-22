@@ -207,7 +207,7 @@ object MailTask {
         else -> "mail.$step"
     }
 
-    private val SEND_MAIL = Regex("""(?iu)(?<![\p{L}])send\s+(?:the\s+|a\s+|an\s+|this\s+|that\s+)?(?:e-?mail|mail|it)(?![\p{L}])|(?<![\p{L}])(?:e-?mail|mail)\s+(?:it\s+)?to\s+[\w.+\-]+@""")
+    private val SEND_MAIL = Regex("""(?iu)(?<![\p{L}])send\s+(?:the\s+|a\s+|an\s+|this\s+|that\s+)?(?:e-?mail|mail)(?![\p{L}])|(?<![\p{L}])(?:e-?mail|mail)\s+(?:it\s+)?to\s+[\w.+\-]+@[\w.\-]+\s+(?:saying|that says)\b""")
 
     /** Does [task] ask for the mail to be sent (not only written or drafted)? */
     @JvmStatic
