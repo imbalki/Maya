@@ -2325,15 +2325,29 @@ class LiteAgent(
         failedTaps = 0
         page = LitePage.parse(r)
         sawApp = true
+        val fq = fixQuery(q)
+        val phone = VariantMatch.phoneModel(fq) != null
+        var listLine = ""
+        // (a Mac or an iPad: its configurations show as cards, read the usual way, so the exact one can be picked)
+        if (!phone) {
+            listLine = storeList(page?.url, "apple")
+            if (!found["apple"].isNullOrEmpty()) return Outcome(READ_MARK + "Opened Apple Store's buy page in Maya's browser." + listLine)
+        }
         var full = ""
         for (i in 0 until 5) {
-            full = app.maya.web.PageCheck.parse(use(WEB_CHECK, JSONObject().put("max", app.maya.web.PageCheck.MAX_TEXT_LONG)))?.text.orEmpty()
+            val c = app.maya.web.PageCheck.parse(use(WEB_CHECK, JSONObject().put("max", app.maya.web.PageCheck.MAX_TEXT_LONG)))
             if (stopped()) return Outcome(RunStop.STOPPED)
-            if (Regex("₹\\s?[0-9]").containsMatchIn(full)) break
+            full = c?.text.orEmpty()
+            if (c == null || Regex("₹\\s?[0-9]").containsMatchIn(full)) break
             if (i < 4) pause(1500)
         }
-        return appleRow(fixQuery(q), listOf(full, page?.text.orEmpty(), page?.text.orEmpty() + "\n" + full))
+        appleRow(fq, listOf(full, page?.text.orEmpty(), page?.text.orEmpty() + "\n" + full))?.let { return it }
+        if (phone) listLine = storeList(page?.url, "apple")
+        return Outcome(READ_MARK + "Opened Apple Store's buy page in Maya's browser; Maya couldn't read a price for \"$fq\" from it." + listLine)
     }
+
+    /** AG-1, phone test 20: the Apple Store row has a price. */
+    private fun appleFound(): Boolean = table.all.any { StoreResearch.keyOf(it.store) == "apple" && it.found }
 
     /**
      * AG-1, phone test 19b (Apple was marked "not found" though Apple India sells the iPhone 17 Pro): on Apple's buy
@@ -2410,7 +2424,7 @@ class LiteAgent(
         val store = PriceTable.display(cur)
         val best = found[cur]?.firstOrNull()?.takeIf { it.match.exact }
         // AG-1, phone test 20: Apple's own buy page before Apple is given up
-        if (cur == "apple" && !appleTried) appleRoute(query.ifEmpty { StoreResearch.query(task) })?.let { o ->
+        if (cur == "apple" && !appleTried) appleRoute(query.ifEmpty { StoreResearch.query(task) })?.takeIf { appleFound() }?.let { o ->
             loops.reset()
             if (steps.isNotEmpty()) {
                 val last = steps.removeAt(steps.size - 1)
@@ -2526,7 +2540,7 @@ class LiteAgent(
         val pick = x.optString("pick").trim()
         // AG-1, phone test 20: Apple is never "not found" before its own buy page was read
         if (key == "apple" && queue != null && !appleTried && pick.isEmpty() && (price.isEmpty() || PriceTable.saysNotFound(status))) {
-            appleRoute(query.ifEmpty { StoreResearch.query(task) })?.let { return it }
+            appleRoute(query.ifEmpty { StoreResearch.query(task) })?.let { if (appleFound()) return it }
         }
         // AG-1, phone test 15: a product from Maya's list (read from the store's page): its name, price and link
         if (pick.isNotEmpty() && !PriceTable.saysNotFound(status)) {
@@ -2623,8 +2637,9 @@ class LiteAgent(
         // AG-1, phone test 20 (Flipkart's row kept its short link and had no picture: the visit was skipped for time):
         // the page is always opened and checked, and its picture taken; only its description is left out when short
         val short = (key != null && q.timeLeft(key, t) < VISIT_MIN_MS) || (timeCapMs > 0 && timeCapMs - (t - runStarted) < VISIT_RESERVE_MS)
-        // (the listing's own address as the page had it: Flipkart's needs its query, without which it opens "E002")
-        val target = raw.ifBlank { link }
+        // (the listing's tidy address when it is a product page's; else its own address as the page had it: Flipkart's
+        // short /tyy/…/pr link needs its query, without which it opens "E002")
+        val target = if (raw.isNotBlank() && raw != link && (link.isBlank() || app.maya.web.PageCheck.unstable(link))) raw else link
         fun go(u: String): Boolean {
             research.tried(rk, u)
             val r = use(WEB_OPEN, JSONObject().put("url", u))

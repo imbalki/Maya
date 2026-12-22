@@ -75,6 +75,15 @@ object AppleStore {
     /** A price this close after a size (and no model named between) is that size's price. */
     private const val SIZE_GAP = 60
 
+    private val OFFER_BEFORE = Regex("""(?i)(up\s*to|upto|save|saving|savings|cashback|off|discount|exchange|trade[- ]?in|credit|extra|instant)\W{0,3}$""")
+    private val OFFER_AFTER = Regex("""(?i)^(\.[0-9]{2})?\W{0,3}(instant|cashback|savings?|off\b|discount|back\b|credit)""")
+
+    /** AG-1, phone test 20: an offer's amount ("Get up to ₹10,000.00 instant savings"), never a price. */
+    @JvmStatic
+    fun offer(text: String, at: IntRange): Boolean =
+        OFFER_BEFORE.containsMatchIn(text.substring(maxOf(0, at.first - 24), at.first)) ||
+            OFFER_AFTER.containsMatchIn(text.substring(at.last + 1).take(24))
+
     private class Token(val at: Int, val kind: Char, val value: String, val amount: Long = 0)
 
     /** The page's models, sizes and prices in the order they show (monthly instalments and small amounts left out). */
@@ -91,6 +100,7 @@ object AppleStore {
         }
         for (m in MONEY.findAll(text)) {
             if (MONTHLY.containsMatchIn(text.substring(m.range.last + 1).take(14))) continue
+            if (offer(text, m.range)) continue
             val amount = m.groupValues[1].replace(",", "").toLongOrNull() ?: continue
             if (amount < 5_000) continue
             out += Token(m.range.first, 'p', "₹" + PriceText.indian(amount.toString()), amount)
@@ -160,6 +170,7 @@ object AppleStore {
             val after = text.substring(m.range.last + 1, minOf(text.length, m.range.last + 1 + 400))
             for (p in MONEY.findAll(after)) {
                 if (MONTHLY.containsMatchIn(after.substring(p.range.last + 1).take(14))) continue
+                if (offer(after, p.range)) continue
                 val amount = p.groupValues[1].replace(",", "").toLongOrNull() ?: continue
                 if (amount >= 5_000) return amount
             }
