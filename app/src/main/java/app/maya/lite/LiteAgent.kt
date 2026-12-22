@@ -2357,8 +2357,10 @@ class LiteAgent(
      */
     private fun appleRow(q: String, texts: List<String>): Outcome? {
         if (queue == null && !PriceTable.wanted(task)) return null
-        val model = VariantMatch.phoneModel(q) ?: AppleStore.macModel(q) ?: return null
-        val gb = VariantMatch.parse(q).storageGb
+        val phone = VariantMatch.phoneModel(q)
+        val model = phone ?: AppleStore.macModel(q) ?: return null
+        // (a Mac's or an iPad's size alone doesn't name its configuration: only where the model starts)
+        val gb = if (phone != null) VariantMatch.parse(q).storageGb else null
         val p = texts.filter { it.isNotBlank() }.map { AppleStore.prices(it, model, gb) }.firstOrNull { it.price != null } ?: run {
             research.note("apple", "no price for $model in the buy page's words")
             return null
