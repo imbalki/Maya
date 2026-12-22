@@ -103,11 +103,11 @@ class PlannerTest {
         val q1 = c.next()!!
         assertEquals("Which iPhone 17?", q1.text)
         // the page's own models, cheapest first; no iPhone 16 (another generation), no case
-        assertEquals(listOf("iPhone 17", "iPhone Air", "iPhone 17 Pro", "iPhone 17 Pro Max"), q1.options)
+        assertEquals(listOf("iPhone 17", "iPhone Air", "iPhone 17 Pro", "iPhone 17 Pro Max", Clarify.OTHER), q1.options)
         c.answer("iPhone 17 Pro")
         val q2 = c.next()!!
         assertEquals("Which storage for the iPhone 17 Pro?", q2.text)
-        assertEquals(listOf("256 GB", "512 GB", "1 TB"), q2.options)
+        assertEquals(listOf("256 GB", "512 GB", "1 TB", Clarify.OTHER), q2.options)
         c.answer("256 GB")
         assertNull(c.next())
         assertEquals("iPhone 17 Pro 256GB", c.query("iPhone 17"))
@@ -137,7 +137,7 @@ class PlannerTest {
         assertEquals("iPhone 17 Pro Max 512GB", c.query("iPhone 17"))
         // the page couldn't be read: the planner's options
         val c2 = Clarify(Planner.parse(IPHONE_PLAN)!!, IPHONE_TASK, emptyList())
-        assertEquals(listOf("iPhone 17", "iPhone 17 Pro", "iPhone 17 Pro Max"), c2.next()!!.options)
+        assertEquals(listOf("iPhone 17", "iPhone 17 Pro", "iPhone 17 Pro Max", Clarify.OTHER), c2.next()!!.options)
         // another gap needs 2 to 4 options (the question card's buttons)
         val other = Planner.Plan(Planner.Job.MESSAGING, gaps = listOf(Planner.Gap("app", "SMS or WhatsApp?", listOf("SMS", "WhatsApp")),
             Planner.Gap("other", "Anything else?", emptyList())))
@@ -208,6 +208,9 @@ class PlannerTest {
                 }
                 "web_read" -> "Page: results\nURL: $url\n\nresults"
                 "web_products" -> products()
+                // AG-1, phone test 20: the clarify lookup, read silently (an Amazon search page's words)
+                "web_lookup" -> JSONObject().put("pages", JSONArray().put(JSONObject().put("url", "https://www.amazon.in/s?k=iPhone+17")
+                    .put("text", IPHONE_CARDS.joinToString(" ") { "${it.first} ${it.second}" }))).toString()
                 "web_shot" -> "Took a picture of the page in Maya's browser. Saved in the phone's Pictures/Maya. share name: Maya_page_" +
                     a.getString("store") + "_1.jpg"
                 "ask" -> {
@@ -247,13 +250,13 @@ class PlannerTest {
         assertEquals(1, r.planned.size)
         assertTrue(r.planned[0][1].second.endsWith("Task: $IPHONE_TASK"))
         assertTrue(r.steps.toString(), r.steps.any { it.startsWith("Planned with test/planner: price research (iPhone 17).") })
-        // the real models: the brand's own page first (phone test 19b; this one lists none), then one store's search,
-        // then two questions, all before the step model's first request
-        assertEquals(listOf("planner", "web_open", "web_open", "web_products", "ask", "ask"), p.order.takeWhile { it != "model" }.filter { it != "read_screen" && it != "wait" })
+        // the real models: read silently (phone test 20: no browser opens before the questions), then two questions,
+        // all before the step model's first request
+        assertEquals(listOf("planner", "web_lookup", "ask", "ask"), p.order.takeWhile { it != "model" }.filter { it != "read_screen" && it != "wait" })
         assertEquals("Which iPhone 17?", p.asked[0].getString("question"))
-        assertEquals("[\"iPhone 17\",\"iPhone Air\",\"iPhone 17 Pro\",\"iPhone 17 Pro Max\"]", p.asked[0].getJSONArray("options").toString())
+        assertEquals("[\"iPhone 17\",\"iPhone Air\",\"iPhone 17 Pro\",\"iPhone 17 Pro Max\",\"Other (type it)\"]", p.asked[0].getJSONArray("options").toString())
         assertEquals("Which storage for the iPhone 17 Pro?", p.asked[1].getString("question"))
-        assertEquals("[\"256 GB\",\"512 GB\",\"1 TB\"]", p.asked[1].getJSONArray("options").toString())
+        assertEquals("[\"256 GB\",\"512 GB\",\"1 TB\",\"Other (type it)\"]", p.asked[1].getJSONArray("options").toString())
         // the exact search, in the plan the step model reads
         assertEquals("iPhone 17 Pro 256GB", r.agent.searchQuery)
         assertTrue(r.steps.contains("Searching the stores for: iPhone 17 Pro 256GB"))
@@ -282,10 +285,13 @@ class PlannerTest {
         assertEquals("Apple iPhone 17 Pro (256 GB) - Deep Blue", rows[0].product)
         assertEquals(true, rows[0].exact)
         assertEquals("https://www.amazon.in/dp/B0IPHONE02", rows[0].link)
-        // Flipkart lists nothing like it: not found at once (one more read), no scrolling
+        // Flipkart lists nothing like it: not found after two more reads, no scrolling; AG-1, phone test 20: the step log
+        // says each store's result once, from the final rows
         assertEquals(PriceTable.NOT_FOUND, rows[1].note)
-        assertTrue(r.steps.toString(), r.steps.contains("Flipkart doesn't list \"iPhone 17 Pro 256GB\": marked not found, moving on."))
-        assertEquals(3, p.order.count { it == "web_products" }) // (Amazon once, Flipkart twice)
+        assertFalse(r.steps.toString(), r.steps.any { it.contains("doesn't list") })
+        assertEquals(1, r.steps.count { it.startsWith("Result per store:") })
+        assertTrue(r.steps.toString(), r.steps.last { it.startsWith("Result per store:") }.contains("Flipkart: not found"))
+        assertEquals(4, p.order.count { it == "web_products" }) // (Amazon once, Flipkart three times)
         assertFalse(r.result, r.result.contains("Checked against the plan"))
     }
 
