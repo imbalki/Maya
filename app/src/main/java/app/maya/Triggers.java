@@ -30,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import app.maya.lite.SecretMask;
 
 /**
  * Runs the user's notification rules ({@link Rules}): a matching notification starts its agent in a chat of its
@@ -793,7 +794,7 @@ final class Triggers implements ChatHub.Listener {
         }
         p.append("- Received: ").append(new java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.ROOT)
                 .format(new java.util.Date(n.when))).append('\n');
-        return app.maya.lite.SecretMask.maskText(p.toString()); // (AP-1, phone test 12: a notification holds no key for the agent)
+        return SecretMask.maskText(p.toString()); // (AP-1, phone test 12: a notification holds no key for the agent)
     }
 
     private static void lines(StringBuilder p, List<Line> ms) {

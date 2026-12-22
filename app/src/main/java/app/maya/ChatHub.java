@@ -11,6 +11,9 @@ import app.maya.lite.QuickService;
 import app.maya.lite.QuickSettings;
 import app.maya.lite.QuickModels;
 import app.maya.lite.OpenRouterPick;
+import app.maya.lite.LinuxAsk;
+import app.maya.lite.PhoneMask;
+import app.maya.lite.SecretMask;
 import app.maya.run.WorkMode;
 import app.maya.models.LocalServer;
 import app.maya.models.PhoneModelProvider;
@@ -389,10 +392,10 @@ final class ChatHub {
     String send(final Sessions.Session ses, String text, List<String> files) {
         // AG-1, phone test 12: a coding task for the agent while this chat's Linux tools are off: asked first on a
         // card (Turn on / Not now) instead of an agent's run that can only say they're off
-        if (!ses.running && !linuxAskSkip.contains(ses.id) && text != null && app.maya.lite.LinuxAsk.needed(ses.dev, text,
-                app.maya.lite.QuickRoute.decide(text, ses.helper, quickChoice(ses) != null), !ses.parent.isEmpty())) {
+        if (!ses.running && !linuxAskSkip.contains(ses.id) && text != null && LinuxAsk.needed(ses.dev, text,
+                QuickRoute.decide(text, ses.helper, quickChoice(ses) != null), !ses.parent.isEmpty())) {
             linuxAsks.put(ses.id, new LinuxPending(text, files == null ? null : new ArrayList<>(files)));
-            add(ses, Bubble.Kind.NOTE, app.maya.lite.LinuxAsk.NOTE);
+            add(ses, Bubble.Kind.NOTE, LinuxAsk.NOTE);
             sessions.save(ses);
             changed();
             return null;
@@ -440,7 +443,7 @@ final class ChatHub {
         LinuxPending p = linuxAsks.remove(ses.id);
         if (p == null) return null;
         if (on) setDev(ses, true);
-        add(ses, Bubble.Kind.NOTE, on ? app.maya.lite.LinuxAsk.ON_NOTE : app.maya.lite.LinuxAsk.OFF_NOTE);
+        add(ses, Bubble.Kind.NOTE, on ? LinuxAsk.ON_NOTE : LinuxAsk.OFF_NOTE);
         sessions.save(ses);
         changed();
         linuxAskSkip.add(ses.id);
@@ -1673,7 +1676,7 @@ final class ChatHub {
             }
             b.append("- ").append(line.replace('\n', ' ')).append('\n');
         }
-        return app.maya.lite.SecretMask.maskText(b.toString()); // (AP-1, phone test 12: handed on to the next agent)
+        return SecretMask.maskText(b.toString()); // (AP-1, phone test 12: handed on to the next agent)
     }
 
     /** The message Auto carries goes to the route r now (no second bubble). hold: a try while waiting. */
@@ -1931,7 +1934,7 @@ final class ChatHub {
                     files.toString()));
         }
         // AP-1, phone test 12: the chat so far, as an agent gets it, holds no key, token or card number
-        return app.maya.lite.SecretMask.maskText(LiteHistory.of(items));
+        return SecretMask.maskText(LiteHistory.of(items));
     }
 
     /** Maya's "Added while working" line after a note of the user's (noted: that line's text around the name). */
@@ -2710,7 +2713,7 @@ final class ChatHub {
                 break;
             case "maya_step": // a line from the helper under the steps (Antigravity: a refused step)
                 foldThought(ses);
-                add(ses, Bubble.Kind.STEP, app.maya.lite.PhoneMask.forChat(ev.optString("text"))); // (AP-1, phone test 12)
+                add(ses, Bubble.Kind.STEP, PhoneMask.forChat(ev.optString("text"))); // (AP-1, phone test 12)
                 break;
             case "maya_done":
                 foldThought(ses);
@@ -3381,7 +3384,7 @@ final class ChatHub {
     static String describeTool(String name, JSONObject in, boolean full) {
         // AP-1, phone test 12: the chat's step list shows no key, token or card number, and phone numbers by their
         // last 4 digits ("Call ••••3210"). Every caller gets the same text, so steps still match by their label
-        return app.maya.lite.PhoneMask.forChat(describeToolRaw(name, in, full));
+        return PhoneMask.forChat(describeToolRaw(name, in, full));
     }
 
     private static String describeToolRaw(String name, JSONObject in, boolean full) {
