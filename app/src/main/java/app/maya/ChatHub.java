@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.run.RestartGate;
 import app.maya.agents.DefaultAgent;
 import app.maya.agents.OpenCodeGoDefault;
 import app.maya.lite.LiteAgent;
@@ -117,7 +118,7 @@ final class ChatHub {
             }
         }
         // AP-1, phone test 21 r24: after a restart that cut a task off, nothing starts by itself until the user speaks
-        restartHeld = app.maya.run.RestartGate.holdAtStart(cut, crash != null);
+        restartHeld = RestartGate.holdAtStart(cut, crash != null);
         // incognito chats don't outlive Maya: they go, with what their agent kept of them
         List<String> forgetting = new ArrayList<>();
         for (Sessions.Session s : new ArrayList<>(sessions.all)) {
