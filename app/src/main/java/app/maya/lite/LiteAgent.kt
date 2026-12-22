@@ -90,6 +90,14 @@ class LiteAgent(
     // AG-1, phone test 12: what the calls, texts and screenshots came to (the answer says these, not the model's
     // guess); a call placed (the task then ends, or goes on without calling again); who the last call or text was to
     private val log = ActionLog()
+
+    // AG-1, phone test 14: Maya's own price table (add_row), its title, and whether share_table sent it
+    private val table = PriceTable()
+    private var tableTitle = ""
+    private var tableShared = false
+
+    /** Maya's price table (tests). */
+    val priceTable: PriceTable get() = table
     private var callPlaced = false
     private var lastWho: String? = null
 
@@ -123,9 +131,9 @@ class LiteAgent(
                 clock?.stepStart(steps.size + 1)
                 val shown = SecretMask.mask(shownNow())
                 val budget = QuickBudget.wrapNote(maxSteps - steps.size,
-                    if (timeCapMs > 0) timeCapMs - (now() - started) else Long.MAX_VALUE)
-                    ?: if (loops.stuck) QuickBudget.wrapNote(0, 0) else null
-                val answer = model(LitePrompt.messages(task, earlierSafe, steps, shown, cloud, web, notes.ifBlank { null }, budget))
+                    if (timeCapMs > 0) timeCapMs - (now() - started) else Long.MAX_VALUE, sharePending())
+                    ?: if (loops.stuck) QuickBudget.wrapNote(0, 0, sharePending()) else null
+                val answer = model(LitePrompt.messages(task, earlierSafe, steps, shown, cloud, web, notesNow(), budget))
                 if (stopped()) return stop()
                 val action = LitePrompt.parse(answer)
                 if (action == null) {
@@ -147,6 +155,8 @@ class LiteAgent(
                             FinishInApp.resultMissing(task, action.answer, lastRaw) -> "unshown"
                         // AG-1, PC-5, phone test 13: "accessibility isn't connected" while the screen steps worked
                         !screenGone && FinishInApp.claimsNoAccess(action.answer) -> "access"
+                        // AG-1, phone test 14: a price table with a store still missing (or none at all)
+                        PriceTable.wanted(task) && (table.isEmpty() || table.missing(task).isNotEmpty()) -> "rows"
                         else -> null
                     }
                     if (why != null && refused < 1) { // told once; the model may still put it right
@@ -156,7 +166,9 @@ class LiteAgent(
                             "noapp" -> HiddenScreen.NO_APP_SEEN
                             "unshown" -> FinishInApp.NOT_SHOWN
                             "access" -> FinishInApp.ACCESS_IS_ON
-                            else -> "Nothing was sent or called yet. Use send_sms, whatsapp or call, or use done and say why you can't."
+                            "rows" -> PriceTable.rowsMissing(table, task)
+                            else -> if (PriceTable.wanted(task)) "Nothing was sent yet. Use share_table to send the table, or use done and say why you can't."
+                            else "Nothing was sent or called yet. Use send_sms, whatsapp or call, or use done and say why you can't."
                         })
                         continue
                     }
@@ -166,6 +178,7 @@ class LiteAgent(
                         "noapp" -> HiddenScreen.NO_APP_ANSWER
                         "unshown" -> FinishInApp.NOT_SHOWN_ANSWER
                         "access" -> FinishInApp.ACCESS_IS_ON_ANSWER
+                        "rows" -> withScreen(action.answer.ifBlank { "Done." }, acted > 0)
                         else -> withScreen(action.answer.ifBlank { "Done." }, acted > 0)
                     })
                 }
@@ -213,13 +226,14 @@ class LiteAgent(
                     val last = steps.removeAt(steps.size - 1)
                     steps += last.copy(result = last.result + "\n" + CallTask.PLACED_NOTE)
                 }
-                if (action.kind != "ask_ok") acted++
+                if (action.kind != "ask_ok" && action.kind != "add_row") acted++
                 // the screen as it is after this step: what the model sees next, and what its numbers mean
-                if (action.kind != "ask_ok" && action.kind != "read_screen" && !out.read && loop == null) {
+                // (add_row only writes Maya's table: the screen is as it was)
+                if (action.kind != "ask_ok" && action.kind != "read_screen" && action.kind != "add_row" && !out.read && loop == null) {
                     if (web) lookPage() else look()
                 }
                 // AG-1, phone test 11: the same screen three steps in a row: the model is told to try another way
-                if (loop == null && action.kind != "ask_ok") loops.afterStep(shownNow())?.let { said ->
+                if (loop == null && action.kind != "ask_ok" && action.kind != "add_row") loops.afterStep(shownNow())?.let { said ->
                     val last = steps.removeAt(steps.size - 1)
                     steps += last.copy(result = last.result + "\n" + said)
                 }
@@ -255,7 +269,7 @@ class LiteAgent(
         if (stopped()) return stop()
         val answer = try {
             LitePrompt.parse(model(LitePrompt.messages(task, earlier, steps, SecretMask.mask(shownNow()), cloud, web,
-                notes.ifBlank { null }, QuickBudget.LAST_CALL)))
+                notesNow(), QuickBudget.LAST_CALL)))
         } catch (e: Exception) {
             null
         }
@@ -297,7 +311,8 @@ class LiteAgent(
             "call" -> log.add(ActionLog.Kind.CALL, who, ok, why)
             "send_sms" -> log.add(ActionLog.Kind.SMS, who, ok, why)
             "whatsapp" -> log.add(ActionLog.Kind.WHATSAPP, who, ok, why)
-            "send_screenshot" -> log.add(ActionLog.Kind.SCREENSHOT, who, ok, why)
+            // (a "screenshot of the table" went as share_table, which records its own sends)
+            "send_screenshot" -> if (!(PriceTable.tableShot(task) && !table.isEmpty())) log.add(ActionLog.Kind.SCREENSHOT, who, ok, why)
             "tap", "tap_text" -> if (target != null && !out.failed && !out.denied) {
                 val app = currentApp?.let { AppFinder.displayName(it) } ?: screen?.front?.title ?: "the app"
                 if (LiteScreen.isSend(target)) {
@@ -412,7 +427,11 @@ class LiteAgent(
             "whatsapp" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
             // AG-1, phone test 11: a screenshot kept in the phone's Pictures, or sent on WhatsApp in one step
             "screenshot" -> plainStep(ScreenshotShare.SAVE, JSONObject())
-            "send_screenshot" -> sendScreenshot(x.getString("contact"), x.optString("text"))
+            // AG-1, phone test 14: "a screenshot of the table" is the table's picture, sent with share_table
+            "send_screenshot" -> if (PriceTable.tableShot(task) && !table.isEmpty()) shareTable(x.getString("contact"), "", x.optString("text"))
+            else sendScreenshot(x.getString("contact"), x.optString("text"))
+            "add_row" -> addRow(x)
+            "share_table" -> shareTable(x.getString("contact"), x.optString("title"), x.optString("text"))
             else -> Outcome("Maya doesn't know that step.", failed = true)
         }
     }
@@ -435,7 +454,8 @@ class LiteAgent(
 
     private fun openWebPage(url: String): Outcome {
         val k = AppFinder.forSite(url)
-        if (k != null && phone.installed(k.name) == false && LiteScreen.norm(k.name) !in offered) {
+        // AG-1, phone test 14: a price table reads the stores' own web pages (their links go in the table): no question
+        if (k != null && !PriceTable.wanted(task) && phone.installed(k.name) == false && LiteScreen.norm(k.name) !in offered) {
             currentApp = k.name
             sawApp = false
             pendingTrouble = Fallback.Trouble.NOT_INSTALLED
@@ -955,7 +975,8 @@ class LiteAgent(
     /** Phone test 13: what each text of this task came to (SendOnce.key), so it's tried once. */
     private val sendTries = mutableMapOf<String, Outcome>()
 
-    private fun sendTextOnce(who: Who, text: String, whatsapp: Boolean, kind: CommsKind): Outcome {
+    /** [given]: the user's answer on a card that already covered this text (share_table's one card for both sends). */
+    private fun sendTextOnce(who: Who, text: String, whatsapp: Boolean, kind: CommsKind, given: Direct? = null): Outcome {
         var intl: String? = null
         if (whatsapp) {
             intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
@@ -965,7 +986,7 @@ class LiteAgent(
         }
         // (no card of Maya's here, as in tests: Guard asks at the app's Send button; a direct SMS asks first below)
         var asked = false
-        val card = phone.approve(session, kind, who.name, intl ?: who.number, text)
+        val card = given ?: phone.approve(session, kind, who.name, intl ?: who.number, text)
         when (card.status) {
             Direct.Status.DONE -> asked = true
             Direct.Status.DENIED -> return Outcome(card.text, denied = true)
@@ -1076,6 +1097,14 @@ class LiteAgent(
             else -> Unit // DONE: approved (covers WhatsApp's Send once); UNSUPPORTED: Guard asks at the Send button
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        return sharePicture(who, digits, shot, note, "the screenshot")
+    }
+
+    /**
+     * AG-1, AP-1: hands a kept picture ([shot], its share name) to WhatsApp for [who]'s chat and taps Send on the
+     * user's screen, after the user's OK on Maya's card (asked before this). [what] names the picture in the chat.
+     */
+    private fun sharePicture(who: Who, digits: String?, shot: String, note: String, what: String): Outcome {
         if (hidden) { // sent on the user's own screen, where they see it
             use("use_real_screen", JSONObject().put("why", "the picture is sent on the user's screen, where they see it"))
             hidden = false
@@ -1084,7 +1113,7 @@ class LiteAgent(
         val args = JSONObject().put("name", shot).put("package", ScreenshotShare.WHATSAPP).put("text", note.trim())
         if (digits != null) args.put("jid", ScreenshotShare.jid(digits))
         val opened = use(ScreenshotShare.SHARE, args)
-        if (stepFailed(opened)) return Outcome("WhatsApp didn't open with the screenshot. Is it installed? (${plain(opened)})", failed = true)
+        if (stepFailed(opened)) return Outcome("WhatsApp didn't open with $what. Is it installed? (${plain(opened)})", failed = true)
         var taps = 0
         var pickedContact = false
         var waited = 0
@@ -1114,10 +1143,10 @@ class LiteAgent(
                     pause(1000)
                     continue
                 }
-                return Outcome(READ_MARK + "WhatsApp's send screen is open with the screenshot, but Maya couldn't find " +
+                return Outcome(READ_MARK + "WhatsApp's send screen is open with $what, but Maya couldn't find " +
                     (who.name ?: who.number) + " or its Send button. Tap the contact, then Send (tap_text).", failed = true)
             }
-            if (taps >= 3) return Outcome(READ_MARK + "Send was tapped, but WhatsApp still shows its send screen: the screenshot may not have gone.", failed = true)
+            if (taps >= 3) return Outcome(READ_MARK + "Send was tapped, but WhatsApp still shows its send screen: $what may not have gone.", failed = true)
             // the note as the picture's caption, where WhatsApp didn't fill it in
             if (note.isNotBlank() && !s.boxHolds(note)) ScreenshotShare.captionBox(s)?.let { box ->
                 use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", note.trim()))
@@ -1128,9 +1157,119 @@ class LiteAgent(
             pause(1500)
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
-        emit(event("maya_step").put("text", "Sent the screenshot to ${who.label} on WhatsApp."))
-        return Outcome(READ_MARK + "Sent the screenshot to ${who.label} on WhatsApp" +
+        emit(event("maya_step").put("text", "Sent $what to ${who.label} on WhatsApp."))
+        return Outcome(READ_MARK + "Sent $what to ${who.label} on WhatsApp" +
             (if (note.isBlank()) "." else " with \"${note.trim()}\"."), sent = true)
+    }
+
+    // ------------------------------------------------------------------ AG-1, phone test 14: the price table
+
+    /** The model's notes, with Maya's table so far for a price-table task (the model keeps it across steps). */
+    private fun notesNow(): String? {
+        val t = if (PriceTable.wanted(task)) table.summary(task) else ""
+        return listOf(notes.trim(), t).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+    }
+
+    /** The task asks to send the table, it has rows, and it hasn't gone yet. */
+    private fun sharePending(): Boolean = PriceTable.wanted(task) && wantsSend(task) && !table.isEmpty() && !tableShared
+
+    /**
+     * A row of Maya's price table. The price is kept only when the page (or the screen) Maya read shows it, and as
+     * the page shows it; never the model's own figure. The link is the page's: the web address of the item the model
+     * named (web_link reads it from the page), else the page's own address; none in an app. A store without the
+     * product is kept as "not found" (or why: "page didn't load").
+     */
+    private fun addRow(x: JSONObject): Outcome {
+        val store = x.optString("store").trim().take(40)
+        if (store.isEmpty()) return Outcome("Give the store's name.", failed = true)
+        val product = SecretMask.maskText(x.optString("product").trim()).take(140)
+        val price = x.optString("price").trim()
+        val status = x.optString("status").trim()
+        if (price.isEmpty() || PriceTable.saysNotFound(status)) {
+            val note = PriceTable.note(status)
+            table.put(PriceTable.Row(store, "", "", "", note))
+            return Outcome("Added to the table: $store – $note. " + table.summary(task))
+        }
+        val pageText = if (web) page?.text.orEmpty() else lastRaw
+        val shown = PriceText.onPage(price, pageText) ?: return Outcome("Not added: the page Maya read doesn't show the " +
+            "price \"$price\". Add only a price you see in the newest page list (scroll to the product first), or add_row " +
+            "with \"status\":\"not found\".", failed = true)
+        var link = ""
+        var said = ""
+        if (web) {
+            if (x.has("id")) {
+                val r = use(WEB_LINK, JSONObject().put("ref", x.getInt("id")))
+                link = LinkTidy.clean(app.maya.web.WebScripts.linkFrom(r))
+                if (link.isEmpty()) said = " (item ${x.getInt("id")} has no link, so the page's own address is used)"
+            }
+            if (link.isEmpty()) link = LinkTidy.clean(page?.url)
+        }
+        table.put(PriceTable.Row(store, product, shown, link))
+        return Outcome("Added to the table: $store – ${product.ifEmpty { "(no name)" }} – $shown – " +
+            link.ifEmpty { "no link (seen in an app)" } + said + ". " + table.summary(task))
+    }
+
+    /**
+     * AG-1, AP-1, phone test 14: sends Maya's table to [contact] on WhatsApp: first the message (every row, with its
+     * full link), then the picture of the table (made by save_table_image, kept in Pictures/Maya) with a short caption.
+     * One card of Maya's names both (Only this time / Always with this contact / Never); without one (or where the
+     * user's Always isn't there), Guard asks at each Send button. Sent once per table and person.
+     */
+    private fun shareTable(contact: String, titleIn: String, captionIn: String): Outcome {
+        if (table.isEmpty()) return Outcome(PriceTable.EMPTY, failed = true)
+        val who = resolve(contact) ?: return notFound(contact)
+        who.stop?.let { return it }
+        lastWho = who.label
+        val intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
+        val digits = intl?.let { WhatsAppLink.number(it) }
+        if (intl == null || digits == null) {
+            return Outcome("WhatsApp needs ${who.label}'s number with its country code (like +91…). Give the number that way.", failed = true)
+        }
+        val once = SendOnce.key("TABLE", who.number, table.signature())
+        sendTries[once]?.let { return SendOnce.again(it, who.label) }
+        val title = PriceTable.title(titleIn, task)
+        tableTitle = title
+        val message = table.whatsappText(title)
+        val caption = captionIn.trim().ifEmpty { PriceTable.caption(title) }
+        // the picture first, so the one card names both sends
+        val made = use(TABLE_IMAGE, table.toJson(title))
+        val shot = if (stepFailed(made)) null else ScreenshotShare.shareName(made)
+        val words = PriceTable.cardWords(message, shot != null, caption)
+        val card = phone.approve(session, CommsKind.WHATSAPP, who.name, intl, words)
+        when (card.status) {
+            Direct.Status.DENIED -> return Outcome(card.text, denied = true).also { sendTries[once] = it }
+            Direct.Status.CHANGES -> return Outcome(card.text, failed = true)
+            else -> Unit
+        }
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        val text = sendTextOnce(who, message, whatsapp = true, kind = CommsKind.WHATSAPP, given = card)
+        log.add(ActionLog.Kind.WHATSAPP, who.label, text.sent, if (text.sent) "" else plain(text.text).lineSequence().firstOrNull().orEmpty())
+        if (!text.sent) {
+            val out = if (text.denied) text else Outcome(text.text, failed = true)
+            sendTries[once] = out
+            return out
+        }
+        tableShared = true
+        if (shot == null) {
+            return Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp (the message with every link). The " +
+                "picture of the table couldn't be made: ${plain(made)}", sent = true).also { sendTries[once] = it }
+        }
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        // the user's one OK named both sends: it covers WhatsApp's Send for the picture too
+        if (card.status == Direct.Status.DONE) {
+            phone.preApprove(session, CommsCard.text(CommsKind.WHATSAPP, if (who.name == null) intl else "${who.name} ($intl)", words))
+        }
+        // (WhatsApp's chat is in front after the message: Home first, so the picture's send screen is the one read next)
+        plainStep(QuickTools.PRESS, JSONObject().put("button", "home"))
+        val pic = sharePicture(who, digits, shot, caption, "the picture of the table")
+        log.add(ActionLog.Kind.TABLE_PICTURE, who.label, pic.sent, if (pic.sent) "" else plain(pic.text).lineSequence().firstOrNull().orEmpty())
+        val out = when {
+            pic.sent -> Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp: the message with every link, then the picture of the table.", sent = true)
+            pic.denied -> pic
+            else -> Outcome(READ_MARK + "Sent the table's message with every link to ${who.label} on WhatsApp, but the picture didn't go: " + plain(pic.text), sent = true)
+        }
+        sendTries[once] = out
+        return out
     }
 
     /**
@@ -1282,7 +1421,13 @@ class LiteAgent(
 
     private fun finish(answer: String) {
         // AG-1, phone test 12: what was sent or called comes from Maya's own record of the steps
-        val text = log.answer(answer.ifBlank { "Done." }).ifBlank { "Done." }
+        // AG-1, phone test 14: Maya's own price table (prices checked on the pages) takes the place of the model's
+        val words = if (table.isEmpty()) answer else PriceTable.stripTables(answer)
+        var text = log.answer(words.ifBlank { "Done." }).ifBlank { "Done." }
+        if (!table.isEmpty()) {
+            val md = table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) })
+            text = if (text == "Done.") md else "$text\n\n$md"
+        }
         emit(event("assistant").put("message", JSONObject().put("content",
             JSONArray().put(JSONObject().put("type", "text").put("text", text)))))
         emit(event("result").put("subtype", "success").put("result", text))
@@ -1319,6 +1464,12 @@ class LiteAgent(
         const val WEB_TYPE = "web_type"
         const val WEB_SCROLL = "web_scroll"
         const val WEB_BACK = "web_back"
+
+        /** AG-1, phone test 14: the web address of an item on the page (MayaWeb, from the page itself). */
+        const val WEB_LINK = "web_link"
+
+        /** AG-1, phone test 14: draws Maya's price table as a picture, kept in Pictures/Maya (Tools). */
+        const val TABLE_IMAGE = "save_table_image"
 
         /** AP-1, phone test 11: how many times a card that closed by itself is shown again (10 minutes cap it first). */
         private const val MAX_REASKS = 120
@@ -1474,7 +1625,7 @@ class LiteAgent(
                     // AG-1, phone test 11: 120 steps for a task over several apps or sites (40 otherwise), ten minutes
                     LiteAgent(session, { cm.ask(it) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
                         { RunStop.isStopped(session) }, maxSteps = QuickBudget.steps(task), phone = phone, cloud = true,
-                        clock = clock, timeCapMs = QuickBudget.TIME_CAP_MS)
+                        clock = clock, timeCapMs = QuickBudget.timeCapMs(task))
                         .run(task, earlier, note)
                     clock.finished(if (RunStop.isStopped(session)) "stopped" else "ended")
                 } finally {

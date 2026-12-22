@@ -95,7 +95,7 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
 
     /** Does a text box still hold these words (the message wasn't sent)? */
     fun boxHolds(words: String): Boolean {
-        val w = norm(words)
+        val w = norm(probe(words))
         return w.isNotEmpty() && items.any { it.editable && "hint" !in it.flags && norm(it.text).contains(w) }
     }
 
@@ -203,6 +203,13 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
         }
 
         /** Words as compared: case, accents, punctuation at the ends and spacing don't matter. */
+        /**
+         * AG-1, phone test 14: the part of a long message that a screen read shows of a text box (read_screen gives a
+         * box's text on one line, double quotes as single ones, cut at 157 characters): its first 120 characters.
+         */
+        @JvmStatic
+        fun probe(words: String): String = words.replace('\n', ' ').replace('"', '\'').trim().take(120)
+
         fun norm(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFKD)
             .replace(Regex("\\p{M}+"), "")
             .lowercase(Locale.ROOT)

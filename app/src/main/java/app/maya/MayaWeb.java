@@ -67,6 +67,8 @@ final class MayaWeb {
         t.put(Tools.tool("web_scroll", "Scroll the page in Maya's built-in browser.", Tools.props().put("direction",
                 new JSONObject().put("type", "string").put("enum", new org.json.JSONArray().put("down").put("up"))), "direction"));
         t.put(Tools.tool("web_back", "Go back a page in Maya's built-in browser.", Tools.props()));
+        t.put(Tools.tool("web_link", "The web address of an item on the page in Maya's built-in browser (a product's link), "
+                + "by its number from web_read.", Tools.props().put("ref", Tools.intProp("The item's number")), "ref"));
     }
 
     static boolean isTool(String name) {
@@ -84,6 +86,7 @@ final class MayaWeb {
                     case "web_type": return type(c, a.optInt("ref", -1), a.optString("text", ""), a.optBoolean("submit"), visible);
                     case "web_scroll": return scroll(c, "up".equals(a.optString("direction")), visible);
                     case "web_back": return back(c, visible);
+                    case "web_link": return link(c, a.optInt("ref", -1), visible);
                     default: return "ERROR: Maya's browser has no step called " + name + ".";
                 }
             } catch (InterruptedException e) {
@@ -168,6 +171,13 @@ final class MayaWeb {
         if ("NOOPTION".equals(r)) return "No option \"" + text + "\" in that list. Read the page for its options.";
         if (submit) afterAction();
         return submit ? "Typed and pressed Enter." : "Typed.";
+    }
+
+    /** AG-1, phone test 14: the web address of item ref as the page holds it ("LINK: https://…"), never made up. */
+    private static String link(Context c, int ref, boolean visible) throws Exception {
+        if (ref < 0) return "Give the item's number from the page.";
+        ensure(c, visible, true);
+        return WebScripts.linkAnswer(ref, js(WebScripts.link(ref), 8000));
     }
 
     private static String scroll(Context c, boolean up, boolean visible) throws Exception {

@@ -1,0 +1,341 @@
+package app.maya.lite
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * AG-1, AP-1, phone test 14 ("Find the price of a MacBook Pro M5 with 48 GB RAM and 1 TB SSD on Amazon, Flipkart,
+ * Croma, Reliance Digital and Apple Store India, make a neat table with store, product, price and link, send it to
+ * big friend on WhatsApp with the links, and send a screenshot of the table too"): Maya's own price table, one row a
+ * store. The quick helper adds a row with add_row; Maya checks the price is on the page it read (never the model's
+ * memory) and takes the link from the page itself (the item's web address, or the page's own). share_table sends it
+ * on WhatsApp: a message with every row and its full link, then a picture of the table ([TableImage]). The chat's
+ * answer ends with the same table in Markdown. Pure, for JVM tests.
+ */
+class PriceTable {
+    /** One store: [price] as the page showed it (empty when not found), [link] from the page, [note] why no price. */
+    data class Row(val store: String, val product: String, val price: String, val link: String, val note: String = "") {
+        val found: Boolean get() = price.isNotBlank()
+    }
+
+    private val rows = linkedMapOf<String, Row>()
+
+    val all: List<Row> get() = rows.values.toList()
+
+    fun isEmpty(): Boolean = rows.isEmpty()
+
+    /** Adds the store's row, or replaces the row it had (one row a store). */
+    fun put(row: Row) {
+        rows[LiteScreen.norm(row.store)] = row
+    }
+
+    /** What the table holds, compared (a share of it isn't sent twice; one changed since is). */
+    fun signature(): String = rows.values.joinToString(";") { "${it.store}|${it.price}|${it.link}|${it.note}" }
+
+    /** The table in Markdown for the chat: the rows with short links, then each full link (tappable). */
+    fun markdown(title: String): String {
+        val b = StringBuilder()
+        if (title.isNotBlank()) b.append("**").append(cell(title, 90)).append("**\n\n")
+        b.append("| Store | Product | Price | Link |\n|---|---|---|---|\n")
+        for (r in rows.values) {
+            b.append("| ").append(cell(r.store, 24)).append(" | ").append(if (r.product.isBlank()) "—" else cell(r.product, 60))
+                .append(" | ").append(if (r.found) cell(r.price, 20) else cell(r.note.ifBlank { NOT_FOUND }, 30))
+                .append(" | ").append(if (r.link.isBlank()) "—" else shortLink(r.link)).append(" |\n")
+        }
+        val links = rows.values.filter { it.link.isNotBlank() }
+        if (links.isNotEmpty()) {
+            b.append("\nLinks:\n")
+            for (r in links) b.append("- ").append(cell(r.store, 24)).append(": ").append(r.link).append('\n')
+        }
+        b.append('\n').append(SOURCE_NOTE)
+        return b.toString().trim()
+    }
+
+    /** The WhatsApp message: "Store – Product – ₹price – link" a line, with the full link (WhatsApp makes it tappable). */
+    fun whatsappText(title: String): String {
+        val b = StringBuilder()
+        if (title.isNotBlank()) b.append('*').append(title.trim().replace("*", "")).append("*\n")
+        var n = 0
+        for (r in rows.values) {
+            n++
+            b.append(n).append(". ").append(r.store.trim())
+            if (r.found) {
+                if (r.product.isNotBlank()) b.append(" – ").append(r.product.trim())
+                b.append(" – ").append(r.price.trim())
+                if (r.link.isNotBlank()) b.append(" – ").append(r.link)
+            } else {
+                b.append(" – ").append(r.note.ifBlank { NOT_FOUND })
+                if (r.link.isNotBlank()) b.append(" – ").append(r.link)
+            }
+            b.append('\n')
+        }
+        b.append(SOURCE_NOTE)
+        return b.toString().trim()
+    }
+
+    /** The cells of the table's picture, a list a row: store, product, price (or why none), short link. */
+    fun imageCells(): List<List<String>> = rows.values.map { r ->
+        listOf(r.store.trim(), r.product.trim().ifBlank { "—" }, if (r.found) r.price.trim() else r.note.ifBlank { NOT_FOUND },
+            if (r.link.isBlank()) "—" else shortLink(r.link))
+    }
+
+    /** What save_table_image draws ([TableImage]): the title and the rows. */
+    fun toJson(title: String): JSONObject {
+        val a = JSONArray()
+        for (r in rows.values) a.put(JSONObject().put("store", r.store).put("product", r.product).put("price", r.price)
+            .put("link", r.link).put("note", r.note))
+        return JSONObject().put("title", title).put("rows", a)
+    }
+
+    /** The table so far, for the model's notes (it keeps it across steps), with the stores the task named still to do. */
+    fun summary(task: String): String {
+        val todo = missing(task)
+        if (rows.isEmpty() && todo.isEmpty()) return ""
+        val b = StringBuilder("Maya's price table so far: ")
+        b.append(if (rows.isEmpty()) "no rows yet." else rows.values.joinToString("; ") {
+            it.store + ": " + if (it.found) it.price else it.note.ifBlank { NOT_FOUND }
+        } + ".")
+        if (todo.isNotEmpty()) b.append(" Still to do: ").append(todo.joinToString(", ")).append('.')
+        return b.toString()
+    }
+
+    /** The stores the task names that have no row yet (display names). */
+    fun missing(task: String): List<String> {
+        val done = rows.keys
+        return QuickBudget.places(task).filter { key -> done.none { it.contains(key.substringBefore(' ')) } }.map { display(it) }
+    }
+
+    companion object {
+        const val NOT_FOUND = "not found"
+
+        const val SOURCE_NOTE = "Prices as shown on each store's page."
+
+        /** share_table with no rows. */
+        const val EMPTY = "There's nothing in the table yet: use add_row for each store first (the price as the page shows it)."
+
+        private val TABLE_WORD = Regex("""(?i)\b(table|sheet|spreadsheet|chart)\b""")
+        private val PRICE_WORD = Regex("""(?i)\b(price|prices|pricing|cost|costs|rate|rates|deal|deals|cheapest|compare|comparison)\b|₹""")
+        private val SHOT_OF_TABLE = Regex(
+            """(?i)\b(screen ?shot|screen ?capture|snap ?shot|picture|image|photo|pic)\s+(of\s+)?(the\s+|this\s+|that\s+|your\s+)?(price\s+)?(table|sheet|comparison|chart)\b|""" +
+                """\b(table|sheet|comparison)\b.{0,30}\b(as|in)\s+(a|an)\s+(screen ?shot|picture|image|photo)\b""",
+        )
+        private val LINK_WORD = Regex("""(?i)\b(links?|urls?)\b""")
+
+        /** Does the task ask for a price table (Maya's add_row / share_table)? */
+        @JvmStatic
+        fun wanted(task: String): Boolean = TABLE_WORD.containsMatchIn(task) && PRICE_WORD.containsMatchIn(task) ||
+            PRICE_WORD.containsMatchIn(task) && LINK_WORD.containsMatchIn(task) && QuickBudget.several(task)
+
+        /** Does the task ask for a screenshot (a picture) of the table? That is the table's picture share_table sends. */
+        @JvmStatic
+        fun tableShot(task: String): Boolean = SHOT_OF_TABLE.containsMatchIn(task) ||
+            wanted(task) && Regex("""(?i)\bscreen ?shot\b""").containsMatchIn(task)
+
+        /** The table's title: the one the model gave, else the product the task names ("Prices: MacBook Pro M5…"). */
+        @JvmStatic
+        fun title(given: String?, task: String): String {
+            val g = given?.trim().orEmpty()
+            if (g.isNotEmpty()) return cut(g, 70)
+            val m = Regex("""(?i)\bprices?\s+(?:of|for)\s+(?:a\s+|an\s+|the\s+)?(.+?)(?:\s+(?:on|from|at|across|in)\s+|[,(;]|$)""").find(task)
+            val what = m?.groupValues?.get(1)?.trim()?.trimEnd('.').orEmpty()
+            return if (what.length >= 3) "Prices: " + cut(what, 60) else "Price comparison"
+        }
+
+        /** The caption under the table's picture on WhatsApp. */
+        @JvmStatic
+        fun caption(title: String): String = cut(title, 80) + " (table)"
+
+        /** The words on Maya's card for share_table: the message, then the picture (one card covers both sends). */
+        @JvmStatic
+        fun cardWords(message: String, picture: Boolean, caption: String): String =
+            if (picture) "$message\n\nThen a picture of the table, with the caption: $caption" else message
+
+        /** A link as the table shows it: the site and the start of its path ("amazon.in/dp/B0DLHQ…"). */
+        @JvmStatic
+        fun shortLink(url: String, max: Int = 30): String {
+            val m = Regex("""(?i)^https?://([^/?#]+)([^?#]*)""").find(url.trim()) ?: return cut(url.trim(), max)
+            val host = m.groupValues[1].lowercase().removePrefix("www.").removePrefix("m.")
+            val path = m.groupValues[2].trimEnd('/')
+            val s = host + path
+            return if (s.length <= max) s else s.take(max - 1) + "…"
+        }
+
+        /** The answer's own Markdown tables taken out (Maya's checked table takes their place). */
+        @JvmStatic
+        fun stripTables(answer: String): String = answer.lines()
+            .filterNot { it.trim().startsWith("|") && it.trim().length > 1 }
+            .joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
+
+        private val NOT_FOUND_WORDS = Regex("""(?i)\b(not ?found|no (results?|match|product|listing)|unavailable|not available|""" +
+            """out of stock|sold out|not listed|isn'?t listed|didn'?t load|did not load|not load(ed|ing)?|won'?t load|blocked|""" +
+            """couldn'?t|could not|can'?t|cannot|error|missing|none)\b""")
+        private val DIDNT_LOAD = Regex("""(?i)\b(didn'?t|did not|won'?t|not|couldn'?t|could not)\s+(load|open)|\bblocked\b|\berror\b""")
+
+        /** Does add_row's status say the store has no price (not found, page didn't load…)? */
+        @JvmStatic
+        fun saysNotFound(status: String): Boolean = status.isNotBlank() && NOT_FOUND_WORDS.containsMatchIn(status)
+
+        /** The table's words for a store with no price: "page didn't load", or "not found". */
+        @JvmStatic
+        fun note(status: String): String = when {
+            DIDNT_LOAD.containsMatchIn(status) -> "page didn't load"
+            Regex("(?i)out of stock|sold out|unavailable|not available").containsMatchIn(status) -> "not available"
+            else -> NOT_FOUND
+        }
+
+        /** What the model is told when it finishes a price table with a store missing (or no rows). */
+        @JvmStatic
+        fun rowsMissing(table: PriceTable, task: String): String {
+            val todo = table.missing(task)
+            val what = if (table.isEmpty()) "has no rows yet" else "has no row yet for " + todo.joinToString(", ")
+            return "Not finished: Maya's price table $what. Use add_row for each store (its price as the page shows it, " +
+                "and the id of the product's link), or add_row with \"status\":\"not found\" for one you can't check."
+        }
+
+        /** A store's name as the user reads it, from QuickBudget's place key. */
+        @JvmStatic
+        fun display(key: String): String = when (key) {
+            "reliance" -> "Reliance Digital"
+            "apple" -> "Apple Store"
+            "google" -> "Google Shopping"
+            "tata cliq" -> "Tata CLiQ"
+            "jiomart" -> "JioMart"
+            "bigbasket" -> "BigBasket"
+            "makemytrip" -> "MakeMyTrip"
+            "youtube" -> "YouTube"
+            "ebay" -> "eBay"
+            else -> key.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+        }
+
+        private fun cell(s: String, max: Int): String = cut(s.replace('|', '/').replace('\n', ' ').trim(), max)
+
+        private fun cut(s: String, max: Int): String = if (s.length <= max) s else s.take(max - 1).trimEnd() + "…"
+    }
+}
+
+/**
+ * AG-1, AP-1, phone test 14: a price comes only from the page Maya read. [onPage] finds the model's price among the
+ * amounts the page shows and gives it as the page shows it (₹ and its own digit grouping; Indian grouping where the
+ * page has none); null when the page doesn't show it, and then it isn't added. Pure.
+ */
+object PriceText {
+    private val MONEY = Regex("""(?i)(?:₹|\bRs\.?|\bINR|\bMRP:?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
+    private val GROUPED = Regex("""(?<![\d.,])([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,2})?)(?![\d,])""")
+
+    /** The whole rupees of a price as digits ("₹2,49,900.00" → "249900"), or null when it holds none. */
+    @JvmStatic
+    fun digits(price: String): String? {
+        val m = Regex("""[0-9][0-9,]*(?:\.[0-9]+)?""").find(price.replace(" ", "")) ?: return null
+        val whole = m.value.substringBefore('.').replace(",", "").trimStart('0')
+        return whole.takeIf { it.isNotEmpty() }
+    }
+
+    /** The amounts a page shows, as written there ("2,49,900"). */
+    @JvmStatic
+    fun amounts(page: String): List<String> =
+        (MONEY.findAll(page).map { it.groupValues[1] } + GROUPED.findAll(page).map { it.groupValues[1] })
+            .map { it.trimEnd(',', '.') }.distinct().toList()
+
+    /** The price as the page shows it ("₹2,49,900"), when the page shows the model's [price]; else null. */
+    @JvmStatic
+    fun onPage(price: String, page: String): String? {
+        val want = digits(price) ?: return null
+        if (want.length < 2) return null
+        val hit = amounts(page).firstOrNull { digits(it) == want } ?: return null
+        val whole = hit.substringBefore('.')
+        val paise = hit.substringAfter('.', "").takeIf { it.isNotEmpty() && it.trim('0').isNotEmpty() }
+        val shown = if (whole.contains(',')) whole else indian(whole)
+        return "₹" + shown + (paise?.let { ".$it" } ?: "")
+    }
+
+    /** Indian digit grouping: 249900 → 2,49,900. */
+    @JvmStatic
+    fun indian(digits: String): String {
+        val d = digits.filter { it.isDigit() }.trimStart('0').ifEmpty { "0" }
+        if (d.length <= 3) return d
+        val last3 = d.takeLast(3)
+        val rest = d.dropLast(3)
+        return rest.reversed().chunked(2).joinToString(",").reversed() + "," + last3
+    }
+}
+
+/**
+ * AG-1, phone test 14: a product's web address from the page, made short where the shop allows it without changing
+ * the page it opens (Amazon's /dp/ address, Flipkart's pid only) and without trackers. Never a made-up address: only
+ * http(s) links the page itself held. Pure.
+ */
+object LinkTidy {
+    private val ASIN = Regex("""/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?=[/?#]|$)""")
+    private val TRACKERS = Regex("""(?i)^(utm_[a-z]+|gclid|fbclid|ref|ref_|tag|_encoding|psc|qid|sr|crid|sprefix|keywords|dib|dib_tag|pf_rd_[a-z]+|pd_rd_[a-z]+|content-id|otracker|otracker1|fm|iid|ppt|ppn|ssid|spm|srno|lid|marketplace|store)$""")
+
+    /** The link as Maya keeps it, or "" when it is no web address. */
+    @JvmStatic
+    fun clean(url: String?): String {
+        val u = url?.trim().orEmpty()
+        if (!Regex("(?i)^https?://[^\\s/]+").containsMatchIn(u)) return ""
+        val host = SiteHost.of(u) ?: return ""
+        val hostPart = Regex("(?i)^https?://([^/?#]+)").find(u)!!.groupValues[1]
+        if (host.startsWith("amazon.")) ASIN.find(u)?.let { return "https://$hostPart/dp/${it.groupValues[1]}" }
+        val noFrag = u.substringBefore('#')
+        val path = noFrag.substringBefore('?')
+        val query = noFrag.substringAfter('?', "")
+        if (query.isEmpty()) return cut(path)
+        val keep = query.split('&').filter { p ->
+            val k = p.substringBefore('=')
+            k.isNotEmpty() && if (host == "flipkart.com") k == "pid" else !TRACKERS.matches(k)
+        }
+        return cut(if (keep.isEmpty()) path else path + "?" + keep.joinToString("&"))
+    }
+
+    private fun cut(s: String): String = if (s.length <= 400) s else s.take(400)
+}
+
+/** A web address's site ("https://www.amazon.in/dp/…" → "amazon.in"), lower case; null for no web address. */
+object SiteHost {
+    @JvmStatic
+    fun of(url: String?): String? {
+        val m = Regex("(?i)^https?://([^/:?#]+)").find(url?.trim().orEmpty()) ?: return null
+        return m.groupValues[1].lowercase().removePrefix("www.").removePrefix("m.")
+    }
+}
+
+/**
+ * AG-1, phone test 14: how the table's picture lays its text out ([TableImage] draws it): words wrapped to a cell's
+ * width by a measure ([measure]: the width of a piece of text), at most [maxLines] lines, the last cut with "…".
+ * Pure, so it runs in JVM tests with a measure by characters.
+ */
+object TableLayout {
+    @JvmStatic
+    fun wrap(text: String, width: Float, maxLines: Int, measure: (String) -> Float): List<String> {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return listOf("")
+        val lines = mutableListOf<String>()
+        var line = ""
+        for (w0 in words) {
+            var w = w0
+            // a word wider than the cell (a link) is broken where it fits
+            while (measure(w) > width && w.length > 1) {
+                if (line.isNotEmpty()) {
+                    lines += line
+                    line = ""
+                }
+                var n = w.length
+                while (n > 1 && measure(w.take(n)) > width) n--
+                lines += w.take(n)
+                w = w.drop(n)
+            }
+            val next = if (line.isEmpty()) w else "$line $w"
+            if (measure(next) <= width) line = next else {
+                lines += line
+                line = w
+            }
+        }
+        if (line.isNotEmpty()) lines += line
+        if (lines.size <= maxLines) return lines
+        val kept = lines.take(maxLines).toMutableList()
+        var last = kept.last()
+        while (last.isNotEmpty() && measure("$last…") > width) last = last.dropLast(1)
+        kept[kept.size - 1] = last.trimEnd() + "…"
+        return kept
+    }
+}

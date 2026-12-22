@@ -771,6 +771,7 @@ final class Tools {
             case "screenshot": return screenshot();
             case "save_screenshot": return text(saveScreenshot());
             case "share_image": return text(shareImage(a));
+            case "save_table_image": return text(saveTableImage(a));
             case "wait_for": return text(waitFor(a));
             case "do_steps": return text(doSteps(a.getJSONArray("steps")));
             case "routine": return text(routine(a));
@@ -3992,7 +3993,24 @@ final class Tools {
         ByteArrayOutputStream jpg = new ByteArrayOutputStream();
         full.compress(Bitmap.CompressFormat.JPEG, 90, jpg);
         full.recycle();
-        byte[] bytes = jpg.toByteArray();
+        return "Took a screenshot." + keepPicture(name, jpg.toByteArray(), "image/jpeg") + " share name: " + name;
+    }
+
+    /**
+     * AG-1, phone test 14: the price table drawn as a picture (TableImage: title, Store / Product / Price / Link),
+     * saved in the phone's Pictures/Maya and kept as the share copy share_image hands to WhatsApp.
+     */
+    private String saveTableImage(JSONObject a) throws Exception {
+        Bitmap b = app.maya.lite.TableImage.render(a);
+        String name = "Maya_table_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date()) + ".png";
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        b.compress(Bitmap.CompressFormat.PNG, 100, png);
+        b.recycle();
+        return "Made a picture of the table." + keepPicture(name, png.toByteArray(), "image/png") + " share name: " + name;
+    }
+
+    /** Keeps a picture as the share copy, and in the phone's Pictures/Maya where it can; says where it was saved. */
+    private String keepPicture(String name, byte[] bytes, String mime) throws Exception {
         java.io.File share = FilesProvider.shareFile(svc, name);
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(share)) {
             out.write(bytes);
@@ -4001,7 +4019,7 @@ final class Tools {
         try { // the gallery's copy (Pictures/Maya); the share copy works without it
             android.content.ContentValues v = new android.content.ContentValues();
             v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
-            v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+            v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
             v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Maya");
             v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
             android.content.ContentResolver cr = svc.getContentResolver();
@@ -4017,7 +4035,7 @@ final class Tools {
             }
         } catch (Exception ignored) {
         }
-        return "Took a screenshot." + saved + " share name: " + name;
+        return saved;
     }
 
     /**
@@ -4032,7 +4050,7 @@ final class Tools {
         java.io.File f = new java.io.File(new java.io.File(svc.getCacheDir(), "share"), name);
         if (!f.isFile()) return "Not found: that screenshot isn't kept any more. Take it again with save_screenshot.";
         Uri u = FilesProvider.shareUri(name);
-        Intent send = new Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, u)
+        Intent send = new Intent(Intent.ACTION_SEND).setType(name.endsWith(".png") ? "image/png" : "image/jpeg").putExtra(Intent.EXTRA_STREAM, u)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         send.setClipData(ClipData.newRawUri(name, u));
         String text = a.optString("text", "").trim();

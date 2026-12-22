@@ -147,6 +147,9 @@ class LitePage private constructor(val text: String, val items: List<Item>) {
 
     fun byRef(ref: Int): Item? = items.firstOrNull { it.ref == ref }
 
+    /** AG-1, phone test 14: the page's own address (its "URL:" line), or null. */
+    val url: String? get() = Regex("(?m)^URL: (https?://\\S+)").find(text)?.groupValues?.get(1)
+
     fun find(label: String): Item? {
         val want = LiteScreen.norm(label)
         if (want.isEmpty()) return null

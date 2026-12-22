@@ -104,6 +104,17 @@ Actions:
     // AG-1, phone test 11: a screenshot, kept in the phone's Pictures, or sent on WhatsApp in one step
     private const val CLOUD_SCREENSHOT = """{"action":"screenshot"} saves a screenshot of the screen now in the phone's Pictures
 {"action":"send_screenshot","contact":"Asha","text":"short note"} takes a screenshot of the screen now and sends it on WhatsApp"""
+    // AG-1, phone test 14: Maya's own price table (prices checked on the page, links from the page) and its send
+    private const val CLOUD_TABLE = """{"action":"add_row","store":"Amazon","product":"Apple MacBook Pro M5 48GB 1TB","price":"₹2,49,900","id":34} adds a store's row to Maya's price table: the price exactly as the page shows it; id = the number of the product's link on the page (Maya reads its web address from the page)
+{"action":"add_row","store":"Croma","status":"not found"} a store without the product (or "page didn't load")"""
+    private const val CLOUD_TABLE_SHARE = """{"action":"share_table","contact":"Asha","title":"MacBook Pro M5 prices"} sends Maya's table on WhatsApp: a message with every row and its full link, then a picture of the table"""
+    private const val RULE_TABLE = """- Price table: open each store's search page with open_url (Maya's browser gives each product's link, an app doesn't).
+  Find the product that matches, then add_row with its price exactly as the page shows it and the id of its link.
+  Never write a price you didn't see on the page. A store without it, or whose page doesn't load after one retry: add_row
+  with "status":"not found" (or "page didn't load") and go on. One add_row per store; Maya keeps the table for you.
+  When every store has a row, use done; Maya puts its table in your answer."""
+    private const val RULE_TABLE_SHARE = """- To send the table, use share_table once (after every store has a row): it sends the links and a picture of the
+  table, which is the screenshot of the table. Don't use send_screenshot or whatsapp for it. Then use done."""
     private const val RULE_SCREENSHOT = "- To send a screenshot: first open what it should show (or use it as it is), then use send_screenshot once. Maya asks the user before it is sent."
     private const val CLOUD_DONE = """{"action":"done","answer":"the answer for the user"}
 Rules:
@@ -131,6 +142,7 @@ Rules:
     private val NEEDS_CALLS = Regex("""(?i)\b(call|calls|dial|ring|phone him|phone her|phone them)\b""")
     private val NEEDS_BROWSER = Regex("""(?i)\b(web|browser|website|site|url|link|online|google|search for|look up|news|http|www)\b|\.(com|in|org|net)\b""")
     private val NEEDS_SCREENSHOT = Regex("""(?i)\b(screen ?shots?|screen ?capture|capture (the|my|this) screen|snap ?shot)\b""")
+    private val NEEDS_SEND_TABLE = Regex("""(?i)\b(send|share|whatsapp|forward)\b""")
     private val NEEDS_SHOP = Regex("""(?i)\b(buy|price|prices|cost|cheap|cheapest|compare|comparison|cart|order|shop|shopping|amazon|flipkart|myntra|meesho|deal|deals|ram|laptop|phone case)\b|₹|\brs\.?\s?\d""")
 
     /** Which on-demand groups a task needs (tests, and the timing log). */
@@ -146,6 +158,18 @@ Rules:
             out += "messaging"
         }
         if (QuickBudget.several(task)) out += "several"
+        // AG-1, phone test 14: a price table (add_row), and its send on WhatsApp (share_table)
+        if (PriceTable.wanted(task)) {
+            out += "table"
+            out += "browser"
+            out += "shopping"
+            if (NEEDS_SEND_TABLE.containsMatchIn(task)) {
+                out += "table_share"
+                out += "messaging"
+                // "a screenshot of the table" is the table's picture share_table sends (not send_screenshot)
+                if (PriceTable.tableShot(task)) out -= "screenshot"
+            }
+        }
         return out
     }
 
@@ -157,12 +181,16 @@ Rules:
         if ("calls" in g) b.append('\n').append(CLOUD_CALLS)
         if ("messaging" in g) b.append('\n').append(CLOUD_MESSAGING)
         if ("screenshot" in g) b.append('\n').append(CLOUD_SCREENSHOT)
+        if ("table" in g) b.append('\n').append(CLOUD_TABLE)
+        if ("table_share" in g) b.append('\n').append(CLOUD_TABLE_SHARE)
         b.append('\n').append(CLOUD_DONE)
         if ("messaging" in g || "calls" in g) b.append('\n').append(RULE_SEND)
         if ("browser" in g) b.append('\n').append(RULE_BROWSER)
         if ("shopping" in g) b.append('\n').append(RULE_SHOP)
         if ("screenshot" in g) b.append('\n').append(RULE_SCREENSHOT)
         if ("several" in g) b.append('\n').append(RULE_SEVERAL)
+        if ("table" in g) b.append('\n').append(RULE_TABLE)
+        if ("table_share" in g) b.append('\n').append(RULE_TABLE_SHARE)
         return b.toString()
     }
 
@@ -231,6 +259,8 @@ Rules:
         "home", "find", "swipe",
         // AG-1, phone test 11: a screenshot, and one sent on WhatsApp
         "screenshot", "send_screenshot",
+        // AG-1, phone test 14: Maya's price table, and its send on WhatsApp
+        "add_row", "share_table",
     )
 
     /** Other words small models use for an action. */
@@ -255,6 +285,10 @@ Rules:
         "save_screenshot" to "screenshot",
         "share_screenshot" to "send_screenshot", "screenshot_whatsapp" to "send_screenshot",
         "whatsapp_screenshot" to "send_screenshot", "send_screen_shot" to "send_screenshot",
+        "record_price" to "add_row", "add_price" to "add_row", "save_row" to "add_row", "table_row" to "add_row",
+        "add_to_table" to "add_row", "note_price" to "add_row", "row" to "add_row", "addrow" to "add_row",
+        "send_table" to "share_table", "whatsapp_table" to "share_table", "share_prices" to "share_table",
+        "send_prices" to "share_table", "sharetable" to "share_table", "send_price_table" to "share_table",
         "finish" to "done", "answer" to "done", "reply" to "done", "final" to "done", "end" to "done",
     )
 
@@ -372,6 +406,25 @@ Rules:
                 else if (to.isNullOrBlank()) null
                 else Action("send_screenshot", a.put("contact", to).put("text", str(o, "text", "message", "note", "caption", "body") ?: "")
                     .put("app", str(o, "app", "via") ?: "whatsapp"))
+            }
+            // AG-1, phone test 14: a row of Maya's price table (a link only by its item number: never an address of the model's)
+            "add_row" -> {
+                val store = str(o, "store", "shop", "site", "seller", "where") ?: only
+                if (store.isNullOrBlank()) null else {
+                    a.put("store", store)
+                    str(o, "product", "item", "title", "name")?.let { a.put("product", it) }
+                    str(o, "price", "cost", "amount")?.let { a.put("price", it) }
+                    int(o, "id", "link_id", "item_id", "link", "element", "ref")?.let { a.put("id", it) }
+                    val status = str(o, "status", "note", "why", "result")
+                    if (status != null) a.put("status", status)
+                    else if (o.optBoolean("not_found") || o.optBoolean("notfound")) a.put("status", PriceTable.NOT_FOUND)
+                    Action(kd, a)
+                }
+            }
+            "share_table" -> {
+                val to = str(o, "contact", "to", "name", "number", "phone", "recipient", "who") ?: only
+                if (to.isNullOrBlank()) null else Action(kd, a.put("contact", to).put("title", str(o, "title", "heading") ?: "")
+                    .put("text", str(o, "text", "caption", "note", "message") ?: ""))
             }
             "done" -> Action(kd, a, (str(o, "answer", "text", "result", "message", "reply") ?: only ?: "").trim())
             else -> null

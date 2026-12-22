@@ -30,6 +30,8 @@ object QuickBudget {
         "meesho" to Regex("""(?i)\bmeesho\b"""),
         "croma" to Regex("""(?i)\bcroma\b"""),
         "reliance" to Regex("""(?i)\breliance( digital)?\b"""),
+        // AG-1, phone test 14: Apple's own store ("Apple Store India", apple.com/in)
+        "apple" to Regex("""(?i)\bapple\s+(online\s+)?(store|india)\b|\bapple\.com\b"""),
         "vijay sales" to Regex("""(?i)\bvijay sales\b"""),
         "snapdeal" to Regex("""(?i)\bsnapdeal\b"""),
         "tata cliq" to Regex("""(?i)\btata ?cliq\b"""),
@@ -68,15 +70,30 @@ object QuickBudget {
     @JvmStatic
     fun steps(task: String): Int = if (several(task)) STEPS_SEVERAL else STEPS
 
-    /** What the model is told when the budget is nearly used up; null while there is room. */
+    /**
+     * What the model is told when the budget is nearly used up; null while there is room. [share]: the task asks to
+     * send Maya's price table and it hasn't gone yet (phone test 14): it is sent with what was found first.
+     */
     @JvmStatic
-    fun wrapNote(stepsLeft: Int, msLeft: Long): String? = when {
-        stepsLeft <= WRAP_STEPS -> "Only $stepsLeft step${if (stepsLeft == 1) "" else "s"} left. Finish now: use done " +
-            "with what you found so far (a Markdown table if you compared), and say what you couldn't check."
-        msLeft <= WRAP_MS -> "Time is nearly up. Finish now: use done with what you found so far (a Markdown table if " +
-            "you compared), and say what you couldn't check."
-        else -> null
+    @JvmOverloads
+    fun wrapNote(stepsLeft: Int, msLeft: Long, share: Boolean = false): String? {
+        val head = when {
+            stepsLeft <= WRAP_STEPS -> "Only $stepsLeft step${if (stepsLeft == 1) "" else "s"} left."
+            msLeft <= WRAP_MS -> "Time is nearly up."
+            else -> return null
+        }
+        return if (share) "$head Finish now: use share_table to send the table with what you found (add_row with " +
+            "\"status\":\"not found\" for a store you couldn't check), then done."
+        else "$head Finish now: use done with what you found so far (a Markdown table if you compared), and say what " +
+            "you couldn't check."
     }
+
+    /** AG-1, phone test 14: a price table over several stores that is then sent gets more time (15 minutes). */
+    const val TIME_CAP_TABLE_MS = 15 * 60_000L
+
+    /** The run's time cap for this task. */
+    @JvmStatic
+    fun timeCapMs(task: String): Long = if (several(task) && PriceTable.wanted(task)) TIME_CAP_TABLE_MS else TIME_CAP_MS
 
     /** The last request when the budget ran out without an answer. */
     const val LAST_CALL = "No steps are left. Reply now with done: give what you found so far (a Markdown table if you " +

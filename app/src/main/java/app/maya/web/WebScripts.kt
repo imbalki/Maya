@@ -99,6 +99,48 @@ return n;})()
 
     private fun find(ref: Int) = "document.querySelector('[data-maya-ref=\"$ref\"]')"
 
+    /**
+     * AG-1, phone test 14: the web address of item [ref] as the page holds it (its own link, the link around it, or
+     * the first link of the product card it sits in): {"href","text"}, or NOREF / NOLINK. Never made up.
+     */
+    @JvmStatic
+    fun link(ref: Int): String = """
+(function(){var el=${find(ref)};if(!el)return 'NOREF';
+function ok(a){return !!(a&&a.href&&/^https?:/i.test(a.href)&&!/#$/.test(a.href));}
+var a=el.closest?el.closest('a[href]'):null;
+if(!ok(a)&&el.querySelector)a=el.querySelector('a[href]');
+for(var p=el.parentElement,d=0;!ok(a)&&p&&d<6;p=p.parentElement,d++){var c=p.querySelectorAll('a[href]');for(var i=0;i<c.length;i++){if(ok(c[i])){a=c[i];break;}}}
+if(!ok(a))return 'NOLINK';
+return JSON.stringify({href:a.href,text:(a.innerText||a.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim().slice(0,140)});
+})()
+""".trim()
+
+    /** The prefix of web_link's answer before the address. */
+    const val LINK_PREFIX = "LINK: "
+
+    /** [link]'s answer as the helper reads it: "LINK: https://…", or why there is none. */
+    @JvmStatic
+    fun linkAnswer(ref: Int, value: String?): String {
+        val v = value?.trim().orEmpty()
+        if (v == "NOREF") return "There's no item [$ref] on the page now. Read the page again."
+        if (v.isEmpty() || v == "NOLINK" || v == "null") return "No link: item [$ref] has no web address on the page."
+        val href = try {
+            JSONObject(v).optString("href")
+        } catch (e: Exception) {
+            ""
+        }
+        if (!webPage(href)) return "No link: item [$ref] has no web address on the page."
+        return LINK_PREFIX + href.trim()
+    }
+
+    /** The address in web_link's answer, or null. */
+    @JvmStatic
+    fun linkFrom(answer: String?): String? {
+        val t = answer?.trim().orEmpty()
+        if (!t.startsWith(LINK_PREFIX)) return null
+        return t.removePrefix(LINK_PREFIX).trim().takeIf { webPage(it) }
+    }
+
     /** Taps item [ref]: "OK", "NOREF" (no such item now) or "SENSITIVE" (a password or code field: never). */
     @JvmStatic
     fun click(ref: Int): String = """
@@ -250,6 +292,10 @@ object SiteSearch {
         Site(Regex("(^|\\.)snapdeal\\.com$")) { _, q -> "https://www.snapdeal.com/search?keyword=${enc(q)}" },
         Site(Regex("(^|\\.)meesho\\.com$")) { _, q -> "https://www.meesho.com/search?q=${enc(q)}" },
         Site(Regex("(^|\\.)ajio\\.com$")) { _, q -> "https://www.ajio.com/search/?text=${enc(q)}" },
+        // AG-1, phone test 14: the Indian electronics stores and Apple's own store in India
+        Site(Regex("(^|\\.)croma\\.com$")) { _, q -> "https://www.croma.com/searchB?q=${enc(q)}%3Arelevance&text=${enc(q)}" },
+        Site(Regex("(^|\\.)reliancedigital\\.in$")) { _, q -> "https://www.reliancedigital.in/search?q=${enc(q)}" },
+        Site(Regex("(^|\\.)apple\\.com$")) { _, q -> "https://www.apple.com/in/search/${enc(q).replace("+", "-")}?src=serp" },
     )
 
     private fun www(h: String) = if (h.count { it == '.' } == 1 || h.startsWith("google.") || h.startsWith("amazon.") || h.startsWith("ebay.")) "www.$h" else h
@@ -277,5 +323,25 @@ object SiteSearch {
 
     /** What the helper is told about search addresses (shops and search sites). */
     const val HINT = "To search a shop or site, open_url its search address: amazon.in/s?k=…, flipkart.com/search?q=…, " +
-        "google.com/search?tbm=shop&q=… (prices across shops), google.com/search?q=…"
+        "croma.com/searchB?q=…, reliancedigital.in/search?q=…, apple.com/in/shop/buy-mac/macbook-pro (Apple Store India; " +
+        "other Apple products: apple.com/in/search/…), google.com/search?tbm=shop&q=… (prices across shops), google.com/search?q=…"
+
+    /** AG-1, phone test 14: the search (or landing) address of a store the task names, for [query]; null for none. */
+    @JvmStatic
+    fun storeUrl(store: String, query: String): String? {
+        val k = store.trim().lowercase(Locale.ROOT)
+        val q = query.trim()
+        return when {
+            k.startsWith("amazon") -> url("https://www.amazon.in/", q)
+            k.startsWith("flipkart") -> url("https://www.flipkart.com/", q)
+            k.startsWith("croma") -> url("https://www.croma.com/", q)
+            k.startsWith("reliance") -> url("https://www.reliancedigital.in/", q)
+            k.startsWith("apple") -> when {
+                Regex("(?i)\\bmac ?book ?pro\\b").containsMatchIn(q) -> "https://www.apple.com/in/shop/buy-mac/macbook-pro"
+                Regex("(?i)\\bmac ?book ?air\\b").containsMatchIn(q) -> "https://www.apple.com/in/shop/buy-mac/macbook-air"
+                else -> url("https://www.apple.com/", q)
+            }
+            else -> null
+        }
+    }
 }
