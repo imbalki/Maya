@@ -83,7 +83,7 @@ object SmsTask {
             val who = cleanWho(parts.take(k).joinToString(" "))
             val words = cleanWords(parts.drop(k).joinToString(" "))
             if (who.isEmpty() || words.isEmpty()) continue
-            if (isContact.test(who)) return Ask(who, words)
+            if (isContact.test(who)) return if (LINK_WORD.containsMatchIn(words)) null else Ask(who, words)
         }
         return null
     }
@@ -93,6 +93,9 @@ object SmsTask {
         """(?iu)^(?:please |pls |can you |could you |maya,? )*(?:send|text|sms|message|msg)(?: (?:an?|the))?""" +
             """(?: (?:sms|text message|text|message|msg))?(?: (?:message))?(?: (?:to|for))? (.+)$""",
     )
+
+    /** Words that start a description, not the message ("to let them know …", "about …"): the model reads those. */
+    private val LINK_WORD = Regex("""(?iu)^(?:to|that|and|about|saying|say|tell|telling|let|letting|ask|asking|regarding|re|via|by|with|from|for|on|in|if|whether)(?![\p{L}])""")
 
     /** A phone number at the start ("+91 98765 43210 on my way"). */
     private val NUMBER_HEAD = Regex("""^(\+?\d[\d\- ]{4,18}\d)(?=\s+\D)""")

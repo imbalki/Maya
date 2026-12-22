@@ -143,6 +143,8 @@ class PhoneTest21bTest {
         assertEquals(SmsTask.Ask("big friend", "I'm on my way"), SmsTask.parse("text big friend I'm on my way", known))
         assertNull(SmsTask.parse("text someone I'm on my way", java.util.function.Predicate { false }))
         assertNull(SmsTask.parse("text someone I'm on my way", null))
+        // (a description after the name is the model's to read: "to let them know …")
+        assertNull(SmsTask.parse("sms big friend to let them know Test message", known))
     }
 
     // ------------------------------------------------------------------ the runs, with a fake phone
