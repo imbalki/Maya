@@ -101,6 +101,12 @@ android {
         buildConfig = false
         compose = true
     }
+
+    // SM-1: "Fewer checks while testing" is on in the app by default; the JVM tests run with it off (the strict rules
+    // they were written for) unless a test turns it on itself (SafetyModeTest)
+    testOptions {
+        unitTests.all { it.systemProperty("maya.fewerChecks", "false") }
+    }
 }
 
 dependencies {

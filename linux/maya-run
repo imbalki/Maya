@@ -223,7 +223,90 @@ chat_agent() {
   return 1
 }
 
+# SM-1 (the owner's rule, kept whatever Maya's "Fewer checks while testing" switch says): code, files, repos and apps
+# are never deleted without the user's yes on Maya's card. An agent's rm, rmdir, unlink, shred, git clean / rm /
+# reset --hard / branch -D / push --force …, and gh repo delete go through small stand-ins first on its PATH
+# ($D/guard/bin), which ask Maya's phone tools for the card (confirm, kind "delete": never answered without the
+# user, in any mode). Temp and cache folders need no card. Defence in depth: a program that calls /bin/rm itself, or
+# deletes from its own code, isn't seen here.
+GUARD_LIB='
+guard_safe_path() { # a path under a temp or cache folder: deleting it needs no card
+  local p=$1
+  [[ $p == /* ]] || p=$PWD/$p
+  case "/$p/" in */../*|*/./*) return 1 ;; esac
+  case "$p" in
+    "$HOME"/.cache/?*|*/node_modules|*/node_modules/*|*/__pycache__|*/__pycache__/*) return 0 ;;
+    "$HOME"|"$HOME"/*) return 1 ;; # (the workspace and the user'"'"'s files, also when HOME is under /tmp)
+    /tmp/?*|/var/tmp/?*|"${TMPDIR:-/tmp}"/?*) return 0 ;;
+  esac
+  return 1
+}
+guard_needs_ok() { # guard_needs_ok <tool> <its arguments>: true when it deletes what the user must approve first
+  local tool=$1 a; shift
+  case "$tool" in
+    rm|rmdir|unlink|shred)
+      local opts=1
+      for a in "$@"; do
+        if [ "$opts" = 1 ] && [ "$a" = -- ]; then opts=0; continue; fi
+        if [ "$opts" = 1 ] && [[ $a == -* ]]; then continue; fi
+        guard_safe_path "$a" || return 0
+      done
+      return 1 ;;
+    git)
+      while [ $# -gt 0 ]; do
+        case $1 in -C|-c|--git-dir|--work-tree|--namespace) shift; [ $# -gt 0 ] && shift ;; -*) shift ;; *) break ;; esac
+      done
+      local sub=${1:-}; [ $# -gt 0 ] && shift
+      case "$sub" in
+        clean) for a in "$@"; do [[ $a == --dry-run || $a =~ ^-[A-Za-z]*n[A-Za-z]*$ ]] && return 1; done; return 0 ;;
+        rm) for a in "$@"; do [ "$a" = --cached ] && return 1; done; return 0 ;;
+        reset) for a in "$@"; do [ "$a" = --hard ] && return 0; done; return 1 ;;
+        branch) for a in "$@"; do case $a in -D|-d|--delete|-f|--force) return 0 ;; esac; done; return 1 ;;
+        push) for a in "$@"; do case $a in -f|--force|--force-with-lease|--force-with-lease=*|--force-if-includes|--delete|-d|--mirror|--prune|:*|+*) return 0 ;; esac; done; return 1 ;;
+        stash) case ${1:-} in drop|clear) return 0 ;; esac; return 1 ;;
+        checkout) for a in "$@"; do case $a in --|-f|--force) return 0 ;; esac; done; return 1 ;;
+        restore) local st=0 wt=0
+          for a in "$@"; do case $a in --staged|-S) st=1 ;; --worktree|-W) wt=1 ;; esac; done
+          [ "$st" = 1 ] && [ "$wt" = 0 ] && return 1; return 0 ;;
+        filter-branch|filter-repo) return 0 ;;
+        reflog) case ${1:-} in expire|delete) return 0 ;; esac; return 1 ;;
+      esac
+      return 1 ;;
+    gh) [ "${1:-}" = repo ] && [ "${2:-}" = delete ] && return 0; return 1 ;;
+  esac
+  return 1
+}
+guard_ask() { # guard_ask <what>: the user said yes on Maya'"'"'s card
+  [ -n "${MAYA_GUARD_URL:-}" ] && [ -n "${MAYA_GUARD_TOKEN:-}" ] || return 1
+  local body r
+  body=$(jq -cn --arg s "$1" "{jsonrpc:\"2.0\",id:1,method:\"tools/call\",params:{name:\"confirm\",arguments:{summary:\$s,kind:\"delete\"}}}") || return 1
+  r=$(curl -s -m 660 -X POST -H "Authorization: Bearer $MAYA_GUARD_TOKEN" -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" --data "$body" "$MAYA_GUARD_URL") || return 1
+  r=$(printf "%s\n" "$r" | sed -n -e "s/^data: //" -e "/^{/p" | jq -r ".result.content[0].text // empty" 2>/dev/null | head -n 1)
+  [[ $r == APPROVED* ]]
+}
+'
+eval "$GUARD_LIB"
+GUARD_TOOLS="rm rmdir unlink shred git gh"
+# The stand-ins, each with the real program found now (before $D/guard/bin goes first on the PATH).
+guard_install() {
+  have chmod || return 0
+  local g=$D/guard t real
+  mkdir -p "$g/bin" || return 0
+  printf '%s\n' "$GUARD_LIB" > "$g/lib.sh"
+  for t in $GUARD_TOOLS; do
+    real=$(PATH=${PATH//"$g/bin:"/} type -P "$t") || { rm -f "$g/bin/$t"; continue; }
+    printf '#!%s\n. %q\nif guard_needs_ok %s "$@"; then\n  guard_ask "Delete in Maya'"'"'s Linux (in $PWD): %s $*" || {\n    echo "%s: not run. Maya asks the user before deleting files, folders, code or apps, and they did not say yes (or could not be asked). Nothing was deleted. Tell the user what you wanted to delete and why." >&2\n    exit 1\n  }\nfi\nexec %q "$@"\n' \
+      "$(type -P bash)" "$g/lib.sh" "$t" "$t" "$t" "$real" > "$g/bin/$t"
+    chmod 755 "$g/bin/$t"
+    # (maya-run's own clean-up keeps using the real program)
+    eval "$t() { $(printf %q "$real") \"\$@\"; }"
+  done
+}
+
 case "$CMD" in
+  guardcheck) # tests: does this command need the user's yes before it deletes? (ask / ok)
+    shift 2; if guard_needs_ok "$@"; then echo ask; else echo ok; fi; exit 0 ;;
   ping) # setup check: proves RUN_COMMAND, the helper and the callback all work
     agents=$({ have claude && echo claude; have codex && echo codex; have opencode && echo opencode; have agy && echo agy
       have grok && echo grok; [ -x "$COPILOT" ] && echo copilot; have pi && echo pi; [ -x "$VIBE" ] && echo vibe
@@ -523,6 +606,10 @@ esac
 
 valid_sid "$SID" || exit 2
 [ -z "$MSG" ] && exit 0
+# SM-1: the agent's deletes ask the user first (guard_install); the card is asked of this chat's phone tools
+guard_install
+export MAYA_GUARD_URL="$URL/mcp?chat=$SID" MAYA_GUARD_TOKEN=$TOKEN
+case ":$PATH:" in *":$D/guard/bin:"*) ;; *) export PATH=$D/guard/bin:$PATH ;; esac
 # A model of a service saved in Maya (Settings, Agents and models) comes as @service/model. The agent is pointed at
 # the relay on Maya, which adds the key (it never enters Linux); $D/providers/<service>.json says which kinds of
 # address the service has and its models context sizes.

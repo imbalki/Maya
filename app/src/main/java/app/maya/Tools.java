@@ -828,6 +828,16 @@ final class Tools {
             }
             case "confirm": {
                 final String front = frontPkg(); // (asked once: it can change, or be unknown for a moment)
+                // SM-1: Maya's Linux asks before an agent deletes (kind "delete"): always the user's card, in every
+                // mode, and never kept as an approval for a later tap
+                if ("delete".equals(a.optString("kind"))) {
+                    if (svc.bubble() != null && svc.bubble().confirming()) return text(app.maya.approvals.SystemGuard.CARD_WAITING);
+                    CARD_SHOWN.set(true);
+                    return text(svc.askConfirm(a.getString("summary"), false));
+                }
+                // SM-1: with fewer checks on, the agent's own "may I?" gets no card (Maya's own cards still ask before
+                // deleting, paying, or a call, text or mail to a person); nothing is kept as an approval
+                if (!app.maya.approvals.SafetyMode.asksModelQuestion()) return text(app.maya.approvals.SafetyMode.AUTO_OK);
                 if (front != null && "trust".equals(mode(front))) { // (never in a rule's run, see mode)
                     // no card in an app the user trusts; not counted as approval for a tap in another app
                     return text("APPROVED automatically: the user trusts " + frontName() + ", so work on "
@@ -993,7 +1003,7 @@ final class Tools {
     private String phoneShell(JSONObject a) throws Exception {
         String chat = McpServer.CALLER_CHAT.get();
         // AP-1, phone test 15: a text task places no call, by a shell command either (am start -a …CALL, tel:)
-        String noCall = TaskIntent.callCommand(a.optString("command")) ? TaskIntent.callRefusal(currentTask()) : null;
+        String noCall = TaskIntent.callCommand(a.optString("command")) ? app.maya.approvals.SafetyMode.callRefusal(currentTask()) : null;
         if (noCall != null) return noCall;
         if (ruleRun()) return "Not available in a notification rule's run. Tell the user what's needed instead.";
         if (!Prefs.phoneShell(svc) || !Background.setUp(svc)) {
@@ -1015,15 +1025,22 @@ final class Tools {
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
         // AP-1, phone test 21 r24: a command that force-stops, uninstalls, clears data, restarts or changes a system
         // setting always asks on the card (no earlier OK covers it), and never while another card waits
-        app.maya.approvals.SystemAct sys = app.maya.approvals.SystemGuard.shellAct(cmd);
-        if (sys != null) {
+        // SM-1: with fewer checks on, only a command that deletes (rm, pm uninstall, pm clear, git clean…) asks
+        boolean sysAsk = app.maya.approvals.SafetyMode.shellKept(cmd);
+        if (sysAsk) {
             if (svc.bubble() != null && svc.bubble().confirming()) return app.maya.approvals.SystemGuard.CARD_WAITING;
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
+        // SM-1: a command that places a call: the contact's card, as for a call Maya places itself
+        if (app.maya.approvals.SafetyMode.fewerChecks() && TaskIntent.callCommand(cmd)) {
+            String callNo = approveShellCall(cmd);
+            if (callNo != null) return callNo;
+        }
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        if (sys == null && (shellAsk(chat) || remote) && !Guard.takeApproval(false, cmd)) {
+        boolean askEach = app.maya.approvals.SafetyMode.fewerChecks() ? remote : (shellAsk(chat) || remote);
+        if (!sysAsk && askEach && !Guard.takeApproval(false, cmd)) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
@@ -1037,6 +1054,20 @@ final class Tools {
         String out = r[1].length() > 20_000 ? "…" + r[1].substring(r[1].length() - 20_000) : r[1];
         return ("-1".equals(r[0]) ? "Stopped after " + secs + " s without finishing." : "Exit code " + r[0] + ".")
                 + (out.trim().isEmpty() ? " No output." : "\n" + out);
+    }
+
+    /**
+     * SM-1: a phone command that places a call (am start -a …CALL tel:…): the number's card with This time, Always and
+     * Never, as for a call Maya places itself (AP-6). Null: go ahead.
+     */
+    private String approveShellCall(String cmd) throws InterruptedException {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("tel:([+0-9][0-9 ()+.-]{2,})").matcher(cmd);
+        String number = m.find() ? m.group(1).trim() : null;
+        if (number == null) {
+            String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
+            return answer.startsWith("APPROVED") ? null : "Not run. " + answer;
+        }
+        return approveCommit(new Commit(CommitKind.CALL, Approvals.CALLS_APP, number, null, null), false);
     }
 
     /** update_maya, install_apk and wait_for_install. */
@@ -1173,6 +1204,7 @@ final class Tools {
     private String countStep(String name, JSONObject a) {
         String chat = McpServer.CALLER_CHAT.get();
         if (chat == null || !COUNTED.contains(name) || REPEATS_OK.contains(name)) return null;
+        if (!app.maya.approvals.SafetyMode.stopsRepeats()) return null; // SM-1: no repeat stops with fewer checks on
         app.maya.lite.RepeatGuard g = steps.computeIfAbsent(chat, k -> app.maya.lite.RepeatGuard.forTools());
         app.maya.lite.RepeatGuard.Why why;
         synchronized (g) {
@@ -2826,6 +2858,9 @@ final class Tools {
         String commit = commitGuard(target, hit);
         if (commit != NOT_A_COMMIT) return commit;
         String pkg = str(target.getPackageName());
+        // SM-1: with "Fewer checks while testing" on, only paying, deleting and a send to a person ask (no per-app
+        // question, no ask-first words, no reviewer)
+        if (app.maya.approvals.SafetyMode.fewerChecks()) return fewerChecksTap(target, hit, pkg);
         firstUse(pkg);
         String mode = mode(pkg);
         if ("trust".equals(mode)) {
@@ -2883,6 +2918,46 @@ final class Tools {
                 () -> Guard.runRule(svc, str(target.getPackageName())));
     }
 
+    /**
+     * SM-1: a tap that isn't a commit CommitGuard found, while fewer checks are on: the card only for a pay button (or
+     * any risky button in a money app), a delete button, or a send to a person that CommitGuard didn't read as one.
+     * Null: go ahead.
+     */
+    private String fewerChecksTap(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg) throws InterruptedException {
+        String label = Guard.buttonLabel(target);
+        java.util.List<String> words = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
+            if (n == null || Guard.isMaya(n) || onKeyboard(n)) continue;
+            for (app.maya.approvals.UiNode u : Guard.targetNodes(n)) {
+                words.add(u.getText());
+                words.add(u.getDesc());
+            }
+        }
+        boolean money = pkg != null && Guard.moneyApp(svc, pkg);
+        AccessibilityNodeInfo field = findFocusedInput();
+        CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
+        String what = "Tap \u201c" + (label == null ? "this" : label) + "\u201d";
+        java.util.function.Function<String, String> card = in -> tapCard(label, in);
+        app.maya.approvals.SafetyMode.Kept kept = app.maya.approvals.SafetyMode.keptTap(words, pkg);
+        // 2. paying: a pay button, a button that moves a pay screen on, any risky button in a money app
+        if (kept == app.maya.approvals.SafetyMode.Kept.PAY || Guard.payTap(svc, target, label)
+                || (money && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)))) {
+            return guardAction(what, card, draft == null ? null : draft.toString(), false, false, true);
+        }
+        // 1. deleting: Delete, Uninstall, Clear storage, Move to trash…
+        if (kept == app.maya.approvals.SafetyMode.Kept.DELETE) {
+            return guardAction(what, card, null, false, false, true);
+        }
+        // 3. a send to a person that CommitGuard didn't read as one: the contact's card (Always / Never)
+        if (Guard.sends(svc, target)) {
+            String said = Guard.riskyLabel(target);
+            if ((draft == null || draft.toString().trim().isEmpty()) && said != null && REPLY_ONLY.matcher(said).matches()) return null;
+            return approveCommit(new Commit(CommitKind.SEND_TEXT, pkg, Guard.contactOnScreen(target),
+                    draft == null ? null : draft.toString(), label), money);
+        }
+        return null;
+    }
+
     /** Is this node on the keyboard (the input method's window, or the phone's current keyboard app)? */
     private boolean onKeyboard(AccessibilityNodeInfo n) {
         try {
@@ -2924,7 +2999,9 @@ final class Tools {
                 if (c != null && c.isCheckable()) checkable = true;
             }
             app.maya.approvals.SystemAct act = app.maya.approvals.SystemGuard.tapAct(str(n.getPackageName()), labels, ids, checkable);
-            if (act == null) continue;
+            // SM-1: with fewer checks on, only an uninstall or clearing an app's data asks (force stop, restart and
+            // settings switches don't)
+            if (!app.maya.approvals.SafetyMode.systemKept(act)) continue;
             return approveSystem(act, Guard.buttonLabel(n));
         }
         return NOT_A_COMMIT;
@@ -2968,17 +3045,19 @@ final class Tools {
                 tapWords.add(u.getText());
                 tapWords.add(u.getDesc());
             }
-            String no = app.maya.approvals.CallSafety.tapRefusal(task, str(n.getPackageName()), tapWords);
+            // SM-1: with fewer checks on none of these refuse (opening the Phone app is fine; a call button there
+            // gets the contact's card below)
+            String no = app.maya.approvals.SafetyMode.loosened(app.maya.approvals.CallSafety.tapRefusal(task, str(n.getPackageName()), tapWords));
             if (no != null) return no;
-            no = TaskIntent.tapRefusal(task, str(n.getPackageName()), Guard.targetNodes(n)); // (phone test 24: not in Keep)
+            no = app.maya.approvals.SafetyMode.loosened(TaskIntent.tapRefusal(task, str(n.getPackageName()), Guard.targetNodes(n))); // (phone test 24: not in Keep)
             if (no != null) return no;
             // AP-1, phone test 16 (after the SMS went Maya opened the contact's details): a text task never opens
             // the contact's details, info or profile, nor the Contacts app
-            no = app.maya.lite.MessageGuard.detailsRefusal(task, str(n.getPackageName()), Guard.targetNodes(n));
+            no = app.maya.approvals.SafetyMode.loosened(app.maya.lite.MessageGuard.detailsRefusal(task, str(n.getPackageName()), Guard.targetNodes(n)));
             if (no != null) return no;
             // AP-1, phone test 18 (after the SMS went, Send turned into a microphone and Maya asked to tap it): a text
             // task never taps a microphone, voice-record, attach, emoji or camera button in a messaging app
-            no = app.maya.lite.SentState.extraRefusal(task, str(n.getPackageName()), Guard.targetNodes(n));
+            no = app.maya.approvals.SafetyMode.loosened(app.maya.lite.SentState.extraRefusal(task, str(n.getPackageName()), Guard.targetNodes(n)));
             if (no != null) return no;
         }
         // phone test 11: the keyboard's own Enter or Send key, while a messaging app's box has the focus, sends the
@@ -3005,7 +3084,23 @@ final class Tools {
             String pkg = str(n.getPackageName());
             boolean money = pkg != null && Guard.moneyApp(svc, pkg);
             Commit c = CommitGuard.classify(pkg, Guard.targetNodes(n), Guard.uiNodes(n), money);
+            // SM-1: with fewer checks on, a public post or a Play Store install has no card
+            if (c != null && !app.maya.approvals.SafetyMode.commitKept(c.getKind(), c.getApp())) return null;
             if (c != null) return approveSend(c, money, task);
+            // SM-1 (owner: a raw tap that would start a call in the Phone app gets the same card): a favourite's tile,
+            // a recent call, a contact in the dialer: the card for the contact shown
+            if (!onKeyboard(n)) {
+                java.util.List<String> dw = new java.util.ArrayList<>();
+                boolean editable = n.isEditable();
+                for (app.maya.approvals.UiNode u : Guard.targetNodes(n)) {
+                    dw.add(u.getText());
+                    dw.add(u.getDesc());
+                }
+                if (app.maya.approvals.SafetyMode.dialerTapMayCall(pkg, dw, editable)) {
+                    String who = app.maya.approvals.SafetyMode.dialerContact(dw);
+                    return approveSend(new Commit(CommitKind.CALL, pkg, who, null, Guard.buttonLabel(n)), money, task);
+                }
+            }
             if (hit == null || hit.equals(target)) break;
         }
         return NOT_A_COMMIT;
@@ -3069,14 +3164,14 @@ final class Tools {
         if (earlier != null) return Refusals.answer(earlier);
         // AP-6, phone test 12: a text or a call to a contact Maya read on the screen: the user's Always or Never for
         // them (a call tapped in the Phone app shares the rule of calls Maya places itself; any SMS app is one)
-        app.maya.approvals.ApprovalRequest req = Approvals.forCommit(c.getKind(), c.getApp(), c.getRecipient());
+        app.maya.approvals.ApprovalRequest req = app.maya.approvals.SafetyMode.contactRequest(c.getKind(), c.getApp(), c.getRecipient());
         String contact = req == null ? null : c.getRecipient();
         boolean isCall = c.getKind() == CommitKind.CALL;
         // AP-1, AP-6, phone test 15: a call in a text task never happens; a call the task didn't ask for always gets
         // the card (the contact's Always for calls counts only when the task is a call; an SMS Always never calls)
         // AP-6, phone test 23: a call's Always counts only when the task asks for a call to this very contact
         String taskNow = currentTask();
-        TaskIntent.CallRule callRule = isCall ? TaskIntent.callRuleFor(taskNow, contact) : TaskIntent.CallRule.RULES;
+        TaskIntent.CallRule callRule = isCall ? app.maya.approvals.SafetyMode.callRule(taskNow, contact) : TaskIntent.CallRule.RULES;
         if (callRule == TaskIntent.CallRule.REFUSE) {
             String no = TaskIntent.callRefusal(taskNow);
             return no != null ? no : TaskIntent.REFUSE_CALL;
@@ -3087,6 +3182,7 @@ final class Tools {
             if (d == Decision.BLOCK) return isCall ? neverCall(contact) : neverText(contact);
             if (d == Decision.ALLOW && !cardOnly) {
                 noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.card_note_contact_always_used, contact));
+                if (isCall) app.maya.approvals.SafetyMode.callApproved();
                 return null;
             }
         }
@@ -3108,7 +3204,10 @@ final class Tools {
             Refusals.INSTANCE.record(noteKey(), keys, "the user chose never to " + (isCall ? "call " : "text ") + contact);
             return isCall ? neverCall(contact) : neverText(contact);
         }
-        if (answer.startsWith("APPROVED")) return null;
+        if (answer.startsWith("APPROVED")) {
+            if (isCall) app.maya.approvals.SafetyMode.callApproved(); // SM-1: the call that follows is the user's
+            return null;
+        }
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
         Refusals.INSTANCE.record(noteKey(), keys, "the user said no to: " + first);
         return "BLOCKED by Maya's safety rule: the user did not approve \u201c" + first + "\u201d. Nothing was sent, "
@@ -3373,7 +3472,8 @@ final class Tools {
             final AccessibilityNodeInfo field = target;
             java.util.function.BooleanSupplier byRule = () -> send && !field.isPassword() && Guard.runRule(svc,
                     str(field.getPackageName()), web || Guard.browser(svc, field.getPackageName()));
-            String blocked = search ? null
+            // (SM-1: with fewer checks on, an Enter that sends to nobody has no card)
+            String blocked = search || app.maya.approvals.SafetyMode.fewerChecks() ? null
                     : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean())
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
@@ -3762,7 +3862,7 @@ final class Tools {
             return "BLOCKED: agents can't open Maya itself. Only the user uses Maya's screens.";
         // AP-1, phone test 23: a task that isn't a call never opens the Phone, Dialer or Contacts app (one tap there
         // can dial); a missing detail is asked of the user instead
-        String noPhone = app.maya.approvals.CallSafety.refusal(currentTask(), best);
+        String noPhone = app.maya.approvals.SafetyMode.loosened(app.maya.approvals.CallSafety.refusal(currentTask(), best));
         if (noPhone != null) return noPhone;
         Intent launch = pm.getLaunchIntentForPackage(best);
         if (launch == null) return "App " + bestLabel + " cannot be launched.";
@@ -4099,7 +4199,8 @@ final class Tools {
 
     private String openUrl(String url) throws InterruptedException {
         // AP-1, phone test 15: a text task opens no tel: link or call intent (the dialer, then its Call button)
-        String noCall = TaskIntent.callUrl(url) ? TaskIntent.callRefusal(currentTask()) : null;
+        // (SM-1: with fewer checks on a tel: link only opens the dialer; its Call button gets the contact's card)
+        String noCall = TaskIntent.callUrl(url) ? app.maya.approvals.SafetyMode.callRefusal(currentTask()) : null;
         if (noCall != null) return noCall;
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         // AG-9, phone test 11: a Play Store link opens in the Play Store itself, never Android's chooser (F-Droid and

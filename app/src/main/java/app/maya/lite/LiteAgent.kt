@@ -446,7 +446,8 @@ class LiteAgent(
                     return finish(FinishInApp.TERMINAL_ANSWER)
                 }
                 // AG-1, phone test 11: the same app or link a third time is a loop: not opened, the model is told
-                val opened = if (action.kind == "open_app" || action.kind == "open_url")
+                // (SM-1: not with fewer checks on: a loop is no safety matter, the model is told by the screen)
+                val opened = if ((action.kind == "open_app" || action.kind == "open_url") && app.maya.approvals.SafetyMode.stopsRepeats())
                     loops.beforeOpen(action.kind, action.args.optString(if (action.kind == "open_app") "name" else "url")) else null
                 stepsTaken = steps.size
                 // AG-1, phone test 12: what a tap is about to press (a Send or a Call button in an app)
@@ -482,8 +483,10 @@ class LiteAgent(
                     ?: pictureAgainRefusal(target) ?: noteRefusal(target) else null
                 // AP-1, phone test 23: was a call showing before this step (then a call after it isn't Maya's doing)
                 val callBefore = !web && screen?.let { callShowing(it) } == true
+                val stepStart = System.currentTimeMillis() // SM-1: a call approved after this is the user's
                 val rkey = if (opened == null && msgNo == null) repeatKey(action, target) else null
-                val repeat = rkey?.let { repeats.check(it) }?.let { RepeatGuard.helperNote(it) }
+                // (SM-1: repeats aren't refused with fewer checks on; a done part still is, by the checklist)
+                val repeat = rkey?.takeIf { app.maya.approvals.SafetyMode.stopsRepeats() }?.let { repeats.check(it) }?.let { RepeatGuard.helperNote(it) }
                 val loop = opened ?: msgNo ?: repeat
                 val again = if (callPlaced) afterCall(action) else null
                 lastWho = null
@@ -613,7 +616,7 @@ class LiteAgent(
                 }
                 // AP-1, phone test 23, defence in depth: a call that started with this step in a task that isn't a call
                 // is ended at once, and the model is told
-                if (!web && loop == null && action.kind in CALL_RISK && endUnapprovedCall(callBefore)) {
+                if (!web && loop == null && action.kind in CALL_RISK && endUnapprovedCall(callBefore, stepStart)) {
                     val last = steps.removeAt(steps.size - 1)
                     steps += last.copy(result = last.result + "\n" + app.maya.approvals.CallSafety.ENDED)
                 }
@@ -1006,7 +1009,8 @@ class LiteAgent(
      * apps aren't opened, and nothing in them is tapped, typed or swiped (End call aside). Null: the step may go on.
      */
     private fun phoneRefusal(a: LitePrompt.Action, target: LiteScreen.Item?): String? {
-        if (web || !app.maya.approvals.CallSafety.blocks(task)) return null
+        // SM-1: with fewer checks on the Phone apps open like any other (a call there gets the contact's card)
+        if (web || !app.maya.approvals.SafetyMode.strict() || !app.maya.approvals.CallSafety.blocks(task)) return null
         return when (a.kind) {
             "open_app" -> app.maya.approvals.CallSafety.openRefusal(task, a.args.optString("name"))
             "tap", "tap_text", "tap_keys", "swipe", "type" -> {
@@ -1029,10 +1033,11 @@ class LiteAgent(
      * ([app.maya.approvals.CallSafety.unapprovedCall]): ended (Android's call control, else the End call button) and
      * recorded. True when one was found.
      */
-    private fun endUnapprovedCall(callBefore: Boolean): Boolean {
+    private fun endUnapprovedCall(callBefore: Boolean, stepStart: Long = Long.MAX_VALUE): Boolean {
         val s = screen ?: return false
         val labels = s.items.flatMap { listOf(it.text, it.desc) }.filter { it.isNotBlank() }
-        if (!app.maya.approvals.CallSafety.unapprovedCall(task, callBefore, s.front?.pkg, s.endCallButton() != null, labels)) return false
+        // SM-1: a call the user approved on the card during this step (fewer checks on: any task may call) stays
+        if (!app.maya.approvals.SafetyMode.unapprovedCall(task, callBefore, s.front?.pkg, s.endCallButton() != null, labels, stepStart)) return false
         var ended = phone.endCall(session)
         if (!ended) {
             val b = s.endCallButton()
@@ -1053,6 +1058,8 @@ class LiteAgent(
     private fun messageRefusal(a: LitePrompt.Action, target: LiteScreen.Item?, sendTap: Boolean, typed: String?): String? {
         if (web) return null
         if (sendTap) return sentMsgs.refusal(task, chatWith(screen) ?: lastTextTo, typed)
+        // SM-1: the rest keeps a text task on its path (details, attach, the Contacts app): off with fewer checks on
+        if (!app.maya.approvals.SafetyMode.strict()) return null
         if (!TaskIntent.textOnly(task)) return null
         if (a.kind == "open_app") {
             val name = a.args.optString("name")
@@ -1185,7 +1192,7 @@ class LiteAgent(
                 } else {
                     // AP-1, phone test 19b: in a text task, a tap by place is checked against what is there now (a
                     // microphone, a call or attach button, the contact's details aren't tapped, whatever was there before)
-                    if (TaskIntent.textOnly(task)) {
+                    if (TaskIntent.textOnly(task) && app.maya.approvals.SafetyMode.strict()) { // (SM-1: off with fewer checks on)
                         val now = look()
                         now.near(x.getInt("x"), x.getInt("y"))?.let { there -> placeRefusal(there, now)?.let { return Outcome(it, failed = true) } }
                         // AP-1, phone test 20: what is at that point must be something Maya can name as safe (the box,
@@ -1232,7 +1239,9 @@ class LiteAgent(
             "find" -> plainStep(QuickTools.FIND, JSONObject().put("text", x.getString("text")),
                 { stepFailed(it) || it.trim().startsWith("NOT FOUND") })
             // AP-1: the model's own question goes on Maya's own card (no "trusted app" shortcut)
-            "ask_ok" -> ownCard(x.getString("summary")) ?: Outcome("APPROVED by the user. Go ahead.")
+            // SM-1: with fewer checks on, the model's own question gets no card (nothing is kept as an approval)
+            "ask_ok" -> if (!app.maya.approvals.SafetyMode.asksModelQuestion()) Outcome(app.maya.approvals.SafetyMode.AUTO_OK)
+            else ownCard(x.getString("summary")) ?: Outcome("APPROVED by the user. Go ahead.")
             // AP-1, phone test 23: a detail the task lacks, asked of the user (never looked for in other apps)
             "ask_user" -> askUser(x)
             "call" -> call(x.getString("contact"))
@@ -1274,7 +1283,7 @@ class LiteAgent(
      */
     private fun openUrl(url: String): Outcome {
         // AP-1, phone test 15: nor opens a tel: link or a call intent
-        if (TaskIntent.callUrl(url)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
+        if (TaskIntent.callUrl(url)) app.maya.approvals.SafetyMode.callRefusal(task)?.let { return Outcome(it, failed = true) }
         if (AppFinder.isStoreLink(url)) {
             return Outcome("Not opened: Maya installs apps only after asking the user. Use open_app with the app's name; " +
                 "if it isn't on the phone, Maya asks them (Install / Use the web version / Cancel).", failed = true)
@@ -1454,7 +1463,8 @@ class LiteAgent(
      * when the task asks to buy, after the user's OK on a card.
      */
     private fun guarded(label: String, where: String, tap: () -> Outcome): Outcome = when (Fallback.guardTap(label, task)) {
-        Fallback.TapRule.NEVER_SIGN_IN -> Outcome(Fallback.NEVER_SIGN_IN, failed = true)
+        // (SM-1: with fewer checks on a sign-in button may be tapped; Maya still never types a password)
+        Fallback.TapRule.NEVER_SIGN_IN -> if (app.maya.approvals.SafetyMode.strict()) Outcome(Fallback.NEVER_SIGN_IN, failed = true) else tap()
         Fallback.TapRule.NO_CART -> Outcome(Fallback.NO_CART, failed = true)
         Fallback.TapRule.ASK_FIRST -> ownCard("Tap \"$label\" on $where") ?: tap()
         Fallback.TapRule.OK -> tap()
@@ -1776,12 +1786,12 @@ class LiteAgent(
     private fun tapItem(item: LiteScreen.Item, byPlace: Boolean = true): Outcome {
         val wasSend = isSendItem(item)
         // AP-1, phone test 23: nothing in the Phone, Dialer or Contacts app is tapped in a task that isn't a call
-        if (!web) app.maya.approvals.CallSafety.tapRefusal(task, screen?.windows?.getOrNull(item.window)?.pkg ?: screen?.front?.pkg,
-            listOf(item.text, item.desc))?.let { return Outcome(it, failed = true) }
+        if (!web) app.maya.approvals.SafetyMode.loosened(app.maya.approvals.CallSafety.tapRefusal(task, screen?.windows?.getOrNull(item.window)?.pkg ?: screen?.front?.pkg,
+            listOf(item.text, item.desc)))?.let { return Outcome(it, failed = true) }
         // AP-1, phone test 15: a text task never taps a call button (Guard refuses it too, whatever Always says)
         // AP-1, phone test 24: never in an app where no tap places a call (Google Keep's "+", a note titled "Call Mom")
         if (LiteScreen.callLike(item) && !TaskIntent.noCallApp(screen?.windows?.getOrNull(item.window)?.pkg ?: screen?.front?.pkg))
-            TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
+            app.maya.approvals.SafetyMode.callRefusal(task)?.let { return Outcome(it, failed = true) }
         // AP-1, phone test 18: a text task never taps a microphone, voice-record, attach, emoji or camera button
         extraRefusal(item, screen)?.let { return Outcome(it, failed = true) }
         val r = use(QuickTools.TAP, JSONObject().put("element", item.id))
@@ -1797,7 +1807,7 @@ class LiteAgent(
             val there = now.near(item.x, item.y)
             if (there != null && LiteScreen.norm(there.label) != LiteScreen.norm(item.label)) {
                 extraRefusal(there, now)?.let { return Outcome(it, failed = true) }
-                if (LiteScreen.callLike(there)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
+                if (LiteScreen.callLike(there)) app.maya.approvals.SafetyMode.callRefusal(task)?.let { return Outcome(it, failed = true) }
             }
             if (LiteScreen.isSend(item) && now.voiceInsteadOfSend()) return Outcome(SentState.REFUSE_EXTRA, failed = true)
             // AP-1, phone test 19b: a Send whose node is gone is never tapped again by its old place unless a Send button
@@ -1820,7 +1830,7 @@ class LiteAgent(
      */
     private fun call(contact: String): Outcome {
         // AP-1, phone test 15: a text task places no call
-        TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
+        app.maya.approvals.SafetyMode.callRefusal(task)?.let { return Outcome(it, failed = true) }
         val who = resolve(contact) ?: return notFound(contact)
         who.stop?.let { return it }
         lastWho = who.label
@@ -2379,6 +2389,7 @@ class LiteAgent(
 
     /** AP-1, phone test 18: the refusal for a tap on a microphone, voice-record, attach, emoji or camera button. */
     private fun extraRefusal(item: LiteScreen.Item, s: LiteScreen?): String? {
+        if (!app.maya.approvals.SafetyMode.strict()) return null // SM-1: off with fewer checks on
         val pkg = s?.windows?.getOrNull(item.window)?.pkg ?: s?.front?.pkg
         return SentState.extraRefusal(task, pkg, listOf(app.maya.approvals.UiNode(id = item.vid.ifEmpty { null }, text = item.text,
             desc = item.desc, editable = item.editable, clickable = item.clickable)))
@@ -2386,8 +2397,9 @@ class LiteAgent(
 
     /** AP-1, phone test 19b: the refusal for a tap by place on [there] in a text task (microphone, attach, call, details). */
     private fun placeRefusal(there: LiteScreen.Item, s: LiteScreen): String? {
+        if (!app.maya.approvals.SafetyMode.strict()) return null // SM-1: off with fewer checks on
         extraRefusal(there, s)?.let { return it }
-        if (LiteScreen.callLike(there)) TaskIntent.callRefusal(task)?.let { return it }
+        if (LiteScreen.callLike(there)) app.maya.approvals.SafetyMode.callRefusal(task)?.let { return it }
         val pkg = s.windows.getOrNull(there.window)?.pkg ?: s.front?.pkg
         return MessageGuard.detailsRefusal(task, pkg, listOf(app.maya.approvals.UiNode(id = there.vid.ifEmpty { null },
             text = there.text, desc = there.desc, editable = there.editable)))

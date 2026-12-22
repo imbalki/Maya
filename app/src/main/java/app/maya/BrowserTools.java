@@ -248,6 +248,8 @@ final class BrowserTools {
         String host = host(key);
         boolean approved = false;
         String risky = riskyTap(t, before == null ? "" : before[0]);
+        // SM-1: with fewer checks on, a page's button asks only when it pays, deletes or sends
+        if (risky != null && app.maya.approvals.SafetyMode.fewerChecks() && !keptOnPage(risky, label, t, before == null ? "" : before[0])) risky = null;
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
         if (!allow && (Guard.listed(svc, "ask", label, null) || (Prefs.guardBuiltin(svc) && risky != null))) {
             String name = label.isEmpty() ? risky : label;
@@ -296,6 +298,16 @@ final class BrowserTools {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * SM-1: with fewer checks on, which of a page's risky buttons still ask: paying or checkout (a pay form's submit
+     * too), deleting, and sending (a message or a mail goes to someone).
+     */
+    private static boolean keptOnPage(String risky, String label, JSONObject t, String url) {
+        java.util.List<String> words = java.util.Arrays.asList(risky, label, t.optString("title", ""));
+        return app.maya.approvals.SafetyMode.keptTap(words) != null || Guard.sendsText(risky) || Guard.sendsText(label)
+                || t.optBoolean("payForm") || (t.optBoolean("submits") && CHECKOUT.matcher(url + " " + t.optString("form")).find());
     }
 
     /** Why a tap on this item needs the user's OK (the label that makes it risky), or null. */

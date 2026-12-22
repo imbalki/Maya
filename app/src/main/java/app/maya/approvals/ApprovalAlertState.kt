@@ -71,7 +71,7 @@ class ApprovalAlertState<K : Any> {
         @JvmStatic
         fun approvalAnswers(contact: String?): List<String> =
             if (contact.isNullOrBlank()) listOf(ALLOW_ONCE, NOT_NOW)
-            else listOf(ALLOW_ONCE, "Always with ${contact.trim()}", NEVER, NOT_NOW)
+            else listOf(THIS_TIME, ALWAYS, NEVER, NOT_NOW) // (owner, Dec 22: This time, Always, Never; the card names who)
 
         /**
          * AG-1, AP-1, phone test 21: a tap on the card's overlay this soon after it was drawn was meant for the app under
@@ -84,6 +84,9 @@ class ApprovalAlertState<K : Any> {
         fun tapCounts(sinceShownMs: Long): Boolean = sinceShownMs >= TAP_GUARD_MS
 
         const val ALLOW_ONCE = "Allow once"
+        /** AP-6, SM-1: a contact's card: once, for good, or never (for that contact and that action only). */
+        const val THIS_TIME = SafetyMode.THIS_TIME
+        const val ALWAYS = SafetyMode.ALWAYS
         const val NOT_NOW = "Not now"
         const val NEVER = "Never"
     }

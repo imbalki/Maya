@@ -105,7 +105,9 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         // itself asks for a call (any other call gets the card)
         // AP-6, phone test 23: and only when the task asks for a call to this very contact
         val taskNow = app.maya.approvals.TaskIntent.task(session)
-        val callRule = if (kind == CommsKind.CALL) app.maya.approvals.TaskIntent.callRuleFor(taskNow, name, number)
+        // SM-1: with fewer checks on a call is never refused for the task: it gets the card (an Always only counts
+        // when the task asks for a call to this contact)
+        val callRule = if (kind == CommsKind.CALL) app.maya.approvals.SafetyMode.callRule(taskNow, name, number)
         else app.maya.approvals.TaskIntent.CallRule.RULES
         if (callRule == app.maya.approvals.TaskIntent.CallRule.REFUSE) return Direct(Direct.Status.DENIED,
             app.maya.approvals.TaskIntent.callRefusal(taskNow) ?: app.maya.approvals.TaskIntent.REFUSE_CALL)
@@ -115,6 +117,7 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         when (decision) {
             Decision.BLOCK -> return Direct(Direct.Status.DENIED, never)
             Decision.ALLOW -> { // their Always for this contact
+                if (kind == CommsKind.CALL) app.maya.approvals.SafetyMode.callApproved()
                 asCaller(session) { Guard.approved(card) }
                 return Direct(Direct.Status.DONE, "APPROVED by the user's Always for this contact.")
             }
@@ -133,6 +136,7 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         if (answer.startsWith("CHANGES")) return Direct(Direct.Status.CHANGES, "Not done: the user wants changes first. $answer")
         if (!answer.startsWith("APPROVED")) return Direct(Direct.Status.DENIED, answer)
         if (RunStop.isStopped(session)) return Direct(Direct.Status.DENIED, RunStop.STOPPED)
+        if (kind == CommsKind.CALL) app.maya.approvals.SafetyMode.callApproved() // SM-1: the call that follows is theirs
         asCaller(session) { Guard.approved(card) } // covers the app's own Call or Send button once, if Maya taps it
         return Direct(Direct.Status.DONE, answer)
     }
@@ -214,7 +218,7 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
 
     override fun directCall(session: String, label: String, number: String, sim: String?): Direct {
         // AP-1, phone test 15: never from a text task, whatever was approved
-        app.maya.approvals.TaskIntent.callRefusal(app.maya.approvals.TaskIntent.task(session))?.let { return Direct(Direct.Status.DENIED, it) }
+        app.maya.approvals.SafetyMode.callRefusal(app.maya.approvals.TaskIntent.task(session))?.let { return Direct(Direct.Status.DENIED, it) }
         if (c.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) return Direct(Direct.Status.NO_PERMISSION)
         if (RunStop.isStopped(session)) return Direct(Direct.Status.DENIED, RunStop.STOPPED)
         val uri = Uri.fromParts("tel", number, null)

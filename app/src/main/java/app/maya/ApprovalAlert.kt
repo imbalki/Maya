@@ -100,7 +100,7 @@ class ApprovalAlert(private val svc: MayaService) {
             val words = ApprovalAlertState.approvalAnswers(contact)
             words.map { w ->
                 w to when {
-                    w == ApprovalAlertState.ALLOW_ONCE -> ({ a.allowOnce() })
+                    w == ApprovalAlertState.ALLOW_ONCE || w == ApprovalAlertState.THIS_TIME -> ({ a.allowOnce() })
                     w == ApprovalAlertState.NEVER -> ({ a.never() })
                     w == ApprovalAlertState.NOT_NOW -> ({ a.deny() })
                     else -> ({ a.always() })
@@ -241,9 +241,9 @@ class ApprovalAlert(private val svc: MayaService) {
                 if (ok && Build.VERSION.SDK_INT >= 31) ab.setAuthenticationRequired(true)
                 return ab.build()
             }
-            b.addAction(action(ApprovalAlertState.ALLOW_ONCE, 1, true, null))
+            b.addAction(action(if (contact.isNullOrBlank()) ApprovalAlertState.ALLOW_ONCE else ApprovalAlertState.THIS_TIME, 1, true, null))
             if (!contact.isNullOrBlank()) { // AP-6 (a notification shows three actions: Not now is on the overlay)
-                b.addAction(action("Always with " + contact.trim(), 5, true, Bubble.CHOICE_ALWAYS))
+                b.addAction(action(ApprovalAlertState.ALWAYS, 5, true, Bubble.CHOICE_ALWAYS))
                 b.addAction(action(ApprovalAlertState.NEVER, 6, false, Bubble.CHOICE_NEVER))
             } else {
                 b.addAction(action(ApprovalAlertState.NOT_NOW, 0, false, null))

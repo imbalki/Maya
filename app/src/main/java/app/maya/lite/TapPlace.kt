@@ -44,7 +44,7 @@ object TapPlace {
         SentState.extraRefusal(task, pkg, reach.map { node(it) })?.let { return it }
         if (nearest == null) return UNKNOWN_SPOT
         if (nearest.editable) return null
-        if (LiteScreen.callLike(nearest)) TaskIntent.callRefusal(task)?.let { return it }
+        if (LiteScreen.callLike(nearest)) app.maya.approvals.SafetyMode.callRefusal(task)?.let { return it }
         MessageGuard.detailsRefusal(task, pkg, listOf(node(nearest)))?.let { return it }
         if (titleLike(nearest, s, chat)) return MessageGuard.DETAILS_REFUSAL
         if (LiteScreen.isSend(nearest) || SmsTask.sendId(nearest.vid) || s.sendButton()?.id == nearest.id) return null

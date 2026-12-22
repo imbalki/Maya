@@ -93,7 +93,8 @@ class ApprovalAlertStateTest {
     @Test
     fun ap6_answers_threeWithAContact() {
         assertEquals(listOf("Allow once", "Not now"), ApprovalAlertState.approvalAnswers(null))
-        assertEquals(listOf("Allow once", "Always with big friend", "Never", "Not now"),
+        // SM-1 (owner, Dec 22): a contact's card says This time, Always, Never
+        assertEquals(listOf("This time", "Always", "Never", "Not now"),
             ApprovalAlertState.approvalAnswers("big friend"))
     }
 }

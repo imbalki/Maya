@@ -118,6 +118,36 @@ n=$((n + 1))
 if [ -f "$H/.maya/work/chats/kept-9b21e0/a.txt" ]; then echo "ok   run folder-own-kept-with-file"
 else echo "FAIL run folder-own-kept-with-file: the folder with a file in it is gone"; failed=$((failed + 1)); fi
 
+# SM-1: the agent's deletes ask the user on Maya's card first. Here no card can be asked (no Maya), so a workspace
+# file and a git reset --hard are refused and nothing is deleted; a temp file needs no card and goes.
+guard_run() {
+  local tmpf; tmpf=$(mktemp)
+  echo keep > "$H/keep.txt"
+  printf '#!%s\necho '"'"'{"type":"system","session_id":"abc"}'"'"'\nrm "%s/keep.txt" 2>/dev/null; echo $? > "%s/rc-keep"\nrm "%s"; echo $? > "%s/rc-tmp"\ngit reset --hard >/dev/null 2>&1; echo $? > "%s/rc-git"\n' \
+    "$H/bin/bash" "$H" "$H" "$tmpf" "$H" "$H" > "$H/.local/bin/claude"
+  chmod +x "$H/.local/bin/claude"
+  HOME=$H MAYA_TEST_EVENTS="$H/events-guard" bash ../maya-run test ask runguard claude 0 hi >/dev/null 2>&1
+  local got
+  got="keep=$(cat "$H/rc-keep" 2>/dev/null) file=$([ -f "$H/keep.txt" ] && echo kept || echo gone) tmp=$(cat "$H/rc-tmp" 2>/dev/null)"
+  got="$got tmpfile=$([ -e "$tmpf" ] && echo kept || echo gone) git=$(cat "$H/rc-git" 2>/dev/null)"
+  n=$((n + 1))
+  if [ "$got" = "keep=1 file=kept tmp=0 tmpfile=gone git=1" ]; then echo "ok   run guard-deletes"
+  else echo "FAIL run guard-deletes: $got"; failed=$((failed + 1)); fi
+  /bin/rm -f "$H/keep.txt" "$H"/rc-* "$tmpf"
+}
+guard_run
+# which commands ask before they delete (maya-run guardcheck)
+for c in "ask:git reset --hard" "ok:git reset HEAD" "ask:git clean -fd" "ok:git clean -n" "ask:git push --force origin main" \
+  "ok:git push origin main" "ask:git push origin :old" "ask:git branch -D x" "ask:git rm a.txt" "ok:git rm --cached a.txt" \
+  "ask:git stash drop" "ok:git status" "ask:rm -rf src" "ok:rm -rf /tmp/build" "ask:rm -rf /tmp/../root" "ok:rm -rf node_modules" \
+  "ask:rmdir old" "ask:gh repo delete me/x" "ok:gh pr list"; do
+  want=${c%%:*}; cmd=${c#*:}
+  got=$(HOME=$H bash ../maya-run test guardcheck $cmd)
+  n=$((n + 1))
+  if [ "$got" = "$want" ]; then echo "ok   guardcheck $cmd"
+  else echo "FAIL guardcheck $cmd: $got, expected $want"; failed=$((failed + 1)); fi
+done
+
 # Deleting an incognito chat (or one whose record the user deleted with it) forgets its agents' records: the id now
 # and the ones before (.old), each file written without a line end. Claude Code's folder for a conversation (tool
 # results, sub-agents) goes with it, for a UUID only; a project's memory/ and records of other conversations stay. A

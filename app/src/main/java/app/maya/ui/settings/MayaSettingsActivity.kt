@@ -63,6 +63,7 @@ class MayaSettingsActivity : ComponentActivity() {
     private var brain by mutableStateOf("")
     private var quick by mutableStateOf("")
     private var work by mutableStateOf("")
+    private var fewerChecks by mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,6 +88,11 @@ class MayaSettingsActivity : ComponentActivity() {
                     onAbout = { LegacyBridge.openOldSettings(this, "about") },
                     onTab = ::tab,
                     backgroundOffered = WorkMode.showBackgroundOption(android.os.Build.VERSION.SDK_INT),
+                    fewerChecks = fewerChecks,
+                    onFewerChecks = { v ->
+                        app.maya.approvals.SafetyMode.save(this, v)
+                        fewerChecks = v
+                    },
                 )
             }
         }
@@ -99,6 +105,8 @@ class MayaSettingsActivity : ComponentActivity() {
         quick = QuickSettings.summary(QuickSettings.on(this), QuickSettings.model(this)) +
             if (QuickSettings.on(this)) " · " + QuickSettings.plannerSummary(QuickSettings.planner(this)) else ""
         work = workSummary()
+        app.maya.approvals.SafetyMode.load(this)
+        fewerChecks = app.maya.approvals.SafetyMode.fewerChecks()
     }
 
     /** UX-4: the line under "How Maya works" (new chats' default; each chat has its chip on the message box). */
@@ -253,6 +261,9 @@ fun SettingsScreen(
     onWork: () -> Unit = {},
     /** PC-2, UX-4: Background is offered on this phone (Android 13+); else its row is one line saying why. */
     backgroundOffered: Boolean = true,
+    /** SM-1: "Fewer checks while testing" (on by default). */
+    fewerChecks: Boolean = true,
+    onFewerChecks: (Boolean) -> Unit = {},
 ) {
     Column(
         Modifier
@@ -335,6 +346,16 @@ fun SettingsScreen(
                     }
                 }
             }
+            // SM-1: Maya's checks while testing (on: Maya asks only before deleting, paying, or calling, texting or
+            // emailing someone; off: every check, for later)
+            PageSwitchRow(
+                title = app.maya.approvals.SafetyMode.TITLE,
+                subtitle = app.maya.approvals.SafetyMode.SUBTITLE,
+                checked = fewerChecks,
+                onCheckedChange = onFewerChecks,
+                onRowClick = null,
+                icon = { GlyphIcon(Glyph.SETTINGS, MayaColors.Accent) },
+            )
             Column(
                 Modifier
                     .fillMaxWidth()
