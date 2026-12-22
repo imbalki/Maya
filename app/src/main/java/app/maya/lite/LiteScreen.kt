@@ -99,6 +99,25 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
         }.maxByOrNull { it.x }
     }
 
+    /**
+     * AP-1, phone test 18: the Send button turned into a microphone / voice-record button (Google Messages and
+     * WhatsApp do this once the box is empty, so the message went): no Send button by its words, and a voice button
+     * in the box's row (or anywhere, when no box is read).
+     */
+    fun voiceInsteadOfSend(): Boolean {
+        val u = usable
+        if (u.any { isSend(it) }) return false
+        val box = u.filter { it.editable }.let { b -> b.firstOrNull { "focused" in it.flags } ?: b.lastOrNull() }
+        return u.any {
+            !it.editable && it.clickable && SentState.voiceLike(it.text, it.desc) &&
+                (box == null || (it.window == box.window && abs(it.y - box.y) <= ROW_PX))
+        }
+    }
+
+    /** AP-1, phone test 18: the item Maya may act on nearest to a point ([px] pixels at most each way), or null. */
+    fun near(x: Int, y: Int, px: Int = 60): Item? =
+        usable.filter { abs(it.x - x) <= px && abs(it.y - y) <= px }.minByOrNull { abs(it.x - x) + abs(it.y - y) }
+
     /** The dialer's call button (Call, Dial, Voice call), or null. */
     fun callButton(): Item? = usable.filter { !it.editable && isCall(it) }
         .maxByOrNull { score(it) }
