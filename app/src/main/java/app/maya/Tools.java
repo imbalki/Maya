@@ -4303,30 +4303,39 @@ final class Tools {
     }
 
     /**
-     * AG-1, AP-1, phone test 21: a new mail in Gmail with To, Subject and the words filled in (Android's mailto: link,
-     * ACTION_SENDTO, with EXTRA_EMAIL / EXTRA_SUBJECT / EXTRA_TEXT too), on the user's screen. Nothing is sent by this:
-     * Gmail's Send is pressed on the screen, where Maya's approval card asks (CommitGuard: an email send).
+     * AG-1, AP-1, phone test 21: a new mail in Gmail with To, Subject and the words filled in, on the user's screen.
+     * Nothing is sent by this: Gmail's Send is pressed on the screen, where Maya's approval card asks (CommitGuard: an
+     * email send). Phone test 22 (the words were missing: Gmail drops EXTRA_TEXT with some mailto: links): Android's
+     * share (ACTION_SEND, message/rfc822 then text/plain) pinned to Gmail with EXTRA_EMAIL = {address}, EXTRA_SUBJECT
+     * and EXTRA_TEXT first, then the mailto: link (MailTask.composeWays). Maya checks the words box afterwards.
      */
     private String composeMail(JSONObject a) throws Exception {
         String to = a.optString("to", "").trim();
         if (to.isEmpty()) return "Give the mail's address (to).";
         String subject = a.optString("subject", "");
         String body = a.optString("text", "");
-        Intent mail = new Intent(Intent.ACTION_SENDTO, Uri.parse(app.maya.lite.MailTask.mailUri(to, subject, body)))
-                .putExtra(Intent.EXTRA_EMAIL, new String[]{to})
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (!subject.isEmpty()) mail.putExtra(Intent.EXTRA_SUBJECT, subject);
-        if (!body.isEmpty()) mail.putExtra(Intent.EXTRA_TEXT, body);
         String pkg = a.optString("package", app.maya.lite.MailTask.GMAIL).trim();
-        Intent pinned = new Intent(mail).setPackage(pkg);
-        String err = startShare(pinned, pkg);
-        if (err != null) {
+        String opened = null;
+        String last = null;
+        for (app.maya.lite.MailTask.ComposeWay w : app.maya.lite.MailTask.composeWays(to, subject, body, pkg)) {
+            Intent mail = app.maya.lite.MailTask.SEND.equals(w.getAction())
+                    ? new Intent(Intent.ACTION_SEND).setType(w.getType())
+                    : new Intent(Intent.ACTION_SENDTO, Uri.parse(w.getUri()));
+            mail.putExtra(Intent.EXTRA_EMAIL, new String[]{to}).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (!subject.isEmpty()) mail.putExtra(Intent.EXTRA_SUBJECT, subject);
+            if (!body.isEmpty()) mail.putExtra(Intent.EXTRA_TEXT, body);
+            if (w.getPkg() != null) mail.setPackage(w.getPkg());
+            String err = startShare(mail, w.getPkg() == null ? "" : w.getPkg());
+            if (err == null) {
+                opened = w.getPkg();
+                break;
+            }
+            last = err;
             if (!err.startsWith("Not installed")) return err;
-            err = startShare(mail, "");
-            if (err != null) return "Not installed: no mail app on this phone takes a new mail.";
         }
+        if (opened == null && last != null) return "Not installed: no mail app on this phone takes a new mail.";
         Thread.sleep(1800);
-        return "Opened a new mail" + (err == null ? " in " + frontNameOr(pkg) : "") + " to " + to + " with the subject and the words filled in. Nothing is sent yet.";
+        return "Opened a new mail" + (opened != null ? " in " + frontNameOr(opened) : "") + " to " + to + " with the subject and the words filled in. Nothing is sent yet.";
     }
 
     /**

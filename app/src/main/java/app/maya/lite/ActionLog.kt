@@ -102,6 +102,19 @@ class ActionLog {
         return "$head\n\n$words"
     }
 
+    /**
+     * AG-1, phone test 22: the model's words without a sentence that contradicts Maya's record (for an answer whose
+     * record is shown another way, as a mail task's checklist).
+     */
+    fun wordsOnly(model: String): String {
+        if (list.isEmpty()) return model.trim()
+        val done = anyDone
+        return sentences(model).filterNot { s ->
+            if (done) DENIES.containsMatchIn(s) || CLAIMS.containsMatchIn(s) || s.equals("Done.", ignoreCase = true)
+            else CLAIMS.containsMatchIn(s) && !DENIES.containsMatchIn(s)
+        }.joinToString(" ").trim()
+    }
+
     companion object {
         /** One text message (an SMS, a WhatsApp message, or a Send pressed in another app). */
         private val MESSAGES = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SEND_TAP)

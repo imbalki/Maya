@@ -1,0 +1,147 @@
+package app.maya.lite
+
+/**
+ * AG-1, phone test 22 (Gmail task: the same picture sent twice on WhatsApp and a third share waiting, send_mail called
+ * about 15 times, the summary naming only the Keep note): what each step of a multi-step task came to in this run,
+ * recorded by Maya from its own checks (never the model's guess).
+ *
+ * - A step that worked ([State.DONE]) is never done again in the run: the same call is refused with [refusal].
+ * - A step that may have gone ([State.UNSURE]: Send was tapped but the screen didn't confirm it) isn't repeated
+ *   either, so nothing goes twice.
+ * - A step that failed [MAX_FAILS] times isn't tried again ([givenUp]).
+ * - [report] lists each step the task asked for as done or not done, for the run's final message.
+ *
+ * Pure, for JVM tests.
+ */
+class StepLedger {
+    enum class State { DONE, UNSURE, FAILED }
+
+    /** One step: [label] in plain words ("the picture sent to big friend on WhatsApp"), its [state], fails, the last why. */
+    data class Entry(val key: String, val label: String, val state: State, val fails: Int, val why: String)
+
+    /** A step the task asks for: its key, the words when it happened, and the words when it didn't. */
+    data class Wanted(val key: String, val doneText: String, val notText: String)
+
+    private val map = LinkedHashMap<String, Entry>()
+
+    val entries: List<Entry> get() = map.values.toList()
+
+    fun isEmpty(): Boolean = map.isEmpty()
+
+    fun state(key: String): State? = map[key]?.state
+
+    fun done(key: String): Boolean = map[key]?.state == State.DONE
+
+    fun fails(key: String): Int = map[key]?.fails ?: 0
+
+    fun why(key: String): String = map[key]?.why.orEmpty()
+
+    /** Failed [MAX_FAILS] times: not tried again. */
+    fun givenUp(key: String): Boolean = map[key]?.let { it.state == State.FAILED && it.fails >= MAX_FAILS } == true
+
+    /** Nothing more happens for this step in the run (it worked, may have gone, or was given up). */
+    fun settled(key: String): Boolean = map[key]?.let { it.state != State.FAILED || it.fails >= MAX_FAILS } == true
+
+    /** Records what the step came to. A step that worked stays worked (a later failure doesn't undo it). */
+    fun record(key: String, label: String, state: State, why: String = "") {
+        val old = map[key]
+        if (old?.state == State.DONE) return
+        if (old?.state == State.UNSURE && state == State.FAILED) return
+        val fails = (old?.fails ?: 0) + if (state == State.FAILED) 1 else 0
+        map[key] = Entry(key, label.ifBlank { old?.label ?: key }, state, fails, clean(why).ifEmpty { if (state == State.DONE) "" else old?.why.orEmpty() })
+    }
+
+    fun ok(key: String, label: String) = record(key, label, State.DONE)
+
+    fun failed(key: String, label: String, why: String) = record(key, label, State.FAILED, why)
+
+    fun unsure(key: String, label: String, why: String) = record(key, label, State.UNSURE, why)
+
+    /**
+     * Why the step with [key] isn't done again (it worked, may have gone, or failed twice), or null when it may go
+     * ahead. Starts with [PREFIX] so the run's repeat check counts it.
+     */
+    fun refusal(key: String): String? {
+        val e = map[key] ?: return null
+        return when {
+            e.state == State.DONE -> "$PREFIX ${e.label} is already done in this task. It isn't done again."
+            e.state == State.UNSURE -> "$PREFIX ${e.label} was tried and may have gone (${e.why.ifEmpty { "the screen didn't confirm it" }}). " +
+                "It isn't repeated, so nothing goes twice."
+            e.fails >= MAX_FAILS -> "$PREFIX ${e.label} didn't work twice (${e.why.ifEmpty { "no reason given" }}). It isn't tried again."
+            else -> null
+        }
+    }
+
+    /**
+     * The run's checklist for the steps the task asked for ([wanted], in the task's order): every step with
+     * [all], else only those that didn't happen. Each line says done or not done, with the reason where Maya has one.
+     */
+    fun report(wanted: List<Wanted>, all: Boolean, extraDone: (String) -> Boolean = { false }): List<String> = wanted.mapNotNull { w ->
+        val e = map[w.key]
+        when {
+            e?.state == State.DONE || extraDone(w.key) -> if (all) "\u2713 " + w.doneText else null
+            e?.state == State.UNSURE -> "? " + w.notText + ": it may have gone, but Maya couldn't confirm it" + (if (e.why.isBlank()) "." else " (" + e.why.trimEnd('.') + ").")
+            e != null -> "\u2717 " + w.notText + ": " + e.why.ifBlank { "it didn't work" }.trimEnd('.') + "."
+            else -> "\u2717 " + w.notText + ": " + NOT_TRIED + "."
+        }
+    }
+
+    companion object {
+        const val MAX_FAILS = 2
+        const val PREFIX = RepeatGuard.TOOLS_PREFIX
+        const val NOT_TRIED = "it wasn't done"
+
+        /** The heading over the checklist in the final message. */
+        const val HEAD = "What was asked:"
+
+        private fun clean(s: String): String = s.replace("\u200B", "").lineSequence().firstOrNull().orEmpty()
+            .removePrefix(RepeatGuard.TOOLS_PREFIX).trim().take(160)
+
+        /** The checklist block, or "" when [lines] is empty. */
+        @JvmStatic
+        fun block(lines: List<String>): String = if (lines.isEmpty()) "" else HEAD + "\n" + lines.joinToString("\n")
+    }
+}
+
+/**
+ * AG-1, phone test 22: the steps a multi-step task asks for, for the final message ([StepLedger.report]). A mail
+ * task's come from [MailTask.wanted]; other tasks' from their words (an SMS, a WhatsApp message, a call, a screenshot
+ * sent, a Keep note). Pure, for JVM tests.
+ */
+object TaskSteps {
+    const val SMS = "sms"
+    const val WHATSAPP = "whatsapp"
+    const val CALL = "call"
+    const val SCREENSHOT = "screenshot"
+    const val NOTE = "note"
+
+    private val SMS_WORD = Regex("""(?iu)(?<![\p{L}])(?:sms|text message|send (?:a |an )?text)(?![\p{L}])""")
+    private val SHOT_WORD = Regex("""(?iu)screen ?shot""")
+    private val WA_WORD = Regex("""(?iu)(?<![\p{L}])whats ?app(?![\p{L}])""")
+    private val CALL_WORD = Regex("""(?iu)(?<![\p{L}])(?:call|dial|ring)(?![\p{L}])""")
+    private val NOTE_WORD = Regex("""(?iu)(?<![\p{L}])(?:google\s+keep|keep\s+notes?|(?:save|make|take|add|create|write)\s+(?:a\s+|the\s+|this\s+|it\s+as\s+a\s+)?note)(?![\p{L}])""")
+    private val SEND_WORD = Regex("""(?iu)(?<![\p{L}])(?:send|share|message|text)(?![\p{L}])""")
+
+    /** The steps [task] asks for (empty for a price table or research: they have their own checks). */
+    @JvmStatic
+    fun wanted(task: String?): List<StepLedger.Wanted> {
+        val t = task?.trim().orEmpty()
+        if (t.isEmpty()) return emptyList()
+        if (MailTask.applies(t)) return MailTask.wanted(t)
+        if (PriceTable.wanted(t)) return emptyList()
+        val found = mutableListOf<Pair<Int, StepLedger.Wanted>>()
+        SMS_WORD.find(t)?.let { found += it.range.first to StepLedger.Wanted(SMS, "Sent the SMS.", "SMS not sent") }
+        val shot = SHOT_WORD.find(t)
+        val wa = WA_WORD.find(t)
+        if (shot != null && wa != null) found += shot.range.first to StepLedger.Wanted(SCREENSHOT, "Sent the screenshot on WhatsApp.", "Screenshot not sent")
+        if (wa != null && (shot == null || Regex("""(?iu)whats ?app\s+(?:message|text)|message\b.{0,40}whats ?app""").containsMatchIn(t)) &&
+            SEND_WORD.containsMatchIn(t)) found += wa.range.first to StepLedger.Wanted(WHATSAPP, "Sent the WhatsApp message.", "WhatsApp message not sent")
+        CALL_WORD.find(t)?.let { found += it.range.first to StepLedger.Wanted(CALL, "Placed the call.", "Call not placed") }
+        NOTE_WORD.find(t)?.let { found += it.range.first to StepLedger.Wanted(NOTE, "Saved the note.", "Note not saved") }
+        return found.sortedBy { it.first }.map { it.second }
+    }
+
+    /** A task is multi-step when it asks for two or more of these steps. */
+    @JvmStatic
+    fun multi(task: String?): Boolean = wanted(task).size >= 2
+}

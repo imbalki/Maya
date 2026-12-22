@@ -116,7 +116,9 @@ Actions:
   To line and Subject: "To" and "Subject"), named as the task says. Use that name ("file") in later steps; never take it again."""
     private const val RULE_MAIL = """- Mail: compose_mail first (the address exactly as the user typed it, the subject and the words from the task). Do the
   other steps the task puts before sending, in the task's order (Maya brings you back to the mail after them), then
-  send_mail as the last step. Never type the mail into Gmail yourself and never tap Gmail's Send: use send_mail."""
+  send_mail as the last step. Never type the mail into Gmail yourself and never tap Gmail's Send: use send_mail.
+  Each step runs once: a step that worked (the picture sent, the note saved, the mail written) is never done again.
+  Once the steps before sending are done, Maya presses Send itself; then use done."""
     // AG-1, phone test 14: Maya's own price table (prices checked on the page, links from the page) and its send
     private const val CLOUD_TABLE = """{"action":"search_store","store":"Flipkart"} opens the store's search for the product in Maya's browser; Maya reads the product cards and lists them above the page (P1, P2…: name, price, how it matches), best match first
 {"action":"add_row","store":"Flipkart","pick":"P1"} adds that product from Maya's list (its name, price and link come from the page)

@@ -189,6 +189,101 @@ object MailTask {
         return out
     }
 
+    // ------------------------------------------------------------------ phone test 22: the words, Send, the checklist
+
+    /** Keys of a mail task's steps in [StepLedger]. */
+    const val K_COMPOSE = "mail.compose"
+    const val K_REGION = "mail.region"
+    const val K_WHATSAPP = "mail.whatsapp"
+    const val K_KEEP = "mail.keep"
+    const val K_SEND = "mail.send"
+
+    /** The ledger key of a step before Send ([REGION], [WHATSAPP], [KEEP_NOTE]). */
+    @JvmStatic
+    fun key(step: String): String = when (step) {
+        REGION -> K_REGION
+        WHATSAPP -> K_WHATSAPP
+        KEEP_NOTE -> K_KEEP
+        else -> "mail.$step"
+    }
+
+    private val SEND_MAIL = Regex("""(?iu)(?<![\p{L}])send\s+(?:the\s+|a\s+|an\s+|this\s+|that\s+)?(?:e-?mail|mail|it)(?![\p{L}])|(?<![\p{L}])(?:e-?mail|mail)\s+(?:it\s+)?to\s+[\w.+\-]+@""")
+
+    /** Does [task] ask for the mail to be sent (not only written or drafted)? */
+    @JvmStatic
+    fun wantsSend(task: String?): Boolean = applies(task) && (THEN_SEND.containsMatchIn(task!!) || SEND_MAIL.containsMatchIn(task))
+
+    /**
+     * Phone test 22: the steps a mail task asks for, in its order, for the final checklist: the mail written (To,
+     * subject, words), the steps before Send, then Send (when the task asks to send).
+     */
+    @JvmStatic
+    fun wanted(task: String?): List<StepLedger.Wanted> {
+        if (!applies(task)) return emptyList()
+        val to = address(task) ?: "the address you typed"
+        val name = keepTitle(task) ?: "the picture"
+        val who = whatsAppContact(task) ?: "the contact"
+        val out = mutableListOf(StepLedger.Wanted(K_COMPOSE, "Wrote the mail to $to in Gmail (To, subject and words filled in).", "Mail not written in Gmail"))
+        for (s in before(task)) out += when (s) {
+            REGION -> StepLedger.Wanted(K_REGION, "Took the screenshot of only the To and subject lines ($name).", "Screenshot of the To and subject lines not taken")
+            WHATSAPP -> StepLedger.Wanted(K_WHATSAPP, "Sent the screenshot to $who on WhatsApp.", "Screenshot not sent to $who on WhatsApp")
+            KEEP_NOTE -> StepLedger.Wanted(K_KEEP, "Saved the Keep note \"$name\".", "Keep note \"$name\" not saved")
+            else -> StepLedger.Wanted(key(s), s, s)
+        }
+        if (wantsSend(task)) out += StepLedger.Wanted(K_SEND, "Sent the mail to $to from Gmail.", "Mail not sent")
+        return out
+    }
+
+    /**
+     * Phone test 22 (To and subject filled, the words not: Gmail drops EXTRA_TEXT with some mailto: links): how the new
+     * mail is opened, in order of preference. Android's share (ACTION_SEND, message/rfc822 then text/plain) pinned to
+     * Gmail, with EXTRA_EMAIL = {address}, EXTRA_SUBJECT and EXTRA_TEXT; then the mailto: link pinned to Gmail; then
+     * the mailto: link for any mail app.
+     */
+    data class ComposeWay(val action: String, val type: String?, val uri: String?, val pkg: String?)
+
+    const val SEND = "SEND"
+    const val SENDTO = "SENDTO"
+
+    @JvmStatic
+    fun composeWays(to: String, subject: String?, body: String?, pkg: String = GMAIL): List<ComposeWay> {
+        val uri = mailUri(to, subject, body)
+        return listOf(
+            ComposeWay(SEND, "message/rfc822", null, pkg),
+            ComposeWay(SEND, "text/plain", null, pkg),
+            ComposeWay(SENDTO, null, uri, pkg),
+            ComposeWay(SENDTO, null, uri, null),
+        )
+    }
+
+    private fun inGmail(s: LiteScreen, it: LiteScreen.Item): Boolean =
+        (s.windows.getOrNull(it.window)?.pkg ?: s.front?.pkg)?.startsWith(GMAIL) == true
+
+    /** Phone test 22: Gmail's box for the mail's words (its id "body", or "Compose email"), or null. */
+    @JvmStatic
+    fun bodyBox(s: LiteScreen): LiteScreen.Item? {
+        val boxes = s.items.filter { it.editable && inGmail(s, it) }
+        return boxes.firstOrNull { it.vid == "body" || it.vid.endsWith(":id/body") }
+            ?: boxes.firstOrNull { LiteScreen.norm(it.hint) == "compose email" || LiteScreen.norm(it.desc) == "compose email" ||
+                ("hint" in it.flags && LiteScreen.norm(it.text) == "compose email") }
+    }
+
+    /** Phone test 22: the mail's words show in Gmail's new mail (in its words box, or any box of it). */
+    @JvmStatic
+    fun bodyHas(s: LiteScreen, body: String?): Boolean {
+        val want = LiteScreen.norm(body ?: return true)
+        if (want.isEmpty()) return true
+        val box = bodyBox(s)
+        if (box != null) return "hint" !in box.flags && LiteScreen.norm(box.text).contains(want)
+        return s.items.any { it.editable && inGmail(s, it) && "hint" !in it.flags && LiteScreen.norm(it.text).contains(want) }
+    }
+
+    private val SENT_NOTE = setOf("sent", "sending", "sending…", "sending...", "message sent", "sent.")
+
+    /** Phone test 22: Gmail's "Sending…" / "Sent" notice (its bar at the bottom after Send) on this screen. */
+    @JvmStatic
+    fun sentNotice(s: LiteScreen): Boolean = s.items.any { inGmail(s, it) && !it.editable && LiteScreen.norm(it.text) in SENT_NOTE }
+
     // ------------------------------------------------------------------ Google Keep's note screen
 
     /** On Keep's screen: its title box (hint or words "Title"), or null. */
