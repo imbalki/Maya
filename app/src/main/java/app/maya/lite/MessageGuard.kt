@@ -107,6 +107,37 @@ object MessageGuard {
     const val ONE_MESSAGE = "BLOCKED by Maya: this task asks for one message and it already went (nothing was tapped " +
         "now). Use done and say it was sent."
 
+    /**
+     * AP-1, phone test 19b: Maya's phone tools read a send's button again right before the tap; another button there
+     * now (Google Messages swaps Send for a microphone once the message went) isn't tapped.
+     */
+    const val SEND_MOVED = "BLOCKED by Maya: the Send button changed just before the tap (it may have turned into a " +
+        "microphone because the message already went), so nothing was tapped. Read the screen: if the box is empty, " +
+        "the message went. Use done."
+
+    /** AP-1, phone test 19b: a Send tap Maya would have made again by its place, where another button is now. */
+    const val SEND_GONE = "BLOCKED by Maya: the Send button is no longer where it was (the app put another button in " +
+        "its place, so the message most likely went), and Maya didn't tap that spot. Use done."
+
+    /** Refusals that say the message already went (a send Maya recorded). */
+    private val RECORDED = listOf(ALREADY_SENT_EMPTY, ALREADY_SENT, ONE_MESSAGE)
+
+    /** Refusals that say the message most likely went (Send turned into something else). */
+    private val LIKELY = listOf(SentState.REFUSE_EXTRA, SEND_MOVED, SEND_GONE)
+
+    private fun has(text: String?, list: List<String>): Boolean {
+        val t = text?.trim() ?: return false
+        return list.any { t.contains(it.take(70)) }
+    }
+
+    /** AP-1, phone test 19b: a guard's answer says the message already went ("use done"): the run ends there. */
+    @JvmStatic
+    fun wentRefusal(text: String?): Boolean = has(text, RECORDED) || has(text, LIKELY)
+
+    /** The guard's answer rests on a send Maya recorded (not only on what the screen shows now). */
+    @JvmStatic
+    fun recordedRefusal(text: String?): Boolean = has(text, RECORDED)
+
     /** The note after a Send press that Maya confirmed (the box is empty now). */
     const val SENT_NOW = "SENT: the box is empty now, so the message went. It is done: don't press Send again and " +
         "don't open the contact. Use done, or do the rest of the task."

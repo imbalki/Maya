@@ -221,6 +221,17 @@ class LiteAgent(
                 if (stopped()) return stop()
                 // AG-1, phone test 11: out of time (or going round in loops): the answer with what was found
                 if (timeCapMs > 0 && now() - started >= timeCapMs) return wrapUp(earlierSafe, steps)
+                // AP-1, phone test 19b: an SMS Send was pressed and the phone's sent box now holds it: it went, the run
+                // ends here (the truth comes from the phone, not from the model)
+                if (!sent && !web) attempt?.let { a ->
+                    if (inSentBox(a, settle = false) == true) {
+                        provenSent(a)
+                        sent = true
+                        draft = null
+                        if (!SendTask.moreAfterSend(task)) return finish("")
+                        steps.removeLastOrNull()?.let { steps += it.copy(result = it.result + "\n" + SendTask.SENT_NOTE) }
+                    }
+                }
                 // AP-1, phone test 18: Send was pressed with the words in the box and the screen now shows the message
                 // gone (the box empty, the bubble with the words, or Send turned into a microphone): it went
                 if (!sent && unconfirmed != null && !web && look().let { noticeSent() }) {
@@ -286,6 +297,11 @@ class LiteAgent(
                 storeMisses = 0
                 if (action.notes.isNotBlank()) notes = LitePrompt.cut(forModelText(action.notes.trim()), LitePrompt.NOTES_CHARS)
                 if (action.kind == "done") {
+                    // AP-1, phone test 19b: a send that the phone shows went is recorded before the done is judged
+                    if (!sent && !web && (attempt != null || unconfirmed != null) && goneNow(settle = true)) {
+                        sent = true
+                        draft = null
+                    }
                     val why = when {
                         // (AP-1, phone test 14: a text that went is the task's result; a later step's failure doesn't undo it)
                         lastFailed && !admitsFailure(action.answer) && !(sent && !SendTask.moreAfterSend(task)) -> "failed"
@@ -348,6 +364,23 @@ class LiteAgent(
                 // press after the message went, and the contact's details in a text task, don't happen
                 val sendTap = target != null && isSendItem(target)
                 val typedBefore = if (sendTap) typedNow() else null
+                // AP-1, phone test 19b: Send again while an earlier press of these words isn't confirmed: the phone's
+                // sent box and the screen (after a moment) are read first; gone means the run ends, no second press
+                // (that press raced the app turning Send into a microphone)
+                if (sendTap && !sent && !web && !rechecked && (attempt != null || unconfirmed != null) && sameWords(typedBefore)) {
+                    rechecked = true
+                    if (goneNow(settle = true)) {
+                        sent = true
+                        draft = null
+                        if (!SendTask.moreAfterSend(task)) return finish("")
+                        steps += LitePrompt.Step(compact(action), SendTask.SENT_NOTE)
+                    } else {
+                        // (the screen was read again: the item numbers the model used are an older read's, so this
+                        // press doesn't happen; the model sees the newest list)
+                        steps += LitePrompt.Step(compact(action), SEND_RECHECK)
+                    }
+                    continue
+                }
                 val msgNo = if (opened == null) messageRefusal(action, target, sendTap, typedBefore) else null
                 val rkey = if (opened == null && msgNo == null) repeatKey(action, target) else null
                 val repeat = rkey?.let { repeats.check(it) }?.let { RepeatGuard.helperNote(it) }
@@ -383,6 +416,12 @@ class LiteAgent(
                 } else if (opened == null) repeatRefusals = 0
                 if (again == null && loop == null) record(action, out, target)
                 if (out.denied) return finish(saidNo())
+                // AP-1, phone test 19b: a guard said the message already went ("use done"): the run ends here, with
+                // what the phone shows (the model doesn't get the run back to wander and then say "nothing was sent")
+                if (!sent && !web && !SendTask.moreAfterSend(task) && MessageGuard.wentRefusal(out.text) &&
+                    (MessageGuard.recordedRefusal(out.text) || attempt != null || unconfirmed != null || sentMsgs.any || log.anyDone)) {
+                    return endAfterGone(out.text)
+                }
                 // AG-1, phone test 18: once the table went, the run ends here with Maya's own answer, built from the
                 // table's rows (the model takes no more steps, so it never takes over the share or retells the rows)
                 if (tableShared && out.sent && PriceTable.wanted(task)) return finish("")
@@ -707,7 +746,10 @@ class LiteAgent(
         // (phone test 16: the first step of a run reads the screen here, so its target is known too)
         val s = screen ?: look()
         return when (a.kind) {
-            "tap" -> if (a.args.has("id")) s.byId(a.args.optInt("id")) else null
+            // (phone test 19b: in a text task a tap by place is what is at that place, so its checks apply)
+            "tap" -> if (a.args.has("id")) s.byId(a.args.optInt("id"))
+            else if (TaskIntent.textOnly(task) && a.args.has("x") && a.args.has("y")) s.near(a.args.optInt("x"), a.args.optInt("y"))
+            else null
             "tap_text" -> s.find(a.args.optString("text"))
             else -> null
         }
@@ -776,7 +818,7 @@ class LiteAgent(
         if (target == null) return null
         val s = screen ?: return null
         val pkg = s.windows.getOrNull(target.window)?.pkg ?: s.front?.pkg
-        val node = app.maya.approvals.UiNode(text = target.text, desc = target.desc, editable = target.editable)
+        val node = app.maya.approvals.UiNode(id = target.vid.ifEmpty { null }, text = target.text, desc = target.desc, editable = target.editable)
         MessageGuard.detailsRefusal(task, pkg, listOf(node))?.let { return it }
         // AP-1, phone test 18: no microphone, voice-record, attach, emoji or camera button in a text task
         SentState.extraRefusal(task, pkg, listOf(node))?.let { return it }
@@ -793,14 +835,23 @@ class LiteAgent(
      */
     private fun confirmSendTap(target: LiteScreen.Item, typed: String?): Boolean {
         if (typed.isNullOrBlank()) return false
+        val pressedIn = screen?.windows?.getOrNull(target.window)?.pkg ?: screen?.front?.pkg
+        // AP-1, phone test 19b: an SMS Send press is an attempt the phone's sent box can prove
+        if (sendKind(pressedIn) == ActionLog.Kind.SMS) attempt = Attempt(typed, chatWith(screen) ?: lastTextTo, null, now() - 2_000L, null)
         // AP-1, phone test 18: a read right after the press can still show the words; Maya reads again before saying
         // they stayed, and a microphone where Send was means the message went
         if (afterSend(typed) == SentState.State.IN_BOX) {
             unconfirmed = Unconfirmed(typed, chatWith(screen) ?: lastTextTo, sendKind(screen?.windows?.getOrNull(target.window)?.pkg ?: screen?.front?.pkg), null)
+            val a = attempt
+            if (a != null && inSentBox(a, settle = true) == true) {
+                provenSent(a)
+                return true
+            }
             return false
         }
         val s = screen ?: return false
         unconfirmed = null
+        attempt = null
         val front = screen?.windows?.getOrNull(target.window)?.pkg ?: s.front?.pkg
         val who = chatWith(s) ?: lastTextTo
         val kind = when {
@@ -884,7 +935,15 @@ class LiteAgent(
                     val item = s.byId(x.getInt("id"))
                         ?: return Outcome("There's no item ${x.getInt("id")} on the screen now. Use an id or a label from the newest list.", failed = true)
                     guarded(item.label, s.front?.title ?: currentApp ?: "the app") { tapItem(item) }
-                } else plainStep(QuickTools.TAP, JSONObject().put("x", x.getInt("x")).put("y", x.getInt("y")), { tapFailed(it) })
+                } else {
+                    // AP-1, phone test 19b: in a text task, a tap by place is checked against what is there now (a
+                    // microphone, a call or attach button, the contact's details aren't tapped, whatever was there before)
+                    if (TaskIntent.textOnly(task)) {
+                        val now = look()
+                        now.near(x.getInt("x"), x.getInt("y"))?.let { there -> placeRefusal(there, now)?.let { return Outcome(it, failed = true) } }
+                    }
+                    plainStep(QuickTools.TAP, JSONObject().put("x", x.getInt("x")).put("y", x.getInt("y")), { tapFailed(it) })
+                }
             }
             "tap_text" -> {
                 val s = screen ?: look()
@@ -1415,6 +1474,7 @@ class LiteAgent(
      * that fails for any reason but the user's no, once more at its centre, as a finger does.
      */
     private fun tapItem(item: LiteScreen.Item): Outcome {
+        val wasSend = isSendItem(item)
         // AP-1, phone test 15: a text task never taps a call button (Guard refuses it too, whatever Always says)
         if (LiteScreen.callLike(item)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
         // AP-1, phone test 18: a text task never taps a microphone, voice-record, attach, emoji or camera button
@@ -1433,6 +1493,14 @@ class LiteAgent(
                 if (LiteScreen.callLike(there)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
             }
             if (LiteScreen.isSend(item) && now.voiceInsteadOfSend()) return Outcome(SentState.REFUSE_EXTRA, failed = true)
+            // AP-1, phone test 19b: a Send whose node is gone is never tapped again by its old place unless a Send button
+            // is still there (Google Messages puts the microphone where Send was once the message went)
+            if (wasSend) {
+                val s2 = now.sendButton()
+                if (s2 == null || kotlin.math.abs(s2.x - item.x) > 60 || kotlin.math.abs(s2.y - item.y) > 60) {
+                    return Outcome(MessageGuard.SEND_GONE, failed = true)
+                }
+            }
         }
         val r2 = use(QuickTools.TAP, JSONObject().put("x", item.x).put("y", item.y))
         return Outcome(r2, failed = tapFailed(r2), denied = userSaidNo(r2))
@@ -1669,23 +1737,33 @@ class LiteAgent(
         }
         val send = s.sendButton()
             ?: return Outcome(READ_MARK + "The message is typed, but Maya couldn't find the Send button. Use tap_text with its label.", failed = true)
+        // AP-1, phone test 19b: an SMS Send press is an attempt the phone's sent box can prove (from just before it)
+        val mine = if (!whatsapp) Attempt(text, who.label, who.number, now(), sendKey) else null
+        attempt = mine
         val t = tapItem(send)
-        if (t.denied) return t
+        if (t.denied) return t.also { attempt = null }
         val gone = Outcome(READ_MARK + "Sent to ${who.label}: \"$text\".", sent = true)
         // (the phone tools' own check after the tap: the box emptied)
-        if (!t.failed && t.text.contains(MessageGuard.SENT_NOW)) return gone.also { unconfirmed = null }
+        if (!t.failed && t.text.contains(MessageGuard.SENT_NOW)) return gone.also { unconfirmed = null; attempt = null }
         if (t.failed) {
             // AP-1, phone test 18: the tap's answer said no, but the message may have gone even so: only the screen
             // showing it gone (the bubble with the words and an empty box, or a microphone where Send was) counts
+            // AP-1, phone test 19b: or the phone's sent box holding it
             val now = look()
-            return if (SentState.shownAsSent(now, text)) gone.also { unconfirmed = null } else t
+            if (SentState.shownAsSent(now, text) || (mine != null && inSentBox(mine, settle = true) == true)) {
+                return gone.also { unconfirmed = null; attempt = null }
+            }
+            return t
         }
         // AP-1, phone test 18: a read right after Send can still show the words: read again before saying they stayed
         if (afterSend(text) == SentState.State.IN_BOX) {
+            // AP-1, phone test 19b: the phone's sent box is the truth (the screen can lag)
+            if (mine != null && inSentBox(mine, settle = true) == true) return gone.also { unconfirmed = null; attempt = null }
             unconfirmed = Unconfirmed(text, who.label, if (whatsapp) ActionLog.Kind.WHATSAPP else ActionLog.Kind.SMS, sendKey)
             return Outcome(READ_MARK + "Send was tapped, but the message is still in the box: it may not have gone.", failed = true)
         }
         unconfirmed = null
+        attempt = null
         return gone
     }
 
@@ -1728,6 +1806,7 @@ class LiteAgent(
         val s = screen ?: return false
         if (!MessageGuard.contactsPlace(s.front?.pkg) || !SentState.shownAsSent(s, u.words)) return false
         unconfirmed = null
+        attempt = null
         val at = now()
         val who = u.who ?: currentApp?.let { AppFinder.displayName(it) } ?: s.front?.title ?: "the app"
         log.add(if (u.who == null) ActionLog.Kind.SEND_TAP else u.kind, who, true, at = at)
@@ -1740,8 +1819,101 @@ class LiteAgent(
     /** AP-1, phone test 18: the refusal for a tap on a microphone, voice-record, attach, emoji or camera button. */
     private fun extraRefusal(item: LiteScreen.Item, s: LiteScreen?): String? {
         val pkg = s?.windows?.getOrNull(item.window)?.pkg ?: s?.front?.pkg
-        return SentState.extraRefusal(task, pkg, listOf(app.maya.approvals.UiNode(text = item.text, desc = item.desc,
-            editable = item.editable, clickable = item.clickable)))
+        return SentState.extraRefusal(task, pkg, listOf(app.maya.approvals.UiNode(id = item.vid.ifEmpty { null }, text = item.text,
+            desc = item.desc, editable = item.editable, clickable = item.clickable)))
+    }
+
+    /** AP-1, phone test 19b: the refusal for a tap by place on [there] in a text task (microphone, attach, call, details). */
+    private fun placeRefusal(there: LiteScreen.Item, s: LiteScreen): String? {
+        extraRefusal(there, s)?.let { return it }
+        if (LiteScreen.callLike(there)) TaskIntent.callRefusal(task)?.let { return it }
+        val pkg = s.windows.getOrNull(there.window)?.pkg ?: s.front?.pkg
+        return MessageGuard.detailsRefusal(task, pkg, listOf(app.maya.approvals.UiNode(id = there.vid.ifEmpty { null },
+            text = there.text, desc = there.desc, editable = there.editable)))
+    }
+
+    // ------------------------------------------------------------------ AP-1, phone test 19b: the truth from the phone
+
+    /** An SMS Send press not yet proven gone: its words, who (as the chat shows them), the number when known, when. */
+    private data class Attempt(val words: String, val who: String?, val number: String?, val at: Long, val key: String?)
+
+    private var attempt: Attempt? = null
+        set(v) {
+            if (v != null) rechecked = false
+            field = v
+        }
+
+    /** The screen was read again once before a second Send press for the pending attempt (the next press may go). */
+    private var rechecked = false
+
+    /** Does the box hold nothing, or the same words as the pending attempt (another press would be the same message)? */
+    private fun sameWords(typed: String?): Boolean {
+        val w = attempt?.words ?: unconfirmed?.words ?: return false
+        return typed.isNullOrBlank() || SendOnce.sameText(typed, w)
+    }
+
+    /**
+     * Is [a]'s SMS in the phone's sent box? With [settle], a "not yet" is read again a few times a moment apart (the
+     * row shows once the SMS app has sent it). Null: the sent box can't be read here.
+     */
+    private fun inSentBox(a: Attempt, settle: Boolean): Boolean? {
+        val since = SmsProof.since(a.at)
+        var r = phone.smsSent(a.number, a.words, since) ?: return null
+        if (r || !settle) return r
+        for (ms in SmsProof.SETTLE_MS) {
+            if (!waitUnlessStopped(ms)) return r
+            r = phone.smsSent(a.number, a.words, since) ?: return null
+            if (r) return true
+        }
+        return r
+    }
+
+    /** Records [a]'s SMS as sent: the phone's sent box holds it. */
+    private fun provenSent(a: Attempt) {
+        attempt = null
+        unconfirmed = null
+        val at = now()
+        val who = a.who ?: currentApp?.let { AppFinder.displayName(it) } ?: screen?.front?.title ?: "the app"
+        log.add(if (a.who == null) ActionLog.Kind.SEND_TAP else ActionLog.Kind.SMS, who, true, at = at)
+        sentMsgs.record(a.who, a.words, at)
+        a.key?.let { sendTries[it] = Outcome("Sent to $who: \"${a.words}\".", sent = true) }
+        emit(event("maya_step").put("text", "Sent to $who (it's in the phone's sent messages)."))
+    }
+
+    /**
+     * Did the pending message go, by what the phone shows: the sent box ([inSentBox]), else the screen read again (the
+     * box empty and the bubble, or a microphone where Send was). Recorded when it did.
+     */
+    private fun goneNow(settle: Boolean): Boolean {
+        // (not in the sent box, or it can't be read: the screen still counts, for an RCS chat message has no SMS row)
+        attempt?.let { a ->
+            if (inSentBox(a, settle) == true) {
+                provenSent(a)
+                return true
+            }
+        }
+        if (unconfirmed == null) {
+            val a = attempt ?: return false
+            unconfirmed = Unconfirmed(a.words, a.who, ActionLog.Kind.SMS, a.key)
+        }
+        if (settle) waitUnlessStopped(SEND_SETTLE_MS[0])
+        look()
+        return noticeSent()
+    }
+
+    /**
+     * AP-1, phone test 19b: a guard said the message already went: the run ends here. What the phone shows decides
+     * the answer (the sent box, then the screen); a refusal that rests on a send Maya recorded counts as sent.
+     */
+    private fun endAfterGone(said: String) {
+        if (!log.anyDone && !goneNow(settle = true) && MessageGuard.recordedRefusal(said)) {
+            val who = lastTextTo ?: chatWith(screen)
+            val app = currentApp?.let { AppFinder.displayName(it) } ?: screen?.front?.title ?: "the app"
+            val kind = if (who == null) ActionLog.Kind.SEND_TAP else sendKind(screen?.front?.pkg)
+            log.add(kind, if (kind == ActionLog.Kind.SEND_TAP) app else who!!, true, at = now())
+        }
+        if (log.anyDone) return finish("")
+        finish(NOT_IN_SENT_BOX)
     }
 
     /**
@@ -2004,7 +2176,8 @@ class LiteAgent(
             rows = table.all,
             pictures = pictures,
             sendWanted = shareWanted || msgWanted,
-            sent = if (shareWanted) tableShared else log.anyDone,
+            // (phone test 19b: a recorded send is done, never "not done")
+            sent = if (shareWanted) tableShared else (log.anyDone || sentMsgs.any),
             callWanted = callWanted,
             called = callPlaced,
             contact = (StoreResearch.contact(task) ?: p.contact),
@@ -2701,6 +2874,15 @@ class LiteAgent(
         /** AP-1, phone test 18: the waits (ms) before reading the box again after Send, while it still shows the words. */
         private val SEND_SETTLE_MS = longArrayOf(600L, 900L)
 
+        /** AP-1, phone test 19b: Send again before the last press was confirmed: the screen was read again first. */
+        const val SEND_RECHECK = "Not pressed: Send was already pressed for these words and Maya read the screen again " +
+            "to see whether they went. Look at the newest list: if the box is empty or the message shows in the chat, it " +
+            "went (use done); press Send only if the words are still in the box."
+
+        /** AP-1, phone test 19b: a guard saw Send turn into something else, but neither the phone nor the screen shows the message. */
+        const val NOT_IN_SENT_BOX = "Send was pressed for the message, but the phone doesn't show it among the messages " +
+            "that went, nor in the chat, so it may not have gone. Check the chat in Messages."
+
         /** AP-1, phone test 18: said after what went, when the user said no to a later step. */
         const val SAID_NO_AFTER = "You said no to the next step, so Maya stopped there."
 
@@ -3010,6 +3192,13 @@ interface LitePhone {
 
     /** The phone's default SMS app (its package), or null (tests, or none set). */
     fun defaultSmsApp(): String? = null
+
+    /**
+     * AP-1, phone test 19b: is [text] in the phone's sent SMS box, to [number] (null: any), dated [since] or later?
+     * True: found (the SMS went); false: the sent box was read and it isn't there (yet); null: Maya can't read it here
+     * (no permission and no shell helper, or tests): the screen decides instead.
+     */
+    fun smsSent(number: String?, text: String, since: Long): Boolean? = null
 
     /**
      * AG-1, phone test 12: ends the call in progress with Android's own call control (only where the user allowed

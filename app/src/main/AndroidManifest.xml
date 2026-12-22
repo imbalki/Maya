@@ -31,6 +31,9 @@
          first time, with Maya's own explanation first; refused: Maya taps the Phone or Messages app as before) -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- AP-1, phone test 19b: after an SMS send, Maya checks the phone's sent messages for that one text (the truth
+         comes from the phone, not the model); asked together with sending SMS -->
+    <uses-permission android:name="android.permission.READ_SMS" />
     <!-- "Answer calls for me" (off by default): who is calling, and answer, decline or text back from Maya -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />

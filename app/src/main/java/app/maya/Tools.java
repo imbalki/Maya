@@ -1534,8 +1534,11 @@ final class Tools {
             if (!empty(pane)) sb.append(" pane=\"").append(clip(pane)).append('"');
             // AG-1, phone test 18: WhatsApp's own ids (its compose box "entry", its Send "send"), so Maya finds them
             // whatever words they show
+            // AP-1, phone test 19b: and the id of a button with no words in any app (an unnamed microphone beside a
+            // message box is known by its id: mic, voice, record)
             String vid = n.getViewIdResourceName();
-            if (vid != null && n.getPackageName() != null && n.getPackageName().toString().startsWith("com.whatsapp")) {
+            if (vid != null && n.getPackageName() != null && (n.getPackageName().toString().startsWith("com.whatsapp")
+                    || (n.isClickable() && empty(text) && empty(desc)))) {
                 int k = vid.indexOf(":id/");
                 sb.append(" vid=\"").append(k >= 0 ? vid.substring(k + 4) : vid).append('"');
             }
@@ -2588,6 +2591,22 @@ final class Tools {
         return str(n.getPackageName()) + "|" + (label == null ? "" : label.replaceAll("\\p{Nd}+", "#"));
     }
 
+    /** Is the Send button that was checked ([aimed]) gone from under the finger now (another button, or none)? */
+    private boolean sendButtonMoved(AccessibilityNodeInfo n, int x, int y, String aimed) {
+        try {
+            if (n != null) {
+                if (!n.refresh() || !n.isVisibleToUser()) return true;
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                return !r.contains(x, y) || !java.util.Objects.equals(aimed, sameButton(n));
+            }
+            AccessibilityNodeInfo now = Guard.nodeAt(windows(), x, y);
+            return now == null || !java.util.Objects.equals(aimed, sameButton(now));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** This thread's tap put a card (or a first-use question) in front of the user: the screen may have moved on. */
     private static final ThreadLocal<Boolean> CARD_SHOWN = ThreadLocal.withInitial(() -> false);
 
@@ -2630,6 +2649,8 @@ final class Tools {
                     + "there on purpose, give x and y.";
         }
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
+        // AP-1, phone test 19b: what a Send tap aimed at, to check again just before the finger lands
+        String aimed = sameButton(n != null ? n : hit);
         CARD_SHOWN.set(false);
         String blocked = guard(n, hit);
         if (blocked != null) return blocked;
@@ -2653,6 +2674,12 @@ final class Tools {
                 if (now != null && Guard.offLimits(svc, now)) now = hit; // Maya's own panel still in the way: no verdict
                 if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
             }
+        }
+        // AP-1, phone test 19b (one SMS went, then a tap aimed at Send landed on the microphone Google Messages put in
+        // its place): a send's button is read again right before the tap; another button there now isn't tapped
+        if (PENDING_SEND.get() != null && sendButtonMoved(n, x, y, aimed)) {
+            PENDING_SEND.remove();
+            return app.maya.lite.MessageGuard.SEND_MOVED;
         }
         if (n != null || hit != null) used((n != null ? n : hit).getPackageName());
         String label = Guard.buttonLabel(n != null ? n : hit);
