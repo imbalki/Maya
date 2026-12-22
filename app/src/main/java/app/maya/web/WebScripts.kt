@@ -204,7 +204,8 @@ return 'OK';})(${jsString(text)},$submit)
         val u = url?.trim().orEmpty()
         if (u.isEmpty()) return null
         if (Regex("(?i)^https?://").containsMatchIn(u)) return if (webPage(u)) u else null
-        if (Regex("(?i)^[a-z][a-z0-9+.-]*:").containsMatchIn(u) && !Regex("(?i)^[a-z0-9.-]+\\.[a-z]{2,}(:\\d+)?(/|$)").containsMatchIn(u)) return null
+        // without a scheme: only a site's name with a dot ("amazon.in/s?k=ram"), never a bare word or another link
+        if (!Regex("(?i)^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}(:\\d+)?([/?#]\\S*)?$").matches(u)) return null
         val w = "https://$u"
         return if (webPage(w)) w else null
     }

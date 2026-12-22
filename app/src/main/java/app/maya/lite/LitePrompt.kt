@@ -340,7 +340,9 @@ Rules:
                     Action("scroll", a.put("direction", if (raw in setOf("up", "down", "left", "right")) raw else "down"))
                 }
             }
-            "open_url" -> (str(o, "url", "link", "address", "href", "text") ?: only)?.takeIf { it.startsWith("http") }
+            // AG-9, phone test 12: "amazon.in/s?k=ram" is a web address too (made whole: https://)
+            "open_url" -> (str(o, "url", "link", "address", "href", "text") ?: only)
+                ?.let { u -> if (u.startsWith("http")) u else app.maya.web.WebScripts.normalize(u) }
                 ?.let { Action(kd, a.put("url", it)) }
             "scroll" -> {
                 val raw = (str(o, "direction", "dir", "to") ?: only ?: "").lowercase()

@@ -93,7 +93,7 @@ class PhoneTest12Test {
         val p = Phone(home)
         p.on["web_open"] = { FallbackTest.AMAZON }
         val (_, a) = run(p, "Compare 16GB DDR4 RAM prices", listOf("""{"action":"open_url","url":"amazon.in/s?k=16gb+ddr4"}"""))
-        assertEquals("https://amazon.in/s?k=16gb+ddr4", p.all("web_open").single().getString("url"))
+        assertEquals("https://amazon.in/s?k=16gb+ddr4", p.all("web_open").single().getString("url")) // (made whole when read)
         assertFalse(p.names().contains("open_url"))
         assertTrue(a.inBrowser)
     }
