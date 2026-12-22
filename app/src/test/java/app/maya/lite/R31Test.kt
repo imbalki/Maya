@@ -283,7 +283,9 @@ class R31Test {
         assertEquals(1, p.count("compose_mail")) // (never a second mail)
         val log = p.calls.filter { it.first != "read_screen" && it.first != "wait" }.joinToString("\n") { it.first + " " + it.second }
         assertTrue(log, p.calls.any { it.first == "press" && it.second.optString("button") == "recents" })
-        assertTrue(log, p.taps(3) >= 1) // (Gmail's card, not its small icon)
+        // (Gmail's card, never its small icon or Clear all: back after WhatsApp and again after the Keep note)
+        assertEquals(log, 2, p.taps(3))
+        assertEquals(log, 2, p.presses("recents"))
         assertFalse(p.calls.any { it.first == "open_app" && it.second.optString("app").contains("Gmail", true) }) // (not Gmail's icon)
         assertTrue(r.steps().toString(), r.steps().any { it.contains("from the phone's recent apps") })
         assertTrue(r.result, r.result.contains("\u2713 Sent the mail to kris@example.com from Gmail."))

@@ -3061,8 +3061,11 @@ class LiteAgent(
     /** AG-1, phone test 23/24: how often Drafts was tried in this run (twice at most). */
     private var draftTries = 0
 
-    /** r31: how often the mail was looked for on the Recents screen in this run (twice at most). */
+    /** r31: how often the mail was looked for on the Recents screen in this run ([MAX_RECENTS] at most). */
     private var recentsTries = 0
+
+    /** r31: the mail is left for WhatsApp and for Keep (and once more each, at most): six returns from Recents a run. */
+    private val MAX_RECENTS = 6
 
     /**
      * r31: the mail back from the phone's Recents screen: Recents, then Gmail's card (the one naming the mail first; at
@@ -3070,7 +3073,7 @@ class LiteAgent(
      * or swiped away there. When none brings it back, Recents is left with Back. True when the mail is open.
      */
     private fun mailFromRecents(): Boolean {
-        if (web || recentsTries >= 2 || stopped()) return false
+        if (web || recentsTries >= MAX_RECENTS || stopped()) return false
         recentsTries++
         var tried = 0
         while (tried < 3 && !stopped()) {
