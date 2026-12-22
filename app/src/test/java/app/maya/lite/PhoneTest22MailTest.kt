@@ -109,7 +109,7 @@ class PhoneTest22MailTest {
         assertTrue(MailTask.wantsSend(TASK))
         assertFalse(MailTask.wantsSend("Draft a mail to kris@example.com with subject Hi"))
         assertTrue(MailTask.wantsSend("Send a mail to kris@example.com saying hi"))
-        assertTrue(MailTask.wantsSend("Mail kris@example.com saying hi"))
+        assertTrue(MailTask.wantsSend("Email kris@example.com saying hi"))
         assertFalse(MailTask.wantsSend("Draft a mail to kris@example.com saying hi"))
     }
 
