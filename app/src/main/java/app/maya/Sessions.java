@@ -8,6 +8,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import app.maya.lite.ChatRemask;
 import java.util.List;
 import java.util.UUID;
 
@@ -392,12 +393,12 @@ final class Sessions {
         dir = new java.io.File(c.getFilesDir(), "chats");
         dir.mkdirs();
         // AP-1, phone test 15: chats saved before this build's masking are masked again, once (see ChatRemask)
-        remask = sp.getInt(PREF_REMASK, 0) < app.maya.lite.ChatRemask.VERSION;
+        remask = sp.getInt(PREF_REMASK, 0) < ChatRemask.VERSION;
         boolean older = load(); // chats from before Linux tools were per chat
         if (remask) {
             remask = false;
             save(); // (the chats that changed have no fingerprint: written again)
-            sp.edit().putInt(PREF_REMASK, app.maya.lite.ChatRemask.VERSION).apply();
+            sp.edit().putInt(PREF_REMASK, ChatRemask.VERSION).apply();
         }
         if (all.isEmpty()) create(Prefs.backend(c));
         String cur = sp.getString("current", null);
@@ -902,7 +903,7 @@ final class Sessions {
             boolean masked = false;
             if (remask) {
                 try {
-                    masked = app.maya.lite.ChatRemask.remask(o);
+                    masked = ChatRemask.remask(o);
                 } catch (Exception ignored) { // (read as it was: shown as it was saved)
                 }
             }
