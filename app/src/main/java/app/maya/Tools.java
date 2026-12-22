@@ -1128,6 +1128,7 @@ final class Tools {
     /** A chat's run starts: its count starts again. */
     static void runStarted(String chat) {
         steps.remove(chat);
+        app.maya.lite.MessageGuard.runStarted(chat); // AP-1, phone test 16: nothing went yet in this run
         Routines.runStarted(chat);
     }
 
@@ -2581,6 +2582,7 @@ final class Tools {
     private static final ThreadLocal<Boolean> CARD_SHOWN = ThreadLocal.withInitial(() -> false);
 
     private String tap(JSONObject a, boolean longPress) throws Exception {
+        PENDING_SEND.remove();
         AccessibilityNodeInfo n = node(a);
         int x, y;
         if (n != null) {
@@ -2596,7 +2598,7 @@ final class Tools {
                 AccessibilityNodeInfo target = clickableAncestor(n, longPress);
                 boolean ok = target != null && target.performAction(longPress
                         ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
-                if (ok) return "Clicked element via accessibility action.";
+                if (ok) return "Clicked element via accessibility action." + sentCheck();
                 // AG-1, phone test 9: the clickable parent that shows on screen, tapped in its middle as a finger does
                 Rect pr = new Rect();
                 if (target != null) target.getBoundsInScreen(pr);
@@ -2653,9 +2655,12 @@ final class Tools {
         String before = beforeAction();
         boolean ok = gesture(p, longPress ? 700 : 60);
         String done = (ok ? (longPress ? "Long-pressed" : "Tapped") : "Gesture was cancelled at") + " (" + x + ", " + y + ")." + note;
-        if (!ok) return done + " Call read_screen to see the result.";
+        if (!ok) {
+            PENDING_SEND.remove();
+            return done + " Call read_screen to see the result.";
+        }
         String after = afterAction(before, 1200);
-        return done + (after.isEmpty() ? " Call read_screen to see the result." : after);
+        return done + (after.isEmpty() ? " Call read_screen to see the result." : after) + sentCheck();
     }
 
     // ------------------------------------------------------------- did the action do anything?
@@ -2842,6 +2847,10 @@ final class Tools {
             if (n == null || Guard.isMaya(n) || onKeyboard(n)) continue;
             String no = TaskIntent.tapRefusal(task, Guard.targetNodes(n));
             if (no != null) return no;
+            // AP-1, phone test 16 (after the SMS went Maya opened the contact's details): a text task never opens
+            // the contact's details, info or profile, nor the Contacts app
+            no = app.maya.lite.MessageGuard.detailsRefusal(task, str(n.getPackageName()), Guard.targetNodes(n));
+            if (no != null) return no;
         }
         // phone test 11: the keyboard's own Enter or Send key, while a messaging app's box has the focus, sends the
         // message as Enter would: the same card (an unnamed key is not taken for Enter)
@@ -2860,17 +2869,63 @@ final class Tools {
             if (!inWeb(field) && Guard.searchField(field) && !Guard.browser(svc, field.getPackageName())) return NOT_A_COMMIT;
             CharSequence typed = field.isShowingHintText() ? null : field.getText();
             Commit c = CommitGuard.enterCommit(fpkg, typed == null ? null : typed.toString(), Guard.uiNodes(field), money);
-            return c == null ? NOT_A_COMMIT : approveCommit(c, money);
+            return c == null ? NOT_A_COMMIT : approveSend(c, money, task);
         }
         for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
             if (n == null || Guard.isMaya(n)) continue;
             String pkg = str(n.getPackageName());
             boolean money = pkg != null && Guard.moneyApp(svc, pkg);
             Commit c = CommitGuard.classify(pkg, Guard.targetNodes(n), Guard.uiNodes(n), money);
-            if (c != null) return approveCommit(c, money);
+            if (c != null) return approveSend(c, money, task);
             if (hit == null || hit.equals(target)) break;
         }
         return NOT_A_COMMIT;
+    }
+
+    /**
+     * AP-1, phone test 16 (the SMS went, then Send was pressed twice more): a message that already went in this run
+     * is never pressed again (an empty box, the same words to the same person, or a one-message task); otherwise the
+     * card ({@link #approveCommit}). A send that may go ahead is kept for the tap, which checks afterwards that the
+     * box emptied ({@link #sentCheck}).
+     */
+    private String approveSend(Commit c, boolean money, String task) throws InterruptedException {
+        String chat = McpServer.CALLER_CHAT.get();
+        boolean text = c.getKind() == CommitKind.SEND_TEXT;
+        if (text && chat != null) {
+            String again = app.maya.lite.MessageGuard.forChat(chat).refusal(task, c.getRecipient(), c.getText());
+            if (again != null) return again;
+        }
+        String r = approveCommit(c, money);
+        if (r == null && text && chat != null && c.getText() != null && !c.getText().trim().isEmpty()) PENDING_SEND.set(c);
+        return r;
+    }
+
+    /** AP-1, phone test 16: the send this thread's tap is about to make (set by approveSend, read after the tap). */
+    private static final ThreadLocal<Commit> PENDING_SEND = new ThreadLocal<>();
+
+    /**
+     * AP-1, phone test 16: after a Send tap, did the message go? The box emptied (or no longer holds the words): it
+     * is recorded for this run, and the agent is told it's done. Still in the box: the agent is told to look first.
+     * Empty when no send was pending or the box can't be read.
+     */
+    private String sentCheck() {
+        Commit c = PENDING_SEND.get();
+        PENDING_SEND.remove();
+        String chat = McpServer.CALLER_CHAT.get();
+        if (c == null || chat == null) return "";
+        try {
+            Thread.sleep(400);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        AccessibilityNodeInfo box = findFocusedInput();
+        if (box == null) return "";
+        CharSequence now = box.isShowingHintText() ? null : box.getText();
+        String left = now == null ? "" : now.toString().trim();
+        String words = c.getText().trim();
+        if (!left.isEmpty() && app.maya.lite.SendOnce.sameText(left, words)) return " " + app.maya.lite.MessageGuard.STILL_IN_BOX;
+        app.maya.lite.MessageGuard.forChat(chat).record(c.getRecipient(), words, System.currentTimeMillis());
+        return " " + app.maya.lite.MessageGuard.SENT_NOW;
     }
 
     /**

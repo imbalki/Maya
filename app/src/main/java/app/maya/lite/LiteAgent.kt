@@ -49,6 +49,8 @@ class LiteAgent(
     private val now: () -> Long = { System.currentTimeMillis() },
     /** AG-1, phone test 16: waits [Long] ms before a model request is tried again (tests give their own). */
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
+    /** AP-1, phone test 16: a time as the summary says it ("12:10 PM"). */
+    private val clockText: (Long) -> String = { java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(it)) },
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -309,9 +311,14 @@ class LiteAgent(
                 val target = tapTarget(action)
                 // AG-1, phone test 15: the same step (the same tool on the same target) again and again, or back and
                 // forth between two: not done, the model is told (a different step always goes ahead)
-                val rkey = if (opened == null) repeatKey(action, target) else null
+                // AP-1, phone test 16 (Send pressed three times for one SMS, then the contact's details opened): a Send
+                // press after the message went, and the contact's details in a text task, don't happen
+                val sendTap = target != null && isSendItem(target)
+                val typedBefore = if (sendTap) typedNow() else null
+                val msgNo = if (opened == null) messageRefusal(action, target, sendTap, typedBefore) else null
+                val rkey = if (opened == null && msgNo == null) repeatKey(action, target) else null
                 val repeat = rkey?.let { repeats.check(it) }?.let { RepeatGuard.helperNote(it) }
-                val loop = opened ?: repeat
+                val loop = opened ?: msgNo ?: repeat
                 val again = if (callPlaced) afterCall(action) else null
                 lastWho = null
                 val out = if (loop != null) Outcome(loop) else again ?: try {
@@ -338,11 +345,26 @@ class LiteAgent(
                     calcKey(action, target, out)
                 }
                 // (the phone tools' own repeat check refused it: counted the same way)
-                if (repeat != null || out.text.trim().startsWith(RepeatGuard.TOOLS_PREFIX)) {
+                if (repeat != null || msgNo != null || out.text.trim().startsWith(RepeatGuard.TOOLS_PREFIX)) {
                     if (++repeatRefusals >= 2) return wrapUp(earlierSafe, steps, RepeatGuard.FINAL_CALL, RepeatGuard.STOPPED_HEAD)
                 } else if (opened == null) repeatRefusals = 0
-                if (again == null && loop == null && record(action, out, target)) sent = true
+                if (again == null && loop == null) record(action, out, target)
                 if (out.denied) return finish("Stopped: you said no.")
+                // AP-1, phone test 16: the model's own Send press counts only once the box emptied; then a one-message
+                // task ends there (no more presses, no detours), else the model is told it went
+                var looked = false
+                if (sendTap && again == null && loop == null && !out.failed) {
+                    looked = true
+                    if (confirmSendTap(target!!, typedBefore)) {
+                        sent = true
+                        if (!SendTask.moreAfterSend(task)) return finish("")
+                        val last = steps.removeAt(steps.size - 1)
+                        steps += last.copy(result = last.result + "\n" + MessageGuard.SENT_NOW)
+                    } else if (!typedBefore.isNullOrBlank()) {
+                        val last = steps.removeAt(steps.size - 1)
+                        steps += last.copy(result = last.result + "\n" + MessageGuard.STILL_IN_BOX)
+                    }
+                }
                 lastFailed = out.failed
                 lastWhy = out.text
                 if (out.sent) sent = true
@@ -369,7 +391,7 @@ class LiteAgent(
                 if (action.kind != "ask_ok" && action.kind != "add_row") acted++
                 // the screen as it is after this step: what the model sees next, and what its numbers mean
                 // (add_row only writes Maya's table: the screen is as it was)
-                if (action.kind != "ask_ok" && action.kind != "read_screen" && action.kind != "add_row" && !out.read && loop == null) {
+                if (!looked && action.kind != "ask_ok" && action.kind != "read_screen" && action.kind != "add_row" && !out.read && loop == null) {
                     if (web) lookPage() else look()
                 }
                 // AG-1, phone test 16: words typed in WhatsApp for a send task (a share in progress until Send goes)
@@ -645,8 +667,9 @@ class LiteAgent(
 
     /** The item a tap or tap_text is about to press on the newest read (not in the browser), or null. */
     private fun tapTarget(a: LitePrompt.Action): LiteScreen.Item? {
-        if (web) return null
-        val s = screen ?: return null
+        if (web || (a.kind != "tap" && a.kind != "tap_text")) return null
+        // (phone test 16: the first step of a run reads the screen here, so its target is known too)
+        val s = screen ?: look()
         return when (a.kind) {
             "tap" -> if (a.args.has("id")) s.byId(a.args.optInt("id")) else null
             "tap_text" -> s.find(a.args.optString("text"))
@@ -655,29 +678,99 @@ class LiteAgent(
     }
 
     /**
-     * Records what a call, text or screenshot step came to (and a Send or Call button the model tapped itself in an
-     * app). True when that tap sent a message (the run counts it as sent).
+     * Records what a call, text or screenshot step came to (and a Call button the model tapped itself in an app). A
+     * Send the model tapped itself is recorded once Maya saw the box empty ([confirmSendTap], phone test 16).
      */
-    private fun record(a: LitePrompt.Action, out: Outcome, target: LiteScreen.Item?): Boolean {
+    private fun record(a: LitePrompt.Action, out: Outcome, target: LiteScreen.Item?) {
         val ok = out.sent && !out.failed && !out.denied
         val why = if (ok) "" else plain(out.text).lineSequence().firstOrNull().orEmpty()
         val who = lastWho ?: a.args.optString("contact")
         when (a.kind) {
-            "call" -> log.add(ActionLog.Kind.CALL, who, ok, why)
-            "send_sms" -> log.add(ActionLog.Kind.SMS, who, ok, why)
-            "whatsapp" -> log.add(ActionLog.Kind.WHATSAPP, who, ok, why)
+            "call" -> log.add(ActionLog.Kind.CALL, who, ok, why, if (ok) now() else 0L)
+            "send_sms" -> log.add(ActionLog.Kind.SMS, who, ok, why, if (ok) now() else 0L)
+            "whatsapp" -> log.add(ActionLog.Kind.WHATSAPP, who, ok, why, if (ok) now() else 0L)
             // (a "screenshot of the table" went as share_table, which records its own sends)
             "send_screenshot" -> if (!(PriceTable.tableShot(task) && !table.isEmpty())) log.add(ActionLog.Kind.SCREENSHOT, who, ok, why)
-            "tap", "tap_text" -> if (target != null && !out.failed && !out.denied) {
+            "tap", "tap_text" -> if (target != null && !out.failed && !out.denied && !isSendItem(target) && LiteScreen.isCall(target)) {
                 val app = currentApp?.let { AppFinder.displayName(it) } ?: screen?.front?.title ?: "the app"
-                if (LiteScreen.isSend(target)) {
-                    log.add(ActionLog.Kind.SEND_TAP, app, true)
-                    return true
-                }
-                if (LiteScreen.isCall(target)) log.add(ActionLog.Kind.CALL_TAP, app, true)
+                log.add(ActionLog.Kind.CALL_TAP, app, true)
             }
         }
-        return false
+    }
+
+    // ------------------------------------------------------------------ AP-1, phone test 16: one press of Send
+
+    /** What went in this run: Maya's own sends and the Send presses after which the box was empty. */
+    private val sentMsgs = SentMessages()
+
+    /** Who the run's newest text went (or was going) to, as the chat shows them. */
+    private var lastTextTo: String? = null
+
+    /** A Send button (by its words; in a text task also the unnamed icon beside the box). */
+    private fun isSendItem(t: LiteScreen.Item): Boolean =
+        LiteScreen.isSend(t) || (TaskIntent.textOnly(task) && screen?.sendButton()?.id == t.id)
+
+    /** The words in the message box on the newest read (null: none, or only its hint). */
+    private fun typedNow(): String? = screen?.textBox()?.takeIf { "hint" !in it.flags }?.text?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Who the open chat is with: its title, unless that is the app's own name. */
+    private fun chatWith(s: LiteScreen?): String? {
+        val title = s?.front?.title?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val app = currentApp?.let { LiteScreen.norm(AppFinder.displayName(it)) }
+        val t = LiteScreen.norm(title)
+        if (t == app || t in APP_TITLES) return null
+        return title
+    }
+
+    /**
+     * Why this step doesn't happen in a message task, or null: another Send after the message went
+     * ([SentMessages.refusal]); the contact's details, info or profile, the chat's title (which opens them) or the
+     * Contacts app in a text task; Messages opened for an SMS before Maya's own send_sms was tried.
+     */
+    private fun messageRefusal(a: LitePrompt.Action, target: LiteScreen.Item?, sendTap: Boolean, typed: String?): String? {
+        if (web) return null
+        if (sendTap) return sentMsgs.refusal(task, chatWith(screen) ?: lastTextTo, typed)
+        if (!TaskIntent.textOnly(task)) return null
+        if (a.kind == "open_app") {
+            val name = a.args.optString("name")
+            if (MessageGuard.contactsName(name)) return MessageGuard.DETAILS_REFUSAL
+            if (MessageGuard.smsAppName(name) && MessageGuard.smsTask(task) && sendTries.isEmpty() && !sentMsgs.any) return MessageGuard.USE_SEND_SMS
+            return null
+        }
+        if (target == null) return null
+        val s = screen ?: return null
+        val pkg = s.windows.getOrNull(target.window)?.pkg ?: s.front?.pkg
+        val node = app.maya.approvals.UiNode(text = target.text, desc = target.desc, editable = target.editable)
+        MessageGuard.detailsRefusal(task, pkg, listOf(node))?.let { return it }
+        // (the chat's title at the top opens the contact's details in Messages and WhatsApp)
+        val title = s.front?.title
+        if (MessageGuard.contactsPlace(pkg) && !target.editable && title != null && target.y < TITLE_BAND_PX &&
+            LiteScreen.norm(target.label).isNotEmpty() && LiteScreen.norm(target.label) == LiteScreen.norm(title)) return MessageGuard.DETAILS_REFUSAL
+        return null
+    }
+
+    /**
+     * After the model's own Send press: the box no longer holds the words it held ([typed]): the message went. It is
+     * recorded (an SMS or WhatsApp message to the chat's person where Maya can tell, else a Send in the app).
+     */
+    private fun confirmSendTap(target: LiteScreen.Item, typed: String?): Boolean {
+        if (typed.isNullOrBlank()) return false
+        val s = look()
+        if (s.boxHolds(typed)) return false
+        val front = screen?.windows?.getOrNull(target.window)?.pkg ?: s.front?.pkg
+        val who = chatWith(s) ?: lastTextTo
+        val kind = when {
+            who == null -> ActionLog.Kind.SEND_TAP
+            front != null && front.contains("whatsapp") -> ActionLog.Kind.WHATSAPP
+            app.maya.approvals.CommitGuard.appKind(front) == app.maya.approvals.CommitGuard.AppKind.SMS -> ActionLog.Kind.SMS
+            else -> ActionLog.Kind.SEND_TAP
+        }
+        val app = currentApp?.let { AppFinder.displayName(it) } ?: s.front?.title ?: "the app"
+        val at = now()
+        log.add(kind, if (kind == ActionLog.Kind.SEND_TAP) app else who!!, true, at = at)
+        sentMsgs.record(who, typed, at)
+        emit(event("maya_step").put("text", if (who != null) "Sent to $who." else "Sent."))
+        return true
     }
 
     /** After the call was placed: another call, or the Phone app again, isn't done (the model is told why). */
@@ -1340,7 +1433,10 @@ class LiteAgent(
         (sendTries[once] ?: sendTries.entries.firstOrNull { SendOnce.same(it.key, once) }?.value)
             ?.let { return SendOnce.again(it, who.label) }
         reachedSend = false
+        lastTextTo = who.label
         val out = sendTextOnce(who, text, whatsapp, kind)
+        // AP-1, phone test 16: what went is kept, so a Send pressed afterwards in the app is refused
+        if (out.sent && !out.failed) sentMsgs.record(who.label, text, now())
         // (a try that stopped before the user's card, e.g. a number without its country code, may be given again)
         if (out.sent || out.denied || reachedSend) sendTries[once] = out
         return out
@@ -2128,7 +2224,11 @@ class LiteAgent(
         val words = if (table.isEmpty()) answer else PriceTable.stripTables(answer)
         // AG-1, AP-1, phone test 14: never markup in the chat, and phone numbers by their last 4 digits (but the
         // user's own); Maya's table (its links) is added after
-        var text = forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
+        // AP-1, phone test 16: a task that asked for one message ends with one line from Maya's own record ("Sent an
+        // SMS to big friend at 12:10 PM."), never the model's words (which said "sent" and "not sent" together)
+        val one = if (table.isEmpty() && !SendTask.moreAfterSend(task)) log.oneLine(clockText) else null
+        var text = one?.let { forModelText(it) }
+            ?: forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
         if (!table.isEmpty()) {
             relabel()
             // AG-1, phone test 17: the bio (name, what it is, key specs) above the table, the store pages' pictures after
@@ -2159,6 +2259,13 @@ class LiteAgent(
     private fun event(type: String) = JSONObject().put("type", type).put("maya_session", session)
 
     companion object {
+        /** AP-1, phone test 16: how far down the screen (pixels) a chat's title bar reaches. */
+        private const val TITLE_BAND_PX = 400
+
+        /** Window titles that name an app or a list, not the person a chat is with. */
+        private val APP_TITLES = setOf("whatsapp", "messages", "messaging", "message", "chats", "new message",
+            "new conversation", "start chat", "select contact", "send to", "conversations", "sms")
+
         /** How the chat knows a step is the phone's (ChatHub's TOOL_PREFIX). */
         const val TOOL_PREFIX = "mcp__phone__"
 
