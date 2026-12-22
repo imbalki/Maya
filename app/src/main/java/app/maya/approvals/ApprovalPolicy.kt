@@ -27,7 +27,18 @@ enum class Choice { ALWAYS, NEVER }
  * (its own contacts lookup), so a rule stored under the name also covers the chat that shows only the number, and the
  * other way round.
  */
-data class Contact @JvmOverloads constructor(val app: String?, val name: String, val number: String? = null) {
+data class Contact @JvmOverloads constructor(
+    val app: String?,
+    val name: String,
+    val number: String? = null,
+    /**
+     * Phone test 13: other names saved under the same number (the Narzo had "big friend" and "My Jio" on one number):
+     * a rule stored under any of them is this contact's rule. Filled in by [ContactFix.enrich] from the phone's contacts.
+     */
+    val aliases: List<String> = emptyList(),
+    /** Phone test 13: the contact's other numbers (from the phone's contacts), besides [number]. */
+    val numbers: List<String> = emptyList(),
+) {
     /** The name as compared: case, width, spacing, emoji and a trailing message count ("Asha (2)") don't matter. */
     val key: String get() = normName(name)
 
@@ -36,6 +47,12 @@ data class Contact @JvmOverloads constructor(val app: String?, val name: String,
 
     /** The number's digits ([number], else a name that is itself a number), or null. */
     val digits: String? get() = Channels.digits(number) ?: Channels.digits(name)
+
+    /** Every number of this contact, as digits (the one given first), the same number counted once. */
+    val allDigits: List<String> get() = Channels.distinctNumbers(listOfNotNull(digits) + numbers.mapNotNull { Channels.digits(it) })
+
+    /** The name and every alias, as compared. */
+    val keys: List<String> get() = (listOf(key) + aliases.map { normName(it) }).filter { it.isNotEmpty() }.distinct()
 
     companion object {
         @JvmStatic
@@ -47,6 +64,29 @@ data class Contact @JvmOverloads constructor(val app: String?, val name: String,
             // count); a name of emoji alone keeps them
             val words = base.replace(Regex("""[^\p{L}\p{N}\p{M} ]"""), " ").trim().replace(Regex("""\s+"""), " ")
             return words.ifEmpty { base }
+        }
+
+        /** Phone test 13: a name the screen cut short ("Big Frien...", "Big Frien…"). */
+        @JvmStatic
+        fun cutShort(s: String?): Boolean {
+            val t = s?.trim() ?: return false
+            return t.endsWith("...") || t.endsWith("\u2026")
+        }
+
+        /** The part of a cut-short name before its dots, as compared ("big frien"); null when [s] isn't cut short. */
+        @JvmStatic
+        fun shortKey(s: String?): String? {
+            if (!cutShort(s)) return null
+            val k = normName(s!!.trim().trimEnd('.', '\u2026', ' '))
+            return k.takeIf { it.length >= 3 }
+        }
+
+        /** Does the compared name [key] go with the stored or read name [name] (equal, or [name] cut short of it)? */
+        @JvmStatic
+        fun nameFits(name: String, key: String): Boolean {
+            if (key.isEmpty()) return false
+            val short = shortKey(name)
+            return if (short != null) key.startsWith(short) else normName(name) == key
         }
     }
 }
@@ -91,6 +131,14 @@ object Channels {
         return d.takeIf { it.length in 7..15 }
     }
 
+    /** Numbers as digits, the same number (by [sameNumber]) counted once, in order. */
+    @JvmStatic
+    fun distinctNumbers(all: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        for (n in all) if (out.none { sameNumber(it, n) }) out += n
+        return out
+    }
+
     /** One number either way: the last 10 digits (or all of the shorter one, 7 at least) are the same. */
     @JvmStatic
     fun sameNumber(a: String?, b: String?): Boolean {
@@ -100,7 +148,10 @@ object Channels {
     }
 }
 
-/** A stored rule, as Settings lists it. [number]: the contact's number when Maya knew it (phone test 12). */
+/**
+ * A stored rule, as Settings lists it. [number]: the contact's number when Maya knew it (phone test 12), or several,
+ * comma-separated (phone test 13: every number the contact has in the phone's contacts).
+ */
 data class ContactRule @JvmOverloads constructor(
     val kind: ActionKind,
     val choice: Choice,
@@ -109,28 +160,119 @@ data class ContactRule @JvmOverloads constructor(
     val createdAt: Long,
     val number: String? = null,
 ) {
-    /** The same kind, the same channel, and the same contact by name or by number. */
+    /** Every number of the rule as digits ([number]'s, else a name that is itself a number). */
+    val numbers: List<String>
+        get() = Channels.distinctNumbers(
+            (number?.split(',').orEmpty().mapNotNull { Channels.digits(it) }).ifEmpty { listOfNotNull(Channels.digits(name)) },
+        )
+
+    /**
+     * The same kind, the same channel, and the same contact (AP-6, phone test 13): by number first (when the rule and
+     * the contact both have numbers, they decide: two "Ravi"s with different numbers are two people), then by name or
+     * any other name saved under the contact's number, a name the screen cut short ("Big Frien...") matching by its
+     * start.
+     */
     fun matches(kind: ActionKind, c: Contact): Boolean {
         if (this.kind != kind || Channels.of(app) != c.channel) return false
-        val k = Contact.normName(name)
-        if (k.isNotEmpty() && k == c.key) return true
-        return Channels.sameNumber(Channels.digits(number) ?: Channels.digits(name), c.digits)
+        val mine = numbers
+        val theirs = c.allDigits
+        if (mine.isNotEmpty() && theirs.isNotEmpty()) return mine.any { m -> theirs.any { Channels.sameNumber(m, it) } }
+        if (c.keys.any { Contact.nameFits(name, it) }) return true
+        // the screen cut the contact's name short, and the rule has the whole name
+        val short = Contact.shortKey(c.name)
+        return short != null && Contact.normName(name).startsWith(short)
     }
 
     /** The same rule slot (a later answer replaces it). */
-    fun sameSlot(o: ContactRule): Boolean = matches(o.kind, Contact(o.app, o.name, o.number))
+    fun sameSlot(o: ContactRule): Boolean = matches(o.kind, Contact(o.app, o.name, null, emptyList(), o.numbers))
 
     /**
-     * This rule as it replaces [old] ones in its slot: a later answer given where only the number showed keeps the
-     * contact's name (Settings lists it by name, and a chat titled with the name still matches), and the number is
-     * kept from before when this answer had none.
+     * This rule as it replaces [old] ones in its slot: a later answer given where only the number showed (or a name
+     * cut short) keeps the contact's whole name (Settings lists it by name, and a chat titled with the name still
+     * matches), and the numbers known before are kept with this answer's.
      */
     fun mergedWith(old: List<ContactRule>): ContactRule {
         val same = old.filter { it.sameSlot(this) }
         if (same.isEmpty()) return this
-        val named = if (Channels.digits(name) != null) same.firstOrNull { Channels.digits(it.name) == null }?.name else null
-        val num = number ?: same.firstNotNullOfOrNull { it.number ?: Channels.digits(it.name) }
-        return copy(name = named ?: name, number = num)
+        val weak = Channels.digits(name) != null || Contact.cutShort(name)
+        val named = if (weak) same.firstOrNull { Channels.digits(it.name) == null && !Contact.cutShort(it.name) }?.name else null
+        val nums = Channels.distinctNumbers(numbers + same.flatMap { it.numbers })
+        return copy(name = named ?: name, number = nums.joinToString(",").ifEmpty { null })
+    }
+}
+
+/**
+ * Phone test 13: the phone's contacts, as the approval rules need them. Android's lives in [PhoneContactBook]; tests
+ * give their own. Empty answers when Maya may not read contacts.
+ */
+interface ContactBook {
+    /** Can contacts be read now (the permission)? */
+    fun ready(): Boolean
+
+    /** Contacts whose name contains [query], as (name, number). */
+    fun byName(query: String): List<Pair<String, String>>
+
+    /** The names saved under this number. */
+    fun byNumber(number: String): List<String>
+}
+
+/**
+ * AP-6, phone test 13: a contact as Maya read it (a name the screen cut short, a name without its number, a number
+ * that two contacts share) made whole from the phone's contacts, so a rule is stored under the contact's full name
+ * and numbers and matches by number first. Pure apart from [ContactBook].
+ */
+object ContactFix {
+    /** [c] with its whole name (when cut short and one contact starts so), its numbers and its other names. */
+    @JvmStatic
+    fun enrich(c: Contact, book: ContactBook?): Contact {
+        if (book == null || !runCatching { book.ready() }.getOrDefault(false)) return c
+        return runCatching {
+            var name = c.name
+            var nums = c.allDigits
+            val short = Contact.shortKey(c.name)
+            if (short != null) {
+                val rows = book.byName(c.name.trim().trimEnd('.', '\u2026', ' '))
+                    .filter { Contact.normName(it.first).startsWith(short) }
+                val people = rows.map { it.first.trim() }.distinctBy { Contact.normName(it) }
+                if (people.size == 1) {
+                    name = people[0]
+                    nums = Channels.distinctNumbers(nums + rows.mapNotNull { Channels.digits(it.second) })
+                }
+            } else if (Channels.digits(c.name) == null) {
+                val k = Contact.normName(c.name)
+                val rows = book.byName(c.name.trim()).filter { Contact.normName(it.first) == k }
+                // the numbers of one contact (two different people under one name add none: the name decides)
+                val found = Channels.distinctNumbers(rows.mapNotNull { Channels.digits(it.second) })
+                if (rows.map { it.first.trim() }.distinct().size == 1) nums = Channels.distinctNumbers(nums + found)
+            }
+            val aliases = nums.flatMap { book.byNumber(it) }.map { it.trim() }.filter { it.isNotEmpty() }
+                .distinctBy { Contact.normName(it) }.filter { Contact.normName(it) != Contact.normName(name) }
+            // a contact read only as its number takes the one name saved under it (the rule is listed by name)
+            var others = aliases
+            if (Channels.digits(name) != null && aliases.size == 1) {
+                name = aliases[0]
+                others = emptyList()
+            }
+            val first = nums.firstOrNull()
+            c.copy(name = name, number = first ?: c.number, numbers = nums.drop(1), aliases = (c.aliases + others).distinct())
+        }.getOrDefault(c)
+    }
+
+    /** Does this stored rule need fixing (a name cut short, or no number)? */
+    @JvmStatic
+    fun needsFix(r: ContactRule): Boolean = Contact.cutShort(r.name) || r.numbers.isEmpty()
+
+    /**
+     * Phone test 13 (the WhatsApp Always was saved as "Big Frien..." and never matched): an old rule with its whole
+     * name and numbers from the phone's contacts. The rule as it was when nothing surer is found.
+     */
+    @JvmStatic
+    fun fixRule(r: ContactRule, book: ContactBook?): ContactRule {
+        if (!needsFix(r)) return r
+        val e = enrich(Contact(r.app, r.name, null, emptyList(), r.numbers), book)
+        val nums = e.allDigits
+        val name = if (Contact.cutShort(r.name) && !Contact.cutShort(e.name)) e.name else r.name
+        return r.copy(name = name, number = nums.joinToString(",").ifEmpty { r.number })
     }
 }
 
@@ -180,12 +322,35 @@ class MemoryRuleStore : RuleStore {
  */
 class ApprovalPolicy @JvmOverloads constructor(
     private val store: RuleStore,
+    /** Phone test 13: the phone's contacts, to make a contact whole (full name, numbers, other names); null in tests. */
+    private val book: ContactBook? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    @Volatile
+    private var migrated = false
+
+    /**
+     * Phone test 13: rules stored before (a name cut short like "Big Frien...", no number) get the contact's whole
+     * name and numbers, once contacts can be read.
+     */
+    private fun migrate() {
+        if (migrated || book == null || !runCatching { book.ready() }.getOrDefault(false)) return
+        migrated = true
+        for (r in store.all()) {
+            if (!ContactFix.needsFix(r)) continue
+            val fixed = ContactFix.fixRule(r, book)
+            if (fixed != r && store.remove(r)) store.put(fixed)
+        }
+    }
+
+    /** The request's contact made whole from the phone's contacts (ContactFix). */
+    private fun whole(request: ApprovalRequest): Contact? = request.contact?.let { ContactFix.enrich(it, book) }
+
     // AP-1, AP-3, AP-6: request.toolArgs is deliberately never looked at
     fun decide(request: ApprovalRequest): Decision {
-        val c = request.contact
-        if (!canStoreRule(request.kind) || c == null || c.key.isEmpty()) return Decision.ASK
+        if (!canStoreRule(request.kind) || request.contact == null || request.contact.key.isEmpty()) return Decision.ASK
+        migrate()
+        val c = whole(request) ?: return Decision.ASK
         // Never wins over Always if a file somehow holds both
         val rules = store.all().filter { it.matches(request.kind, c) }
         if (rules.any { it.choice == Choice.NEVER }) return Decision.BLOCK
@@ -203,24 +368,30 @@ class ApprovalPolicy @JvmOverloads constructor(
      * Only this time and No.
      */
     fun answer(request: ApprovalRequest, answer: Answer): Decision {
-        val c = request.contact
-        val lasting = offersContactAnswers(request) && c != null
+        val lasting = offersContactAnswers(request)
+        // phone test 13: stored under the contact's whole name and every number it has
+        val c = if (lasting) whole(request) else request.contact
         return when (answer) {
             Answer.ONLY_THIS_TIME -> Decision.ALLOW
             Answer.NO -> Decision.BLOCK
             Answer.ALWAYS_WITH_CONTACT -> {
-                if (lasting) store.put(ContactRule(request.kind, Choice.ALWAYS, c!!.app, c.name.trim(), clock(), c.digits))
+                if (lasting) store.put(ContactRule(request.kind, Choice.ALWAYS, c!!.app, c.name.trim(), clock(), numbersOf(c)))
                 Decision.ALLOW
             }
             Answer.NEVER -> {
-                if (lasting) store.put(ContactRule(request.kind, Choice.NEVER, c!!.app, c.name.trim(), clock(), c.digits))
+                if (lasting) store.put(ContactRule(request.kind, Choice.NEVER, c!!.app, c.name.trim(), clock(), numbersOf(c)))
                 Decision.BLOCK
             }
         }
     }
 
+    private fun numbersOf(c: Contact): String? = c.allDigits.joinToString(",").ifEmpty { null }
+
     /** For Settings: every stored choice, newest first. */
-    fun rules(): List<ContactRule> = store.all().filter { canStoreRule(it.kind) }
+    fun rules(): List<ContactRule> {
+        migrate()
+        return store.all().filter { canStoreRule(it.kind) }
+    }
 
     /** For Settings: remove one choice; texts to that contact ask again. */
     fun remove(rule: ContactRule): Boolean = store.remove(rule)

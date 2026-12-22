@@ -925,6 +925,24 @@ class LiteAgent(
         who.stop?.let { return it }
         lastWho = who.label
         val kind = if (whatsapp) CommsKind.WHATSAPP else CommsKind.SMS
+        // AP-1, phone test 13 (send_sms was called 4 times and went round a chooser): one try per text and person in a
+        // task; a second call gets what the first came to, so a text never goes twice and the task never loops
+        val once = SendOnce.key(kind.name, who.number, text)
+        sendTries[once]?.let { return SendOnce.again(it, who.label) }
+        reachedSend = false
+        val out = sendTextOnce(who, text, whatsapp, kind)
+        // (a try that stopped before the user's card, e.g. a number without its country code, may be given again)
+        if (out.sent || out.denied || reachedSend) sendTries[once] = out
+        return out
+    }
+
+    /** The text's card was answered yes (or their Always): from here on a try counts (SendOnce). */
+    private var reachedSend = false
+
+    /** Phone test 13: what each text of this task came to (SendOnce.key), so it's tried once. */
+    private val sendTries = mutableMapOf<String, Outcome>()
+
+    private fun sendTextOnce(who: Who, text: String, whatsapp: Boolean, kind: CommsKind): Outcome {
         var intl: String? = null
         if (whatsapp) {
             intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
@@ -942,6 +960,7 @@ class LiteAgent(
             else -> Unit
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        reachedSend = true
         if (!whatsapp) {
             val line = phone.line(CommsKind.SMS)
             if (line.ready) {
@@ -965,6 +984,15 @@ class LiteAgent(
             }
         }
         val url = if (whatsapp) WhatsAppLink.build(intl!!, text)!! else "smsto:" + who.number + "?body=" + enc(text)
+        if (!whatsapp && phone.defaultSmsApp() != null) {
+            // phone test 13: the default SMS app itself, on the user's screen (smsto: also offered WhatsApp in a chooser)
+            if (hidden) {
+                use("use_real_screen", JSONObject().put("why", "the message is sent on the user's screen, where they see it"))
+                hidden = false
+                if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+            }
+            if (phone.openSms(who.number, text) == true) return pressSend(text, whatsapp = false, who = who)
+        }
         var opened = use("open_url", JSONObject().put("url", url))
         if (whatsapp && stepFailed(opened)) {
             // WhatsApp's web link opens the same chat where its own link isn't handled
@@ -982,6 +1010,11 @@ class LiteAgent(
             opened = use("open_url", JSONObject().put("url", url))
             if (stepFailed(opened)) return Outcome("The chat didn't open on your screen: $opened", failed = true)
         }
+        return pressSend(text, whatsapp, who)
+    }
+
+    /** The conversation is open with the words (or the box empty): types them where needed and taps Send once. */
+    private fun pressSend(text: String, whatsapp: Boolean, who: Who): Outcome {
         var s = look()
         if (whatsapp && s.front?.pkg?.contains("whatsapp") == false && !s.unreadable) {
             return Outcome(READ_MARK + "WhatsApp didn't open its chat (${s.front?.title ?: s.front?.pkg}). Is WhatsApp installed and set up?", failed = true)
@@ -1155,7 +1188,8 @@ class LiteAgent(
     private fun resolve(contact: String): Who? {
         val c = contact.trim()
         // AP-6, phone test 12: a number given as such still finds its contact (the user's Always for them applies)
-        if (looksLikeNumber(c)) return Who(phone.nameFor(c), ContactMatch.digits(c))
+        // phone test 13: of two contacts on one number, the name the user typed ("big friend", not "My Jio")
+        if (looksLikeNumber(c)) return Who(ContactMatch.preferName(phone.namesFor(c), task), ContactMatch.digits(c))
         return when (val m = ContactMatch.pick(c, phone.contacts(c))) {
             ContactMatch.Match.None -> null
             is ContactMatch.Match.One -> Who(m.name, m.number)
@@ -1500,6 +1534,19 @@ interface LitePhone {
 
     /** AP-6, phone test 12: the contact saved under this number, or null (none, or contacts not allowed). */
     fun nameFor(number: String): String? = null
+
+    /** Phone test 13: every contact name saved under this number (two contacts can share one). */
+    fun namesFor(number: String): List<String> = listOfNotNull(nameFor(number))
+
+    /**
+     * AP-1, phone test 13 (smsto: opened a Messages / WhatsApp chooser): opens the phone's default SMS app itself on the
+     * conversation with [number], the words filled in, on the user's screen (no chooser). Null when Maya can't here
+     * (tests, no default SMS app): the smsto: link as before.
+     */
+    fun openSms(number: String, text: String): Boolean? = null
+
+    /** The phone's default SMS app (its package), or null (tests, or none set). */
+    fun defaultSmsApp(): String? = null
 
     /**
      * AG-1, phone test 12: ends the call in progress with Android's own call control (only where the user allowed

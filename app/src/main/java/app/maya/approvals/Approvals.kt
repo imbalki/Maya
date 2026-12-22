@@ -13,7 +13,8 @@ object Approvals {
 
     @JvmStatic
     fun policy(c: Context): ApprovalPolicy = instance ?: synchronized(this) {
-        instance ?: ApprovalPolicy(ContactRuleFile(File(File(c.applicationContext.filesDir, "approvals"), "contact_choices.txt")))
+        instance ?: ApprovalPolicy(ContactRuleFile(File(File(c.applicationContext.filesDir, "approvals"), "contact_choices.txt")),
+            PhoneContactBook(c)) // phone test 13: rules by the contact's whole name and numbers
             .also { instance = it }
     }
 

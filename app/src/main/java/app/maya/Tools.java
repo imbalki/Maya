@@ -3915,7 +3915,8 @@ final class Tools {
     }
 
     private JSONObject screenshotOnce() throws Exception {
-        return picture(grabScreen());
+        // AP-1, phone test 13: keys, tokens, card numbers and phone numbers blacked out before a model sees the picture
+        return picture(ShotRedact.redactNow(svc, grabScreen(), 1f, true));
     }
 
     /** The real screen as a bitmap (the bubble let through meanwhile); throws when Android gives none. */
@@ -3978,6 +3979,9 @@ final class Tools {
                 Thread.sleep(1100);
                 full = grabScreen();
             }
+            // AP-1, phone test 13: a key or token on the screen never leaves in the picture (phone numbers stay: the
+            // user asked for this screenshot)
+            full = ShotRedact.redactNow(svc, full, 1f, false);
         }
         String name = "Maya_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date()) + ".jpg";
         ByteArrayOutputStream jpg = new ByteArrayOutputStream();

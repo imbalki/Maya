@@ -47,6 +47,12 @@ object ContactMatch {
         if (people.isEmpty()) return Match.None
         if (people.size == 1) return Match.One(people[0].first, people[0].second)
         val q = norm(query)
+        // phone test 13: two contacts saved under one number ("big friend" and "My Jio") are one person: the name the
+        // user typed, else the first
+        if (people.map { same(it.second) }.distinct().size == 1) {
+            val name = preferName(people.map { it.first }, query) ?: people[0].first
+            return Match.One(name, people.first { it.first == name }.second)
+        }
         val exact = people.filter { norm(it.first) == q }
         if (exact.size == 1) return Match.One(exact[0].first, exact[0].second)
         // one person whose whole words are the query ("Ravi" in "Ravi Kumar", not in "Ravindra")
@@ -56,6 +62,23 @@ object ContactMatch {
             if (byWord.size == 1) return Match.One(byWord[0].first, byWord[0].second)
         }
         return Match.Many(if (exact.size > 1) exact else people)
+    }
+
+    /**
+     * Phone test 13 (the card named "My Jio" though the user asked for "big friend", both saved under one number):
+     * of the names saved under one number, the one the user's own words name (whole words, the longest first), else
+     * the first; null when there are none.
+     */
+    @JvmStatic
+    fun preferName(names: List<String>, said: String?): String? {
+        val clean = names.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (clean.size <= 1) return clean.firstOrNull()
+        val words = " " + norm(said.orEmpty()).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim() + " "
+        val hit = clean.sortedByDescending { it.length }.firstOrNull { n ->
+            val k = norm(n).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            k.isNotEmpty() && words.contains(" $k ")
+        }
+        return hit ?: clean.first()
     }
 
     /** One number however it was written: "+91 98765 43210", "098765 43210" and "9876543210" are the same. */

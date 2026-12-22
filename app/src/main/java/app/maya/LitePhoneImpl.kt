@@ -239,7 +239,32 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         return SmsSend.send(c, number, text, sim?.toIntOrNull())
     }
 
-    private fun defaultSmsApp(): String? = try {
+    /** Phone test 13: every name saved under the number (two contacts can share one; Maya then prefers the typed one). */
+    override fun namesFor(number: String): List<String> = app.maya.approvals.PhoneContactBook.namesFor(c, number)
+
+    /**
+     * AP-1, phone test 13: the default SMS app on the conversation with [number], the words filled in, with
+     * ACTION_SENDTO aimed at that one app (smsto: alone opened a chooser with WhatsApp in it).
+     */
+    override fun openSms(number: String, text: String): Boolean? {
+        val pkg = defaultSmsApp() ?: return null
+        val i = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
+            .putExtra("sms_body", text)
+            .setPackage(pkg)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            c.startActivity(i)
+            Thread.sleep(1500) // (the conversation opens; the next read sees it)
+            true
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (e: Exception) { // (no such screen in that app: the smsto: link)
+            null
+        }
+    }
+
+    override fun defaultSmsApp(): String? = try {
         Telephony.Sms.getDefaultSmsPackage(c)
     } catch (e: Exception) {
         null

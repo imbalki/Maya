@@ -702,7 +702,11 @@ final class Guard {
             AccessibilityNodeInfo x = q.poll();
             if (x == null) continue;
             each.accept(x);
-            for (int i = 0; i < x.getChildCount() && i < 60; i++) q.add(x.getChild(i));
+            // phone test 13: a child Android can't give (low memory) is null, and ArrayDeque refuses null
+            for (int i = 0; i < x.getChildCount() && i < 60; i++) {
+                AccessibilityNodeInfo ch = x.getChild(i);
+                if (ch != null) q.add(ch);
+            }
         }
     }
 

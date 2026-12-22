@@ -15,8 +15,11 @@ import org.json.JSONObject;
 
 /**
  * "View steps" for a chat's runs: each phone action an agent took (the chat's step line, its result) with a small
- * screenshot just after it, and the run's time and outcome. Kept in Maya's own storage for the chat's last 3 runs,
- * deleted with the chat, never for an incognito chat. Screens an app protects come out black.
+ * screenshot just after it, and the run's time and outcome. Kept in Maya's own storage for the chat's last 3 runs and
+ * 7 days at most (phone test 13), deleted with the chat, never for an incognito chat. Screens an app protects come out
+ * black. AP-1, phone test 13: keys, tokens, card numbers and phone numbers (all but their last 4 digits) are blacked
+ * out of each picture before it is saved (ShotRedact), and a lock, password or PIN screen, or one Maya can't read, is
+ * kept as a plain placeholder. These pictures are only shown on the Steps screen: none is ever sent to a model.
  */
 final class StepLog {
     /** Steps kept per run (a runaway can't fill the phone), and screenshots: the latest ones (space). */
@@ -35,12 +38,20 @@ final class StepLog {
         return new File(c.getFilesDir(), "steps/" + chat);
     }
 
+    /** A run folder whose pictures were masked (phone test 13); older folders' pictures are deleted. */
+    private static final String MASKED = "masked";
+
     static void runStarted(Context c, Sessions.Session s) {
         current.remove(s.id);
         counts.remove(s.id);
+        prune(c);
         if (s.incognito) return;
         File d = new File(dir(c, s.id), String.valueOf(System.currentTimeMillis()));
         if (!d.mkdirs()) return;
+        try {
+            Linux.write(new File(d, MASKED), "1");
+        } catch (Exception ignored) {
+        }
         current.put(s.id, d);
         File[] runs = dir(c, s.id).listFiles();
         if (runs != null && runs.length > KEEP_RUNS) {
@@ -78,6 +89,37 @@ final class StepLog {
         } catch (Exception ignored) { // (none yet, or a line cut off)
         }
         return out;
+    }
+
+    /**
+     * Phone test 13: runs older than ShotMask.KEEP_DAYS go, with their pictures, and pictures saved before they were
+     * masked (a run folder without the MASKED mark) are deleted (their steps' words stay).
+     */
+    static void prune(Context c) {
+        try {
+            File[] chats = new File(c.getFilesDir(), "steps").listFiles();
+            if (chats == null) return;
+            long now = System.currentTimeMillis();
+            for (File chat : chats) {
+                File[] runs = chat.listFiles();
+                if (runs == null) continue;
+                java.util.List<String> names = new java.util.ArrayList<>();
+                for (File r : runs) names.add(r.getName());
+                java.util.Set<String> old = new java.util.HashSet<>(app.maya.lite.ShotMask.expiredRuns(names, now));
+                for (File r : runs) {
+                    if (current.containsValue(r)) continue; // (a run in progress)
+                    if (old.contains(r.getName())) {
+                        Linux.deleteTree(r);
+                        continue;
+                    }
+                    if (r.isDirectory() && !new File(r, MASKED).exists()) {
+                        File[] shotsIn = r.listFiles((f, n) -> n.endsWith(".jpg"));
+                        if (shotsIn != null) for (File f : shotsIn) f.delete();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     static void deleteChat(Context c, String chat) {
@@ -118,19 +160,33 @@ final class StepLog {
         });
     }
 
-    /** A small JPEG of the screen, a moment after the action (the screen needs it to settle). */
+    /**
+     * A small JPEG of the screen, a moment after the action (the screen needs it to settle), with its secrets and phone
+     * numbers blacked out (phone test 13). The screen's items are read just before and just after the screenshot, so a
+     * secret that moves meanwhile is still covered.
+     */
     private static void shoot(MayaService svc, String chat, File out) {
         try {
             Thread.sleep(600);
             if (Background.on(svc, chat) && Background.displayOf(chat) != Display.DEFAULT_DISPLAY) {
                 // a background chat's steps happen on its own display: the picture comes from there
+                int id = Background.displayOf(chat);
+                ShotRedact.Reading before = ShotRedact.read(svc, id);
                 byte[] jpg = Background.frame(svc, chat, SHORT_SIDE, 60);
-                if (jpg != null) try (FileOutputStream o = new FileOutputStream(out)) {
-                    o.write(jpg);
-                }
+                if (jpg == null) return;
+                ShotRedact.Reading after = ShotRedact.read(svc, id);
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inMutable = true;
+                Bitmap pic = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length, o);
+                if (pic == null) return;
+                int dw = ShotRedact.displayWidth(svc, id);
+                keep(pic, before, after, dw > 0 ? (float) pic.getWidth() / dw : -1f, out);
                 return;
             }
+            ShotRedact.Reading before = ShotRedact.read(svc, Display.DEFAULT_DISPLAY);
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<Bitmap> got = new java.util.concurrent.atomic.AtomicReference<>();
+            float[] scaleOut = {1f};
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult r) {
@@ -143,11 +199,9 @@ final class StepLog {
                             hw.recycle();
                             Bitmap small = Bitmap.createScaledBitmap(full,
                                     Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true);
-                            try (FileOutputStream o = new FileOutputStream(out)) {
-                                small.compress(Bitmap.CompressFormat.JPEG, 60, o);
-                            }
-                            if (small != full) small.recycle(); // (at once, as in Tools.picture: one a step adds up)
-                            full.recycle();
+                            scaleOut[0] = (float) small.getWidth() / full.getWidth(); // picture pixels per screen pixel
+                            if (small != full) full.recycle(); // (at once, as in Tools.picture: one a step adds up)
+                            got.set(small);
                         }
                     } catch (Exception ignored) {
                     }
@@ -160,7 +214,32 @@ final class StepLog {
                 }
             });
             done.await(3, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (Exception ignored) {
+            Bitmap small = got.get();
+            if (small == null) return;
+            ShotRedact.Reading after = ShotRedact.read(svc, Display.DEFAULT_DISPLAY);
+            keep(small, before, after, scaleOut[0], out);
+        } catch (Throwable ignored) { // (low memory: this step goes without a picture)
+        }
+    }
+
+    /**
+     * Saves [pic] as the step's JPEG: masked (ShotRedact), or a placeholder for a lock screen, a screen Maya couldn't
+     * read, or a picture whose scale to the screen isn't known ([scale] not above 0). Recycles what it used.
+     */
+    private static void keep(Bitmap pic, ShotRedact.Reading a, ShotRedact.Reading b, float scale, File out) throws java.io.IOException {
+        Bitmap save;
+        if (scale <= 0f || app.maya.lite.ShotMask.placeholder(a.secret || b.secret, a.readable && b.readable)) {
+            save = ShotRedact.placeholder(pic.getWidth(), pic.getHeight());
+            pic.recycle();
+        } else {
+            java.util.List<app.maya.lite.ShotMask.Item> items = new java.util.ArrayList<>(a.items);
+            items.addAll(b.items);
+            save = ShotRedact.redact(pic, items, scale, true);
+        }
+        try (FileOutputStream o = new FileOutputStream(out)) {
+            save.compress(Bitmap.CompressFormat.JPEG, 60, o);
+        } finally {
+            save.recycle();
         }
     }
 }
