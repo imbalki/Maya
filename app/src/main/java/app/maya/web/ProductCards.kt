@@ -66,6 +66,55 @@ return JSON.stringify({url:location.href,title:document.title,cards:out});
 })($MAX_CARDS)
 """.trim()
 
+    /** Links read from one page at most by [LINKS_SCRIPT]. */
+    const val MAX_LINKS = 400
+
+    /**
+     * AG-1, phone test 23 (Amazon, Flipkart and Reliance Digital gave Maya's browser no product cards in two runs): the
+     * page's own links as it shows them now (built by its scripts), each with its words (or its picture's alt text),
+     * and the page's title and first words (a robot check says so there). Run by web_products with "links": true.
+     */
+    @JvmField
+    val LINKS_SCRIPT = """
+(function(MAX){
+var out=[],as=document.querySelectorAll('a[href]');
+for(var i=0;i<as.length&&out.length<MAX;i++){var a=as[i],h=a.href;if(!/^https?:/i.test(h))continue;
+var w=(a.innerText||a.textContent||'').replace(/\s+/g,' ').trim();
+if(w.length<6){var im=a.querySelector('img[alt]');w=(im?im.getAttribute('alt'):'')||a.getAttribute('aria-label')||a.getAttribute('title')||w;}
+out.push([String(w).slice(0,200),h]);}
+var b=document.body?(document.body.innerText||document.body.textContent||''):'';
+return JSON.stringify({url:location.href,title:document.title||'',text:b.replace(/\s+/g,' ').slice(0,1500),links:out});
+})($MAX_LINKS)
+""".trim()
+
+    /** One page's links to products' own pages (words, address), with its title and first words. */
+    data class Links(val url: String, val title: String, val text: String, val links: List<Pair<String, String>>)
+
+    /**
+     * [LINKS_SCRIPT]'s answer: the links to a store's product pages only (PageCheck.productPage), each address once with
+     * its longest words. Empty when it is none.
+     */
+    @JvmStatic
+    fun links(json: String?): Links {
+        val o = try {
+            JSONObject(json?.trim().orEmpty())
+        } catch (e: Exception) {
+            return Links("", "", "", emptyList())
+        }
+        val best = LinkedHashMap<String, String>()
+        val a = o.optJSONArray("links")
+        for (i in 0 until (a?.length() ?: 0)) {
+            val l = a!!.optJSONArray(i) ?: continue
+            val h = l.optString(1).trim()
+            if (!PageCheck.productPage(h)) continue
+            val w = l.optString(0).replace(Regex("\\s+"), " ").trim()
+            val key = h.substringBefore('#')
+            val was = best[key]
+            if (was == null || w.length > was.length) best[key] = w
+        }
+        return Links(o.optString("url"), o.optString("title"), o.optString("text"), best.entries.map { it.value to it.key })
+    }
+
     /** web_products' answer (the script's JSON) as cards; an empty page when it is none. */
     @JvmStatic
     fun parse(json: String?): Page {

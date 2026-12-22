@@ -96,7 +96,7 @@ final class MayaWeb {
                     case "web_scroll": return scroll(c, "up".equals(a.optString("direction")), visible);
                     case "web_back": return back(c, visible);
                     case "web_link": return link(c, a.optInt("ref", -1), visible);
-                    case "web_products": return products(c, visible, a.optLong("wait_ms", 0));
+                    case "web_products": return a.optBoolean("links") ? productLinks(c, visible) : products(c, visible, a.optLong("wait_ms", 0));
                     case "web_page_info": return pageInfo(c, visible);
                     case "web_check": return check(c, visible, a.optInt("max", 0));
                     default: return "ERROR: Maya's browser has no step called " + name + ".";
@@ -223,6 +223,20 @@ final class MayaWeb {
             if (again != null && cardCount(again) > cardCount(json)) json = again;
         }
         if (json == null) return "Couldn't read the products on this page. Read the page instead.";
+        return json;
+    }
+
+    /**
+     * AG-1, phone test 23: the page's own links as it shows them now (ProductCards.LINKS_SCRIPT), for a store whose
+     * search page gave no product cards. The JSON, or why there is none.
+     */
+    private static String productLinks(Context c, boolean visible) throws Exception {
+        ensure(c, visible, true);
+        waitLoad(15_000);
+        settle(4000);
+        closePopups();
+        String json = js(app.maya.web.ProductCards.LINKS_SCRIPT, 15_000);
+        if (json == null) return "Couldn't read the links on this page.";
         return json;
     }
 

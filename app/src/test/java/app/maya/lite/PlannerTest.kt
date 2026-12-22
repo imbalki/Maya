@@ -291,8 +291,9 @@ class PlannerTest {
         assertFalse(r.steps.toString(), r.steps.any { it.contains("doesn't list") })
         assertEquals(1, r.steps.count { it.startsWith("Result per store:") })
         assertTrue(r.steps.toString(), r.steps.last { it.startsWith("Result per store:") }.contains("Flipkart: not found"))
-        // (Amazon once, Flipkart three times, and once more for its exact variant's search: AG-1, phone test 21)
-        assertEquals(5, p.order.count { it == "web_products" })
+        // (Amazon once, Flipkart three times, and once more for its exact variant's search: AG-1, phone test 21; and once
+        // for its page's own product links: AG-1, phone test 23)
+        assertEquals(6, p.order.count { it == "web_products" })
         assertFalse(r.result, r.result.contains("Checked against the plan"))
     }
 

@@ -215,12 +215,28 @@ Rules:
      * question although the product is a known line without its exact model and storage. Other plans as they are.
      */
     @JvmStatic
-    fun withProductGaps(plan: Plan, task: String): Plan {
-        if (plan.job != Job.SHOPPING) return plan
+    fun withProductGaps(plan0: Plan, task: String): Plan {
+        if (plan0.job != Job.SHOPPING) return plan0
+        val plan = ownProduct(plan0, task)
         if (plan.gaps.any { it.kind == "variant" || it.kind == "storage" }) return plan
         val gaps = productGaps(plan.product.ifBlank { StoreResearch.query(task) }, task)
         if (gaps.isEmpty()) return plan
         return plan.copy(gaps = (gaps + plan.gaps).take(MAX_QUESTIONS + 1))
+    }
+
+    /**
+     * AG-1, phone test 23: the planner's product when it guessed more than the request says ("iPhone 17 Pro 256GB" for
+     * "iPhone 17": a model or a storage the user never named) is the request's own product, so the questions are asked
+     * and nothing is searched on a guess.
+     */
+    @JvmStatic
+    fun ownProduct(plan: Plan, task: String): Plan {
+        val own = StoreResearch.query(task)
+        if (own.isBlank() || plan.product.isBlank()) return plan
+        val ownModel = VariantMatch.phoneModel(own) ?: return plan
+        val guessedSize = Clarify.namesSize(plan.product) && !Clarify.namesSize(task)
+        val guessedModel = VariantMatch.phoneModel(plan.product)?.let { !it.equals(ownModel, ignoreCase = true) } ?: false
+        return if (guessedSize || guessedModel) plan.copy(product = own) else plan
     }
 
     private val BASE = Regex("(?i)\\b(base|standard|regular|vanilla|non-?pro)\\b")
@@ -422,7 +438,10 @@ class Clarify @JvmOverloads constructor(
 
     private fun storageQuestion(g: Planner.Gap): Question? {
         val real = storages(cards, model).ifEmpty { model?.let { m -> sizesFor(m) }.orEmpty() }
-        val options = (if (real.isNotEmpty()) real else g.options).take(MODEL_OPTIONS)
+        // AG-1, phone test 23 (Maya asked which iPhone 17 but never which storage, and searched for 256 GB: the pages
+        // read before it listed one size, or none, and the question was dropped): the sizes the model is sold in when
+        // the pages list fewer than two, so the question is always asked; only a model sold in one size isn't asked
+        val options = VariantOptions.pick(real, VariantOptions.storages(model ?: product), g.options).take(MODEL_OPTIONS)
         if (options.size == 1) storage = options[0]
         if (options.size < 2) return null
         val text = g.question.ifBlank { "Which storage?" }.let { if (it.equals("Which storage?", true) && model != null) "Which storage for the $model?" else it }

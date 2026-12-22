@@ -141,6 +141,47 @@ object ProductReport {
             val v = rowVerdict(r, query, details[LiteScreen.norm(r.store)]) ?: continue
             table.put(r.copy(exact = v.exact, closest = if (v.exact) "" else v.closest))
         }
+        // AG-1, phone test 23: each phone row says the exact variant its price is for (model and storage)
+        for (r in table.all) {
+            if (!r.found) continue
+            val label = variantLabel(r, query, details[LiteScreen.norm(r.store)])
+            if (label.isNotBlank() && label != r.variant) table.put(r.copy(variant = label))
+        }
+    }
+
+    /**
+     * AG-1, phone test 23 (the report didn't say which variant each price was for): the exact variant a phone row's
+     * price is for: its listing's model and storage (its words, its address's words, then its product page's specs),
+     * "iPhone 17 Pro 256GB"; a starting price (Apple's "From"), the model alone; "" for a row that names no phone.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun variantLabel(r: PriceTable.Row, query: String, detail: Detail? = null): String {
+        val asked = VariantMatch.phoneModel(query)
+        val s = StoreMatch.spec(r.product, r.link)
+        val page = detail?.spec()
+        val model = s.model ?: page?.model ?: (if (r.starting || r.product.isBlank()) asked else null) ?: return ""
+        if (asked == null && VariantMatch.phoneModel(r.product) == null) return ""
+        val gb = if (r.starting) null else s.storageGb ?: page?.storageGb
+        return model + (gb?.let { " " + VariantMatch.size(it) } ?: "")
+    }
+
+    /** AG-1, phone test 23: the variant the user asked for, in words ("iPhone 17 Pro 256GB"), or "" when none is pinned. */
+    @JvmStatic
+    fun askedFor(query: String): String {
+        val model = VariantMatch.phoneModel(query)
+        if (model != null) return model + (VariantMatch.parse(query).storageGb?.let { " " + VariantMatch.size(it) } ?: "")
+        return wanted(query)?.let { specWords(it) }.orEmpty()
+    }
+
+    /**
+     * AG-1, phone test 23: the report's bio when no store page could be read for one: the phone asked for, by name,
+     * and a plain line that no page listed its specs. Null for a product that isn't a phone.
+     */
+    @JvmStatic
+    fun minimalBio(query: String): Bio? {
+        if (VariantMatch.phoneModel(query) == null) return null
+        return Bio(askedFor(query), "", ProductInfo.Specs(), emptyList(), true, "Key specs: none of the store pages Maya could read listed them.")
     }
 
     /** "M5 Pro / 48GB RAM / 1TB SSD": the configuration asked for, in words. */
@@ -393,7 +434,9 @@ object ProductReport {
         val name = r.product.trim()
         // (the spec in brackets only where it says more than the chip: RAM, SSD or colour)
         val spec = listingSpec(name, detail?.info?.specs?.colour).takeIf { it.split(" / ").size >= 2 }.orEmpty()
-        parts += when {
+        // AG-1, phone test 23: a phone row: the exact variant priced, then the store's own name for the listing
+        if (r.variant.isNotBlank()) parts += r.variant.trim() + (if (name.isNotEmpty() && !LiteScreen.norm(name).equals(LiteScreen.norm(r.variant), true)) " (listed as: $name)" else "")
+        else parts += when {
             name.isEmpty() && spec.isEmpty() -> "(listing name not shown)"
             spec.isEmpty() -> name
             name.isEmpty() -> spec
@@ -418,10 +461,14 @@ object ProductReport {
             if (bio.name.isNotBlank()) b.append('_').append(bio.name.replace("_", " ")).append("_\n")
             if (bio.about.isNotBlank()) b.append(bio.about).append('\n')
             if (bio.note.isNotBlank()) b.append(bio.note).append('\n')
-            b.append(specsHeading(bio)).append('\n')
-            for (l in specLines(bio)) b.append("• ").append(l).append('\n')
+            if (bio.sources.isNotEmpty()) {
+                b.append(specsHeading(bio)).append('\n')
+                for (l in specLines(bio)) b.append("• ").append(l).append('\n')
+            }
             b.append("\nPrices:\n")
         }
+        // AG-1, phone test 23: the exact variant the prices are for (a phone's model and storage)
+        if (VariantMatch.phoneModel(query) != null) askedFor(query).takeIf { it.isNotBlank() }?.let { b.append("Prices for: ").append(it).append('\n') }
         table.all.forEachIndexed { i, r -> b.append(line(i + 1, r, query, details[LiteScreen.norm(r.store)])).append('\n') }
         b.append(PriceTable.SOURCE_NOTE)
         return PriceTable.rupees(b.toString().trim())
@@ -435,6 +482,7 @@ object ProductReport {
         if (bio.name.isNotBlank()) b.append("**").append(bio.name.replace("*", "")).append("**\n")
         if (bio.about.isNotBlank()) b.append(bio.about).append('\n')
         if (bio.note.isNotBlank()) b.append('\n').append(bio.note).append('\n')
+        if (bio.sources.isEmpty()) return b.toString().trim()
         b.append('\n').append(specsHeading(bio)).append('\n')
         for ((k, v) in flagged(bio)) b.append("- **").append(k).append(":** ").append(v).append('\n')
         return b.toString().trim()
@@ -451,7 +499,9 @@ object ProductReport {
     @JvmStatic
     fun caption(store: String, row: PriceTable.Row?): String {
         val p = row?.takeIf { it.found }?.let { (if (it.starting) "from " else "") + PriceTable.rupees(it.price.trim()) }
-        return if (p == null) store.trim() else store.trim() + " – " + p
+        // AG-1, phone test 23: the variant the pictured price is for
+        val v = row?.takeIf { it.found && it.variant.isNotBlank() }?.variant?.trim()
+        return if (p == null) store.trim() else store.trim() + " – " + (if (v != null) "$v – " else "") + p
     }
 
     /** The captions of the pictures to send (the store pages that have one, in the table's order, at most [MAX_SHOTS]). */

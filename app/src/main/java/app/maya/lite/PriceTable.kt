@@ -28,8 +28,18 @@ class PriceTable {
         val starting: Boolean = false,
         /** Phone test 17: the listing is the exact variant asked for (true), another (false), or not checked (null). */
         val exact: Boolean? = null,
+        /**
+         * AG-1, phone test 23: the exact variant the price is for, as people say it ("iPhone 17 Pro 256GB"; set for a
+         * phone by ProductReport.relabel), or "" (a Mac's spec is in its listing's name).
+         */
+        val variant: String = "",
     ) {
         val found: Boolean get() = price.isNotBlank()
+
+        /** AG-1, phone test 23: the product cell: the variant priced first, then the listing ("iPhone 17 Pro 256GB · Apple iPhone 17 Pro (256 GB) - Deep Blue"). */
+        val variantWords: String
+            get() = if (variant.isBlank() || !found) productWords else variant.trim() + (if (starting) " (starting price)" else "") +
+                productWords.takeIf { it.isNotBlank() && !LiteScreen.norm(it).equals(LiteScreen.norm(variant), true) }?.let { " · $it" }.orEmpty()
 
         /** The product with what differs ("… (closest match: 24GB RAM, wanted 48GB)"). */
         val productWords: String
@@ -59,7 +69,7 @@ class PriceTable {
         if (title.isNotBlank()) b.append("**").append(cell(title, 90)).append("**\n\n")
         b.append("| Store | Product | Price | Link |\n|---|---|---|---|\n")
         for (r in rows.values) {
-            b.append("| ").append(cell(r.store, 24)).append(" | ").append(if (r.productWords.isBlank()) "—" else cell(r.productWords, 100))
+            b.append("| ").append(cell(r.store, 24)).append(" | ").append(if (r.variantWords.isBlank()) "—" else cell(r.variantWords, 120))
                 .append(" | ").append(if (r.found) cell(r.priceWords, 32) else cell(r.note.ifBlank { NOT_FOUND }, 30))
                 .append(" | ").append(if (r.link.isBlank()) "—" else shortLink(r.link)).append(" |\n")
         }
@@ -87,7 +97,7 @@ class PriceTable {
             b.append(n).append(". ").append(r.store.trim()).append(": ")
             val parts = mutableListOf<String>()
             if (r.found) {
-                if (r.productWords.isNotBlank()) parts += r.productWords
+                if (r.variantWords.isNotBlank()) parts += r.variantWords
                 parts += (if (r.starting) "starting price " else "") + rupees(r.price.trim())
             } else {
                 parts += r.note.ifBlank { NOT_FOUND }
@@ -101,14 +111,14 @@ class PriceTable {
 
     /** The cells of the table's picture, a list a row: store, product, price (or why none), short link. */
     fun imageCells(): List<List<String>> = rows.values.map { r ->
-        listOf(r.store.trim(), r.productWords.ifBlank { "—" }, if (r.found) r.priceWords else r.note.ifBlank { NOT_FOUND },
+        listOf(r.store.trim(), r.variantWords.ifBlank { "—" }, if (r.found) r.priceWords else r.note.ifBlank { NOT_FOUND },
             if (r.link.isBlank()) "—" else shortLink(r.link))
     }
 
     /** What save_table_image draws ([TableImage]): the title and the rows. */
     fun toJson(title: String): JSONObject {
         val a = JSONArray()
-        for (r in rows.values) a.put(JSONObject().put("store", r.store).put("product", r.product).put("price", r.price)
+        for (r in rows.values) a.put(JSONObject().put("store", r.store).put("product", r.product).put("price", r.price).put("variant", r.variant)
             .put("link", r.link).put("note", r.note).put("closest", r.closest).put("starting", r.starting))
         return JSONObject().put("title", title).put("rows", a)
     }

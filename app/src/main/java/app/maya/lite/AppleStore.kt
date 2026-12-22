@@ -54,6 +54,24 @@ object AppleStore {
         return null
     }
 
+    /**
+     * AG-1, phone test 23 (Apple's row said "not found" though Apple India sells the iPhone 17 Pro): the page's words
+     * with no-break and thin spaces as plain ones ("₹\u00a01,34,900" is a price too).
+     */
+    @JvmStatic
+    fun spaced(text: String): String = text.replace('\u00a0', ' ').replace('\u202f', ' ').replace('\u2009', ' ').replace('\u2007', ' ')
+
+    /**
+     * AG-1, phone test 23: does Apple's page name [model] itself (not only a longer model: "iPhone 17 Pro" isn't in
+     * "iPhone 17 Pro Max" alone)? A page that doesn't is no page for it (Apple's address led elsewhere).
+     */
+    @JvmStatic
+    fun names(raw: String, model: String): Boolean {
+        if (model.isBlank()) return false
+        val name = Regex("(?i)" + Regex.escape(model).replace(" ", "\\E\\s*\\Q") + "(?!\\s*(pro|max|plus|mini|air|e)\\b)")
+        return name.containsMatchIn(spaced(raw))
+    }
+
     /** Is [query] an Apple product Maya knows a buy page for? */
     @JvmStatic
     fun known(query: String): Boolean = buyUrl(query) != null
@@ -116,7 +134,8 @@ object AppleStore {
      * page shows none.
      */
     @JvmStatic
-    fun prices(text: String, model: String, storageGb: Int?): Prices {
+    fun prices(raw: String, model: String, storageGb: Int?): Prices {
+        val text = spaced(raw)
         val toks = tokens(text)
         val starts = HashMap<String, Long>()
         val sized = HashMap<Int, Long>()
@@ -165,8 +184,9 @@ object AppleStore {
      * Max"); null when there is none.
      */
     @JvmStatic
-    fun near(text: String, model: String): Long? {
+    fun near(raw: String, model: String): Long? {
         if (model.isBlank()) return null
+        val text = spaced(raw)
         val name = Regex("(?i)" + Regex.escape(model).replace(" ", "\\E\\s*\\Q") + "(?!\\s*(pro|max|plus|mini|air|e)\\b)")
         for (m in name.findAll(text)) {
             val after = text.substring(m.range.last + 1, minOf(text.length, m.range.last + 1 + 400))
@@ -189,8 +209,9 @@ object AppleStore {
      * the first such, as the page shows it to the user next to the model. Null when the page shows none.
      */
     @JvmStatic
-    fun fromAfter(text: String, model: String): Long? {
+    fun fromAfter(raw: String, model: String): Long? {
         if (model.isBlank()) return null
+        val text = spaced(raw)
         val name = Regex("(?i)" + Regex.escape(model).replace(" ", "\\E\\s*\\Q") + "(?!\\s*(pro|max|plus|mini|air|e)\\b)")
         for (m in name.findAll(text)) {
             var end = minOf(text.length, m.range.last + 1 + 300)
@@ -212,7 +233,8 @@ object AppleStore {
      * price (for the page's own model: [pageModel]). Empty when the page names none.
      */
     @JvmStatic
-    fun cards(text: String, url: String, pageModel: String?): List<ProductCards.Card> {
+    fun cards(raw: String, url: String, pageModel: String?): List<ProductCards.Card> {
+        val text = spaced(raw)
         val toks = tokens(text)
         val out = LinkedHashMap<String, ProductCards.Card>()
         var lastModel: Token? = null

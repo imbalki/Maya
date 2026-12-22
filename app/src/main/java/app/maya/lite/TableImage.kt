@@ -42,7 +42,7 @@ object TableImage {
         for (i in 0 until rows.length()) {
             val r = rows.optJSONObject(i) ?: continue
             table.put(PriceTable.Row(r.optString("store"), r.optString("product"), r.optString("price"),
-                r.optString("link"), r.optString("note"), r.optString("closest"), r.optBoolean("starting")))
+                r.optString("link"), r.optString("note"), r.optString("closest"), r.optBoolean("starting"), variant = r.optString("variant")))
         }
         val cells = table.imageCells()
         val found = table.all.map { it.found }

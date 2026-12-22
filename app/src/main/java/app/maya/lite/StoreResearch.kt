@@ -112,6 +112,26 @@ object StoreResearch {
         }
     }
 
+    /**
+     * AG-1, phone test 23 (Amazon, Flipkart and Reliance Digital came back "not found" in two runs): the search pages
+     * Maya reads silently for a store's product links when its page in Maya's browser listed nothing: the usual search,
+     * and the exact variant as the store names its listings (Flipkart: "Apple iPhone 17 Pro 256 GB"; Reliance
+     * Digital's newer search address too). At most three.
+     */
+    @JvmStatic
+    fun searchUrls(key: String, query: String): List<String> {
+        if (query.isBlank()) return emptyList()
+        val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val out = mutableListOf<String>()
+        searchUrl(key, query)?.let { out += it }
+        when (key) {
+            "flipkart" -> flipkartUrl(query)?.let { out += it }
+            "reliance" -> out += "https://www.reliancedigital.in/products?q=$q"
+            "amazon" -> out += "https://www.amazon.in/s?k=$q&i=electronics"
+        }
+        return out.distinct().take(3)
+    }
+
     private const val STORE_AHEAD = """(?=\s+(?:on|from|at|across|in|over)\s+(?:the\s+)?(?:leading|top|major|popular|main|big|best|""" +
         """amazon|flipkart|croma|reliance|apple|google|vijay|tata|snapdeal|jiomart|online|e-?\s?commerce|indian|different|various|""" +
         """all|stores?|shops?|sites?|websites?)|[,(;]|\s+and\s+(?:make|create|send|share|put|give|then)|$)"""
@@ -180,15 +200,27 @@ object StoreResearch {
     fun rank(cards: List<ProductCards.Card>, query: String, max: Int = LIST_MAX): List<Listed> {
         val kw = keyWords(query)
         val need = minOf(2, kw.size)
-        val fit = cards.filter { c ->
+        // AG-1, phone test 23 (Apple's row named an "iPhone 18 Pro Max" for the iPhone 17 Pro): a phone's listings are
+        // only the same model (never another generation or tier, never an accessory), read tolerantly from their words
+        // and their address ("Apple iPhone 17 Pro (256 GB) - Deep Blue")
+        val phone = VariantMatch.phoneModel(query)
+        val fit = if (phone != null) cards.filter { StoreMatch.sameModel(it.title, phone, it.href) } else cards.filter { c ->
             val t = c.title.lowercase().replace(" ", "")
             kw.count { t.contains(it) } >= need
         }
         // AG-1, phone test 20: of two as good, the one with a product page's own link first (never a short /tyy/… link)
-        return VariantMatch.rank(VariantMatch.parse(query), fit) { it.title }
+        return ranked(VariantMatch.parse(query), fit, phone != null)
             .withIndex().sortedWith(compareBy<IndexedValue<Pair<ProductCards.Card, VariantMatch.Match>>>({ !it.value.second.exact }, { app.maya.web.PageCheck.unstable(it.value.first.href) }, { it.index }))
             .map { it.value }.take(max)
             .mapIndexed { i, (c, m) -> Listed("P${i + 1}", c, m) }
+    }
+
+    /** [cards] best first against [want]; a phone's read tolerantly (its words, then its address's: [StoreMatch.spec]). */
+    private fun ranked(want: VariantMatch.Spec, cards: List<ProductCards.Card>, phone: Boolean): List<Pair<ProductCards.Card, VariantMatch.Match>> {
+        if (!phone) return VariantMatch.rank(want, cards) { it.title }
+        return cards.map { it to VariantMatch.compareSpec(want, StoreMatch.spec(it.title, it.href)) }.withIndex()
+            .sortedWith(compareByDescending<IndexedValue<Pair<ProductCards.Card, VariantMatch.Match>>> { it.value.second.score }.thenBy { it.index })
+            .map { it.value }
     }
 
     /**
@@ -245,12 +277,13 @@ object StoreResearch {
         val kw = keyWords(query)
         val fit = links.filter { (w, h) ->
             if (!app.maya.web.PageCheck.productPage(h)) return@filter false
+            // AG-1, phone test 23: a phone by its model as a whole, from its words or its address's ("/apple-iphone-17-pro-…")
+            if (want != null) return@filter StoreMatch.sameModel(w, want, h)
             val s = VariantMatch.parse(w)
             if (s.accessory) return@filter false
-            if (want != null) VariantMatch.phoneModel(w).equals(want, ignoreCase = true)
-            else kw.isNotEmpty() && kw.count { w.lowercase().replace(" ", "").contains(it) } >= minOf(2, kw.size)
+            kw.isNotEmpty() && kw.count { w.lowercase().replace(" ", "").contains(it) } >= minOf(2, kw.size)
         }.map { ProductCards.Card(it.first, "", it.second) }
-        return VariantMatch.rank(VariantMatch.parse(query), fit) { it.title }
+        return ranked(VariantMatch.parse(query), fit, want != null)
             .withIndex().sortedWith(compareBy<IndexedValue<Pair<ProductCards.Card, VariantMatch.Match>>>({ !it.value.second.exact }, { it.index }))
             .map { it.value }.take(max)
             .mapIndexed { i, (c, m) -> Listed("P${i + 1}", c, m) }

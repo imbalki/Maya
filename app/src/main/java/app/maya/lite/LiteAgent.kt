@@ -226,6 +226,8 @@ class LiteAgent(
                 queue = StoreResearch.Queue(stores)
                 query = StoreResearch.query(task)
                 research = ResearchLog(task, now)
+                // AG-1, phone test 23: the log names every store the run means to check, the ones never reached too
+                research.plan(stores)
             }
         }
         if (note != null) emit(event("maya_step").put("text", note))
@@ -3035,6 +3037,8 @@ class LiteAgent(
         failedTaps = 0
         page = LitePage.parse(r)
         sawApp = true
+        // AG-1, phone test 23: a robot check instead of the store's page: its row says so, never "not found"
+        botOn(r)?.let { return blocked(key, it, page?.url) }
         var listLine = storeList(page?.url, key)
         // AG-1, r19: with a plan, a store whose page lists nothing like the exact product is skipped, never scrolled
         // around; AG-1, phone test 20 (the log said Amazon and Flipkart "don't list it", then "do after all"): read
@@ -3050,6 +3054,10 @@ class LiteAgent(
                 val store = PriceTable.display(key)
                 // AG-1, phone test 21: Flipkart's search page read again for the exact variant (its own product page links)
                 if (key == "flipkart") flipkartRetry(q)?.let { return it }
+                // AG-1, phone test 23 (Amazon and Reliance Digital "not found" in two runs): every store's product links,
+                // from its page as shown and its search read silently; the best match's own page gives the row
+                else linkRoute(key, q)?.let { return it }
+                if (stopped()) return Outcome(RunStop.STOPPED)
                 if (table.all.none { StoreResearch.keyOf(it.store) == key && it.found }) {
                     table.put(PriceTable.Row(store, "", "", "", PriceTable.NOT_FOUND))
                     verdicts[key] = StoreVerdict.Verdict.NO_MATCH
@@ -3059,7 +3067,131 @@ class LiteAgent(
                 return Outcome(READ_MARK + "Opened $store's search for \"$q\": no matching product, so Maya marked it not found." + nextLine())
             }
         }
+        // AG-1, phone test 23: with a plan (the user's model and storage), an exact match on the list is added by Maya
+        // itself, from its own product page (its price, its address, its picture), never left to the step model
+        val best = found[key]?.firstOrNull()
+        if (plan != null && queue != null && best != null && best.match.exact && listStore == key) {
+            val o = addRow(JSONObject().put("store", PriceTable.display(key)).put("pick", best.id))
+            if (!o.failed) {
+                autoAdded += key
+                return Outcome(READ_MARK + "Opened ${PriceTable.display(key)}'s search for \"$q\"; ${best.id} is the exact match, so Maya " +
+                    "added it from its product page. " + o.text.removePrefix(READ_MARK))
+            }
+        }
         return Outcome(READ_MARK + "Opened ${PriceTable.display(key)}'s search for \"$q\" in Maya's browser." + listLine)
+    }
+
+    /** AG-1, phone test 23: the stores whose exact match Maya added itself (a pick of the model's after it is not redone). */
+    private val autoAdded = HashSet<String>()
+
+    /** AG-1, phone test 23: the robot check a page's read shows ("Page: <title>", its words), or null. */
+    private fun botOn(read: String?): String? {
+        val t = read.orEmpty()
+        val title = Regex("(?m)^Page: (.*)$").find(t)?.groupValues?.get(1).orEmpty()
+        val body = t.substringAfter(app.maya.web.WebScripts.PAGE_TEXT_LINE, t.substringAfter("\n\n", ""))
+        return BotCheck.reason(title, body)
+    }
+
+    /**
+     * AG-1, phone test 23: a store whose page was a robot check: its row says so ("blocked by a robot check"), with
+     * the check's words in the research log; the run goes on with the next store.
+     */
+    private fun blocked(key: String, why: String, url: String?): Outcome {
+        val store = PriceTable.display(key)
+        if (table.all.none { StoreResearch.keyOf(it.store) == key && it.found }) table.put(PriceTable.Row(store, "", "", "", BotCheck.NOTE))
+        verdicts[key] = StoreVerdict.Verdict.PAGE_FAILED
+        queue?.finish(key, BotCheck.NOTE)
+        research.note(key, "robot check (\"" + why.take(60) + "\") on " + url.orEmpty().take(160))
+        return Outcome(READ_MARK + "$store showed a robot check instead of its page (\"${why.take(60)}\"), so Maya marked it \"${BotCheck.NOTE}\"." + nextLine())
+    }
+
+    /** AG-1, phone test 23: the stores whose product links Maya already tried. */
+    private val linkTried = HashSet<String>()
+
+    /**
+     * AG-1, phone test 23 (Amazon, Flipkart and Reliance Digital came back "not found" in two runs, only Croma worked):
+     * a store whose search page in Maya's browser gave no product cards is read again for its links to products' own
+     * pages: first as the page shows them now (built by its scripts: web_products with "links"), then its search read
+     * silently ([StoreResearch.searchUrls], plain HTTPS). The links are matched to the user's model and storage by their
+     * words and their address's words ([StoreMatch]); the best one's own page is opened and checked, its price read
+     * there (its model checked again, never another one), and the row, its link and its picture come from it. Each try
+     * is in the research log. Null when no link led to the product (the store is then marked as before, with why).
+     */
+    private fun linkRoute(key: String, q: String, read: List<String> = emptyList()): Outcome? {
+        if (!linkTried.add(key) || stopped()) return null
+        val lp = app.maya.web.ProductCards.links(use(WEB_PRODUCTS, JSONObject().put("links", true)))
+        if (stopped()) return Outcome(RunStop.STOPPED)
+        BotCheck.reason(lp.title, lp.text)?.let { return blocked(key, it, lp.url.ifEmpty { page?.url }) }
+        var picks = StoreResearch.productPicks(lp.links, q)
+        research.note(key, "the page's own links: ${lp.links.size} product page links, ${picks.size} for \"$q\"")
+        if (picks.isEmpty()) {
+            val urls = (read + StoreResearch.searchUrls(key, q)).distinct().take(3)
+            val pages = app.maya.web.Lineup.pages(use(WEB_LOOKUP, JSONObject().put("urls", JSONArray(urls)).put("wait_ms", 8_000L).put("links", true)))
+            if (stopped()) return Outcome(RunStop.STOPPED)
+            val links = pages.flatMap { it.links }.distinctBy { it.second.substringBefore('#') }
+            picks = StoreResearch.productPicks(links, q)
+            research.note(key, "the search read silently: " + (if (pages.isEmpty()) "it didn't answer" else "${links.size} product page links, ${picks.size} for \"$q\"") +
+                (picks.firstOrNull()?.let { " (best: ${it.card.title.take(60)}, ${it.match.label})" } ?: ""))
+            if (picks.isEmpty()) pages.firstNotNullOfOrNull { pg -> BotCheck.reason("", pg.text)?.let { pg.url to it } }?.let { (u, why) ->
+                research.note(key, "the silent read of $u was a robot check (\"${why.take(60)}\")")
+            }
+        }
+        for ((i, best) in picks.take(2).withIndex()) {
+            productRow(key, q, best, picks.drop(i + 1))?.let { return it }
+            if (stopped()) return Outcome(RunStop.STOPPED)
+        }
+        return null
+    }
+
+    /**
+     * AG-1, phone test 23: one product link's own page opened in Maya's browser and checked (it loaded, it is the
+     * user's model, it shows a price); the row from it (the page's price and name, exact or what differs), then its
+     * address and picture (visitProduct). Null when the page didn't load, is another model, or shows no price.
+     */
+    private fun productRow(key: String, q: String, best: StoreResearch.Listed, rest: List<StoreResearch.Listed>): Outcome? {
+        val store = PriceTable.display(key)
+        val href = best.card.href
+        research.tried(key, href)
+        val o = use(WEB_OPEN, JSONObject().put("url", href))
+        if (stopped()) return Outcome(RunStop.STOPPED)
+        if (stepFailed(o)) {
+            research.note(key, "its product page didn't open: " + LitePrompt.cut(o, 100))
+            return null
+        }
+        web = true
+        page = LitePage.parse(o)
+        botOn(o)?.let { return blocked(key, it, page?.url) }
+        val check = app.maya.web.PageCheck.parse(use(WEB_CHECK, JSONObject().put("max", VISIT_CHECK_CHARS)))
+        check?.let { c -> app.maya.web.PageCheck.error(c.title + " " + c.h1, c.text)?.let { e ->
+            research.note(key, "its product page showed \"$e\": " + href.take(160))
+            return null
+        } }
+        val info = app.maya.web.ProductInfo.parse(use(WEB_PAGE_INFO, JSONObject()))
+        if (stopped()) return Outcome(RunStop.STOPPED)
+        val title = info?.title?.ifBlank { null } ?: check?.h1?.ifBlank { null } ?: best.card.title
+        val want = VariantMatch.parse(q)
+        val have = ProductReport.specOf(StoreMatch.norm(title), info?.specs).let { s ->
+            val l = StoreMatch.spec(best.card.title, href)
+            s.copy(model = s.model ?: l.model, storageGb = s.storageGb ?: l.storageGb)
+        }
+        if (want.model != null && (have.model == null || !have.model.equals(want.model, ignoreCase = true) || have.accessory)) {
+            research.note(key, "its product page is for ${have.model ?: "another product"} (\"${title.take(60)}\"), not the $q: " + href.take(160))
+            return null
+        }
+        val price = info?.price ?: run {
+            research.note(key, "its product page showed no price: " + href.take(160))
+            return null
+        }
+        val m = VariantMatch.compareSpec(want, have)
+        table.put(PriceTable.Row(store, title, price, LinkTidy.clean(href), closest = m.differs.joinToString(", "), exact = m.exact))
+        research.price(key, "$price (its product page)")
+        val seen = visitProduct(key, store, LinkTidy.clean(href), m.exact, href, alts = rest)
+        val kept = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }
+        queue?.finish(key, kept?.let { if (it.found) it.price else it.note } ?: price)
+        noteRow(kept)
+        return Outcome(READ_MARK + "$store's search page listed no product cards; Maya found its product page for \"$q\" and added the row: " +
+            (kept?.let { if (it.found) it.productWords + " – " + it.priceWords + " – " + it.link.ifEmpty { "no link" } else it.note } ?: price) + "." +
+            seen + " " + table.summary(task) + nextLine())
     }
 
     /** AG-1, phone test 21: each store's newest page of product cards as read (for the log's "why none"). */
@@ -3099,37 +3231,8 @@ class LiteAgent(
             } else research.note("flipkart", "the exact-variant search didn't open: " + LitePrompt.cut(r, 100))
         }
         if (stopped()) return Outcome(RunStop.STOPPED)
-        val pages = app.maya.web.Lineup.pages(use(WEB_LOOKUP, JSONObject().put("urls", JSONArray().put(url)).put("wait_ms", 8_000L).put("links", true)))
-        val links = pages.flatMap { it.links }
-        val picks = StoreResearch.productPicks(links, q)
-        research.note("flipkart", "the search read silently: " + (if (pages.isEmpty()) "it didn't answer" else "${links.size} product page links, ${picks.size} for \"$q\"") +
-            (picks.firstOrNull()?.let { " (best: ${it.card.title.take(60)}, ${it.match.label})" } ?: ""))
-        val best = picks.firstOrNull() ?: return null
-        val href = best.card.href
-        research.tried("flipkart", href)
-        val o = use(WEB_OPEN, JSONObject().put("url", href))
-        if (stopped()) return Outcome(RunStop.STOPPED)
-        if (stepFailed(o)) {
-            research.note("flipkart", "its product page didn't open: " + LitePrompt.cut(o, 100))
-            return null
-        }
-        web = true
-        page = LitePage.parse(o)
-        val info = app.maya.web.ProductInfo.parse(use(WEB_PAGE_INFO, JSONObject()))
-        val price = info?.price ?: run {
-            research.note("flipkart", "its product page showed no price")
-            return null
-        }
-        val title = info.title.ifBlank { best.card.title }
-        table.put(PriceTable.Row(store, title, price, LinkTidy.clean(href), closest = best.match.differs.joinToString(", "), exact = best.match.exact))
-        research.price("flipkart", "$price (its product page)")
-        val seen = visitProduct("flipkart", store, LinkTidy.clean(href), best.match.exact, href, alts = picks.drop(1))
-        val kept = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }
-        queue?.finish("flipkart", kept?.let { if (it.found) it.price else it.note } ?: price)
-        noteRow(kept)
-        return Outcome(READ_MARK + "$store's search listed nothing at first; Maya found its product page for \"$q\" and added the row: " +
-            (kept?.let { if (it.found) it.productWords + " – " + it.priceWords + " – " + it.link.ifEmpty { "no link" } else it.note } ?: price) + "." +
-            seen + " " + table.summary(task) + nextLine())
+        // AG-1, phone test 23: the page's own links, then the exact variant's search read silently (StoreResearch.searchUrls)
+        return linkRoute("flipkart", q, listOf(url))
     }
 
     /**
@@ -3187,16 +3290,66 @@ class LiteAgent(
             if (!found["apple"].isNullOrEmpty()) return Outcome(READ_MARK + "Opened Apple Store's buy page in Maya's browser." + listLine)
         }
         var full = ""
-        for (i in 0 until 5) {
+        // AG-1, phone test 23 (Apple's row said "not found" though Apple India sells the iPhone 17 Pro: the page was read
+        // as soon as any ₹ showed, an offer's, before the models' prices): read until the chosen model's own price shows
+        // (about 10 s at most)
+        val model = VariantMatch.phoneModel(fq) ?: AppleStore.macModel(fq)
+        val gb = if (phone) VariantMatch.parse(fq).storageGb else null
+        fun readable(t: String) = model != null && AppleStore.prices(t, model, gb).price != null
+        for (i in 0 until 7) {
             val c = app.maya.web.PageCheck.parse(use(WEB_CHECK, JSONObject().put("max", app.maya.web.PageCheck.MAX_TEXT_LONG)))
             if (stopped()) return Outcome(RunStop.STOPPED)
             full = c?.text.orEmpty()
-            if (c == null || Regex("₹\\s?[0-9]").containsMatchIn(full)) break
-            if (i < 4) pause(1500)
+            if (c == null || readable(full) || readable(page?.text.orEmpty()) || readable(page?.text.orEmpty() + "\n" + full)) break
+            if (model == null && Regex("₹\\s?[0-9]").containsMatchIn(AppleStore.spaced(full))) break
+            if (i < 6) pause(1500)
         }
         appleRow(fq, listOf(full, page?.text.orEmpty(), page?.text.orEmpty() + "\n" + full))?.let { return it }
+        // (the page's own description of the product: its structured price, where it is the chosen model's)
+        if (phone && model != null) appleInfoRow(fq, model)?.let { return it }
+        if (phone && model != null && queue != null) {
+            // AG-1, phone test 23: no price for the chosen model on Apple's own page: the row says why, never another model
+            val words = page?.text.orEmpty() + "\n" + full
+            val note = if (AppleStore.names(words, model)) "price not shown on Apple's page" else "not on Apple's page"
+            research.note("apple", (if (note.startsWith("price")) "its buy page named the $model but showed no price for it" else
+                "its buy page (${LinkTidy.clean(page?.url).ifEmpty { url }}) doesn't name the $model"))
+            val store = PriceTable.display("apple")
+            if (!appleFound()) table.put(PriceTable.Row(store, "", "", "", note))
+            verdicts["apple"] = StoreVerdict.Verdict.NO_MATCH
+            queue?.finish("apple", note)
+            return Outcome(READ_MARK + "Opened $store's buy page for the $model in Maya's browser; it " +
+                (if (note.startsWith("price")) "showed no price for it" else "doesn't list the $model") + ", so Maya marked Apple Store \"$note\"." + nextLine())
+        }
         if (phone) listLine = storeList(page?.url, "apple")
         return Outcome(READ_MARK + "Opened Apple Store's buy page in Maya's browser; Maya couldn't read a price for \"$fq\" from it." + listLine)
+    }
+
+    /**
+     * AG-1, phone test 23: Apple's buy page described by its own structured data (web_page_info): its price, when the
+     * page's name is the chosen [model] (never another). The row is that price as where the model starts, unless the
+     * page's name gives the chosen storage too. Null when the page gives none.
+     */
+    private fun appleInfoRow(q: String, model: String): Outcome? {
+        val info = app.maya.web.ProductInfo.parse(use(WEB_PAGE_INFO, JSONObject())) ?: return null
+        val price = info.price ?: return null
+        val named = VariantMatch.phoneModel(StoreMatch.norm(info.title)) ?: return null
+        if (!named.equals(model, ignoreCase = true)) {
+            research.note("apple", "its page's own description is for the $named, not the $model")
+            return null
+        }
+        val gb = VariantMatch.parse(q).storageGb
+        val exact = gb != null && VariantMatch.parse(StoreMatch.norm(info.title)).storageGb == gb
+        val store = PriceTable.display("apple")
+        val link = LinkTidy.clean(page?.url).takeIf { it.isNotEmpty() && !LinkTidy.isSearch(it) } ?: appleUrl(q).orEmpty()
+        val title = model + if (exact && gb != null) " " + VariantMatch.size(gb) else ""
+        research.price("apple", (if (exact) "" else "from ") + price + " (its page's own description)")
+        table.put(PriceTable.Row(store, title, price, link, starting = !exact, exact = exact))
+        val seen = visitProduct("apple", store, link, exact, fromPage = true)
+        val kept = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }
+        queue?.finish("apple", kept?.let { if (it.found) it.price else it.note } ?: price)
+        noteRow(kept)
+        return Outcome(READ_MARK + "Opened $store's buy page for $model; Maya read its price from the page's own description and added the row: $title – " +
+            (if (exact) price else "$price (starting price)") + " – " + (kept?.link?.ifEmpty { null } ?: link) + "." + seen + " " + table.summary(task) + nextLine())
     }
 
     /** AG-1, phone test 20: the Apple Store row has a price. */
@@ -3409,6 +3562,11 @@ class LiteAgent(
         if (key == "apple" && queue != null && !appleTried && pick.isEmpty() && (price.isEmpty() || PriceTable.saysNotFound(status))) {
             appleRoute(query.ifEmpty { StoreResearch.query(task) })?.let { if (appleFound()) return it }
         }
+        // AG-1, phone test 23: a store whose exact match Maya added itself: the model's pick after it changes nothing
+        if (key != null && key in autoAdded) table.all.firstOrNull { StoreResearch.keyOf(it.store) == key && it.found }?.let { r ->
+            return Outcome("Maya already added $store's row from its exact match: ${r.productWords} – ${r.priceWords} – " +
+                r.link.ifEmpty { "no link" } + ". " + table.summary(task) + nextLine())
+        }
         // AG-1, phone test 15: a product from Maya's list (read from the store's page): its name, price and link
         if (pick.isNotEmpty() && !PriceTable.saysNotFound(status)) {
             val list = (key?.let { found[it] } ?: listStore?.let { found[it] }).orEmpty()
@@ -3443,6 +3601,16 @@ class LiteAgent(
             research.note(key, "the model's row (" + (if (price.isNotEmpty()) price else status.ifBlank { "no price" }) + ") not used: " + verdict.words)
             return Outcome("Kept $store's row from Maya's own check of its pages (${verdict.words}): " +
                 (if (have.found) have.priceWords else have.note.ifBlank { PriceTable.NOT_FOUND }) + ". " + table.summary(task) + nextLine())
+        }
+        // AG-1, phone test 23 (Apple's row named an "iPhone 18 Pro Max" for the iPhone 17 Pro): a row the model names
+        // itself is only ever the user's phone model; Apple's row for a phone only from Maya's own read of its buy page
+        val chosenPhone = VariantMatch.phoneModel(query.ifEmpty { StoreResearch.query(task) })
+        if (chosenPhone != null && pick.isEmpty() && price.isNotEmpty() && !PriceTable.saysNotFound(status)) {
+            val named = VariantMatch.phoneModel(StoreMatch.norm(product))
+            if (named != null && !named.equals(chosenPhone, ignoreCase = true)) return Outcome("Not added: that is the $named, not the " +
+                "$chosenPhone the user chose. Add only the $chosenPhone (add_row with \"pick\" from Maya's list), or add_row with \"status\":\"not found\".", failed = true)
+            if (key == "apple") return Outcome("Not added: Apple Store's row comes from Maya's own read of its buy page for the $chosenPhone " +
+                "(search_store with \"store\":\"Apple Store\"). If it has no price for it, add_row with \"status\":\"not found\".", failed = true)
         }
         if (price.isEmpty() || PriceTable.saysNotFound(status)) {
             val note = PriceTable.note(status)
@@ -3689,16 +3857,25 @@ class LiteAgent(
      */
     private var researchSaved = false
 
-    private fun saveResearch() {
-        if (researchSaved || research.isEmpty || stopped()) return
+    private fun saveResearch(how: String = "finished") {
+        // AG-1, phone test 23 (one run wrote no research log: it was stopped, or ended on an error, and the log was
+        // only written by a finished run): written however the run ends, a stopped one too (its own file write, which
+        // runs after Stop), with how it ended
+        if (researchSaved || research.isEmpty) return
         researchSaved = true
-        use(SAVE_RESEARCH_LOG, JSONObject().put("text", research.text(table)))
+        research.end(how)
+        try {
+            tool(SAVE_RESEARCH_LOG, JSONObject().put("text", research.text(table)))
+        } catch (e: Exception) {
+        }
     }
 
     /** AG-1, phone test 17: the product's bio from the store pages Maya read (null when none could be read). */
     private fun bioNow(): ProductReport.Bio? =
         ProductReport.bio(details.values.toList(), PriceTable.title(tableTitle.ifBlank { null }, task).removePrefix("Prices: "),
             query.ifEmpty { StoreResearch.query(task) })
+            // AG-1, phone test 23: no store page read: the phone asked for, by name, and that no page listed its specs
+            ?: ProductReport.minimalBio(query.ifEmpty { StoreResearch.query(task) })
 
     /** AG-1, phone test 16: the table's labels and links checked (exact only when shown, no search page as a link). */
     private fun relabel() = ProductReport.relabel(table, query.ifEmpty { StoreResearch.query(task) }, details)
@@ -4092,6 +4269,7 @@ class LiteAgent(
     }
 
     private fun fail(why: String) {
+        saveResearch("ended early: " + why.lineSequence().firstOrNull().orEmpty().take(120))
         // AG-1, phone test 22: what the task asked for that didn't happen, when the run ends on an error too
         val block = if (ledger.isEmpty() && log.isEmpty) "" else stepsBlock()
         emit(event("maya_error").put("text", if (block.isBlank()) why else "$why\n\n$block"))
@@ -4103,6 +4281,7 @@ class LiteAgent(
     private fun stop() {
         if (ended) return
         ended = true
+        saveResearch("stopped by the user")
         // AP-1, phone test 18: what went before Stop is still said (Maya's own record)
         // AG-1, phone test 20 (a stopped run showed "11 tool calls ✓" and no reply): otherwise one line of what was done
         val said0 = if (log.anyDone) forModelText(log.oneLine(clockText) ?: log.answer(""))
