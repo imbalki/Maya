@@ -275,7 +275,8 @@ class LiteAgent(
                     (out.text.contains(NOTHING_CHANGED) || "focused" in target.flags)) "\n" + RepeatGuard.focusedNote(target.label.ifEmpty { target.hint }) else ""
                 steps += LitePrompt.Step(compact(action), forModelText(tidy(out.text)) + focusNote)
                 if (loop == null && rkey != null) {
-                    repeats.record(rkey, changedScreen = !out.failed && !out.text.contains(NOTHING_CHANGED))
+                    // (a tap that failed is the browser question's to count: Fallback.FAILED_TAPS)
+                    repeats.record(rkey, changedScreen = !out.text.contains(NOTHING_CHANGED))
                     calcKey(action, target, out)
                 }
                 // (the phone tools' own repeat check refused it: counted the same way)
