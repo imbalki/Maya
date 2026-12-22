@@ -192,6 +192,28 @@ object StoreResearch {
     }
 
     /**
+     * AG-1, phone test 22 (Flipkart's found link opened its "E002" error page round after round): the next search
+     * results to try when a listing's page didn't load: products (never an accessory) with a product page's own link
+     * (Flipkart's /p/itm…, never a short, search or tracking link), not one already [tried] (as LinkTidy cleans it),
+     * one each, in Maya's order, at most [max].
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun alternates(listed: List<Listed>, tried: Collection<String>, max: Int = 3): List<Listed> {
+        val seen = tried.map { LinkTidy.clean(it).ifEmpty { it } }.toMutableSet()
+        val out = mutableListOf<Listed>()
+        for (l in listed) {
+            if (out.size >= max) break
+            val c = LinkTidy.clean(l.card.href)
+            if (c.isEmpty() || LinkTidy.isSearch(c) || app.maya.web.PageCheck.unstable(c) || app.maya.web.PageCheck.unstable(l.card.href)) continue
+            if (VariantMatch.parse(l.card.title).accessory) continue
+            if (!seen.add(c)) continue
+            out += l
+        }
+        return out
+    }
+
+    /**
      * AG-1, phone test 21 (Flipkart was "not found" for the iPhone 17 with no reason in the log): Flipkart's search for
      * the exact variant as it names its listings ("iPhone 17 256GB" → "Apple iPhone 17 256 GB": the brand first, the
      * size with a space).

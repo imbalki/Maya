@@ -140,8 +140,10 @@ object AppleStore {
             }
         }
         val want = (VariantMatch.phoneModel(model) ?: model).trim()
-        // AG-1, phone test 20: where no price was tied to the model's token, the first price after its name itself
-        val start = starts[want.lowercase()] ?: near(text, want)
+        // AG-1, phone test 22 (Apple's row said "from ₹92,000" while its page showed ₹99,900 under the model): the "From"
+        // price under the model's own name first; AG-1, phone test 20: where no price was tied to the model's token, the
+        // first price after its name itself
+        val start = fromAfter(text, want) ?: starts[want.lowercase()] ?: near(text, want)
         val cheapest = starts.isNotEmpty() && start != null && start <= starts.values.minOrNull()!!
         val smallest = sized.keys.minOrNull()
         var storage: Long? = null
@@ -169,6 +171,33 @@ object AppleStore {
         for (m in name.findAll(text)) {
             val after = text.substring(m.range.last + 1, minOf(text.length, m.range.last + 1 + 400))
             for (p in MONEY.findAll(after)) {
+                if (MONTHLY.containsMatchIn(after.substring(p.range.last + 1).take(14))) continue
+                if (offer(after, p.range)) continue
+                val amount = p.groupValues[1].replace(",", "").toLongOrNull() ?: continue
+                if (amount >= 5_000) return amount
+            }
+        }
+        return null
+    }
+
+    private val FROM_WORD = Regex("""(?i)\b(from|starting at|starts at|starting from|starts from)\W{0,3}$""")
+    private val ANY_MODEL = Regex("""(?i)\b(iphone\s*(\d{2}e?|air|se)|galaxy\s+[a-z]|pixel\s+\d|mac ?book (pro|air)|ipad)\b""")
+
+    /**
+     * AG-1, phone test 22: the "From ₹…" price shown under [model]'s own name (a longer model's name never counts:
+     * "iPhone 17 Pro" isn't "iPhone 17 Pro Max"), before the next model's name and within a few hundred characters;
+     * the first such, as the page shows it to the user next to the model. Null when the page shows none.
+     */
+    @JvmStatic
+    fun fromAfter(text: String, model: String): Long? {
+        if (model.isBlank()) return null
+        val name = Regex("(?i)" + Regex.escape(model).replace(" ", "\\E\\s*\\Q") + "(?!\\s*(pro|max|plus|mini|air|e)\\b)")
+        for (m in name.findAll(text)) {
+            var end = minOf(text.length, m.range.last + 1 + 300)
+            ANY_MODEL.find(text, m.range.last + 1)?.let { n -> if (n.range.first < end) end = n.range.first }
+            val after = text.substring(m.range.last + 1, end)
+            for (p in MONEY.findAll(after)) {
+                if (!FROM_WORD.containsMatchIn(after.substring(maxOf(0, p.range.first - 20), p.range.first))) continue
                 if (MONTHLY.containsMatchIn(after.substring(p.range.last + 1).take(14))) continue
                 if (offer(after, p.range)) continue
                 val amount = p.groupValues[1].replace(",", "").toLongOrNull() ?: continue

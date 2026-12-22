@@ -280,6 +280,15 @@ final class MayaWeb {
      * fine): the page is drawn on a software layer from the start (no hardware layer or canvas left black).
      */
     static Shot shot(Context c, boolean visible, boolean product, boolean software) {
+        return shot(c, visible, product, software, null);
+    }
+
+    /**
+     * As above; price (AG-1, phone test 22: Apple's row said "from Rs 92,000" while its picture showed Rs 99,900): the
+     * row's price, scrolled into view before the picture (PageShot.toPrice), so the picture shows the price the row has;
+     * the picture's "how" says whether it was found.
+     */
+    static Shot shot(Context c, boolean visible, boolean product, boolean software, String price) {
         Shot out = new Shot();
         synchronized (LOCK) {
             try {
@@ -296,6 +305,13 @@ final class MayaWeb {
                         js(app.maya.web.PageShot.TO_PRODUCT, 5000);
                         Thread.sleep(700);
                     }
+                }
+                String rowPrice = "";
+                String digits = price == null ? null : app.maya.web.PageShot.digits(price);
+                if (product && digits != null) {
+                    String at = js(app.maya.web.PageShot.toPrice(digits), 5000);
+                    rowPrice = app.maya.web.PageShot.priceFound(at) ? ", the row's price in view" : ", the row's price not found on the page";
+                    Thread.sleep(500);
                 }
                 awaitPainted(3500);
                 out.items = js(app.maya.web.PageShot.ITEMS, 10_000);
@@ -325,6 +341,7 @@ final class MayaWeb {
                 }
                 out.picture = b;
                 if (!priced && b != null) out.how += " (no price showed in 8 s)";
+                out.how += rowPrice;
                 if (out.picture == null && out.error == null) {
                     out.how = "nothing shown";
                     out.error = "Couldn't take a picture of the page: Maya's browser shows nothing yet.";
@@ -430,6 +447,27 @@ final class MayaWeb {
             return null;
         }
         return b;
+    }
+
+    /**
+     * AG-1, phone test 22: where Maya's browser page is on the real screen ({x, y, width, height} in the screen's
+     * pixels), when it is shown in front (Watch mode); null otherwise.
+     */
+    static int[] viewOnScreen() throws Exception {
+        final WebActivity a = screen;
+        if (a == null || !a.shown || a.isFinishing() || a.isDestroyed()) return null;
+        return onMain(() -> {
+            WebView v = view;
+            if (v == null || !v.isShown() || v.getWidth() <= 0 || v.getHeight() <= 0) return null;
+            int[] at = new int[2];
+            v.getLocationOnScreen(at);
+            return new int[]{at[0], at[1], v.getWidth(), v.getHeight()};
+        }, 3000);
+    }
+
+    /** Is the picture mostly black or blank (PageShot.blank, on a small copy)? */
+    static boolean isBlank(Bitmap b) {
+        return blank(b);
     }
 
     /** Is the picture mostly black or blank (PageShot.blank, on a small copy)? */

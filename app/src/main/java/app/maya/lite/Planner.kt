@@ -125,29 +125,18 @@ Rules:
         return out
     }
 
-    /** The JSON object in a model's answer (in a ```json fence, or with words around it), or null. */
+    /**
+     * The JSON object in a model's answer, or null. AG-1, phone test 22: read leniently ([PlanJson]: fenced or not,
+     * words around it, single quotes, trailing commas, a tool-call wrapper such as DeepSeek's DSML).
+     */
     @JvmStatic
-    fun jsonIn(answer: String?): JSONObject? {
-        val t = answer?.trim().orEmpty()
-        if (t.isEmpty()) return null
-        val body = Regex("(?s)```(?:json)?\\s*(\\{.*?\\})\\s*```").find(t)?.groupValues?.get(1) ?: run {
-            val a = t.indexOf('{')
-            val b = t.lastIndexOf('}')
-            if (a < 0 || b <= a) return null
-            t.substring(a, b + 1)
-        }
-        return try {
-            JSONObject(body)
-        } catch (e: Exception) {
-            null
-        }
-    }
+    fun jsonIn(answer: String?): JSONObject? = PlanJson.read(answer)
 
     /** The planner's answer read; null when it holds no plan Maya can use. */
     @JvmStatic
     fun parse(answer: String?): Plan? {
         val o = jsonIn(answer) ?: return null
-        if (!o.has("job") && !o.has("plan") && !o.has("gaps")) return null
+        if (!o.has("job") && !o.has("plan") && !o.has("gaps") && !o.has("entities")) return null
         val ent = o.optJSONObject("entities") ?: JSONObject()
         fun entity(name: String): String = (ent.optString(name).ifBlank { o.optString(name) }).trim().take(100).takeIf { it != "null" }.orEmpty()
         val planObj = o.optJSONObject("plan")
@@ -163,6 +152,113 @@ Rules:
             gaps += Gap(kindOf(g.optString("kind")), q, strings(g.optJSONArray("options"), MAX_OPTIONS, 40))
         }
         return Plan(jobOf(o.optString("job")), entity("product"), entity("contact"), entity("app"), stores, gaps.take(MAX_QUESTIONS + 1), steps, done)
+    }
+
+    /**
+     * AG-1, phone test 22: the second try when the first answer couldn't be read: the same task, with the rules said
+     * once more as "JSON only" (no fence, no tool call, no words around it).
+     */
+    const val STRICT = "Your answer must be ONE JSON object and nothing else: start with { and end with }. No markdown, " +
+        "no code fence, no tool call, no words before or after it. Use double quotes and no trailing commas."
+
+    @JvmStatic
+    fun strictMessages(task: String, earlier: String): List<Pair<String, String>> {
+        val m = messages(task, earlier)
+        return listOf("system" to (SYSTEM + "\n" + STRICT), m[1].first to (m[1].second + "\n\n" + STRICT))
+    }
+
+    /**
+     * AG-1, phone test 22: the plan Maya makes itself when the planner's answers couldn't be read (or the planner
+     * failed): the job from the task's words; for shopping the product, the contact and the stores from the task, and
+     * where the product is a known line (iPhone, Galaxy S, Pixel, MacBook) without its exact model or storage, the
+     * same questions the planner would ask ([productGaps]), so an unclear product is never searched as it is.
+     */
+    @JvmStatic
+    fun fallback(task: String): Plan {
+        val t = task.trim()
+        val mail = MailTask.steps(t)
+        val job = when {
+            mail.isNotEmpty() -> Job.MESSAGING
+            PriceTable.wanted(t) || StoreResearch.leading(t) || Regex("(?i)\\b(price|prices|cost|cheapest|buy)\\b").containsMatchIn(t) -> Job.SHOPPING
+            else -> jobOf(t)
+        }
+        if (job != Job.SHOPPING) return ordered(Plan(job, contact = StoreResearch.contact(t).orEmpty()), t)
+        val product = StoreResearch.query(t)
+        val keys = StoreResearch.stores(t).ifEmpty {
+            listOf("amazon", "flipkart", "croma", "reliance") + if (Regex("(?i)\\b(iphone|ipad|mac ?book|imac|airpods|apple)\\b").containsMatchIn(t)) listOf("apple") else emptyList()
+        }
+        val contact = StoreResearch.contact(t).orEmpty()
+        val steps = mutableListOf("search_store each store for the product", "add_row for each store (price, link, picture)")
+        if (contact.isNotEmpty()) steps += "send the report to $contact"
+        return Plan(
+            job = Job.SHOPPING,
+            product = product,
+            contact = contact,
+            stores = keys.map { PriceTable.display(it) },
+            gaps = productGaps(product, t),
+            steps = steps,
+            done = "every store searched, one row each with the exact or closest listing, price, link and picture" +
+                if (contact.isNotEmpty()) "; the report sent to $contact" else "",
+        )
+    }
+
+    /**
+     * AG-1, phone test 22: a shopping plan with the product questions it lacks: the planner made a plan with no
+     * question although the product is a known line without its exact model and storage. Other plans as they are.
+     */
+    @JvmStatic
+    fun withProductGaps(plan: Plan, task: String): Plan {
+        if (plan.job != Job.SHOPPING) return plan
+        if (plan.gaps.any { it.kind == "variant" || it.kind == "storage" }) return plan
+        val gaps = productGaps(plan.product.ifBlank { StoreResearch.query(task) }, task)
+        if (gaps.isEmpty()) return plan
+        return plan.copy(gaps = (gaps + plan.gaps).take(MAX_QUESTIONS + 1))
+    }
+
+    private val BASE = Regex("(?i)\\b(base|standard|regular|vanilla|non-?pro)\\b")
+
+    private val TIER = Regex("(?i)\\b(pro|max|plus|mini|ultra|fe|edge|xl|fold|flip|air|se)\\b|\\+|\\d[ae]\\b")
+
+    /**
+     * AG-1, phone test 22: the questions for a product of a known line, from the line's usual lineup (Maya replaces
+     * the options with the ones the brand's page lists when it reads it): which model, when the product names the
+     * line without its model ("iPhone 17": 17, Air, 17 Pro, 17 Pro Max), and which storage, when the task names no
+     * size. None for a product Maya knows no line for, or an exact one ("iPhone 17 Pro Max 256GB").
+     */
+    @JvmStatic
+    fun productGaps(product: String, task: String = product): List<Gap> {
+        val p = product.trim()
+        if (p.isEmpty()) return emptyList()
+        val sized = Clarify.namesSize(p) || Clarify.namesSize(task)
+        val model = VariantMatch.phoneModel(p)
+        val out = mutableListOf<Gap>()
+        if (model != null) {
+            val n = Regex("\\d+").find(model)?.value?.toIntOrNull()
+            val tiered = TIER.containsMatchIn(model.substringAfter(' '))
+            // (a size named with the line alone, "iPhone 17 256GB", or "base model": that line's own model)
+            val lineup: List<String> = when {
+                tiered || n == null || sized || BASE.containsMatchIn(task) -> emptyList()
+                model.startsWith("iPhone") -> (n ?: 0).let { k ->
+                    listOf("iPhone $k") + (if (k == 17) listOf("iPhone Air") else emptyList()) +
+                        (if (k in 14..16) listOf("iPhone $k Plus") else emptyList()) + listOf("iPhone $k Pro", "iPhone $k Pro Max")
+                }
+                Regex("^Galaxy S\\d").containsMatchIn(model) -> listOf(model, "$model+", "$model Ultra")
+                model.startsWith("Pixel") -> listOf(model, "$model Pro", "$model Pro XL")
+                else -> emptyList()
+            }
+            if (lineup.size >= 2) out += Gap("variant", "Which $model?", lineup.take(MAX_OPTIONS))
+            if (!sized) {
+                val sizes = if (model.startsWith("iPhone") && (n ?: 0) >= 17) listOf("256 GB", "512 GB", "1 TB") else listOf("128 GB", "256 GB", "512 GB")
+                // (a known line whose models come in several sizes)
+                out += Gap("storage", "Which storage?", sizes)
+            }
+            return out
+        }
+        if (Regex("(?i)\\bmac ?book\\b").containsMatchIn(p)) {
+            if (!Regex("(?i)\\bmac ?book\\s*(air|pro)\\b").containsMatchIn(p)) out += Gap("variant", "Which MacBook?", listOf("MacBook Air", "MacBook Pro"))
+            if (!sized) out += Gap("storage", "Which storage?", listOf("256 GB", "512 GB", "1 TB"))
+        }
+        return out
     }
 
     /**

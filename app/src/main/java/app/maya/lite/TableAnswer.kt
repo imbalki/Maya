@@ -28,9 +28,19 @@ object TableAnswer {
      * asked for ([spec], in words; "" when the task named none) and the closest ones, each with what differs.
      */
     @JvmStatic
-    fun verdict(table: PriceTable, spec: String): String {
+    @JvmOverloads
+    fun verdict(table: PriceTable, spec: String, pinned: Boolean = true): String {
         val rows = table.all
         if (rows.isEmpty()) return ""
+        // AG-1, phone test 22 (no model or storage picked, and the answer said "Cheapest exact match (the model asked
+        // for)" over Amazon's 512 GB and Croma's 256 GB): with nothing pinned no row is exact; each with its own variant
+        if (!pinned) {
+            val listed = rows.filter { it.found }.sortedBy { amount(it) }
+            if (listed.isEmpty()) return "No store showed ${spec.ifBlank { "the product" }} with a price."
+            return "You didn't pick a model and storage, so no store's listing is called exact. What each store showed: " +
+                listed.joinToString("; ") { r -> r.store + " " + variantWords(r).ifBlank { "variant not shown" } + " " + rs(r) +
+                    (if (r.starting) " (starting price)" else "") } + "."
+        }
         val want = spec.ifBlank { "the model asked for" }
         val exact = rows.filter { label(it) == Label.EXACT }.sortedBy { amount(it) }
         if (exact.isNotEmpty()) {
@@ -55,8 +65,10 @@ object TableAnswer {
      * and call it the cheapest, the best or an exact match, without saying it's the closest.
      */
     @JvmStatic
-    fun contradictions(answer: String, table: PriceTable): List<String> {
-        val off = table.all.filter { label(it) == Label.CLOSEST || label(it) == Label.STARTING }
+    @JvmOverloads
+    fun contradictions(answer: String, table: PriceTable, pinned: Boolean = true): List<String> {
+        // (AG-1, phone test 22: nothing pinned, no row is the exact model asked for)
+        val off = table.all.filter { !pinned && it.found || label(it) == Label.CLOSEST || label(it) == Label.STARTING }
         if (off.isEmpty()) return emptyList()
         return answer.split(SENTENCE).map { it.trim() }.filter { s ->
             s.isNotEmpty() && CLAIM.containsMatchIn(s) && !QUALIFIED.containsMatchIn(s) &&
@@ -79,8 +91,9 @@ object TableAnswer {
      * (the words as they are when none does).
      */
     @JvmStatic
-    fun clean(answer: String, table: PriceTable): String {
-        val bad = contradictions(answer, table)
+    @JvmOverloads
+    fun clean(answer: String, table: PriceTable, pinned: Boolean = true): String {
+        val bad = contradictions(answer, table, pinned)
         if (bad.isEmpty()) return answer
         var words = answer
         for (b in bad) words = words.replace(b, "")
@@ -90,9 +103,29 @@ object TableAnswer {
 
     /** The answer as the chat shows it: the [verdict] from the rows first, then the model's words, [clean]ed. */
     @JvmStatic
-    fun fix(answer: String, table: PriceTable, spec: String): String {
+    @JvmOverloads
+    fun fix(answer: String, table: PriceTable, spec: String, pinned: Boolean = true): String {
         if (table.isEmpty()) return answer
-        val words = clean(answer, table).takeUnless { it.trim().equals("done.", true) || it.trim().equals("done", true) }.orEmpty()
-        return listOf(verdict(table, spec), words).filter { it.isNotBlank() }.joinToString("\n\n")
+        val words = clean(answer, table, pinned).takeUnless { it.trim().equals("done.", true) || it.trim().equals("done", true) }.orEmpty()
+        return listOf(verdict(table, spec, pinned), words).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
+
+    /**
+     * AG-1, phone test 22: does the search pin one variant? A phone needs its storage named ("iPhone 17 Pro 256GB");
+     * "iPhone 17" alone (no answers to Maya's questions) pins none, and its stores' listings (512 GB at one, 256 GB at
+     * another) are each only what that store showed. Anything else (a Mac's spec, a product with no line) as before.
+     */
+    @JvmStatic
+    fun pinned(query: String): Boolean {
+        if (VariantMatch.phoneModel(query) == null) return true
+        return Clarify.namesSize(query)
+    }
+
+    /** A row's own variant from its listing's name: "iPhone 17 Pro 512GB"; "" when the name gives neither. */
+    @JvmStatic
+    fun variantWords(r: PriceTable.Row): String {
+        val s = VariantMatch.parse(r.product)
+        val model = VariantMatch.phoneModel(r.product)
+        return listOfNotNull(model, s.storageGb?.let { VariantMatch.size(it) }).joinToString(" ")
     }
 }

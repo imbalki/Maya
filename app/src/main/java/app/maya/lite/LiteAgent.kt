@@ -2759,29 +2759,42 @@ class LiteAgent(
     private fun planFirst(earlier: String): Boolean {
         val ask = planner ?: return true
         say("Planning the task with ${plannerName.ifBlank { "your model" }}…")
-        val answer = try {
-            ask(Planner.messages(task, earlier))
-        } catch (e: Exception) {
+        // AG-1, phone test 22 (tries 2 and 3: "The plan couldn't be read", so no question was asked): the answer read
+        // leniently; an unreadable one asked once more as "JSON only"; still unreadable (or the planner failed), Maya's
+        // own plan from the task's words, which still asks about an unclear product
+        var p0: Planner.Plan? = null
+        var why = ""
+        for (round in 0 until 2) {
+            val answer = try {
+                ask(if (round == 0) Planner.messages(task, earlier) else Planner.strictMessages(task, earlier))
+            } catch (e: Exception) {
+                if (stopped()) {
+                    stop()
+                    return false
+                }
+                why = "Couldn't make a plan first (" + LitePrompt.cut(e.message ?: e.javaClass.simpleName, 120) + ")"
+                break
+            }
             if (stopped()) {
                 stop()
                 return false
             }
-            say("Couldn't make a plan first (" + LitePrompt.cut(e.message ?: e.javaClass.simpleName, 120) + "); going ahead step by step.")
-            return true
+            p0 = Planner.parse(answer)
+            if (p0 != null) break
+            why = "The plan couldn't be read"
+            if (round == 0) say("The plan couldn't be read; asking the planner once more for the plan alone…")
         }
-        if (stopped()) {
-            stop()
-            return false
-        }
-        val p0 = Planner.parse(answer)
-        if (p0 == null) {
-            say("The plan couldn't be read; going ahead step by step.")
+        val made = p0 ?: Planner.fallback(task).takeIf { it.job == Planner.Job.SHOPPING }?.also {
+            say("$why, so Maya made the plan from your request.")
+        } ?: run {
+            say("$why; going ahead step by step.")
             return true
         }
         // AG-1, phone test 21: a mail task's steps in the task's order (the steps before sending, then Send last)
-        val p = Planner.ordered(p0, task)
+        // AG-1, phone test 22: a shopping plan for a known line without its exact model or storage still asks about it
+        val p = Planner.withProductGaps(Planner.ordered(made, task), task)
         plan = p
-        say(Planner.stepLine(p, plannerName))
+        say(Planner.stepLine(p, if (p0 == null) "Maya's own rules" else plannerName))
         val c = if (p.job == Planner.Job.CODING || p.gaps.isEmpty()) null else {
             val product = p.job == Planner.Job.SHOPPING && p.gaps.any { it.kind == "variant" || it.kind == "storage" }
             val looked = if (product) lookUpVariants(p) else Looked()
@@ -3047,7 +3060,7 @@ class LiteAgent(
         val title = info.title.ifBlank { best.card.title }
         table.put(PriceTable.Row(store, title, price, LinkTidy.clean(href), closest = best.match.differs.joinToString(", "), exact = best.match.exact))
         research.price("flipkart", "$price (its product page)")
-        val seen = visitProduct("flipkart", store, LinkTidy.clean(href), best.match.exact, href)
+        val seen = visitProduct("flipkart", store, LinkTidy.clean(href), best.match.exact, href, alts = picks.drop(1))
         val kept = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }
         queue?.finish("flipkart", kept?.let { if (it.found) it.price else it.note } ?: price)
         noteRow(kept)
@@ -3435,7 +3448,8 @@ class LiteAgent(
      * price than the search card did (an offer that changed), the table takes the page's. Its words for the step's
      * result ("" when the page wasn't read).
      */
-    private fun visitProduct(key: String?, store: String, link: String, exact: Boolean, raw: String = link, fromPage: Boolean = false): String {
+    private fun visitProduct(key: String?, store: String, link: String, exact: Boolean, raw: String = link, fromPage: Boolean = false,
+                             alts: List<StoreResearch.Listed> = emptyList()): String {
         val q = queue ?: return ""
         if (link.isBlank() || stopped()) return ""
         val rk = key ?: LiteScreen.norm(store)
@@ -3495,6 +3509,33 @@ class LiteAgent(
                 fin = finalLink(check, target)
             }
         }
+        // AG-1, phone test 22 (Flipkart's found link opened its "E002" error page, round after round): the next search
+        // results' own product links (up to 3), each checked the same way; the first that loads is the row's listing
+        var exactNow = exact
+        if (fin == null && key != null && key != "apple" && !fromPage) {
+            val tried = mutableSetOf(LinkTidy.clean(target), LinkTidy.clean(link), LinkTidy.clean(raw)).filter { it.isNotEmpty() }.toMutableSet()
+            // (the store's other listings: the silent search's product links, Maya's list for the store, its last page's cards)
+            val pool = alts + found[key].orEmpty().ifEmpty {
+                lastCards[key]?.let { StoreResearch.rank(it.cards, query.ifEmpty { StoreResearch.query(task) }) }.orEmpty()
+            }
+            for (alt in StoreResearch.alternates(pool, tried)) {
+                if (stopped()) return ""
+                val why = check?.let { app.maya.web.PageCheck.why(it) } ?: "its address isn't a product page's"
+                research.note(rk, "the listing's page didn't load ($why); trying the next search result: " + alt.card.href)
+                tried += LinkTidy.clean(alt.card.href)
+                if (!go(alt.card.href)) continue
+                check = app.maya.web.PageCheck.parse(use(WEB_CHECK, JSONObject().put("max", VISIT_CHECK_CHARS)))
+                val f = finalLink(check, alt.card.href) ?: continue
+                fin = f
+                exactNow = alt.match.exact
+                table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }?.let { r ->
+                    table.put(r.copy(product = alt.card.title, price = alt.card.price.ifBlank { r.price }, link = f,
+                        starting = alt.card.starting, exact = alt.match.exact, closest = if (alt.match.exact) "" else alt.match.differs.joinToString(", ")))
+                }
+                research.price(rk, alt.card.price + " (the next search result, ${alt.id}: the first listing's page didn't load)")
+                break
+            }
+        }
         if (fin == null) {
             val why = check?.let { app.maya.web.PageCheck.why(it) } ?: "its address isn't a product page's"
             val note = PriceTable.note("page didn't load")
@@ -3518,6 +3559,8 @@ class LiteAgent(
             .put("fallback_title", (info?.title ?: check?.h1?.ifBlank { null } ?: check?.title ?: rowNow?.product).orEmpty().take(200))
             .put("fallback_price", (rowNow?.takeIf { it.found }?.let { (if (it.starting) "from " else "") + it.price } ?: info?.price).orEmpty())
             .put("fallback_url", pageLink)
+        // AG-1, phone test 22: the row's price scrolled into view, so the picture shows the price the row has
+        rowNow?.takeIf { it.found }?.let { shotArgs.put("price", it.price) }
         val shotAnswer = use(WEB_SHOT, shotArgs)
         val shot = if (stepFailed(shotAnswer)) null else ScreenshotShare.shareName(shotAnswer)
         research.capture(rk, when {
@@ -3526,7 +3569,7 @@ class LiteAgent(
             else -> "picture ok ($shot" + (Regex("\\(capture: ([^)]*)\\)").find(shotAnswer)?.groupValues?.get(1)?.let { ", $it" } ?: "") + ")"
         })
         val listing = rowNow?.product.orEmpty()
-        details[LiteScreen.norm(store)] = ProductReport.Detail(key.orEmpty(), store, pageLink, info, shot, exact, listing)
+        details[LiteScreen.norm(store)] = ProductReport.Detail(key.orEmpty(), store, pageLink, info, shot, exactNow, listing)
         var said = ""
         val row = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }
         val pagePrice = info?.price
@@ -3945,7 +3988,9 @@ class LiteAgent(
             sayStores()
         }
         saveResearch()
-        val words = if (table.isEmpty()) answer else TableAnswer.clean(PriceTable.stripTables(answer), table)
+        // AG-1, phone test 22: no model and storage pinned (the questions weren't answered): no row is called exact
+        val pinned = TableAnswer.pinned(query.ifEmpty { StoreResearch.query(task) })
+        val words = if (table.isEmpty()) answer else TableAnswer.clean(PriceTable.stripTables(answer), table, pinned)
         // AG-1, AP-1, phone test 14: never markup in the chat, and phone numbers by their last 4 digits (but the
         // user's own); Maya's table (its links) is added after
         // AP-1, phone test 16: a task that asked for one message ends with one line from Maya's own record ("Sent an
@@ -3959,7 +4004,7 @@ class LiteAgent(
             // AG-1, phone test 17: the bio (name, what it is, key specs) above the table, the store pages' pictures after
             // AG-1, phone test 18: first Maya's own line from the rows (cheapest exact match, or the closest ones)
             val spec = ProductReport.wanted(query.ifEmpty { StoreResearch.query(task) })?.let { ProductReport.specWords(it) }.orEmpty()
-            val md = listOf(TableAnswer.verdict(table, spec), ProductReport.chatBio(bioNow()), table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) }),
+            val md = listOf(TableAnswer.verdict(table, spec, pinned), ProductReport.chatBio(bioNow()), table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) }),
                 ProductReport.picturesNote(details.values.toList())).filter { it.isNotBlank() }.joinToString("\n\n")
             if (shareNote.isNotBlank() && !text.contains(shareNote)) text = if (text == "Done.") shareNote else "$text\n\n$shareNote"
             text = if (text == "Done.") md else "$text\n\n$md"
