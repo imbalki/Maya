@@ -92,11 +92,44 @@ object TaskIntent {
         RULES,
     }
 
+    /**
+     * AP-1, phone test 23 (a Gmail task cut short, Maya looked for the address in the Phone app and tapped a favourite,
+     * which dialled at once): a task that doesn't ask for a call never calls, whatever it is (a text, a mail, a search,
+     * Settings). Only a task Maya can't read (none registered) gets the card.
+     */
     @JvmStatic
     fun callRule(task: String?): CallRule = when {
-        textOnly(task) -> CallRule.REFUSE
+        task.isNullOrBlank() -> CallRule.CARD
         asksCall(task) -> CallRule.RULES
-        else -> CallRule.CARD
+        else -> CallRule.REFUSE
+    }
+
+    /**
+     * AP-6, phone test 23: a call's Always counts only when the task itself asks for a call to that contact ([contact]
+     * by name, or [number]). A call task that names someone else (or no one) gets the card for this call.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun callRuleFor(task: String?, contact: String?, number: String? = null): CallRule {
+        val r = callRule(task)
+        if (r != CallRule.RULES) return r
+        return if (namesContact(task, contact, number)) CallRule.RULES else CallRule.CARD
+    }
+
+    private val DIGIT_RUN = Regex("""\+?\d[\d \-().]{5,}\d""")
+
+    /** Does the task's instruction (not the message's words) name this contact, by name or by number? */
+    @JvmStatic
+    @JvmOverloads
+    fun namesContact(task: String?, contact: String?, number: String? = null): Boolean {
+        val t = task?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val said = " " + Contact.normName(instruction(t)) + " "
+        val name = contact?.let { Contact.normName(it) }?.takeIf { it.isNotEmpty() && Channels.digits(contact) == null }
+        if (name != null && said.contains(" $name ")) return true
+        val theirs = listOfNotNull(Channels.digits(number), Channels.digits(contact))
+        if (theirs.isEmpty()) return false
+        val typed = DIGIT_RUN.findAll(t).mapNotNull { Channels.digits(it.value) }.toList()
+        return typed.any { d -> theirs.any { Channels.sameNumber(it, d) } }
     }
 
     /** What the model is told when a call is refused in a text task. */
@@ -104,9 +137,18 @@ object TaskIntent {
             "called). To send the message, tap the Send button next to the message box (its label is Send, Send SMS, " +
             "Send message or the SIM), or press the keyboard's Send key. Never tap Call, Voice call, Video call or Dial."
 
+    /** AP-1, phone test 23: what the model is told when a call is refused in a task that isn't a text or a call. */
+    const val NOT_A_CALL = "BLOCKED by Maya: this task doesn't ask for a call, so Maya places no call (nothing was " +
+            "called). Never tap Call, a contact's tile or a number in the Phone app. If the task is missing a detail " +
+            "(who it goes to, an email address, a number), use ask_user to ask the user."
+
     /** The refusal for a call in this task, or null when a call may go on (to the card or the user's rules). */
     @JvmStatic
-    fun callRefusal(task: String?): String? = if (callRule(task) == CallRule.REFUSE) REFUSE_CALL else null
+    fun callRefusal(task: String?): String? = when {
+        callRule(task) != CallRule.REFUSE -> null
+        textOnly(task) -> REFUSE_CALL
+        else -> NOT_A_CALL
+    }
 
     // ------------------------------------------------------------------ the button
 
@@ -150,7 +192,7 @@ object TaskIntent {
      */
     @JvmStatic
     fun tapRefusal(task: String?, target: List<UiNode>): String? =
-        if (target.isNotEmpty() && callRule(task) == CallRule.REFUSE && callLike(target)) REFUSE_CALL else null
+        if (target.isNotEmpty() && callLike(target)) callRefusal(task) else null
 
     /** A link or intent that places or dials a call: tel:, voicemail:, android.intent.action.CALL / DIAL. */
     private val CALL_URL = Regex("""(?i)^\s*(?:tel:|voicemail:|intent:.*action=android\.intent\.action\.(?:call|dial|call_button|call_privileged))""")

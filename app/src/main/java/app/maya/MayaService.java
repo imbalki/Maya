@@ -1781,8 +1781,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         // (a team member's or a working sub-agent's: in the chat the user talks to, saying who wants it)
         // AP-1, phone test 12: a card waits until the user answers or the task is stopped (no silent no after 5 minutes);
         // a notification rule's run still waits a minute after its countdown
+        // AP-6, phone test 23: Always and Never only for one named contact (never "anyone chosen in the share sheet")
         String answer = card(Helpers.cardText(this, chat, shown), Helpers.cardChat(this, chat), cd,
-                app.maya.approvals.ApprovalAlertState.waitMs(rule, cd), null, contact);
+                app.maya.approvals.ApprovalAlertState.waitMs(rule, cd), null, app.maya.approvals.RuleNames.forCard(contact));
         if (!TIMED_OUT.equals(answer)) return answer;
         // AP-1, phone test 11: open until answered or stopped; after 10 minutes the task ends politely
         return rule ? NOT_NOW : NO_ANSWER_CAP;
@@ -1821,7 +1822,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             return RULE_APPROVED;
         }
         if (cd == 0 && Triggers.locked(this)) return LATER + why;
-        String answer = card(shown, chat, cd, (cd + 60) * 1000L, stale, contact);
+        String answer = card(shown, chat, cd, (cd + 60) * 1000L, stale, app.maya.approvals.RuleNames.forCard(contact));
         if (TIMED_OUT.equals(answer)) return LATER + why;
         return answer;
     }

@@ -277,6 +277,41 @@ object ContactFix {
 }
 
 /**
+ * AP-6, phone test 23 (answering a WhatsApp picture card stored an Always "to any one recipient chosen in WhatsApp's
+ * share sheet", which then let later sends through without a card): an Always or Never is kept only for one named
+ * contact (a name or a number Maya read), never for words that stand for anyone (any, anyone, the recipient, the one
+ * chosen in the share sheet, a contact, everyone) or a pattern. A stored rule under such words counts for nothing and
+ * is dropped. Pure.
+ */
+object RuleNames {
+    private val VAGUE = Regex(
+        """(?iu)(?<![\p{L}])(?:any|anyone|anybody|everyone|everybody|all|someone|somebody|whoever|whomever|recipients?|""" +
+            """chosen|selected|picked|share|sheet|contacts?|unknown|people|persons?|users?|wildcard|chats?|list|""" +
+            """one or more|others?|whatsapp|sms|messages)(?![\p{L}])"""
+    )
+    private val PATTERN = Regex("""[*?<>|\[\]{}=%]""")
+
+    /** Is [name] one contact by name or number (Always and Never may be kept for it)? */
+    @JvmStatic
+    fun named(name: String?): Boolean {
+        val n = name?.trim() ?: return false
+        if (n.isEmpty() || n.length > 40) return false
+        if (Channels.digits(n) != null) return true
+        if (PATTERN.containsMatchIn(n) || VAGUE.containsMatchIn(n)) return false
+        if (n.split(Regex("""\s+""")).size > 5) return false
+        return Contact.normName(n).any { it.isLetterOrDigit() }
+    }
+
+    /** May this stored rule be used (one named contact; an Always only in a known app or channel)? */
+    @JvmStatic
+    fun usable(r: ContactRule): Boolean = named(r.name) && (r.choice == Choice.NEVER || !r.app.isNullOrBlank())
+
+    /** The contact for an approval card's Always and Never, or null when it isn't one named contact. */
+    @JvmStatic
+    fun forCard(contact: String?): String? = contact?.takeIf { named(it) }
+}
+
+/**
  * One risky action Maya is about to do. contact: Maya's own reading of the recipient, or null. toolArgs: whatever
  * the agent passed with the call. Kept here only so tests can show it is never read (AP-3).
  */
@@ -350,10 +385,13 @@ class ApprovalPolicy @JvmOverloads constructor(
     // AP-1, AP-3, AP-6: request.toolArgs is deliberately never looked at
     fun decide(request: ApprovalRequest): Decision {
         if (!canStoreRule(request.kind) || request.contact == null || request.contact.key.isEmpty()) return Decision.ASK
+        // AP-6, phone test 23: a recipient that isn't one named contact never matches a rule
+        if (!RuleNames.named(request.contact.name)) return Decision.ASK
+        purge()
         migrate()
         val c = whole(request) ?: return Decision.ASK
         // Never wins over Always if a file somehow holds both
-        val rules = store.all().filter { it.matches(request.kind, c) }
+        val rules = store.all().filter { RuleNames.usable(it) && it.matches(request.kind, c) }
         if (rules.any { it.choice == Choice.NEVER }) return Decision.BLOCK
         if (rules.any { it.choice == Choice.ALWAYS }) return Decision.ALLOW
         return Decision.ASK
@@ -361,7 +399,18 @@ class ApprovalPolicy @JvmOverloads constructor(
 
     /** Does the card for this request offer Always with this contact and Never? (AP-6) */
     fun offersContactAnswers(request: ApprovalRequest): Boolean =
-        canStoreRule(request.kind) && request.contact != null && request.contact.key.isNotEmpty()
+        canStoreRule(request.kind) && request.contact != null && request.contact.key.isNotEmpty() &&
+            RuleNames.named(request.contact.name)
+
+    @Volatile
+    private var purged = false
+
+    /** AP-6, phone test 23: rules stored under words that stand for anyone (or with no app) are dropped, once. */
+    private fun purge() {
+        if (purged) return
+        purged = true
+        for (r in store.all()) if (!RuleNames.usable(r)) store.remove(r)
+    }
 
     /**
      * The user answered the card: store what lasts, and say whether this one action goes ahead (ALLOW) or not
@@ -376,7 +425,8 @@ class ApprovalPolicy @JvmOverloads constructor(
             Answer.ONLY_THIS_TIME -> Decision.ALLOW
             Answer.NO -> Decision.BLOCK
             Answer.ALWAYS_WITH_CONTACT -> {
-                if (lasting) store.put(ContactRule(request.kind, Choice.ALWAYS, c!!.app, c.name.trim(), clock(), numbersOf(c)))
+                // AP-6, phone test 23: an Always is one named contact and one action in one app or channel, never more
+                if (lasting && !c!!.app.isNullOrBlank()) store.put(ContactRule(request.kind, Choice.ALWAYS, c!!.app, c.name.trim(), clock(), numbersOf(c)))
                 Decision.ALLOW
             }
             Answer.NEVER -> {
@@ -390,8 +440,9 @@ class ApprovalPolicy @JvmOverloads constructor(
 
     /** For Settings: every stored choice, newest first. */
     fun rules(): List<ContactRule> {
+        purge()
         migrate()
-        return store.all().filter { canStoreRule(it.kind) }
+        return store.all().filter { canStoreRule(it.kind) && RuleNames.usable(it) }
     }
 
     /** For Settings: remove one choice; texts to that contact ask again. */

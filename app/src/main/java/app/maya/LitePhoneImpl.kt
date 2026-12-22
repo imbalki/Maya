@@ -103,9 +103,12 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         else "BLOCKED by Maya: the user chose never to text \u201c$name\u201d. Nothing was sent. Only they can change it, in Maya's Settings."
         // AP-1, AP-6, phone test 15: a call in a text task never happens; a call's Always counts only when the task
         // itself asks for a call (any other call gets the card)
-        val callRule = if (kind == CommsKind.CALL) app.maya.approvals.TaskIntent.callRule(app.maya.approvals.TaskIntent.task(session))
+        // AP-6, phone test 23: and only when the task asks for a call to this very contact
+        val taskNow = app.maya.approvals.TaskIntent.task(session)
+        val callRule = if (kind == CommsKind.CALL) app.maya.approvals.TaskIntent.callRuleFor(taskNow, name, number)
         else app.maya.approvals.TaskIntent.CallRule.RULES
-        if (callRule == app.maya.approvals.TaskIntent.CallRule.REFUSE) return Direct(Direct.Status.DENIED, app.maya.approvals.TaskIntent.REFUSE_CALL)
+        if (callRule == app.maya.approvals.TaskIntent.CallRule.REFUSE) return Direct(Direct.Status.DENIED,
+            app.maya.approvals.TaskIntent.callRefusal(taskNow) ?: app.maya.approvals.TaskIntent.REFUSE_CALL)
         val decision = policy.decide(req).let {
             if (it == Decision.ALLOW && callRule == app.maya.approvals.TaskIntent.CallRule.CARD) Decision.ASK else it
         }

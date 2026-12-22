@@ -32,7 +32,8 @@ object WhatsAppShare {
     fun sendOn(s: LiteScreen): LiteScreen.Item? {
         if (!inWhatsApp(s)) return null
         val byDesc = s.items.filter { !it.editable && it.enabled && !it.covered && LiteScreen.norm(it.desc) == "send" }
-        return byDesc.lastOrNull { it.clickable } ?: byDesc.lastOrNull() ?: s.sendButton()
+        // (AG-1, phone test 23: an unnamed button counts as Send only on the preview, never in the chat afterwards)
+        return byDesc.lastOrNull { it.clickable } ?: byDesc.lastOrNull() ?: if (preview(s)) s.sendButton() else null
     }
 
     /** WhatsApp's search button on its contact list (to find a contact who isn't among the first rows). */
@@ -56,6 +57,22 @@ object WhatsAppShare {
     /** A price-table text the model wrote itself for WhatsApp (two prices or more): Maya's share_table sends it. */
     @JvmStatic
     fun looksLikeTable(text: String): Boolean = PriceText.amounts(text).count { (PriceText.digits(it)?.length ?: 0) >= 4 } >= 2
+
+    /**
+     * AG-1, phone test 23: one of WhatsApp's picture send screens is in front (the preview with its caption box, or the
+     * contact list with its Send arrow), so a copy of the picture waits there.
+     */
+    @JvmStatic
+    fun sendScreen(s: LiteScreen): Boolean = inWhatsApp(s) && (preview(s) ||
+        s.items.any { !it.editable && LiteScreen.norm(it.desc) == "send" })
+
+    private val DISCARD = setOf("discard", "discard changes", "discard media")
+
+    /** WhatsApp's "Discard?" question's Discard button (after Back on an edited preview), or null. */
+    @JvmStatic
+    fun discardButton(s: LiteScreen): LiteScreen.Item? = if (!inWhatsApp(s)) null else s.items.firstOrNull {
+        !it.editable && (LiteScreen.norm(it.text) in DISCARD || LiteScreen.norm(it.desc) in DISCARD)
+    }
 
     private val PHOTO = Regex("""(?i)\b(photo|image|picture)\b""")
 

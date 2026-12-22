@@ -41,6 +41,7 @@ Rules:
 - After each action you get the screen as a list. Use only ids or labels from the newest list.
 - To text or call someone, use send_sms, whatsapp or call. Maya asks the user first.
 - If a step fails, try another way. If it is not possible, use done and say why.
+- If the task lacks who it goes to, an address or a number, use done and ask for it. Never look in Phone or Contacts.
 - When the task is a question, find the answer on the screen, then use done with it.
 - Finish in the app: press =, Send or Save so the app shows the result, then read it there.
 """.trim()
@@ -66,9 +67,11 @@ Actions:
 {"action":"call","contact":"Asha"}
 {"action":"send_sms","contact":"Asha","text":"On my way"}
 {"action":"whatsapp","contact":"Asha","text":"On my way"}
+{"action":"ask_user","question":"Which email address should the mail go to?"} asks the user on Maya's question card and waits for the answer
 {"action":"done","answer":"the answer for the user"}
 Rules:
 - After each action you get the screen (or the web page) as a list. Use only ids or labels from the newest list.
+- If the task is missing something you need (who it goes to, an email address, a phone number, the words), use ask_user. Never look for it in Phone, Contacts, Gmail or other apps, and never act on what you find there.
 - Work in the phone's apps first: open the app and search there before you answer from what you know.
 - open_app opens any installed app by its name. If it isn't installed, Maya asks the user to install it or use its web version.
 - To text or call someone, use send_sms, whatsapp or call. Maya asks the user before anything is sent.
@@ -139,8 +142,10 @@ Actions:
   result from the main display after "=". The small grey line under the sum is only a preview: never answer from it.
   Don't press C or AC unless the display shows something else than your sum."""
     private const val RULE_SCREENSHOT = "- To send a screenshot: first open what it should show (or use it as it is), then use send_screenshot once. Maya asks the user before it is sent."
-    private const val CLOUD_DONE = """{"action":"done","answer":"the answer for the user"}
+    private const val CLOUD_DONE = """{"action":"ask_user","question":"Which email address should the mail go to?"} asks the user on Maya's question card and waits for the answer
+{"action":"done","answer":"the answer for the user"}
 Rules:
+- If the task is missing something you need (who it goes to, an email address, a phone number, the words), use ask_user. Never look for it in Phone, Contacts, Gmail or other apps, and never act on what you find there.
 - After each action you get the screen (or the web page) as a list. Use only ids or labels from the newest list.
 - Work in the phone's apps first: open the app and search there before you answer from what you know.
 - open_app opens any installed app by its name. If it isn't installed, Maya asks the user to install it or use its web version.
@@ -311,6 +316,8 @@ Rules:
         "tap_keys",
         // AG-1, phone test 21: part of the screen as a picture, a mail in Gmail, a Keep note with a picture
         "screenshot_region", "compose_mail", "send_mail", "keep_note",
+        // AP-1, phone test 23: a detail the task lacks is asked of the user, never looked for in other apps
+        "ask_user",
     )
 
     /** Other words small models use for an action. */
@@ -326,6 +333,8 @@ Rules:
         "scroll_down" to "scroll", "scroll_up" to "scroll",
         "read" to "read_screen", "look" to "read_screen", "screen" to "read_screen",
         "confirm" to "ask_ok", "ask" to "ask_ok",
+        "ask_question" to "ask_user", "question" to "ask_user", "ask_the_user" to "ask_user", "askuser" to "ask_user",
+        "clarify" to "ask_user", "ask_for" to "ask_user",
         "dial" to "call", "phone" to "call", "call_contact" to "call", "make_call" to "call",
         "sms" to "send_sms", "text" to "send_sms", "send_text" to "send_sms", "message" to "send_sms",
         "send_message" to "send_sms", "sendsms" to "send_sms",
@@ -466,6 +475,11 @@ Rules:
                 Action(kd, a.put("direction", dir))
             }
             "ask_ok" -> (str(o, "summary", "text", "question", "message") ?: only)?.let { Action(kd, a.put("summary", it)) }
+            "ask_user" -> (str(o, "question", "text", "summary", "message", "ask") ?: only)?.let { q ->
+                a.put("question", q)
+                (o.optJSONArray("options") ?: o.optJSONArray("choices"))?.let { a.put("options", it) }
+                Action(kd, a)
+            }
             "call" -> (str(o, "contact", "name", "to", "number", "phone", "who") ?: only)?.let { Action(kd, a.put("contact", it)) }
             "send_sms", "whatsapp" -> {
                 val to = str(o, "contact", "to", "name", "number", "phone", "recipient", "who")

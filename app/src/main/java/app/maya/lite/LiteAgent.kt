@@ -246,6 +246,13 @@ class LiteAgent(
         // AG-1, AP-1, phone test 21 r24 (the model filled only Gmail's To box and pressed Enter there): a mail to an
         // address the user typed is opened by Maya itself before the first model step, To, Subject and the words filled
         // in by Android's mailto: link (ACTION_SENDTO to Gmail); the model goes on from there
+        // AP-1, phone test 23 (the typed task was cut off before its address, and Maya went looking for one in the
+        // Phone app): a mail task with no address asks the user first; without one, nothing happens on the phone
+        if (ownSms && !web && mailTo == null && MailTask.applies(task) && MailTask.address(task) == null) {
+            val a = askUserFor(UserAsk.MAIL_TO, emptyList())
+            if (stopped()) return stop()
+            if (a == null || MailTask.address(task) == null) return finishOwn(UserAsk.MAIL_NO_ADDRESS)
+        }
         if (ownSms && !web && mailTo == null && MailTask.applies(task)) MailTask.address(task)?.let { to ->
             val r = composeMail(JSONObject().put("to", to))
             if (stopped()) return stop()
@@ -439,7 +446,11 @@ class LiteAgent(
                     }
                     continue
                 }
-                val msgNo = if (opened == null) messageRefusal(action, target, sendTap, typedBefore) ?: noteRefusal(target) else null
+                // AP-1, phone test 23: a task that isn't a call never opens or taps in the Phone, Dialer or Contacts app
+                val msgNo = if (opened == null) phoneRefusal(action, target) ?: pictureAgainRefusal(target)
+                    ?: messageRefusal(action, target, sendTap, typedBefore) ?: noteRefusal(target) else null
+                // AP-1, phone test 23: was a call showing before this step (then a call after it isn't Maya's doing)
+                val callBefore = !web && screen?.let { callShowing(it) } == true
                 val rkey = if (opened == null && msgNo == null) repeatKey(action, target) else null
                 val repeat = rkey?.let { repeats.check(it) }?.let { RepeatGuard.helperNote(it) }
                 val loop = opened ?: msgNo ?: repeat
@@ -541,6 +552,12 @@ class LiteAgent(
                 // (add_row only writes Maya's table: the screen is as it was)
                 if (!looked && action.kind != "ask_ok" && action.kind != "read_screen" && action.kind != "add_row" && !out.read && loop == null) {
                     if (web) lookPage() else look()
+                }
+                // AP-1, phone test 23, defence in depth: a call that started with this step in a task that isn't a call
+                // is ended at once, and the model is told
+                if (!web && loop == null && action.kind in CALL_RISK && endUnapprovedCall(callBefore)) {
+                    val last = steps.removeAt(steps.size - 1)
+                    steps += last.copy(result = last.result + "\n" + app.maya.approvals.CallSafety.ENDED)
                 }
                 // AG-1, phone test 16: words typed in WhatsApp for a send task (a share in progress until Send goes)
                 if (action.kind == "type" && !out.failed && !web && !sent && wantsSend(task) && screen?.front?.pkg?.contains("whatsapp") == true) {
@@ -880,6 +897,51 @@ class LiteAgent(
     }
 
     /**
+     * AP-1, phone test 23 (a Gmail task cut off before its address: Maya opened the Phone app to look for one and
+     * tapped a favourite tile, which dialled): in a task that doesn't ask for a call, the Phone, Dialer and Contacts
+     * apps aren't opened, and nothing in them is tapped, typed or swiped (End call aside). Null: the step may go on.
+     */
+    private fun phoneRefusal(a: LitePrompt.Action, target: LiteScreen.Item?): String? {
+        if (web || !app.maya.approvals.CallSafety.blocks(task)) return null
+        return when (a.kind) {
+            "open_app" -> app.maya.approvals.CallSafety.openRefusal(task, a.args.optString("name"))
+            "tap", "tap_text", "tap_keys", "swipe", "type" -> {
+                val s = screen ?: return null
+                val pkg = target?.let { s.windows.getOrNull(it.window)?.pkg } ?: s.front?.pkg
+                app.maya.approvals.CallSafety.tapRefusal(task, pkg, listOf(target?.text, target?.desc))
+            }
+            else -> null
+        }
+    }
+
+    /** A call is on the screen (the in-call app, or an End call button in a Phone app). */
+    private fun callShowing(s: LiteScreen): Boolean {
+        val pkg = s.front?.pkg
+        return (app.maya.approvals.CallSafety.inCallApp(pkg) || app.maya.approvals.CallSafety.phoneApp(pkg)) && s.endCallButton() != null
+    }
+
+    /**
+     * AP-1, phone test 23: a call showing now that wasn't before Maya's step, in a task that isn't a call
+     * ([app.maya.approvals.CallSafety.unapprovedCall]): ended (Android's call control, else the End call button) and
+     * recorded. True when one was found.
+     */
+    private fun endUnapprovedCall(callBefore: Boolean): Boolean {
+        val s = screen ?: return false
+        val labels = s.items.flatMap { listOf(it.text, it.desc) }.filter { it.isNotBlank() }
+        if (!app.maya.approvals.CallSafety.unapprovedCall(task, callBefore, s.front?.pkg, s.endCallButton() != null, labels)) return false
+        var ended = phone.endCall(session)
+        if (!ended) {
+            val b = s.endCallButton()
+            if (b != null) ended = !tapFailed(use(QuickTools.TAP, JSONObject().put("element", b.id)))
+        }
+        log.add(ActionLog.Kind.HANG_UP, "", ended, "that started without your approval")
+        emit(event("maya_step").put("text", if (ended) "Ended a call that started without your approval." else
+            "A call started without your approval and Maya couldn't end it: end it on the phone."))
+        look()
+        return true
+    }
+
+    /**
      * Why this step doesn't happen in a message task, or null: another Send after the message went
      * ([SentMessages.refusal]); the contact's details, info or profile, the chat's title (which opens them) or the
      * Contacts app in a text task; Messages opened for an SMS before Maya's own send_sms was tried.
@@ -1067,6 +1129,8 @@ class LiteAgent(
                 { stepFailed(it) || it.trim().startsWith("NOT FOUND") })
             // AP-1: the model's own question goes on Maya's own card (no "trusted app" shortcut)
             "ask_ok" -> ownCard(x.getString("summary")) ?: Outcome("APPROVED by the user. Go ahead.")
+            // AP-1, phone test 23: a detail the task lacks, asked of the user (never looked for in other apps)
+            "ask_user" -> askUser(x)
             "call" -> call(x.getString("contact"))
             "send_sms" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = false)
             // phone test 15: the price table the model wrote out itself goes as Maya's share_table (every row with its
@@ -1386,6 +1450,38 @@ class LiteAgent(
     }
 
     /**
+     * AP-1, phone test 23: the user's own answer to [question] on Maya's question card (null: no answer, the run was
+     * stopped, or the card couldn't be shown). Picking "I'll type it" asks once more for their words. The answer is
+     * added to the task, so Maya's own checks (an address the user typed) see it.
+     */
+    private fun askUserFor(question: String, given: List<String>): String? {
+        emit(event("maya_step").put("text", question))
+        var r = askCard(question, UserAsk.options(given))
+        var a = if (stopped()) null else Clarify.answerOf(r)
+        if (UserAsk.wantsToType(a)) {
+            r = askCard(UserAsk.typePrompt(question), listOf(UserAsk.SKIP, "Stop the task"))
+            a = if (stopped()) null else Clarify.answerOf(r)
+            if (a.equals("Stop the task", ignoreCase = true)) a = null
+        }
+        if (a == null || UserAsk.skipped(a) || UserAsk.wantsToType(a)) return null
+        task = UserAsk.taskWith(task, a)
+        TaskIntent.begin(session, task)
+        keep = PhoneMask.numbersIn(task)
+        emit(event("maya_step").put("text", "You answered: $a"))
+        return a
+    }
+
+    private fun askUser(x: JSONObject): Outcome {
+        val q = x.optString("question").trim().take(160)
+        if (q.isEmpty()) return Outcome("Give the question to ask the user (\"question\").", failed = true)
+        val arr = x.optJSONArray("options")
+        val given = if (arr == null) emptyList() else (0 until arr.length()).map { arr.optString(it) }
+        val a = askUserFor(q, given)
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        return if (a == null) Outcome(UserAsk.NO_ANSWER, failed = true) else Outcome(UserAsk.answered(a))
+    }
+
+    /**
      * AG-9, AP-1: the user picked Install. Maya opens the app's Play Store page (or the store's search, and picks the
      * app by its exact name and publisher), taps Install on the real screen, waits up to five minutes for Android to
      * have it (saying how it goes), then opens it and the task goes on there. Only the Play Store; a paid app, a
@@ -1575,6 +1671,9 @@ class LiteAgent(
      */
     private fun tapItem(item: LiteScreen.Item, byPlace: Boolean = true): Outcome {
         val wasSend = isSendItem(item)
+        // AP-1, phone test 23: nothing in the Phone, Dialer or Contacts app is tapped in a task that isn't a call
+        if (!web) app.maya.approvals.CallSafety.tapRefusal(task, screen?.windows?.getOrNull(item.window)?.pkg ?: screen?.front?.pkg,
+            listOf(item.text, item.desc))?.let { return Outcome(it, failed = true) }
         // AP-1, phone test 15: a text task never taps a call button (Guard refuses it too, whatever Always says)
         if (LiteScreen.callLike(item)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
         // AP-1, phone test 18: a text task never taps a microphone, voice-record, attach, emoji or camera button
@@ -2322,17 +2421,21 @@ class LiteAgent(
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
         if (card.status == Direct.Status.DONE) phone.preApprovePicture(session, ScreenshotShare.WHATSAPP)
-        val out = sharePicture(who, digits, shot, note, if (saved != null) "the picture \"${pictureName(saved)}\"" else "the screenshot")
         // AG-1, phone test 22 (the same picture sent twice, a third share waiting): recorded once; a Send that was
-        // tapped but not confirmed isn't repeated
-        onceKey(LitePrompt.Action("send_screenshot", JSONObject().put("contact", contact).put("file", file ?: "")))?.let { k ->
-            val label = "The picture sent to ${who.label} on WhatsApp"
-            when {
-                out.denied -> Unit
-                out.sent && !out.failed -> ledger.ok(k, label)
-                pictureTapped(out.text) -> ledger.unsure(k, label, plain(out.text))
-                else -> ledger.failed(k, label, plain(out.text))
-            }
+        // tapped but not confirmed isn't repeated. Phone test 23: once the picture was handed to WhatsApp, this share
+        // isn't made again in the run, whatever came of it
+        val k = onceKey(LitePrompt.Action("send_screenshot", JSONObject().put("contact", contact).put("file", file ?: "")))
+        val label = "The picture sent to ${who.label} on WhatsApp"
+        var handedOver = false
+        val out = sharePicture(who, digits, shot, note, if (saved != null) "the picture \"${pictureName(saved)}\"" else "the screenshot") {
+            handedOver = true
+        }
+        if (k != null) when {
+            out.sent && !out.failed -> ledger.ok(k, label)
+            pictureTapped(out.text) -> ledger.unsure(k, label, plain(out.text))
+            handedOver -> ledger.stopHere(k, label, if (out.denied) "you said no to it" else plain(out.text))
+            out.denied -> Unit
+            else -> ledger.failed(k, label, plain(out.text))
         }
         if (saved != null && out.sent && !out.failed) {
             mailDone += MailTask.WHATSAPP
@@ -2343,6 +2446,22 @@ class LiteAgent(
 
     /** AG-1, phone test 22: a picture's send answer that says Send was tapped (it may have gone). */
     private fun pictureTapped(text: String): Boolean = plain(text).contains("Send was tapped", ignoreCase = true)
+
+    /**
+     * AG-1, phone test 23 (a second copy of the picture was sent from WhatsApp's send screen): the model's own tap on
+     * Send on WhatsApp's picture screens, once Maya's share of a picture in this run is settled, doesn't happen; Maya
+     * closes that screen instead. Null: the tap may go on.
+     */
+    private fun pictureAgainRefusal(target: LiteScreen.Item?): String? {
+        if (web || target == null) return null
+        val s = screen ?: return null
+        if (!WhatsAppShare.sendScreen(s) || WhatsAppShare.sendOn(s)?.id != target.id) return null
+        val settled = ledger.entries.any { (it.key.startsWith("share:") || it.key == MailTask.K_WHATSAPP) && ledger.settled(it.key) }
+        if (!settled) return null
+        closeWhatsAppSendScreen()
+        return RepeatGuard.TOOLS_PREFIX + " The picture was already handed to WhatsApp once in this task, so it isn't " +
+            "sent again. Maya closed WhatsApp's send screen. Go on with the next step, or use done."
+    }
 
     // ------------------------------------------------------------------ AG-1, AP-1, phone test 21: mail, part shots, Keep
 
@@ -2379,6 +2498,8 @@ class LiteAgent(
                 mailTask && MailTask.WHATSAPP in MailTask.before(task) -> MailTask.K_WHATSAPP
                 x.optString("file").isNotBlank() -> "share:" + RegionShot.clean(x.optString("file")).lowercase() + ":" +
                     LiteScreen.norm(x.optString("contact"))
+                // AG-1, phone test 23: a screenshot to one contact is one step too (it never goes twice)
+                x.optString("contact").isNotBlank() -> "share:screen:" + LiteScreen.norm(x.optString("contact"))
                 else -> null
             }
             "keep_note" -> if (mailTask && MailTask.KEEP_NOTE in MailTask.before(task)) MailTask.K_KEEP
@@ -2425,6 +2546,11 @@ class LiteAgent(
 
     /** A step of a task that isn't a mail task, as Maya's own record shows it (its sends, calls and notes). */
     private fun otherDone(key: String): Boolean = when (key) {
+        // AG-1, phone test 23: a mail task's steps, from Maya's own record too (a picture that went by another route)
+        MailTask.K_SEND -> mailSent || log.entries.any { it.ok && it.kind == ActionLog.Kind.MAIL }
+        MailTask.K_WHATSAPP -> MailTask.WHATSAPP in mailDone || log.entries.any { it.ok && it.kind == ActionLog.Kind.SCREENSHOT }
+        MailTask.K_KEEP -> MailTask.KEEP_NOTE in mailDone || log.entries.any { it.ok && it.kind == ActionLog.Kind.KEEP_NOTE }
+        MailTask.K_REGION -> MailTask.REGION in mailDone
         TaskSteps.SMS -> log.entries.any { it.ok && it.kind == ActionLog.Kind.SMS }
         TaskSteps.WHATSAPP -> log.entries.any { it.ok && (it.kind == ActionLog.Kind.WHATSAPP || it.kind == ActionLog.Kind.SEND_TAP) }
         TaskSteps.CALL -> callPlaced || log.entries.any { it.ok && (it.kind == ActionLog.Kind.CALL || it.kind == ActionLog.Kind.CALL_TAP) }
@@ -2498,7 +2624,8 @@ class LiteAgent(
         if (!MailTask.recipientTyped(task, to)) {
             val typed = MailTask.address(task)
             return Outcome("Not opened: Maya writes mail only to an address the user typed in their message" +
-                (if (typed != null) " ($typed). Use that address." else ", and this task has none. Use done and ask for it."), failed = true)
+                (if (typed != null) " ($typed). Use that address." else ", and this task has none. Use ask_user to ask the user " +
+                "for it; never look for it in other apps."), failed = true)
         }
         val subject = x.optString("subject").trim().ifEmpty { MailTask.subject(task).orEmpty() }
         val body = x.optString("text").trim().ifEmpty { MailTask.body(task).orEmpty() }
@@ -2542,13 +2669,20 @@ class LiteAgent(
         return if (MailTask.bodyHas(look(), body)) "the words typed into the mail." else "the words typed into the mail (Maya couldn't see them yet)."
     }
 
-    /** Back to the mail in Gmail after the steps elsewhere (WhatsApp, Keep): true when its Send shows. */
+    /**
+     * Back to the mail in Gmail after the steps elsewhere (WhatsApp, Keep): true when its Send shows. Phone test 23 (in
+     * a rerun the mail's screen was lost and it never went): Gmail opened on its list means the mail waits in Drafts:
+     * Maya opens it from there once; failing that, the same mail is opened again with its fields, once a run.
+     */
     private fun backToMail(): Boolean {
         val to = mailTo ?: return MailTask.composeOpen(screen ?: look())
         if (MailTask.composeOpen(look())) return true
         openApp("Gmail")
         if (MailTask.composeOpen(readUntil(2) { MailTask.composeOpen(it) })) return true
-        // (Gmail opened on its list: the mail waits in Drafts; the same mail is opened again with its fields, once a run)
+        if (!draftTried) {
+            draftTried = true
+            if (openDraft()) return true
+        }
         if (reopened) return false
         reopened = true
         val r = use(QuickTools.MAIL, JSONObject().put("to", to).put("subject", mailSubject).put("text", mailBody))
@@ -2561,6 +2695,38 @@ class LiteAgent(
 
     /** AG-1, phone test 22: the mail was opened again once already in this run (never a second copy). */
     private var reopened = false
+
+    /** AG-1, phone test 23: Drafts was tried once already in this run. */
+    private var draftTried = false
+
+    /**
+     * AG-1, phone test 23: the mail from Gmail's Drafts (the menu, Drafts, the draft by its subject; its Edit button
+     * where Gmail shows it to read first). True when the mail's screen with its Send shows.
+     */
+    private fun openDraft(): Boolean {
+        var s = look()
+        if (s.front?.pkg?.startsWith(MailTask.GMAIL) != true) return false
+        var row = MailTask.draftRow(s, mailSubject, mailBody)
+        if (row == null) {
+            val drawer = MailTask.drawerButton(s) ?: return false
+            if (tapItem(drawer).let { it.failed || it.denied }) return false
+            pause(800)
+            val drafts = MailTask.draftsItem(look()) ?: return false
+            if (tapItem(drafts).let { it.failed || it.denied }) return false
+            s = readUntil(2) { MailTask.draftRow(it, mailSubject, mailBody) != null }
+            row = MailTask.draftRow(s, mailSubject, mailBody) ?: return false
+        }
+        if (tapItem(row).let { it.failed || it.denied }) return false
+        s = readUntil(3) { MailTask.composeOpen(it) || MailTask.editDraftButton(it) != null }
+        if (!MailTask.composeOpen(s)) {
+            val edit = MailTask.editDraftButton(s) ?: return false
+            if (tapItem(edit).let { it.failed || it.denied }) return false
+            s = readUntil(3) { MailTask.composeOpen(it) }
+        }
+        if (!MailTask.composeOpen(s)) return false
+        emit(event("maya_step").put("text", "Opened the mail again from Gmail's Drafts."))
+        return true
+    }
 
     /**
      * AG-1, AP-1, phone test 21: Gmail's Send, pressed by Maya once the steps the task puts before sending are settled.
@@ -2575,10 +2741,10 @@ class LiteAgent(
         val label = "Send for the mail" + (mailTo?.let { " to $it" } ?: "")
         toUserScreen("the mail is sent on the user's screen, where they see it")?.let { return it }
         if (!backToMail()) {
-            val why = if (mailTo == null) "there's no mail open in Gmail" else "Maya couldn't get back to the mail in Gmail"
+            val why = if (mailTo == null) "there's no mail open in Gmail" else MailTask.LOST
             ledger.failed(MailTask.K_SEND, label, why)
             return Outcome(READ_MARK + (if (mailTo == null) "There's no mail open in Gmail to send. Use compose_mail first."
-            else "Maya couldn't get back to the mail in Gmail, so it wasn't sent."), failed = true)
+            else MailTask.LOST + ". Don't open it again; use done and say so."), failed = true)
         }
         val s = screen ?: look()
         val who = mailTo ?: app.maya.approvals.CommitGuard.recipient(app.maya.approvals.CommitKind.EMAIL,
@@ -2597,8 +2763,11 @@ class LiteAgent(
             return t
         }
         pause(1500)
-        val after = readUntil(4) { !MailTask.composeOpen(it) }
-        if (MailTask.composeOpen(after)) {
+        // AG-1, phone test 23 (the summary said the mail "might not have gone" when it went): Gmail's own "Sending…" or
+        // "Sent" notice counts as gone, also with another mail's screen in front (a copy opened again earlier)
+        var noticed = false
+        val after = readUntil(6) { noticed = noticed || MailTask.sentNotice(it); !MailTask.composeOpen(it) || noticed }
+        if (MailTask.composeOpen(after) && !noticed) {
             ledger.unsure(MailTask.K_SEND, label, "Send was tapped, but Gmail still showed the mail")
             log.add(ActionLog.Kind.MAIL, who, false, "Gmail still showed the mail after Send")
             return Outcome(READ_MARK + "Send was tapped, but Gmail still shows the mail: it may not have gone. Don't press Send again; use done and say so.", failed = true)
@@ -2607,7 +2776,7 @@ class LiteAgent(
         ledger.ok(MailTask.K_SEND, label)
         log.add(ActionLog.Kind.MAIL, who, true, at = now())
         emit(event("maya_step").put("text", "Sent the mail to $who."))
-        val bar = if (MailTask.sentNotice(after)) " and Gmail showed its Sent notice" else ""
+        val bar = if (noticed || MailTask.sentNotice(after)) " and Gmail showed its Sent notice" else ""
         return Outcome(READ_MARK + "Sent the mail to $who from Gmail (its mail screen closed after Send$bar).", sent = true)
     }
 
@@ -2700,9 +2869,10 @@ class LiteAgent(
      * AG-1, AP-1: hands a kept picture ([shot], its share name) to WhatsApp for [who]'s chat and taps Send on the
      * user's screen, after the user's OK on Maya's card (asked before this). [what] names the picture in the chat.
      */
-    private fun sharePicture(who: Who, digits: String?, shot: String, note: String, what: String, more: List<String> = emptyList()): Outcome =
+    private fun sharePicture(who: Who, digits: String?, shot: String, note: String, what: String, more: List<String> = emptyList(),
+                             handed: (() -> Unit)? = null): Outcome =
         try {
-            sharePictureOnce(who, digits, shot, note, what, more)
+            sharePictureOnce(who, digits, shot, note, what, more, handed)
         } finally {
             phone.preApprovePicture(session, "") // (the OK for this picture's Send taps ends with it)
         }
@@ -2714,7 +2884,8 @@ class LiteAgent(
      * contact list instead, the contact is picked (searched for when not in the first rows), then its Send. Afterwards
      * Maya looks for the picture in the chat.
      */
-    private fun sharePictureOnce(who: Who, digits: String?, shot: String, note: String, what: String, more: List<String> = emptyList()): Outcome {
+    private fun sharePictureOnce(who: Who, digits: String?, shot: String, note: String, what: String, more: List<String> = emptyList(),
+                                 handed: (() -> Unit)? = null): Outcome {
         if (hidden) { // sent on the user's own screen, where they see it
             use("use_real_screen", JSONObject().put("why", "the picture is sent on the user's screen, where they see it"))
             hidden = false
@@ -2726,6 +2897,11 @@ class LiteAgent(
         if (more.isNotEmpty()) args.put("names", JSONArray(listOf(shot) + more))
         val opened = use(ScreenshotShare.SHARE, args)
         if (stepFailed(opened)) return Outcome("WhatsApp didn't open with $what. Is it installed? (${plain(opened)})", failed = true)
+        // AG-1, phone test 23: from here the picture is WhatsApp's: this share is never made again in the run
+        handed?.invoke()
+        // AG-1, phone test 23 (the picture went twice; a second copy waited on WhatsApp's send screen): Send is tapped
+        // once on each of WhatsApp's screens (the contact list's, then the preview's), never twice on one
+        val tappedOn = mutableSetOf<String>()
         var taps = 0
         var pickedContact = false
         var searched = false
@@ -2770,10 +2946,23 @@ class LiteAgent(
                     pause(1000)
                     continue
                 }
-                return Outcome(READ_MARK + "WhatsApp's send screen is open with $what, but Maya couldn't find " +
-                    (who.name ?: who.number) + " or its Send button. Tap the contact, then Send (tap_text).", failed = true)
+                val closed = closeWhatsAppSendScreen()
+                return Outcome(READ_MARK + "WhatsApp's send screen opened with $what, but Maya couldn't find " +
+                    (who.name ?: who.number) + " or its Send button, so it wasn't sent" +
+                    (if (closed) " (Maya closed WhatsApp's send screen, so nothing waits there)." else "."), failed = true)
             }
-            if (taps >= 3) return Outcome(READ_MARK + "Send was tapped, but WhatsApp still shows its send screen: $what may not have gone.", failed = true)
+            val stage = if (WhatsAppShare.preview(s)) "preview" else "list"
+            if (stage in tappedOn || taps >= 2) {
+                // (Send on this screen was tapped already: it isn't tapped again; a little longer to close, then the
+                // screen is closed so no copy waits there)
+                if (waited++ < SHARE_SETTLE_READS) {
+                    pause(1000)
+                    continue
+                }
+                val closed = closeWhatsAppSendScreen()
+                return Outcome(READ_MARK + "Send was tapped once, but WhatsApp still showed its send screen: $what may not have gone" +
+                    (if (closed) " (Maya closed WhatsApp's send screen, so no copy waits there)." else "."), failed = true)
+            }
             // the note as the picture's caption, where WhatsApp didn't fill it in (on the preview only)
             var target: LiteScreen.Item = send
             if (note.isNotBlank() && WhatsAppShare.preview(s) && !s.boxHolds(note)) ScreenshotShare.captionBox(s)?.let { box ->
@@ -2781,7 +2970,12 @@ class LiteAgent(
                 target = WhatsAppShare.sendOn(look()) ?: send
             }
             val t = tapItem(target)
-            if (t.denied || t.failed) return t
+            if (t.denied || t.failed) {
+                closeWhatsAppSendScreen()
+                return t
+            }
+            tappedOn += stage
+            waited = 0
             taps++
             pictureTaps++
             pause(1500)
@@ -2792,6 +2986,28 @@ class LiteAgent(
         return Outcome(READ_MARK + "Sent $what to ${who.label} on WhatsApp" +
             (if (note.isBlank()) "" else " with \"${note.trim()}\"") +
             (if (seen) " (it shows in the chat)." else " (WhatsApp's send screen closed after Send)."), sent = true)
+    }
+
+    /**
+     * AG-1, phone test 23 (a second copy of the picture was left waiting on WhatsApp's send screen): backs out of
+     * WhatsApp's picture preview or its contact list (Back, and Discard where WhatsApp asks), three tries at most. True
+     * when no send screen is left in front.
+     */
+    private fun closeWhatsAppSendScreen(): Boolean {
+        for (i in 0 until 3) {
+            if (stopped()) return false
+            val s = look()
+            val discard = WhatsAppShare.discardButton(s)
+            if (discard != null) {
+                use(QuickTools.TAP, JSONObject().put("element", discard.id))
+                pause(600)
+                continue
+            }
+            if (!WhatsAppShare.sendScreen(s)) return true
+            use(QuickTools.PRESS, JSONObject().put("button", "back"))
+            pause(600)
+        }
+        return !WhatsAppShare.sendScreen(look())
     }
 
     // ------------------------------------------------------------------ AG-1, phone test 14: the price table
@@ -4075,16 +4291,26 @@ class LiteAgent(
         // AG-1, phone test 22: a multi-step task ends with each step it asked for, done or not done (a mail task: all
         // of them, from Maya's own record; others: the ones that didn't happen)
         val block = if (table.isEmpty()) stepsBlock() else ""
-        if (block.isNotBlank() && MailTask.applies(task)) {
-            val words = forModelText(ToolCallText.clean(log.wordsOnly(answer))).trim()
-            text = if (words.isEmpty() || words.equals("Done.", ignoreCase = true) || block.contains(words)) block else "$block\n\n$words"
-        } else if (block.isNotBlank()) {
-            text = "$text\n\n$block"
+        // AG-1, phone test 23 (the summary said the mail "might not have gone" when it went, and that the picture
+        // wasn't sent when it was): a multi-step task's summary is Maya's own record (the checklist from the ledger, and
+        // for others the lines of what went); of the model's words only what says nothing about a step stays
+        if (block.isNotBlank()) {
+            val words = forModelText(ToolCallText.clean(StepLedger.extras(log.wordsOnly(answer)))).trim()
+            val head = if (MailTask.applies(task)) "" else forModelText(log.answer("")).trim()
+            text = listOf(head, block, words.takeUnless { block.contains(it) }.orEmpty()).filter { it.isNotBlank() }.joinToString("\n\n")
         } else {
             // AG-1, r19: before the final answer, the results against the plan (what wasn't done, said plainly)
             val check = planCheckLine()
             if (check.isNotBlank()) text = "$text\n\n$check"
         }
+        emit(event("assistant").put("message", JSONObject().put("content",
+            JSONArray().put(JSONObject().put("type", "text").put("text", text)))))
+        emit(event("result").put("subtype", "success").put("result", text))
+        emit(event("maya_done"))
+    }
+
+    /** Maya's own words as the run's whole answer (nothing of the model's, no checklist: nothing was done). */
+    private fun finishOwn(text: String) {
         emit(event("assistant").put("message", JSONObject().put("content",
             JSONArray().put(JSONObject().put("type", "text").put("text", text)))))
         emit(event("result").put("subtype", "success").put("result", text))
@@ -4128,7 +4354,13 @@ class LiteAgent(
             "new conversation", "start chat", "select contact", "send to", "conversations", "sms")
 
         /** AG-1, phone test 22: the steps after which Maya may press Gmail's Send itself. */
+        /** AG-1, phone test 23: reads (a second apart) for WhatsApp's send screen to close after its Send. */
+        private const val SHARE_SETTLE_READS = 4
+
         private val MAIL_STEPS = setOf("compose_mail", "screenshot_region", "send_screenshot", "keep_note")
+
+        /** AP-1, phone test 23: the steps after which Maya looks for a call it didn't have approval for. */
+        private val CALL_RISK = setOf("open_app", "open_url", "tap", "tap_text", "tap_keys", "swipe", "type", "back")
 
         /** AG-1, phone test 22: how Maya's own Send press shows in the model's step list. */
         private const val MAYA_SEND = "{\"action\":\"send_mail\",\"by\":\"Maya\"}"

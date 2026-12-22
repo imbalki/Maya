@@ -2955,7 +2955,16 @@ final class Tools {
         String task = currentTask();
         for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
             if (n == null || Guard.isMaya(n) || onKeyboard(n)) continue;
-            String no = TaskIntent.tapRefusal(task, Guard.targetNodes(n));
+            // AP-1, phone test 23 (a mail task tapped a favourite tile in the Phone app, which dialled): a task that
+            // isn't a call never taps in the Phone, Dialer or Contacts app
+            java.util.List<String> tapWords = new java.util.ArrayList<>();
+            for (app.maya.approvals.UiNode u : Guard.targetNodes(n)) {
+                tapWords.add(u.getText());
+                tapWords.add(u.getDesc());
+            }
+            String no = app.maya.approvals.CallSafety.tapRefusal(task, str(n.getPackageName()), tapWords);
+            if (no != null) return no;
+            no = TaskIntent.tapRefusal(task, Guard.targetNodes(n));
             if (no != null) return no;
             // AP-1, phone test 16 (after the SMS went Maya opened the contact's details): a text task never opens
             // the contact's details, info or profile, nor the Contacts app
@@ -3059,8 +3068,13 @@ final class Tools {
         boolean isCall = c.getKind() == CommitKind.CALL;
         // AP-1, AP-6, phone test 15: a call in a text task never happens; a call the task didn't ask for always gets
         // the card (the contact's Always for calls counts only when the task is a call; an SMS Always never calls)
-        TaskIntent.CallRule callRule = isCall ? TaskIntent.callRule(currentTask()) : TaskIntent.CallRule.RULES;
-        if (callRule == TaskIntent.CallRule.REFUSE) return TaskIntent.REFUSE_CALL;
+        // AP-6, phone test 23: a call's Always counts only when the task asks for a call to this very contact
+        String taskNow = currentTask();
+        TaskIntent.CallRule callRule = isCall ? TaskIntent.callRuleFor(taskNow, contact) : TaskIntent.CallRule.RULES;
+        if (callRule == TaskIntent.CallRule.REFUSE) {
+            String no = TaskIntent.callRefusal(taskNow);
+            return no != null ? no : TaskIntent.REFUSE_CALL;
+        }
         boolean cardOnly = callRule == TaskIntent.CallRule.CARD;
         if (req != null) {
             Decision d = Approvals.policy(svc).decide(req);
@@ -3740,6 +3754,10 @@ final class Tools {
         // Maya's own screens hold the safety settings: only the user opens them (unless they let agents in)
         if (best.equals(svc.getPackageName()) && !Prefs.agentsTapMaya(svc))
             return "BLOCKED: agents can't open Maya itself. Only the user uses Maya's screens.";
+        // AP-1, phone test 23: a task that isn't a call never opens the Phone, Dialer or Contacts app (one tap there
+        // can dial); a missing detail is asked of the user instead
+        String noPhone = app.maya.approvals.CallSafety.refusal(currentTask(), best);
+        if (noPhone != null) return noPhone;
         Intent launch = pm.getLaunchIntentForPackage(best);
         if (launch == null) return "App " + bestLabel + " cannot be launched.";
         // a team whose members take turns in an app: this one waits while another member has it

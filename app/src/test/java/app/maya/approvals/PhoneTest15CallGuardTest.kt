@@ -58,10 +58,11 @@ class PhoneTest15CallGuardTest {
     }
 
     @Test
-    fun pt15_otherOrUnknownTasks_aCallGetsTheCard() {
+    fun pt15_unknownTask_aCallGetsTheCard_otherTasks_noCall() {
         assertEquals(TaskIntent.CallRule.CARD, TaskIntent.callRule(null))
-        assertEquals(TaskIntent.CallRule.CARD, TaskIntent.callRule("open the calculator and work out 12 x 7"))
-        assertEquals(TaskIntent.CallRule.CARD, TaskIntent.callRule("open settings"))
+        // phone test 23: a task that doesn't ask for a call never calls (it was the card before)
+        assertEquals(TaskIntent.CallRule.REFUSE, TaskIntent.callRule("open the calculator and work out 12 x 7"))
+        assertEquals(TaskIntent.CallRule.REFUSE, TaskIntent.callRule("open settings"))
     }
 
     @Test
@@ -169,6 +170,6 @@ class PhoneTest15CallGuardTest {
         p.answer(Approvals.call("big friend", "+919876543210"), Answer.ALWAYS_WITH_CONTACT)
         assertEquals(Decision.ALLOW, p.decide(req))
         assertEquals(TaskIntent.CallRule.REFUSE, TaskIntent.callRule(sms))
-        assertEquals(TaskIntent.CallRule.CARD, TaskIntent.callRule("open settings"))
+        assertEquals(TaskIntent.CallRule.REFUSE, TaskIntent.callRule("open settings"))
     }
 }

@@ -47,6 +47,8 @@ object QuickTools {
         "open_url" -> OPEN_URL
         "back", "home" -> PRESS
         "ask_ok" -> CONFIRM
+        // AP-1, phone test 23: a detail the task lacks, on Maya's question card
+        "ask_user" -> ASK
         "screenshot" -> ScreenshotShare.SAVE
         // AG-1, phone test 21: part of the screen as a picture, a new mail in Gmail
         "screenshot_region" -> REGION

@@ -287,6 +287,48 @@ object MailTask {
     @JvmStatic
     fun sentNotice(s: LiteScreen): Boolean = s.items.any { inGmail(s, it) && !it.editable && LiteScreen.norm(it.text) in SENT_NOTE }
 
+    // ------------------------------------------------------------------ phone test 23: the mail back from Drafts
+
+    private val DRAWER = setOf("open navigation drawer", "navigation drawer", "open drawer", "open menu", "menu", "show navigation drawer")
+
+    /** Gmail's menu button (its list of folders), or null. */
+    @JvmStatic
+    fun drawerButton(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (LiteScreen.norm(it.desc) in DRAWER || LiteScreen.norm(it.text) in DRAWER)
+    }
+
+    private val DRAFTS = Regex("""(?iu)^drafts?(?:\s+\d+)?$""")
+
+    /** The Drafts folder in Gmail's menu ("Drafts", "Drafts 2"), or null. */
+    @JvmStatic
+    fun draftsItem(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (DRAFTS.matches(LiteScreen.norm(it.text)) || DRAFTS.matches(LiteScreen.norm(it.desc)))
+    }
+
+    /**
+     * Phone test 23 (in a rerun Maya lost the mail's screen and never sent it; Gmail keeps it in Drafts): the draft in
+     * Gmail's list with this [subject] (else these [words]' start), or null. Never a box, never on the mail's screen.
+     */
+    @JvmStatic
+    fun draftRow(s: LiteScreen, subject: String?, words: String?): LiteScreen.Item? {
+        if (composeOpen(s)) return null
+        val want = LiteScreen.norm(subject.orEmpty()).ifEmpty { LiteScreen.norm(words.orEmpty()).take(30) }
+        if (want.length < 3) return null
+        val rows = s.items.filter { !it.editable && inGmail(s, it) && (LiteScreen.norm(it.text).contains(want) || LiteScreen.norm(it.desc).contains(want)) }
+        return rows.firstOrNull { it.clickable } ?: rows.firstOrNull()
+    }
+
+    private val EDIT = setOf("edit", "edit draft", "continue editing")
+
+    /** A draft opened to read: its Edit button (back to the mail's screen), or null. */
+    @JvmStatic
+    fun editDraftButton(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (LiteScreen.norm(it.desc) in EDIT || LiteScreen.norm(it.text) in EDIT)
+    }
+
+    /** What the user is told when the mail's screen couldn't be found again. */
+    const val LOST = "Maya couldn't get back to the mail in Gmail (it looked in Drafts and opened it again once), so it wasn't sent"
+
     // ------------------------------------------------------------------ Google Keep's note screen
 
     /** On Keep's screen: its title box (hint or words "Title"), or null. */

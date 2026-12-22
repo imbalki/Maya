@@ -17,7 +17,7 @@ class StepLedger {
     enum class State { DONE, UNSURE, FAILED }
 
     /** One step: [label] in plain words ("the picture sent to big friend on WhatsApp"), its [state], fails, the last why. */
-    data class Entry(val key: String, val label: String, val state: State, val fails: Int, val why: String)
+    data class Entry(val key: String, val label: String, val state: State, val fails: Int, val why: String, val final: Boolean = false)
 
     /** A step the task asks for: its key, the words when it happened, and the words when it didn't. */
     data class Wanted(val key: String, val doneText: String, val notText: String)
@@ -36,11 +36,22 @@ class StepLedger {
 
     fun why(key: String): String = map[key]?.why.orEmpty()
 
-    /** Failed [MAX_FAILS] times: not tried again. */
-    fun givenUp(key: String): Boolean = map[key]?.let { it.state == State.FAILED && it.fails >= MAX_FAILS } == true
+    /** Failed [MAX_FAILS] times (or [stopHere]): not tried again. */
+    fun givenUp(key: String): Boolean = map[key]?.let { it.state == State.FAILED && (it.fails >= MAX_FAILS || it.final) } == true
 
     /** Nothing more happens for this step in the run (it worked, may have gone, or was given up). */
-    fun settled(key: String): Boolean = map[key]?.let { it.state != State.FAILED || it.fails >= MAX_FAILS } == true
+    fun settled(key: String): Boolean = map[key]?.let { it.state != State.FAILED || it.fails >= MAX_FAILS || it.final } == true
+
+    /**
+     * AG-1, phone test 23 (the picture went twice; a second copy waited on WhatsApp's send screen): a step that didn't
+     * go but mustn't be tried again in the run (the picture was handed to WhatsApp once, and Maya closed its send
+     * screen unsent). A step that worked or may have gone stays as it was.
+     */
+    fun stopHere(key: String, label: String, why: String) {
+        val old = map[key]
+        if (old != null && old.state != State.FAILED) return
+        map[key] = Entry(key, label.ifBlank { old?.label ?: key }, State.FAILED, (old?.fails ?: 0) + 1, clean(why).ifEmpty { old?.why.orEmpty() }, final = true)
+    }
 
     /** Records what the step came to. A step that worked stays worked (a later failure doesn't undo it). */
     fun record(key: String, label: String, state: State, why: String = "") {
@@ -48,6 +59,7 @@ class StepLedger {
         if (old?.state == State.DONE) return
         if (old?.state == State.UNSURE && state == State.FAILED) return
         val fails = (old?.fails ?: 0) + if (state == State.FAILED) 1 else 0
+        if (old?.final == true && state == State.FAILED) return
         map[key] = Entry(key, label.ifBlank { old?.label ?: key }, state, fails, clean(why).ifEmpty { if (state == State.DONE) "" else old?.why.orEmpty() })
     }
 
@@ -67,6 +79,7 @@ class StepLedger {
             e.state == State.DONE -> "$PREFIX ${e.label} is already done in this task. It isn't done again."
             e.state == State.UNSURE -> "$PREFIX ${e.label} was tried and may have gone (${e.why.ifEmpty { "the screen didn't confirm it" }}). " +
                 "It isn't repeated, so nothing goes twice."
+            e.final -> "$PREFIX ${e.label} didn't go (${e.why.ifEmpty { "no reason given" }}). It isn't tried again in this task, so nothing goes twice."
             e.fails >= MAX_FAILS -> "$PREFIX ${e.label} didn't work twice (${e.why.ifEmpty { "no reason given" }}). It isn't tried again."
             else -> null
         }
@@ -96,6 +109,22 @@ class StepLedger {
 
         private fun clean(s: String): String = s.replace("\u200B", "").lineSequence().firstOrNull().orEmpty()
             .removePrefix(RepeatGuard.TOOLS_PREFIX).trim().take(160)
+
+        /** Words about what happened to a step (sent, gone, saved, called, failed…): Maya's record says those. */
+        private val STATUS = Regex(
+            """(?iu)(?<![\p{L}])(?:sent|send|sending|gone|went|go|deliver\w*|mail\w*|e-?mail\w*|gmail|whats ?app|pictures?|""" +
+                """screen ?shots?|photos?|images?|notes?|keep|call\w*|sms|texts?|messages?|tapped|saved|save|shar\w+|done|""" +
+                """finished|complete\w*|fail\w*|couldn'?t|could not|can'?t|cannot|wasn'?t|weren'?t|didn'?t|not|maybe|might|""" +
+                """may|unsure|confirm\w*)(?![\p{L}])"""
+        )
+
+        /**
+         * AG-1, phone test 23 (the summary said the mail "might not have gone" when it went, and that the WhatsApp
+         * picture wasn't sent when it was): the model's words that may stand beside Maya's checklist: only sentences
+         * that say nothing about what happened to a step (the checklist, from Maya's own record, says that).
+         */
+        @JvmStatic
+        fun extras(words: String): String = ActionLog.sentences(words).filterNot { STATUS.containsMatchIn(it) }.joinToString(" ").trim()
 
         /** The checklist block, or "" when [lines] is empty. */
         @JvmStatic
