@@ -126,8 +126,17 @@ class LiteAgent(
     /** What one action came to: [failed] it didn't work, [denied] the user said no, [sent] a text went or a call began. */
     data class Outcome(val text: String, val failed: Boolean = false, val denied: Boolean = false, val sent: Boolean = false)
 
+    /** AP-1, phone test 14: the phone numbers the user typed in this task's message (the only ones a model sees whole). */
+    private var keep: Set<String> = emptySet()
+
+    /** What a model reads: no key, token or card number, and phone numbers by their last 4 digits but [keep]'s. */
+    private fun forModel(t: String?): String? = PhoneMask.forModel(t, keep)
+
+    private fun forModelText(t: String): String = PhoneMask.forModelText(t, keep)
+
     fun run(task: String, earlier: String, note: String? = null) {
         this.task = task
+        keep = PhoneMask.numbersIn(task)
         // AG-1, phone test 15: a price table over stores is researched store by store, each with its slice
         if (PriceTable.wanted(task)) {
             val stores = StoreResearch.stores(task)
@@ -139,6 +148,7 @@ class LiteAgent(
         if (note != null) emit(event("maya_step").put("text", note))
         val steps = mutableListOf<LitePrompt.Step>()
         var misses = 0
+        var markupMisses = 0
         var lastFailed = false
         var lastWhy = ""
         var refused = 0
@@ -146,14 +156,14 @@ class LiteAgent(
         var sent = false
         val started = now()
         // AP-1, phone test 11: what the model reads never holds a key, a token or a card number
-        val earlierSafe = SecretMask.maskText(earlier)
+        val earlierSafe = forModelText(earlier)
         try {
             while (steps.size < maxSteps) {
                 if (stopped()) return stop()
                 // AG-1, phone test 11: out of time (or going round in loops): the answer with what was found
                 if (timeCapMs > 0 && now() - started >= timeCapMs) return wrapUp(earlierSafe, steps)
                 clock?.stepStart(steps.size + 1)
-                val shown = SecretMask.mask(shownNow())
+                val shown = forModel(shownNow())
                 stepNow = now()
                 val budget = QuickBudget.wrapNote(maxSteps - steps.size,
                     if (timeCapMs > 0) timeCapMs - (stepNow - started) else Long.MAX_VALUE, sharePending())
@@ -162,16 +172,23 @@ class LiteAgent(
                 if (stopped()) return stop()
                 val action = LitePrompt.parse(answer)
                 if (action == null) {
+                    // AG-1, phone test 14: a tool call written as text Maya can't read: asked once for a JSON action,
+                    // then the run ends with plain words (the markup itself is never shown)
+                    val markup = ToolCallText.hasMarkup(answer)
+                    if (markup && ++markupMisses >= 2) return fail(ToolCallText.GAVE_UP)
                     if (++misses >= 3) return fail(if (cloud) "The model didn't give a step Maya could use. Try another model in Settings, under Quick helper."
                     else "The model on this phone didn't give a step Maya could use. Try a bigger model, or ask in fewer words.")
-                    steps += LitePrompt.Step(answer.trim().take(200), LitePrompt.NOT_UNDERSTOOD)
+                    steps += if (markup) LitePrompt.Step(ToolCallText.PLACEHOLDER, ToolCallText.RETRY)
+                    else LitePrompt.Step(answer.trim().take(200), LitePrompt.NOT_UNDERSTOOD)
                     continue
                 }
                 misses = 0
-                if (action.notes.isNotBlank()) notes = LitePrompt.cut(SecretMask.maskText(action.notes.trim()), LitePrompt.NOTES_CHARS)
+                markupMisses = 0
+                if (action.notes.isNotBlank()) notes = LitePrompt.cut(forModelText(action.notes.trim()), LitePrompt.NOTES_CHARS)
                 if (action.kind == "done") {
                     val why = when {
-                        lastFailed && !admitsFailure(action.answer) -> "failed"
+                        // (AP-1, phone test 14: a text that went is the task's result; a later step's failure doesn't undo it)
+                        lastFailed && !admitsFailure(action.answer) && !(sent && !SendTask.moreAfterSend(task)) -> "failed"
                         wantsSend(task) && !sent && !admitsFailure(action.answer) -> "unsent"
                         // AG-1, phone test 12: "use the calculator" answered from the model's own maths
                         HiddenScreen.wantsApp(task) && !sawApp && !sent && !admitsFailure(action.answer) -> "noapp"
@@ -236,12 +253,19 @@ class LiteAgent(
                     lastShot = ScreenshotShare.shareName(out.text)
                     lastShotStep = steps.size
                 }
-                steps += LitePrompt.Step(compact(action), SecretMask.maskText(tidy(out.text)))
+                steps += LitePrompt.Step(compact(action), forModelText(tidy(out.text)))
                 if (again == null && loop == null && record(action, out, target)) sent = true
                 if (out.denied) return finish("Stopped: you said no.")
                 lastFailed = out.failed
                 lastWhy = out.text
                 if (out.sent) sent = true
+                // AP-1, phone test 14 (the SMS went at step 1, then the helper wandered into the contact's details and
+                // tried again): a text Maya confirmed is recorded, and the task ends there unless it asks for more
+                if (again == null && loop == null && out.sent && !out.failed && (action.kind == "send_sms" || action.kind == "whatsapp")) {
+                    if (!SendTask.moreAfterSend(task)) return finish("")
+                    val last = steps.removeAt(steps.size - 1)
+                    steps += last.copy(result = last.result + "\n" + SendTask.SENT_NOTE)
+                }
                 // AG-1, phone test 12: a call is placed: hung up after the wait the task asks for, and the task ends
                 // there unless it asks for more (then the Phone app is never opened again)
                 val placed = again == null && loop == null && !out.failed && !out.denied &&
@@ -317,13 +341,13 @@ class LiteAgent(
     private fun wrapUp(earlier: String, steps: MutableList<LitePrompt.Step>) {
         if (stopped()) return stop()
         val answer = try {
-            LitePrompt.parse(model(LitePrompt.messages(task, earlier, steps, SecretMask.mask(shownNow()), cloud, web,
+            LitePrompt.parse(model(LitePrompt.messages(task, earlier, steps, forModel(shownNow()), cloud, web,
                 notesNow(), QuickBudget.LAST_CALL)))
         } catch (e: Exception) {
             null
         }
         if (stopped()) return stop()
-        if (answer != null && answer.notes.isNotBlank()) notes = LitePrompt.cut(SecretMask.maskText(answer.notes.trim()), LitePrompt.NOTES_CHARS)
+        if (answer != null && answer.notes.isNotBlank()) notes = LitePrompt.cut(forModelText(answer.notes.trim()), LitePrompt.NOTES_CHARS)
         val said = answer?.takeIf { it.kind == "done" }?.answer?.trim().orEmpty()
         // AG-1, phone test 15: out of steps or time with the table found but not sent: Maya sends it (its card asks)
         if (PriceTable.wanted(task) && !table.isEmpty() && finishTable(if (said.isNotEmpty()) QuickBudget.CUT_SHORT + said else "")) return
@@ -1021,7 +1045,9 @@ class LiteAgent(
         // AP-1, phone test 13 (send_sms was called 4 times and went round a chooser): one try per text and person in a
         // task; a second call gets what the first came to, so a text never goes twice and the task never loops
         val once = SendOnce.key(kind.name, who.number, text)
-        sendTries[once]?.let { return SendOnce.again(it, who.label) }
+        // (phone test 14: also the same words with other punctuation, or cut short: one text is never sent twice)
+        (sendTries[once] ?: sendTries.entries.firstOrNull { SendOnce.same(it.key, once) }?.value)
+            ?.let { return SendOnce.again(it, who.label) }
         reachedSend = false
         val out = sendTextOnce(who, text, whatsapp, kind)
         // (a try that stopped before the user's card, e.g. a number without its country code, may be given again)
@@ -1618,7 +1644,9 @@ class LiteAgent(
         // AG-1, phone test 12: what was sent or called comes from Maya's own record of the steps
         // AG-1, phone test 14: Maya's own price table (prices checked on the pages) takes the place of the model's
         val words = if (table.isEmpty()) answer else PriceTable.stripTables(answer)
-        var text = log.answer(words.ifBlank { "Done." }).ifBlank { "Done." }
+        // AG-1, AP-1, phone test 14: never markup in the chat, and phone numbers by their last 4 digits (but the
+        // user's own); Maya's table (its links) is added after
+        var text = forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
         if (!table.isEmpty()) {
             val md = table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) })
             text = if (text == "Done.") md else "$text\n\n$md"

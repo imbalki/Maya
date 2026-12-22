@@ -49,7 +49,7 @@ final class StepLog {
         File d = new File(dir(c, s.id), String.valueOf(System.currentTimeMillis()));
         if (!d.mkdirs()) return;
         try {
-            Linux.write(new File(d, MASKED), "1");
+            Linux.write(new File(d, MASKED), String.valueOf(app.maya.lite.ShotMask.MASK_VERSION));
         } catch (Exception ignored) {
         }
         current.put(s.id, d);
@@ -112,14 +112,64 @@ final class StepLog {
                         Linux.deleteTree(r);
                         continue;
                     }
-                    if (r.isDirectory() && !new File(r, MASKED).exists()) {
-                        File[] shotsIn = r.listFiles((f, n) -> n.endsWith(".jpg"));
-                        if (shotsIn != null) for (File f : shotsIn) f.delete();
-                    }
+                    if (r.isDirectory() && stale(r)) remask(r);
                 }
             }
         } catch (Exception ignored) {
         }
+    }
+
+    /** AP-1, phone test 14: a run folder saved before this build's masking (no mark, or an older one). */
+    static boolean stale(File run) {
+        File m = new File(run, MASKED);
+        if (!m.exists()) return true;
+        try {
+            return app.maya.lite.ShotMask.stale(new String(java.nio.file.Files.readAllBytes(m.toPath()), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /**
+     * AP-1, phone test 14 (pictures from builds before masking were still on the Steps screen): its pictures deleted,
+     * its steps' words masked again, and the folder marked with this build's masking version.
+     */
+    private static void remask(File run) {
+        File[] shotsIn = run.listFiles((f, n) -> n.endsWith(".jpg"));
+        if (shotsIn != null) for (File f : shotsIn) f.delete();
+        File steps = new File(run, "steps.jsonl");
+        try {
+            if (steps.exists()) {
+                StringBuilder b = new StringBuilder();
+                for (String l : new String(java.nio.file.Files.readAllBytes(steps.toPath()), StandardCharsets.UTF_8).split("\n")) {
+                    if (l.trim().isEmpty()) continue;
+                    b.append(app.maya.lite.ShotMask.remaskLine(l)).append('\n');
+                }
+                Linux.write(steps, b.toString());
+            }
+        } catch (Exception e) { // (words that can't be masked again aren't kept)
+            steps.delete();
+        }
+        try {
+            Linux.write(new File(run, MASKED), String.valueOf(app.maya.lite.ShotMask.MASK_VERSION));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static final String PREF_MASK = "steps_mask_version";
+
+    /**
+     * AP-1, phone test 14: once after an update to a build with newer masking (MayaApp), every chat's older runs are
+     * cleaned (prune: pictures deleted, words masked again). Off the main thread.
+     */
+    static void upgradeOnce(Context c) {
+        final android.content.SharedPreferences p = c.getSharedPreferences("maya_steps", Context.MODE_PRIVATE);
+        if (p.getInt(PREF_MASK, 0) >= app.maya.lite.ShotMask.MASK_VERSION) return;
+        final Context ctx = c.getApplicationContext();
+        new Thread(() -> {
+            prune(ctx);
+            p.edit().putInt(PREF_MASK, app.maya.lite.ShotMask.MASK_VERSION).apply();
+        }, "maya-steps-upgrade").start();
     }
 
     static void deleteChat(Context c, String chat) {

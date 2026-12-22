@@ -1149,6 +1149,7 @@ final class ChatHub {
     private static String callTool(MayaService svc, String id, String name, JSONObject args) {
         McpServer.CALLER_CHAT.set(id);
         McpServer.CALLER_KEY.set(id);
+        Tools.OWN_HELPER.set(true); // (AP-1, phone test 14: it masks phone numbers itself, at its model)
         try {
             JSONObject r = svc.tools().call(name, args);
             JSONArray content = r == null ? null : r.optJSONArray("content");
@@ -1163,7 +1164,26 @@ final class ChatHub {
         } finally {
             McpServer.CALLER_CHAT.remove();
             McpServer.CALLER_KEY.remove();
+            Tools.OWN_HELPER.remove();
         }
+    }
+
+    /**
+     * AP-1, phone test 14: the phone numbers the user typed in the chat's newest message (the task), by
+     * PhoneMask.key: the only numbers an agent's model reads whole. Any thread; empty when there's none.
+     */
+    java.util.Set<String> typedNumbers(String chat) {
+        try {
+            Sessions.Session s = byId(chat);
+            if (s == null) return java.util.Collections.emptySet();
+            List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
+            for (int i = msgs.size() - 1; i >= 0; i--) {
+                Sessions.Msg m = msgs.get(i);
+                if (m.kind == Bubble.Kind.USER && !m.rule) return PhoneMask.numbersIn(m.text);
+            }
+        } catch (Exception ignored) { // (the list changed meanwhile: no exception kept, all masked)
+        }
+        return java.util.Collections.emptySet();
     }
 
     /**
@@ -1694,7 +1714,8 @@ final class ChatHub {
             }
             b.append("- ").append(line.replace('\n', ' ')).append('\n');
         }
-        return SecretMask.maskText(b.toString()); // (AP-1, phone test 12: handed on to the next agent)
+        // (AP-1, phone test 12: handed on to the next agent; phone test 14: phone numbers too, but the user's own)
+        return PhoneMask.forModelText(b.toString(), typedNumbers(ses.id));
     }
 
     /** The message Auto carries goes to the route r now (no second bubble). hold: a try while waiting. */
@@ -1952,7 +1973,8 @@ final class ChatHub {
                     files.toString()));
         }
         // AP-1, phone test 12: the chat so far, as an agent gets it, holds no key, token or card number
-        return SecretMask.maskText(LiteHistory.of(items));
+        // (phone test 14: and phone numbers by their last 4 digits, but those the user typed for the task)
+        return PhoneMask.forModelText(LiteHistory.of(items), typedNumbers(ses.id));
     }
 
     /** Maya's "Added while working" line after a note of the user's (noted: that line's text around the name). */

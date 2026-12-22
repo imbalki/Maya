@@ -74,12 +74,23 @@ class CloudModel(
     companion object {
         /**
          * AP-1, phone test 12: every message but Maya's own system prompt with keys, tokens and card numbers masked
+         * (phone test 14: and phone numbers, [PhoneMask.forModel])
          * (the screen, a page, a tool's result, the chat so far, the model's own notes): whatever path a key took to
          * get there, it never leaves the phone.
          */
         @JvmStatic
-        fun safe(messages: List<Pair<String, String>>): List<Pair<String, String>> =
-            messages.map { (role, text) -> if (role == "system") role to text else role to SecretMask.maskText(text) }
+        fun safe(messages: List<Pair<String, String>>): List<Pair<String, String>> {
+            // AP-1, phone test 14: phone numbers too (last 4 digits), but those the user typed in the task itself
+            val keep = PhoneMask.numbersIn(taskOf(messages))
+            return messages.map { (role, text) -> if (role == "system") role to text else role to PhoneMask.forModelText(text, keep) }
+        }
+
+        private val TASK = Regex("""(?s)(?:^|\n)Task: (.*?)(?:\n\nYour notes so far:|$)""")
+
+        /** The task as the user wrote it: the first user message's "Task: …" part (LitePrompt.taskMessage), or null. */
+        @JvmStatic
+        fun taskOf(messages: List<Pair<String, String>>): String? =
+            messages.firstOrNull { it.first == "user" }?.second?.let { TASK.find(it)?.groupValues?.get(1) }
 
         /** Each step's answer is one short JSON object: room for a plan line and a long done answer (a price table). */
         const val MAX_TOKENS = 1200

@@ -115,15 +115,22 @@ object SecretMask {
 
 /**
  * Phone test 12: full phone numbers in Maya's chat (the steps list, "Calling big friend (+91…)") show only their
- * last 4 digits. 10 to 15 digits, maybe in groups split by spaces, dashes, dots or brackets; dates, times, prices,
- * coordinates and long order numbers stay as they are. Pure and idempotent, for JVM tests.
+ * last 4 digits. 10 to 15 digits, maybe in groups split by spaces (also no-break ones), dashes, dots or brackets;
+ * dates, times, prices, coordinates and long order numbers stay as they are. Pure and idempotent, for JVM tests.
+ *
+ * AP-1, phone test 14 (a contact card's whole number reached the model and the chat): [forModel] masks every number
+ * in what goes to a model or into Maya's answer, except the numbers the user typed in their own message for this
+ * task ([numbersIn] of it), and except digits inside a web address (a product's link), which aren't phone numbers
+ * there (a wa.me or tel: link's number is still masked).
  */
 object PhoneMask {
     const val DOTS = "\u2022\u2022\u2022\u2022"
 
-    private val CANDIDATE = Regex("""(?<![\w+])\+?\d[\d \-.()]{7,18}\d(?![\w])""")
+    // separators: space, no-break spaces, dashes (also Unicode hyphens and the en dash), dots, brackets
+    private const val SEP = """ \-.()\u00A0\u2007\u202F\u2010\u2011\u2012\u2013"""
+    private val CANDIDATE = Regex("""(?<![\w+])\+?\d[\d$SEP]{7,18}\d(?![\w])""")
     private val DATE = Regex("""^\d{4}[-./]\d{1,2}[-./]\d{1,2}.*""")
-    private val GAP = Regex("""[ \-.()]{3,}""")
+    private val GAP = Regex("""[$SEP]{3,}""")
 
     /** [text] with every full phone number shown as its last 4 digits. Null stays null. */
     @JvmStatic
@@ -147,4 +154,55 @@ object PhoneMask {
     /** For the chat: keys, tokens and card numbers hidden, phone numbers cut to their last 4 digits. */
     @JvmStatic
     fun forChat(text: String?): String? = mask(SecretMask.mask(text))
+
+    /** The key a number is compared by: its last 10 digits (+91 98765 43210 and 098765-43210 are the same number). */
+    @JvmStatic
+    fun key(number: String): String = number.filter { it.isDigit() }.takeLast(10)
+
+    /** AP-1, phone test 14: the phone numbers in [text] (the user's own message for the task), by [key]. */
+    @JvmStatic
+    fun numbersIn(text: String?): Set<String> {
+        if (text == null || text.count { it.isDigit() } < 10) return emptySet()
+        return CANDIDATE.findAll(text).filter { short(it.value) != null }.map { key(it.value) }.toSet()
+    }
+
+    /**
+     * AP-1, phone test 14: [text] with every phone number but the [keep] ones (by [key]) cut to its last 4 digits;
+     * digits inside a web address stay (a product's link), but a wa.me, WhatsApp or tel: link's number is masked.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun maskExcept(text: String?, keep: Set<String> = emptySet()): String? {
+        if (text == null || text.count { it.isDigit() } < 10) return text
+        return CANDIDATE.replace(text) { m ->
+            val short = short(m.value)
+            when {
+                short == null -> m.value
+                key(m.value) in keep -> m.value
+                inLink(text, m.range.first) -> m.value
+                else -> short
+            }
+        }
+    }
+
+    /** For a model, or Maya's answer in the chat: keys, tokens and card numbers hidden, and [maskExcept]. */
+    @JvmStatic
+    @JvmOverloads
+    fun forModel(text: String?, keep: Set<String> = emptySet()): String? = maskExcept(SecretMask.mask(text), keep)
+
+    /** The same, for callers that never pass null. */
+    @JvmStatic
+    @JvmOverloads
+    fun forModelText(text: String, keep: Set<String> = emptySet()): String = forModel(text, keep) ?: text
+
+    private val PHONE_LINK = Regex("""(?i)(wa\.me|whatsapp|phone=|tel:|sms:|smsto:|callto:)""")
+
+    /** Is the number at [at] part of a web address (not a phone link)? */
+    private fun inLink(text: String, at: Int): Boolean {
+        var start = at
+        while (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] != '"' && text[start - 1] != '(') start--
+        val before = text.substring(start, at)
+        if (!(before.contains("://") || before.startsWith("www.", ignoreCase = true))) return false
+        return !PHONE_LINK.containsMatchIn(before)
+    }
 }

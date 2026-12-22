@@ -66,6 +66,33 @@ object ShotMask {
     fun placeholder(secret: Boolean, readable: Boolean): Boolean = secret || !readable
 
     /**
+     * AP-1, phone test 14: the masking version a run folder's pictures and words were saved with (its "masked" file).
+     * 1: keys, tokens, card numbers and phone numbers (phone test 13); 2: phone numbers also with no-break spaces and
+     * Unicode dashes. A folder with an older mark (or none) has its pictures deleted and its words masked again, once.
+     */
+    const val MASK_VERSION = 2
+
+    /** Does a run folder with this "masked" file's text ([mark], null: none) need its pictures deleted and words re-masked? */
+    @JvmStatic
+    fun stale(mark: String?): Boolean = (mark?.trim()?.toIntOrNull() ?: 0) < MASK_VERSION
+
+    /**
+     * One line of a run's steps.jsonl ({"label":…,"result":…}) with its words masked again (keys, tokens, card numbers;
+     * phone numbers by their last 4 digits). A line that isn't JSON is masked as text.
+     */
+    @JvmStatic
+    fun remaskLine(line: String): String {
+        if (line.isBlank()) return line
+        return try {
+            val o = org.json.JSONObject(line)
+            for (k in listOf("label", "result")) if (o.has(k)) o.put(k, PhoneMask.forChat(o.optString(k)) ?: "")
+            o.toString()
+        } catch (e: Exception) {
+            PhoneMask.forChat(line) ?: line
+        }
+    }
+
+    /**
      * Of a chat's run folders (named by the time the run started, in ms), those older than [days] at [now]: deleted
      * with their pictures. A folder whose name isn't a time is left alone.
      */

@@ -1,5 +1,6 @@
 package app.maya;
 
+import app.maya.lite.PhoneMask;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -794,7 +795,8 @@ final class Triggers implements ChatHub.Listener {
         }
         p.append("- Received: ").append(new java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.ROOT)
                 .format(new java.util.Date(n.when))).append('\n');
-        return SecretMask.maskText(p.toString()); // (AP-1, phone test 12: a notification holds no key for the agent)
+        // (AP-1, phone test 12: a notification holds no key for the agent; phone test 14: nor a whole phone number)
+        return PhoneMask.forModelText(p.toString());
     }
 
     private static void lines(StringBuilder p, List<Line> ms) {
