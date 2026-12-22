@@ -74,6 +74,8 @@ final class MayaWeb {
         t.put(Tools.tool("web_shot", "A picture of the page in Maya's built-in browser, scrolled to the product's title "
                 + "and price, saved in the phone's Pictures/Maya; answers its share name for share_image.",
                 Tools.props().put("store", Tools.strProp("The store's name, for the picture's file name"))));
+        t.put(Tools.tool("web_check", "Whether the page in Maya's built-in browser really showed (its canonical link, "
+                + "title and first words), as JSON.", Tools.props()));
         t.put(Tools.tool("web_link", "The web address of an item on the page in Maya's built-in browser (a product's link), "
                 + "by its number from web_read.", Tools.props().put("ref", Tools.intProp("The item's number")), "ref"));
     }
@@ -87,15 +89,16 @@ final class MayaWeb {
         synchronized (LOCK) {
             try {
                 switch (name) {
-                    case "web_open": return open(c, a.optString("url"), visible);
-                    case "web_read": return read(c, visible);
+                    case "web_open": return open(c, a.optString("url"), visible, a.optLong("wait_ms", 0));
+                    case "web_read": return read(c, visible, 0);
                     case "web_click": return click(c, a.optInt("ref", -1), visible);
                     case "web_type": return type(c, a.optInt("ref", -1), a.optString("text", ""), a.optBoolean("submit"), visible);
                     case "web_scroll": return scroll(c, "up".equals(a.optString("direction")), visible);
                     case "web_back": return back(c, visible);
                     case "web_link": return link(c, a.optInt("ref", -1), visible);
-                    case "web_products": return products(c, visible);
+                    case "web_products": return products(c, visible, a.optLong("wait_ms", 0));
                     case "web_page_info": return pageInfo(c, visible);
+                    case "web_check": return check(c, visible);
                     default: return "ERROR: Maya's browser has no step called " + name + ".";
                 }
             } catch (InterruptedException e) {
@@ -109,7 +112,11 @@ final class MayaWeb {
 
     // ------------------------------------------------------------------ steps
 
-    private static String open(Context c, String url, boolean visible) throws Exception {
+    /**
+     * AG-1, phone test 19b: budget (ms, 0 for none) caps the whole step, load and read (the clarify lookup took 21 s
+     * on one page); the page is read as far as it got.
+     */
+    private static String open(Context c, String url, boolean visible, long budget) throws Exception {
         String u = WebScripts.normalize(url);
         if (u == null) return "Couldn't open " + url + ": only web pages (https://…) open in Maya's browser.";
         ensure(c, visible, false);
@@ -124,18 +131,25 @@ final class MayaWeb {
             return null;
         }, 5000);
         lastUrl = u;
-        waitLoad(30_000);
-        return read(c, visible);
+        long deadline = budget > 0 ? SystemClock.elapsedRealtime() + budget : 0;
+        waitLoad(cap(30_000, deadline));
+        return read(c, visible, deadline);
     }
 
-    private static String read(Context c, boolean visible) throws Exception {
+    /** At most ms, and no later than deadline (elapsedRealtime; 0 for none); a short look at least. */
+    private static long cap(long ms, long deadline) {
+        if (deadline <= 0) return ms;
+        return Math.max(500, Math.min(ms, deadline - SystemClock.elapsedRealtime()));
+    }
+
+    private static String read(Context c, boolean visible, long deadline) throws Exception {
         ensure(c, visible, true);
-        waitLoad(15_000);
-        settle(6000);
+        waitLoad(cap(15_000, deadline));
+        settle(cap(6000, deadline));
         int closed = closePopups();
         String json = js(WebScripts.READ, 15_000);
         // pages that build themselves (Flipkart, Google) need a moment after "loaded" before they show their content
-        long end = SystemClock.elapsedRealtime() + 8000;
+        long end = SystemClock.elapsedRealtime() + cap(8000, deadline);
         while ((json == null || !WebScripts.readable(json)) && SystemClock.elapsedRealtime() < end) {
             Thread.sleep(1000);
             closed += closePopups();
@@ -194,13 +208,14 @@ final class MayaWeb {
      * HTML pieces in JSON), read once the page has settled; a page that shows few cards yet is scrolled once to load
      * more, then back to the top. The JSON, or why there is none.
      */
-    private static String products(Context c, boolean visible) throws Exception {
+    private static String products(Context c, boolean visible, long budget) throws Exception {
+        long deadline = budget > 0 ? SystemClock.elapsedRealtime() + budget : 0;
         ensure(c, visible, true);
-        waitLoad(15_000);
-        settle(6000);
+        waitLoad(cap(15_000, deadline));
+        settle(cap(6000, deadline));
         closePopups();
-        String json = js(app.maya.web.ProductCards.SCRIPT, 20_000);
-        if (json == null || cardCount(json) < 3) {
+        String json = js(app.maya.web.ProductCards.SCRIPT, cap(20_000, deadline));
+        if ((json == null || cardCount(json) < 3) && (deadline <= 0 || SystemClock.elapsedRealtime() < deadline - 2000)) {
             js(WebScripts.SCROLL_DOWN, 5000);
             Thread.sleep(1500);
             String again = js(app.maya.web.ProductCards.SCRIPT, 20_000);
@@ -223,6 +238,19 @@ final class MayaWeb {
         closePopups();
         String json = js(app.maya.web.ProductInfo.SCRIPT, 20_000);
         if (json == null) return "Couldn't read the product on this page. Read the page instead.";
+        return json;
+    }
+
+    /**
+     * AG-1, phone test 19b: the page's own address, its canonical link, title and first words (PageCheck.SCRIPT), so a
+     * product page that didn't really show ("Something went wrong! E002") is never a row or a picture.
+     */
+    private static String check(Context c, boolean visible) throws Exception {
+        ensure(c, visible, true);
+        waitLoad(15_000);
+        settle(5000);
+        String json = js(app.maya.web.PageCheck.SCRIPT, 10_000);
+        if (json == null) return "Couldn't check the page in Maya's browser.";
         return json;
     }
 
@@ -249,17 +277,27 @@ final class MayaWeb {
                     js(app.maya.web.PageShot.TO_PRODUCT, 5000);
                     Thread.sleep(900); // (pictures that load as they come into view)
                 }
+                // AG-1, phone test 19b (Croma's picture was almost all black, only its header): the page has finished
+                // loading and painted its content (a few seconds at most) before it is drawn
+                awaitPainted(3500);
                 out.items = js(app.maya.web.PageShot.ITEMS, 10_000);
-                out.picture = onMain(() -> {
-                    WebView v = view;
-                    if (v == null || v.getWidth() <= 0 || v.getHeight() <= 0) return null;
-                    Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
-                    android.graphics.Canvas cv = new android.graphics.Canvas(b);
-                    cv.drawColor(android.graphics.Color.WHITE);
-                    v.draw(cv);
-                    return b;
-                }, 8000);
-                if (out.picture == null) out.error = "Couldn't take a picture of the page: Maya's browser shows nothing yet.";
+                Bitmap b = draw(false);
+                // a mostly black or blank picture is no picture of the page: once more after a moment, then by
+                // copying the screen's pixels (in sight) or drawing in software (out of sight)
+                for (int attempt = 0; attempt < 2 && (b == null || blank(b)); attempt++) {
+                    if (b != null) b.recycle();
+                    Thread.sleep(attempt == 0 ? 1500 : 800);
+                    awaitPainted(2500);
+                    if (attempt == 0) out.items = js(app.maya.web.PageShot.ITEMS, 10_000);
+                    b = attempt == 0 ? draw(false) : (screen != null ? copyPixels() : draw(true));
+                }
+                if (b != null && blank(b)) {
+                    b.recycle();
+                    b = null;
+                    out.error = "Couldn't take a picture of the page: it came out blank (the page hadn't painted).";
+                }
+                out.picture = b;
+                if (out.picture == null && out.error == null) out.error = "Couldn't take a picture of the page: Maya's browser shows nothing yet.";
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 out.error = "ERROR: stopped.";
@@ -268,6 +306,93 @@ final class MayaWeb {
             }
         }
         return out;
+    }
+
+    /** Until the page's content shows in view (PageShot.PAINTED), at most ms. */
+    private static void awaitPainted(long ms) throws Exception {
+        long end = SystemClock.elapsedRealtime() + ms;
+        while (true) {
+            String r = js(app.maya.web.PageShot.PAINTED, 3000);
+            if (app.maya.web.PageShot.painted(r) || SystemClock.elapsedRealtime() >= end) return;
+            Thread.sleep(500);
+        }
+    }
+
+    /** The WebView drawn into a picture (software: its layer drawn in software for the moment, for a page Android left black). */
+    private static Bitmap draw(boolean software) throws Exception {
+        final int[] was = {View.LAYER_TYPE_NONE};
+        if (software) {
+            onMain(() -> {
+                WebView v = view;
+                if (v != null) {
+                    was[0] = v.getLayerType();
+                    v.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+                }
+                return null;
+            }, 3000);
+            Thread.sleep(800);
+        }
+        try {
+            return onMain(() -> {
+                WebView v = view;
+                if (v == null || v.getWidth() <= 0 || v.getHeight() <= 0) return null;
+                Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas cv = new android.graphics.Canvas(b);
+                cv.drawColor(android.graphics.Color.WHITE);
+                v.draw(cv);
+                return b;
+            }, 8000);
+        } finally {
+            if (software) onMain(() -> {
+                WebView v = view;
+                if (v != null) v.setLayerType(was[0], null);
+                return null;
+            }, 3000);
+        }
+    }
+
+    /** The WebView's part of the screen's window, copied pixel by pixel (PixelCopy); null when it can't be. */
+    private static Bitmap copyPixels() throws Exception {
+        final WebActivity a = screen;
+        if (a == null) return null;
+        final int[] at = new int[2];
+        final int[] size = new int[2];
+        Boolean ok = onMain(() -> {
+            WebView v = view;
+            if (v == null || v.getWidth() <= 0 || v.getHeight() <= 0 || a.getWindow() == null) return false;
+            v.getLocationInWindow(at);
+            size[0] = v.getWidth();
+            size[1] = v.getHeight();
+            return true;
+        }, 3000);
+        if (ok == null || !ok) return null;
+        final Bitmap b = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
+        final CountDownLatch done = new CountDownLatch(1);
+        final int[] result = {-1};
+        onMain(() -> {
+            android.view.PixelCopy.request(a.getWindow(), new android.graphics.Rect(at[0], at[1], at[0] + size[0], at[1] + size[1]), b,
+                    r -> {
+                        result[0] = r;
+                        done.countDown();
+                    }, main);
+            return null;
+        }, 3000);
+        if (!done.await(5, TimeUnit.SECONDS) || result[0] != android.view.PixelCopy.SUCCESS) {
+            b.recycle();
+            return null;
+        }
+        return b;
+    }
+
+    /** Is the picture mostly black or blank (PageShot.blank, on a small copy)? */
+    private static boolean blank(Bitmap b) {
+        int w = 90;
+        int h = Math.max(1, b.getHeight() * w / Math.max(1, b.getWidth()));
+        Bitmap small = Bitmap.createScaledBitmap(b, w, h, false);
+        int[] px = new int[w * h];
+        small.getPixels(px, 0, w, 0, 0, w, h);
+        if (small != b) small.recycle();
+        return app.maya.web.PageShot.blank(px, w, h);
     }
 
     private static int cardCount(String json) {

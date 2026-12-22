@@ -247,8 +247,9 @@ class PlannerTest {
         assertEquals(1, r.planned.size)
         assertTrue(r.planned[0][1].second.endsWith("Task: $IPHONE_TASK"))
         assertTrue(r.steps.toString(), r.steps.any { it.startsWith("Planned with test/planner: price research (iPhone 17).") })
-        // the real models from one store's search, then two questions, all before the step model's first request
-        assertEquals(listOf("planner", "web_open", "web_products", "ask", "ask"), p.order.takeWhile { it != "model" }.filter { it != "read_screen" && it != "wait" })
+        // the real models: the brand's own page first (phone test 19b; this one lists none), then one store's search,
+        // then two questions, all before the step model's first request
+        assertEquals(listOf("planner", "web_open", "web_open", "web_products", "ask", "ask"), p.order.takeWhile { it != "model" }.filter { it != "read_screen" && it != "wait" })
         assertEquals("Which iPhone 17?", p.asked[0].getString("question"))
         assertEquals("[\"iPhone 17\",\"iPhone Air\",\"iPhone 17 Pro\",\"iPhone 17 Pro Max\"]", p.asked[0].getJSONArray("options").toString())
         assertEquals("Which storage for the iPhone 17 Pro?", p.asked[1].getString("question"))

@@ -164,6 +164,7 @@ return JSON.stringify({url:location.href,title:document.title,cards:out});
             var s = 0
             if (Regex("(?i)/dp/[A-Z0-9]{10}|/gp/product/|/p/itm|/p/\\d{5,}|/product/|/shop/buy-|/shopping/product/|/p/[a-z0-9]{6,}").containsMatchIn(h)) s += 50
             if (Regex("(?i)/sspa/click|/aclk|/url\\?").containsMatchIn(h)) s -= 20 // (an ad's redirect: kept only when nothing else)
+            if (PageCheck.unstable(h)) s -= 30 // (AG-1, phone test 19b: Flipkart's short /tyy/… link opened an error page)
             val words = p.first.text() + " " + p.first.attr("title") + " " + p.first.attr("aria-label")
             if (words.isNotBlank() && title.startsWith(words.trim().take(20))) s += 10
             return s

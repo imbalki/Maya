@@ -46,6 +46,75 @@ return JSON.stringify({w:W,h:H,items:out});
 })($MAX_ITEMS)
 """.trim()
 
+    /**
+     * AG-1, phone test 19b: how much of the page shows in view: {"h": the page's height, "vh": the window's, "n": the
+     * elements with words or a loaded picture in view}.
+     */
+    @JvmField
+    val PAINTED = """
+(function(){
+var H=window.innerHeight,W=window.innerWidth,n=0,b=document.body;
+if(!b)return JSON.stringify({h:0,vh:H,n:0,ready:document.readyState});
+var all=b.getElementsByTagName('*');
+for(var i=0;i<all.length&&n<40;i++){var el=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName))continue;
+var r=el.getBoundingClientRect();if(r.width<2||r.height<2||r.bottom<0||r.top>H||r.right<0||r.left>W)continue;
+if(el.tagName==='IMG'){if(el.complete&&el.naturalWidth>0)n++;continue;}
+for(var c=el.firstChild;c;c=c.nextSibling){if(c.nodeType===3&&c.nodeValue.trim().length>1){n++;break;}}}
+return JSON.stringify({h:Math.max(b.scrollHeight,document.documentElement?document.documentElement.scrollHeight:0),vh:H,n:n,ready:document.readyState});
+})()
+""".trim()
+
+    /** Elements with words or a picture in view that mean the page has painted. */
+    const val PAINTED_MIN = 8
+
+    /**
+     * Has the page finished and painted its content in view ([PAINTED]'s answer): loaded, at least half a window
+     * high, and [PAINTED_MIN] elements with words or pictures in view. An answer that can't be read doesn't hold the
+     * picture back.
+     */
+    @JvmStatic
+    fun painted(json: String?): Boolean {
+        val o = try {
+            JSONObject(json?.trim().orEmpty())
+        } catch (e: Exception) {
+            return true
+        }
+        val vh = o.optInt("vh")
+        if (o.optString("ready", "complete") == "loading") return false
+        return o.optInt("n") >= PAINTED_MIN && (vh <= 0 || o.optInt("h") >= vh / 2)
+    }
+
+    /**
+     * AG-1, phone test 19b (Croma's picture was almost all black, only its header): is a picture ([pixels], ARGB, a
+     * small copy [w] by [h]) no picture of a page? Mostly black (90% of it near black), or below the top fifth (the
+     * header) one flat colour (99% of it the same colour). Pure.
+     */
+    @JvmStatic
+    fun blank(pixels: IntArray, w: Int, h: Int): Boolean {
+        if (w <= 0 || h <= 0 || pixels.size < w * h) return true
+        var dark = 0
+        for (p in pixels) {
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            if (r < 28 && g < 28 && b < 28) dark++
+        }
+        if (dark >= pixels.size * 0.9) return true
+        val top = h / 5
+        val counts = HashMap<Int, Int>()
+        var n = 0
+        for (y in top until h) for (x in 0 until w) {
+            val p = pixels[y * w + x]
+            // (colours a little apart count as one: compression and smoothing)
+            val q = (((p shr 16) and 0xFF) / 16 shl 8) or (((p shr 8) and 0xFF) / 16 shl 4) or ((p and 0xFF) / 16)
+            counts[q] = (counts[q] ?: 0) + 1
+            n++
+        }
+        if (n == 0) return true
+        val most = counts.values.maxOrNull() ?: 0
+        return most >= n * 0.99
+    }
+
     /** What [ITEMS] answered: the page's width in CSS pixels and its words with their boxes. */
     data class View(val width: Int, val height: Int, val items: List<ShotMask.Item>)
 

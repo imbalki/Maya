@@ -336,11 +336,8 @@ object SiteSearch {
             k.startsWith("flipkart") -> url("https://www.flipkart.com/", q)
             k.startsWith("croma") -> url("https://www.croma.com/", q)
             k.startsWith("reliance") -> url("https://www.reliancedigital.in/", q)
-            k.startsWith("apple") -> when {
-                Regex("(?i)\\bmac ?book ?pro\\b").containsMatchIn(q) -> "https://www.apple.com/in/shop/buy-mac/macbook-pro"
-                Regex("(?i)\\bmac ?book ?air\\b").containsMatchIn(q) -> "https://www.apple.com/in/shop/buy-mac/macbook-air"
-                else -> url("https://www.apple.com/", q)
-            }
+            // (AG-1, phone test 19b: Apple's buy page for the model, e.g. buy-iphone/iphone-17-pro; its search lists no prices)
+            k.startsWith("apple") -> app.maya.lite.AppleStore.buyUrl(q) ?: url("https://www.apple.com/", q)
             else -> null
         }
     }

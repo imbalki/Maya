@@ -156,7 +156,71 @@ object ProductReport {
     fun pageSpecs(info: ProductInfo.Info, listing: String = ""): ProductInfo.Specs {
         var s = byTitle(info.specs, info.title)
         if (listing.isNotBlank()) s = byTitle(s, listing)
+        return sane(s, listOf(listing, info.title).filter { it.isNotBlank() }.joinToString(" | "))
+    }
+
+    private val CHIP_IN_TITLE = Regex(
+        """(?i)\b(A\d{2}(?:\s+(?:Pro|Bionic))?|M[1-9](?:\s+(?:Pro|Max|Ultra))?|Snapdragon\s+\d(?:\s+(?:Gen\s+\d|Elite|s\s+Gen\s+\d))?(?:\s+Elite)?|""" +
+            """Tensor\s+G\d|Exynos\s+\d{3,4}|Dimensity\s+\d{3,4}(?:\s+(?:Ultra|Plus))?|Helio\s+[A-Z]\d{2,3})\b""",
+    )
+    private val CM_INCH = Regex("""(?i)(\d{2}(?:\.\d{1,2})?)\s?cm\s*\(\s*(\d{1,2}(?:\.\d{1,2})?)\s?(?:″|"|''|inch(?:es)?|-inch|in)\s*\)""")
+    private val INCH_ONLY = Regex("""(?i)\b(\d{1,2}\.\d{1,2})[\s-]?(?:″|"|inch(?:es)?)""")
+    private val NUMBER = Regex("""(\d+(?:\.\d+)?)\s?(GB|TB|MB)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * AG-1, phone test 19b (the bio said "RAM: 0.1 GB", "Chip: not listed" though the title says A19 Pro, and a Pro
+     * Max's 17.42 cm display for the Pro): a page's specs made sane against the listing's own title ([titles], the
+     * listing's name and the page's title). The chip is the title's where the page gives none (or, for a phone, an
+     * M-chip, which no phone has); the display is the title's where it gives one ("15.93 cm (6.3-inch)"); values no
+     * such product has are dropped (RAM under 1 GB or over 64 GB on a phone, storage under 16 GB, a phone display
+     * outside 4 to 8 inches). A dropped value is "not listed": Maya never guesses one.
+     */
+    @JvmStatic
+    fun sane(specs: ProductInfo.Specs, titles: String): ProductInfo.Specs {
+        val t = ProductInfo.plain(titles)
+        val phone = VariantMatch.phoneModel(t) != null
+        var s = specs
+        // (an A- or M-chip only on an Apple product's title: a "Galaxy A15" names no chip)
+        val apple = Regex("(?i)\\b(apple|iphone|ipad|mac ?book|imac|mac mini)\\b").containsMatchIn(t)
+        val titleChip = CHIP_IN_TITLE.findAll(t).map { it.value.replace(Regex("\\s+"), " ") }
+            .firstOrNull { c -> apple || !Regex("(?i)^(A\\d|M\\d)").containsMatchIn(c) }?.let { c ->
+                if (Regex("(?i)^(A\\d|M\\d)").containsMatchIn(c)) "Apple " + c.replaceFirstChar { it.uppercase() } else c
+            }
+        val pageChipIsMac = s.chip?.let { Regex("(?i)\\bM[1-9]\\b").containsMatchIn(it) } == true
+        if (titleChip != null && (s.chip == null || (phone && pageChipIsMac))) s = s.copy(chip = titleChip, cpu = if (s.chip == null) s.cpu else null, gpu = if (s.chip == null) s.gpu else null)
+        else if (phone && pageChipIsMac) s = s.copy(chip = null, cpu = null, gpu = null)
+        fun gb(v: String?): Double? = v?.let { NUMBER.find(it) }?.let { m ->
+            val n = m.groupValues[1].toDoubleOrNull() ?: return@let null
+            when (m.groupValues[2].uppercase()) { "TB" -> n * 1024; "MB" -> n / 1024; else -> n }
+        }
+        gb(s.ram)?.let { r -> if (r < 1.0 || r > (if (phone) 64.0 else 256.0)) s = s.copy(ram = null) }
+        if (s.ram != null && gb(s.ram) == null) s = s.copy(ram = null)
+        gb(s.ssd)?.let { g -> if (g < 16.0) s = s.copy(ssd = null) }
+        val titleDisplay = CM_INCH.find(t)?.let { m -> "${m.groupValues[1]} cm (${m.groupValues[2]}-inch)" }
+            ?: if (phone) INCH_ONLY.find(t)?.let { "${it.groupValues[1]}-inch" } else null
+        if (titleDisplay != null && (phone || s.display == null)) s = s.copy(display = titleDisplay)
+        if (phone) s.display?.let { d -> if (!phoneDisplay(d)) s = s.copy(display = null) }
         return s
+    }
+
+    private val SPEC_TABLE_WORDS = Regex("""(?i)\b(installed size|storage capacity|item model number|model name|item weight|product dimensions|asin|manufacturer|country of origin|generic name)\b""")
+
+    /**
+     * AG-1, phone test 19b: the bio's lines without a spec table's rows run into it ("RAM Memory Installed Size 0.1
+     * GB"): a piece (between full stops, semicolons or bullets) that reads like a table's label is left out.
+     */
+    @JvmStatic
+    fun tidyAbout(about: String): String {
+        if (about.isBlank()) return about
+        val parts = about.split(Regex("""(?<=[.;•|])\s+""")).filter { !SPEC_TABLE_WORDS.containsMatchIn(it) }
+        return parts.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+    }
+
+    /** Could [d] be a phone's display (4 to 8 inches, 10 to 20 cm)? */
+    private fun phoneDisplay(d: String): Boolean {
+        Regex("""(?i)(\d{1,2}(?:\.\d{1,2})?)[\s-]?(?:inch|″|")""").find(d)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it in 4.0..8.0 }
+        Regex("""(?i)(\d{1,2}(?:\.\d{1,2})?)\s?cm""").find(d)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it in 10.0..20.5 }
+        return false
     }
 
     /** [specs] with [title]'s RAM, SSD and chip where it gives them and they disagree. */
@@ -202,19 +266,33 @@ object ProductReport {
         for (d in ordered.drop(1)) {
             val s = pageSpecs(d.info!!, d.listing)
             val before = specs
-            specs = specs.copy(display = specs.display ?: s.display, battery = specs.battery ?: s.battery, weight = specs.weight ?: s.weight)
+            // (phone test 19b: the display, battery and weight only from a page of the same model: a Pro Max's never fill a Pro's)
+            if (sameModel(want, best, d)) specs = specs.copy(display = specs.display ?: s.display, battery = specs.battery ?: s.battery, weight = specs.weight ?: s.weight)
             if (bestExact && exact(d)) specs = specs.copy(chip = specs.chip ?: s.chip, cpu = specs.cpu ?: s.cpu, gpu = specs.gpu ?: s.gpu,
                 ram = specs.ram ?: s.ram, ssd = specs.ssd ?: s.ssd)
             if (specs != before && d.store !in sources) sources += d.store
         }
         val name = ProductInfo.plain(best.info.title).ifEmpty { fallbackName.trim() }
-        val about = ProductInfo.plain(best.info.about.ifBlank { ordered.firstOrNull { it.info!!.about.isNotBlank() }?.info?.about.orEmpty() })
+        val about = tidyAbout(ProductInfo.plain(best.info.about.ifBlank { ordered.firstOrNull { it.info!!.about.isNotBlank() }?.info?.about.orEmpty() }))
         val note = if (want == null || bestExact) "" else {
             val v = rated[best]
             "No store page showed the exact " + specWords(want) + ": these specs are for the closest listing, " + best.store +
                 "'s " + cut(name, 90) + (v?.closest?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "") + "."
         }
         return Bio(cut(name, 120), cut(about, 340), specs, sources, want == null || bestExact, note, want)
+    }
+
+    /**
+     * Is [d] a page of the same model as [best] (and as asked for)? For a phone both must name it and agree; for
+     * others, a model line that differs (Pro against Air) says no.
+     */
+    private fun sameModel(want: VariantMatch.Spec?, best: Detail, d: Detail): Boolean {
+        val a = best.spec()
+        val b = d.spec()
+        val model = want?.model ?: a.model
+        if (model != null) return b.model != null && b.model.equals(model, ignoreCase = true)
+        if (a.line != null && b.line != null && a.line != b.line) return false
+        return true
     }
 
     /**
@@ -377,9 +455,20 @@ object ProductReport {
         shot to caption(r.store, r)
     }.take(MAX_SHOTS)
 
-    /** One caption for the store pages sent together: "Store pages: Amazon – Rs 2,89,900 · Flipkart – Rs 2,84,990". */
+    /**
+     * AG-1, phone test 19b (all three store pictures went with one caption): the step log's line from the table's
+     * recorded rows, so the log and the table agree: "Result per store: Amazon ₹1,30,900 (exact match); Flipkart
+     * ₹1,30,900 (exact match); Croma: page didn't load; Apple Store ₹1,34,900 (starting price)."
+     */
     @JvmStatic
-    fun albumCaption(captions: List<String>): String = cut("Store pages: " + captions.joinToString(" · "), 300)
+    @JvmOverloads
+    fun storesLine(table: PriceTable, query: String = "", details: Map<String, Detail> = emptyMap()): String {
+        if (table.isEmpty()) return ""
+        return "Result per store: " + table.all.joinToString("; ") { r ->
+            if (!r.found) r.store.trim() + ": " + r.note.ifBlank { PriceTable.NOT_FOUND }
+            else r.store.trim() + " " + r.priceWords + " (" + matchWords(r, query, details[LiteScreen.norm(r.store)]) + ")"
+        } + "."
+    }
 
     /** The words on Maya's one card for the whole share: the message, the table's picture, the store pages' pictures. */
     @JvmStatic

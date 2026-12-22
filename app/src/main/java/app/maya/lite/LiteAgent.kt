@@ -1978,15 +1978,33 @@ class LiteAgent(
     private fun lookUpVariants(p: Planner.Plan): List<app.maya.web.ProductCards.Card> {
         val base = p.product.ifBlank { query.ifEmpty { StoreResearch.query(task) } }
         if (base.isBlank()) return emptyList()
+        val started = now()
+        // AG-1, phone test 19b (the lookup took 21 s on Amazon): a well-known family's own page first (Apple's buy page,
+        // Samsung's, Google's), its models and prices read from its words; the whole lookup about BrandPage.CAP_MS
+        BrandPage.url(base, p.gaps.any { it.kind == "variant" })?.let { brand ->
+            say("Checking which $base models the brand's own store lists…")
+            val r = use(WEB_OPEN, JSONObject().put("url", brand).put("wait_ms", BrandPage.CAP_MS))
+            if (stopped()) return emptyList()
+            if (!stepFailed(r)) {
+                web = true
+                page = LitePage.parse(r)
+                sawApp = true
+                val cards = AppleStore.cards(page?.text.orEmpty(), brand, VariantMatch.phoneModel(base)?.takeIf { p.gaps.none { g -> g.kind == "variant" } })
+                if (cards.isNotEmpty()) return cards
+            }
+        }
+        val left = BrandPage.CAP_MS - (now() - started)
         val key = queue?.stores?.firstOrNull() ?: p.stores.firstNotNullOfOrNull { StoreResearch.keyOf(it) } ?: "amazon"
         val url = StoreResearch.searchUrl(key, base) ?: return emptyList()
         say("Checking which $base models ${PriceTable.display(key)} lists…")
-        val r = use(WEB_OPEN, JSONObject().put("url", url))
+        // (what's left of the lookup's time, and never less than a few seconds for a store's page)
+        val wait = maxOf(left, 6_000L)
+        val r = use(WEB_OPEN, JSONObject().put("url", url).put("wait_ms", wait))
         if (stepFailed(r) || stopped()) return emptyList()
         web = true
         page = LitePage.parse(r)
         sawApp = true
-        return app.maya.web.ProductCards.parse(use(WEB_PRODUCTS, JSONObject())).cards
+        return app.maya.web.ProductCards.parse(use(WEB_PRODUCTS, JSONObject().put("wait_ms", wait))).cards
     }
 
     /** AG-1, r19: the results against the plan's done ("" when nothing is missing, or no plan was made). */
@@ -2033,6 +2051,8 @@ class LiteAgent(
         page = LitePage.parse(r)
         sawApp = true
         var listLine = storeList(page?.url, key)
+        // AG-1, phone test 19b: Apple's buy page shows no product cards: Maya reads its prices from the page itself
+        if (key == "apple" && found[key].isNullOrEmpty()) appleRow(q)?.let { return it }
         // AG-1, r19: with a plan, a store whose page lists nothing like the exact product is skipped at once (read once
         // more after a moment, for a page still loading), never scrolled around
         if (plan != null && queue != null && found[key].isNullOrEmpty()) {
@@ -2043,11 +2063,39 @@ class LiteAgent(
                 val store = PriceTable.display(key)
                 if (table.all.none { StoreResearch.keyOf(it.store) == key && it.found }) table.put(PriceTable.Row(store, "", "", "", PriceTable.NOT_FOUND))
                 queue?.finish(key, PriceTable.NOT_FOUND)
+                storeSaid[key] = false
                 say("$store doesn't list \"$q\": marked not found, moving on.")
                 return Outcome(READ_MARK + "Opened $store's search for \"$q\": no matching product, so Maya marked it not found." + nextLine())
             }
         }
         return Outcome(READ_MARK + "Opened ${PriceTable.display(key)}'s search for \"$q\" in Maya's browser." + listLine)
+    }
+
+    /**
+     * AG-1, phone test 19b (Apple was marked "not found" though Apple India sells the iPhone 17 Pro): on Apple's buy
+     * page for the model, where it starts and the chosen storage's price (when the page shows it) read from the page's
+     * words ([AppleStore.prices]); the row is the storage's price (exact) or the starting price. Null when the page
+     * shows no price for the model (the usual steps go on).
+     */
+    private fun appleRow(q: String): Outcome? {
+        if (queue == null && !PriceTable.wanted(task)) return null
+        val text = page?.text.orEmpty()
+        if (text.isBlank()) return null
+        val model = VariantMatch.phoneModel(q) ?: Regex("(?i)\\bmac ?book (pro|air)\\b").find(q)?.let { "MacBook " + it.groupValues[1].lowercase().replaceFirstChar { c -> c.uppercase() } }
+            ?: return null
+        val p = AppleStore.prices(text, model, VariantMatch.parse(q).storageGb)
+        val price = p.price ?: return null
+        val store = PriceTable.display("apple")
+        val link = LinkTidy.clean(page?.url).takeIf { it.isNotEmpty() && !LinkTidy.isSearch(it) } ?: AppleStore.buyUrl(q).orEmpty()
+        table.put(PriceTable.Row(store, p.title, price, link, starting = !p.exact, exact = p.exact))
+        val seen = visitProduct("apple", store, link, p.exact)
+        val kept = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }
+        queue?.finish("apple", kept?.let { if (it.found) it.price else it.note } ?: price)
+        noteRow(kept)
+        say("$store: ${p.title} " + (if (p.exact) price else "from $price (starting price)") + ".")
+        return Outcome(READ_MARK + "Opened $store's buy page for $model; Maya read its price and added the row: ${p.title} – " +
+            (if (p.exact) price else "$price (starting price; the page shows no price for the storage asked for)") + " – $link." +
+            seen + " " + table.summary(task) + nextLine())
     }
 
     /**
@@ -2099,10 +2147,12 @@ class LiteAgent(
         val said = if (best != null) {
             table.put(PriceTable.Row(store, best.card.title, best.card.price, LinkTidy.clean(best.card.href), starting = best.card.starting, exact = true))
             q.finish(cur, best.card.price)
+            storeSaid[cur] = true
             "Moving on: $store took its share of steps, so Maya added its exact match (${best.id}, ${best.card.price})."
         } else {
             if (table.all.none { StoreResearch.keyOf(it.store) == cur }) table.put(PriceTable.Row(store, "", "", "", PriceTable.NOT_FOUND))
             q.finish(cur, PriceTable.NOT_FOUND)
+            storeSaid[cur] = false
             "Moving on: $store took its share of steps without a row, so Maya marked it not found."
         }
         loops.reset()
@@ -2148,6 +2198,34 @@ class LiteAgent(
     /** The task asks to send the table, it has rows, and it hasn't gone yet. */
     private fun sharePending(): Boolean = PriceTable.wanted(task) && wantsSend(task) && !table.isEmpty() && !tableShared
 
+    /** AG-1, phone test 19b: the last "Result per store" line the log showed. */
+    private var storesSaid = ""
+
+    /** AG-1, phone test 19b: the step log's line of every store's result, from the table's own rows (once per change). */
+    private fun sayStores() {
+        val line = ProductReport.storesLine(table, query.ifEmpty { StoreResearch.query(task) }, details)
+        if (line.isEmpty() || line == storesSaid) return
+        storesSaid = line
+        say(line)
+    }
+
+    /** AG-1, phone test 19b: what the step log last said of each store (place key): true it has a price, false none. */
+    private val storeSaid = HashMap<String, Boolean>()
+
+    /**
+     * AG-1, phone test 19b (the log said Amazon and Flipkart "don't list" the phone while the table had them at
+     * ₹1,30,900): a store's row recorded after the log said otherwise is said again in the log, from the row itself.
+     */
+    private fun noteRow(r: PriceTable.Row?) {
+        r ?: return
+        val k = StoreResearch.keyOf(r.store) ?: LiteScreen.norm(r.store)
+        val before = storeSaid[k]
+        storeSaid[k] = r.found
+        if (before == null || before == r.found) return
+        say(if (r.found) "Update: ${r.store} does list it after all: ${r.priceWords} (now in the table)."
+        else "Update: ${r.store} has no price in the table after all (${r.note.ifBlank { PriceTable.NOT_FOUND }}).")
+    }
+
     /**
      * A row of Maya's price table. The price is kept only when the page (or the screen) Maya read shows it, and as
      * the page shows it; never the model's own figure. The link is the page's: the web address of the item the model
@@ -2178,14 +2256,17 @@ class LiteAgent(
             // phone test 17: its product page, for the specs and a picture
             val seen = visitProduct(key, store, link, item.match.exact)
             val kept = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) } ?: row
-            key?.let { queue?.finish(it, kept.price) }
+            key?.let { queue?.finish(it, if (kept.found) kept.price else kept.note) }
+            noteRow(kept)
+            if (!kept.found) return Outcome(seen.trim() + " " + table.summary(task) + nextLine())
             return Outcome("Added to the table: $store – ${StoreResearch.product(item)} – ${kept.priceWords} – " +
-                link.ifEmpty { "no link" } + "." + seen + " " + table.summary(task) + nextLine())
+                kept.link.ifEmpty { "no link" } + "." + seen + " " + table.summary(task) + nextLine())
         }
         if (price.isEmpty() || PriceTable.saysNotFound(status)) {
             val note = PriceTable.note(status)
             table.put(PriceTable.Row(store, "", "", "", note))
             key?.let { queue?.finish(it, note) }
+            noteRow(table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) })
             return Outcome("Added to the table: $store – $note. " + table.summary(task) + nextLine())
         }
         val pageText = if (web) page?.text.orEmpty() else lastRaw
@@ -2225,9 +2306,12 @@ class LiteAgent(
         table.put(row)
         // phone test 17: the product page it came from (in Maya's browser), for the specs and a picture
         val seen = if (web && link.isNotEmpty()) visitProduct(key, store, link, ProductReport.exact(row, query.ifEmpty { StoreResearch.query(task) }) == true) else ""
-        key?.let { queue?.finish(it, shown) }
-        return Outcome("Added to the table: $store – ${product.ifEmpty { "(no name)" }} – ${row.priceWords} – " +
-            link.ifEmpty { "no link (seen in an app)" } + said + "." + seen + " " + table.summary(task) + nextLine())
+        val kept = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) } ?: row
+        key?.let { queue?.finish(it, if (kept.found) kept.price else kept.note) }
+        noteRow(kept)
+        if (!kept.found) return Outcome(seen.trim() + " " + table.summary(task) + nextLine())
+        return Outcome("Added to the table: $store – ${product.ifEmpty { "(no name)" }} – ${kept.priceWords} – " +
+            kept.link.ifEmpty { "no link (seen in an app)" } + said + "." + seen + " " + table.summary(task) + nextLine())
     }
 
     /**
@@ -2252,11 +2336,35 @@ class LiteAgent(
             page = LitePage.parse(r)
         }
         if (stopped()) return ""
-        // AG-1, phone test 16: a listing's link that was a search (or redirect) address takes the product page it opened
+        // AG-1, phone test 19b: the product page really showed (a title and a price, no "Something went wrong", "E002",
+        // "404", "Access denied") before its row and picture count; else one more try, then "page didn't load"
+        var check = app.maya.web.PageCheck.parse(use(WEB_CHECK, JSONObject()))
+        if (check != null && !app.maya.web.PageCheck.loaded(check)) {
+            pause(1500)
+            if (stopped()) return ""
+            val again = use(WEB_OPEN, JSONObject().put("url", link))
+            if (!stepFailed(again)) {
+                web = true
+                page = LitePage.parse(again)
+            }
+            check = app.maya.web.PageCheck.parse(use(WEB_CHECK, JSONObject()))
+            if (check != null && !app.maya.web.PageCheck.loaded(check)) {
+                val why = app.maya.web.PageCheck.why(check).orEmpty()
+                val note = PriceTable.note("page didn't load")
+                table.put(PriceTable.Row(store, "", "", "", note))
+                details.remove(LiteScreen.norm(store))
+                say("$store's product page didn't load ($why): marked \"$note\".")
+                return " Its product page didn't load after one more try ($why), so Maya marked $store \"$note\" (no link, no picture)."
+            }
+        }
+        // AG-1, phone test 16: a listing's link that was a search (or redirect) address takes the product page it opened;
+        // phone test 19b: the table keeps the page's canonical address (Flipkart's /p/itm… page, never a short link)
         val opened = LinkTidy.clean(page?.url)
-        val pageLink = if (LinkTidy.isSearch(link) && opened.isNotEmpty() && !LinkTidy.isSearch(opened)) {
-            table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) && it.link == link }?.let { table.put(it.copy(link = opened)) }
-            opened
+        val fromPage = if (check != null) app.maya.web.PageCheck.canonical(check, if (opened.isNotEmpty() && !LinkTidy.isSearch(opened)) opened else link)
+        else if (LinkTidy.isSearch(link) && opened.isNotEmpty() && !LinkTidy.isSearch(opened)) opened else link
+        val pageLink = if (fromPage.isNotEmpty() && fromPage != link && !LinkTidy.isSearch(fromPage)) {
+            table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) && it.link == link }?.let { table.put(it.copy(link = fromPage)) }
+            fromPage
         } else link
         val info = app.maya.web.ProductInfo.parse(use(WEB_PAGE_INFO, JSONObject()))
         if (stopped()) return ""
@@ -2309,6 +2417,7 @@ class LiteAgent(
         }
         // AG-1, phone test 16: labels and links checked first (and the same table is never sent twice)
         relabel()
+        sayStores()
         val once = SendOnce.key("TABLE", who.number, table.signature())
         sendTries[once]?.let { return SendOnce.again(it, who.label) }
         val title = PriceTable.title(titleIn, task)
@@ -2449,9 +2558,8 @@ class LiteAgent(
     }
 
     /**
-     * AG-1, AP-1, phone test 17: the store pages' pictures to [who] on WhatsApp after the table: together as one share
-     * (ACTION_SEND_MULTIPLE to the contact's chat, one caption naming each store and price); where WhatsApp doesn't
-     * take them together (its send screen never got to a Send), one by one, each with its caption "Store – Rs price".
+     * AG-1, AP-1, phone test 17: the store pages' pictures to [who] on WhatsApp after the table; phone test 19b: one
+     * by one, each with its own caption "Store – Rs price" (sent together, WhatsApp gave every picture one caption).
      * [approved]: the user's one OK on Maya's card covered them, so it covers WhatsApp's Send for these pictures too.
      */
     private fun sendStorePictures(who: Who, digits: String, pages: List<Pair<String, String>>, approved: Boolean): Outcome {
@@ -2463,13 +2571,10 @@ class LiteAgent(
             ready()
             return sharePicture(who, digits, pages[0].first, pages[0].second, "the picture of the store page")
         }
-        ready()
-        pictureTaps = 0
-        val album = sharePicture(who, digits, pages[0].first, ProductReport.albumCaption(pages.map { it.second }),
-            "the store pages' pictures", pages.drop(1).map { it.first })
-        if (album.sent || album.denied || pictureTaps > 0 || stopped()) return album
+        // AG-1, phone test 19b (sent together, all three pictures carried one caption): one by one, each picture with
+        // its own store's caption ("Croma – Rs 1,34,900")
         var sent = 0
-        var last = album
+        var last: Outcome? = null
         for ((name, cap) in pages) {
             if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
             ready()
@@ -2477,8 +2582,8 @@ class LiteAgent(
             if (o.denied) return o
             if (o.sent) sent++ else last = o
         }
-        return if (sent > 0) Outcome(READ_MARK + "Sent $sent of ${pages.size} store pages' pictures to ${who.label} on WhatsApp, one by one.", sent = true)
-        else last
+        return if (sent > 0) Outcome(READ_MARK + "Sent $sent of ${pages.size} store pages' pictures to ${who.label} on WhatsApp, one by one, each with its store's caption.", sent = true)
+        else last ?: Outcome("The store pages' pictures didn't go.", failed = true)
     }
 
     /**
@@ -2635,7 +2740,10 @@ class LiteAgent(
         // AG-1, phone test 14: Maya's own price table (prices checked on the pages) takes the place of the model's
         // AG-1, phone test 18: the model's sentences that call a closest (or starting-price) row the cheapest, the best
         // or the exact model are taken out; the answer's first line comes from the table's rows (below)
-        if (!table.isEmpty()) relabel()
+        if (!table.isEmpty()) {
+            relabel()
+            sayStores()
+        }
         val words = if (table.isEmpty()) answer else TableAnswer.clean(PriceTable.stripTables(answer), table)
         // AG-1, AP-1, phone test 14: never markup in the chat, and phone numbers by their last 4 digits (but the
         // user's own); Maya's table (its links) is added after
@@ -2733,6 +2841,9 @@ class LiteAgent(
         /** AG-1, phone test 17: what a product page says of the product (ProductInfo), and its picture (PageShot). */
         const val WEB_PAGE_INFO = "web_page_info"
         const val WEB_SHOT = "web_shot"
+
+        /** AG-1, phone test 19b: the page's canonical link, title and first words (MayaWeb, PageCheck). */
+        const val WEB_CHECK = "web_check"
 
         /** A store's product page is read only with this much of its slice left (and of the run's time, [VISIT_RESERVE_MS]). */
         const val VISIT_MIN_MS = 25_000L

@@ -276,8 +276,9 @@ class PhoneTest18ShareTest {
         val from = names.indexOf("save_table_image")
         val share = names.drop(from).filter { it != "read_screen" && it != "wait" }
         // (type_text: each picture's caption on WhatsApp's preview)
+        // (phone test 19b: the store pages one by one, each with its own caption)
         assertEquals(listOf("save_table_image", "kept_pictures", "share_text", "tap", "press", "share_image", "type_text", "tap",
-            "press", "share_image", "type_text", "tap", "back_to_maya"), share)
+            "press", "share_image", "type_text", "tap", "press", "share_image", "type_text", "tap", "back_to_maya"), share)
         // never a live screenshot, never typed over the text Android's share put in the box, never WhatsApp's link
         assertFalse(names.contains("save_screenshot"))
         assertFalse(p.calls.any { it.first == "type_text" && it.second.getString("text").contains("amazon.in/dp/") })
@@ -289,13 +290,14 @@ class PhoneTest18ShareTest {
         assertTrue(text.getString("text"), text.getString("text").contains("https://www.amazon.in/dp/B0FAKE1234"))
         // Send by WhatsApp's own id
         assertEquals(3, p.calls.first { it.first == "tap" }.second.getInt("element"))
-        // the pictures: the table's, then the kept store pages together, each caption its own store's (Flipkart's left out)
+        // the pictures: the table's, then the kept store pages one by one, each caption its own store's (Flipkart's left out)
         val shares = p.calls.filter { it.first == "share_image" }.map { it.second }
         assertEquals("Maya_table_1.png", shares[0].getString("name"))
-        val album = shares[1]
-        assertEquals(listOf("Maya_page_amazon_1.jpg", "Maya_page_apple_1.jpg"),
-            (0 until album.getJSONArray("names").length()).map { album.getJSONArray("names").getString(it) })
-        assertFalse(album.getString("text"), album.getString("text").contains("Flipkart"))
+        assertEquals(listOf("Maya_page_amazon_1.jpg", "Maya_page_apple_1.jpg"), shares.drop(1).map { it.getString("name") })
+        assertFalse(shares.drop(1).any { it.has("names") })
+        assertTrue(shares[1].getString("text"), shares[1].getString("text").startsWith("Amazon – Rs"))
+        assertTrue(shares[2].getString("text"), shares[2].getString("text").startsWith("Apple Store India"))
+        assertFalse(shares.drop(1).any { it.getString("text").contains("Flipkart") })
         // the one card named only what went
         val words = lp.cards.single()!!
         assertTrue(words, words.contains("Then 2 pictures of the store pages: Amazon – Rs 2,89,900; Apple Store India"))
