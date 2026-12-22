@@ -2081,8 +2081,8 @@ class LiteAgent(
         if (queue == null && !PriceTable.wanted(task)) return null
         val text = page?.text.orEmpty()
         if (text.isBlank()) return null
-        val model = VariantMatch.phoneModel(q) ?: Regex("(?i)\\bmac ?book (pro|air)\\b").find(q)?.let { "MacBook " + it.groupValues[1].lowercase().replaceFirstChar { c -> c.uppercase() } }
-            ?: return null
+        // (a phone: Apple's Mac buy pages list their configurations as cards, which Maya reads the usual way)
+        val model = VariantMatch.phoneModel(q) ?: return null
         val p = AppleStore.prices(text, model, VariantMatch.parse(q).storageGb)
         val price = p.price ?: return null
         val store = PriceTable.display("apple")

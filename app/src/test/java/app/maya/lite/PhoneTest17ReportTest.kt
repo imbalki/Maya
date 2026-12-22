@@ -362,17 +362,16 @@ class PhoneTest17ReportTest {
         assertTrue(words, words.contains("closest: 24GB RAM (wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch"))
         assertTrue(words, words.contains("Then 3 pictures of the store pages: Amazon – Rs 2,89,900; Flipkart – Rs 2,84,990; Apple Store India – from Rs 2,49,900"))
 
-        // the table's picture, then the store pages together to the contact's chat
+        // the table's picture, then the store pages one by one to the contact's chat (phone test 19b: together, all
+        // of them carried one caption), each with its own store's caption
         val shares = p.calls.filter { it.first == "share_image" }.map { it.second }
-        assertEquals(2, shares.size)
+        assertEquals(4, shares.size)
         assertEquals("Maya_table_1.png", shares[0].getString("name"))
-        val album = shares[1]
-        assertEquals("919876543210@s.whatsapp.net", album.getString("jid"))
-        assertEquals(listOf("Maya_page_amazon_1.jpg", "Maya_page_flipkart_1.jpg", "Maya_page_apple_1.jpg"),
-            (0 until album.getJSONArray("names").length()).map { album.getJSONArray("names").getString(it) })
-        assertTrue(album.getString("text"), album.getString("text").startsWith("Store pages: Amazon – Rs 2,89,900"))
+        assertEquals(listOf("Maya_page_amazon_1.jpg", "Maya_page_flipkart_1.jpg", "Maya_page_apple_1.jpg"), shares.drop(1).map { it.getString("name") })
+        assertTrue(shares.drop(1).all { it.getString("jid") == "919876543210@s.whatsapp.net" && !it.has("names") })
+        assertEquals(listOf("Amazon – Rs 2,89,900", "Flipkart – Rs 2,84,990", "Apple Store India – from Rs 2,49,900"), shares.drop(1).map { it.getString("text") })
         // the one OK covered each picture's Send, and ended after each share
-        assertEquals(listOf("com.whatsapp", "", "com.whatsapp", ""), lp.pictures)
+        assertEquals(listOf("com.whatsapp", "", "com.whatsapp", "", "com.whatsapp", "", "com.whatsapp", ""), lp.pictures)
 
         // the chat's report: what went, the bio, the table, where the pictures are
         assertTrue(result, result.contains("Sent the pictures of the store pages to big friend"))
