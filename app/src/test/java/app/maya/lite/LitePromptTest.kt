@@ -22,7 +22,7 @@ class LitePromptTest {
         val msgs = LitePrompt.messages("task", "earlier ".repeat(1000), steps, "y".repeat(20_000))
         val tokens = msgs.sumOf { LitePrompt.tokens(it.second) }
         assertTrue("request was $tokens tokens", tokens + 256 < 8192)
-        assertTrue(msgs.any { it.second.contains("earlier steps left out") })
+        assertTrue(msgs.any { it.second.startsWith(LitePrompt.OLDER_HEAD) })
         assertTrue(msgs.last().second.contains("Screen now:"))
     }
 

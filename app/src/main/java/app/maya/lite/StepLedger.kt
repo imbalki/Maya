@@ -17,7 +17,9 @@ class StepLedger {
     enum class State { DONE, UNSURE, FAILED }
 
     /** One step: [label] in plain words ("the picture sent to big friend on WhatsApp"), its [state], fails, the last why. */
-    data class Entry(val key: String, val label: String, val state: State, val fails: Int, val why: String, val final: Boolean = false)
+    data class Entry(val key: String, val label: String, val state: State, val fails: Int, val why: String, val final: Boolean = false,
+                     /** r28: how many times the step came out unconfirmed ([State.UNSURE]). */
+                     val unsure: Int = 0)
 
     /** A step the task asks for: its key, the words when it happened, and the words when it didn't. */
     data class Wanted(val key: String, val doneText: String, val notText: String)
@@ -57,11 +59,37 @@ class StepLedger {
     fun record(key: String, label: String, state: State, why: String = "") {
         val old = map[key]
         if (old?.state == State.DONE) return
-        if (old?.state == State.UNSURE && state == State.FAILED) return
+        if (old?.state == State.UNSURE && state == State.FAILED) {
+            // (r28: a retry of an unconfirmed step that failed counts as its one retry)
+            if (retryable(key)) map[key] = old.copy(unsure = old.unsure + 1)
+            return
+        }
         val fails = (old?.fails ?: 0) + if (state == State.FAILED) 1 else 0
         if (old?.final == true && state == State.FAILED) return
-        map[key] = Entry(key, label.ifBlank { old?.label ?: key }, state, fails, clean(why).ifEmpty { if (state == State.DONE) "" else old?.why.orEmpty() })
+        val unsure = (old?.unsure ?: 0) + if (state == State.UNSURE) 1 else 0
+        map[key] = Entry(key, label.ifBlank { old?.label ?: key }, state, fails, clean(why).ifEmpty { if (state == State.DONE) "" else old?.why.orEmpty() },
+            unsure = unsure)
     }
+
+    /**
+     * AG-1, r28: the user answered Maya's question about a step whose result the screen didn't confirm. [worked]: it is
+     * done (the user's word is the proof). Otherwise it didn't happen and may be tried once more; a second unconfirmed
+     * try isn't asked about again ([asked]).
+     */
+    fun answered(key: String, label: String, worked: Boolean) {
+        val old = map[key]
+        if (worked) {
+            map[key] = Entry(key, label.ifBlank { old?.label ?: key }, State.DONE, old?.fails ?: 0, USER_SAID_YES, unsure = old?.unsure ?: 0)
+            return
+        }
+        map[key] = Entry(key, label.ifBlank { old?.label ?: key }, State.FAILED, MAX_FAILS - 1, USER_SAID_NO, unsure = old?.unsure ?: 0)
+    }
+
+    /**
+     * AG-1, r28 (item 6): an unconfirmed step that is no send (the mail written, the part screenshot, a Keep note) may be
+     * tried once more; a send (a message, a picture, the mail's Send, a call) never is: it may have gone already.
+     */
+    fun mayRetry(key: String): Boolean = map[key]?.let { it.state == State.UNSURE && retryable(key) && it.unsure < 2 } == true
 
     fun ok(key: String, label: String) = record(key, label, State.DONE)
 
@@ -77,6 +105,7 @@ class StepLedger {
         val e = map[key] ?: return null
         return when {
             e.state == State.DONE -> "$PREFIX ${e.label} is already done in this task. It isn't done again."
+            e.state == State.UNSURE && retryable(key) && e.unsure < 2 -> null
             e.state == State.UNSURE -> "$PREFIX ${e.label} was tried and may have gone (${e.why.ifEmpty { "the screen didn't confirm it" }}). " +
                 "It isn't repeated, so nothing goes twice."
             e.final -> "$PREFIX ${e.label} didn't go (${e.why.ifEmpty { "no reason given" }}). It isn't tried again in this task, so nothing goes twice."
@@ -103,6 +132,22 @@ class StepLedger {
         const val MAX_FAILS = 2
         const val PREFIX = RepeatGuard.TOOLS_PREFIX
         const val NOT_TRIED = "it wasn't done"
+
+        /** r28: why a step is done or not when the user answered Maya's question about it. */
+        const val USER_SAID_YES = "you said it worked"
+        const val USER_SAID_NO = "you said it didn't work"
+
+        /**
+         * AG-1, r28: steps that send nothing, so an unconfirmed one may be tried once more (the mail written, the part
+         * screenshot, a Keep note). Every send waits for the user's word instead.
+         */
+        @JvmStatic
+        fun retryable(key: String): Boolean = key == MailTask.K_COMPOSE || key == MailTask.K_REGION || key == MailTask.K_KEEP ||
+            key.startsWith("keep:") || key == TaskSteps.NOTE
+
+        /** r28: is this step a send (a message, a picture, the mail's Send, a call)? */
+        @JvmStatic
+        fun isSend(key: String): Boolean = !retryable(key)
 
         /** The heading over the checklist in the final message. */
         const val HEAD = "What was asked:"

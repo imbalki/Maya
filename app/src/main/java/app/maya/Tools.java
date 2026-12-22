@@ -517,6 +517,12 @@ final class Tools {
         // a run being killed, or one the light helper had queued), and no approval card shows for it
         String stopped = RunStop.refusal(McpServer.CALLER_CHAT.get());
         if (stopped != null) return text(stopped);
+        // AG-1, r28: the quick helper's own picture of the screen for its model (no step, no log, no card, no notes)
+        if (app.maya.lite.ScreenToModel.TOOL.equals(name)) {
+            if (!Boolean.TRUE.equals(OWN_HELPER.get())) return text("NONE: only Maya's own helper uses this");
+            if (!ToolSwitch.onForCaller(svc, "screenshot")) return text("NONE: screenshots are switched off");
+            return text(modelView(a == null ? new JSONObject() : a));
+        }
         // PC-5, phone test 13: without the accessibility service a screen tool did nothing yet said it was done
         // (phone test 13: the live service is asked, not only the one these tools were made with, which a newer start
         // of the service may have replaced; one that is still starting gets a moment, off the main thread)
@@ -4737,6 +4743,50 @@ final class Tools {
             return n == null || n.isEmpty() ? pkg : n;
         } catch (Exception e) {
             return pkg;
+        }
+    }
+
+    /**
+     * AG-1, r28 (ScreenToModel): a small JPEG of the real screen for the quick helper's model, as "IMAGE " and its
+     * base64, or "NONE: why". Keys, tokens, card and phone numbers are blacked out (ShotRedact, as every step picture);
+     * a lock, password or PIN screen, or one Maya can't read, gives no picture at all. A chat's hidden screen gives none
+     * (its words are enough). Low memory or any error: none, the request goes with words only.
+     */
+    private String modelView(JSONObject a) {
+        try {
+            if (Background.onFor(svc, screenKey())) return "NONE: the task is on Maya's hidden screen";
+            if (Triggers.locked(svc)) return "NONE: the phone is locked";
+            ShotRedact.Reading before = ShotRedact.read(svc, Display.DEFAULT_DISPLAY);
+            if (app.maya.lite.ShotMask.placeholder(before.secret, before.readable)) return "NONE: a private screen";
+            Bitmap full;
+            try {
+                full = grabScreen();
+            } catch (IllegalStateException e) { // too soon after the step picture: once more, a second later
+                if (!String.valueOf(e.getMessage()).startsWith("Screenshots are rate-limited")) return "NONE: " + e.getMessage();
+                Thread.sleep(1100);
+                full = grabScreen();
+            }
+            ShotRedact.Reading after = ShotRedact.read(svc, Display.DEFAULT_DISPLAY);
+            if (app.maya.lite.ShotMask.placeholder(after.secret, after.readable)) {
+                full.recycle();
+                return "NONE: a private screen";
+            }
+            int width = Math.max(240, Math.min(1080, a.optInt("width", app.maya.lite.ScreenToModel.WIDTH)));
+            int quality = Math.max(30, Math.min(90, a.optInt("quality", app.maya.lite.ScreenToModel.QUALITY)));
+            float scale = Math.min(1f, (float) width / full.getWidth());
+            Bitmap small = scale < 1f
+                    ? Bitmap.createScaledBitmap(full, Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true)
+                    : full;
+            if (small != full) full.recycle(); // (at once: a whole screen is about 10 MB)
+            List<app.maya.lite.ShotMask.Item> items = new ArrayList<>(before.items);
+            items.addAll(after.items);
+            Bitmap safe = ShotRedact.redact(small, items, scale, true);
+            ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+            safe.compress(Bitmap.CompressFormat.JPEG, quality, jpg);
+            safe.recycle();
+            return app.maya.lite.ScreenToModel.IMAGE_PREFIX + Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable t) { // (low memory, the screen gone meanwhile: this request goes with words only)
+            return "NONE: " + t.getClass().getSimpleName();
         }
     }
 

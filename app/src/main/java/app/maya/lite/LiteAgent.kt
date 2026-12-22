@@ -75,6 +75,11 @@ class LiteAgent(
     private val writer: ((List<Pair<String, String>>) -> String)? = null,
     /** The writer model's name, as the run's steps say it. */
     private val writerName: String = "",
+    /**
+     * AG-1, r28: the user's model asked with a picture of the screen (a data: URL) on the last user message
+     * ([ScreenToModel]); null: words only (the model on this phone, and older tests).
+     */
+    private val vision: ((List<Pair<String, String>>, String) -> String)? = null,
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -112,6 +117,8 @@ class LiteAgent(
     // refusals in a row end the run with the model's own last answer (what was done and what wasn't)
     private val repeats = RepeatGuard.forHelper()
     private var repeatRefusals = 0
+    /** AG-1, r28: steps of done parts asked for again in a row. */
+    private var doneRefusals = 0
     // AG-1, phone test 15: a calculation: keys of the sum were pressed ([calcTyped]), and "=" since the last of them
     private var calcTyped = false
     private var equalsPressed = false
@@ -259,6 +266,7 @@ class LiteAgent(
             if (stopped()) return stop()
             if (r.denied) return finish(saidNo())
             steps += LitePrompt.Step(JSONObject().put("action", "compose_mail").put("to", to).toString(), forModelText(tidy(r.text)))
+            lastKind = "compose_mail"
         }
         var misses = 0
         var markupMisses = 0
@@ -301,7 +309,10 @@ class LiteAgent(
                 val budget = QuickBudget.wrapNote(maxSteps - steps.size,
                     if (timeCapMs > 0) timeCapMs - (stepNow - started) else Long.MAX_VALUE, sharePending())
                     ?: if (loops.stuck) QuickBudget.wrapNote(0, 0, sharePending()) else null
-                val answer = askModel { LitePrompt.messages(task, earlierSafe, steps, shown, cloud, web, notesNow(), budget) }
+                // AG-1, r28: the checklist heads the request, and a picture of the screen goes with it after an acting step
+                syncChecklist()
+                val image = screenPicture()
+                val answer = askModel(image) { LitePrompt.messages(task, earlierSafe, steps, shown, cloud, web, notesNow(), budget, checklistBlock()) }
                 if (stopped()) return stop()
                 // AG-1, phone test 16: the network came back with the run's message typed in WhatsApp, not sent: Maya
                 // presses Send now (Guard still asks where the user's OK doesn't cover it), then asks for the next step
@@ -345,6 +356,7 @@ class LiteAgent(
                     else "The model on this phone didn't give a step Maya could use. Try a bigger model, or ask in fewer words.")
                     steps += if (markup) LitePrompt.Step(ToolCallText.PLACEHOLDER, ToolCallText.RETRY)
                     else LitePrompt.Step(answer.trim().take(200), LitePrompt.NOT_UNDERSTOOD)
+                    lastKind = null // (nothing happened on the phone: no new picture)
                     continue
                 }
                 misses = 0
@@ -352,22 +364,33 @@ class LiteAgent(
                 storeMisses = 0
                 if (action.notes.isNotBlank()) notes = LitePrompt.cut(forModelText(action.notes.trim()), LitePrompt.NOTES_CHARS)
                 if (action.kind == "done") {
+                    // AG-1, r28 (item 6): before the run ends, the user is asked about each step the screen didn't confirm
+                    if (!web) askAboutUnclear(all = true)
+                    if (stopped()) return stop()
                     // AG-1, phone test 22: a mail whose steps before Send are settled is sent before the run ends
                     sendWhenDue()?.let { o ->
                         if (stopped()) return stop()
                         if (o.denied) return finish(saidNo())
+                        // (r28: the mail that went counts as sent: no "nothing was sent" that sends the picture again)
+                        if (o.sent) sent = true
                     }
                     // AP-1, phone test 19b: a send that the phone shows went is recorded before the done is judged
                     if (!sent && !web && (attempt != null || unconfirmed != null) && goneNow(settle = true)) {
                         sent = true
                         draft = null
                     }
+                    // AG-1, r28: a task with a checklist is judged by it alone: every part done ends the run; a part left
+                    // gets one "not finished" with what is left and what is done. ("Your last step didn't work" and
+                    // "nothing was sent" sent the model round the whole task again after its parts were done.)
+                    val clOn = checklistOn().also { if (it) syncChecklist() }
+                    val clWhy = if (!clOn) null else if (checklist().next() != null && !admitsFailure(action.answer)) "parts" else ""
                     val why = when {
+                        clWhy == "parts" -> "parts"
                         // (AP-1, phone test 14: a text that went is the task's result; a later step's failure doesn't undo it)
-                        lastFailed && !admitsFailure(action.answer) && !(sent && !SendTask.moreAfterSend(task)) -> "failed"
+                        !clOn && lastFailed && !admitsFailure(action.answer) && !(sent && !SendTask.moreAfterSend(task)) -> "failed"
                         // AG-1, phone test 21: a mail opened, not sent yet
-                        mailTo != null && !mailSent && !admitsFailure(action.answer) -> "mail"
-                        wantsSend(task) && !sent && !admitsFailure(action.answer) -> "unsent"
+                        !clOn && mailTo != null && !mailSent && !admitsFailure(action.answer) -> "mail"
+                        !clOn && wantsSend(task) && !sent && !mailSent && !admitsFailure(action.answer) -> "unsent"
                         // AG-1, phone test 12: "use the calculator" answered from the model's own maths
                         HiddenScreen.wantsApp(task) && !sawApp && !sent && !admitsFailure(action.answer) -> "noapp"
                         // AG-1, phone test 13: "Calculator 17×23" typed but = never pressed, 391 from the model's maths
@@ -391,6 +414,7 @@ class LiteAgent(
                             "noequals" -> FinishInApp.NO_EQUALS
                             "access" -> FinishInApp.ACCESS_IS_ON
                             "rows" -> PriceTable.rowsMissing(table, task)
+                            "parts" -> forModelText(checklist().notFinished())
                             "mail" -> "Not finished: the mail isn't sent yet." + mailLeft().let { l ->
                                 if (l.isEmpty()) " Use send_mail, or use done and say why you can't." else " Before send_mail: " + l.joinToString("; ") { MailTask.said(it) } + "." }
                             else -> if (PriceTable.wanted(task)) "Nothing was sent yet. Use share_table to send the table, or use done and say why you can't."
@@ -448,7 +472,9 @@ class LiteAgent(
                     continue
                 }
                 // AP-1, phone test 23: a task that isn't a call never opens or taps in the Phone, Dialer or Contacts app
-                val msgNo = if (opened == null) messageRefusal(action, target, sendTap, typedBefore) ?: phoneRefusal(action, target)
+                // AG-1, r28: a step of a part the checklist shows done isn't done again ("Already done: … Go on with: …")
+                val doneNo = if (opened == null) doneRefusal(action) else null
+                val msgNo = if (opened == null) doneNo ?: messageRefusal(action, target, sendTap, typedBefore) ?: phoneRefusal(action, target)
                     ?: pictureAgainRefusal(target) ?: noteRefusal(target) else null
                 // AP-1, phone test 23: was a call showing before this step (then a call after it isn't Maya's doing)
                 val callBefore = !web && screen?.let { callShowing(it) } == true
@@ -475,6 +501,8 @@ class LiteAgent(
                 val focusNote = if (loop == null && target != null && target.editable && !out.failed &&
                     (out.text.contains(NOTHING_CHANGED) || "focused" in target.flags)) "\n" + RepeatGuard.focusedNote(target.label.ifEmpty { target.hint }) else ""
                 steps += LitePrompt.Step(compact(action), forModelText(tidy(out.text)) + focusNote)
+                lastKind = action.kind
+                lastRefused = loop != null
                 // AG-1, phone test 20: a note task's words typed in the notes app (the answer says only what was made)
                 if (action.kind == "type" && !out.failed && !web && loop == null && NoteTask.applies(task) &&
                     NoteTask.typedIt(task, action.args.optString("text"))) {
@@ -488,9 +516,15 @@ class LiteAgent(
                     calcKey(action, target, out)
                 }
                 // (the phone tools' own repeat check refused it: counted the same way)
-                if (repeat != null || msgNo != null || out.text.trim().startsWith(RepeatGuard.TOOLS_PREFIX)) {
-                    if (++repeatRefusals >= 2) return wrapUp(earlierSafe, steps, RepeatGuard.FINAL_CALL, RepeatGuard.STOPPED_HEAD)
-                } else if (opened == null) repeatRefusals = 0
+                // (AG-1, r28: a done part asked for again is told what is next; three of those in a row end the run)
+                if (doneNo != null) {
+                    if (++doneRefusals >= DONE_REFUSALS) return wrapUp(earlierSafe, steps, RepeatGuard.FINAL_CALL, RepeatGuard.STOPPED_HEAD)
+                } else {
+                    doneRefusals = 0
+                    if (repeat != null || msgNo != null || out.text.trim().startsWith(RepeatGuard.TOOLS_PREFIX)) {
+                        if (++repeatRefusals >= 2) return wrapUp(earlierSafe, steps, RepeatGuard.FINAL_CALL, RepeatGuard.STOPPED_HEAD)
+                    } else if (opened == null) repeatRefusals = 0
+                }
                 if (again == null && loop == null) record(action, out, target)
                 if (out.denied) return finish(saidNo())
                 // AG-1, phone test 22: the steps before Send are settled: Maya presses Gmail's Send itself, once
@@ -498,9 +532,28 @@ class LiteAgent(
                     steps += LitePrompt.Step(MAYA_SEND, forModelText(tidy(o.text)))
                     if (stopped()) return stop()
                     if (o.denied) return finish(saidNo())
+                    if (o.sent) sent = true
                 }
                 // AG-1, phone test 22: every step the mail task asked for is done (Send last): the run ends here
                 if (loop == null && allAskedDone()) return finish("")
+                // AG-1, r28 (item 6): a result the screen didn't confirm: one more try for a step that sends nothing,
+                // else (and after that try) the user is asked whether it worked; never a silent repeat
+                if (loop == null && !web) askAboutUnclear(all = false)?.let { said ->
+                    if (stopped()) return stop()
+                    val last = steps.removeAt(steps.size - 1)
+                    steps += last.copy(result = last.result + "\n" + forModelText(said))
+                    sendWhenDue()?.let { o ->
+                        steps += LitePrompt.Step(MAYA_SEND, forModelText(tidy(o.text)))
+                        if (stopped()) return stop()
+                        if (o.denied) return finish(saidNo())
+                        if (o.sent) sent = true
+                    }
+                    if (allAskedDone()) return finish("")
+                }
+                if (stopped()) return stop()
+                // AG-1, r28: every part on the checklist is done (Maya saw each on the phone) and it holds the whole
+                // task: the run ends here, with Maya's summary (the model gets no more steps to start anything again)
+                if (loop == null && checklistFinished()) return finish("")
                 // AP-1, phone test 19b: a guard said the message already went ("use done"): the run ends here, with
                 // what the phone shows (the model doesn't get the run back to wander and then say "nothing was sent")
                 if (!sent && !web && !SendTask.moreAfterSend(task) && MessageGuard.wentRefusal(out.text) &&
@@ -603,11 +656,11 @@ class LiteAgent(
      * network is back ([recovered] is then set). [build] makes the messages again for each try. Throws what the last
      * try threw, at once on Stop or on a failure that isn't the network's.
      */
-    private fun askModel(build: () -> List<Pair<String, String>>): String {
+    private fun askModel(image: String? = null, build: () -> List<Pair<String, String>>): String {
         var tries = 0
         while (true) {
             try {
-                val a = model(build())
+                val a = callModel(build(), image)
                 if (tries > 0) {
                     recovered = true
                     emit(event("maya_step").put("text", NetRetry.BACK))
@@ -620,6 +673,51 @@ class LiteAgent(
                 if (!waitUnlessStopped(wait)) throw e
             }
         }
+    }
+
+    /**
+     * AG-1, r28: one model request, with the picture of the screen when there is one and the model takes pictures. A
+     * service that says it can't read pictures turns them off for the rest of the run, and the same request goes again
+     * with words only.
+     */
+    private fun callModel(messages: List<Pair<String, String>>, image: String?): String {
+        val v = vision
+        if (image == null || v == null || imagesOff) return model(messages)
+        return try {
+            v(messages, ScreenToModel.dataUrl(image))
+        } catch (e: Exception) {
+            if (stopped() || !ScreenToModel.unsupported(e)) throw e
+            imagesOff = true
+            say(ScreenToModel.OFF_NOTE)
+            model(messages)
+        }
+    }
+
+    /** AG-1, r28: pictures are off for this run (the model can't read them). */
+    private var imagesOff = false
+
+    /** AG-1, r28: the last step's action, and whether a guard refused it (no picture after either). */
+    private var lastKind: String? = null
+    private var lastRefused = false
+
+    /** Pictures of the screen sent with the run's requests (tests). */
+    var picturesSent = 0
+        private set
+
+    /**
+     * AG-1, r28: the picture of the screen for the next request (its base64 JPEG), or null: none after a step that changed
+     * nothing, in Maya's own browser (its page words are enough), on a private screen (the tool gives none), with
+     * pictures off or no model that takes them.
+     */
+    private fun screenPicture(): String? {
+        if (vision == null || !cloud || stopped()) return null
+        if (!ScreenToModel.wanted(lastKind, web, lastRefused, imagesOff)) return null
+        val r = try {
+            tool(ScreenToModel.TOOL, JSONObject().put("width", ScreenToModel.WIDTH).put("quality", ScreenToModel.QUALITY))
+        } catch (e: Exception) {
+            return null
+        }
+        return ScreenToModel.picture(r)?.also { picturesSent++ }
     }
 
     /** Waits [ms] in short pieces; false when the user pressed Stop meanwhile. */
@@ -746,7 +844,8 @@ class LiteAgent(
             steps += LitePrompt.Step(MAYA_SEND, forModelText(tidy(o.text)))
         }
         val answer = try {
-            LitePrompt.parse(askModel { LitePrompt.messages(task, earlier, steps, forModel(shownNow()), cloud, web, notesNow(), ask) })
+            syncChecklist()
+            LitePrompt.parse(askModel { LitePrompt.messages(task, earlier, steps, forModel(shownNow()), cloud, web, notesNow(), ask, checklistBlock()) })
         } catch (e: Exception) {
             null
         }
@@ -2514,7 +2613,12 @@ class LiteAgent(
         val key = onceKey(a) ?: return null
         val no = ledger.refusal(key) ?: return null
         val next = if (mailTo != null && !mailSent && a.kind != "send_mail") mailNext() else ""
-        val tail = if (ledger.done(key)) " Go on with the next step, or use done." else " Go on with the rest, or use done and say it didn't work."
+        // AG-1, r28: what is next comes from the checklist (the part still to do), so the model goes on, not round again
+        val goOn = if (checklistOn()) {
+            syncChecklist()
+            " " + checklist().goOn()
+        } else null
+        val tail = goOn ?: if (ledger.done(key)) " Go on with the next step, or use done." else " Go on with the rest, or use done and say it didn't work."
         return Outcome(no + next.ifEmpty { tail }, failed = !ledger.done(key))
     }
 
@@ -2541,8 +2645,159 @@ class LiteAgent(
         if (wanted.isEmpty()) return ""
         val mail = MailTask.applies(task)
         if (!mail && wanted.size < 2) return ""
-        val lines = ledger.report(wanted, all = mail) { k -> otherDone(k) }
-        return StepLedger.block(lines)
+        // AG-1, r28: the summary is the run's checklist, from Maya's own checks (the same words as the ledger's)
+        if (!checklistOn()) return StepLedger.block(ledger.report(wanted, all = mail) { k -> otherDone(k) })
+        syncChecklist()
+        return StepLedger.block(checklist().summary(all = mail))
+    }
+
+    // ------------------------------------------------------------------ AG-1, r28: the task's live checklist
+
+    private var checklistNow: TaskChecklist? = null
+    private var checklistTask = ""
+
+    /** The run's checklist (tests). */
+    val taskChecklist: TaskChecklist get() = checklist()
+
+    /**
+     * The checklist, built once a run from the task's parts and the plan's steps (again only when an answer of the
+     * user's joined the task; what was seen done stays done).
+     */
+    private fun checklist(): TaskChecklist {
+        val c = checklistNow
+        if (c != null && checklistTask == task) return c
+        val fresh = TaskChecklist.build(task, TaskSteps.wanted(task), plan?.steps.orEmpty())
+        c?.parts?.forEach { old -> if (old.state != TaskChecklist.State.PENDING) fresh.mark(old.key, old.state, old.proof, old.final) }
+        checklistNow = fresh
+        checklistTask = task
+        return fresh
+    }
+
+    /** The checklist is in use: a task with two or more parts, or a mail task (a price table has its own checks). */
+    private fun checklistOn(): Boolean {
+        if (PriceTable.wanted(task)) return false
+        val c = checklist()
+        return !c.isEmpty() && (c.parts.size >= 2 || MailTask.applies(task))
+    }
+
+    /** What the model reads at the top of each request (null: no checklist). */
+    private fun checklistBlock(): String? = if (checklistOn()) forModelText(checklist().block()).ifBlank { null } else null
+
+    /**
+     * AG-1, r28: each part as Maya's own checks show it: its record of what went (sent boxes, the screen after Send,
+     * Gmail's Sent notice, Keep's list, the saved picture) and the ledger of Maya's own steps. Never the model's words.
+     */
+    private fun syncChecklist() {
+        if (!checklistOn()) return
+        val c = checklist()
+        for (p in c.parts) {
+            if (otherDone(p.key)) {
+                c.mark(p.key, TaskChecklist.State.DONE, proofOf(p.key, null))
+                continue
+            }
+            val es = ledger.entries.filter { TaskChecklist.partKeyOf(it.key) == p.key }
+            if (es.isEmpty()) continue
+            val done = es.firstOrNull { it.state == StepLedger.State.DONE }
+            val unsure = es.firstOrNull { it.state == StepLedger.State.UNSURE }
+            when {
+                done != null -> c.mark(p.key, TaskChecklist.State.DONE, proofOf(p.key, done))
+                unsure != null -> c.mark(p.key, TaskChecklist.State.UNSURE, unsure.why)
+                else -> {
+                    val f = es.last()
+                    c.mark(p.key, TaskChecklist.State.FAILED, f.why, final = es.all { ledger.givenUp(it.key) },
+                        answer = f.why == StepLedger.USER_SAID_NO)
+                }
+            }
+        }
+    }
+
+    /** The proof words a done part shows (what Maya saw). */
+    private fun proofOf(key: String, e: StepLedger.Entry?): String {
+        if (e?.why == StepLedger.USER_SAID_YES) return "the user said it worked"
+        return when (key) {
+            MailTask.K_COMPOSE -> "Gmail's new mail is open with its fields"
+            MailTask.K_REGION -> "picture saved" + (regionShot?.let { ": " + pictureName(it) } ?: "")
+            MailTask.K_WHATSAPP, TaskSteps.SCREENSHOT -> "WhatsApp's send was confirmed on the screen"
+            MailTask.K_KEEP, TaskSteps.NOTE -> "seen in Keep's list"
+            MailTask.K_SEND -> "Gmail closed the mail after Send"
+            TaskSteps.SMS -> "the phone shows it sent"
+            TaskSteps.WHATSAPP -> "the chat shows it sent"
+            TaskSteps.CALL -> "the call was placed"
+            else -> "checked on the phone"
+        }
+    }
+
+    /**
+     * AG-1, r28 (item 3): a step of a part that is done isn't done again: "Already done: … Go on with: …". A send to
+     * another person than the one it went to still goes (a task may name two). Null: it goes ahead.
+     */
+    private fun doneRefusal(a: LitePrompt.Action): String? {
+        if (!checklistOn()) return null
+        val c = checklist()
+        val x = a.args
+        val contact = x.optString("contact").trim()
+        fun to(kind: ActionLog.Kind, key: String) = key.takeIf { contact.isEmpty() || log.went(kind, contact) }
+        val mailShare = mailTask && MailTask.WHATSAPP in MailTask.before(task)
+        val key = when (a.kind) {
+            "compose_mail" -> MailTask.K_COMPOSE
+            "send_mail" -> MailTask.K_SEND
+            "screenshot_region" -> MailTask.K_REGION
+            "send_screenshot" -> if (mailShare) MailTask.K_WHATSAPP else to(ActionLog.Kind.SCREENSHOT, TaskSteps.SCREENSHOT)
+            "keep_note" -> if (mailTask && MailTask.KEEP_NOTE in MailTask.before(task)) MailTask.K_KEEP else TaskSteps.NOTE
+                .takeIf { x.optString("title").isBlank() || log.entries.any { e -> e.ok && e.kind == ActionLog.Kind.KEEP_NOTE &&
+                    LiteScreen.norm(e.who) == LiteScreen.norm(x.optString("title")) } }
+            "send_sms" -> to(ActionLog.Kind.SMS, TaskSteps.SMS)
+            "whatsapp" -> to(ActionLog.Kind.WHATSAPP, TaskSteps.WHATSAPP)
+            "call" -> to(ActionLog.Kind.CALL, TaskSteps.CALL)
+            else -> null
+        } ?: return null
+        return c.refusal(key)
+    }
+
+    /** AG-1, r28: every part is done and the checklist holds the whole task: the run ends now, with Maya's summary. */
+    private fun checklistFinished(): Boolean {
+        if (!checklistOn()) return false
+        syncChecklist()
+        return checklist().allDone() && (MailTask.applies(task) || TaskChecklist.covers(task))
+    }
+
+    /** Steps whose unconfirmed result the user was asked about (asked once each). */
+    private val askedUnclear = mutableSetOf<String>()
+
+    /**
+     * AG-1, r28 (item 6): a step whose result the screen didn't confirm. One that sends nothing may be tried once more;
+     * after that, and at once for a send (a retry could send it twice), the user is asked on Maya's question card
+     * whether it worked. Yes: it is done. No: it may be tried once more. With [all], every unconfirmed step is asked
+     * about now (the model said done). Returns what the model is told, or null when nothing was asked.
+     */
+    private fun askAboutUnclear(all: Boolean): String? {
+        val said = mutableListOf<String>()
+        for (e in ledger.entries) {
+            if (e.state != StepLedger.State.UNSURE || e.key in askedUnclear) continue
+            if (!all && ledger.mayRetry(e.key)) continue
+            askedUnclear += e.key
+            val q = UNCLEAR_Q.format(e.label.trimEnd('.'))
+            emit(event("maya_step").put("text", q))
+            val r = askCard(q, listOf(UNCLEAR_YES, UNCLEAR_NO))
+            if (stopped()) return null
+            val a = Clarify.answerOf(r)?.trim().orEmpty()
+            when {
+                a.equals(UNCLEAR_YES, true) || Regex("(?i)^(yes|yeah|yep|it worked|done)\\b").containsMatchIn(a) -> {
+                    ledger.answered(e.key, e.label, worked = true)
+                    emit(event("maya_step").put("text", "You said it worked: ${e.label.trimEnd('.')}."))
+                    said += "The user says it worked: ${e.label.trimEnd('.')}. It is done: never do it again."
+                }
+                a.equals(UNCLEAR_NO, true) || Regex("(?i)^(no|nope|it didn'?t)\\b").containsMatchIn(a) -> {
+                    ledger.answered(e.key, e.label, worked = false)
+                    emit(event("maya_step").put("text", "You said it didn't work: ${e.label.trimEnd('.')}. Maya may try it once more."))
+                    said += "The user says it didn't work: ${e.label.trimEnd('.')}. You may try it once more."
+                }
+                else -> Unit // (no answer: it stays unconfirmed and isn't repeated)
+            }
+        }
+        if (said.isEmpty()) return null
+        syncChecklist()
+        return said.joinToString(" ")
     }
 
     /** A step of a task that isn't a mail task, as Maya's own record shows it (its sends, calls and notes). */
@@ -2855,15 +3110,24 @@ class LiteAgent(
             return o
         }
         val seen = keepListShows(title)
-        keepKey?.let { ledger.ok(it, keepLabel) }
-        mailDone += MailTask.KEEP_NOTE
-        log.add(ActionLog.Kind.KEEP_NOTE, title.ifEmpty { "note" }, true, at = now())
-        emit(event("maya_step").put("text", "Saved a Keep note" + (if (title.isEmpty()) "" else " titled $title") + " with the picture."))
+        // AG-1, r28: the note counts as saved only when Keep's list shows it (Maya's own check); otherwise it is
+        // unconfirmed: one more try, then the user is asked
+        if (seen || title.isEmpty()) {
+            keepKey?.let { ledger.ok(it, keepLabel) }
+            mailDone += MailTask.KEEP_NOTE
+            log.add(ActionLog.Kind.KEEP_NOTE, title.ifEmpty { "note" }, true, at = now())
+            emit(event("maya_step").put("text", "Saved a Keep note" + (if (title.isEmpty()) "" else " titled $title") + " with the picture."))
+        } else {
+            keepKey?.let { ledger.unsure(it, keepLabel, KEEP_UNSEEN) }
+            emit(event("maya_step").put("text", "Keep's note screen closed, but Maya couldn't see \"$title\" in Keep's list."))
+        }
         val back = if (mailTo != null && !mailSent) {
             if (backToMail()) " Back in the mail in Gmail." + mailNext() else " Maya couldn't get back to the mail in Gmail yet." + mailNext()
         } else ""
+        if (!seen && title.isNotEmpty()) return Outcome(READ_MARK + "Keep's note screen closed, but Maya couldn't see the note \"$title\" in " +
+            "Keep's list, so it isn't confirmed" + (if (ledger.mayRetry(keepKey ?: "")) " (you may try keep_note once more)." else ".") + back)
         return Outcome(READ_MARK + "Saved the note" + (if (title.isEmpty()) "" else " \"$title\"") + " in Google Keep with the picture" +
-            (if (title.isEmpty()) "." else if (seen) " (it shows in Keep's list)." else " (Maya couldn't see it in Keep's list).") + back)
+            (if (title.isEmpty()) "." else " (it shows in Keep's list).") + back)
     }
 
     /**
@@ -3017,7 +3281,10 @@ class LiteAgent(
     private fun notesNow(): String? {
         val t = if (PriceTable.wanted(task)) table.summary(task) else ""
         val q = queue?.takeIf { !it.allDone }?.line().orEmpty()
-        return listOf(planNote, notes.trim(), t, q).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+        // AG-1, r28 (the plan said "follow it" from step 1 on every request, so a model that lost track began again): with
+        // a checklist, the plan is only the order; what is done is the checklist's
+        val p = if (planNote.isNotBlank() && checklistOn()) planNote.replace(PLAN_FOLLOW, PLAN_ORDER) else planNote
+        return listOf(p, notes.trim(), t, q).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
     }
 
     // ------------------------------------------------------------------ AG-1, r19: plan, ask, then act
@@ -4366,6 +4633,21 @@ class LiteAgent(
         /** AG-1, phone test 22: how Maya's own Send press shows in the model's step list. */
         private const val MAYA_SEND = "{\"action\":\"send_mail\",\"by\":\"Maya\"}"
 
+        /** AG-1, r28: the question about a step whose result the screen didn't confirm, and its two answers. */
+        const val UNCLEAR_Q = "Maya couldn't confirm on the screen that this worked: %s. Did it work?"
+        const val UNCLEAR_YES = "Yes, it worked"
+        const val UNCLEAR_NO = "No, it didn't"
+
+        /** AG-1, r28: steps of done parts asked for in a row before the run ends with what was done. */
+        const val DONE_REFUSALS = 3
+
+        /** AG-1, r28: the plan's heading, and the same with a checklist (done parts are never done again). */
+        const val PLAN_FOLLOW = "Maya's plan (follow it):"
+        const val PLAN_ORDER = "Maya's plan (the order only; skip what the checklist shows done):"
+
+        /** AG-1, r28: a Keep note whose screen closed but that Keep's list didn't show. */
+        const val KEEP_UNSEEN = "Maya couldn't see it in Keep's list"
+
         /** How the chat knows a step is the phone's (ChatHub's TOOL_PREFIX). */
         const val TOOL_PREFIX = "mcp__phone__"
 
@@ -4615,7 +4897,9 @@ class LiteAgent(
                         clock = clock, timeCapMs = QuickBudget.timeCapMs(task),
                         planner = { planModel.ask(it) }, plannerName = pm, ownSms = true, minReadMs = PlanAsk.MIN_READ_MS,
                         // MA-5: the same model the user picked, with room for a whole mini app in one answer
-                        writer = { wm.ask(it) }, writerName = model)
+                        writer = { wm.ask(it) }, writerName = model,
+                        // AG-1, r28: the same model, with a picture of the screen after each acting step (ScreenToModel)
+                        vision = { m, image -> cm.ask(m, image) })
                         .run(task, earlier, note)
                     clock.finished(if (RunStop.isStopped(session)) "stopped" else "ended")
                 } finally {

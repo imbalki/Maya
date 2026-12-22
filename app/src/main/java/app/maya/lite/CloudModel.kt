@@ -24,7 +24,13 @@ class CloudModel(
     private val maxTokens: Int = MAX_TOKENS,
 ) {
     /** Asks the model; returns its answer's text. Throws with a plain message on an error. Not on the main thread. */
-    fun ask(messages0: List<Pair<String, String>>): String {
+    fun ask(messages0: List<Pair<String, String>>): String = ask(messages0, null)
+
+    /**
+     * AG-1, r28: the same with a picture of the screen ([image]: a data: URL of a JPEG, or null for words only) on the
+     * last user message. A service that can't take it answers with an [HttpError] (ScreenToModel.unsupported).
+     */
+    fun ask(messages0: List<Pair<String, String>>, image: String?): String {
         // AP-1, phone test 12: the last gate before the network: nothing but Maya's own prompt goes out unmasked
         val messages = safe(messages0)
         val con = URL(base.trimEnd('/') + "/chat/completions").openConnection() as HttpURLConnection
@@ -46,7 +52,7 @@ class CloudModel(
             if (!key.isNullOrBlank()) con.setRequestProperty("Authorization", "Bearer $key")
             if (base.contains("openrouter.ai")) con.setRequestProperty("X-Title", "Maya")
             val openRouter = base.contains("openrouter.ai")
-            con.outputStream.use { it.write(body(model, messages, openRouter, maxTokens).toByteArray()) }
+            con.outputStream.use { it.write(body(model, messages, openRouter, maxTokens, image).toByteArray()) }
             clock?.requestSent(LitePrompt.tokens(messages.joinToString("\n") { it.second }),
                 LitePrompt.tokens(messages.firstOrNull { it.first == "system" }?.second.orEmpty()))
             val code = con.responseCode
@@ -56,7 +62,7 @@ class CloudModel(
                 } catch (e: Exception) {
                     ""
                 }
-                throw IllegalStateException(errorText(code, said))
+                throw HttpError(code, said, errorText(code, said))
             }
             val type = con.contentType.orEmpty()
             val reader = BufferedReader(InputStreamReader(con.inputStream, Charsets.UTF_8))
@@ -72,6 +78,9 @@ class CloudModel(
             con.disconnect()
         }
     }
+
+    /** AG-1, r28: the service answered with an HTTP error: its [code] and its own words ([said]); the message is plain. */
+    class HttpError(val code: Int, val said: String, message: String) : IllegalStateException(message)
 
     companion object {
         /**
@@ -104,12 +113,19 @@ class CloudModel(
          */
         @JvmStatic
         @JvmOverloads
-        fun body(model: String, messages: List<Pair<String, String>>, openRouter: Boolean = false, maxTokens: Int = MAX_TOKENS): String {
+        fun body(model: String, messages: List<Pair<String, String>>, openRouter: Boolean = false, maxTokens: Int = MAX_TOKENS,
+                 image: String? = null): String {
             val arr = JSONArray()
             val mark = openRouter && cacheMark(model)
-            for ((role, text) in messages) {
+            // AG-1, r28: the picture of the screen goes with the last user message (text first, then the image_url part)
+            val lastUser = if (image.isNullOrBlank()) -1 else messages.indexOfLast { it.first == "user" }
+            for ((i, m) in messages.withIndex()) {
+                val (role, text) = m
                 val content: Any = if (mark && role == "system") JSONArray().put(JSONObject().put("type", "text")
-                    .put("text", text).put("cache_control", JSONObject().put("type", "ephemeral"))) else text
+                    .put("text", text).put("cache_control", JSONObject().put("type", "ephemeral")))
+                else if (i == lastUser) JSONArray().put(JSONObject().put("type", "text").put("text", text))
+                    .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", image)))
+                else text
                 arr.put(JSONObject().put("role", role).put("content", content))
             }
             val o = JSONObject().put("model", model).put("messages", arr).put("max_tokens", maxTokens)

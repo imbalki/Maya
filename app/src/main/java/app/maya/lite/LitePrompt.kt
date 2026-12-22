@@ -268,14 +268,18 @@ Rules:
     @JvmOverloads
     fun messages(
         task: String, earlier: String, steps: List<Step>, screen: String? = null, cloud: Boolean = false,
-        web: Boolean = false, notes: String? = null, budget: String? = null,
+        web: Boolean = false, notes: String? = null, budget: String? = null, checklist: String? = null,
     ): List<Pair<String, String>> {
-        val out = mutableListOf("system" to (if (cloud) systemCloud(task, web) else SYSTEM), "user" to taskMessage(task, earlier, notes))
+        // AG-1, r28: the task's live checklist (what Maya saw done, what is left) heads every request
+        val first = taskMessage(task, earlier, notes).let { if (checklist.isNullOrBlank()) it else checklist.trim() + "\n\n" + it }
+        val out = mutableListOf("system" to (if (cloud) systemCloud(task, web) else SYSTEM), "user" to first)
         val kept = steps.takeLast(if (cloud) CLOUD_KEEP_STEPS else KEEP_STEPS)
         val screenMax = if (cloud) CLOUD_SCREEN_CHARS else SCREEN_CHARS
         val resultMax = if (cloud) CLOUD_RESULT_CHARS else OLD_RESULT_CHARS
         val title = if (web) "Web page now:\n" else "Screen now:\n"
-        if (steps.size > kept.size) out += "user" to "(${steps.size - kept.size} earlier steps left out.)"
+        // AG-1, r28 (a long task forgot its finished parts and started again): no step is dropped silently; the older
+        // ones stay as one short line each
+        if (steps.size > kept.size) out += "user" to olderSteps(steps.subList(0, steps.size - kept.size), if (cloud) Int.MAX_VALUE else LOCAL_OLDER_CHARS)
         kept.forEachIndexed { i, s ->
             out += "assistant" to s.action
             val last = i == kept.size - 1
@@ -289,6 +293,57 @@ Rules:
             else out += "user" to budget
         }
         return out
+    }
+
+    /** AG-1, r28: the heading over the older steps' short log. */
+    const val OLDER_HEAD = "Earlier steps of this task (all of them happened; one line each):"
+
+    /** AG-1, r28: one older step's line is cut to this many characters of its result. */
+    const val OLDER_RESULT_CHARS = 90
+
+    /** AG-1, r28: the model on this phone (8,192 tokens) reads at most this much of the older steps' log. */
+    const val LOCAL_OLDER_CHARS = 1500
+
+    /**
+     * AG-1, r28: the older steps, one line each ("3. send_screenshot contact=big friend -> Sent the picture…"),
+     * numbered from 1. Over [max] characters the newest lines stay and the line before them says how many came first.
+     */
+    @JvmStatic
+    fun olderSteps(older: List<Step>, max: Int = Int.MAX_VALUE): String {
+        val lines = older.mapIndexed { i, s -> oldLine(i + 1, s) }
+        val kept = ArrayDeque<String>()
+        var size = OLDER_HEAD.length
+        for (l in lines.asReversed()) {
+            if (size + l.length + 1 > max && kept.isNotEmpty()) break
+            kept.addFirst(l)
+            size += l.length + 1
+        }
+        val skipped = lines.size - kept.size
+        val head = if (skipped > 0) "$OLDER_HEAD\n($skipped steps before these: see the checklist for what they did.)" else OLDER_HEAD
+        return head + "\n" + kept.joinToString("\n")
+    }
+
+    /** AG-1, r28: one step as one short line: the action with its values, then its result's first words. */
+    @JvmStatic
+    fun oldLine(n: Int, s: Step): String {
+        val res = s.result.replace("\u200B", "").lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        return "$n. " + shortAction(s.action) + " -> " + cut(res, OLDER_RESULT_CHARS)
+    }
+
+    /** "send_screenshot contact=big friend file=test_mail-maya" from the step's JSON (its notes left out). */
+    @JvmStatic
+    fun shortAction(json: String): String {
+        val o = try {
+            JSONObject(json.trim())
+        } catch (e: Exception) {
+            return cut(json.trim().replace(Regex("\\s+"), " "), 60)
+        }
+        val kind = o.optString("action").ifEmpty { "step" }
+        val args = o.keys().asSequence().filter { it != "action" && it != "notes" && it != "plan" }.map { k ->
+            val v = o.opt(k)?.toString().orEmpty().replace(Regex("\\s+"), " ")
+            "$k=" + if (v.length > 40) v.take(40) + "…" else v
+        }.toList()
+        return if (args.isEmpty()) kind else kind + " " + args.joinToString(" ")
     }
 
     /** AG-1: an online model reads more of the screen and remembers more steps (it is fast and its context large). */
