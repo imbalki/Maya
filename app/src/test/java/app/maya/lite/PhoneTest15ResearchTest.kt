@@ -349,7 +349,7 @@ class PhoneTest15ResearchTest {
         assertTrue(words, words.contains("exact match, Rs 2,89,900, https://www.amazon.in/dp/B0FAKE1234\n"))
         assertTrue(words, words.contains("3. Croma: not found"))
         assertTrue(words, words.contains("5. Apple Store India: MacBook Pro 14-inch M5 Pro chip"))
-        assertTrue(words, words.contains("closest match (24GB RAM, wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch"))
+        assertTrue(words, words.contains("closest: 24GB RAM (wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch"))
         assertEquals(1, p.calls.count { it.first == "share_image" })
         assertTrue(r.result, r.result.contains("| Amazon |"))
     }

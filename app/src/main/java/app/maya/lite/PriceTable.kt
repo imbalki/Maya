@@ -141,6 +141,12 @@ class PriceTable {
     companion object {
         const val NOT_FOUND = "not found"
 
+        /** AG-1, phone test 16: only a store's search page was reached (no product page): no link is given. */
+        const val NO_LISTING = "no listing found"
+
+        /** AG-1, phone test 16: the model couldn't read the store's page (unusable answers twice in a row there). */
+        const val COULDNT_READ = "couldn't read"
+
         const val SOURCE_NOTE = "Prices as shown on each store's page."
 
         /** "₹3,16,990" → "Rs 3,16,990" (WhatsApp's texts: ₹ and an amount become a payment shortcut there). */
@@ -221,6 +227,7 @@ class PriceTable {
         /** The table's words for a store with no price: "page didn't load", or "not found". */
         @JvmStatic
         fun note(status: String): String = when {
+            Regex("(?i)no (product )?listing").containsMatchIn(status) -> NO_LISTING
             DIDNT_LOAD.containsMatchIn(status) -> "page didn't load"
             Regex("(?i)out of stock|sold out|unavailable|not available").containsMatchIn(status) -> "not available"
             else -> NOT_FOUND
@@ -349,6 +356,29 @@ object LinkTidy {
     }
 
     private fun cut(s: String): String = if (s.length <= 400) s else s.take(400)
+
+    private val SEARCH_PATH = Regex("""(?i)^(/[a-z]{2}(-[a-z]{2})?)?/(s|search|searchb|search-listing|sch|results|catalogsearch|find|query)(/|\.|$)""")
+    private val SEARCH_KEYS = setOf("q", "k", "text", "keyword", "keywords", "search_query", "_nkw", "searchterm", "query", "search", "field-keywords")
+    private val PRODUCT_PATH = Regex("""(?i)/(dp|gp/product|gp/aw/d|p|product|products|itm|buy-[a-z]+|ip)/|/p/itm|/dp/|\.html?$""")
+
+    /**
+     * AG-1, phone test 16 (Amazon's row linked only its search page): is this a store's search (or results) page, not
+     * a product's own page? Search paths (/s, /search, /searchB, /search-listing, Apple's /in/search/…), Google's
+     * search and Shopping results, and a search word in the query (q=, k=, text=…) on a page with no product path.
+     */
+    @JvmStatic
+    fun isSearch(url: String?): Boolean {
+        val u = url?.trim().orEmpty()
+        val host = SiteHost.of(u) ?: return false
+        val rest = Regex("(?i)^https?://[^/?#]+").replace(u, "").substringBefore('#')
+        val path = rest.substringBefore('?').ifEmpty { "/" }
+        val query = rest.substringAfter('?', "")
+        if (SEARCH_PATH.containsMatchIn(path)) return true
+        if (Regex("(?i)/search(/|$)").containsMatchIn(path)) return true
+        if (Regex("(^|\\.)google\\.").containsMatchIn(host) && (path == "/" || Regex("(?i)^/(search|shopping/?$|webhp)").containsMatchIn(path))) return true
+        val keys = query.split('&').map { it.substringBefore('=').lowercase() }.filter { it.isNotEmpty() }
+        return keys.any { it in SEARCH_KEYS } && !PRODUCT_PATH.containsMatchIn(path)
+    }
 }
 
 /** A web address's site ("https://www.amazon.in/dp/…" → "amazon.in"), lower case; null for no web address. */

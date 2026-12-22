@@ -18,77 +18,261 @@ object ProductReport {
     /**
      * One store's product page as Maya read it: [key] the store's place key, [store] as the table names it, [link] the
      * page, [info] what it says (null when it couldn't be read), [shot] its picture's share name, [exact] the listing
-     * is the exact variant asked for.
+     * is the exact variant asked for, [listing] the listing's name in the table (phone test 16: its words come before
+     * the page's own).
      */
-    data class Detail(val key: String, val store: String, val link: String, val info: ProductInfo.Info?, val shot: String?, val exact: Boolean)
-
-    /** The product's bio: [name], [about] (2 or 3 lines), [specs], and the store pages they came from ([sources]). */
-    data class Bio(val name: String, val about: String, val specs: ProductInfo.Specs, val sources: List<String>)
+    data class Detail(
+        val key: String,
+        val store: String,
+        val link: String,
+        val info: ProductInfo.Info?,
+        val shot: String?,
+        val exact: Boolean,
+        val listing: String = "",
+    ) {
+        /** What this listing is: its name in the table first, then its page's title, then its page's specs. */
+        fun spec(): VariantMatch.Spec {
+            val page = ProductReport.specOf(info?.title.orEmpty(), info?.specs)
+            val t = VariantMatch.parse(ProductInfo.plain(listing))
+            return page.copy(
+                ramGb = t.ramGb ?: page.ramGb,
+                storageGb = t.storageGb ?: page.storageGb,
+                chip = t.chip ?: page.chip,
+                chipTier = if (t.chip != null) t.chipTier else page.chipTier,
+                line = t.line ?: page.line,
+                accessory = t.accessory || page.accessory,
+            )
+        }
+    }
 
     /**
-     * The bio from the pages Maya read: the Apple page or the best-matching store's page first (an exact match before
-     * a closest one, Apple's own before a shop's). Another page fills in what the first doesn't give: the display,
-     * battery and weight (the same for every configuration of a model) from any page, the chip, its cores, RAM and SSD
-     * only from pages of the exact variant. Null when no page could be read.
+     * The product's bio: [name], [about] (2 or 3 lines), [specs], and the store pages they came from ([sources]).
+     * Phone test 16: [exact] the specs are from a page of the exact configuration asked for; otherwise [note] says
+     * they are for the closest listing and names it; [want] the configuration asked for (a spec that disagrees with it
+     * is flagged in its line).
+     */
+    data class Bio(
+        val name: String,
+        val about: String,
+        val specs: ProductInfo.Specs,
+        val sources: List<String>,
+        val exact: Boolean = true,
+        val note: String = "",
+        val want: VariantMatch.Spec? = null,
+    )
+
+    /**
+     * AG-1, phone test 16: how a listing matches the configuration asked for. Exact only when every one of RAM, SSD
+     * and chip the task names is shown (in the listing's title, else its page's specs) and the same; a field that isn't
+     * shown is never taken as a match. [closest] says what differs or isn't shown.
+     */
+    data class Verdict(val exact: Boolean, val differs: List<String>, val unknown: List<String>, val score: Int) {
+        val closest: String get() = (differs + unknown.map { "$it not shown" }).joinToString(", ")
+
+        /** "exact match", or "closest: 24GB RAM (wanted 48GB)" / "closest: SSD not shown". */
+        val words: String get() = if (exact) EXACT else closest.takeIf { it.isNotEmpty() }?.let { "closest: $it" } ?: "closest match"
+    }
+
+    const val EXACT = "exact match"
+
+    /** The configuration a task asks for, or null when it names none of RAM, SSD and chip. */
+    @JvmStatic
+    fun wanted(query: String): VariantMatch.Spec? {
+        if (query.isBlank()) return null
+        val w = VariantMatch.parse(query)
+        return w.takeIf { it.ramGb != null || it.storageGb != null || it.chip != null }
+    }
+
+    /**
+     * What a listing is: its title's words first (the listing's own), its page's specs where the title doesn't say.
+     * (Phone test 16: a store page's spec table can be another model's, so it never overrides the title.)
      */
     @JvmStatic
-    fun bio(details: List<Detail>, fallbackName: String): Bio? {
+    fun specOf(title: String, specs: ProductInfo.Specs?): VariantMatch.Spec {
+        val t = VariantMatch.parse(ProductInfo.plain(title))
+        if (specs == null) return t
+        val p = VariantMatch.parse(listOfNotNull(specs.chip, specs.ram?.let { "$it RAM" }, specs.ssd?.let { "$it SSD" }).joinToString(" "))
+        return t.copy(
+            ramGb = t.ramGb ?: p.ramGb,
+            storageGb = t.storageGb ?: p.storageGb,
+            chip = t.chip ?: p.chip,
+            chipTier = if (t.chip != null) t.chipTier else p.chipTier,
+        )
+    }
+
+    /** [have] against [want]: exact only when RAM, SSD and chip (those asked for) are all shown and the same. */
+    @JvmStatic
+    fun verdict(want: VariantMatch.Spec, have: VariantMatch.Spec): Verdict {
+        val m = VariantMatch.compareSpec(want, have)
+        // (the model line unknown alone doesn't stop an exact match; RAM, SSD and chip do)
+        val unknown = m.unknown.filter { it != "model" }.map { if (it == "storage") "SSD" else it }
+        val differs = m.differs.map { it.replace(" storage (wanted", " SSD (wanted") }
+        return Verdict(differs.isEmpty() && unknown.isEmpty() && !have.accessory, differs, unknown, m.score)
+    }
+
+    /** A table row's verdict (its listing's title, and its product page's specs where Maya read it); null when the task names no configuration. */
+    @JvmStatic
+    fun rowVerdict(r: PriceTable.Row, query: String, detail: Detail?): Verdict? {
+        val want = wanted(query) ?: return null
+        if (r.product.isBlank() && detail?.info == null) return null
+        return verdict(want, detail?.copy(listing = r.product)?.spec() ?: specOf(r.product, null))
+    }
+
+    /**
+     * AG-1, phone test 16: the table made right before it is shown or sent. A row whose link is only a store's search
+     * page becomes "no listing found" with no link (never a search page as a product's link); every other row's
+     * exact / closest label comes from [rowVerdict] (never "exact" with a field unknown).
+     */
+    @JvmStatic
+    fun relabel(table: PriceTable, query: String, details: Map<String, Detail>) {
+        for (r in table.all) {
+            if (!r.found) continue
+            if (r.link.isNotBlank() && LinkTidy.isSearch(r.link)) {
+                table.put(PriceTable.Row(r.store, "", "", "", PriceTable.NO_LISTING))
+                continue
+            }
+            val v = rowVerdict(r, query, details[LiteScreen.norm(r.store)]) ?: continue
+            table.put(r.copy(exact = v.exact, closest = if (v.exact) "" else v.closest))
+        }
+    }
+
+    /** "M5 Pro / 48GB RAM / 1TB SSD": the configuration asked for, in words. */
+    @JvmStatic
+    fun specWords(w: VariantMatch.Spec): String = listOfNotNull(
+        w.chip?.let { c -> c.uppercase() + (w.chipTier?.let { " " + it.replaceFirstChar { ch -> ch.uppercase() } } ?: "") },
+        w.ramGb?.let { VariantMatch.size(it) + " RAM" },
+        w.storageGb?.let { VariantMatch.size(it) + " SSD" },
+    ).joinToString(" / ")
+
+    /**
+     * A page's specs with its own title's RAM, SSD and chip where they disagree (phone test 16: Amazon's page gave a
+     * base model's 16GB / 512GB from a table on it, while the listing was 48GB / 1TB).
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun pageSpecs(info: ProductInfo.Info, listing: String = ""): ProductInfo.Specs {
+        var s = byTitle(info.specs, info.title)
+        if (listing.isNotBlank()) s = byTitle(s, listing)
+        return s
+    }
+
+    /** [specs] with [title]'s RAM, SSD and chip where it gives them and they disagree. */
+    private fun byTitle(specs: ProductInfo.Specs, title: String): ProductInfo.Specs {
+        val t = VariantMatch.parse(ProductInfo.plain(title))
+        var s = specs
+        t.ramGb?.let { r -> if (s.ram == null || VariantMatch.parse(s.ram + " RAM").ramGb != r) s = s.copy(ram = VariantMatch.size(r)) }
+        t.storageGb?.let { g -> if (s.ssd == null || VariantMatch.parse(s.ssd + " SSD").storageGb != g) s = s.copy(ssd = VariantMatch.size(g)) }
+        t.chip?.let { c ->
+            val pc = s.chip?.let { VariantMatch.parse(it) }
+            val sameTier = t.chipTier == null || pc?.chipTier == t.chipTier
+            if (pc?.chip != c || !sameTier) {
+                val name = "Apple " + c.uppercase() + ((t.chipTier ?: pc?.takeIf { it.chip == c }?.chipTier)?.let { " " + it.replaceFirstChar { ch -> ch.uppercase() } } ?: "")
+                // (the cores belonged to the other chip)
+                s = if (pc?.chip == c && pc.chipTier == null) s.copy(chip = name) else s.copy(chip = name, cpu = null, gpu = null)
+            }
+        }
+        return s
+    }
+
+    /**
+     * The bio from the pages Maya read. Phone test 16: each page is checked against the configuration asked for
+     * ([query]; its title, then its specs): the specs come from a page of the exact configuration (Apple's own before a
+     * shop's), never from a base model's page. Another page fills in what the first doesn't give: the display, battery
+     * and weight (the same for every configuration of a model) from any page, the chip, its cores, RAM and SSD only
+     * from pages of the exact configuration. With no exact page, the closest one's specs are given and [Bio.note] says
+     * so and names it. Without a configuration in [query], a page's own [Detail.exact] is used. Null when no page could
+     * be read.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun bio(details: List<Detail>, fallbackName: String, query: String = ""): Bio? {
         val read = details.filter { it.info != null && !it.info.empty }
         if (read.isEmpty()) return null
-        val ordered = read.sortedWith(compareBy<Detail>({ if (it.exact) 0 else 1 }, { if (it.key == "apple") 0 else 1 }))
+        val want = wanted(query)
+        val rated = read.associateWith { d -> want?.let { verdict(it, d.spec()) } }
+        fun exact(d: Detail) = rated[d]?.exact ?: d.exact
+        val ordered = read.sortedWith(compareBy<Detail>({ if (exact(it)) 0 else 1 }, { -(rated[it]?.score ?: 0) }, { if (it.key == "apple") 0 else 1 }))
         val best = ordered.first()
-        var specs = best.info!!.specs
+        val bestExact = exact(best)
+        var specs = pageSpecs(best.info!!, best.listing)
         val sources = mutableListOf(best.store)
         for (d in ordered.drop(1)) {
-            val s = d.info!!.specs
+            val s = pageSpecs(d.info!!, d.listing)
             val before = specs
             specs = specs.copy(display = specs.display ?: s.display, battery = specs.battery ?: s.battery, weight = specs.weight ?: s.weight)
-            if (best.exact && d.exact) specs = specs.copy(chip = specs.chip ?: s.chip, cpu = specs.cpu ?: s.cpu, gpu = specs.gpu ?: s.gpu,
+            if (bestExact && exact(d)) specs = specs.copy(chip = specs.chip ?: s.chip, cpu = specs.cpu ?: s.cpu, gpu = specs.gpu ?: s.gpu,
                 ram = specs.ram ?: s.ram, ssd = specs.ssd ?: s.ssd)
             if (specs != before && d.store !in sources) sources += d.store
         }
-        val name = best.info.title.trim().ifEmpty { fallbackName.trim() }
-        val about = best.info.about.ifBlank { ordered.firstOrNull { it.info!!.about.isNotBlank() }?.info?.about.orEmpty() }
-        return Bio(cut(name, 120), about, specs, sources)
-    }
-
-    /** "Key specs (from Amazon's product page):" / "(from the product pages of Apple Store and Amazon)". */
-    @JvmStatic
-    fun specsHeading(bio: Bio): String = if (bio.sources.size <= 1) "Key specs (from ${bio.sources.firstOrNull() ?: "the store"}'s product page):"
-    else "Key specs (from the product pages of " + bio.sources.dropLast(1).joinToString(", ") + " and " + bio.sources.last() + "):"
-
-    /** The bio's spec lines: "Chip: Apple M5 Pro (15-core CPU, 16-core GPU)", "Battery: not listed"… */
-    @JvmStatic
-    fun specLines(bio: Bio): List<String> = bio.specs.lines().map { (k, v) -> "$k: $v" }
-
-    /** Is the row's listing the exact variant asked for? Its own word, else what its name says against [query]. */
-    @JvmStatic
-    fun exact(r: PriceTable.Row, query: String): Boolean? {
-        r.exact?.let { return it }
-        if (r.closest.isNotBlank()) return false
-        if (r.product.isBlank() || query.isBlank()) return null
-        val want = VariantMatch.parse(query)
-        if (want.empty) return null
-        return VariantMatch.compare(want, r.product).exact
+        val name = ProductInfo.plain(best.info.title).ifEmpty { fallbackName.trim() }
+        val about = ProductInfo.plain(best.info.about.ifBlank { ordered.firstOrNull { it.info!!.about.isNotBlank() }?.info?.about.orEmpty() })
+        val note = if (want == null || bestExact) "" else {
+            val v = rated[best]
+            "No store page showed the exact " + specWords(want) + ": these specs are for the closest listing, " + best.store +
+                "'s " + cut(name, 90) + (v?.closest?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "") + "."
+        }
+        return Bio(cut(name, 120), cut(about, 340), specs, sources, want == null || bestExact, note, want)
     }
 
     /**
-     * How the listing matches the variant asked for, in the line's words: "exact match", "closest match (24GB RAM,
-     * wanted 48GB)", or "spec not confirmed" where its name doesn't say (Maya never guesses).
+     * "Key specs (from Amazon's product page):" / "(from the product pages of Apple Store and Amazon)"; phone test 16:
+     * "Key specs of the closest listing (from Amazon's product page):" when no page was the exact configuration.
      */
     @JvmStatic
-    fun matchWords(r: PriceTable.Row, query: String): String {
-        if (r.exact == true) return "exact match"
-        if (r.closest.isNotBlank()) return "closest match (" + PriceTable.closestWords(r.closest) + ")"
-        if (r.exact == false) return "closest match"
-        val want = VariantMatch.parse(query)
-        if (r.product.isBlank() || query.isBlank() || want.empty) return "spec not confirmed"
-        val m = VariantMatch.compare(want, r.product)
-        return when {
-            m.exact -> "exact match"
-            m.differs.isNotEmpty() -> "closest match (" + PriceTable.closestWords(m.differs.joinToString(", ")) + ")"
-            else -> "spec not confirmed"
+    fun specsHeading(bio: Bio): String {
+        val head = if (bio.exact) "Key specs" else "Key specs of the closest listing"
+        return if (bio.sources.size <= 1) "$head (from ${bio.sources.firstOrNull() ?: "the store"}'s product page):"
+        else "$head (from the product pages of " + bio.sources.dropLast(1).joinToString(", ") + " and " + bio.sources.last() + "):"
+    }
+
+    /**
+     * The bio's specs as label and value; phone test 16: a chip, RAM or SSD that isn't the one asked for is flagged
+     * ("16GB (this listing; you asked for 48GB)").
+     */
+    @JvmStatic
+    fun flagged(bio: Bio): List<Pair<String, String>> {
+        val w = bio.want
+        return bio.specs.lines().map { (k, v) ->
+            if (w == null || v == ProductInfo.NOT_LISTED) return@map k to v
+            val flag = when (k) {
+                "RAM" -> w.ramGb?.takeIf { VariantMatch.parse("$v RAM").ramGb.let { h -> h != null && h != it } }?.let { VariantMatch.size(it) }
+                "SSD" -> w.storageGb?.takeIf { VariantMatch.parse("$v SSD").storageGb.let { h -> h != null && h != it } }?.let { VariantMatch.size(it) }
+                "Chip" -> {
+                    val h = VariantMatch.parse(v)
+                    val differs = w.chip != null && h.chip != null && (h.chip != w.chip || (w.chipTier != null && h.chipTier != w.chipTier))
+                    if (differs) specWords(VariantMatch.Spec(chip = w.chip, chipTier = w.chipTier)) else null
+                }
+                else -> null
+            }
+            k to (if (flag == null) v else "$v (this listing; you asked for $flag)")
         }
+    }
+
+    /** The bio's spec lines: "Chip: Apple M5 Pro (15-core CPU, 16-core GPU)", "Battery: not listed"… */
+    @JvmStatic
+    fun specLines(bio: Bio): List<String> = flagged(bio).map { (k, v) -> "$k: $v" }
+
+    /** Is the row's listing the exact variant asked for? [rowVerdict] where the task names one, else its own word. */
+    @JvmStatic
+    @JvmOverloads
+    fun exact(r: PriceTable.Row, query: String, detail: Detail? = null): Boolean? {
+        rowVerdict(r, query, detail)?.let { return it.exact }
+        if (r.closest.isNotBlank()) return false
+        return r.exact?.takeIf { !it }
+    }
+
+    /**
+     * How the listing matches the variant asked for, in the line's words (phone test 16): "exact match" only when RAM,
+     * SSD and chip are all shown and the same; else "closest: 24GB RAM (wanted 48GB)" or "closest: SSD not shown".
+     * "spec not confirmed" where the task names no configuration and the row says nothing (Maya never guesses).
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun matchWords(r: PriceTable.Row, query: String, detail: Detail? = null): String {
+        rowVerdict(r, query, detail)?.let { return it.words }
+        if (r.closest.isNotBlank()) return "closest: " + r.closest.trim()
+        if (r.exact == false) return "closest match"
+        return "spec not confirmed"
     }
 
     private val COLOUR = Regex("""(?i)\b(space black|space gr[ae]y|silver|midnight|starlight|sky blue|rose gold|gold|black|white|blue)\b""")
@@ -115,6 +299,8 @@ object ProductReport {
     fun line(n: Int, r: PriceTable.Row, query: String, detail: Detail?): String {
         val head = "$n. ${r.store.trim()}: "
         if (!r.found) return head + r.note.ifBlank { PriceTable.NOT_FOUND }
+        // (phone test 16: a search page is never a product's link)
+        if (r.link.isNotBlank() && LinkTidy.isSearch(r.link)) return head + PriceTable.NO_LISTING
         val parts = mutableListOf<String>()
         val name = r.product.trim()
         // (the spec in brackets only where it says more than the chip: RAM, SSD or colour)
@@ -125,7 +311,7 @@ object ProductReport {
             name.isEmpty() -> spec
             else -> "$name ($spec)"
         }
-        parts += matchWords(r, query)
+        parts += matchWords(r, query, detail)
         parts += (if (r.starting) "starting price " else "") + r.price.trim()
         if (r.link.isNotBlank()) parts += r.link.trim()
         return PriceTable.rupees(head + parts.joinToString(", "))
@@ -143,6 +329,7 @@ object ProductReport {
             b.append('\n')
             if (bio.name.isNotBlank()) b.append('_').append(bio.name.replace("_", " ")).append("_\n")
             if (bio.about.isNotBlank()) b.append(bio.about).append('\n')
+            if (bio.note.isNotBlank()) b.append(bio.note).append('\n')
             b.append(specsHeading(bio)).append('\n')
             for (l in specLines(bio)) b.append("• ").append(l).append('\n')
             b.append("\nPrices:\n")
@@ -159,8 +346,9 @@ object ProductReport {
         val b = StringBuilder()
         if (bio.name.isNotBlank()) b.append("**").append(bio.name.replace("*", "")).append("**\n")
         if (bio.about.isNotBlank()) b.append(bio.about).append('\n')
+        if (bio.note.isNotBlank()) b.append('\n').append(bio.note).append('\n')
         b.append('\n').append(specsHeading(bio)).append('\n')
-        for ((k, v) in bio.specs.lines()) b.append("- **").append(k).append(":** ").append(v).append('\n')
+        for ((k, v) in flagged(bio)) b.append("- **").append(k).append(":** ").append(v).append('\n')
         return b.toString().trim()
     }
 

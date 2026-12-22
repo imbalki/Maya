@@ -269,7 +269,9 @@ object Html {
 
     private val ENTITY = Regex("""&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);""")
     private val NAMED = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ",
-        "rsquo" to "’", "lsquo" to "‘", "ndash" to "–", "mdash" to "—", "hellip" to "…", "times" to "×", "rupee" to "₹")
+        "rsquo" to "’", "lsquo" to "‘", "ndash" to "–", "mdash" to "—", "hellip" to "…", "times" to "×", "rupee" to "₹",
+        "ldquo" to "“", "rdquo" to "”", "reg" to "®", "trade" to "™", "copy" to "©", "bull" to "•", "middot" to "·", "deg" to "°",
+        "zwj" to "", "zwnj" to "", "lrm" to "", "rlm" to "", "shy" to "")
 
     @JvmStatic
     fun decode(s: String): String = ENTITY.replace(s) { m ->

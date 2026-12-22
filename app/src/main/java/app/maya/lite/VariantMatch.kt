@@ -73,8 +73,11 @@ object VariantMatch {
 
     /** How well a product's [title] matches the task's [want]. */
     @JvmStatic
-    fun compare(want: Spec, title: String): Match {
-        val have = parse(title)
+    fun compare(want: Spec, title: String): Match = compareSpec(want, parse(title))
+
+    /** How well a product whose spec is [have] (its title's, or its title's and its page's) matches [want]. */
+    @JvmStatic
+    fun compareSpec(want: Spec, have: Spec): Match {
         val differs = mutableListOf<String>()
         val unknown = mutableListOf<String>()
         var score = 100

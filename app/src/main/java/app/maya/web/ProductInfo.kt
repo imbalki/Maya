@@ -136,6 +136,23 @@ return JSON.stringify({url:location.href,html:out.join('\n')});
     private val JUNK_ABOUT = Regex("""(?i)amazon\.in|flipkart|croma\.com|reliance ?digital|\bbuy\b.{0,40}\bonline\b|best price|lowest price|free (shipping|delivery)|cash on delivery|shop online|""" +
         """\bat best\b|great deals|offers? on|easy returns|emi options""")
 
+    /**
+     * AG-1, phone test 16 (the bio came out as raw HTML, "<p><strong>…"): a store's text as plain words. Entities are
+     * read (twice, for text escaped twice: "&amp;lt;p&amp;gt;"), tags and their scripts and styles taken out, spaces
+     * made single. Used for the product's name, what it is and every spec value.
+     */
+    @JvmStatic
+    fun plain(s: String?): String {
+        var t = s.orEmpty()
+        if (t.isEmpty()) return ""
+        repeat(2) { t = Html.decode(t) }
+        t = t.replace(Regex("(?is)<(script|style)\\b.*?</\\1\\s*>"), " ")
+            .replace(Regex("(?is)<!--.*?-->"), " ")
+            .replace(Regex("</?[a-zA-Z][a-zA-Z0-9-]*(\\s[^<>]*)?/?>"), " ")
+        t = Html.decode(t)
+        return t.replace('\u00A0', ' ').replace(Regex("[\\u200B-\\u200F\\uFEFF]"), "").replace(Regex("\\s+"), " ").trim()
+    }
+
     /** A page's gathered HTML (or a whole page's, in tests) read into what Maya reports. */
     @JvmStatic
     fun fromHtml(html: String, url: String = ""): Info {
@@ -148,7 +165,7 @@ return JSON.stringify({url:location.href,html:out.join('\n')});
         }
         val ld = lds.firstOrNull()
         val title = listOf(
-            ld?.optString("name").orEmpty(),
+            plain(ld?.optString("name")),
             root.all().firstOrNull { it.tag == "h1" }?.text().orEmpty(),
             meta["og:title"].orEmpty(),
             root.all().firstOrNull { it.tag == "title" }?.text().orEmpty(),
@@ -159,8 +176,8 @@ return JSON.stringify({url:location.href,html:out.join('\n')});
         val specNodes = root.all().filter { it.attr("data-maya") == "spec" }.ifEmpty { listOf(root) }
         val pairs = specNodes.flatMap { pairs(it) }
         val bullets = specNodes.flatMap { bullets(it) }.distinct()
-        val allText = listOf(title, ld?.optString("description").orEmpty(), meta["description"].orEmpty(),
-            meta["og:description"].orEmpty()).joinToString(" \n ") + " \n " + bullets.joinToString(" \n ") + " \n " +
+        val allText = listOf(title, plain(ld?.optString("description")), plain(meta["description"]),
+            plain(meta["og:description"])).joinToString(" \n ") + " \n " + bullets.joinToString(" \n ") + " \n " +
             pairs.joinToString(" \n ") { it.first + ": " + it.second }
         val specs = specs(pairs, allText).orElse(Specs(colour = ld?.optString("color")?.takeIf { it.isNotBlank() }?.let { one(it) }))
         val about = about(listOf(ld?.optString("description").orEmpty(), meta["description"].orEmpty(),
@@ -249,7 +266,7 @@ return JSON.stringify({url:location.href,html:out.join('\n')});
     /** The page's title without the store's own words ("… : Amazon.in: Computers", "Buy … online"). */
     @JvmStatic
     fun tidyTitle(t: String): String {
-        var s = t.replace(Regex("\\s+"), " ").trim()
+        var s = plain(t)
         s = s.replace(Regex("""(?i)\s*[:|]\s*(amazon\.in|flipkart(\.com)?|croma|reliance digital|apple \(in\)|apple)\b.*$"""), "")
         s = s.replace(Regex("""(?i)^buy\s+"""), "").replace(Regex("""(?i)\s+(online\s+)?(at\s+(the\s+)?best\s+price.*|price in india.*)$"""), "")
         return s.trim().trimEnd('-', '|', ':').trim()
@@ -383,7 +400,7 @@ return JSON.stringify({url:location.href,html:out.join('\n')});
 
     private fun tbOrBig(m: MatchResult): Boolean = m.groupValues[2].equals("TB", true) || (m.groupValues[1].toDoubleOrNull() ?: 0.0) >= 128
 
-    private fun one(s: String): String = cut(s.replace(Regex("\\s+"), " ").trim(), 60)
+    private fun one(s: String): String = cut(plain(s), 60)
 
     // ------------------------------------------------------------------ what it is
 
@@ -394,8 +411,8 @@ return JSON.stringify({url:location.href,html:out.join('\n')});
      */
     @JvmStatic
     fun about(descriptions: List<String>, bullets: List<String>): String {
-        val d = descriptions.map { it.replace(Regex("\\s+"), " ").trim() }.firstOrNull { it.length >= 40 && !JUNK_ABOUT.containsMatchIn(it) }
-        val src = d ?: bullets.filter { !JUNK_ABOUT.containsMatchIn(it) }.take(2).joinToString(" ") { s ->
+        val d = descriptions.map { plain(it) }.firstOrNull { it.length >= 40 && !JUNK_ABOUT.containsMatchIn(it) }
+        val src = d ?: bullets.map { plain(it) }.filter { it.isNotEmpty() && !JUNK_ABOUT.containsMatchIn(it) }.take(2).joinToString(" ") { s ->
             s.trim().let { if (it.endsWith(".")) it else "$it." }
         }
         if (src.isBlank()) return ""

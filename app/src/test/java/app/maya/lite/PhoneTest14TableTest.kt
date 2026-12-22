@@ -333,7 +333,7 @@ class PhoneTest14TableTest {
         assertTrue(words, words.contains("1. Amazon: Apple 2025 MacBook Pro M5 48GB 1TB (M5 / 48GB RAM / 1TB SSD), exact match, Rs 2,49,900, https://www.amazon.in/dp/B0ABCDEFGH"))
         assertTrue(words, words.contains("2. Croma: not found"))
         // (Apple's general MacBook Pro page: its price is where the model starts)
-        assertTrue(words, words.contains("5. Apple Store India: MacBook Pro 14-inch M5 Pro, spec not confirmed, starting price Rs 3,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro"))
+        assertTrue(words, words.contains("5. Apple Store India: MacBook Pro 14-inch M5 Pro, closest: RAM not shown, SSD not shown, starting price Rs 3,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro"))
         assertTrue(rows[4].starting)
         assertTrue(words, words.contains("picture of the table"))
         assertEquals(1, lp.pre.size) // the same OK covers the picture's Send

@@ -143,12 +143,13 @@ class PhoneTest17ReportTest {
             ProductReport.line(1, t.all[0], q, d["amazon"]))
         assertEquals("2. Croma: not found", ProductReport.line(2, t.all[1], q, null))
         assertEquals("3. Apple Store: MacBook Pro 14-inch M5 Pro chip, 24GB unified memory, 1TB SSD storage (M5 Pro / 24GB RAM / 1TB SSD), " +
-            "closest match (24GB RAM, wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch",
+            "closest: 24GB RAM (wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch",
             ProductReport.line(3, t.all[2], q, d["apple store"]))
-        // a row whose match wasn't recorded: from its name, and never a guess where its name doesn't say
+        // phone test 16: from its name; a field its name doesn't show is never an exact match
         assertEquals("exact match", ProductReport.matchWords(PriceTable.Row("X", "MacBook Pro M5 48GB 1TB", "₹1", "l"), q))
-        assertEquals("closest match (512GB storage, wanted 1TB)", ProductReport.matchWords(PriceTable.Row("X", "MacBook Pro M5 48GB 512GB SSD", "₹1", "l"), q))
-        assertEquals("spec not confirmed", ProductReport.matchWords(PriceTable.Row("X", "MacBook Pro 14-inch M5", "₹1", "l"), q))
+        assertEquals("closest: 512GB SSD (wanted 1TB)", ProductReport.matchWords(PriceTable.Row("X", "MacBook Pro M5 48GB 512GB SSD", "₹1", "l"), q))
+        assertEquals("closest: RAM not shown, SSD not shown", ProductReport.matchWords(PriceTable.Row("X", "MacBook Pro 14-inch M5", "₹1", "l"), q))
+        assertEquals("spec not confirmed", ProductReport.matchWords(PriceTable.Row("X", "MacBook Pro 14-inch M5", "₹1", "l"), ""))
         assertEquals("M5 / 16GB RAM / 512GB SSD / Silver", ProductReport.listingSpec("MacBook Air M5 16GB 512GB SSD silver"))
     }
 
@@ -357,7 +358,7 @@ class PhoneTest17ReportTest {
         assertTrue(words, words.contains("Key specs (from Amazon's product page):\n• Chip: Apple M5 Pro (15-core CPU, 16-core GPU)"))
         assertTrue(words, words.contains("1. Amazon: Apple 2025 MacBook Pro Laptop with M5 Pro chip"))
         assertTrue(words, words.contains("exact match, Rs 2,89,900, https://www.amazon.in/dp/B0FAKE1234\n"))
-        assertTrue(words, words.contains("closest match (24GB RAM, wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch"))
+        assertTrue(words, words.contains("closest: 24GB RAM (wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch"))
         assertTrue(words, words.contains("Then 3 pictures of the store pages: Amazon – Rs 2,89,900; Flipkart – Rs 2,84,990; Apple Store India – from Rs 2,49,900"))
 
         // the table's picture, then the store pages together to the contact's chat

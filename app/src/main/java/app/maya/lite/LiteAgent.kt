@@ -47,6 +47,8 @@ class LiteAgent(
     private val timeCapMs: Long = 0L,
     /** The time now in ms (tests give their own). */
     private val now: () -> Long = { System.currentTimeMillis() },
+    /** AG-1, phone test 16: waits [Long] ms before a model request is tried again (tests give their own). */
+    private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -123,6 +125,15 @@ class LiteAgent(
     // (Send taps on WhatsApp's picture screens in the share running now: none means the pictures never got that far)
     private var pictureTaps = 0
 
+    // AG-1, phone test 16: answers Maya couldn't use in a row on the store in work ([missStore]); the network dropped
+    // and came back during the last model request ([recovered]); a message the run typed in WhatsApp, not sent yet
+    // ([draft]), and who it is for ([draftWho])
+    private var missStore: String? = null
+    private var storeMisses = 0
+    private var recovered = false
+    private var draft: String? = null
+    private var draftWho: String? = null
+
     /** The store pages Maya read (tests). */
     val storeDetails: List<ProductReport.Detail> get() = details.values.toList()
 
@@ -189,15 +200,47 @@ class LiteAgent(
                 val budget = QuickBudget.wrapNote(maxSteps - steps.size,
                     if (timeCapMs > 0) timeCapMs - (stepNow - started) else Long.MAX_VALUE, sharePending())
                     ?: if (loops.stuck) QuickBudget.wrapNote(0, 0, sharePending()) else null
-                val answer = model(LitePrompt.messages(task, earlierSafe, steps, shown, cloud, web, notesNow(), budget))
+                val answer = askModel { LitePrompt.messages(task, earlierSafe, steps, shown, cloud, web, notesNow(), budget) }
                 if (stopped()) return stop()
+                // AG-1, phone test 16: the network came back with the run's message typed in WhatsApp, not sent: Maya
+                // presses Send now (Guard still asks where the user's OK doesn't cover it), then asks for the next step
+                if (recovered && !sent && draft != null) {
+                    recovered = false
+                    val r = resumeDraft()
+                    if (r != null) {
+                        steps += LitePrompt.Step("{\"action\":\"resume_send\"}", forModelText(tidy(r.text)) + if (r.sent) "\n" + NetRetry.RESUMED else "")
+                        if (r.denied) return finish("Stopped: you said no.")
+                        if (r.sent) {
+                            sent = true
+                            draft = null
+                            if (!SendTask.moreAfterSend(task)) return finish("")
+                        }
+                        continue
+                    }
+                }
+                recovered = false
                 val action = LitePrompt.parse(answer)
                 if (action == null) {
+                    // AG-1, phone test 16 (Apple Store's buy page: 6 of the model's last 8 answers unusable, the run quit):
+                    // two unusable answers in a row on one store skip that store ("couldn't read"); the run goes on
+                    val cur = queue?.current()
+                    if (cur != null) {
+                        if (missStore != cur) {
+                            missStore = cur
+                            storeMisses = 0
+                        }
+                        if (++storeMisses >= STORE_MISSES) {
+                            skipStore(cur, steps)
+                            misses = 0
+                            markupMisses = 0
+                            continue
+                        }
+                    }
                     // AG-1, phone test 14: a tool call written as text Maya can't read: asked once for a JSON action,
                     // then the run ends with plain words (the markup itself is never shown)
                     val markup = ToolCallText.hasMarkup(answer)
-                    if (markup && ++markupMisses >= 2) return fail(ToolCallText.GAVE_UP)
-                    if (++misses >= 3) return fail(if (cloud) "The model didn't give a step Maya could use. Try another model in Settings, under Quick helper."
+                    if (markup && ++markupMisses >= 2) return giveUp(ToolCallText.GAVE_UP)
+                    if (++misses >= 3) return giveUp(if (cloud) "The model didn't give a step Maya could use. Try another model in Settings, under Quick helper."
                     else "The model on this phone didn't give a step Maya could use. Try a bigger model, or ask in fewer words.")
                     steps += if (markup) LitePrompt.Step(ToolCallText.PLACEHOLDER, ToolCallText.RETRY)
                     else LitePrompt.Step(answer.trim().take(200), LitePrompt.NOT_UNDERSTOOD)
@@ -205,6 +248,7 @@ class LiteAgent(
                 }
                 misses = 0
                 markupMisses = 0
+                storeMisses = 0
                 if (action.notes.isNotBlank()) notes = LitePrompt.cut(forModelText(action.notes.trim()), LitePrompt.NOTES_CHARS)
                 if (action.kind == "done") {
                     val why = when {
@@ -302,6 +346,7 @@ class LiteAgent(
                 lastFailed = out.failed
                 lastWhy = out.text
                 if (out.sent) sent = true
+                if (sent) draft = null
                 // AP-1, phone test 14 (the SMS went at step 1, then the helper wandered into the contact's details and
                 // tried again): a text Maya confirmed is recorded, and the task ends there unless it asks for more
                 if (again == null && loop == null && out.sent && !out.failed && (action.kind == "send_sms" || action.kind == "whatsapp")) {
@@ -327,6 +372,11 @@ class LiteAgent(
                 if (action.kind != "ask_ok" && action.kind != "read_screen" && action.kind != "add_row" && !out.read && loop == null) {
                     if (web) lookPage() else look()
                 }
+                // AG-1, phone test 16: words typed in WhatsApp for a send task (a share in progress until Send goes)
+                if (action.kind == "type" && !out.failed && !web && !sent && wantsSend(task) && screen?.front?.pkg?.contains("whatsapp") == true) {
+                    draft = action.args.optString("text").trim().takeIf { it.isNotEmpty() }
+                    draftWho = StoreResearch.contact(task) ?: lastWho
+                }
                 // AG-1, phone test 11: the same screen three steps in a row: the model is told to try another way
                 if (loop == null && action.kind != "ask_ok" && action.kind != "add_row") loops.afterStep(shownNow())?.let { said ->
                     val last = steps.removeAt(steps.size - 1)
@@ -349,15 +399,122 @@ class LiteAgent(
             wrapUp(earlierSafe, steps)
         } catch (e: Exception) {
             // AG-1, phone test 10: Stop closes the model's request, which throws here: that is a stop, not a failure
-            if (stopped()) stop() else fail(e.message ?: if (cloud) "The model stopped answering." else "The model on this phone stopped answering.")
+            when {
+                stopped() -> stop()
+                // AG-1, phone test 16: a minute without the network: the table goes (Maya's own card asks), else the
+                // chat says plainly what wasn't sent
+                NetRetry.transient(e) -> networkGone()
+                else -> fail(e.message ?: if (cloud) "The model stopped answering." else "The model on this phone stopped answering.")
+            }
         }
+    }
+
+    /**
+     * AG-1, phone test 16: asks the model, and where the request fails for the network's sake (DNS, a timeout, a reset,
+     * the service's 5xx) asks again after 2, 5, 10, 20 and 20 s, the run's state kept: the same step goes on once the
+     * network is back ([recovered] is then set). [build] makes the messages again for each try. Throws what the last
+     * try threw, at once on Stop or on a failure that isn't the network's.
+     */
+    private fun askModel(build: () -> List<Pair<String, String>>): String {
+        var tries = 0
+        while (true) {
+            try {
+                val a = model(build())
+                if (tries > 0) {
+                    recovered = true
+                    emit(event("maya_step").put("text", NetRetry.BACK))
+                }
+                return a
+            } catch (e: Exception) {
+                if (stopped() || !NetRetry.transient(e) || tries >= NetRetry.DELAYS_MS.size) throw e
+                val wait = NetRetry.DELAYS_MS[tries++]
+                emit(event("maya_step").put("text", NetRetry.waiting(wait, tries)))
+                if (!waitUnlessStopped(wait)) throw e
+            }
+        }
+    }
+
+    /** Waits [ms] in short pieces; false when the user pressed Stop meanwhile. */
+    private fun waitUnlessStopped(ms: Long): Boolean {
+        var left = ms
+        while (left > 0) {
+            if (stopped()) return false
+            val piece = minOf(left, 500L)
+            try {
+                sleep(piece)
+            } catch (e: InterruptedException) {
+                return false
+            }
+            left -= piece
+        }
+        return !stopped()
+    }
+
+    /**
+     * AG-1, phone test 16: the network came back while the run's message was typed in WhatsApp: WhatsApp is still in
+     * front with those words in its box, so Maya taps its Send (Guard asks where no OK covers it). Null when there is
+     * nothing to resume there (the model goes on as usual).
+     */
+    private fun resumeDraft(): Outcome? {
+        val words = draft ?: return null
+        val s = look()
+        if (s.front?.pkg?.contains("whatsapp") != true || !s.boxHolds(words)) return null
+        val send = s.sendButton() ?: return Outcome(READ_MARK + "The message is still typed in WhatsApp, but Maya couldn't find its Send button. Tap Send (tap_text).", failed = true)
+        emit(event("maya_step").put("text", "The connection is back: sending the message that was typed in WhatsApp."))
+        val t = tapItem(send)
+        if (t.denied || t.failed) return t
+        val after = look()
+        if (after.boxHolds(words)) return Outcome(READ_MARK + "Send was tapped, but the message is still in WhatsApp's box: it may not have gone.", failed = true)
+        log.add(ActionLog.Kind.SEND_TAP, "WhatsApp", true)
+        return Outcome(READ_MARK + "Sent the message that was typed in WhatsApp.", sent = true)
+    }
+
+    /**
+     * AG-1, phone test 16: the model gave no usable step (or the network didn't come back): a price table with rows
+     * still ends with the table (sent where the task asks, Maya's card first), never only an error.
+     */
+    private fun giveUp(why: String) {
+        if (PriceTable.wanted(task) && !table.isEmpty()) {
+            if (finishTable(why)) return
+            return finish(why)
+        }
+        fail(why)
+    }
+
+    /** AG-1, phone test 16: the network stayed down for about a minute of tries. */
+    private fun networkGone() {
+        val who = draft?.let { draftWho ?: "the contact" }
+        val why = NetRetry.gaveUp(who)
+        if (who == null && PriceTable.wanted(task) && !table.isEmpty()) {
+            if (finishTable(why)) return
+        }
+        fail(why)
+    }
+
+    /**
+     * AG-1, phone test 16: the store in work gave the model a page it couldn't answer for twice in a row: it is marked
+     * "couldn't read" and the model goes on with the next store (the run never quits for one store).
+     */
+    private fun skipStore(key: String, steps: MutableList<LitePrompt.Step>) {
+        val q = queue ?: return
+        val store = PriceTable.display(key)
+        if (table.all.none { StoreResearch.keyOf(it.store) == key && it.found }) table.put(PriceTable.Row(store, "", "", "", PriceTable.COULDNT_READ))
+        q.finish(key, PriceTable.COULDNT_READ)
+        missStore = null
+        storeMisses = 0
+        loops.reset()
+        val said = "Skipped $store: the model couldn't read its page, so Maya marked it \"${PriceTable.COULDNT_READ}\"."
+        emit(event("maya_step").put("text", said))
+        steps += LitePrompt.Step("(no usable step)", said + nextLine())
     }
 
     /** What the model sees of the screen (or the web page) now, before masking. */
     private fun shownNow(): String? {
-        val max = if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS
-        if (!web) return screen?.compact(max)
-        val p = page ?: return null
+        val full = if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS
+        if (!web) return screen?.compact(full)
+        // AG-1, phone test 16: after an answer Maya couldn't use on a store, less of its page
+        val max = if (queue != null && storeMisses > 0) minOf(full, StorePage.TIGHT_CHARS) else full
+        val p = viewPage() ?: return null
         if (p.url != pageUrl) { // (another page: shown from its top)
             pageUrl = p.url
             pageOffset = 0
@@ -368,9 +525,19 @@ class LiteAgent(
         return list + "\n\n" + p.window(pageOffset, maxOf(1500, max - list.length))
     }
 
+    /**
+     * AG-1, phone test 16: the page as the model reads it: in store research a long store page is cut down to the
+     * product's parts ([StorePage]: name, prices, options, specs; no menus or footer), its item numbers kept.
+     */
+    private fun viewPage(): LitePage? {
+        val p = page ?: return null
+        if (queue == null || StoreResearch.keyOfUrl(p.url) == null || !StorePage.heavy(p.body)) return p
+        return LitePage.parse(StorePage.compact(p.text))
+    }
+
     /** AG-1, phone test 15: how far one scroll moves the part of the page the model reads. */
     private fun scrollPage(up: Boolean) {
-        val p = page ?: return
+        val p = viewPage() ?: return
         val shift = ((if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS) * 0.8).toInt()
         val end = maxOf(0, p.body.length - shift / 2)
         pageOffset = if (up) maxOf(0, pageOffset - shift) else minOf(end, pageOffset + shift)
@@ -385,8 +552,7 @@ class LiteAgent(
                        head: String = QuickBudget.CUT_SHORT) {
         if (stopped()) return stop()
         val answer = try {
-            LitePrompt.parse(model(LitePrompt.messages(task, earlier, steps, forModel(shownNow()), cloud, web,
-                notesNow(), ask)))
+            LitePrompt.parse(askModel { LitePrompt.messages(task, earlier, steps, forModel(shownNow()), cloud, web, notesNow(), ask) })
         } catch (e: Exception) {
             null
         }
@@ -1616,6 +1782,12 @@ class LiteAgent(
             }
             if (link.isEmpty()) link = LinkTidy.clean(page?.url)
         }
+        // AG-1, phone test 16: a store's search page is never a product's link
+        if (link.isNotEmpty() && LinkTidy.isSearch(link)) {
+            return Outcome("Not added: that is ${store}'s search page, not the product's own page. Use add_row with \"pick\" from " +
+                "Maya's list (it has each product's own link), or the id of the product's own link on the page; if there is no " +
+                "product page for it, add_row with \"status\":\"${PriceTable.NO_LISTING}\".", failed = true)
+        }
         // phone test 15: a price the page gives as a starting one ("From ₹…"), or Apple's general page for a model
         val starting = PriceText.startsFrom(shown, pageText) || key == "apple" && StoreResearch.appleGeneralPage(page?.url)
         val row = PriceTable.Row(store, product, shown, link, starting = starting)
@@ -1649,11 +1821,18 @@ class LiteAgent(
             page = LitePage.parse(r)
         }
         if (stopped()) return ""
+        // AG-1, phone test 16: a listing's link that was a search (or redirect) address takes the product page it opened
+        val opened = LinkTidy.clean(page?.url)
+        val pageLink = if (LinkTidy.isSearch(link) && opened.isNotEmpty() && !LinkTidy.isSearch(opened)) {
+            table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) && it.link == link }?.let { table.put(it.copy(link = opened)) }
+            opened
+        } else link
         val info = app.maya.web.ProductInfo.parse(use(WEB_PAGE_INFO, JSONObject()))
         if (stopped()) return ""
         val shotAnswer = use(WEB_SHOT, JSONObject().put("store", key ?: store).put("product", true))
         val shot = if (stepFailed(shotAnswer)) null else ScreenshotShare.shareName(shotAnswer)
-        details[LiteScreen.norm(store)] = ProductReport.Detail(key.orEmpty(), store, link, info, shot, exact)
+        val listing = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }?.product.orEmpty()
+        details[LiteScreen.norm(store)] = ProductReport.Detail(key.orEmpty(), store, pageLink, info, shot, exact, listing)
         var said = ""
         val row = table.all.firstOrNull { LiteScreen.norm(it.store) == LiteScreen.norm(store) }
         val pagePrice = info?.price
@@ -1675,7 +1854,11 @@ class LiteAgent(
 
     /** AG-1, phone test 17: the product's bio from the store pages Maya read (null when none could be read). */
     private fun bioNow(): ProductReport.Bio? =
-        ProductReport.bio(details.values.toList(), PriceTable.title(tableTitle.ifBlank { null }, task).removePrefix("Prices: "))
+        ProductReport.bio(details.values.toList(), PriceTable.title(tableTitle.ifBlank { null }, task).removePrefix("Prices: "),
+            query.ifEmpty { StoreResearch.query(task) })
+
+    /** AG-1, phone test 16: the table's labels and links checked (exact only when shown, no search page as a link). */
+    private fun relabel() = ProductReport.relabel(table, query.ifEmpty { StoreResearch.query(task) }, details)
 
     /**
      * AG-1, AP-1, phone test 14: sends Maya's table to [contact] on WhatsApp: first the message (every row, with its
@@ -1697,6 +1880,7 @@ class LiteAgent(
         sendTries[once]?.let { return SendOnce.again(it, who.label) }
         val title = PriceTable.title(titleIn, task)
         tableTitle = title
+        relabel()
         // AG-1, phone test 17: the bio (name, what it is, key specs) first, then a line a store with its listing, exact
         // or closest match, price and link; the store pages' pictures after the table's
         val message = ProductReport.whatsappText(table, title, bioNow(), query.ifEmpty { StoreResearch.query(task) }, details)
@@ -1945,6 +2129,7 @@ class LiteAgent(
         // user's own); Maya's table (its links) is added after
         var text = forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
         if (!table.isEmpty()) {
+            relabel()
             // AG-1, phone test 17: the bio (name, what it is, key specs) above the table, the store pages' pictures after
             val md = listOf(ProductReport.chatBio(bioNow()), table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) }),
                 ProductReport.picturesNote(details.values.toList())).filter { it.isNotBlank() }.joinToString("\n\n")
@@ -1978,6 +2163,9 @@ class LiteAgent(
 
         /** What the phone tools say after an action that changed nothing on the screen (Tools.afterAction). */
         const val NOTHING_CHANGED = "NOTHING CHANGED"
+
+        /** AG-1, phone test 16: unusable answers in a row on one store before Maya skips it. */
+        const val STORE_MISSES = 2
 
         /** AG-1, phone test 15: the most keys one tap_keys presses. */
         const val MAX_KEYS = 40
