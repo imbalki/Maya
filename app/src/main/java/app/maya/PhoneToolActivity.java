@@ -96,7 +96,9 @@ public class PhoneToolActivity extends Activity {
 
     /** AP-1: what Android is asked for when Maya may call or text itself (no dialog of Maya's first). */
     static String[] directPermissions(boolean call) {
-        return new String[]{call ? android.Manifest.permission.CALL_PHONE : android.Manifest.permission.SEND_SMS,
+        // (AP-1, phone test 19b: with sending SMS, reading the sent box, so Maya can check that a text went)
+        return call ? new String[]{android.Manifest.permission.CALL_PHONE, android.Manifest.permission.READ_PHONE_STATE}
+                : new String[]{android.Manifest.permission.SEND_SMS, android.Manifest.permission.READ_SMS,
                 android.Manifest.permission.READ_PHONE_STATE};
     }
 

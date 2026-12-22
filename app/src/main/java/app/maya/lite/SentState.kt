@@ -71,7 +71,9 @@ object SentState {
 
     private fun labels(text: String?, desc: String?): List<String> = listOfNotNull(text, desc)
         .map { it.trim().replace(Regex("""\s+"""), " ") }
-        .filter { it.isNotEmpty() && it.length <= 60 && it.split(' ').size <= 8 }
+        // (phone test 19b: a microphone's label can be long, "Press and hold to record a voice message, release to
+        // send": up to 100 characters and 16 words are read)
+        .filter { it.isNotEmpty() && it.length <= 100 && it.split(' ').size <= 16 }
 
     /** A microphone / voice-record button, by its words. */
     @JvmStatic

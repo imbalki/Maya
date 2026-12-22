@@ -26,6 +26,7 @@ import app.maya.lite.Direct
 import app.maya.lite.Line
 import app.maya.lite.LitePhone
 import app.maya.lite.Sims
+import app.maya.lite.SmsProof
 import app.maya.run.RunStop
 import java.util.Locale
 
@@ -278,6 +279,42 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         Telephony.Sms.getDefaultSmsPackage(c)
     } catch (e: Exception) {
         null
+    }
+
+    /**
+     * AP-1, phone test 19b: the phone's sent SMS box, read for [text] to [number] since [since]. With READ_SMS, Maya
+     * reads it itself; else Maya's shell helper (Background mode), when it is set up and running, reads it; else null
+     * (the screen decides). Only the newest few rows, only to check this one message.
+     */
+    override fun smsSent(number: String?, text: String, since: Long): Boolean? {
+        val rows = sentRows(since) ?: return null
+        return SmsProof.matches(rows, number, text, since)
+    }
+
+    private fun sentRows(since: Long): List<SmsProof.Row>? {
+        if (c.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
+            return try {
+                val out = ArrayList<SmsProof.Row>()
+                c.contentResolver.query(
+                    Telephony.Sms.Sent.CONTENT_URI,
+                    arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+                    Telephony.Sms.DATE + " >= ?", arrayOf(since.toString()), Telephony.Sms.DATE + " DESC",
+                )?.use { cur ->
+                    while (cur.moveToNext() && out.size < 20) out += SmsProof.Row(cur.getString(0), cur.getString(1), cur.getLong(2))
+                }
+                out
+            } catch (e: Exception) {
+                null
+            }
+        }
+        return try {
+            if (!Background.setUp(c) || !Background.alive(c)) return null
+            val r = Background.exec(c, "content query --uri content://sms/sent --projection 'date:hex(address):hex(body)' " +
+                "--where 'date >= $since' --sort 'date DESC'", 8)
+            if (r[0] != "0") null else SmsProof.parseShell(r[1]).take(20)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /**
