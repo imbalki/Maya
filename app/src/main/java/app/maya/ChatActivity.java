@@ -4100,6 +4100,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout.LayoutParams rp = full();
         rp.topMargin = dp(this, 4);
         card.addView(btns, rp);
+        // phone test 12: no second Skip when one of the answers already skips
+        if (!app.maya.approvals.CardButtons.extraSkip(options)) skip.setVisibility(View.GONE);
         skip.setOnClickListener(v -> answer(false));
         own.setOnClickListener(v -> {
             opts.setVisibility(View.GONE);

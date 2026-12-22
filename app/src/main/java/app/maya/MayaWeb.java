@@ -1,0 +1,439 @@
+package app.maya;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.DisplayMetrics;
+import android.view.View;
+import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import app.maya.web.SiteSearch;
+import app.maya.web.WebScripts;
+
+/**
+ * AG-9, AG-1, phone test 12: Maya's own built-in browser, a WebView inside Maya. "Use the web version" opened the site
+ * in Chrome, and the background browser (Chromium in Maya's Linux) read nothing unless a setting was on, so the RAM
+ * price task came back empty. This one needs no setting: in Watch mode it opens visibly on the phone's screen
+ * (WebActivity), in background mode it works out of sight, and the quick helper reads the page as text and taps or
+ * types on it by item number (WebScripts). Links to other apps (intent:, market:) never leave it; pop-ups (consent,
+ * "log in") are closed by their close button; it never signs in (LiteAgent's guard) and never types into a password,
+ * code or card field. The helper's tools: web_open, web_read, web_click, web_type, web_scroll, web_back.
+ */
+final class MayaWeb {
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final Object LOCK = new Object();
+    private static volatile WebView view;
+    /** The visible screen that holds view (null: view works out of sight, or none). */
+    private static volatile WebActivity screen;
+    private static volatile boolean loading;
+    private static volatile int progress = 100;
+    private static volatile String lastUrl;
+    private static volatile CountDownLatch attached;
+
+    private MayaWeb() {
+    }
+
+    /** AG-9: the web_* tools for agents (offered when the background browser is off: see Tools.list). */
+    static void list(org.json.JSONArray t) throws org.json.JSONException {
+        t.put(Tools.tool("web_open", "Open a web page in Maya's own built-in browser (no setting needed; it shows on the "
+                + "phone's screen). Returns the page as text with numbered items, e.g. [12] button \"Add to cart\". "
+                + "Never sign in there.", Tools.props().put("url", Tools.strProp("The address, e.g. https://www.amazon.in/s?k=ram")), "url"));
+        t.put(Tools.tool("web_read", "Read the page in Maya's built-in browser again as text with numbered items.", Tools.props()));
+        t.put(Tools.tool("web_click", "Tap an item on the page in Maya's built-in browser by its number from web_read.",
+                Tools.props().put("ref", Tools.intProp("The item's number")), "ref"));
+        t.put(Tools.tool("web_type", "Type into a box on the page in Maya's built-in browser by its number (never a "
+                + "password, code or card field); submit presses Enter.", Tools.props().put("ref", Tools.intProp("The box's number"))
+                .put("text", Tools.strProp("What to type")).put("submit", Tools.boolProp("Press Enter afterwards")), "ref", "text"));
+        t.put(Tools.tool("web_scroll", "Scroll the page in Maya's built-in browser.", Tools.props().put("direction",
+                new JSONObject().put("type", "string").put("enum", new org.json.JSONArray().put("down").put("up"))), "direction"));
+        t.put(Tools.tool("web_back", "Go back a page in Maya's built-in browser.", Tools.props()));
+    }
+
+    static boolean isTool(String name) {
+        return name != null && name.startsWith("web_");
+    }
+
+    /** One of the helper's web_* steps (tool thread). visible: Watch mode (the page shows on the phone's screen). */
+    static String call(Context c, String name, JSONObject a, boolean visible) {
+        synchronized (LOCK) {
+            try {
+                switch (name) {
+                    case "web_open": return open(c, a.optString("url"), visible);
+                    case "web_read": return read(c, visible);
+                    case "web_click": return click(c, a.optInt("ref", -1), visible);
+                    case "web_type": return type(c, a.optInt("ref", -1), a.optString("text", ""), a.optBoolean("submit"), visible);
+                    case "web_scroll": return scroll(c, "up".equals(a.optString("direction")), visible);
+                    case "web_back": return back(c, visible);
+                    default: return "ERROR: Maya's browser has no step called " + name + ".";
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "ERROR: stopped.";
+            } catch (Exception e) {
+                return "Couldn't use Maya's browser: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ steps
+
+    private static String open(Context c, String url, boolean visible) throws Exception {
+        String u = WebScripts.normalize(url);
+        if (u == null) return "Couldn't open " + url + ": only web pages (https://…) open in Maya's browser.";
+        ensure(c, visible, false);
+        final String go = u;
+        onMain(() -> {
+            WebView v = view;
+            if (v != null) {
+                loading = true;
+                progress = 0;
+                v.loadUrl(go);
+            }
+            return null;
+        }, 5000);
+        lastUrl = u;
+        waitLoad(30_000);
+        return read(c, visible);
+    }
+
+    private static String read(Context c, boolean visible) throws Exception {
+        ensure(c, visible, true);
+        waitLoad(15_000);
+        settle(6000);
+        int closed = closePopups();
+        String json = js(WebScripts.READ, 15_000);
+        // pages that build themselves (Flipkart, Google) need a moment after "loaded" before they show their content
+        long end = SystemClock.elapsedRealtime() + 8000;
+        while ((json == null || !WebScripts.readable(json)) && SystemClock.elapsedRealtime() < end) {
+            Thread.sleep(1000);
+            closed += closePopups();
+            json = js(WebScripts.READ, 15_000);
+        }
+        String text = json == null ? null : WebScripts.format(json, closed);
+        if (text == null) return "Couldn't read the page in Maya's browser. Try again, or open another page.";
+        return text;
+    }
+
+    private static String click(Context c, int ref, boolean visible) throws Exception {
+        if (ref < 0) return "Give the item's number from the page.";
+        ensure(c, visible, true);
+        String r = js(WebScripts.click(ref), 8000);
+        if ("NOREF".equals(r)) return "There's no item [" + ref + "] on the page now. Read the page again.";
+        afterAction();
+        return "Tapped [" + ref + "] in Maya's browser.";
+    }
+
+    private static String type(Context c, int ref, String text, boolean submit, boolean visible) throws Exception {
+        if (ref < 0) return "Give the box's number from the page.";
+        ensure(c, visible, true);
+        String kind = js(WebScripts.isSearch(ref), 8000);
+        if ("NOREF".equals(kind)) return "There's no item [" + ref + "] on the page now. Read the page again.";
+        if ("SENSITIVE".equals(kind)) return "Not typed: this is a password, code or card field. Only the user fills it in.";
+        // AG-9, phone test 12: a search on a shop or search site goes straight to its results page
+        String current = onMain(() -> view == null ? null : view.getUrl(), 3000);
+        String direct = submit && "SEARCH".equals(kind) ? SiteSearch.url(current, text) : null;
+        if (direct != null) {
+            final String go = direct;
+            onMain(() -> {
+                loading = true;
+                progress = 0;
+                if (view != null) view.loadUrl(go);
+                return null;
+            }, 5000);
+            lastUrl = direct;
+            waitLoad(30_000);
+            return "Searched for \"" + text + "\" (" + direct + ").";
+        }
+        String r = js(WebScripts.type(ref, text, submit), 8000);
+        if ("NOOPTION".equals(r)) return "No option \"" + text + "\" in that list. Read the page for its options.";
+        if (submit) afterAction();
+        return submit ? "Typed and pressed Enter." : "Typed.";
+    }
+
+    private static String scroll(Context c, boolean up, boolean visible) throws Exception {
+        ensure(c, visible, true);
+        js(up ? WebScripts.SCROLL_UP : WebScripts.SCROLL_DOWN, 5000);
+        Thread.sleep(600); // (endless pages load more)
+        return up ? "Scrolled up." : "Scrolled down.";
+    }
+
+    private static String back(Context c, boolean visible) throws Exception {
+        ensure(c, visible, true);
+        Boolean went = onMain(() -> {
+            WebView v = view;
+            if (v == null || !v.canGoBack()) return false;
+            loading = true;
+            v.goBack();
+            return true;
+        }, 3000);
+        if (went == null || !went) return "No previous page in Maya's browser.";
+        waitLoad(15_000);
+        return "Went back.";
+    }
+
+    // ------------------------------------------------------------------ the WebView
+
+    /**
+     * A WebView to work in: the visible screen (Watch mode), started now when it isn't there, or one out of sight
+     * (background mode, or when Android didn't let the screen open). reload: a new one opens at the last page.
+     */
+    private static void ensure(Context c, boolean visible, boolean reload) throws Exception {
+        WebActivity s = screen;
+        boolean ok = view != null && (visible ? s != null && !s.isFinishing() && !s.isDestroyed() : true);
+        if (ok) {
+            if (visible && !s.shown) bringToFront(c); // (Maya opened another app meanwhile: the page comes back)
+            return;
+        }
+        if (visible) {
+            attached = new CountDownLatch(1);
+            bringToFront(c);
+            if (!attached.await(8, TimeUnit.SECONDS) || view == null) offscreen(c); // (not allowed to show: out of sight)
+        } else {
+            offscreen(c);
+        }
+        if (reload && lastUrl != null) {
+            final String go = lastUrl;
+            onMain(() -> {
+                if (view != null) {
+                    loading = true;
+                    progress = 0;
+                    view.loadUrl(go);
+                }
+                return null;
+            }, 5000);
+            waitLoad(30_000);
+        }
+    }
+
+    private static void bringToFront(Context c) {
+        Intent i = new Intent(c, WebActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        try {
+            c.startActivity(i);
+        } catch (Exception e) {
+            android.util.Log.w("Maya", "web screen: " + e);
+        }
+    }
+
+    private static void offscreen(Context c) throws Exception {
+        if (view != null && screen == null) return;
+        onMain(() -> {
+            WebView w = new WebView(c.getApplicationContext());
+            configure(w);
+            DisplayMetrics dm = c.getResources().getDisplayMetrics();
+            w.measure(View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.EXACTLY));
+            w.layout(0, 0, dm.widthPixels, dm.heightPixels);
+            WebView was = view;
+            view = w;
+            screen = null;
+            if (was != null) was.destroy();
+            return null;
+        }, 8000);
+    }
+
+    /** The visible screen made its WebView (main thread). */
+    static void attach(WebActivity a, WebView w) {
+        configure(w);
+        WebView was = view;
+        view = w;
+        screen = a;
+        if (was != null && was != w && was.getParent() == null) was.destroy(); // (the out-of-sight one)
+        CountDownLatch l = attached;
+        if (l != null) l.countDown();
+    }
+
+    /** The visible screen went away (main thread): its WebView with it. */
+    static void detach(WebActivity a) {
+        if (screen != a) return;
+        screen = null;
+        view = null;
+    }
+
+    /** What the visible screen's header shows. */
+    static String shownUrl() {
+        return lastUrl;
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private static void configure(WebView w) {
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setSupportMultipleWindows(false); // (a link that opens a new window opens here)
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setGeolocationEnabled(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setUserAgentString(WebScripts.userAgent(s.getUserAgentString()));
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String u = r.getUrl() == null ? null : r.getUrl().toString();
+                if (WebScripts.webPage(u)) return false;
+                // an app's link (intent:, market:, whatsapp:): never another app; its web address if it has one
+                String f = WebScripts.intentFallback(u);
+                if (f != null) v.loadUrl(f);
+                return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView v, String url, Bitmap favicon) {
+                loading = true;
+                if (url != null && WebScripts.webPage(url)) lastUrl = url;
+                WebActivity a = screen;
+                if (a != null && a.web == v) a.showUrl(url);
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                loading = false;
+                if (url != null && WebScripts.webPage(url)) lastUrl = url;
+                WebActivity a = screen;
+                if (a != null && a.web == v) a.showUrl(url);
+            }
+        });
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView v, int p) {
+                progress = p;
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                cb.invoke(origin, false, false);
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest r) {
+                r.deny();
+            }
+
+            // a page's own alert / confirm / prompt never waits for an answer (nobody would give it)
+            @Override
+            public boolean onJsAlert(WebView v, String url, String message, JsResult result) {
+                result.confirm();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView v, String url, String message, JsResult result) {
+                result.cancel();
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView v, String url, String message, String def, JsPromptResult result) {
+                result.cancel();
+                return true;
+            }
+
+            @Override
+            public boolean onJsBeforeUnload(WebView v, String url, String message, JsResult result) {
+                result.confirm();
+                return true;
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ waiting and scripts
+
+    private static void waitLoad(long ms) throws InterruptedException {
+        long end = SystemClock.elapsedRealtime() + ms;
+        while ((loading || progress < 100) && SystemClock.elapsedRealtime() < end) Thread.sleep(200);
+    }
+
+    /** After a tap or Enter: a page that starts loading is waited for. */
+    private static void afterAction() throws Exception {
+        Thread.sleep(700);
+        if (loading || progress < 100) waitLoad(20_000);
+    }
+
+    /** Until the page says it's complete and its text stops growing (at most ms). */
+    private static void settle(long ms) throws Exception {
+        long end = SystemClock.elapsedRealtime() + ms;
+        String last = null;
+        while (SystemClock.elapsedRealtime() < end) {
+            String s = js(WebScripts.STATE, 3000);
+            if (s != null && s.startsWith("complete") && s.equals(last) && !s.endsWith("|0")) return;
+            last = s;
+            Thread.sleep(600);
+        }
+    }
+
+    private static int closePopups() {
+        try {
+            String n = js(WebScripts.CLOSE_POPUPS, 5000);
+            int k = n == null ? 0 : (int) Double.parseDouble(n.trim().isEmpty() ? "0" : n.trim());
+            if (k > 0) Thread.sleep(600);
+            return k;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** Runs script in the page; its answer as text (null: no answer in time). */
+    private static String js(String script, long ms) throws Exception {
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicReference<String> out = new AtomicReference<>();
+        Boolean posted = onMain(() -> {
+            WebView v = view;
+            if (v == null) return false;
+            v.evaluateJavascript(script, value -> {
+                out.set(value);
+                done.countDown();
+            });
+            return true;
+        }, 5000);
+        if (posted == null || !posted) throw new IllegalStateException("Maya's browser isn't open");
+        if (!done.await(ms, TimeUnit.MILLISECONDS)) return null;
+        return WebScripts.decode(out.get());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T onMain(Callable<T> job, long ms) throws Exception {
+        if (Looper.myLooper() == Looper.getMainLooper()) return job.call();
+        final Object[] out = new Object[1];
+        final Exception[] err = new Exception[1];
+        final CountDownLatch done = new CountDownLatch(1);
+        main.post(() -> {
+            try {
+                out[0] = job.call();
+            } catch (Exception e) {
+                err[0] = e;
+            } finally {
+                done.countDown();
+            }
+        });
+        if (!done.await(ms, TimeUnit.MILLISECONDS)) throw new java.util.concurrent.TimeoutException("Maya's browser didn't answer in time");
+        if (err[0] != null) throw err[0];
+        return (T) out[0];
+    }
+}

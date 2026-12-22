@@ -19,10 +19,10 @@ class FallbackTest {
         fun tool(n: String, a: JSONObject): String {
             calls += n to JSONObject(a.toString())
             if (n == "read_screen") return screen
-            if (n == "browser_read") return page
+            if (n == "web_read") return page
             return on[n]?.invoke(a) ?: "ok"
         }
-        fun names() = calls.map { it.first }.filter { it != "read_screen" && it != "browser_read" }
+        fun names() = calls.map { it.first }.filter { it != "read_screen" && it != "web_read" }
         fun all(n: String) = calls.filter { it.first == n }.map { it.second }
     }
 
@@ -101,7 +101,7 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
         assertEquals(0, p.all("tap").single().getInt("element")) // the Play Store's Install button
         assertEquals(2, p.all("open_app").size) // (asked for, then opened once installed)
         assertFalse(a.inBrowser)
-        assertFalse(p.names().contains("browser_open"))
+        assertFalse(p.names().contains("web_open"))
         assertTrue(r.steps.contains(ask.getString("question"))) // (said in the chat too)
         assertTrue(r.steps.any { it.contains("Flipkart is installed") })
         assertTrue(seen[1].last().second.contains("installed from the Play Store now"))
@@ -113,8 +113,8 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
         val p = Phone(home)
         p.on["open_app"] = { "No installed app matches 'Amazon'. Use list_apps to see names." }
         p.on["ask"] = { "ANSWER: \u201cUse the web version\u201d" }
-        p.on["browser_open"] = { AMAZON }
-        p.on["browser_type"] = { "Typed into [1]." }
+        p.on["web_open"] = { AMAZON }
+        p.on["web_type"] = { "Typed into [1]." }
         val seen = mutableListOf<List<Pair<String, String>>>()
         val (r, a) = agent(p, "Find 16 GB DDR4 laptop RAM on Amazon", listOf(
             """{"action":"open_app","name":"Amazon"}""",
@@ -122,8 +122,8 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
             """{"action":"done","answer":"Crucial 16GB DDR4: ₹3,299 on Amazon."}""",
         ), seen)
         assertTrue(a.inBrowser)
-        assertEquals("https://www.amazon.in", p.all("browser_open").single().getString("url"))
-        val typed = p.all("browser_type").single()
+        assertEquals("https://www.amazon.in", p.all("web_open").single().getString("url"))
+        val typed = p.all("web_type").single()
         assertEquals(1, typed.getInt("ref")) // the page's search box
         assertTrue(typed.getBoolean("submit"))
         assertFalse(p.names().contains("type_text")) // (the browser's tool, not the phone's)
@@ -141,8 +141,8 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
         p.on["open_app"] = { "Opened Amazon (in.amazon.mShop.android.shopping). Call read_screen to see it." }
         p.on["tap"] = { "Not tapped: the screen changed." }
         p.on["ask"] = { "ANSWER: \u201cYes\u201d" }
-        p.on["browser_open"] = { AMAZON }
-        p.on["browser_click"] = { "Tapped [2] “Go”." }
+        p.on["web_open"] = { AMAZON }
+        p.on["web_click"] = { "Tapped [2] “Go”." }
         val (r, a) = agent(p, "Compare RAM prices", listOf(
             """{"action":"open_app","name":"Amazon"}""",
             """{"action":"tap_text","text":"Deals"}""",
@@ -156,7 +156,7 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
         assertEquals("I can't use Amazon here. Use the web version of Amazon in Maya's browser instead?", ask.getString("question"))
         assertEquals(listOf("Use the web version", "Cancel"), (0 until 2).map { ask.getJSONArray("options").getString(it) })
         assertTrue(a.inBrowser)
-        assertEquals(2, p.all("browser_click").single().getInt("ref"))
+        assertEquals(2, p.all("web_click").single().getInt("ref"))
         assertTrue(r.result.startsWith("Done."))
     }
 
@@ -181,7 +181,7 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
         p.on["ask"] = { "ANSWER: \u201cNo\u201d" }
         val (r, a) = agent(p, "Compare RAM prices on Amazon", listOf("""{"action":"open_app","name":"Amazon"}"""))
         assertFalse(a.inBrowser)
-        assertFalse(p.names().contains("browser_open"))
+        assertFalse(p.names().contains("web_open"))
         assertTrue(r.result, r.result.contains("I couldn't use Amazon"))
     }
 
@@ -190,7 +190,7 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
         val p = Phone(home)
         p.on["open_app"] = { "No installed app matches 'Amazon'." }
         p.on["ask"] = { "ANSWER: \u201cUse the web version\u201d" }
-        p.on["browser_open"] = { AMAZON }
+        p.on["web_open"] = { AMAZON }
         val seen = mutableListOf<List<Pair<String, String>>>()
         agent(p, "Find RAM prices on Amazon", listOf(
             """{"action":"open_app","name":"Amazon"}""",
@@ -198,7 +198,7 @@ Crucial 16GB DDR4 3200 SODIMM ₹3,299 [4] button "Add to cart"
             """{"action":"tap_text","text":"Add to cart"}""",
             """{"action":"done","answer":"₹3,299"}""",
         ), seen)
-        assertTrue(p.all("browser_click").isEmpty())
+        assertTrue(p.all("web_click").isEmpty())
         assertTrue(p.all("confirm").isEmpty())
         val told = seen.flatten().joinToString("\n") { it.second }
         assertTrue(told.contains(Fallback.NEVER_SIGN_IN))

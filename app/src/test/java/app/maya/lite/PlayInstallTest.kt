@@ -10,7 +10,7 @@ import org.junit.Test
 /**
  * AG-9, AP-1: an app the task needs that isn't on the phone: Maya asks (Install / Use the web version / Cancel, real
  * buttons, no timeout); Install has Maya install it from the Play Store only (never a paid app), wait for it and go on
- * in it; Use the web version opens its site in Maya's own browser (browser_open, never Chrome).
+ * in it; Use the web version opens its site in Maya's own browser (web_open, never Chrome).
  */
 class PlayInstallTest {
     private class Phone(var screen: String) {
@@ -19,10 +19,10 @@ class PlayInstallTest {
         fun tool(n: String, a: JSONObject): String {
             calls += n to JSONObject(a.toString())
             if (n == "read_screen") return screen
-            if (n == "browser_read") return FallbackTest.AMAZON
+            if (n == "web_read") return FallbackTest.AMAZON
             return on[n]?.invoke(a) ?: "ok"
         }
-        fun names() = calls.map { it.first }.filter { it != "read_screen" && it != "browser_read" && it != "wait" }
+        fun names() = calls.map { it.first }.filter { it != "read_screen" && it != "web_read" && it != "wait" }
         fun all(n: String) = calls.filter { it.first == n }.map { it.second }
     }
 
@@ -101,7 +101,7 @@ class PlayInstallTest {
         assertTrue(r.steps.any { it.startsWith("Still installing Pocket FM") })
         assertTrue(r.steps.contains("Pocket FM is installed. Opening it…"))
         assertEquals(2, p.all("open_app").size)
-        assertFalse(p.names().contains("browser_open"))
+        assertFalse(p.names().contains("web_open"))
     }
 
     @Test
@@ -138,11 +138,11 @@ class PlayInstallTest {
         val p = Phone(home)
         p.on["open_app"] = { "No installed app matches 'WhatsApp'." }
         p.on["ask"] = { "ANSWER: \u201cUse the web version\u201d" }
-        p.on["browser_open"] = { FallbackTest.AMAZON }
+        p.on["web_open"] = { FallbackTest.AMAZON }
         val (r, a) = agent(p, "Check my WhatsApp chats", listOf("""{"action":"open_app","name":"whatsapp"}"""))
         assertTrue(a.inBrowser)
-        assertEquals(LiteAgent.WEB_OPEN, "browser_open")
-        assertEquals("https://web.whatsapp.com", p.all("browser_open").single().getString("url"))
+        assertEquals(LiteAgent.WEB_OPEN, "web_open")
+        assertEquals("https://web.whatsapp.com", p.all("web_open").single().getString("url"))
         assertFalse(p.names().contains("open_url")) // (never the phone's browser app)
         assertTrue(r.steps.any { it.contains("pair") })
         assertEquals("WhatsApp isn't on your phone. Install it from the Play Store, or use the web version?",

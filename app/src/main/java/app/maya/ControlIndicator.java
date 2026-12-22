@@ -65,13 +65,24 @@ final class ControlIndicator {
             boolean mayaRunning = hub.runningCount() > 0;
             // the agent went on with something else (Linux commands, files): it isn't using the phone any more (#57)
             boolean movedOn = hub.allMovedOn(lastActivity) && !Background.outsideWorkingOnRealScreen(); // a terminal's still may be
-            if (((runEnded || movedOn) && idle > IDLE_MAYA_MS) || (!mayaRunning && idle > IDLE_EXTERNAL_MS)) {
+            // UX-4, phone test 12: at once when the run ended after the last phone step (it lingered over the app)
+            if (app.maya.ui.PillRules.controlEnds(runEnded, movedOn, mayaRunning, idle, IDLE_MAYA_MS, IDLE_EXTERNAL_MS)) {
                 end();
             } else {
                 svc.mainHandler().postDelayed(this, TICK_MS);
             }
         }
     };
+
+    /**
+     * UX-4, phone test 12: every Maya run ended (ChatHub): "Using your phone" goes now, unless a session outside Maya
+     * still works on the real screen (then it times out as before).
+     */
+    void runsEnded() {
+        if (!active || Background.outsideWorkingOnRealScreen()) return;
+        ChatHub hub = ChatHub.get(svc);
+        if (hub.runningCount() == 0 && hub.lastRunEndedAt() >= lastActivity) end();
+    }
 
     void end() {
         if (!active) return;

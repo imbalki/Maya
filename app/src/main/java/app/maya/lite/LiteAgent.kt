@@ -316,7 +316,12 @@ class LiteAgent(
             return Outcome("Not opened: Maya installs apps only after asking the user. Use open_app with the app's name; " +
                 "if it isn't on the phone, Maya asks them (Install / Use the web version / Cancel).", failed = true)
         }
-        if (!Regex("(?i)^https?://").containsMatchIn(url.trim())) return plainStep(QuickTools.OPEN_URL, JSONObject().put("url", url))
+        // AG-9, phone test 12: "amazon.in/s?k=ram" is a web page too (it went to Chrome as a phone link)
+        val address = app.maya.web.WebScripts.normalize(url) ?: return plainStep(QuickTools.OPEN_URL, JSONObject().put("url", url))
+        return openWebPage(address)
+    }
+
+    private fun openWebPage(url: String): Outcome {
         val k = AppFinder.forSite(url)
         if (k != null && phone.installed(k.name) == false && LiteScreen.norm(k.name) !in offered) {
             currentApp = k.name
@@ -452,13 +457,14 @@ class LiteAgent(
             "type" -> {
                 val box = (if (x.has("id")) p.byRef(x.getInt("id"))?.takeIf { it.typable } else null) ?: p.textBox()
                     ?: return Outcome("Maya found no box to type in on this page.", failed = true)
-                plainStep("browser_type", JSONObject().put("ref", box.ref).put("text", x.getString("text"))
+                plainStep(WEB_TYPE, JSONObject().put("ref", box.ref).put("text", x.getString("text"))
                     .put("submit", x.optBoolean("submit")))
             }
-            "scroll" -> plainStep("browser_scroll", JSONObject().put("direction", if (x.optString("direction") == "up") "up" else "down"))
-            "back" -> plainStep("browser_back", JSONObject())
+            "scroll" -> plainStep(WEB_SCROLL, JSONObject().put("direction", if (x.optString("direction") == "up") "up" else "down"))
+            "back" -> plainStep(WEB_BACK, JSONObject())
             "open_url" -> {
-                val r = use("browser_open", JSONObject().put("url", x.getString("url")))
+                if (AppFinder.isStoreLink(x.getString("url"))) return null // (the phone's rules: Maya asks first)
+                val r = use(WEB_OPEN, JSONObject().put("url", app.maya.web.WebScripts.normalize(x.getString("url")) ?: x.getString("url")))
                 if (stepFailed(r)) Outcome(r, failed = true) else {
                     page = LitePage.parse(r)
                     Outcome(READ_MARK + "Opened " + x.getString("url") + ".")
@@ -469,7 +475,7 @@ class LiteAgent(
     }
 
     private fun webTap(item: LitePage.Item): Outcome =
-        guarded(item.label, "the web page") { plainStep("browser_click", JSONObject().put("ref", item.ref), { tapFailed(it) }) }
+        guarded(item.label, "the web page") { plainStep(WEB_CLICK, JSONObject().put("ref", item.ref), { tapFailed(it) }) }
 
     /**
      * AP-1: a tap on a sign-in button never happens (the user signs in themselves); one on a cart or buy button only
@@ -485,7 +491,7 @@ class LiteAgent(
     /** Reads the browser's page now. */
     private fun lookPage(): LitePage {
         val p = LitePage.parse(try {
-            if (stopped()) "" else tool("browser_read", JSONObject())
+            if (stopped()) "" else tool(WEB_READ, JSONObject())
         } catch (e: Exception) {
             ""
         })
@@ -656,11 +662,40 @@ class LiteAgent(
         currentApp = app
         failedTaps = 0
         sawApp = false
-        val o = openApp(app)
-        if (o.failed || o.denied) return finish("$name is installed, but I couldn't open it: " + plain(o.text)).let { true }
+        val o = openInstalled(app)
+        if (o.denied) return finish("Stopped: you said no.").let { true }
+        if (o.failed) return finish("$name is installed, but I couldn't open it: " + plain(o.text)).let { true }
         if (!o.read) look()
-        steps += LitePrompt.Step(JSONObject().put("action", "install_app").put("app", name).toString(), PlayInstall.installedNote(app))
+        // AG-9, phone test 12 (Google Tasks installed, never opened): the task goes on in the new app, said in the chat
+        emit(event("maya_step").put("text", PlayInstall.goingOn(app)))
+        steps += LitePrompt.Step(JSONObject().put("action", "install_app").put("app", name).toString(), PlayInstall.installedNote(app, task))
         return false
+    }
+
+    /**
+     * AG-9, phone test 12: opens the app that was just installed. Android's list of apps can take a moment to have it,
+     * so Maya tries by its name, then by its package, a few times; then the Play Store's own Open button (never
+     * Uninstall or Update). A success means the app is in front.
+     */
+    private fun openInstalled(app: String): Outcome {
+        val pkg = AppFinder.known(app)?.pkg
+        var o = Outcome("")
+        for (attempt in 0 until PlayInstall.OPEN_TRIES) {
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+            o = openApp(if (attempt % 2 == 1 && pkg != null) pkg else app)
+            if (o.denied) return o
+            if (!o.failed && PlayInstall.opened(look(), app, pkg)) return Outcome(READ_MARK + o.text.removePrefix(READ_MARK))
+            pause(PlayInstall.OPEN_GAP_MS)
+        }
+        val s = look()
+        val open = if (PlayInstall.inStore(s)) PlayInstall.openButton(s) else null
+        if (open != null) {
+            val t = tapItem(open)
+            if (t.denied) return t
+            pause(PlayInstall.OPEN_GAP_MS)
+            if (!t.failed && PlayInstall.opened(look(), app, pkg)) return Outcome(READ_MARK + "Opened ${AppFinder.displayName(app)} with the Play Store's Open button.")
+        }
+        return if (o.failed) o else Outcome("${AppFinder.displayName(app)} didn't come to the front after it was installed.", failed = true)
     }
 
     /**
@@ -1119,8 +1154,16 @@ class LiteAgent(
         /** How the chat knows a step is the phone's (ChatHub's TOOL_PREFIX). */
         const val TOOL_PREFIX = "mcp__phone__"
 
-        /** AG-9: Maya's own built-in browser (BrowserTools, a WebView inside Maya), never the phone's browser app. */
-        const val WEB_OPEN = "browser_open"
+        /**
+         * AG-9, phone test 12: Maya's own built-in browser (MayaWeb, a WebView inside Maya: no setting, on the phone's
+         * screen in Watch mode), never the phone's browser app.
+         */
+        const val WEB_OPEN = "web_open"
+        const val WEB_READ = "web_read"
+        const val WEB_CLICK = "web_click"
+        const val WEB_TYPE = "web_type"
+        const val WEB_SCROLL = "web_scroll"
+        const val WEB_BACK = "web_back"
 
         /** AP-1, phone test 11: how many times a card that closed by itself is shown again (10 minutes cap it first). */
         private const val MAX_REASKS = 120

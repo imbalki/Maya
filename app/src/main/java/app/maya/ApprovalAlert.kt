@@ -43,14 +43,27 @@ class ApprovalAlert(private val svc: MayaService) {
     private val wm: WindowManager = svc.getSystemService(WindowManager::class.java)
     private var view: View? = null
 
+    /** AP-1, phone test 12: the overlay's window went away without an answer (Android took it): the card isn't lost. */
+    fun interface Lost {
+        fun lost()
+    }
+
+    /** Told when the overlay's window is taken away by anything but [hideOverlay] (main thread). */
+    var onLost: Lost? = null
+
     private fun dp(v: Int): Int = Ui.dp(svc, v)
 
-    /** Puts the card on top of the real screen (replacing any other). options: a question's answers (null: approval). */
-    fun showOverlay(title: String, text: String, contact: String?, options: List<String>?, a: Answers) {
+    /**
+     * Puts the card on top of the real screen (replacing any other). options: a question's answers (null: approval).
+     * compact (AP-1, phone test 12): a lock, password or PIN screen is in front: a small banner at the top, one line
+     * and small buttons, so the keypad below stays free and touches outside it go through.
+     */
+    @JvmOverloads
+    fun showOverlay(title: String, text: String, contact: String?, options: List<String>?, a: Answers, compact: Boolean = false) {
         hideOverlay()
         val box = LinearLayout(svc).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(12))
+            if (compact) setPadding(dp(12), dp(8), dp(12), dp(8)) else setPadding(dp(16), dp(14), dp(16), dp(12))
             background = GradientDrawable().apply {
                 setColor(Ui.CARD)
                 cornerRadius = dp(20).toFloat()
@@ -58,7 +71,7 @@ class ApprovalAlert(private val svc: MayaService) {
             }
             elevation = dp(12).toFloat()
         }
-        box.addView(TextView(svc).apply {
+        if (!compact) box.addView(TextView(svc).apply {
             this.text = title
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(Ui.ACCENT_TEXT)
@@ -67,17 +80,19 @@ class ApprovalAlert(private val svc: MayaService) {
         })
         box.addView(TextView(svc).apply {
             this.text = text
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 13f else 16f)
             setTextColor(Ui.TEXT)
             typeface = Ui.sans(svc, 500)
-            maxLines = 6
+            maxLines = if (compact) 2 else 6
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(6), 0, dp(10))
+            if (compact) setPadding(0, 0, 0, dp(4)) else setPadding(0, dp(6), 0, dp(10))
             // TalkBack reads it out when it comes
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
         })
         val labels: List<Pair<String, () -> Unit>> = if (options != null) {
-            options.map { o -> o to { a.option(o) } } + (svc.getString(R.string.card_skip) to { a.deny() })
+            // (the question's own Skip or Cancel stands for the card's: never two Skips)
+            val skip = svc.getString(R.string.card_skip)
+            app.maya.approvals.CardButtons.withSkip(options, skip).map { o -> o to (if (o == skip && o !in options) ({ a.deny() }) else ({ a.option(o) })) }
         } else {
             val words = ApprovalAlertState.approvalAnswers(contact)
             words.map { w ->
@@ -89,10 +104,17 @@ class ApprovalAlert(private val svc: MayaService) {
                 }
             }
         }
-        // two to a row: big enough to tap, short enough not to cover the app
+        // two to a row: big enough to tap, short enough not to cover the app (compact: all in one small row)
         var row: LinearLayout? = null
+        if (compact) {
+            row = LinearLayout(svc).apply { orientation = LinearLayout.HORIZONTAL }
+            box.addView(android.widget.HorizontalScrollView(svc).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
         labels.forEachIndexed { i, (label, act) ->
-            if (i % 2 == 0) {
+            if (!compact && i % 2 == 0) {
                 row = LinearLayout(svc).apply { orientation = LinearLayout.HORIZONTAL }
                 box.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = dp(6) })
@@ -108,7 +130,12 @@ class ApprovalAlert(private val svc: MayaService) {
                     setColor(if (primary) Ui.ACCENT else Ui.CARD2)
                     cornerRadius = dp(14).toFloat()
                 }
-                minHeight = dp(44)
+                minHeight = dp(if (compact) 34 else 44)
+                if (compact) {
+                    minimumHeight = dp(34)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setPadding(dp(12), 0, dp(12), 0)
+                }
                 setSingleLine(true)
                 ellipsize = TextUtils.TruncateAt.END
                 setOnClickListener {
@@ -116,9 +143,15 @@ class ApprovalAlert(private val svc: MayaService) {
                     act()
                 }
             }
-            row!!.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (i % 2 == 1) marginStart = dp(8)
-            })
+            if (compact) {
+                row!!.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)).apply {
+                    if (i > 0) marginStart = dp(6)
+                })
+            } else {
+                row!!.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (i % 2 == 1) marginStart = dp(8)
+                })
+            }
         }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -136,6 +169,15 @@ class ApprovalAlert(private val svc: MayaService) {
             setPadding(dp(10), 0, dp(10), 0)
             addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
+        frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+
+            override fun onViewDetachedFromWindow(v: View) {
+                if (view !== v) return // (hideOverlay took it down: the card was answered or ended)
+                view = null
+                onLost?.lost()
+            }
+        })
         try {
             wm.addView(frame, lp)
             view = frame

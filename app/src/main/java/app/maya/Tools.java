@@ -445,6 +445,7 @@ final class Tools {
                 "package"));
         PhoneTools.list(t); // the clipboard, alarms, sharing, Downloads, status, camera, location
         if (Browser.available(svc)) BrowserTools.list(t); // the background browser (Settings)
+        else MayaWeb.list(t); // AG-9: Maya's built-in browser (a WebView: no setting)
         return t;
     }
 
@@ -676,6 +677,13 @@ final class Tools {
             if (!Background.onFor(svc, screenKey())) return text("Already working on the user's real screen.");
             String why = a.optString("why", "").trim();
             return text(toScreen("the app " + (why.isEmpty() ? "can't be used there" : why)));
+        }
+        // AG-9, phone test 12: Maya's built-in browser (a WebView inside Maya): no setting, no Linux; on the phone's
+        // screen in Watch mode, out of sight for a chat in background mode
+        if (MayaWeb.isTool(name)) {
+            boolean visible = !Background.onFor(svc, screenKey());
+            svc.onToolActivity(name, !visible);
+            return text(MayaWeb.call(svc, name, a, visible));
         }
         if (name.startsWith("browser_")) { // the background browser: it doesn't need the phone's screen
             svc.onToolActivity(name, false);
@@ -3482,7 +3490,8 @@ final class Tools {
                     + "Install: open_url " + app.maya.lite.AppFinder.playStoreUrl(query) + " (the Play Store only, never "
                     + "another source), pick the exact app by its name and publisher, tap Install (never a price or Buy: "
                     + "if it costs money, stop and say so), wait until it is installed (up to 5 minutes), then open_app "
-                    + "it. Use the web version: browser_open " + app.maya.lite.AppFinder.webUrl(query, "")
+                    + "it. Use the web version: " + (Browser.available(svc) ? "browser_open " : "web_open ")
+                    + app.maya.lite.AppFinder.webUrl(query, "")
                     + " in Maya's own browser and do the task there (never sign in). Use list_apps to check names.";
         }
         if (top.size() > 1) {

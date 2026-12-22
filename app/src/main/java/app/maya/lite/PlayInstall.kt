@@ -138,6 +138,37 @@ object PlayInstall {
         "${AppFinder.displayName(app)} didn't finish installing within 5 minutes. Check the Play Store, then ask me again."
 
     @JvmStatic
-    fun installedNote(app: String): String =
-        "The user picked Install: ${AppFinder.displayName(app)} is installed from the Play Store now and open. Go on with the task in it."
+    @JvmOverloads
+    fun installedNote(app: String, task: String = ""): String =
+        "The user picked Install: ${AppFinder.displayName(app)} is installed from the Play Store now and open. Go on with the task in it" +
+            (if (task.isBlank()) "." else ": $task")
+
+    /** UX-8, phone test 12: what the chat says once the new app is open and the task goes on there. */
+    @JvmStatic
+    fun goingOn(app: String): String = "${AppFinder.displayName(app)} is open. Going on with your task in it…"
+
+    /** AG-9, phone test 12: how often Maya tries to open the new app (Android's list can lag), and how far apart. */
+    const val OPEN_TRIES = 4
+    const val OPEN_GAP_MS = 2_000L
+
+    private val OPEN_ONLY = Regex("(?i)^(open|play)$")
+
+    /** The Play Store's Open (or Play) button: never Uninstall or Update, which [state] also counts as installed. */
+    @JvmStatic
+    fun openButton(s: LiteScreen): LiteScreen.Item? =
+        usable(s).firstOrNull { !it.editable && OPEN_ONLY.matches(LiteScreen.norm(it.label)) }
+
+    /**
+     * Is [app] in front now: its package [pkg] (or another package of it) when Maya knows it, else any app that isn't
+     * the Play Store, the launcher or Maya? An App Lock over it counts (the user is asked to unlock it next).
+     */
+    @JvmStatic
+    fun opened(s: LiteScreen, app: String, pkg: String?): Boolean {
+        val front = s.front ?: return false
+        val p = front.pkg ?: return false
+        if (p == STORE) return false
+        if (AppLock.locked(s)) return true // (App Lock over the new app: the user is asked to unlock it next)
+        if (pkg != null) return p == pkg || AppFinder.known(app)?.also?.contains(p) == true
+        return !p.contains("launcher", ignoreCase = true) && !p.startsWith(LiteScreen.OWN)
+    }
 }
