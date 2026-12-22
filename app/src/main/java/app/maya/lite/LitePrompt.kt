@@ -118,6 +118,11 @@ Actions:
   When every store has a row, use done; Maya puts its table in your answer."""
     private const val RULE_TABLE_SHARE = """- To send the table, use share_table once (after every store has a row): it sends the links and a picture of the
   table, which is the screenshot of the table. Don't use send_screenshot or whatsapp for it. Then use done."""
+    // AG-1, phone test 15: a calculation in Calculator: its keys in one step, "=" always, the result from the main display
+    private const val CLOUD_CALC = """{"action":"tap_keys","keys":["1","7","×","2","3","="]} presses these calculator keys in order, in one step (their labels)"""
+    private const val RULE_CALC = """- Calculator: enter the whole sum with one tap_keys that ends with "=" (the key labelled = or "equals"). Read the
+  result from the main display after "=". The small grey line under the sum is only a preview: never answer from it.
+  Don't press C or AC unless the display shows something else than your sum."""
     private const val RULE_SCREENSHOT = "- To send a screenshot: first open what it should show (or use it as it is), then use send_screenshot once. Maya asks the user before it is sent."
     private const val CLOUD_DONE = """{"action":"done","answer":"the answer for the user"}
 Rules:
@@ -161,6 +166,7 @@ Rules:
             out += "messaging"
         }
         if (QuickBudget.several(task)) out += "several"
+        if (FinishInApp.calcTask(task)) out += "calc"
         // AG-1, phone test 14: a price table (add_row), and its send on WhatsApp (share_table)
         if (PriceTable.wanted(task)) {
             out += "table"
@@ -184,6 +190,7 @@ Rules:
         if ("calls" in g) b.append('\n').append(CLOUD_CALLS)
         if ("messaging" in g) b.append('\n').append(CLOUD_MESSAGING)
         if ("screenshot" in g) b.append('\n').append(CLOUD_SCREENSHOT)
+        if ("calc" in g) b.append('\n').append(CLOUD_CALC)
         if ("table" in g) b.append('\n').append(CLOUD_TABLE)
         if ("table_share" in g) b.append('\n').append(CLOUD_TABLE_SHARE)
         b.append('\n').append(CLOUD_DONE)
@@ -191,6 +198,7 @@ Rules:
         if ("browser" in g) b.append('\n').append(RULE_BROWSER)
         if ("shopping" in g) b.append('\n').append(RULE_SHOP)
         if ("screenshot" in g) b.append('\n').append(RULE_SCREENSHOT)
+        if ("calc" in g) b.append('\n').append(RULE_CALC)
         if ("several" in g) b.append('\n').append(RULE_SEVERAL)
         if ("table" in g) b.append('\n').append(RULE_TABLE)
         if ("table_share" in g) b.append('\n').append(RULE_TABLE_SHARE)
@@ -266,6 +274,8 @@ Rules:
         "add_row", "share_table",
         // AG-1, phone test 15: a store's search, read by Maya (its product list)
         "search_store",
+        // AG-1, phone test 15: calculator keys in one step
+        "tap_keys",
     )
 
     /** Other words small models use for an action. */
@@ -296,6 +306,8 @@ Rules:
         "send_prices" to "share_table", "sharetable" to "share_table", "send_price_table" to "share_table",
         "store_search" to "search_store", "search_shop" to "search_store", "open_store" to "search_store",
         "read_store" to "search_store", "shop_search" to "search_store", "searchstore" to "search_store", "check_store" to "search_store",
+        "press_keys" to "tap_keys", "tap_sequence" to "tap_keys", "type_sequence" to "tap_keys", "keys" to "tap_keys",
+        "tap_buttons" to "tap_keys", "press_buttons" to "tap_keys", "tapkeys" to "tap_keys", "key_sequence" to "tap_keys",
         "finish" to "done", "answer" to "done", "reply" to "done", "final" to "done", "end" to "done",
     )
 
@@ -449,6 +461,13 @@ Rules:
                 val to = str(o, "contact", "to", "name", "number", "phone", "recipient", "who") ?: only
                 if (to.isNullOrBlank()) null else Action(kd, a.put("contact", to).put("title", str(o, "title", "heading") ?: "")
                     .put("text", str(o, "text", "caption", "note", "message") ?: ""))
+            }
+            "tap_keys" -> {
+                val arr = listOf("keys", "buttons", "labels", "sequence", "text").firstNotNullOfOrNull { o.optJSONArray(it) }
+                    ?: only?.trim()?.takeIf { it.startsWith("[") }?.let { try { org.json.JSONArray(it) } catch (e: Exception) { null } }
+                val keys = if (arr != null) (0 until arr.length()).map { arr.opt(it)?.toString()?.trim().orEmpty() }.filter { it.isNotEmpty() }
+                else (str(o, "keys", "buttons", "labels", "sequence", "text") ?: only)?.let { FinishInApp.splitKeys(it) }.orEmpty()
+                if (keys.isEmpty()) null else Action(kd, a.put("keys", org.json.JSONArray(keys)))
             }
             "done" -> Action(kd, a, (str(o, "answer", "text", "result", "message", "reply") ?: only ?: "").trim())
             else -> null

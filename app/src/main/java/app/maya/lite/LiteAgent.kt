@@ -79,6 +79,13 @@ class LiteAgent(
     // the newest screenshot's share name (send_screenshot right after screenshot sends that one)
     private var notes = ""
     private val loops = LoopGuard()
+    // AG-1, phone test 15: the same step again and again (or back and forth) is refused, never a different one; two
+    // refusals in a row end the run with the model's own last answer (what was done and what wasn't)
+    private val repeats = RepeatGuard.forHelper()
+    private var repeatRefusals = 0
+    // AG-1, phone test 15: a calculation: keys of the sum were pressed ([calcTyped]), and "=" since the last of them
+    private var calcTyped = false
+    private var equalsPressed = false
     private var lastShot: String? = null
     private var lastShotStep = -1
     /** Steps taken before the one running now. */
@@ -195,6 +202,9 @@ class LiteAgent(
                         // AG-1, phone test 13: "Calculator 17×23" typed but = never pressed, 391 from the model's maths
                         !web && acted > 0 && !admitsFailure(action.answer) &&
                             FinishInApp.resultMissing(task, action.answer, lastRaw) -> "unshown"
+                        // AG-1, phone test 15: the number read from Calculator's preview line, "=" never pressed
+                        !web && calcTyped && !equalsPressed && !admitsFailure(action.answer) && FinishInApp.calcTask(task) &&
+                            (FinishInApp.numbers(action.answer) - FinishInApp.numbers(task)).isNotEmpty() -> "noequals"
                         // AG-1, PC-5, phone test 13: "accessibility isn't connected" while the screen steps worked
                         !screenGone && FinishInApp.claimsNoAccess(action.answer) -> "access"
                         // AG-1, phone test 14: a price table with a store still missing (or none at all)
@@ -207,6 +217,7 @@ class LiteAgent(
                             "failed" -> "Not finished: your last step didn't work (${LitePrompt.cut(plain(lastWhy), 120)}). Try another way, or use done and say it didn't work."
                             "noapp" -> HiddenScreen.NO_APP_SEEN
                             "unshown" -> FinishInApp.NOT_SHOWN
+                            "noequals" -> FinishInApp.NO_EQUALS
                             "access" -> FinishInApp.ACCESS_IS_ON
                             "rows" -> PriceTable.rowsMissing(table, task)
                             else -> if (PriceTable.wanted(task)) "Nothing was sent yet. Use share_table to send the table, or use done and say why you can't."
@@ -222,6 +233,7 @@ class LiteAgent(
                         "unsent" -> "I couldn't do this: nothing was sent or called."
                         "noapp" -> HiddenScreen.NO_APP_ANSWER
                         "unshown" -> FinishInApp.NOT_SHOWN_ANSWER
+                        "noequals" -> FinishInApp.NO_EQUALS_ANSWER
                         "access" -> FinishInApp.ACCESS_IS_ON_ANSWER
                         "rows" -> withScreen(action.answer.ifBlank { "Done." }, acted > 0)
                         else -> withScreen(action.answer.ifBlank { "Done." }, acted > 0)
@@ -232,11 +244,16 @@ class LiteAgent(
                     return finish(FinishInApp.TERMINAL_ANSWER)
                 }
                 // AG-1, phone test 11: the same app or link a third time is a loop: not opened, the model is told
-                val loop = if (action.kind == "open_app" || action.kind == "open_url")
+                val opened = if (action.kind == "open_app" || action.kind == "open_url")
                     loops.beforeOpen(action.kind, action.args.optString(if (action.kind == "open_app") "name" else "url")) else null
                 stepsTaken = steps.size
                 // AG-1, phone test 12: what a tap is about to press (a Send or a Call button in an app)
                 val target = tapTarget(action)
+                // AG-1, phone test 15: the same step (the same tool on the same target) again and again, or back and
+                // forth between two: not done, the model is told (a different step always goes ahead)
+                val rkey = if (opened == null) repeatKey(action, target) else null
+                val repeat = rkey?.let { repeats.check(it) }?.let { RepeatGuard.helperNote(it) }
+                val loop = opened ?: repeat
                 val again = if (callPlaced) afterCall(action) else null
                 lastWho = null
                 val out = if (loop != null) Outcome(loop) else again ?: try {
@@ -253,7 +270,18 @@ class LiteAgent(
                     lastShot = ScreenshotShare.shareName(out.text)
                     lastShotStep = steps.size
                 }
-                steps += LitePrompt.Step(compact(action), forModelText(tidy(out.text)))
+                // AG-1, phone test 15: a tap on a text box that already has the focus changed nothing: type now
+                val focusNote = if (loop == null && target != null && target.editable && !out.failed &&
+                    (out.text.contains(NOTHING_CHANGED) || "focused" in target.flags)) "\n" + RepeatGuard.focusedNote(target.label.ifEmpty { target.hint }) else ""
+                steps += LitePrompt.Step(compact(action), forModelText(tidy(out.text)) + focusNote)
+                if (loop == null && rkey != null) {
+                    repeats.record(rkey, changedScreen = !out.failed && !out.text.contains(NOTHING_CHANGED))
+                    calcKey(action, target, out)
+                }
+                // (the phone tools' own repeat check refused it: counted the same way)
+                if (repeat != null || out.text.trim().startsWith(RepeatGuard.TOOLS_PREFIX)) {
+                    if (++repeatRefusals >= 2) return wrapUp(earlierSafe, steps, RepeatGuard.FINAL_CALL, RepeatGuard.STOPPED_HEAD)
+                } else if (opened == null) repeatRefusals = 0
                 if (again == null && loop == null && record(action, out, target)) sent = true
                 if (out.denied) return finish("Stopped: you said no.")
                 lastFailed = out.failed
@@ -338,11 +366,12 @@ class LiteAgent(
      * for done with what it found so far (the table so far); without one, its notes are the answer. Only with neither
      * does the run end empty.
      */
-    private fun wrapUp(earlier: String, steps: MutableList<LitePrompt.Step>) {
+    private fun wrapUp(earlier: String, steps: MutableList<LitePrompt.Step>, ask: String = QuickBudget.LAST_CALL,
+                       head: String = QuickBudget.CUT_SHORT) {
         if (stopped()) return stop()
         val answer = try {
             LitePrompt.parse(model(LitePrompt.messages(task, earlier, steps, forModel(shownNow()), cloud, web,
-                notesNow(), QuickBudget.LAST_CALL)))
+                notesNow(), ask)))
         } catch (e: Exception) {
             null
         }
@@ -350,12 +379,82 @@ class LiteAgent(
         if (answer != null && answer.notes.isNotBlank()) notes = LitePrompt.cut(forModelText(answer.notes.trim()), LitePrompt.NOTES_CHARS)
         val said = answer?.takeIf { it.kind == "done" }?.answer?.trim().orEmpty()
         // AG-1, phone test 15: out of steps or time with the table found but not sent: Maya sends it (its card asks)
-        if (PriceTable.wanted(task) && !table.isEmpty() && finishTable(if (said.isNotEmpty()) QuickBudget.CUT_SHORT + said else "")) return
+        if (PriceTable.wanted(task) && !table.isEmpty() && finishTable(if (said.isNotEmpty()) head + said else "")) return
+        // AG-1, phone test 15: the run always ends with an answer in the chat (never only "stopped")
+        val budget = ask == QuickBudget.LAST_CALL
         when {
-            said.isNotEmpty() -> finish(QuickBudget.CUT_SHORT + said)
-            notes.isNotBlank() -> finish(QuickBudget.fromNotes(notes))
-            else -> fail("Maya's helper stopped after ${steps.size} steps without finishing. Try a shorter task.")
+            said.isNotEmpty() -> finish(head + said)
+            notes.isNotBlank() -> finish(if (budget) QuickBudget.fromNotes(notes) else head + "What I noted so far:\n\n" + notes.trim())
+            else -> finish(RepeatGuard.summary(task, steps.map { it.action },
+                if (budget) "I reached my step limit before finishing." else RepeatGuard.LOOP_HEAD))
         }
+    }
+
+    /**
+     * AG-1, phone test 15: what makes two steps the same for the repeat check: the same tool on the same target (a
+     * tap by number or by label on one item is one target). Null for steps that go over a list or a page (scroll,
+     * back, find, reading) or that have their own checks (open_app, sends, the price table, done).
+     */
+    private fun repeatKey(a: LitePrompt.Action, target: LiteScreen.Item?): String? = when (a.kind) {
+        "tap", "tap_text" -> if (target != null) "tap:${target.label}@${target.x},${target.y}" else a.kind + ":" + a.args
+        "type" -> "type:" + a.args.optString("text").trim() + if (a.args.optBoolean("submit")) "⏎" else ""
+        "tap_keys", "home", "search_store" -> a.kind + ":" + a.args
+        else -> null
+    }
+
+    /** AG-1, phone test 15: a calculation's keys and its "=" (what a done for it needs). */
+    private fun calcKey(a: LitePrompt.Action, target: LiteScreen.Item?, out: Outcome) {
+        if (out.failed || out.denied || web || !FinishInApp.calcTask(task)) return
+        when {
+            target != null && FinishInApp.isEquals(target) -> if (calcTyped) equalsPressed = true
+            target != null && FinishInApp.isCalcInput(target) -> {
+                calcTyped = true
+                equalsPressed = false
+            }
+            a.kind == "type" -> {
+                calcTyped = true
+                equalsPressed = false
+            }
+        }
+    }
+
+    /**
+     * AG-1, phone test 15: presses calculator keys by their labels, in order, in one step (×, "multiply" and the like
+     * are one key). Stops at a key that isn't on the screen or a tap that didn't work, and says how far it got.
+     */
+    private fun tapKeys(keys: JSONArray): Outcome {
+        if (keys.length() == 0) return Outcome("Give the keys to press, for example [\"1\",\"7\",\"=\"].", failed = true)
+        if (keys.length() > MAX_KEYS) return Outcome("At most $MAX_KEYS keys in one tap_keys.", failed = true)
+        var s = screen ?: look()
+        if (AppLock.locked(s)) return Outcome(AppLock.NEVER_TYPE, failed = true)
+        val done = ArrayList<String>()
+        fun said(): String = if (done.isEmpty()) "Pressed nothing" else "Pressed " + done.joinToString(" ")
+        for (i in 0 until keys.length()) {
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+            val k = keys.optString(i).trim()
+            if (k.isEmpty()) continue
+            var item = FinishInApp.keyItem(s, k)
+            if (item == null) { // (the app may have moved its keys: read it again once)
+                s = look()
+                item = FinishInApp.keyItem(s, k)
+            }
+            if (item == null) return Outcome(said() + ". There's no key \"$k\" on the screen now: use the labels in the newest list.",
+                failed = done.isEmpty())
+            val key = item
+            val r = guarded(key.label, s.front?.title ?: currentApp ?: "the app") { tapItem(key) }
+            if (r.failed || r.denied) return Outcome(said() + ". The \"$k\" key didn't work: " + plain(r.text).lineSequence().first(),
+                failed = true, denied = r.denied)
+            done += k
+            if (FinishInApp.calcTask(task) && !web) {
+                if (FinishInApp.isEquals(key)) {
+                    if (calcTyped) equalsPressed = true
+                } else if (FinishInApp.isCalcInput(key)) {
+                    calcTyped = true
+                    equalsPressed = false
+                }
+            }
+        }
+        return Outcome(said() + ".")
     }
 
     /** An outcome whose action read the screen itself at its end (no second read). */
@@ -508,6 +607,7 @@ class LiteAgent(
             "add_row" -> addRow(x)
             "share_table" -> shareTable(x.getString("contact"), x.optString("title"), x.optString("text"))
             "search_store" -> searchStore(x)
+            "tap_keys" -> tapKeys(x.getJSONArray("keys"))
             else -> Outcome("Maya doesn't know that step.", failed = true)
         }
     }
@@ -1676,6 +1776,12 @@ class LiteAgent(
     companion object {
         /** How the chat knows a step is the phone's (ChatHub's TOOL_PREFIX). */
         const val TOOL_PREFIX = "mcp__phone__"
+
+        /** What the phone tools say after an action that changed nothing on the screen (Tools.afterAction). */
+        const val NOTHING_CHANGED = "NOTHING CHANGED"
+
+        /** AG-1, phone test 15: the most keys one tap_keys presses. */
+        const val MAX_KEYS = 40
 
         /**
          * AG-9, phone test 12: Maya's own built-in browser (MayaWeb, a WebView inside Maya: no setting, on the phone's

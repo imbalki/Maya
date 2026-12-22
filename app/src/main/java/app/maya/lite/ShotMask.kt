@@ -7,6 +7,11 @@ package app.maya.lite
  * last 4 digits) gets a black box over its bounds, with the masked words written on it. A screen Maya can't read
  * surely, or a lock, password or PIN screen, isn't kept at all: a plain placeholder goes in its place. Step pictures
  * are kept [KEEP_DAYS] days at most. Pure, for JVM tests; the drawing is Android's (ShotRedact).
+ *
+ * Known limit (phone test 15): only words the screen reader gives are covered. Numbers drawn inside a picture on the
+ * screen (a screenshot shown in a chat, a photo of a card) stay readable in step pictures: covering them would need
+ * text recognition on every picture, which is too heavy for this phone. Step pictures stay on the phone and go after
+ * [KEEP_DAYS] days.
  */
 object ShotMask {
     /** Days a step's pictures are kept. */

@@ -32,7 +32,7 @@ object QuickTools {
     fun toolFor(action: String): String? = when (action) {
         "read_screen" -> READ_SCREEN
         "find" -> FIND
-        "tap", "tap_text" -> TAP
+        "tap", "tap_text", "tap_keys" -> TAP // (phone test 15: tap_keys is taps in a row)
         "type" -> TYPE
         "swipe" -> SWIPE
         "scroll" -> SCROLL

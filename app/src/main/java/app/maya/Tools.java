@@ -1090,14 +1090,14 @@ final class Tools {
     /** Actions that go over a list or a page: doing them again and again is normal, not a loop. */
     private static final java.util.Set<String> REPEATS_OK = new java.util.HashSet<>(java.util.Arrays.asList(
             "scroll", "swipe", "browser_scroll"));
+    /** The same action this many times in a row is refused (see app.maya.lite.RepeatGuard.forTools). */
+    private static final int MAX_REPEATS = 5;
     /**
-     * A run stops after the same action this many times in a row: a loop spends the plan. There's no limit on the
-     * number of actions (there was one, 60, until 2.2.28: it mostly cut real long tasks short).
+     * Per Maya chat in its current run: its actions' repeat check (AG-1, phone test 15). A repeated action (the same
+     * tool with the same arguments, or back and forth between two) is refused, never the next, different one, and the
+     * run is never ended here: the agent is told and goes on, or says what's done.
      */
-    private static final int MAX_REPEATS = 6;
-    /** Per Maya chat in its current run: how often the same action came in a row, and the last action. */
-    private static final java.util.Map<String, int[]> steps = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.Map<String, String> lastStep = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, app.maya.lite.RepeatGuard> steps = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Answers that mean the action didn't happen: Maya refused it, the user said no, or it failed. */
     private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:",
@@ -1117,36 +1117,25 @@ final class Tools {
     /** A chat's run starts: its count starts again. */
     static void runStarted(String chat) {
         steps.remove(chat);
-        lastStep.remove(chat);
         Routines.runStarted(chat);
     }
 
     /**
      * Counts a Maya chat's actions (sessions outside Maya have no runs and aren't counted). null: go ahead; otherwise
-     * why the run stops here. The agent is told and may still say what's done; an action after that ends the run.
+     * why this one action isn't done (the run goes on).
      */
     private String countStep(String name, JSONObject a) {
         String chat = McpServer.CALLER_CHAT.get();
-        if (chat == null || !COUNTED.contains(name)) return null;
-        int[] n = steps.computeIfAbsent(chat, k -> new int[1]);
-        String step = name + " " + a;
-        boolean same = step.equals(lastStep.put(chat, step)) && !REPEATS_OK.contains(name);
-        synchronized (n) {
-            if (n[0] >= MAX_REPEATS) { // it went on after it was told to stop (seen with a small on-phone model): the run ends
-                endRun(chat);
-                return STOPPED;
-            }
-            n[0] = same ? n[0] + 1 : 1;
-            if (n[0] == MAX_REPEATS) {
-                noteInChat(chat, svc.getString(R.string.tools_step_loop, MAX_REPEATS));
-                return STOPPED;
-            }
+        if (chat == null || !COUNTED.contains(name) || REPEATS_OK.contains(name)) return null;
+        app.maya.lite.RepeatGuard g = steps.computeIfAbsent(chat, k -> app.maya.lite.RepeatGuard.forTools());
+        app.maya.lite.RepeatGuard.Why why;
+        synchronized (g) {
+            why = g.allow(name + " " + a);
         }
-        return null;
+        if (why == null) return null;
+        noteInChat(chat, svc.getString(R.string.tools_step_loop, MAX_REPEATS));
+        return app.maya.lite.RepeatGuard.toolsRefusal(why);
     }
-
-    private static final String STOPPED = "STOPPED by Maya: the same action " + MAX_REPEATS + " times in a row looks"
-            + " like a loop. Don't try more actions; tell the user what's done and what's left. They can tell you to go on.";
 
     /** Whether a package has an icon to open (App permissions lists those): asked of the system once each. */
     private static final java.util.Map<String, Boolean> LAUNCHABLE = new java.util.concurrent.ConcurrentHashMap<>();
@@ -1351,14 +1340,6 @@ final class Tools {
 
     /** A line in the run's chat (main thread). */
     /** Ends a Maya chat's run, as its Stop button does. */
-    private void endRun(String chat) {
-        svc.runOnMain(() -> {
-            ChatHub hub = ChatHub.get(svc);
-            Sessions.Session s = chat == null ? null : hub.sessions.find(chat);
-            if (s != null && s.running) hub.stop(s);
-        });
-    }
-
     private void noteInChat(String chat, String text) {
         svc.runOnMain(() -> {
             ChatHub hub = ChatHub.get(svc);
