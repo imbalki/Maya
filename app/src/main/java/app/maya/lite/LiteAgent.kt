@@ -87,6 +87,15 @@ class LiteAgent(
     /** The model's newest notes (tests). */
     val runningNotes: String get() = notes
 
+    // AG-1, phone test 12: what the calls, texts and screenshots came to (the answer says these, not the model's
+    // guess); a call placed (the task then ends, or goes on without calling again); who the last call or text was to
+    private val log = ActionLog()
+    private var callPlaced = false
+    private var lastWho: String? = null
+
+    /** What Maya recorded of the run's calls and texts (tests). */
+    val actions: ActionLog get() = log
+
     /** The task goes on in the browser now (tests). */
     val inBrowser: Boolean get() = web
 
@@ -155,7 +164,11 @@ class LiteAgent(
                 val loop = if (action.kind == "open_app" || action.kind == "open_url")
                     loops.beforeOpen(action.kind, action.args.optString(if (action.kind == "open_app") "name" else "url")) else null
                 stepsTaken = steps.size
-                val out = if (loop != null) Outcome(loop) else try {
+                // AG-1, phone test 12: what a tap is about to press (a Send or a Call button in an app)
+                val target = tapTarget(action)
+                val again = if (callPlaced) afterCall(action) else null
+                lastWho = null
+                val out = if (loop != null) Outcome(loop) else again ?: try {
                     perform(action)
                 } catch (e: Exception) {
                     Outcome("ERROR: " + (e.message ?: e.javaClass.simpleName), failed = true)
@@ -170,10 +183,23 @@ class LiteAgent(
                     lastShotStep = steps.size
                 }
                 steps += LitePrompt.Step(compact(action), SecretMask.maskText(tidy(out.text)))
+                if (again == null && loop == null && record(action, out, target)) sent = true
                 if (out.denied) return finish("Stopped: you said no.")
                 lastFailed = out.failed
                 lastWhy = out.text
                 if (out.sent) sent = true
+                // AG-1, phone test 12: a call is placed: hung up after the wait the task asks for, and the task ends
+                // there unless it asks for more (then the Phone app is never opened again)
+                val placed = again == null && loop == null && !out.failed && !out.denied &&
+                    ((action.kind == "call" && out.sent) || (target != null && LiteScreen.isCall(target)))
+                if (placed && !callPlaced) {
+                    callPlaced = true
+                    CallTask.hangUpAfterMs(task)?.let { hangUp(it) }
+                    if (stopped()) return stop()
+                    if (!CallTask.moreAfterCall(task)) return finish("")
+                    val last = steps.removeAt(steps.size - 1)
+                    steps += last.copy(result = last.result + "\n" + CallTask.PLACED_NOTE)
+                }
                 if (action.kind != "ask_ok") acted++
                 // the screen as it is after this step: what the model sees next, and what its numbers mean
                 if (action.kind != "ask_ok" && action.kind != "read_screen" && !out.read && loop == null) {
@@ -232,6 +258,79 @@ class LiteAgent(
 
     /** An outcome whose action read the screen itself at its end (no second read). */
     private val Outcome.read: Boolean get() = text.startsWith(READ_MARK)
+
+    // ------------------------------------------------------------------ AG-1, phone test 12: what steps came to
+
+    /** The item a tap or tap_text is about to press on the newest read (not in the browser), or null. */
+    private fun tapTarget(a: LitePrompt.Action): LiteScreen.Item? {
+        if (web) return null
+        val s = screen ?: return null
+        return when (a.kind) {
+            "tap" -> if (a.args.has("id")) s.byId(a.args.optInt("id")) else null
+            "tap_text" -> s.find(a.args.optString("text"))
+            else -> null
+        }
+    }
+
+    /**
+     * Records what a call, text or screenshot step came to (and a Send or Call button the model tapped itself in an
+     * app). True when that tap sent a message (the run counts it as sent).
+     */
+    private fun record(a: LitePrompt.Action, out: Outcome, target: LiteScreen.Item?): Boolean {
+        val ok = out.sent && !out.failed && !out.denied
+        val why = if (ok) "" else plain(out.text).lineSequence().firstOrNull().orEmpty()
+        val who = lastWho ?: a.args.optString("contact")
+        when (a.kind) {
+            "call" -> log.add(ActionLog.Kind.CALL, who, ok, why)
+            "send_sms" -> log.add(ActionLog.Kind.SMS, who, ok, why)
+            "whatsapp" -> log.add(ActionLog.Kind.WHATSAPP, who, ok, why)
+            "send_screenshot" -> log.add(ActionLog.Kind.SCREENSHOT, who, ok, why)
+            "tap", "tap_text" -> if (target != null && !out.failed && !out.denied) {
+                val app = currentApp?.let { AppFinder.displayName(it) } ?: screen?.front?.title ?: "the app"
+                if (LiteScreen.isSend(target)) {
+                    log.add(ActionLog.Kind.SEND_TAP, app, true)
+                    return true
+                }
+                if (LiteScreen.isCall(target)) log.add(ActionLog.Kind.CALL_TAP, app, true)
+            }
+        }
+        return false
+    }
+
+    /** After the call was placed: another call, or the Phone app again, isn't done (the model is told why). */
+    private fun afterCall(a: LitePrompt.Action): Outcome? {
+        val phoneApp = setOf("phone", "dialer", "dialler", "contacts", "call", "calls", "phone app")
+        return when {
+            a.kind == "call" -> Outcome(CallTask.PLACED_NOTE)
+            a.kind == "open_app" && LiteScreen.norm(a.args.optString("name")) in phoneApp -> Outcome(CallTask.PLACED_NOTE)
+            a.kind == "open_url" && a.args.optString("url").trim().startsWith("tel:", ignoreCase = true) -> Outcome(CallTask.PLACED_NOTE)
+            else -> null
+        }
+    }
+
+    /**
+     * AG-1, phone test 12 ("call big friend, hang up after a few rings"): lets it ring for [ms], then ends the call
+     * (Android's own call control where the user allowed it, else the End call button on the screen).
+     */
+    private fun hangUp(ms: Long) {
+        val secs = ms / 1000
+        emit(event("maya_step").put("text", "Letting it ring for $secs seconds, then hanging up."))
+        var waited = 0L
+        while (waited < ms && !stopped()) {
+            pause(1000)
+            waited += 1000
+        }
+        if (stopped()) return
+        val ended = phone.endCall(session) || tapEndCall()
+        log.add(ActionLog.Kind.HANG_UP, "", ended, if (ended) "after $secs seconds" else "")
+        if (ended) emit(event("maya_step").put("text", "Hung up."))
+    }
+
+    private fun tapEndCall(): Boolean {
+        val b = look().endCallButton() ?: return false
+        val t = tapItem(b)
+        return !t.failed && !t.denied
+    }
 
     // ------------------------------------------------------------------ actions
 
@@ -751,6 +850,7 @@ class LiteAgent(
     private fun call(contact: String): Outcome {
         val who = resolve(contact) ?: return notFound(contact)
         who.stop?.let { return it }
+        lastWho = who.label
         approval(CommsKind.CALL, who, null)?.let { return it }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
         val line = phone.line(CommsKind.CALL)
@@ -788,6 +888,7 @@ class LiteAgent(
     private fun sendText(contact: String, text: String, whatsapp: Boolean): Outcome {
         val who = resolve(contact) ?: return notFound(contact)
         who.stop?.let { return it }
+        lastWho = who.label
         val kind = if (whatsapp) CommsKind.WHATSAPP else CommsKind.SMS
         var intl: String? = null
         if (whatsapp) {
@@ -810,7 +911,7 @@ class LiteAgent(
             val line = phone.line(CommsKind.SMS)
             if (line.ready) {
                 if (!asked) {
-                    val ok = use("confirm", JSONObject().put("summary", CommsCard.text(kind, who.label, text)))
+                    val ok = use("confirm", JSONObject().put("summary", CommsCard.text(kind, who.card, text)))
                     if (!ok.trim().startsWith("APPROVED", ignoreCase = true)) return Outcome(ok, denied = true)
                 }
                 val sim = pickSim(CommsKind.SMS, line)
@@ -877,6 +978,7 @@ class LiteAgent(
     private fun sendScreenshot(contact: String, note: String): Outcome {
         val who = resolve(contact) ?: return notFound(contact)
         who.stop?.let { return it }
+        lastWho = who.label
         val intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
         val digits = intl?.let { WhatsAppLink.number(it) }
         // the screenshot: the one just taken (screenshot, then send_screenshot), else the screen now
@@ -961,7 +1063,7 @@ class LiteAgent(
             Direct.Status.DENIED -> Outcome(d.text, denied = true)
             Direct.Status.CHANGES -> Outcome(d.text, failed = true)
             else -> {
-                val ok = use("confirm", JSONObject().put("summary", CommsCard.text(kind, who.label, text)))
+                val ok = use("confirm", JSONObject().put("summary", CommsCard.text(kind, who.card, text)))
                 if (ok.trim().startsWith("APPROVED", ignoreCase = true)) null else Outcome(ok, denied = true)
             }
         }
@@ -1004,7 +1106,11 @@ class LiteAgent(
     }
 
     private data class Who(val name: String?, val number: String, val stop: Outcome? = null) {
-        val label: String get() = if (name == null) number else "$name ($number)"
+        /** As the chat and the model see it: phone test 12, the number by its last 4 digits only. */
+        val label: String get() = (PhoneMask.short(number) ?: number).let { n -> if (name == null) n else "$name ($n)" }
+
+        /** On an approval card: the whole number, so the user sees exactly who it goes to. */
+        val card: String get() = if (name == null) number else "$name ($number)"
     }
 
     /**
@@ -1013,7 +1119,8 @@ class LiteAgent(
      */
     private fun resolve(contact: String): Who? {
         val c = contact.trim()
-        if (looksLikeNumber(c)) return Who(null, ContactMatch.digits(c))
+        // AP-6, phone test 12: a number given as such still finds its contact (the user's Always for them applies)
+        if (looksLikeNumber(c)) return Who(phone.nameFor(c), ContactMatch.digits(c))
         return when (val m = ContactMatch.pick(c, phone.contacts(c))) {
             ContactMatch.Match.None -> null
             is ContactMatch.Match.One -> Who(m.name, m.number)
@@ -1092,7 +1199,8 @@ class LiteAgent(
     }
 
     private fun finish(answer: String) {
-        val text = answer.ifBlank { "Done." }
+        // AG-1, phone test 12: what was sent or called comes from Maya's own record of the steps
+        val text = log.answer(answer.ifBlank { "Done." }).ifBlank { "Done." }
         emit(event("assistant").put("message", JSONObject().put("content",
             JSONArray().put(JSONObject().put("type", "text").put("text", text)))))
         emit(event("result").put("subtype", "success").put("result", text))
@@ -1346,6 +1454,15 @@ interface LitePhone {
      * step Guard would ask about again (the Play Store's Install button for that app): it covers that step once.
      */
     fun preApprove(session: String, summary: String) {}
+
+    /** AP-6, phone test 12: the contact saved under this number, or null (none, or contacts not allowed). */
+    fun nameFor(number: String): String? = null
+
+    /**
+     * AG-1, phone test 12: ends the call in progress with Android's own call control (only where the user allowed
+     * Maya to answer and end calls). False when Maya can't: the End call button on the screen is tapped instead.
+     */
+    fun endCall(session: String): Boolean = false
 
     /** PC-2, phone test 12: was this app (its package, or its name) found blank on the hidden screen before? */
     fun hiddenScreenFails(app: String): Boolean = false

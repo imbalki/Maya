@@ -28,7 +28,8 @@ object LiteModel {
      */
     @JvmStatic
     @JvmOverloads
-    fun ask(messages: List<Pair<String, String>>, chat: String? = null): String {
+    fun ask(messages0: List<Pair<String, String>>, chat: String? = null): String {
+        val messages = CloudModel.safe(messages0) // (AP-1, phone test 12: masked here too)
         val r = LocalServer.running ?: throw IllegalStateException(PhoneModelProvider.NOT_RUNNING)
         val con = URL("${r.baseUrl}/chat/completions").openConnection() as HttpURLConnection
         val cancel = Runnable {

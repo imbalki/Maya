@@ -793,7 +793,7 @@ final class Triggers implements ChatHub.Listener {
         }
         p.append("- Received: ").append(new java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.ROOT)
                 .format(new java.util.Date(n.when))).append('\n');
-        return p.toString();
+        return app.maya.lite.SecretMask.maskText(p.toString()); // (AP-1, phone test 12: a notification holds no key for the agent)
     }
 
     private static void lines(StringBuilder p, List<Line> ms) {

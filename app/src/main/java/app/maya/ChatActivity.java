@@ -1153,6 +1153,23 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         pending.clear();
         pendingLinux.clear();
         renderTray();
+        if (hub.linuxAskPending(ses)) askLinux(); // AG-1, phone test 12: a coding task with Linux tools off
+    }
+
+    /** AG-1, phone test 12: the card "Turn on Linux tools for this chat?" (Turn on / Not now) for the held message. */
+    private void askLinux() {
+        if (!hub.linuxAskPending(ses) || isFinishing()) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(app.maya.lite.LinuxAsk.QUESTION)
+                .setMessage(app.maya.lite.LinuxAsk.WHY)
+                .setPositiveButton(app.maya.lite.LinuxAsk.TURN_ON, (d, w) -> answerLinux(true))
+                .setNegativeButton(app.maya.lite.LinuxAsk.NOT_NOW, (d, w) -> answerLinux(false))
+                .show();
+    }
+
+    private void answerLinux(boolean on) {
+        String err = hub.answerLinuxAsk(ses, on);
+        if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
     }
 
     @Override
@@ -4781,6 +4798,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                                 .setNegativeButton(android.R.string.cancel, null)
                                 .show();
                     });
+                } else if (app.maya.lite.LinuxAsk.isNote(text) && hub.linuxAskPending(ses)) { // AG-1, phone test 12
+                    tv.setTextColor(ACCENT_TEXT);
+                    tv.setPadding(dp(this, 8), dp(this, 10), dp(this, 8), dp(this, 10));
+                    tv.setBackgroundResource(Ui.ripple(this, false));
+                    tv.setOnClickListener(x -> askLinux());
                 } else if (app.maya.lite.QuickRoute.isSwitchNote(text)) { // AG-1, UX-8: which helper works, and a one-tap switch
                     tv.setTextColor(ACCENT_TEXT);
                     tv.setPadding(dp(this, 8), dp(this, 10), dp(this, 8), dp(this, 10)); // (a finger-sized target)

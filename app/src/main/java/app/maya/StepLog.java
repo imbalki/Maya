@@ -92,7 +92,8 @@ final class StepLog {
         int n = counts.merge(chat, 1, Integer::sum);
         try {
             String label = ChatHub.describeTool(tool, args, true); // whole: the reply it sent, the command it ran
-            String first = result == null ? "" : result.trim();
+            // AP-1, phone test 12: no key, token or card number, and phone numbers by their last 4 digits only
+            String first = result == null ? "" : app.maya.lite.PhoneMask.forChat(result.trim());
             int nl = first.indexOf('\n');
             if (nl > 0) first = first.substring(0, nl);
             if (first.length() > 400) first = first.substring(0, 399) + "…";

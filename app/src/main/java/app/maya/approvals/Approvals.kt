@@ -17,15 +17,39 @@ object Approvals {
             .also { instance = it }
     }
 
-    /** A text to this contact in this app (contact null: not known), for [ApprovalPolicy.decide]. */
+    /**
+     * A text to this contact in this app (contact null: not known), for [ApprovalPolicy.decide]. [number]: the
+     * contact's number when Maya knows it (phone test 12: a rule then matches by name or number). A contact given only
+     * as a number is that number.
+     */
     @JvmStatic
-    fun sendText(app: String?, contact: String?): ApprovalRequest =
-        ApprovalRequest(ActionKind.SEND_TEXT, contact?.takeIf { it.isNotBlank() }?.let { Contact(app, it.trim()) })
+    @JvmOverloads
+    fun sendText(app: String?, contact: String?, number: String? = null): ApprovalRequest =
+        ApprovalRequest(ActionKind.SEND_TEXT, who(app, contact, number))
 
     /** A call to this contact (AP-6: its own Always / Never, apart from texts), for [ApprovalPolicy.decide]. */
     @JvmStatic
-    fun call(contact: String?): ApprovalRequest =
-        ApprovalRequest(ActionKind.CALL, contact?.takeIf { it.isNotBlank() }?.let { Contact(CALLS_APP, it.trim()) })
+    @JvmOverloads
+    fun call(contact: String?, number: String? = null): ApprovalRequest =
+        ApprovalRequest(ActionKind.CALL, who(CALLS_APP, contact, number))
+
+    private fun who(app: String?, contact: String?, number: String?): Contact? {
+        val name = contact?.trim()?.takeIf { it.isNotEmpty() } ?: number?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return Contact(app, name, number?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
+    /**
+     * AP-6, phone test 12: the request for a commit Maya found on the screen (a Send or a Call button): a text to the
+     * contact in that app, or a call to them (calls tapped in the Phone app share the rule of calls Maya places
+     * itself). Null for anything else (pay, post, install: no lasting answer) or when nobody could be read.
+     */
+    @JvmStatic
+    fun forCommit(kind: CommitKind, app: String?, recipient: String?): ApprovalRequest? = when {
+        recipient.isNullOrBlank() -> null
+        kind == CommitKind.SEND_TEXT -> sendText(app, recipient)
+        kind == CommitKind.CALL -> call(recipient)
+        else -> null
+    }
 
     /** The app a call rule is kept under (calls go from Maya, whatever the phone app is). */
     const val CALLS_APP = "calls"

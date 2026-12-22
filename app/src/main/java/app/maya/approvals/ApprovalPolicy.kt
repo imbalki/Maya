@@ -23,30 +23,115 @@ enum class Choice { ALWAYS, NEVER }
 /**
  * Who a text goes to, as Maya itself read it (a notification's conversation, the chat's title on the screen): never
  * taken from an agent's tool arguments (AP-3). app: the app's package (a contact in WhatsApp is not the same rule as
- * the same name in SMS), or null when not known.
+ * the same name in SMS), or null when not known. number (phone test 12): the contact's number when Maya knows it
+ * (its own contacts lookup), so a rule stored under the name also covers the chat that shows only the number, and the
+ * other way round.
  */
-data class Contact(val app: String?, val name: String) {
-    /** The name as compared: case, width, spacing and a trailing message count ("Asha (2)") don't matter. */
+data class Contact @JvmOverloads constructor(val app: String?, val name: String, val number: String? = null) {
+    /** The name as compared: case, width, spacing, emoji and a trailing message count ("Asha (2)") don't matter. */
     val key: String get() = normName(name)
+
+    /** The channel the rule belongs to (all SMS apps are one, WhatsApp and WhatsApp Business are one). */
+    val channel: String? get() = Channels.of(app)
+
+    /** The number's digits ([number], else a name that is itself a number), or null. */
+    val digits: String? get() = Channels.digits(number) ?: Channels.digits(name)
 
     companion object {
         @JvmStatic
-        fun normName(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFKC)
-            .replace(Regex("""\s*\(\d+[^)]*\)\s*$"""), "")
-            .trim().replace(Regex("""\s+"""), " ").lowercase(Locale.ROOT)
+        fun normName(s: String): String {
+            val base = Normalizer.normalize(s, Normalizer.Form.NFKC)
+                .replace(Regex("""\s*\(\d+[^)]*\)\s*$"""), "")
+                .trim().replace(Regex("""\s+"""), " ").lowercase(Locale.ROOT)
+            // phone test 12: "~Big Friend", "Big Friend 😊" and "big friend" are one contact (only letters and digits
+            // count); a name of emoji alone keeps them
+            val words = base.replace(Regex("""[^\p{L}\p{N}\p{M} ]"""), " ").trim().replace(Regex("""\s+"""), " ")
+            return words.ifEmpty { base }
+        }
     }
 }
 
-/** A stored rule, as Settings lists it. */
-data class ContactRule(
+/**
+ * AP-6, phone test 12 (an Always for a contact was used for SMS, but calls and WhatsApp still asked): which channel an
+ * app's package belongs to, and phone numbers as compared. A rule is kept per contact and channel, whatever app of
+ * that channel stored it or asks now.
+ */
+object Channels {
+    const val SMS = "sms"
+    const val WHATSAPP = "whatsapp"
+    const val CALLS = "calls"
+
+    private val SMS_APPS = setOf(
+        "com.google.android.apps.messaging", "com.android.mms", "com.android.messaging", "com.samsung.android.messaging",
+        "com.oneplus.mms", "com.coloros.mms", "com.oplus.mms", "com.miui.mms", "com.motorola.messaging",
+        "com.textra", "org.thoughtcrime.securesms.sms", "com.simplemobiletools.smsmessenger", "org.fossify.messages",
+    )
+    private val DIALERS = setOf(
+        "com.android.dialer", "com.google.android.dialer", "com.samsung.android.dialer", "com.android.server.telecom",
+        "com.oplus.dialer", "com.coloros.dialer", "com.android.contacts", "com.android.incallui", "com.oneplus.dialer",
+        "com.samsung.android.incallui", "com.miui.voip",
+    )
+
+    @JvmStatic
+    fun of(app: String?): String? = when {
+        app == null -> null
+        app == SMS || app in SMS_APPS || app.endsWith(".mms") -> SMS
+        app == "com.whatsapp" || app == "com.whatsapp.w4b" || app == WHATSAPP -> WHATSAPP
+        app == CALLS || app in DIALERS || app.endsWith(".dialer") || app.endsWith(".incallui") -> CALLS
+        else -> app
+    }
+
+    /** The digits of a phone number (7 or more, written with +, spaces, dashes, dots or brackets), else null. */
+    @JvmStatic
+    fun digits(s: String?): String? {
+        if (s == null) return null
+        val t = s.trim()
+        if (t.isEmpty() || !t.all { it.isDigit() || it in "+-() .\u00A0" }) return null
+        val d = t.filter { it.isDigit() }
+        return d.takeIf { it.length in 7..15 }
+    }
+
+    /** One number either way: the last 10 digits (or all of the shorter one, 7 at least) are the same. */
+    @JvmStatic
+    fun sameNumber(a: String?, b: String?): Boolean {
+        if (a == null || b == null) return false
+        val n = minOf(10, a.length, b.length)
+        return n >= 7 && a.takeLast(n) == b.takeLast(n)
+    }
+}
+
+/** A stored rule, as Settings lists it. [number]: the contact's number when Maya knew it (phone test 12). */
+data class ContactRule @JvmOverloads constructor(
     val kind: ActionKind,
     val choice: Choice,
     val app: String?,
     val name: String,
     val createdAt: Long,
+    val number: String? = null,
 ) {
-    fun matches(kind: ActionKind, c: Contact): Boolean =
-        this.kind == kind && app == c.app && Contact.normName(name) == c.key
+    /** The same kind, the same channel, and the same contact by name or by number. */
+    fun matches(kind: ActionKind, c: Contact): Boolean {
+        if (this.kind != kind || Channels.of(app) != c.channel) return false
+        val k = Contact.normName(name)
+        if (k.isNotEmpty() && k == c.key) return true
+        return Channels.sameNumber(Channels.digits(number) ?: Channels.digits(name), c.digits)
+    }
+
+    /** The same rule slot (a later answer replaces it). */
+    fun sameSlot(o: ContactRule): Boolean = matches(o.kind, Contact(o.app, o.name, o.number))
+
+    /**
+     * This rule as it replaces [old] ones in its slot: a later answer given where only the number showed keeps the
+     * contact's name (Settings lists it by name, and a chat titled with the name still matches), and the number is
+     * kept from before when this answer had none.
+     */
+    fun mergedWith(old: List<ContactRule>): ContactRule {
+        val same = old.filter { it.sameSlot(this) }
+        if (same.isEmpty()) return this
+        val named = if (Channels.digits(name) != null) same.firstOrNull { Channels.digits(it.name) == null }?.name else null
+        val num = number ?: same.firstNotNullOfOrNull { it.number ?: Channels.digits(it.name) }
+        return copy(name = named ?: name, number = num)
+    }
 }
 
 /**
@@ -75,8 +160,9 @@ class MemoryRuleStore : RuleStore {
 
     @Synchronized
     override fun put(rule: ContactRule) {
-        rules.removeAll { it.kind == rule.kind && it.app == rule.app && Contact.normName(it.name) == Contact.normName(rule.name) }
-        rules.add(0, rule)
+        val merged = rule.mergedWith(rules)
+        rules.removeAll { it.sameSlot(rule) }
+        rules.add(0, merged)
     }
 
     @Synchronized
@@ -123,11 +209,11 @@ class ApprovalPolicy @JvmOverloads constructor(
             Answer.ONLY_THIS_TIME -> Decision.ALLOW
             Answer.NO -> Decision.BLOCK
             Answer.ALWAYS_WITH_CONTACT -> {
-                if (lasting) store.put(ContactRule(request.kind, Choice.ALWAYS, c!!.app, c.name.trim(), clock()))
+                if (lasting) store.put(ContactRule(request.kind, Choice.ALWAYS, c!!.app, c.name.trim(), clock(), c.digits))
                 Decision.ALLOW
             }
             Answer.NEVER -> {
-                if (lasting) store.put(ContactRule(request.kind, Choice.NEVER, c!!.app, c.name.trim(), clock()))
+                if (lasting) store.put(ContactRule(request.kind, Choice.NEVER, c!!.app, c.name.trim(), clock(), c.digits))
                 Decision.BLOCK
             }
         }

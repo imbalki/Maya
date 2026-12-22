@@ -14,9 +14,27 @@ object SecretMask {
     const val TOKEN = "[hidden token]"
     const val CARD = "[hidden card number]"
 
+    /**
+     * Phone test 12 (the key leaked again): an OpenRouter key as WhatsApp shows it. The prefix and whatever follows
+     * it, also when the read cut it short (an ellipsis, the end of a node or of a line Maya clipped), and hex groups
+     * after it that a line break or spaces split off (a pasted key wraps, or is typed in groups). The prefix alone
+     * is enough: a key cut after 9 characters still never reaches a model.
+     */
+    private val OPENROUTER = Regex(
+        """(?i)(?<![A-Za-z0-9])sk-or-v\d+-?[A-Za-z0-9]*(?:(?:[ \t\u00A0]|\r?\n){1,3}(?=[0-9a-f]*\d)[0-9a-f]{4,}(?![A-Za-z0-9]))*(?:\.{3}|\u2026)?""",
+    )
+
+    /** Zero-width spaces, joiners, direction marks and soft hyphens an app put inside a key (between key characters). */
+    private val INVISIBLE_IN_WORD = Regex("""(?<=[A-Za-z0-9\-])[\u200B-\u200F\u2060\uFEFF\u00AD]+(?=[A-Za-z0-9\-])""")
+
+    /**
+     * A piece of a key that a read split into two items (a bubble wrapped over two text nodes): 16 or more hex digits
+     * with both digits and letters. Order ids, prices and phone numbers have no a-f letters among their digits.
+     */
+    private val HEX_PIECE = Regex("""(?<![A-Za-z0-9])(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{16,}(?![A-Za-z0-9])""")
+
     /** Keys and tokens with a known shape (the service's own prefix). */
     private val KNOWN = listOf(
-        Regex("""(?<![A-Za-z0-9])sk-or-v\d-[A-Za-z0-9]{16,}"""),                   // OpenRouter
         Regex("""(?<![A-Za-z0-9])sk-(?:proj-|ant-(?:api\d\d-)?|svcacct-)?(?=[A-Za-z0-9_\-]*[A-Za-z0-9]{16})[A-Za-z0-9_\-]{20,}"""), // OpenAI, Anthropic and the like
         Regex("""(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"""),      // GitHub tokens
         Regex("""(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"""),
@@ -49,11 +67,14 @@ object SecretMask {
     /** [text] with every key, token and card number replaced. Null stays null. */
     @JvmStatic
     fun mask(text: String?): String? {
-        if (text == null || text.length < 13) return text
+        if (text == null || text.length < 9) return text
         var t: String = text
+        if (t.any { it in '\u200B'..'\u200F' || it == '\u2060' || it == '\uFEFF' || it == '\u00AD' }) t = INVISIBLE_IN_WORD.replace(t, "")
+        t = OPENROUTER.replace(t, KEY)
         for (r in KNOWN) t = r.replace(t, KEY)
         t = BEARER.replace(t) { it.groupValues[1] + " " + TOKEN }
         t = HEX.replace(t, TOKEN)
+        t = HEX_PIECE.replace(t, TOKEN)
         t = LONG_WORD.replace(t) { m -> if (looksLikeToken(m.value)) TOKEN else m.value }
         t = CARD_LIKE.replace(t) { m -> if (cardNumber(m.value)) CARD else m.value }
         return t
@@ -90,4 +111,40 @@ object SecretMask {
         }
         return sum % 10 == 0
     }
+}
+
+/**
+ * Phone test 12: full phone numbers in Maya's chat (the steps list, "Calling big friend (+91…)") show only their
+ * last 4 digits. 10 to 15 digits, maybe in groups split by spaces, dashes, dots or brackets; dates, times, prices,
+ * coordinates and long order numbers stay as they are. Pure and idempotent, for JVM tests.
+ */
+object PhoneMask {
+    const val DOTS = "\u2022\u2022\u2022\u2022"
+
+    private val CANDIDATE = Regex("""(?<![\w+])\+?\d[\d \-.()]{7,18}\d(?![\w])""")
+    private val DATE = Regex("""^\d{4}[-./]\d{1,2}[-./]\d{1,2}.*""")
+    private val GAP = Regex("""[ \-.()]{3,}""")
+
+    /** [text] with every full phone number shown as its last 4 digits. Null stays null. */
+    @JvmStatic
+    fun mask(text: String?): String? {
+        if (text == null || text.count { it.isDigit() } < 10) return text
+        return CANDIDATE.replace(text) { m -> short(m.value) ?: m.value }
+    }
+
+    /** The same, for Java callers that never pass null. */
+    @JvmStatic
+    fun maskText(text: String): String = mask(text) ?: text
+
+    /** One number as the chat shows it ("••••3210"), or null when [s] isn't a phone number. */
+    @JvmStatic
+    fun short(s: String): String? {
+        val d = s.filter { it.isDigit() }
+        if (d.length !in 10..15 || DATE.matches(s) || s.contains("..") || GAP.containsMatchIn(s)) return null
+        return DOTS + d.takeLast(4)
+    }
+
+    /** For the chat: keys, tokens and card numbers hidden, phone numbers cut to their last 4 digits. */
+    @JvmStatic
+    fun forChat(text: String?): String? = mask(SecretMask.mask(text))
 }

@@ -16,6 +16,7 @@ import android.telephony.TelephonyManager
 import app.maya.approvals.Answer
 import app.maya.lite.AppFinder
 import app.maya.approvals.Approvals
+import app.maya.approvals.Channels
 import app.maya.approvals.Decision
 import app.maya.calls.SmsSend
 import app.maya.lite.CommsCard
@@ -63,6 +64,19 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         return out
     }
 
+    /** AG-1, AP-6, phone test 12: the contact saved under this number (Android's own lookup), or null. */
+    override fun nameFor(number: String): String? {
+        if (c.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        return try {
+            c.contentResolver.query(
+                Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)),
+                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null,
+            )?.use { cur -> if (cur.moveToFirst()) cur.getString(0)?.takeIf { it.isNotBlank() } else null }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     // ------------------------------------------------------------------ AP-1, phone test 12: calls and SMS from Maya
 
     /**
@@ -74,10 +88,12 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
     override fun approve(session: String, kind: CommsKind, name: String?, number: String, text: String?): Direct {
         val svc = MayaService.get() ?: return Direct.UNSUPPORTED
         val policy = Approvals.policy(c)
+        // AP-6, phone test 12: the rule for this contact and channel, matched by name or by number (a chat that shows
+        // only the number, a name written another way), whatever app of the channel stored it
         val req = when (kind) {
-            CommsKind.CALL -> Approvals.call(name)
-            CommsKind.SMS -> Approvals.sendText(defaultSmsApp(), name)
-            CommsKind.WHATSAPP -> Approvals.sendText(WHATSAPP, name)
+            CommsKind.CALL -> Approvals.call(name, number)
+            CommsKind.SMS -> Approvals.sendText(defaultSmsApp() ?: Channels.SMS, name, number)
+            CommsKind.WHATSAPP -> Approvals.sendText(WHATSAPP, name, number)
         }
         val label = if (name == null) number else "$name ($number)"
         val card = CommsCard.text(kind, label, text)
@@ -93,7 +109,7 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
             Decision.ASK -> Unit
         }
         val answer = try {
-            asCaller(session) { svc.askConfirm(card, false, name?.takeIf { policy.offersContactAnswers(req) }) }
+            asCaller(session) { svc.askConfirm(card, false, (name ?: number).takeIf { policy.offersContactAnswers(req) }) }
         } catch (e: InterruptedException) {
             return Direct(Direct.Status.DENIED, RunStop.STOPPED)
         }
@@ -203,6 +219,17 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
             Direct(Direct.Status.NO_PERMISSION)
         } catch (e: Exception) {
             Direct(Direct.Status.FAILED, "Maya couldn't start the call: " + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    /** AG-1, phone test 12: ends the call Maya placed (Android's call control: only with "answer and end calls" allowed). */
+    @Suppress("DEPRECATION")
+    override fun endCall(session: String): Boolean {
+        if (c.checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) return false
+        return try {
+            c.getSystemService(TelecomManager::class.java)?.endCall() == true
+        } catch (e: Exception) {
+            false
         }
     }
 

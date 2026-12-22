@@ -561,7 +561,8 @@ final class Tools {
         if (STEPPED.contains(name) && !("routine".equals(name) && !"run".equals(a.optString("action")))) {
             JSONArray content = r.optJSONArray("content");
             JSONObject first = content == null ? null : content.optJSONObject(0);
-            String said = first == null ? "" : first.optString("text");
+            // AP-1, phone test 12: the steps list keeps no key either (it was written before the masking below)
+            String said = SecretMask.maskText(first == null ? "" : first.optString("text"));
             // (text meant for a password field wasn't typed, and isn't kept either)
             JSONObject kept = a;
             if (said.contains("Not typed: this is a password")) { // on its own, or as a step of do_steps
@@ -2841,10 +2842,14 @@ final class Tools {
         java.util.List<String> keys = Refusals.commitKeys(c, money);
         String earlier = Refusals.INSTANCE.refused(noteKey(), keys);
         if (earlier != null) return Refusals.answer(earlier);
-        String contact = c.getContact();
-        if (contact != null) {
-            Decision d = Approvals.policy(svc).decide(Approvals.sendText(c.getApp(), contact));
-            if (d == Decision.BLOCK) return neverText(contact);
+        // AP-6, phone test 12: a text or a call to a contact Maya read on the screen: the user's Always or Never for
+        // them (a call tapped in the Phone app shares the rule of calls Maya places itself; any SMS app is one)
+        app.maya.approvals.ApprovalRequest req = Approvals.forCommit(c.getKind(), c.getApp(), c.getRecipient());
+        String contact = req == null ? null : c.getRecipient();
+        boolean isCall = c.getKind() == CommitKind.CALL;
+        if (req != null) {
+            Decision d = Approvals.policy(svc).decide(req);
+            if (d == Decision.BLOCK) return isCall ? neverCall(contact) : neverText(contact);
             if (d == Decision.ALLOW) {
                 noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.card_note_contact_always_used, contact));
                 return null;
@@ -2858,11 +2863,11 @@ final class Tools {
         String summary = c.summary(frontName());
         CARD_SHOWN.set(true);
         String answer = ask(summary, c.getKind() == CommitKind.SEND_TEXT, summary, contact);
-        rememberChoice(c.getApp(), contact, answer);
+        rememberChoice(req, answer);
         String first = summary.split("\n", 2)[0];
         if (MayaService.NEVER_DENIED.equals(answer)) {
-            Refusals.INSTANCE.record(noteKey(), keys, "the user chose never to text " + contact);
-            return neverText(contact);
+            Refusals.INSTANCE.record(noteKey(), keys, "the user chose never to " + (isCall ? "call " : "text ") + contact);
+            return isCall ? neverCall(contact) : neverText(contact);
         }
         if (answer.startsWith("APPROVED")) return null;
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
@@ -2945,10 +2950,22 @@ final class Tools {
 
     /** AP-6: store the user's Always or Never from a card about a text to this contact. */
     private void rememberChoice(String pkg, String contact, String answer) {
-        if (contact == null || answer == null) return;
+        if (contact == null) return;
+        rememberChoice(Approvals.sendText(pkg, contact), answer);
+    }
+
+    /** AP-6, phone test 12: the same for any request (a text, or a call tapped in the Phone app). */
+    private void rememberChoice(app.maya.approvals.ApprovalRequest req, String answer) {
+        if (req == null || answer == null) return;
         Answer a = MayaService.ALWAYS_APPROVED.equals(answer) ? Answer.ALWAYS_WITH_CONTACT
                 : MayaService.NEVER_DENIED.equals(answer) ? Answer.NEVER : null;
-        if (a != null) Approvals.policy(svc).answer(Approvals.sendText(pkg, contact), a);
+        if (a != null) Approvals.policy(svc).answer(req, a);
+    }
+
+    /** AP-6: the user chose Never for calls to this contact. */
+    private static String neverCall(String contact) {
+        return "BLOCKED by Maya: the user chose never to call \u201c" + contact + "\u201d. Nothing was called. Don't "
+                + "try again or another way; tell the user. Only they can change it, in Maya's Settings.";
     }
 
     /** otherRisk: a risky button that doesn't send, which an approval given only for sending doesn't cover. */

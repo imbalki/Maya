@@ -22,7 +22,9 @@ class CloudModel(
     private val clock: LiteClock?,
 ) {
     /** Asks the model; returns its answer's text. Throws with a plain message on an error. Not on the main thread. */
-    fun ask(messages: List<Pair<String, String>>): String {
+    fun ask(messages0: List<Pair<String, String>>): String {
+        // AP-1, phone test 12: the last gate before the network: nothing but Maya's own prompt goes out unmasked
+        val messages = safe(messages0)
         val con = URL(base.trimEnd('/') + "/chat/completions").openConnection() as HttpURLConnection
         val cancel = Runnable {
             try {
@@ -70,6 +72,15 @@ class CloudModel(
     }
 
     companion object {
+        /**
+         * AP-1, phone test 12: every message but Maya's own system prompt with keys, tokens and card numbers masked
+         * (the screen, a page, a tool's result, the chat so far, the model's own notes): whatever path a key took to
+         * get there, it never leaves the phone.
+         */
+        @JvmStatic
+        fun safe(messages: List<Pair<String, String>>): List<Pair<String, String>> =
+            messages.map { (role, text) -> if (role == "system") role to text else role to SecretMask.maskText(text) }
+
         /** Each step's answer is one short JSON object: room for a plan line and a long done answer (a price table). */
         const val MAX_TOKENS = 1200
 

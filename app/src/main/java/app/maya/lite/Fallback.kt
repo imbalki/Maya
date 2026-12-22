@@ -162,7 +162,7 @@ class LitePage private constructor(val text: String, val items: List<Item>) {
         ?: items.firstOrNull { it.typable }
 
     /** The page as the model reads it, cut to [max] characters. */
-    fun compact(max: Int): String = LitePrompt.cut(text.trim(), max)
+    fun compact(max: Int): String = LitePrompt.cut(SecretMask.maskText(text.trim()), max) // (AP-1: masked before the cut)
 
     companion object {
         private val ITEM = Regex("""\[(\d+)]\s+([a-z]+)(?:\s+"([^"]*)")?([^\[\n]*)""")

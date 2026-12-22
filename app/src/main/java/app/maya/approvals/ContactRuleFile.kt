@@ -18,8 +18,9 @@ class ContactRuleFile(private val file: File) : RuleStore {
     @Synchronized
     override fun put(rule: ContactRule) {
         val rules = load()
-        rules.removeAll { it.kind == rule.kind && it.app == rule.app && Contact.normName(it.name) == Contact.normName(rule.name) }
-        rules.add(0, rule)
+        val merged = rule.mergedWith(rules)
+        rules.removeAll { it.sameSlot(rule) }
+        rules.add(0, merged)
         save(rules)
     }
 
@@ -57,18 +58,23 @@ class ContactRuleFile(private val file: File) : RuleStore {
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
         private fun dec(s: String) = URLDecoder.decode(s, "UTF-8")
 
-        fun line(r: ContactRule): String =
-            listOf("v1", r.kind.name, r.choice.name, enc(r.app ?: ""), enc(r.name), r.createdAt.toString()).joinToString("\t")
+        /** v1 without a number (as before), v2 with the contact's number as a seventh field (phone test 12). */
+        fun line(r: ContactRule): String {
+            val f = mutableListOf(if (r.number == null) "v1" else "v2", r.kind.name, r.choice.name, enc(r.app ?: ""), enc(r.name), r.createdAt.toString())
+            if (r.number != null) f += enc(r.number)
+            return f.joinToString("\t")
+        }
 
         /** A line back to a rule; null for a broken line or one from a newer version (it is dropped, not guessed). */
         fun parse(line: String): ContactRule? {
             val f = line.trimEnd('\n', '\r').split('\t')
-            if (f.size != 6 || f[0] != "v1") return null
+            if (!(f.size == 6 && f[0] == "v1") && !(f.size == 7 && f[0] == "v2")) return null
             return runCatching {
                 val app = dec(f[3])
                 val name = dec(f[4])
+                val number = if (f.size == 7) dec(f[6]).ifEmpty { null } else null
                 if (name.isBlank()) null
-                else ContactRule(ActionKind.valueOf(f[1]), Choice.valueOf(f[2]), app.ifEmpty { null }, name, f[5].toLong())
+                else ContactRule(ActionKind.valueOf(f[1]), Choice.valueOf(f[2]), app.ifEmpty { null }, name, f[5].toLong(), number)
             }.getOrNull()
         }
     }

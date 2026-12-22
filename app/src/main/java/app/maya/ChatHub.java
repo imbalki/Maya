@@ -387,6 +387,16 @@ final class ChatHub {
 
     /** Sends a message with attachments (ids from Attachments); the helper fetches them before the agent runs. */
     String send(final Sessions.Session ses, String text, List<String> files) {
+        // AG-1, phone test 12: a coding task for the agent while this chat's Linux tools are off: asked first on a
+        // card (Turn on / Not now) instead of an agent's run that can only say they're off
+        if (!ses.running && !linuxAskSkip.contains(ses.id) && text != null && app.maya.lite.LinuxAsk.needed(ses.dev, text,
+                app.maya.lite.QuickRoute.decide(text, ses.helper, quickChoice(ses) != null), !ses.parent.isEmpty())) {
+            linuxAsks.put(ses.id, new LinuxPending(text, files == null ? null : new ArrayList<>(files)));
+            add(ses, Bubble.Kind.NOTE, app.maya.lite.LinuxAsk.NOTE);
+            sessions.save(ses);
+            changed();
+            return null;
+        }
         boolean was = userSend;
         userSend = true; // (the user's own message: in a chat set to Auto, Auto picks where it goes)
         try {
@@ -401,6 +411,45 @@ final class ChatHub {
 
     /** While a message of the user's own is sent (main thread): see Auto. */
     private boolean userSend;
+
+    /** AG-1, phone test 12: a message held while the chat asks whether to turn on Linux tools (LinuxAsk). */
+    private static final class LinuxPending {
+        final String text;
+        final List<String> files;
+
+        LinuxPending(String text, List<String> files) {
+            this.text = text;
+            this.files = files;
+        }
+    }
+
+    private final java.util.Map<String, LinuxPending> linuxAsks = new java.util.HashMap<>();
+    /** Chats whose held message is being sent now, after the answer (not asked again). */
+    private final java.util.Set<String> linuxAskSkip = new java.util.HashSet<>();
+
+    /** Does this chat wait for the answer to "Turn on Linux tools for this chat?" (main thread)? */
+    boolean linuxAskPending(Sessions.Session ses) {
+        return ses != null && linuxAsks.containsKey(ses.id);
+    }
+
+    /**
+     * The answer on that card: Turn on (Linux tools on for this chat) or Not now; the held message is sent either way.
+     * Returns an error text, or null.
+     */
+    String answerLinuxAsk(Sessions.Session ses, boolean on) {
+        LinuxPending p = linuxAsks.remove(ses.id);
+        if (p == null) return null;
+        if (on) setDev(ses, true);
+        add(ses, Bubble.Kind.NOTE, on ? app.maya.lite.LinuxAsk.ON_NOTE : app.maya.lite.LinuxAsk.OFF_NOTE);
+        sessions.save(ses);
+        changed();
+        linuxAskSkip.add(ses.id);
+        try {
+            return send(ses, p.text, p.files);
+        } finally {
+            linuxAskSkip.remove(ses.id);
+        }
+    }
 
     /**
      * A message with files in the chat's Linux tools (see LinuxFiles): the chat shows them as chips, the agent gets
@@ -1624,7 +1673,7 @@ final class ChatHub {
             }
             b.append("- ").append(line.replace('\n', ' ')).append('\n');
         }
-        return b.toString();
+        return app.maya.lite.SecretMask.maskText(b.toString()); // (AP-1, phone test 12: handed on to the next agent)
     }
 
     /** The message Auto carries goes to the route r now (no second bubble). hold: a try while waiting. */
@@ -1881,7 +1930,8 @@ final class ChatHub {
             items.add(new LiteHistory.Item(k, who, k == LiteHistory.Kind.STEP || k == LiteHistory.Kind.RULE ? "" : m.text,
                     files.toString()));
         }
-        return LiteHistory.of(items);
+        // AP-1, phone test 12: the chat so far, as an agent gets it, holds no key, token or card number
+        return app.maya.lite.SecretMask.maskText(LiteHistory.of(items));
     }
 
     /** Maya's "Added while working" line after a note of the user's (noted: that line's text around the name). */
@@ -2660,7 +2710,7 @@ final class ChatHub {
                 break;
             case "maya_step": // a line from the helper under the steps (Antigravity: a refused step)
                 foldThought(ses);
-                add(ses, Bubble.Kind.STEP, ev.optString("text"));
+                add(ses, Bubble.Kind.STEP, app.maya.lite.PhoneMask.forChat(ev.optString("text"))); // (AP-1, phone test 12)
                 break;
             case "maya_done":
                 foldThought(ses);
@@ -3329,6 +3379,12 @@ final class ChatHub {
      * status line and the steps list.
      */
     static String describeTool(String name, JSONObject in, boolean full) {
+        // AP-1, phone test 12: the chat's step list shows no key, token or card number, and phone numbers by their
+        // last 4 digits ("Call ••••3210"). Every caller gets the same text, so steps still match by their label
+        return app.maya.lite.PhoneMask.forChat(describeToolRaw(name, in, full));
+    }
+
+    private static String describeToolRaw(String name, JSONObject in, boolean full) {
         if (in == null) in = new JSONObject();
         String n = name.startsWith(TOOL_PREFIX) ? name.substring(TOOL_PREFIX.length()) : name;
         switch (n) {

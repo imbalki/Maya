@@ -86,8 +86,11 @@ final class Linux {
         // the phone's own fonts, for every script and emoji: the background browser shows pages in any language
         // without a big font download (Alpine's Chromium only brings a Latin one)
         if (new File("/system/fonts").isDirectory()) a.addAll(Arrays.asList("-b", "/system/fonts:/usr/share/fonts/android"));
+        // phone test 12: Linux on the phone's own time zone, not UTC (by its name where Alpine has the zone's file)
+        final File zones = new File(root(c), "usr/share/zoneinfo");
+        String tz = app.maya.run.LinuxTime.tz(java.util.TimeZone.getDefault().getID(), id -> new File(zones, id).isFile());
         a.addAll(Arrays.asList("/usr/bin/env", "-i", "HOME=/root", "LANG=C.UTF-8", "TERM=xterm-256color", "COLORTERM=truecolor",
-                "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"));
+                "TZ=" + tz, "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"));
         a.addAll(Arrays.asList(cmd));
         return a;
     }

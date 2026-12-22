@@ -71,12 +71,20 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
     /** The first text box (focused first), or null. */
     fun textBox(): Item? = usable.filter { it.editable }.let { e -> e.firstOrNull { "focused" in it.flags } ?: e.firstOrNull() }
 
-    /** A Send button (by its words: Send, Send message, Send SMS), or null. */
-    fun sendButton(): Item? = usable.filter { !it.editable && SEND.matches(norm(it.label)) }
+    /**
+     * A Send button (by its words: Send, Send message, Send SMS, Send via SIM 1), or null. Phone test 12 (an SMS was
+     * left as a draft): the button's text and its description are both looked at, since Messages shows "SMS" or
+     * "SIM 1" under the icon and says "Send SMS" only in the description.
+     */
+    fun sendButton(): Item? = usable.filter { isSend(it) }
         .maxByOrNull { score(it) }
 
     /** The dialer's call button (Call, Dial, Voice call), or null. */
-    fun callButton(): Item? = usable.filter { !it.editable && CALL.matches(norm(it.label)) }
+    fun callButton(): Item? = usable.filter { !it.editable && isCall(it) }
+        .maxByOrNull { score(it) }
+
+    /** AG-1, phone test 12: the in-call screen's End call button (End call, Hang up, End), or null. */
+    fun endCallButton(): Item? = usable.filter { !it.editable && (END_CALL.matches(norm(it.text)) || END_CALL.matches(norm(it.desc))) }
         .maxByOrNull { score(it) }
 
     /** Does any item show these words (a sent message in the conversation, a result)? */
@@ -104,7 +112,8 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
         }
         for (it in items) {
             if (windows.getOrNull(it.window)?.pkg?.startsWith(OWN) == true) continue // (Maya's own bubble and cards)
-            val words = it.label
+            // AP-1, phone test 12: masked before it is cut to 60 characters (a key cut short no longer looked like one)
+            val words = SecretMask.maskText(it.label)
             val kind = when {
                 it.editable -> "text box"
                 it.cls.contains("Button", true) || it.clickable -> "button"
@@ -115,7 +124,7 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
             if (words.isEmpty() && !it.editable && !it.clickable) continue
             val line = StringBuilder().append(it.id).append(": ")
             if (words.isNotEmpty()) line.append('"').append(words.take(60)).append('"') else line.append("(no label)")
-            if (it.editable && it.hint.isNotEmpty() && words != it.hint) line.append(" hint \"").append(it.hint.take(40)).append('"')
+            if (it.editable && it.hint.isNotEmpty() && it.label != it.hint) line.append(" hint \"").append(SecretMask.maskText(it.hint).take(40)).append('"')
             if (kind.isNotEmpty()) line.append(' ').append(kind)
             if ("checked" in it.flags && kind != "on") line.append(" on")
             if (!it.enabled) line.append(" (disabled)")
@@ -142,8 +151,20 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
         private val ITEM = Regex("""^(\s*)\[(\d+)]\s+(\S+)(.*?)\s@(-?\d+),(-?\d+)(?:\s\{([^}]*)\})?(\s\(covered by .*\))?\s*$""")
         private val HEADER = Regex("""^##\s+(\S+)\s+window(?:\s+\[([^\]]+)])?(?:\s+"(.*?)")?(.*)$""")
         private val UNREADABLE = Regex("""^##\s+App window(?:\s+"(.*?)")?.*can't read this window.*$""")
-        private val SEND = Regex("""^(send|send message|send sms|send text|send mms|sms senden|enviar|envoyer|invia)$""")
+        private val SEND = Regex(
+            """^(send|send (sms|mms|text|message|text message|rcs message|chat message|encrypted message|end-to-end encrypted message)|""" +
+                """send( (sms|mms|message))? (via|with|from|using) .{1,24}|sms senden|enviar|envoyer|invia)$""",
+        )
+        private val END_CALL = Regex("""^(end call|end|hang up|end the call|disconnect|decline|end voice call)$""")
         private val CALL = Regex("""^(call|dial|voice call|audio call|make a call|call button|place call|dial button)$""")
+
+        /** AG-1, phone test 12: an item that sends a message (its text or its description says so). */
+        @JvmStatic
+        fun isSend(it: Item): Boolean = !it.editable && (SEND.matches(norm(it.text)) || SEND.matches(norm(it.desc)))
+
+        /** AG-1, phone test 12: an item that places a call. */
+        @JvmStatic
+        fun isCall(it: Item): Boolean = !it.editable && (CALL.matches(norm(it.text)) || CALL.matches(norm(it.desc)))
 
         /** Reads read_screen's text. Lines it doesn't know are skipped. */
         fun parse(text: String): LiteScreen {
