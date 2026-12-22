@@ -305,6 +305,13 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         head.addView(sub);
         list.addView(head, full());
         setupSection();
+        // SM-1, r31 (the switch was only on the new Settings screen, which the app's Settings tab doesn't open): "Fewer
+        // checks while testing" right on this first Settings screen, the one the Settings tab and the chat open
+        app.maya.approvals.SafetyMode.load(this);
+        LinearLayout checks = card();
+        checks.addView(switchRow(this, app.maya.approvals.SafetyMode.TITLE, app.maya.approvals.SafetyMode.SUBTITLE,
+                app.maya.approvals.SafetyMode.fewerChecks(), on -> app.maya.approvals.SafetyMode.save(this, on)));
+        addCard(checks);
         LinearLayout m = card();
         boolean first = true;
         for (Object[] p : pages()) {

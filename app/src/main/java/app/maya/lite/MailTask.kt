@@ -459,6 +459,88 @@ object MailTask {
     /** What the user is told when the mail's screen couldn't be found again. */
     const val LOST = "Maya couldn't get back to the mail in Gmail (it looked for it in Gmail and in Drafts; it never writes a second copy), so it wasn't sent"
 
+    // ------------------------------------------------------------------ r31: Gmail's view, and the mail from Recents
+
+    private val FOLDER = Regex(
+        """(?iu)^(primary|social|promotions|updates|forums|important|starred|snoozed|sent|scheduled|outbox|drafts?|all mail|""" +
+            """spam|bin|trash|inbox|all inboxes|purchases|unread|chats|subscriptions|travel)(?:\s*,?\s*\d+(?:\s+(?:new|unread))?)?$""",
+    )
+
+    /** The folder an item of Gmail's menu opens ("important", "drafts"), or null when it is none. */
+    @JvmStatic
+    fun folderOf(s: LiteScreen, it: LiteScreen.Item): String? {
+        if (it.editable || !inGmail(s, it)) return null
+        for (w in listOf(it.text, it.desc)) FOLDER.matchEntire(LiteScreen.norm(w))?.let { m -> return m.groupValues[1].lowercase() }
+        return null
+    }
+
+    /** Gmail's menu of folders is open (three or more folders show). */
+    @JvmStatic
+    fun drawerOpen(s: LiteScreen): Boolean = s.items.count { folderOf(s, it) != null } >= 3
+
+    /** Folders that are Gmail's own inbox: opening one puts the view back as the user had it. */
+    private val HOME = setOf("primary", "inbox", "all inboxes")
+
+    /** Gmail's inbox in its menu: Primary, else Inbox, else All inboxes; or null. */
+    @JvmStatic
+    fun homeFolder(s: LiteScreen): LiteScreen.Item? {
+        val all = s.items.mapNotNull { i -> folderOf(s, i)?.let { i to it } }
+        return listOf("primary", "inbox", "all inboxes").firstNotNullOfOrNull { f -> all.firstOrNull { it.second == f }?.first }
+    }
+
+    /**
+     * r31 (a run left Gmail showing only "Important"): in a task that doesn't name the folder, the model never opens
+     * another folder of Gmail's menu (Primary or Inbox, which put it back, may be opened). The refusal, or null.
+     */
+    @JvmStatic
+    fun viewRefusal(task: String?, s: LiteScreen?, it: LiteScreen.Item?): String? {
+        if (s == null || it == null || !drawerOpen(s)) return null
+        val f = folderOf(s, it) ?: return null
+        if (f in HOME) return null
+        if (Regex("""(?iu)(?<![\p{L}])""" + Regex.escape(f) + """(?![\p{L}])""").containsMatchIn(task.orEmpty())) return null
+        return VIEW_REFUSAL
+    }
+
+    const val VIEW_REFUSAL = "BLOCKED by Maya: this task doesn't ask to change which mails Gmail shows, so Maya doesn't open " +
+        "another folder of Gmail's menu (nothing was tapped). Close the menu with back."
+
+    private val RECENTS_AVOID = Regex("""(?iu)(close|remove|dismiss|clear|lock|app info|split|pin|freeform|small window|uninstall)""")
+
+    /** The phone's Recents screen is in front (a launcher's window, or one called Recents / Overview). */
+    @JvmStatic
+    fun inRecents(s: LiteScreen): Boolean {
+        val f = s.front ?: return false
+        val p = f.pkg.orEmpty().lowercase()
+        val t = f.title.orEmpty().lowercase()
+        return p.contains("launcher") || p == "com.android.systemui" || t.contains("recent") || t.contains("overview")
+    }
+
+    /**
+     * r31 (Gmail keeps a mail opened by Maya's share in its own task, ComposeActivityGmailExternal; Gmail's icon then
+     * opens the inbox, not the mail): Gmail's cards on the Recents screen, best first: one that names the mail
+     * (its [subject], or Compose), then the card itself before its small icon, tappable first, lower on the screen
+     * (the card under its name). Never a close, lock or app-info button. Empty when Recents isn't in front.
+     */
+    @JvmStatic
+    fun recentsCards(s: LiteScreen, subject: String?): List<LiteScreen.Item> {
+        if (!inRecents(s)) return emptyList()
+        val subj = LiteScreen.norm(subject.orEmpty()).takeIf { it.length >= 3 }
+        val cards = s.items.filter { i ->
+            val pkg = s.windows.getOrNull(i.window)?.pkg.orEmpty()
+            val words = LiteScreen.norm(i.text + " " + i.desc)
+            !i.editable && !pkg.startsWith(LiteScreen.OWN) && !pkg.startsWith(GMAIL) && !RECENTS_AVOID.containsMatchIn(words) &&
+                (LiteScreen.norm(i.text).startsWith("gmail") || LiteScreen.norm(i.desc).startsWith("gmail") ||
+                    (subj != null && words.contains(subj)) || (words.contains("compose") && words.contains("gmail")))
+        }
+        fun names(i: LiteScreen.Item): Boolean {
+            val w = LiteScreen.norm(i.text + " " + i.desc)
+            return (subj != null && w.contains(subj)) || w.contains("compose")
+        }
+        fun icon(i: LiteScreen.Item): Boolean = i.vid.contains("icon", true) || i.cls.contains("Image", true)
+        return cards.sortedWith(compareByDescending<LiteScreen.Item> { names(it) }.thenBy { icon(it) }
+            .thenByDescending { it.clickable }.thenByDescending { it.y })
+    }
+
     // ------------------------------------------------------------------ Google Keep's note screen
 
     /** On Keep's screen: its title box (hint or words "Title"), or null. */
@@ -466,6 +548,20 @@ object MailTask {
     fun keepTitleBox(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
         it.editable && !keepSearch(it) && (LiteScreen.norm(it.hint) == "title" || LiteScreen.norm(it.desc) == "title" || it.vid.endsWith("editable_title") ||
             ("hint" in it.flags && LiteScreen.norm(it.text) == "title"))
+    }
+
+    /**
+     * r31: on Keep's note screen, its words box (id edit_note_text, hint or description "Note"; else the first box in
+     * Keep's window that is neither the title box nor the search box), or null.
+     */
+    @JvmStatic
+    fun keepBodyBox(s: LiteScreen): LiteScreen.Item? {
+        val title = keepTitleBox(s)
+        val boxes = s.items.filter {
+            it.editable && !keepSearch(it) && it !== title && s.windows.getOrNull(it.window)?.pkg?.startsWith(KEEP) == true
+        }
+        return boxes.firstOrNull { it.vid.endsWith("edit_note_text") || LiteScreen.norm(it.hint) == "note" || LiteScreen.norm(it.desc) == "note" }
+            ?: boxes.firstOrNull()
     }
 
     private val KEEP_SAVE = setOf("save", "done", "add", "add note", "save note", "add to keep", "ok")

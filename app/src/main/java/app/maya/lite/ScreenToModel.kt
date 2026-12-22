@@ -38,15 +38,27 @@ object ScreenToModel {
     fun wanted(kind: String?, web: Boolean, refused: Boolean, off: Boolean): Boolean =
         ON && !off && !web && !refused && kind != null && kind !in NO_CHANGE
 
-    /** The base64 JPEG in the tool's answer, or null (none, an error, or too large). */
+    /**
+     * The base64 JPEG in the tool's answer, or null (none, an error, or too large). r31 (memory): checked in place and
+     * copied once (no trimmed copies of a picture-sized string).
+     */
     @JvmStatic
     fun picture(answer: String?): String? {
-        val a = answer?.trim() ?: return null
-        if (!a.startsWith(IMAGE_PREFIX)) return null
-        val b = a.substring(IMAGE_PREFIX.length).trim()
-        if (b.isEmpty() || b.length > MAX_BASE64) return null
-        if (b.any { !(it.isLetterOrDigit() || it == '+' || it == '/' || it == '=') }) return null
-        return b
+        val a = answer ?: return null
+        var start = 0
+        while (start < a.length && a[start].isWhitespace()) start++
+        if (!a.startsWith(IMAGE_PREFIX, start)) return null
+        start += IMAGE_PREFIX.length
+        var end = a.length
+        while (end > start && a[end - 1].isWhitespace()) end--
+        while (start < end && a[start].isWhitespace()) start++
+        val n = end - start
+        if (n <= 0 || n > MAX_BASE64) return null
+        for (i in start until end) {
+            val c = a[i]
+            if (!((c in 'A'..'Z') || (c in 'a'..'z') || (c in '0'..'9') || c == '+' || c == '/' || c == '=')) return null
+        }
+        return if (start == 0 && end == a.length) a else a.substring(start, end)
     }
 
     /** The picture as the request's data: URL. */

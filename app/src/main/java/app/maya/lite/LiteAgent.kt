@@ -255,6 +255,7 @@ class LiteAgent(
         // MA-5: the planner said it is a mini app (words Maya's own rules didn't catch)
         if (writer != null && plan?.job == Planner.Job.MINI_APP) return miniAppTask(task)
         val steps = mutableListOf<LitePrompt.Step>()
+        history = steps
         // AG-1, AP-1, phone test 21 r24 (the model filled only Gmail's To box and pressed Enter there): a mail to an
         // address the user typed is opened by Maya itself before the first model step, To, Subject and the words filled
         // in by Android's mailto: link (ACTION_SENDTO to Gmail); the model goes on from there
@@ -371,6 +372,9 @@ class LiteAgent(
                     // AG-1, r28 (item 6): before the run ends, the user is asked about each step the screen didn't confirm
                     if (!web) askAboutUnclear(all = true)
                     if (stopped()) return stop()
+                    // r31: a Keep note the model typed is checked in Keep's saved note before the run is judged
+                    proveTypedKeepNote()
+                    if (stopped()) return stop()
                     // AG-1, phone test 22: a mail whose steps before Send are settled is sent before the run ends
                     sendWhenDue()?.let { o ->
                         if (stopped()) return stop()
@@ -480,7 +484,7 @@ class LiteAgent(
                 // AG-1, r28: a step of a part the checklist shows done isn't done again ("Already done: … Go on with: …")
                 val doneNo = if (opened == null) doneRefusal(action) else null
                 val msgNo = if (opened == null) doneNo ?: messageRefusal(action, target, sendTap, typedBefore) ?: phoneRefusal(action, target)
-                    ?: pictureAgainRefusal(target) ?: noteRefusal(target) else null
+                    ?: pictureAgainRefusal(target) ?: noteRefusal(target) ?: gmailViewRefusal(target) else null
                 // AP-1, phone test 23: was a call showing before this step (then a call after it isn't Maya's doing)
                 val callBefore = !web && screen?.let { callShowing(it) } == true
                 val stepStart = System.currentTimeMillis() // SM-1: a call approved after this is the user's
@@ -513,8 +517,11 @@ class LiteAgent(
                 // AG-1, phone test 20: a note task's words typed in the notes app (the answer says only what was made)
                 if (action.kind == "type" && !out.failed && !web && loop == null && NoteTask.applies(task) &&
                     NoteTask.typedIt(task, action.args.optString("text"))) {
-                    noteMade = true
                     noteApp = screen?.front?.pkg ?: currentApp
+                    // r31: in Keep only the saved note proves it (proveTypedKeepNote); another notes app as before
+                    noteTyped = true
+                    keepSeen = null
+                    if (keepApp(noteApp)) noteMade = false else noteMade = true
                 }
                 stepLine(action, out, target)?.let { stepLines += it }
                 if (loop == null && rkey != null) {
@@ -699,6 +706,10 @@ class LiteAgent(
             model(messages)
         }
     }
+
+    /** r31: the run's step history (tests: it holds words only, never picture data). */
+    private var history: List<LitePrompt.Step> = emptyList()
+    val stepHistory: List<LitePrompt.Step> get() = history
 
     /** AG-1, r28: pictures are off for this run (the model can't read them). */
     private var imagesOff = false
@@ -1896,8 +1907,10 @@ class LiteAgent(
      * Google Keep's note screen, opened by a share: the title typed where Keep left it empty, then saved (Keep's Save,
      * else Back). Null when the screen closed (saved); else why not.
      */
-    private fun saveKeepNote(title: String): Outcome? {
+    private fun saveKeepNote(title: String, body: String = ""): Outcome? {
         var typed = title.isEmpty()
+        // r31 (Keep kept only the title, the words were lost): the words checked in Keep's words box, typed there once
+        var bodyTyped = body.isBlank() || LiteScreen.norm(body) == LiteScreen.norm(title)
         var saveTapped = false
         var backs = 0
         var waited = 0
@@ -1925,6 +1938,14 @@ class LiteAgent(
                     continue
                 }
             }
+            if (!bodyTyped) {
+                bodyTyped = true
+                val words = MailTask.keepBodyBox(s)
+                if (words != null && !NoteTask.editorHolds(s, NoteTask.KeepNote("", body))) {
+                    use(QuickTools.TYPE, JSONObject().put("element", words.id).put("text", body))
+                    continue
+                }
+            }
             val save = if (saveTapped) null else MailTask.keepSaveButton(s)
             if (save != null) {
                 saveTapped = true
@@ -1946,18 +1967,65 @@ class LiteAgent(
         return null
     }
 
-    /** Is the note [title] in Keep's list (Keep opened, the title looked for)? */
-    private fun keepListShows(title: String): Boolean {
-        var seen = false
-        if (title.isNotEmpty() && !openApp("Keep Notes").failed) {
-            seen = readUntil(1) { it.shows(title) }.shows(title)
-            if (!seen) {
-                val f = use(QuickTools.FIND, JSONObject().put("text", title))
-                seen = !stepFailed(f) && !f.trim().startsWith("NOT FOUND") && look().shows(title)
-            }
+    /**
+     * r31: the saved note as Keep shows it, read after the note screen closed (never the open editor): Keep opened, the
+     * note looked for in its list by its title (or words), and its own words looked for on its card; where the card
+     * doesn't show them, the note is opened, its words box read, and Back pressed (nothing is typed or changed).
+     */
+    private fun keepSavedCheck(note: NoteTask.KeepNote): NoteTask.ListCheck {
+        val name = note.name
+        if (name.isEmpty() || openApp("Keep Notes").failed) return NoteTask.ListCheck(false, false)
+        var s = readUntil(1) { NoteTask.listShows(it, note).title }
+        if (!NoteTask.listShows(s, note).title) {
+            val f = use(QuickTools.FIND, JSONObject().put("text", name))
+            if (stepFailed(f) || f.trim().startsWith("NOT FOUND")) return NoteTask.ListCheck(false, false)
+            s = look()
         }
-        return seen
+        val seen = NoteTask.listShows(s, note)
+        if (!seen.title || seen.text) return seen
+        val card = NoteTask.noteCard(s, note) ?: return seen
+        if (tapItem(card).let { it.failed || it.denied }) return seen
+        val opened = readUntil(2) { MailTask.keepEditor(it) }
+        val holds = NoteTask.editorHolds(opened, note)
+        if (MailTask.keepEditor(opened)) {
+            use(QuickTools.PRESS, JSONObject().put("button", "back"))
+            pause(800)
+        }
+        return NoteTask.ListCheck(true, holds)
     }
+
+    /** r31: what Maya's own look at the saved Keep note found (null: not looked yet). */
+    private var keepSeen: NoteTask.ListCheck? = null
+
+    /** r31: the note's words were typed by a model step in Keep (only Keep's saved note proves it made). */
+    private var noteTyped = false
+
+    /**
+     * r31 (phone runs 25/26: the model loop typed the words 8 times, Keep kept only the title, and the summary said the
+     * words were added): a Keep note typed by the model's steps counts as made only once Keep's saved note shows it:
+     * the note screen closed (Back saves it), then [keepSavedCheck]. Not again unless the model typed since.
+     */
+    private fun proveTypedKeepNote() {
+        if (!noteTyped || web || stopped() || screenGone || keepSeen != null) return
+        if (!keepApp(noteApp ?: currentApp)) return
+        val note = NoteTask.keepNote(task) ?: return
+        var s = look()
+        var backs = 0
+        while (MailTask.keepEditor(s) && backs++ < 3 && !stopped()) {
+            use(QuickTools.PRESS, JSONObject().put("button", "back"))
+            pause(800)
+            s = look()
+        }
+        if (stopped()) return
+        val seen = keepSavedCheck(note)
+        keepSeen = seen
+        noteMade = seen.title && seen.text
+        val key = "keep:" + LiteScreen.norm(note.name)
+        if (noteMade) ledger.ok(key, "The Keep note") else if (seen.title) ledger.unsure(key, "The Keep note", "its words aren't in the saved note")
+        noteApp = MailTask.KEEP
+    }
+
+    private fun keepApp(app: String?): Boolean = app?.lowercase()?.contains("keep") == true
 
     /**
      * AG-1, phone test 21 r24 ("Make a note in Google Keep: Maya test 21": the model typed the title into Keep's search
@@ -2013,26 +2081,40 @@ class LiteAgent(
 
     private fun keepTextTask(task: String) {
         try {
-            val title = NoteTask.keepTitle(task) ?: return finish(NoteTask.keepAnswer(task, saved = false, seen = false))
-            val body = NoteTask.keepBody(task) ?: title
+            // r31: the title and the words as the task gives them ("titled X with the text Y"), both shared to Keep
+            val note = NoteTask.keepNote(task) ?: return finish(NoteTask.keepAnswer(task, saved = false, seen = false))
             toUserScreen("the note is made on the user's screen, where they see it")?.let { return stop() }
-            emit(event("maya_step").put("text", "Making a Keep note: $title."))
-            val r = use(QuickTools.KEEP_TEXT, JSONObject().put("title", title).put("text", body))
+            emit(event("maya_step").put("text", "Making a Keep note: ${note.name}."))
+            val r = use(QuickTools.KEEP_TEXT, JSONObject().put("title", note.title).put("text", note.body))
             if (stopped()) return stop()
             if (stepFailed(r)) return finish(NoteTask.keepAnswer(task, saved = false, seen = false, why = plain(r)))
             currentApp = "Keep"
             sawApp = true
-            val failed = saveKeepNote(title)
+            val failed = saveKeepNote(note.title, note.body)
             if (stopped()) return stop()
             if (failed != null) return finish(NoteTask.keepAnswer(task, saved = false, seen = false, why = plain(failed.text)))
-            val seen = keepListShows(title)
+            // r31: made only when Keep's saved note shows the title and the words (read from Keep's list, not the editor)
+            val seen = keepSavedCheck(note)
             if (stopped()) return stop()
-            noteMade = seen
+            keepSeen = seen
+            noteMade = seen.title && seen.text
             noteApp = MailTask.KEEP
-            finish(NoteTask.keepAnswer(task, saved = true, seen = seen))
+            finish(NoteTask.keepAnswer(task, saved = true, seen = seen.title, textSeen = seen.text))
         } catch (e: Exception) {
             if (stopped()) stop() else fail(e.message ?: "The note step stopped with an error.")
         }
+    }
+
+    /**
+     * r31: another folder of Gmail's menu isn't opened by a model step in a task that doesn't name it ([MailTask.viewRefusal]);
+     * one that is opened is put back at the end ([restoreGmailView]).
+     */
+    private fun gmailViewRefusal(target: LiteScreen.Item?): String? {
+        if (web || target == null) return null
+        val s = screen ?: return null
+        val no = MailTask.viewRefusal(task, s, target)
+        if (no == null && MailTask.drawerOpen(s) && MailTask.folderOf(s, target) != null) gmailViewChanged = true
+        return no
     }
 
     /** AG-1, phone test 20: a note task: Archive, Delete, Pin and other notes aren't tapped ([NoteTask]). */
@@ -2958,6 +3040,10 @@ class LiteAgent(
     private fun backToMail(): Boolean {
         if (mailTo == null) return MailTask.composeOpen(screen ?: look())
         if (MailTask.ourMailOpen(look(), mailSubject)) return true
+        // r31 (phone runs 25/26: after the Keep note Gmail's icon opened its inbox, the mail stayed in Recents and was
+        // never sent): Gmail keeps the mail Maya opened by its share in a task of its own, so it is brought back from the
+        // phone's Recents screen first, before Gmail's icon (which would also put Gmail's inbox above that card)
+        if (mailFromRecents()) return true
         openApp("Gmail")
         if (MailTask.ourMailOpen(readUntil(2) { MailTask.ourMailOpen(it, mailSubject) }, mailSubject)) return true
         // AG-1, phone test 24: the same mail from Drafts; a new mail is never written again (no second copy, no
@@ -2974,6 +3060,74 @@ class LiteAgent(
 
     /** AG-1, phone test 23/24: how often Drafts was tried in this run (twice at most). */
     private var draftTries = 0
+
+    /** r31: how often the mail was looked for on the Recents screen in this run (twice at most). */
+    private var recentsTries = 0
+
+    /**
+     * r31: the mail back from the phone's Recents screen: Recents, then Gmail's card (the one naming the mail first; at
+     * most three cards, Recents opened again for each), until this run's mail shows with its Send. Nothing is closed
+     * or swiped away there. When none brings it back, Recents is left with Back. True when the mail is open.
+     */
+    private fun mailFromRecents(): Boolean {
+        if (web || recentsTries >= 2 || stopped()) return false
+        recentsTries++
+        var tried = 0
+        while (tried < 3 && !stopped()) {
+            if (stepFailed(use(QuickTools.PRESS, JSONObject().put("button", "recents")))) return false
+            pause(900)
+            val s = look()
+            val card = MailTask.recentsCards(s, mailSubject).getOrNull(tried)
+            if (card == null) {
+                if (MailTask.inRecents(s)) use(QuickTools.PRESS, JSONObject().put("button", "back"))
+                pause(600)
+                return false
+            }
+            tried++
+            if (tapItem(card).let { it.failed || it.denied }) break
+            val m = readUntil(2) { MailTask.ourMailOpen(it, mailSubject) }
+            if (MailTask.ourMailOpen(m, mailSubject)) {
+                emit(event("maya_step").put("text", "Back in the mail in Gmail (from the phone's recent apps)."))
+                return true
+            }
+            // (a card's small menu, or another Gmail window: closed with Back before the next look)
+            if (MailTask.inRecents(m)) {
+                use(QuickTools.PRESS, JSONObject().put("button", "back"))
+                pause(600)
+            }
+        }
+        if (MailTask.inRecents(look())) use(QuickTools.PRESS, JSONObject().put("button", "back"))
+        return false
+    }
+
+    /** r31: Maya (or a model step) opened another folder of Gmail's menu in this run: Primary is put back at the end. */
+    private var gmailViewChanged = false
+
+    /**
+     * r31 (a run left Gmail showing only "Important"): Gmail's view as the user had it: when this run opened Drafts,
+     * Sent or another folder, Gmail's menu and Primary (else Inbox) at the end. Never on the mail's own screen.
+     */
+    private fun restoreGmailView() {
+        if (!gmailViewChanged || web || stopped() || screenGone) return
+        gmailViewChanged = false
+        var s = look()
+        if (s.front?.pkg?.startsWith(MailTask.GMAIL) != true) {
+            if (openApp("Gmail").failed) return
+            s = readUntil(1) { MailTask.drawerButton(it) != null }
+        }
+        if (s.front?.pkg?.startsWith(MailTask.GMAIL) != true || MailTask.composeOpen(s)) return
+        val drawer = MailTask.drawerButton(s) ?: return
+        if (tapItem(drawer).let { it.failed || it.denied }) return
+        val menu = readUntil(2) { MailTask.homeFolder(it) != null }
+        val home = MailTask.homeFolder(menu)
+        if (home == null) {
+            use(QuickTools.PRESS, JSONObject().put("button", "back"))
+            return
+        }
+        if (tapItem(home).let { it.failed || it.denied }) return
+        pause(600)
+        emit(event("maya_step").put("text", "Put Gmail back on " + (MailTask.folderOf(menu, home)?.replaceFirstChar { it.uppercase() } ?: "Primary") + "."))
+    }
 
     /**
      * Phone test 24: how often this run's mail was opened in a second editor (from Drafts) or put back in Drafts: Gmail
@@ -2995,7 +3149,9 @@ class LiteAgent(
         val drawer = MailTask.drawerButton(s) ?: return null
         if (tapItem(drawer).let { it.failed || it.denied }) return null
         pause(800)
-        val folder = pick(look()) ?: return null
+        // r31: the menu read once it has opened (a tap while it slides in can land on the folder beside it)
+        val folder = pick(readUntil(2) { pick(it) != null }) ?: return null
+        gmailViewChanged = true
         if (tapItem(folder).let { it.failed || it.denied }) return null
         pause(800)
         s = look()
@@ -3074,7 +3230,8 @@ class LiteAgent(
             val drawer = MailTask.drawerButton(s) ?: return false
             if (tapItem(drawer).let { it.failed || it.denied }) return false
             pause(800)
-            val drafts = MailTask.draftsItem(look()) ?: return false
+            val drafts = MailTask.draftsItem(readUntil(2) { MailTask.draftsItem(it) != null }) ?: return false
+            gmailViewChanged = true
             if (tapItem(drafts).let { it.failed || it.denied }) return false
             s = readUntil(2) { MailTask.draftRow(it, mailSubject, mailBody) != null }
             row = runRows(s).firstOrNull() ?: MailTask.draftRow(s, mailSubject, mailBody) ?: return false
@@ -3145,6 +3302,7 @@ class LiteAgent(
         val bar = if (noticed || MailTask.sentNotice(after)) " and Gmail showed its Sent notice" else ""
         val proof = if (inSent) "it shows in Gmail's Sent folder" else "its mail screen closed after Send$bar"
         discardLeftoverDrafts()
+        restoreGmailView()
         return Outcome(READ_MARK + "Sent the mail to $who from Gmail ($proof).", sent = true)
     }
 
@@ -3221,7 +3379,7 @@ class LiteAgent(
             if (!o.denied) keepKey?.let { ledger.failed(it, keepLabel, plain(o.text)) }
             return o
         }
-        val seen = keepListShows(title)
+        val seen = keepSavedCheck(NoteTask.KeepNote(title, title)).title
         // AG-1, r28: the note counts as saved only when Keep's list shows it (Maya's own check); otherwise it is
         // unconfirmed: one more try, then the user is asked
         if (seen || title.isEmpty()) {
@@ -4658,7 +4816,14 @@ class LiteAgent(
         var text = one?.let { forModelText(it) }
             ?: forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
         // AG-1, phone test 20: a note task says only what Maya made, never the model's words or the screen's other text
-        if (table.isEmpty() && log.isEmpty && noteMade && NoteTask.applies(task)) text = NoteTask.answer(task, true, noteApp ?: currentApp)
+        // r31: Gmail's view put back where this run changed it; a Keep note's answer only from Maya's look at the saved
+        // note (title and words), never the editor
+        if (table.isEmpty()) restoreGmailView()
+        if (table.isEmpty()) proveTypedKeepNote()
+        val kept = keepSeen
+        if (table.isEmpty() && log.isEmpty && kept != null && NoteTask.applies(task))
+            text = NoteTask.keepAnswer(task, saved = true, seen = kept.title, textSeen = kept.text)
+        else if (table.isEmpty() && log.isEmpty && noteMade && NoteTask.applies(task)) text = NoteTask.answer(task, true, noteApp ?: currentApp)
         if (!table.isEmpty()) {
             // AG-1, phone test 17: the bio (name, what it is, key specs) above the table, the store pages' pictures after
             // AG-1, phone test 18: first Maya's own line from the rows (cheapest exact match, or the closest ones)

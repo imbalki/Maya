@@ -258,8 +258,31 @@ Rules:
     /** AG-1: the model's running notes are kept up to this many characters. */
     const val NOTES_CHARS = 1200
 
-    /** One step taken: what the model answered (its JSON) and what happened. */
-    data class Step(val action: String, val result: String)
+    /**
+     * One step taken: what the model answered (its JSON) and what happened. r31 (memory on a 4 GB phone rose from 156 to
+     * 330-415 MB over long runs): a step keeps words only, never picture data (a base64 run or a data: URL is replaced
+     * by [PICTURE_LEFT_OUT]; only the newest screen picture goes to the model, with its request), and a long result is
+     * kept as its start and its end ([STEP_CHARS] at most; the model reads far less of it).
+     */
+    class Step(action: String, result: String) {
+        val action: String = StepText.keep(action, STEP_CHARS)
+        val result: String = StepText.keep(result, STEP_CHARS)
+
+        fun copy(action: String = this.action, result: String = this.result): Step = Step(action, result)
+
+        operator fun component1(): String = action
+        operator fun component2(): String = result
+
+        override fun equals(other: Any?): Boolean = other is Step && other.action == action && other.result == result
+        override fun hashCode(): Int = action.hashCode() * 31 + result.hashCode()
+        override fun toString(): String = "Step(action=$action, result=$result)"
+    }
+
+    /** r31: what one step keeps of a result at most (characters). */
+    const val STEP_CHARS = 6000
+
+    /** r31: what stands in a step for picture data. */
+    const val PICTURE_LEFT_OUT = "[picture left out]"
 
     /**
      * The request's messages as (role, text): the system prompt, the task, the newest [KEEP_STEPS] steps (results

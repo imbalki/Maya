@@ -4854,12 +4854,14 @@ final class Tools {
      * (its words are enough). Low memory or any error: none, the request goes with words only.
      */
     private String modelView(JSONObject a) {
+        // r31 (memory rose to 330-415 MB in long runs on a 4 GB phone): every picture made here is let go in finally,
+        // whatever happens (a whole screen is about 10 MB of native memory), and the JPEG is encoded to text once
+        Bitmap full = null, small = null, safe = null;
         try {
             if (Background.onFor(svc, screenKey())) return "NONE: the task is on Maya's hidden screen";
             if (Triggers.locked(svc)) return "NONE: the phone is locked";
             ShotRedact.Reading before = ShotRedact.read(svc, Display.DEFAULT_DISPLAY);
             if (app.maya.lite.ShotMask.placeholder(before.secret, before.readable)) return "NONE: a private screen";
-            Bitmap full;
             try {
                 full = grabScreen();
             } catch (IllegalStateException e) { // too soon after the step picture: once more, a second later
@@ -4868,26 +4870,34 @@ final class Tools {
                 full = grabScreen();
             }
             ShotRedact.Reading after = ShotRedact.read(svc, Display.DEFAULT_DISPLAY);
-            if (app.maya.lite.ShotMask.placeholder(after.secret, after.readable)) {
-                full.recycle();
-                return "NONE: a private screen";
-            }
+            if (app.maya.lite.ShotMask.placeholder(after.secret, after.readable)) return "NONE: a private screen";
             int width = Math.max(240, Math.min(1080, a.optInt("width", app.maya.lite.ScreenToModel.WIDTH)));
             int quality = Math.max(30, Math.min(90, a.optInt("quality", app.maya.lite.ScreenToModel.QUALITY)));
             float scale = Math.min(1f, (float) width / full.getWidth());
-            Bitmap small = scale < 1f
+            small = scale < 1f
                     ? Bitmap.createScaledBitmap(full, Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true)
                     : full;
-            if (small != full) full.recycle(); // (at once: a whole screen is about 10 MB)
+            if (small != full) {
+                full.recycle(); // (at once: a whole screen is about 10 MB)
+                full = null;
+            }
             List<app.maya.lite.ShotMask.Item> items = new ArrayList<>(before.items);
             items.addAll(after.items);
-            Bitmap safe = ShotRedact.redact(small, items, scale, true);
-            ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+            safe = ShotRedact.redact(small, items, scale, true); // (recycles small itself when it makes a copy)
+            if (safe != small && small.isRecycled()) small = null;
+            ByteArrayOutputStream jpg = new ByteArrayOutputStream(96 * 1024);
             safe.compress(Bitmap.CompressFormat.JPEG, quality, jpg);
             safe.recycle();
-            return app.maya.lite.ScreenToModel.IMAGE_PREFIX + Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP);
+            safe = null;
+            byte[] bytes = jpg.toByteArray();
+            jpg = null;
+            return app.maya.lite.ScreenToModel.IMAGE_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP);
         } catch (Throwable t) { // (low memory, the screen gone meanwhile: this request goes with words only)
             return "NONE: " + t.getClass().getSimpleName();
+        } finally {
+            if (safe != null && !safe.isRecycled()) safe.recycle();
+            if (small != null && !small.isRecycled()) small.recycle();
+            if (full != null && !full.isRecycled()) full.recycle();
         }
     }
 

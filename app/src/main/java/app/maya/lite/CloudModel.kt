@@ -52,7 +52,11 @@ class CloudModel(
             if (!key.isNullOrBlank()) con.setRequestProperty("Authorization", "Bearer $key")
             if (base.contains("openrouter.ai")) con.setRequestProperty("X-Title", "Maya")
             val openRouter = base.contains("openrouter.ai")
-            con.outputStream.use { it.write(body(model, messages, openRouter, maxTokens, image).toByteArray()) }
+            // r31 (memory): the request is made once as bytes and streamed out at its known length, so the connection keeps no
+            // second copy of it (with a picture it is the largest thing a step holds); nothing of it is kept afterwards
+            val bytes = body(model, messages, openRouter, maxTokens, image).toByteArray(Charsets.UTF_8)
+            con.setFixedLengthStreamingMode(bytes.size)
+            con.outputStream.use { it.write(bytes) }
             clock?.requestSent(LitePrompt.tokens(messages.joinToString("\n") { it.second }),
                 LitePrompt.tokens(messages.firstOrNull { it.first == "system" }?.second.orEmpty()))
             val code = con.responseCode

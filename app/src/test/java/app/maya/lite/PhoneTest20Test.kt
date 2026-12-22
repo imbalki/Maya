@@ -303,6 +303,8 @@ class PhoneTest20Test {
         val p = Phone(keepList)
         p.on["tap"] = { a -> if (a.optInt("element", -1) == 2) p.screen = keepEditor; "Tapped." }
         p.on["type"] = { "Typed." }
+        // r31: a note typed by the model counts as made only once Keep's list shows it (Back saves it there)
+        p.on["press"] = { p.screen = keepList + "\n[3] TextView \"Maya test 20\" vid=\"index_note_title\" @360,600 {click}"; "Pressed back." }
         val q = ArrayDeque(listOf(
             """{"action":"tap","id":1}""", // another (pinned) note
             """{"action":"tap","id":2}""", // New text note
