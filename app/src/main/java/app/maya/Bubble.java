@@ -222,6 +222,15 @@ final class Bubble implements ChatHub.Listener {
     private boolean tabbed, tabPending;
     /** PC-6: the status line that showed when it tucked in (the same line again doesn't bring it out). */
     private String tabbedText;
+    /**
+     * Phone test 19 (Croma): tucked, the bubble's window was wider than the sliver you could see, and a tap on the
+     * pop-up's X near the edge opened the chat. Tucked now, the window holds only this tab, exactly its size.
+     */
+    private FrameLayout tabView;
+    /** Phone test 19: the page's own pop-ups and close buttons (MayaService.pagePopups), read when it shows again. */
+    private java.util.List<app.maya.ui.BubbleDodge.Box> pageObstacles = java.util.Collections.emptyList();
+    /** Phone test 19: the panel was opened from the tab (or while tucked): closed, it goes back to the tab. */
+    private boolean tabbedBeforeExpand, openedFromTab;
     /** PC-6: where the bubble sits now (its home spot, or the one it moved to out of the way). */
     private app.maya.ui.BubbleDodge.Spot shownSpot;
     /**
@@ -348,6 +357,7 @@ final class Bubble implements ChatHub.Listener {
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
         root.addView(collapsed);
+        root.addView(tabView, tabParams());
         applyCollapsedParams();
         createArcs();
         createDismissTarget();
@@ -521,6 +531,7 @@ final class Bubble implements ChatHub.Listener {
         });
 
         face.setOnTouchListener(new DragListener());
+        buildTab();
     }
 
     private void buildPanel() {
@@ -1062,17 +1073,31 @@ final class Bubble implements ChatHub.Listener {
         app.maya.ui.BubbleDodge.Box area = dodgeArea();
         int[] size = collapsedSize();
         app.maya.ui.BubbleDodge.Spot home = app.maya.ui.BubbleDodge.home(pos[0] != 0, pos[1], area, size[1]);
-        app.maya.ui.BubbleDodge.Spot spot = obstacles.isEmpty() ? home
-                : app.maya.ui.BubbleDodge.place(home, size[0], size[1], dp(6), area, obstacles, dp(12));
-        shownSpot = spot;
-        boolean right = spot.getRight();
-        lp.width = WindowManager.LayoutParams.WRAP_CONTENT;
-        lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
-        // Anchor to the nearest edge so the status pill grows toward the middle of the screen.
-        lp.gravity = Gravity.TOP | (right ? Gravity.END : Gravity.START);
-        collapsed.setLayoutDirection(right ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        lp.x = tabbed ? -tabHidden() : dp(6);
-        lp.y = spot.getTop(); // (screen pixels: laid out in the screen)
+        java.util.List<app.maya.ui.BubbleDodge.Box> obs = allObstacles();
+        app.maya.ui.BubbleDodge.Spot spot = obs.isEmpty() ? home
+                : app.maya.ui.BubbleDodge.place(home, size[0], size[1], dp(6), area, obs, dp(12));
+        if (tabbed) { // phone test 19: the window is exactly the tab you see, flush with the edge, out of the way too
+            int tw = dp(app.maya.ui.BubbleDodge.TAB_W_DP), th = dp(app.maya.ui.BubbleDodge.TAB_H_DP);
+            spot = app.maya.ui.BubbleDodge.placeTab(spot, size[1] / 2, tw, th, area, obs, dp(12));
+            shownSpot = spot;
+            styleTab(spot.getRight());
+            lp.width = tw;
+            lp.height = th;
+            lp.gravity = Gravity.TOP | (spot.getRight() ? Gravity.END : Gravity.START);
+            collapsed.setLayoutDirection(spot.getRight() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            lp.x = 0;
+            lp.y = spot.getTop();
+        } else {
+            shownSpot = spot;
+            boolean right = spot.getRight();
+            lp.width = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            // Anchor to the nearest edge so the status pill grows toward the middle of the screen.
+            lp.gravity = Gravity.TOP | (right ? Gravity.END : Gravity.START);
+            collapsed.setLayoutDirection(right ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            lp.x = dp(6);
+            lp.y = spot.getTop(); // (screen pixels: laid out in the screen)
+        }
         lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -1083,7 +1108,30 @@ final class Bubble implements ChatHub.Listener {
     /** PC-6: where the bubble may sit: the screen's width, between the status bar and the navigation bar. */
     private app.maya.ui.BubbleDodge.Box dodgeArea() {
         Rect u = usable();
-        return new app.maya.ui.BubbleDodge.Box(0, u.top + dp(4), screen().width(), u.bottom - dp(4));
+        // phone test 19: clear of the app's top and bottom bars too (tucked at the top left, it sat on Chrome's Home)
+        int bar = dp(app.maya.ui.BubbleDodge.BAR_DP);
+        if (u.height() < 4 * bar) bar = dp(4); // (a short landscape screen: room first)
+        return new app.maya.ui.BubbleDodge.Box(0, u.top + bar, screen().width(), u.bottom - bar);
+    }
+
+    /** Phone test 19: what the bubble keeps clear of: other apps' windows, the keyboard, and the page's pop-ups. */
+    private java.util.List<app.maya.ui.BubbleDodge.Box> allObstacles() {
+        if (pageObstacles.isEmpty()) return obstacles;
+        java.util.List<app.maya.ui.BubbleDodge.Box> all = new java.util.ArrayList<>(obstacles);
+        all.addAll(pageObstacles);
+        return all;
+    }
+
+    /** Phone test 19: would the whole bubble, placed out of the way, be clear of everything near it now? */
+    private boolean spotClear() {
+        int[] pos = Prefs.bubblePos(svc);
+        app.maya.ui.BubbleDodge.Box area = dodgeArea();
+        int[] size = collapsedSize();
+        java.util.List<app.maya.ui.BubbleDodge.Box> obs = allObstacles();
+        if (obs.isEmpty()) return true;
+        app.maya.ui.BubbleDodge.Spot home = app.maya.ui.BubbleDodge.home(pos[0] != 0, pos[1], area, size[1]);
+        app.maya.ui.BubbleDodge.Spot spot = app.maya.ui.BubbleDodge.place(home, size[0], size[1], dp(6), area, obs, dp(12));
+        return app.maya.ui.BubbleDodge.isClear(spot, size[0], size[1], dp(6), area, obs, dp(12));
     }
 
     /** PC-6: the collapsed bubble's size (face, and its status line when that shows). */
@@ -1096,10 +1144,31 @@ final class Bubble implements ChatHub.Listener {
         return new int[]{Math.max(dp(60), collapsed.getMeasuredWidth()), Math.max(dp(60), collapsed.getMeasuredHeight())};
     }
 
-    /** PC-6: how much of the bubble goes past its edge as a tab. */
-    private int tabHidden() {
-        int w = bubbleFrame != null && bubbleFrame.getWidth() > 0 ? bubbleFrame.getWidth() : dp(82);
-        return Math.round(w * (1f - app.maya.ui.BubbleDodge.TAB_SHOWN)) - dp(6);
+    /** Phone test 19: the tab fills its window (which is exactly its size). */
+    private FrameLayout.LayoutParams tabParams() {
+        return new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+    }
+
+    /** Phone test 19: the tab, rounded on the side toward the middle of the screen. */
+    private void styleTab(boolean right) {
+        if (tabView == null) return;
+        GradientDrawable d = new GradientDrawable();
+        float r = dp(10);
+        d.setCornerRadii(right ? new float[]{r, r, 0, 0, 0, 0, r, r} : new float[]{0, 0, r, r, r, r, 0, 0});
+        d.setColor(Ui.ACCENT);
+        d.setAlpha(215);
+        tabView.setBackground(d);
+    }
+
+    /** Phone test 19: the window shows the tab alone (tucked) or the bubble alone. */
+    private void showTabNow(boolean tab) {
+        if (tabView == null) return;
+        bubbleFrame.animate().cancel();
+        bubbleFrame.setTranslationX(0f);
+        bubbleFrame.setAlpha(1f);
+        if (tab) pill.setVisibility(View.GONE);
+        collapsed.setVisibility(tab ? View.GONE : View.VISIBLE);
+        tabView.setVisibility(tab ? View.VISIBLE : View.GONE);
     }
 
     /**
@@ -1113,6 +1182,7 @@ final class Bubble implements ChatHub.Listener {
         if (kbChanged) applyEnabled(); // "Hide while typing"
         if (obs.equals(obstacles)) return;
         obstacles = obs;
+        pageObstacles = java.util.Collections.emptyList(); // (read again when it next shows: the page changed too)
         redodge();
     }
 
@@ -1167,7 +1237,10 @@ final class Bubble implements ChatHub.Listener {
         root.postDelayed(tabIdle, app.maya.ui.BubbleDodge.IDLE_TAB_MS);
     }
 
-    /** PC-6: half the bubble slides past its edge and fades a little; only the part left on the screen takes touches. */
+    /**
+     * PC-6: the bubble slides to its edge and fades into a thin tab; phone test 19: the window then shrinks to exactly
+     * that tab, so only what you can see takes touches.
+     */
     private void tuckIn() {
         tabPending = false;
         if (tabbed || !canTab()) return;
@@ -1178,31 +1251,90 @@ final class Bubble implements ChatHub.Listener {
         tabbed = true;
         tabbedText = pill.getVisibility() == View.VISIBLE ? pill.getText().toString() : null;
         pill.setVisibility(View.GONE);
-        bubbleFrame.animate().alpha(0.6f).setDuration(260).start();
-        animateWindowTo(-tabHidden(), lp.y, 280, new DecelerateInterpolator(), () -> {
-            updateThumb();
-            placeLabel();
-        });
+        boolean right = shownSpot == null || shownSpot.getRight();
+        float dx = (right ? 1 : -1) * Math.max(dp(40), bubbleFrame.getWidth() * 0.6f);
+        bubbleFrame.animate().cancel();
+        bubbleFrame.animate().translationX(dx).alpha(0f).setDuration(240).setInterpolator(new AccelerateInterpolator())
+                .withEndAction(() -> {
+                    if (!tabbed || expanded || removed) return;
+                    showTabNow(true);
+                    applyCollapsedParams();
+                    relayout();
+                    updateThumb();
+                    placeLabel();
+                }).start();
     }
 
-    /** PC-6: back out of the tab (instant: at once, for a touch on it). */
+    /**
+     * PC-6: back out of the tab (instant: at once, for a touch on it). Phone test 19: not by itself over a pop-up near
+     * the edge: something new to say then leaves it tucked, unless something goes on (a task, a card).
+     */
     private void untuck(boolean instant) {
         if (root != null) root.removeCallbacks(tabIdle);
         tabPending = false;
         if (!tabbed) return;
-        tabbed = false;
-        bubbleFrame.animate().cancel();
-        if (instant || expanded) {
-            bubbleFrame.setAlpha(1f);
-            if (windowAnim != null) windowAnim.cancel();
-            if (!expanded) {
-                lp.x = dp(6);
-                relayout();
-            }
-        } else {
-            bubbleFrame.animate().alpha(1f).setDuration(180).start();
-            animateWindowTo(dp(6), lp.y, 200, new DecelerateInterpolator(), null);
+        if (!instant && !expanded && canTab()) {
+            pageObstacles = svc.pagePopups();
+            if (!spotClear()) return;
         }
+        tabbed = false;
+        if (windowAnim != null && (instant || expanded)) windowAnim.cancel();
+        showTabNow(false);
+        if (expanded) return; // (the panel sets the window up)
+        applyCollapsedParams();
+        relayout();
+        if (!instant) {
+            boolean right = shownSpot == null || shownSpot.getRight();
+            bubbleFrame.setTranslationX((right ? 1 : -1) * dp(40));
+            bubbleFrame.setAlpha(0.4f);
+            bubbleFrame.animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(new DecelerateInterpolator()).start();
+        }
+        updateThumb();
+        root.post(this::placeLabel);
+    }
+
+    /** Phone test 19: the tab's touches: a tap brings the bubble out and does what a tap on it does; a slide brings it out. */
+    private final class TabTouch implements View.OnTouchListener {
+        private final int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
+        private float downX, downY;
+        private boolean moved;
+
+        @Override
+        public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    moved = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!moved && Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > slop) {
+                        moved = true;
+                        untuck(true);
+                        scheduleTab();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (moved || !tabbed) return true;
+                    untuck(true);
+                    openedFromTab = true;
+                    faceTap();
+                    openedFromTab = false;
+                    if (!expanded) scheduleTab();
+                    return true;
+                default: // (cancel: an edge swipe for Back took it)
+                    return true;
+            }
+        }
+    }
+
+    private void buildTab() {
+        tabView = new FrameLayout(svc);
+        tabView.setVisibility(View.GONE);
+        tabView.setContentDescription(svc.getString(R.string.bubble_face_description));
+        tabView.setClickable(true);
+        tabView.setOnTouchListener(new TabTouch());
+        styleTab(true);
     }
 
     /** PC-6: the label's own window: no touches, no focus, over the bubble's. */
@@ -1540,6 +1672,8 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
         if (expanded) return;
+        tabbedBeforeExpand = tabbed || openedFromTab; // phone test 19: closed, it goes back to its tab
+        openedFromTab = false;
         untuck(true); // PC-6
         hub.adoptDefault(sessions.current); // (AG-1, phone test 7: not "New Claude Code chat" without Claude Code)
         Sessions.Session call = CodexLive.session(); // during a live call the bubble opens its chat (unless a chat
@@ -1607,10 +1741,21 @@ final class Bubble implements ChatHub.Listener {
         root.removeAllViews();
         root.setPaddingRelative(0, 0, 0, 0);
         root.addView(collapsed);
+        root.addView(tabView, tabParams());
+        // phone test 19: closed, it doesn't pop back out over a pop-up near its edge (the page's own ones count):
+        // it moves out of their way, and where no spot is clear, or it was tucked when the panel opened, it stays tucked
+        pageObstacles = svc.pagePopups();
+        boolean backToTab = canTab() && (tabbedBeforeExpand || !spotClear());
+        tabbedBeforeExpand = false;
+        if (backToTab) {
+            tabbed = true;
+            tabbedText = pill.getVisibility() == View.VISIBLE ? pill.getText().toString() : null;
+        }
+        showTabNow(tabbed);
         applyCollapsedParams();
         relayout();
         applyEnabled();
-        popIn();
+        if (!tabbed) popIn();
         if (themeDirty) restyle();
         scheduleTab(); // PC-6
         root.post(this::placeLabel);
@@ -3929,7 +4074,10 @@ final class Bubble implements ChatHub.Listener {
             pill.setVisibility(shown == null ? View.GONE : View.VISIBLE);
             if (tabbed) { // PC-6: something new to say brings it out of its tab; what it said before stays tucked away
                 if (shown != null && !shown.toString().equals(tabbedText)) untuck(false);
-                else pill.setVisibility(View.GONE);
+                if (tabbed) { // (phone test 19: kept tucked over a pop-up: this line doesn't ask again)
+                    if (shown != null) tabbedText = shown.toString();
+                    pill.setVisibility(View.GONE);
+                }
             }
         }
         ring.setCalm(background);
@@ -4556,7 +4704,8 @@ final class Bubble implements ChatHub.Listener {
         View hint = messages.findViewWithTag("hint");
         if (hint != null) messages.removeView(hint);
         if (log != null) {
-            log.finish();
+            if (kind == Kind.ERROR) log.fail(); // (phone test 19: an error ended the run: ✗, not ✓)
+            else log.finish();
             log = null;
         }
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
@@ -4859,6 +5008,13 @@ final class Bubble implements ChatHub.Listener {
             for (ThoughtRow th : thoughts) if (th.msg.thinking && !liveThoughts.contains(th)) liveThoughts.add(th);
         }
 
+        /** Phone test 19: the run ended with an error (Maya's crash, or Android closing it): its header shows ✗. */
+        void fail() {
+            finish();
+            headMark.removeAllViews();
+            headMark.addView(Ui.icon(svc, R.drawable.ms_close, Ui.ERR, 16), new FrameLayout.LayoutParams(dp(16), dp(16)));
+        }
+
         void setOpen(boolean o) {
             open = o;
             rows.setVisibility(o ? View.VISIBLE : View.GONE);
@@ -5051,6 +5207,22 @@ final class Bubble implements ChatHub.Listener {
         Toast.makeText(svc, s, Toast.LENGTH_SHORT).show();
     }
 
+    /**
+     * A tap on the bubble (or its tab): the user's choice: talk (listen with the chat closed, waves under the bubble,
+     * then send), the chat in the app, or the panel; a waiting card always opens the panel.
+     */
+    private void faceTap() {
+        maybeTip();
+        String action = Prefs.tapAction(svc);
+        if (pendingConfirm != null) expand();
+        else if ("talk".equals(action) && hub.runningCount() == 0 && !CodexLive.on()) talk(false);
+        else {
+            selectStatusChat();
+            if ("app".equals(action)) openInApp(false);
+            else expand();
+        }
+    }
+
     /** Drags the collapsed bubble; a tap without movement expands it. */
     private final class DragListener implements View.OnTouchListener {
         private final int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
@@ -5174,17 +5346,7 @@ final class Bubble implements ChatHub.Listener {
                             root.post(Bubble.this::placeLabel);
                         });
                     } else {
-                        maybeTip();
-                        // the user's choice: talk (listen with the chat closed, waves under the bubble, then send),
-                        // the chat in the app, or the panel; a waiting card always opens the panel
-                        String action = Prefs.tapAction(svc);
-                        if (pendingConfirm != null) expand();
-                        else if ("talk".equals(action) && hub.runningCount() == 0 && !CodexLive.on()) talk(false);
-                        else {
-                            selectStatusChat();
-                            if ("app".equals(action)) openInApp(false);
-                            else expand();
-                        }
+                        faceTap();
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:

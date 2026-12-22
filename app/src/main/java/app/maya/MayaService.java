@@ -509,6 +509,55 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         bubble.onObstacles(obs, keyboard);
     }
 
+    /**
+     * Phone test 19: a web page's own pop-up (Croma's location dialog, with its X near the screen's edge) is no window
+     * of its own, so checkObstacles never saw it and the bubble came back out over its X after the chat closed. Asked
+     * for when the bubble is about to show again (not on every change: it reads the page): the front app's dialogs,
+     * panes and close buttons, screen pixels. Bounded (nodes and time), so a huge page can't hold the bubble up.
+     */
+    java.util.List<app.maya.ui.BubbleDodge.Box> pagePopups() {
+        java.util.List<app.maya.ui.BubbleDodge.Box> out = new java.util.ArrayList<>();
+        try {
+            AccessibilityWindowInfo front = null;
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                if (front == null || w.isFocused() || (!front.isFocused() && w.getLayer() > front.getLayer())) front = w;
+            }
+            android.view.accessibility.AccessibilityNodeInfo root = front == null ? null : front.getRoot();
+            if (root == null) return out;
+            CharSequence pkg = root.getPackageName();
+            if (pkg != null && pkg.toString().equals(getPackageName())) return out; // Maya's own
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            app.maya.ui.BubbleDodge.Box screen = new app.maya.ui.BubbleDodge.Box(0, 0, dm.widthPixels, dm.heightPixels);
+            java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+            q.add(root);
+            long until = android.os.SystemClock.uptimeMillis() + 150;
+            int seen = 0;
+            Rect r = new Rect();
+            while (!q.isEmpty() && seen < 400 && android.os.SystemClock.uptimeMillis() < until) {
+                android.view.accessibility.AccessibilityNodeInfo n = q.poll();
+                seen++;
+                if (n == null || !n.isVisibleToUser()) continue;
+                n.getBoundsInScreen(r);
+                app.maya.ui.BubbleDodge.Box b = new app.maya.ui.BubbleDodge.Box(r.left, r.top, r.right, r.bottom);
+                CharSequence cls = n.getClassName();
+                CharSequence pane = n.getPaneTitle();
+                if (n != root && app.maya.ui.BubbleDodge.isDialogNode(cls == null ? null : cls.toString(), pane,
+                        n.getViewIdResourceName())) {
+                    if (app.maya.ui.BubbleDodge.pagePopupCounts(b, screen)) out.add(b);
+                }
+                if (n.isClickable() && !b.getEmpty()) {
+                    CharSequence label = n.getContentDescription();
+                    if (label == null || label.length() == 0) label = n.getText();
+                    if (app.maya.ui.BubbleDodge.isCloseLabel(label == null ? null : label.toString())) out.add(b);
+                }
+                for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            }
+        } catch (RuntimeException ignored) { // (the window went away meanwhile: what was found so far)
+        }
+        return out;
+    }
+
     /** The class of the front window's screen (its last state change), for checkPermissionPage. */
     private String frontClass;
     /** Maya's own permission screens open now (MayaApp counts them). */

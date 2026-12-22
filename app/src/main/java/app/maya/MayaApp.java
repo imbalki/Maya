@@ -11,6 +11,7 @@ public class MayaApp extends Application {
     public void onCreate() {
         super.onCreate();
         ctx = this;
+        CrashNote.install(this); // phone test 19: a crash of Maya's own is named on the next start, its run marked failed
         // Maya starts (opened, or woken by the phone after a restart or an update): its accessibility service, if
         // Android dropped it and Maya may put it back
         MayaService.restoreAccess(this);

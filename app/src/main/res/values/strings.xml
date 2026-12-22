@@ -856,8 +856,12 @@
     <!-- Note after the task was stopped. -->
     <string name="hub_stopped">Stopped.</string>
     <string name="hub_interrupted">Android closed Maya while the agent was working, so it stopped.</string>
+    <!-- Phone test 19: Maya itself crashed during a run. %1$s: a short technical reason, e.g. "PatternSyntaxException in Planner.parse". -->
+    <string name="hub_crashed">Maya hit an error and stopped this task (%1$s).</string>
     <string name="hub_resume_message">Continue where you stopped</string>
     <string name="chat_interrupted">Android closed Maya while %1$s was working on this. Continue checks what\'s done and goes on from there.</string>
+    <!-- %1$s: a short technical reason, e.g. "PatternSyntaxException in Planner.parse". -->
+    <string name="chat_crashed">Maya hit an error and stopped this task (%1$s). Continue checks what\'s done and goes on from there.</string>
     <string name="chat_interrupted_continue">Continue</string>
     <string name="chat_interrupted_dismiss">Dismiss</string>
     <!-- The agent ended with an error and gave no message. %1$s = agent name. -->

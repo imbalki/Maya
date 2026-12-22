@@ -120,4 +120,52 @@ class BubbleDodgeTest {
         assertFalse(BubbleDodge.editableCounts(Box(0, 100, 720, 1500), screen, false)) // a whole page of text
         assertTrue(BubbleDodge.editableCounts(Box(0, 100, 720, 1500), screen, true))
     }
+
+    // phone test 19 (Croma's location pop-up): the tucked tab is exactly what you see, and keeps clear too
+
+    @Test
+    fun pt19_tab_isCentredOnTheFace_flushWithTheEdge() {
+        val bubble = Spot(true, 800)
+        val tab = BubbleDodge.placeTab(bubble, 80, 32, 112, area, emptyList(), margin)
+        assertTrue(tab.right)
+        assertEquals(800 + 80 - 56, tab.top)
+        val b = BubbleDodge.boxAt(tab, 32, 112, 0, area)
+        assertEquals(area.right, b.right)
+        assertEquals(32, b.width)
+    }
+
+    @Test
+    fun pt19_tab_movesOffAPopUpsCloseButton() {
+        val bubble = Spot(true, 800)
+        val close = Box(640, 830, 700, 890) // an X near the right edge
+        val tab = BubbleDodge.placeTab(bubble, 80, 32, 112, area, listOf(close), margin)
+        assertTrue(BubbleDodge.isClear(tab, 32, 112, 0, area, listOf(close), margin))
+    }
+
+    @Test
+    fun pt19_isClear() {
+        val home = Spot(true, 800)
+        assertTrue(BubbleDodge.isClear(home, w, h, inset, area, emptyList(), margin))
+        assertFalse(BubbleDodge.isClear(home, w, h, inset, area, listOf(Box(500, 850, 700, 900)), margin))
+        assertTrue(BubbleDodge.isClear(home, w, h, inset, area, listOf(Box(0, 850, 100, 900)), margin))
+    }
+
+    @Test
+    fun pt19_pageDialogs_andCloseButtons_count() {
+        assertTrue(BubbleDodge.isDialogNode("android.app.Dialog", null, null))
+        assertTrue(BubbleDodge.isDialogNode("android.view.View", "Choose location", null))
+        assertTrue(BubbleDodge.isDialogNode("android.view.View", null, "com.croma:id/location_modal"))
+        assertFalse(BubbleDodge.isDialogNode("android.widget.Button", null, "com.app:id/buy"))
+        assertFalse(BubbleDodge.isDialogNode(null, " ", null))
+        assertTrue(BubbleDodge.isCloseLabel("Close"))
+        assertTrue(BubbleDodge.isCloseLabel("×"))
+        assertTrue(BubbleDodge.isCloseLabel(" X "))
+        assertTrue(BubbleDodge.isCloseLabel("Not now"))
+        assertTrue(BubbleDodge.isCloseLabel("Close dialog."))
+        assertFalse(BubbleDodge.isCloseLabel("Add to cart"))
+        assertFalse(BubbleDodge.isCloseLabel(null))
+        assertFalse(BubbleDodge.isCloseLabel("Closed today, opens at 10 AM and stays open late"))
+        assertTrue(BubbleDodge.pagePopupCounts(Box(40, 400, 680, 1200), screen))
+        assertFalse(BubbleDodge.pagePopupCounts(screen, screen)) // the page itself
+    }
 }

@@ -96,12 +96,22 @@ final class ChatHub {
         sessions = new Sessions(app);
         // a chat still marked working when Maya starts was cut off: Android closed Maya (an update, low memory), and
         // its agent with it
+        // phone test 19: when Maya itself crashed (CrashNote), the chat says so with a short reason. Either way the
+        // line is an error that ends the run, so its steps show as failed (✗), not done, and it isn't a step
+        String crash = CrashNote.take(app);
         for (String id : Prefs.busyChats(app)) {
             Sessions.Session s = sessions.find(id);
             Prefs.setBusy(app, id, false);
             if (s == null) continue;
             s.interrupted = true;
-            sessions.add(s, Bubble.Kind.STEP, app.getString(R.string.hub_interrupted), null);
+            s.crashNote = crash == null ? "" : crash;
+            int n = s.messages.size();
+            sessions.add(s, Bubble.Kind.ERROR, crash != null ? app.getString(R.string.hub_crashed, crash)
+                    : app.getString(R.string.hub_interrupted), null);
+            if (s.messages.size() > n) {
+                s.messages.get(s.messages.size() - 1).cut = true;
+                sessions.save(s);
+            }
         }
         // incognito chats don't outlive Maya: they go, with what their agent kept of them
         List<String> forgetting = new ArrayList<>();

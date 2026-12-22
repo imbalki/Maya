@@ -3874,7 +3874,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout card = column(this);
         card.setBackground(rounded(this, CARD, 14));
         card.setPaddingRelative(dp(this, 14), dp(this, 12), dp(this, 14), dp(this, 10));
-        card.addView(text(this, getString(R.string.chat_interrupted, ses.brainName()), 14, TEXT));
+        card.addView(text(this, ses.crashNote.isEmpty() ? getString(R.string.chat_interrupted, ses.brainName())
+                : getString(R.string.chat_crashed, ses.crashNote), 14, TEXT)); // (phone test 19: Maya's own crash)
         LinearLayout btns = row(this);
         btns.setPaddingRelative(0, dp(this, 10), 0, 0);
         Button dismiss = button(this, getString(R.string.chat_interrupted_dismiss), false);
@@ -4237,7 +4238,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 && m.linux.isEmpty() && ses.member.isEmpty();
         if (!foldable) round = null;
         if ((framed || (m.kind == Bubble.Kind.USER && !m.to.isEmpty())) && log != null) {
-            log.finish();
+            if (m.kind == Bubble.Kind.ERROR) log.fail(); // (phone test 19: an error ended the run: ✗, not ✓)
+            else log.finish();
             log = null;
         }
         if (m.kind == Bubble.Kind.USER && !m.to.isEmpty()) {
@@ -4687,7 +4689,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             return;
         }
         if (log != null) {
-            log.finish();
+            if (kind == Bubble.Kind.ERROR) log.fail(); // (phone test 19: an error ended the run: ✗, not ✓)
+            else log.finish();
             log = null;
         }
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
@@ -5314,9 +5317,19 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
         }
 
+        /** Phone test 19: the run ended with an error (Maya's crash, or Android closing it): its header shows ✗. */
+        boolean failed;
+
+        void fail() {
+            failed = true;
+            finish();
+            paintHead();
+        }
+
         private void paintHead() {
             headMark.removeAllViews();
-            View v = live ? spinner(ChatActivity.this, 14) : icon(ChatActivity.this, R.drawable.ms_check, OK, 16);
+            View v = live ? spinner(ChatActivity.this, 14) : failed ? icon(ChatActivity.this, R.drawable.ms_close, ERR, 16)
+                    : icon(ChatActivity.this, R.drawable.ms_check, OK, 16);
             int sz = dp(ChatActivity.this, live ? 14 : 16);
             headMark.addView(v, new FrameLayout.LayoutParams(sz, sz, Gravity.CENTER));
         }

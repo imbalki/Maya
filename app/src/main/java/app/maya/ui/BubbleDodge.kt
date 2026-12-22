@@ -38,6 +38,20 @@ object BubbleDodge {
     /** How much of the bubble's width stays on the screen as a tab. */
     const val TAB_SHOWN = 0.45f
 
+    /**
+     * Phone test 19 (Croma's location pop-up): the tucked bubble's window was wider than the sliver you could see, so
+     * a tap on the pop-up's X near the edge opened Maya's chat. Tucked, the window is exactly the visible tab: this
+     * wide and [TAB_H_DP] tall (dp), right at the edge.
+     */
+    const val TAB_W_DP = 16
+    const val TAB_H_DP = 56
+
+    /**
+     * Phone test 19: tucked on the left near the top, it sat over Chrome's Home button. Apps keep buttons at the
+     * ends of their top and bottom bars, so the bubble keeps this far (dp) from the top and bottom of the usable area.
+     */
+    const val BAR_DP = 56
+
     /** The default top for a bubble [h] tall in [area]: right edge, mid-lower. */
     @JvmStatic
     fun defaultTop(area: Box, h: Int): Int = clampTop(area.top + (area.height * DEFAULT_SHARE).toInt() - h / 2, area, h)
@@ -99,6 +113,54 @@ object BubbleDodge {
             obs.sumOf { b.overlap(it) }
         } ?: home
     }
+
+    /** Is the bubble ([w] x [h], [inset] from its edge) at [spot] clear of every obstacle by [margin]? */
+    @JvmStatic
+    fun isClear(spot: Spot, w: Int, h: Int, inset: Int, area: Box, obstacles: List<Box>, margin: Int): Boolean {
+        val b = boxAt(spot, w, h, inset, area)
+        return obstacles.none { !it.empty && b.near(it, margin) }
+    }
+
+    /**
+     * Where the tucked tab ([tabW] x [tabH], flush with the edge) goes: centred on the face of the bubble at [bubble]
+     * ([faceCentre] px below the bubble's top), moved out of the way like the bubble when something is near it.
+     */
+    @JvmStatic
+    fun placeTab(bubble: Spot, faceCentre: Int, tabW: Int, tabH: Int, area: Box, obstacles: List<Box>, margin: Int): Spot {
+        val home = Spot(bubble.right, clampTop(bubble.top + faceCentre - tabH / 2, area, tabH))
+        return place(home, tabW, tabH, 0, area, obstacles, margin)
+    }
+
+    /**
+     * Phone test 19: a web page's own pop-up (Croma's location dialog) is no window of its own, so it never counted.
+     * On re-show the bubble also keeps clear of the page's dialogs: a node Android or the browser marks as a dialog
+     * or a pane, or whose id says dialog, modal or popup.
+     */
+    @JvmStatic
+    fun isDialogNode(className: String?, paneTitle: CharSequence?, viewId: String?): Boolean {
+        if (className == "android.app.Dialog" || className == "android.app.AlertDialog") return true
+        if (!paneTitle.isNullOrBlank()) return true
+        val id = viewId?.substringAfterLast('/')?.lowercase() ?: return false
+        return DIALOG_IDS.any { id.contains(it) }
+    }
+
+    private val DIALOG_IDS = listOf("dialog", "modal", "popup", "pop_up", "pop-up")
+
+    /** ...and its close buttons (X, Close, Not now...), which sit near the screen's edge (phone test 19). */
+    @JvmStatic
+    fun isCloseLabel(label: String?): Boolean {
+        val t = label?.trim()?.lowercase()?.trimEnd('.') ?: return false
+        if (t.isEmpty() || t.length > 24) return false
+        return t in CLOSE_WORDS || t.startsWith("close ") || t.startsWith("dismiss ")
+    }
+
+    private val CLOSE_WORDS = setOf("x", "×", "✕", "✖", "╳", "close", "dismiss", "cancel", "not now", "no thanks",
+        "skip", "later", "maybe later", "close dialog", "close popup")
+
+    /** Only page pop-ups that are smaller than nearly the whole screen count (a full page is the app itself). */
+    @JvmStatic
+    fun pagePopupCounts(node: Box, screen: Box): Boolean =
+        !node.empty && node.width.toLong() * node.height < screen.width.toLong() * screen.height * 85 / 100
 
     /**
      * Which of an app's windows count as obstacles: a popup, menu, toolbar or dialog, not the app's own full screen
