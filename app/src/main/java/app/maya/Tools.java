@@ -793,6 +793,9 @@ final class Tools {
             case "open_url": return text(openUrlChecked(a.getString("url")));
             case "screenshot": return screenshot();
             case "save_screenshot": return text(saveScreenshot());
+            case "save_screenshot_region": return text(saveScreenshotRegion(a));
+            case "keep_note_image": return text(keepNoteImage(a));
+            case "compose_mail": return text(composeMail(a));
             case "share_image": return text(shareImage(a));
             case "share_text": return text(shareText(a));
             case "kept_pictures": return text(keptPictures(a));
@@ -1163,7 +1166,8 @@ final class Tools {
 
     private static final java.util.Set<String> SCREEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "read_screen", "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url",
-            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine", "save_screenshot", "share_image", "share_text"));
+            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine", "save_screenshot", "share_image", "share_text",
+            "save_screenshot_region", "keep_note_image", "compose_mail"));
 
     /** What a working helper (which works like its chat, see Helpers) still may not: what belongs to the chat itself. */
     private static final java.util.Set<String> WORKER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -3011,6 +3015,8 @@ final class Tools {
         boolean known = !send || (words != null && !words.trim().isEmpty());
         if (known && !cardOnly && Guard.takeApproval(send, send ? words : null, !send)) return null;
         String summary = c.summary(frontName());
+        // AP-1, phone test 21: a mail to an address the user typed in this task's message: the card says so
+        if (CommitGuard.namedByUser(c, currentTask())) summary = CommitGuard.withNamed(summary);
         CARD_SHOWN.set(true);
         String answer = ask(summary, c.getKind() == CommitKind.SEND_TEXT, summary, contact);
         rememberChoice(req, answer);
@@ -4135,6 +4141,111 @@ final class Tools {
         full.compress(Bitmap.CompressFormat.JPEG, 90, jpg);
         full.recycle();
         return "Took a screenshot." + keepPicture(name, jpg.toByteArray(), "image/jpeg") + " share name: " + name;
+    }
+
+    /**
+     * AG-1, AP-1, phone test 21 ("a screenshot of only the To address and subject line"): the screen now, cropped to
+     * the rows of the items named (labels, or points: the items' centres from the quick helper's read), with a margin
+     * (RegionShot). Keys, tokens, card and phone numbers are blacked out as in every step picture, except what the
+     * user typed in their own message ("keep": the task), so their own mail address stays readable. Saved in the
+     * phone's Pictures/Maya and kept as the share copy share_image and keep_note_image hand on. Real screen only.
+     */
+    private String saveScreenshotRegion(JSONObject a) throws Exception {
+        if (!ToolSwitch.onForCaller(svc, "screenshot")) return ToolSwitch.refusal("screenshot");
+        if (background()) return "Couldn't take a screenshot of part of the screen here: it works on the user's own screen only.";
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        JSONArray la = a.optJSONArray("labels");
+        if (la != null) for (int i = 0; i < la.length(); i++) {
+            String l = la.optString(i, "").trim();
+            if (!l.isEmpty()) labels.add(l);
+        }
+        java.util.List<int[]> points = new java.util.ArrayList<>();
+        JSONArray pa = a.optJSONArray("points");
+        if (pa != null) for (int i = 0; i < pa.length(); i++) {
+            JSONObject p = pa.optJSONObject(i);
+            if (p != null && p.has("x") && p.has("y")) points.add(new int[]{p.optInt("x"), p.optInt("y")});
+        }
+        if (labels.isEmpty() && points.isEmpty()) return "Name the items to keep in the picture (their labels or item numbers).";
+        ShotRedact.Reading r = ShotRedact.read(svc, Display.DEFAULT_DISPLAY);
+        if (r.secret) return "Not taken: this is a private screen (a lock, password or PIN screen).";
+        Bitmap full;
+        try {
+            full = grabScreen();
+        } catch (IllegalStateException e) { // too soon after another one: once more, a second later
+            if (!String.valueOf(e.getMessage()).startsWith("Screenshots are rate-limited")) return "Couldn't take a screenshot: " + e.getMessage();
+            Thread.sleep(1100);
+            full = grabScreen();
+        }
+        int margin = Math.max(0, Math.min(80, a.optInt("margin", app.maya.lite.RegionShot.MARGIN)));
+        app.maya.lite.RegionShot.Box box = app.maya.lite.RegionShot.region(r.items, labels, points, full.getWidth(), full.getHeight(), margin);
+        if (box == null) {
+            full.recycle();
+            return "Couldn't find " + (labels.isEmpty() ? "those items" : "\"" + android.text.TextUtils.join("\", \"", labels) + "\"")
+                    + " on the screen now, so no picture was taken. Use labels or item numbers from the newest list.";
+        }
+        full = ShotRedact.redact(full, r.items, 1f, true, a.optString("keep", ""));
+        Bitmap part = Bitmap.createBitmap(full, box.getLeft(), box.getTop(), box.getWidth(), box.getHeight());
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date());
+        String name = app.maya.lite.RegionShot.fileName(a.optString("name", ""), stamp);
+        ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+        part.compress(Bitmap.CompressFormat.JPEG, 92, jpg);
+        if (part != full) part.recycle();
+        full.recycle();
+        return "Took a screenshot of part of the screen (" + box.getWidth() + " x " + box.getHeight() + " pixels)."
+                + keepPicture(name, jpg.toByteArray(), "image/jpeg") + " file: Pictures/Maya/" + name + " share name: " + name;
+    }
+
+    /**
+     * AG-1, phone test 21: a note in Google Keep with a title and a kept picture (its share name): Android's share
+     * (ACTION_SEND image/jpeg, the picture's content address with read permission, the title as EXTRA_SUBJECT and
+     * EXTRA_TITLE, words as EXTRA_TEXT) to Keep's own package. Keep opens its note screen with them; the quick helper
+     * then saves it (Keep's Save, or Back) and checks the note is in Keep's list.
+     */
+    private String keepNoteImage(JSONObject a) throws Exception {
+        String n = a.optString("name", "").trim();
+        if (!app.maya.lite.ShareIntent.validName(n)) return "Give the picture's share name.";
+        if (!restoreShare(n)) return "Not found: that picture isn't kept any more. Take it again.";
+        Uri uri = FilesProvider.shareUri(n);
+        String title = a.optString("title", "").trim();
+        Intent send = new Intent(Intent.ACTION_SEND).setType(n.endsWith(".png") ? "image/png" : "image/jpeg")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
+                .setPackage(app.maya.lite.MailTask.KEEP);
+        send.setClipData(ClipData.newRawUri(n, uri));
+        if (!title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TITLE, title);
+        String words = a.optString("text", "").trim();
+        if (!words.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, words);
+        String err = startShare(send, app.maya.lite.MailTask.KEEP);
+        if (err != null) return err.startsWith("Not installed") ? "Not installed: Google Keep isn't on this phone." : err;
+        Thread.sleep(1800);
+        return "Opened Google Keep with the picture" + (title.isEmpty() ? "" : " and the title \"" + title + "\"") + ". Not saved yet.";
+    }
+
+    /**
+     * AG-1, AP-1, phone test 21: a new mail in Gmail with To, Subject and the words filled in (Android's mailto: link,
+     * ACTION_SENDTO, with EXTRA_EMAIL / EXTRA_SUBJECT / EXTRA_TEXT too), on the user's screen. Nothing is sent by this:
+     * Gmail's Send is pressed on the screen, where Maya's approval card asks (CommitGuard: an email send).
+     */
+    private String composeMail(JSONObject a) throws Exception {
+        String to = a.optString("to", "").trim();
+        if (to.isEmpty()) return "Give the mail's address (to).";
+        String subject = a.optString("subject", "");
+        String body = a.optString("text", "");
+        Intent mail = new Intent(Intent.ACTION_SENDTO, Uri.parse(app.maya.lite.MailTask.mailUri(to, subject, body)))
+                .putExtra(Intent.EXTRA_EMAIL, new String[]{to})
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!subject.isEmpty()) mail.putExtra(Intent.EXTRA_SUBJECT, subject);
+        if (!body.isEmpty()) mail.putExtra(Intent.EXTRA_TEXT, body);
+        String pkg = a.optString("package", app.maya.lite.MailTask.GMAIL).trim();
+        Intent pinned = new Intent(mail).setPackage(pkg);
+        String err = startShare(pinned, pkg);
+        if (err != null) {
+            if (!err.startsWith("Not installed")) return err;
+            err = startShare(mail, "");
+            if (err != null) return "Not installed: no mail app on this phone takes a new mail.";
+        }
+        Thread.sleep(1800);
+        return "Opened a new mail" + (err == null ? " in " + frontNameOr(pkg) : "") + " to " + to + " with the subject and the words filled in. Nothing is sent yet.";
     }
 
     /**

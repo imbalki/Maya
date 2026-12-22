@@ -63,6 +63,11 @@ Rules:
   the ones the store's page lists.
 - stores for shopping: the stores the task names; else Amazon, Flipkart, Croma, Reliance Digital (and Apple Store for
   an Apple product).
+- steps: name Maya's own steps where they fit: open_app, compose_mail (a new mail in Gmail, fields filled in),
+  screenshot_region (a screenshot of only some items, saved under a name), send_screenshot (a saved picture, by its
+  name, on WhatsApp), keep_note (a Google Keep note with a title and a saved picture), send_mail (Send in Gmail),
+  whatsapp, send_sms, call, search_store. Keep the task's order: what it says to do "before sending" comes before
+  send_mail, and send_mail is the last step.
 - steps: at most 6 short steps in order. done: one line saying what must be true when the task is finished (for
   example "every store searched, one row each with the exact or closest listing, price, link and picture; the report
   sent to the contact").
@@ -83,7 +88,7 @@ Rules:
         return when {
             t.isEmpty() -> Job.OTHER
             Regex("shop|price|buy|compar|product").containsMatchIn(t) -> Job.SHOPPING
-            Regex("messag|sms|whatsapp|text|send|share|email").containsMatchIn(t) -> Job.MESSAGING
+            Regex("messag|sms|whatsapp|text|send|share|e-?mail|\\bmail|gmail").containsMatchIn(t) -> Job.MESSAGING
             Regex("\\bcall|dial|phone call").containsMatchIn(t) -> Job.CALL
             Regex("setting").containsMatchIn(t) -> Job.SETTINGS
             Regex("cod|program|script|build").containsMatchIn(t) -> Job.CODING
@@ -158,6 +163,24 @@ Rules:
             gaps += Gap(kindOf(g.optString("kind")), q, strings(g.optJSONArray("options"), MAX_OPTIONS, 40))
         }
         return Plan(jobOf(o.optString("job")), entity("product"), entity("contact"), entity("app"), stores, gaps.take(MAX_QUESTIONS + 1), steps, done)
+    }
+
+    /**
+     * AG-1, phone test 21: the plan as Maya follows it. For a mail task the steps are Maya's own, in the task's order
+     * ([MailTask.steps]: the mail opened, the steps the task puts before sending, Send last), whatever order the
+     * planner wrote; the job is messaging. Other plans stay as the planner made them.
+     */
+    @JvmStatic
+    fun ordered(plan: Plan, task: String): Plan {
+        val mail = MailTask.steps(task)
+        if (mail.isEmpty()) return plan
+        return plan.copy(
+            job = if (plan.job == Job.CODING || plan.job == Job.SHOPPING) Job.MESSAGING else plan.job,
+            steps = mail.take(MAX_STEPS),
+            // (a mail task has nothing to ask about a product or its storage)
+            gaps = plan.gaps.filter { it.kind != "variant" && it.kind != "storage" },
+            done = plan.done.ifBlank { "the steps before sending done in order, then the mail sent from Gmail" },
+        )
     }
 
     /** The run's step that says which model planned and what: "Planned with vendor/model: price research (4 steps)…". */

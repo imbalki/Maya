@@ -1,0 +1,214 @@
+package app.maya.lite
+
+/**
+ * AG-1, AP-1, phone test 21 ("Open the Gmail app and write a mail to <address> with subject Test Maya and the text: …
+ * Before sending, take a screenshot of only the To address and subject line, send that picture to big friend on
+ * WhatsApp, and save it in Google Keep as a note titled test_mail-maya. Then send the mail."):
+ *
+ * - [applies]: the task writes a mail; the mail is opened in Gmail with Android's mailto: link ([mailUri]), its To,
+ *   Subject and words filled in, and nothing is sent by that;
+ * - [recipientTyped]: Maya writes only to an address the user typed in their own message (that counts as named);
+ * - [before]/[pending]: what the task says to do before sending (the part screenshot, its WhatsApp send, the Keep
+ *   note), in the task's order; Gmail's Send isn't pressed while one of them is left;
+ * - [isGmailSend]: Gmail's Send button (its description "Send"): pressed only through Maya's send_mail, where Guard's
+ *   card asks the user (CommitGuard treats it as an email send);
+ * - [steps]: the plan's steps for such a task, in the task's order, Send last.
+ *
+ * Pure, for JVM tests.
+ */
+object MailTask {
+    const val GMAIL = "com.google.android.gm"
+    const val KEEP = "com.google.android.keep"
+
+    /** The steps a mail task may ask for before Send. */
+    const val REGION = "region"
+    const val WHATSAPP = "whatsapp"
+    const val KEEP_NOTE = "keep"
+
+    private val MAIL = Regex("""(?iu)(?<![\p{L}])(?:e-?mails?|mails?|gmail)(?![\p{L}])""")
+    private val WRITE = Regex("""(?iu)(?<![\p{L}])(?:write|send|compose|draft|reply|e-?mail)(?![\p{L}])""")
+    private val ADDR = Regex("""[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+""")
+
+    /** Does [task] write a mail? */
+    @JvmStatic
+    fun applies(task: String?): Boolean = !task.isNullOrBlank() && MAIL.containsMatchIn(task) && WRITE.containsMatchIn(task)
+
+    /** The first mail address the user typed in [task], or null. */
+    @JvmStatic
+    fun address(task: String?): String? = task?.let { ADDR.find(it)?.value?.trimEnd('.') }
+
+    /** Is [to] an address the user typed in [task] (case doesn't matter)? Every address in [to] must be one. */
+    @JvmStatic
+    fun recipientTyped(task: String?, to: String?): Boolean {
+        val typed = ADDR.findAll(task.orEmpty()).map { it.value.trimEnd('.').lowercase() }.toSet()
+        val asked = ADDR.findAll(to.orEmpty()).map { it.value.trimEnd('.').lowercase() }.toList()
+        return asked.isNotEmpty() && asked.all { it in typed }
+    }
+
+    private val SUBJECT = Regex(
+        """(?i)\bsubject(?:\s+line)?(?:\s+as|\s+is|\s*:)?\s+["\u201C]?(.+?)["\u201D]?(?=\s+(?:and|with)\s+(?:the\s+)?(?:text|body|content|message|words)\b|[,;]\s|\.\s|\.?$)""",
+    )
+    private val BODY = Regex(
+        """(?i)\b(?:text|body|content|message|words)(?:\s+as|\s+is)?\s*:?\s+["\u201C]?(.+?)["\u201D]?(?=\.\s+(?:before|then|after|and)\b|\.?\s*$)""",
+    )
+
+    /** The subject the task gives ("Test Maya"), or null. */
+    @JvmStatic
+    fun subject(task: String?): String? = task?.let { SUBJECT.find(it)?.groupValues?.get(1)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+
+    /** The mail's words the task gives ("test test test test 21 on the way"), or null. */
+    @JvmStatic
+    fun body(task: String?): String? {
+        val t = task ?: return null
+        val s = SUBJECT.find(t)
+        val from = s?.range?.last?.plus(1) ?: 0
+        return BODY.find(t, from.coerceAtMost(t.length))?.groupValues?.get(1)?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    /** Android's mailto: link with the subject and the words (Gmail opens a new mail with them filled in). */
+    @JvmStatic
+    fun mailUri(to: String, subject: String?, body: String?): String {
+        val q = listOfNotNull(subject?.takeIf { it.isNotBlank() }?.let { "subject=" + enc(it) }, body?.takeIf { it.isNotBlank() }?.let { "body=" + enc(it) })
+        return "mailto:" + to.trim() + (if (q.isEmpty()) "" else "?" + q.joinToString("&"))
+    }
+
+    private val BEFORE = Regex("""(?i)\bbefore\s+(?:you\s+)?(?:send(?:ing)?|it\s+goes|pressing\s+send|it\s+is\s+sent)\b(?:\s+(?:it|the\s+mail|the\s+e-?mail))?""")
+    private val THEN_SEND = Regex("""(?i)\b(?:then|and then|finally|after that|afterwards)\s*,?\s+send\b""")
+    private val SHOT_WORD = Regex("""(?iu)screen ?shot|picture|crop""")
+    private val WHATSAPP_WORD = Regex("""(?iu)(?<![\p{L}])whats ?app(?![\p{L}])""")
+    private val KEEP_WORD = Regex("""(?iu)(?<![\p{L}])(?:google\s+)?keep(?:\s+notes?)?(?![\p{L}])""")
+
+    /** The part of [task] that says what comes before Send ("" when the task names no such order). */
+    private fun beforePart(task: String): String {
+        val b = BEFORE.find(task) ?: return ""
+        val rest = task.substring(b.range.last + 1)
+        val end = THEN_SEND.find(rest)?.range?.first ?: rest.length
+        return rest.substring(0, end)
+    }
+
+    /** What the task says to do before Send, in the task's order ([REGION], [WHATSAPP], [KEEP_NOTE]). */
+    @JvmStatic
+    fun before(task: String?): List<String> {
+        if (!applies(task)) return emptyList()
+        val part = beforePart(task!!)
+        if (part.isBlank()) return emptyList()
+        val found = listOfNotNull(
+            SHOT_WORD.find(part)?.let { it.range.first to REGION },
+            WHATSAPP_WORD.find(part)?.let { it.range.first to WHATSAPP },
+            KEEP_WORD.find(part)?.let { it.range.first to KEEP_NOTE },
+        )
+        return found.sortedBy { it.first }.map { it.second }
+    }
+
+    /** What is still left of [before] (in order), given the steps [done]. */
+    @JvmStatic
+    fun pending(task: String?, done: Set<String>): List<String> = before(task).filter { it !in done }
+
+    /** The words for a step left ("the screenshot of the To and Subject lines"). */
+    @JvmStatic
+    fun said(step: String): String = when (step) {
+        REGION -> "the screenshot of part of the mail (screenshot_region)"
+        WHATSAPP -> "sending that picture on WhatsApp (send_screenshot with \"file\")"
+        KEEP_NOTE -> "the Keep note with that picture (keep_note)"
+        else -> step
+    }
+
+    /** The refusal when Send comes before the steps the task puts first. */
+    @JvmStatic
+    fun notYet(left: List<String>): String = "BLOCKED by Maya: the task says to do this before sending the mail: " +
+        left.joinToString("; ") { said(it) } + ". Nothing was sent. Do that first (Maya comes back to the mail), then send_mail."
+
+    private val CONTACT = listOf(
+        Regex("""(?iu)\bto\s+([\p{L}\p{N}][\p{L}\p{N} ._'\-]{0,38}?)\s+(?:on|via|through|in|over)\s+whats ?app\b"""),
+        Regex("""(?iu)\bwhats ?app\s+(?:it\s+)?to\s+([\p{L}\p{N}][\p{L}\p{N} ._'\-]{0,38}?)(?=\s*[,.;]|\s+and\b|\s+then\b|$)"""),
+    )
+
+    /** Who the picture goes to on WhatsApp ("big friend"), or null. */
+    @JvmStatic
+    fun whatsAppContact(task: String?): String? {
+        val t = task ?: return null
+        for (r in CONTACT) r.find(t)?.let { m ->
+            val who = m.groupValues[1].trim().removePrefix("my ").trim()
+            if (who.isNotEmpty() && !who.equals("it", true) && !who.equals("that picture", true)) return who
+        }
+        return null
+    }
+
+    private const val TITLE_TAIL = """\s+["\u201C]?([\p{L}\p{N}_.\-]+(?:\s[\p{L}\p{N}_.\-]+){0,5}?)["\u201D]?(?=[.,;]\s|[.,;]?\s*$|\s+(?:and|then)\b)"""
+    private val TITLE = Regex("(?iu)\\b(?:titled|called|named|with\\s+the\\s+title)" + TITLE_TAIL)
+    private val TITLE_AS = Regex("(?iu)\\b(?:as|with)" + TITLE_TAIL)
+
+    /** The Keep note's title the task gives ("test_mail-maya"), or null. */
+    @JvmStatic
+    fun keepTitle(task: String?): String? {
+        val t = task ?: return null
+        val k = KEEP_WORD.find(t) ?: return null
+        val m = TITLE.find(t, k.range.first) ?: TITLE_AS.find(t, k.range.first) ?: return null
+        return m.groupValues[1].trim().trimEnd('.').takeIf { it.isNotEmpty() && !it.equals("a note", true) && !it.startsWith("a note ", true) }
+    }
+
+    /** Gmail's Send button: in Gmail, its words or description "Send" (never the box of a mail's words). */
+    @JvmStatic
+    fun isGmailSend(pkg: String?, text: String?, desc: String?, editable: Boolean): Boolean {
+        if (editable || pkg == null || !pkg.startsWith(GMAIL)) return false
+        return listOfNotNull(text, desc).any { LiteScreen.norm(it) == "send" }
+    }
+
+    /** Gmail's Send button on this screen, or null. */
+    @JvmStatic
+    fun gmailSend(s: LiteScreen): LiteScreen.Item? =
+        s.items.firstOrNull { isGmailSend(s.windows.getOrNull(it.window)?.pkg, it.text, it.desc, it.editable) && it.enabled && !it.covered }
+
+    /** Gmail's new-mail screen is in front (its Send button shows). */
+    @JvmStatic
+    fun composeOpen(s: LiteScreen): Boolean {
+        if (s.front?.pkg?.startsWith(GMAIL) != true) return false
+        return gmailSend(s) != null
+    }
+
+    /**
+     * The plan's steps for a mail task, in the task's order: the mail opened in Gmail, the steps the task puts before
+     * Send, then Send. Empty when [task] isn't one.
+     */
+    @JvmStatic
+    fun steps(task: String?): List<String> {
+        if (!applies(task)) return emptyList()
+        val to = address(task) ?: "the address you typed"
+        val subj = subject(task)
+        val name = keepTitle(task) ?: "mail_picture"
+        val out = mutableListOf("compose_mail in Gmail to $to" + (subj?.let { " (subject \"$it\")" } ?: ""))
+        for (s in before(task)) out += when (s) {
+            REGION -> "screenshot_region of " + RegionShot.mailItems(task).ifEmpty { listOf("To", "Subject") }.joinToString(" and ") + ", named $name"
+            WHATSAPP -> "send_screenshot of that picture (file $name) to " + (whatsAppContact(task) ?: "the contact") + " on WhatsApp"
+            KEEP_NOTE -> "keep_note titled \"$name\" with that picture"
+            else -> s
+        }
+        out += "send_mail (Send in Gmail, last)"
+        return out
+    }
+
+    // ------------------------------------------------------------------ Google Keep's note screen
+
+    /** On Keep's screen: its title box (hint or words "Title"), or null. */
+    @JvmStatic
+    fun keepTitleBox(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        it.editable && (LiteScreen.norm(it.hint) == "title" || LiteScreen.norm(it.desc) == "title" || it.vid.endsWith("editable_title") ||
+            ("hint" in it.flags && LiteScreen.norm(it.text) == "title"))
+    }
+
+    private val KEEP_SAVE = setOf("save", "done", "add", "add note", "save note", "add to keep", "ok")
+
+    /** A button on Keep's screen that saves the shared note (Save, Done, Add), or null (then Back saves it). */
+    @JvmStatic
+    fun keepSaveButton(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && it.clickable && s.windows.getOrNull(it.window)?.pkg?.startsWith(KEEP) == true &&
+            (LiteScreen.norm(it.text) in KEEP_SAVE || LiteScreen.norm(it.desc) in KEEP_SAVE)
+    }
+
+    /** Keep's editor is open (a box to write in, in Keep's window). */
+    @JvmStatic
+    fun keepEditor(s: LiteScreen): Boolean = s.front?.pkg?.startsWith(KEEP) == true &&
+        s.items.any { it.editable && s.windows.getOrNull(it.window)?.pkg?.startsWith(KEEP) == true }
+}

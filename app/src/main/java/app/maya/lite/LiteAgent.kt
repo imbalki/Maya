@@ -218,7 +218,7 @@ class LiteAgent(
         }
         if (note != null) emit(event("maya_step").put("text", note))
         // AP-1, phone test 20: one SMS is Maya's own steps, start to end (no plan, no model step, no screen for it)
-        if (ownSms && SmsTask.applies(task)) return smsTask(task)
+        if (ownSms && SmsTask.applies(task) && !MailTask.applies(task)) return smsTask(task)
         // AG-1, r19: the plan first, and its questions answered, before anything on the phone
         if (planner != null && !planFirst(forModelText(earlier))) return
         val steps = mutableListOf<LitePrompt.Step>()
@@ -322,6 +322,8 @@ class LiteAgent(
                     val why = when {
                         // (AP-1, phone test 14: a text that went is the task's result; a later step's failure doesn't undo it)
                         lastFailed && !admitsFailure(action.answer) && !(sent && !SendTask.moreAfterSend(task)) -> "failed"
+                        // AG-1, phone test 21: a mail opened, not sent yet
+                        mailTo != null && !mailSent && !admitsFailure(action.answer) -> "mail"
                         wantsSend(task) && !sent && !admitsFailure(action.answer) -> "unsent"
                         // AG-1, phone test 12: "use the calculator" answered from the model's own maths
                         HiddenScreen.wantsApp(task) && !sawApp && !sent && !admitsFailure(action.answer) -> "noapp"
@@ -346,6 +348,8 @@ class LiteAgent(
                             "noequals" -> FinishInApp.NO_EQUALS
                             "access" -> FinishInApp.ACCESS_IS_ON
                             "rows" -> PriceTable.rowsMissing(table, task)
+                            "mail" -> "Not finished: the mail isn't sent yet." + MailTask.pending(task, mailDone).let { l ->
+                                if (l.isEmpty()) " Use send_mail, or use done and say why you can't." else " Before send_mail: " + l.joinToString("; ") { MailTask.said(it) } + "." }
                             else -> if (PriceTable.wanted(task)) "Nothing was sent yet. Use share_table to send the table, or use done and say why you can't."
                             else "Nothing was sent or called yet. Use send_sms, whatsapp or call, or use done and say why you can't."
                         })
@@ -357,6 +361,7 @@ class LiteAgent(
                     return finish(when (why) {
                         "failed" -> "I couldn't finish this. The last step didn't work: " + LitePrompt.cut(plain(lastWhy), 200)
                         "unsent" -> "I couldn't do this: nothing was sent or called."
+                        "mail" -> "The mail wasn't sent. " + action.answer
                         "noapp" -> HiddenScreen.NO_APP_ANSWER
                         "unshown" -> FinishInApp.NOT_SHOWN_ANSWER
                         "noequals" -> FinishInApp.NO_EQUALS_ANSWER
@@ -379,7 +384,8 @@ class LiteAgent(
                 // forth between two: not done, the model is told (a different step always goes ahead)
                 // AP-1, phone test 16 (Send pressed three times for one SMS, then the contact's details opened): a Send
                 // press after the message went, and the contact's details in a text task, don't happen
-                val sendTap = target != null && isSendItem(target)
+                // (AG-1, phone test 21: Gmail's Send is Maya's own send_mail, with its own checks: not a chat's Send)
+                val sendTap = target != null && isSendItem(target) && !gmailSendItem(target)
                 val typedBefore = if (sendTap) typedNow() else null
                 // AP-1, phone test 19b: Send again while an earlier press of these words isn't confirmed: the phone's
                 // sent box and the screen (after a moment) are read first; gone means the run ends, no second press
@@ -958,6 +964,8 @@ class LiteAgent(
                 if (x.has("id")) {
                     val item = s.byId(x.getInt("id"))
                         ?: return Outcome("There's no item ${x.getInt("id")} on the screen now. Use an id or a label from the newest list.", failed = true)
+                    // AG-1, phone test 21: Gmail's Send is pressed only through send_mail (its order and checks)
+                    if (gmailSendItem(item)) return sendMail()
                     guarded(item.label, s.front?.title ?: currentApp ?: "the app") { tapItem(item) }
                 } else {
                     // AP-1, phone test 19b: in a text task, a tap by place is checked against what is there now (a
@@ -986,6 +994,7 @@ class LiteAgent(
                 if (AppLock.locked(s)) return Outcome(AppLock.NEVER_TYPE, failed = true)
                 val label = x.getString("text")
                 val item = s.find(label) ?: return Outcome("Nothing labelled \"$label\" on the screen now. Use a label or an id from the newest list.", failed = true)
+                if (gmailSendItem(item)) return sendMail()
                 guarded(item.label, s.front?.title ?: currentApp ?: "the app") { tapItem(item) }
             }
             "type" -> {
@@ -1025,11 +1034,16 @@ class LiteAgent(
                 if (tableTried || tableShared) Outcome(TableShare.NO_LIVE_SHOT, failed = true)
                 else shareTable(x.getString("contact"), "", x.optString("text"))
             } else if (PriceTable.tableShot(task) && !table.isEmpty()) shareTable(x.getString("contact"), "", x.optString("text"))
-            else sendScreenshot(x.getString("contact"), x.optString("text"))
+            else sendScreenshot(x.getString("contact"), x.optString("text"), x.optString("file").ifBlank { null })
             "add_row" -> addRow(x)
             "share_table" -> shareTable(x.getString("contact"), x.optString("title"), x.optString("text"))
             "search_store" -> searchStore(x)
             "tap_keys" -> tapKeys(x.getJSONArray("keys"))
+            // AG-1, AP-1, phone test 21: part of the screen as a picture, a mail in Gmail, a Keep note with a picture
+            "screenshot_region" -> screenshotRegion(x)
+            "compose_mail" -> composeMail(x)
+            "send_mail" -> sendMail()
+            "keep_note" -> keepNote(x)
             else -> Outcome("Maya doesn't know that step.", failed = true)
         }
     }
@@ -2076,20 +2090,29 @@ class LiteAgent(
      * screen. A Send that Maya's card didn't cover still gets Guard's card (CommitGuard), so nothing goes unasked. Sent
      * only when WhatsApp's send screen is gone after the tap.
      */
-    private fun sendScreenshot(contact: String, note: String): Outcome {
+    private fun sendScreenshot(contact: String, note: String, file: String? = null): Outcome {
+        // AG-1, phone test 21: a picture Maya saved before in this task (by its name), never a new capture of the screen
+        // now; in a task that asked for part of the screen, that part's picture is the one sent
+        val saved = when {
+            file != null -> savedPicture(file) ?: return Outcome("No picture named \"$file\" was saved in this task. Save it first " +
+                "(screenshot_region with that name), then send it by that name.", failed = true)
+            RegionShot.wanted(task) -> regionShot
+            else -> null
+        }
         val who = resolve(contact) ?: return notFound(contact)
         who.stop?.let { return it }
         lastWho = who.label
         val intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
         val digits = intl?.let { WhatsAppLink.number(it) }
-        // the screenshot: the one just taken (screenshot, then send_screenshot), else the screen now
-        var shot = lastShot?.takeIf { lastShotStep >= 0 && lastShotStep == stepsTaken - 1 }
+        // the screenshot: the saved one, the one just taken (screenshot, then send_screenshot), else the screen now
+        var shot = saved ?: lastShot?.takeIf { lastShotStep >= 0 && lastShotStep == stepsTaken - 1 }
         if (shot == null) {
             val r = use(ScreenshotShare.SAVE, JSONObject())
             if (stepFailed(r)) return Outcome(r, failed = true, denied = userSaidNo(r))
             shot = ScreenshotShare.shareName(r) ?: return Outcome("The screenshot was taken, but Maya couldn't find it to send.", failed = true)
         }
-        val card = phone.approve(session, CommsKind.WHATSAPP, who.name, intl ?: who.number, ScreenshotShare.cardWords(note))
+        val words = if (saved != null) ScreenshotShare.savedWords(pictureName(saved), note) else ScreenshotShare.cardWords(note)
+        val card = phone.approve(session, CommsKind.WHATSAPP, who.name, intl ?: who.number, words)
         when (card.status) {
             Direct.Status.DENIED -> return Outcome(card.text, denied = true)
             Direct.Status.CHANGES -> return Outcome(card.text, failed = true)
@@ -2097,7 +2120,271 @@ class LiteAgent(
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
         if (card.status == Direct.Status.DONE) phone.preApprovePicture(session, ScreenshotShare.WHATSAPP)
-        return sharePicture(who, digits, shot, note, "the screenshot")
+        val out = sharePicture(who, digits, shot, note, if (saved != null) "the picture \"${pictureName(saved)}\"" else "the screenshot")
+        if (saved != null && out.sent && !out.failed) {
+            mailDone += MailTask.WHATSAPP
+            if (mailTo != null && !mailSent) return out.copy(text = out.text + mailNext())
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ AG-1, AP-1, phone test 21: mail, part shots, Keep
+
+    /** Pictures saved in this run, by the name the model gave them and by their share name (both lower case). */
+    private val savedPictures = LinkedHashMap<String, String>()
+
+    /** The newest part-of-the-screen picture (its share name), or null. */
+    private var regionShot: String? = null
+
+    /** What a mail task did of the steps it puts before Send (MailTask.REGION, WHATSAPP, KEEP_NOTE). */
+    private val mailDone = mutableSetOf<String>()
+
+    /** The mail Maya opened in Gmail ([mailTo] null: none), and whether it went. */
+    private var mailTo: String? = null
+    private var mailSubject = ""
+    private var mailBody = ""
+    private var mailSent = false
+
+    /** The mail went (tests). */
+    val mailWent: Boolean get() = mailSent
+
+    /** A saved picture's name as the model gave it, for the chat and the card. */
+    private fun pictureName(shot: String): String =
+        savedPictures.entries.firstOrNull { it.value == shot && !it.key.equals(shot, ignoreCase = true) }?.key ?: shot
+
+    /** A picture saved in this run by the name the model gives (its name, share name, or a path ending in it), or null. */
+    private fun savedPicture(name: String?): String? {
+        val n = name?.trim()?.substringAfterLast('/')?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        return savedPictures[n] ?: savedPictures[RegionShot.clean(n).lowercase()]
+            ?: savedPictures[RegionShot.clean(n.substringBeforeLast('.')).lowercase()]
+    }
+
+    /** Is [t] Gmail's Send button (on the newest read)? */
+    private fun gmailSendItem(t: LiteScreen.Item?): Boolean {
+        if (t == null || web) return false
+        val s = screen ?: return false
+        return MailTask.isGmailSend(s.windows.getOrNull(t.window)?.pkg ?: s.front?.pkg, t.text, t.desc, t.editable)
+    }
+
+    /** Moves the work to the user's screen (null), or the stop. */
+    private fun toUserScreen(why: String): Outcome? {
+        if (!hidden) return null
+        use("use_real_screen", JSONObject().put("why", why))
+        hidden = false
+        return if (stopped()) Outcome(RunStop.STOPPED, denied = true) else null
+    }
+
+    /** What the model is told after a step before Send: what is left, or send_mail. */
+    private fun mailNext(): String {
+        val left = MailTask.pending(task, mailDone)
+        return if (left.isNotEmpty()) " Next before sending: " + left.joinToString("; ") { MailTask.said(it) } + "."
+        else " The steps before sending are done: use send_mail (Maya goes back to the mail)."
+    }
+
+    /** Reads the screen until [ok] holds, waiting a second between reads ([tries] more at most). */
+    private fun readUntil(tries: Int, ok: (LiteScreen) -> Boolean): LiteScreen {
+        var s = look()
+        var n = 0
+        while (!ok(s) && n++ < tries && !stopped()) {
+            pause(1000)
+            s = look()
+        }
+        return s
+    }
+
+    /**
+     * AG-1, AP-1, phone test 21: a new mail in Gmail (Android's mailto: link, its To, Subject and words filled in), on
+     * the user's screen. Only to an address the user typed in their message. Nothing is sent: send_mail does that.
+     */
+    private fun composeMail(x: JSONObject): Outcome {
+        if (mailSent) return Outcome("ALREADY SENT: the mail went earlier in this task. Don't write it again.", failed = true)
+        val to = x.getString("to").trim()
+        if (!MailTask.recipientTyped(task, to)) {
+            val typed = MailTask.address(task)
+            return Outcome("Not opened: Maya writes mail only to an address the user typed in their message" +
+                (if (typed != null) " ($typed). Use that address." else ", and this task has none. Use done and ask for it."), failed = true)
+        }
+        val subject = x.optString("subject").trim().ifEmpty { MailTask.subject(task).orEmpty() }
+        val body = x.optString("text").trim().ifEmpty { MailTask.body(task).orEmpty() }
+        toUserScreen("the mail is written on the user's screen, where they see it")?.let { return it }
+        if (mailTo != null && MailTask.composeOpen(screen ?: look())) {
+            return Outcome(READ_MARK + "The new mail to $mailTo is open in Gmail already." + mailNext())
+        }
+        val r = use(QuickTools.MAIL, JSONObject().put("to", to).put("subject", subject).put("text", body))
+        if (stepFailed(r)) return Outcome(r, failed = true, denied = userSaidNo(r))
+        mailTo = to
+        mailSubject = subject
+        mailBody = body
+        currentApp = "Gmail"
+        sawApp = true
+        val s = readUntil(3) { MailTask.composeOpen(it) }
+        emit(event("maya_step").put("text", "Opened a new mail to $to in Gmail."))
+        return Outcome(READ_MARK + (if (MailTask.composeOpen(s)) "Gmail's new mail is open: to $to, subject \"$subject\", the words filled in. Nothing is sent yet."
+        else "Asked Gmail for a new mail to $to; its mail screen isn't showing yet (look at the screen).") + mailNext())
+    }
+
+    /** Back to the mail in Gmail after the steps elsewhere (WhatsApp, Keep): true when its Send shows. */
+    private fun backToMail(): Boolean {
+        val to = mailTo ?: return MailTask.composeOpen(screen ?: look())
+        if (MailTask.composeOpen(look())) return true
+        openApp("Gmail")
+        if (MailTask.composeOpen(readUntil(2) { MailTask.composeOpen(it) })) return true
+        // (Gmail opened on its list: the mail waits in Drafts; the same mail is opened again with its fields)
+        val r = use(QuickTools.MAIL, JSONObject().put("to", to).put("subject", mailSubject).put("text", mailBody))
+        if (stepFailed(r)) return false
+        return MailTask.composeOpen(readUntil(3) { MailTask.composeOpen(it) })
+    }
+
+    /**
+     * AG-1, AP-1, phone test 21: Gmail's Send, pressed by Maya once the steps the task puts before sending are done.
+     * Guard's approval card asks the user at the press (CommitGuard: an email send). Sent once Gmail's mail screen
+     * closed after it; never pressed twice.
+     */
+    private fun sendMail(): Outcome {
+        if (mailSent) return Outcome("ALREADY SENT: the mail went earlier in this task. Use done.")
+        val left = MailTask.pending(task, mailDone)
+        if (left.isNotEmpty()) return Outcome(MailTask.notYet(left), failed = true)
+        toUserScreen("the mail is sent on the user's screen, where they see it")?.let { return it }
+        if (!backToMail()) return Outcome(READ_MARK + (if (mailTo == null) "There's no mail open in Gmail to send. Use compose_mail first."
+        else "Maya couldn't get back to the mail in Gmail, so it wasn't sent."), failed = true)
+        val s = screen ?: look()
+        val who = mailTo ?: app.maya.approvals.CommitGuard.recipient(app.maya.approvals.CommitKind.EMAIL,
+            s.items.map { app.maya.approvals.UiNode(text = it.text, desc = it.desc) }) ?: "the address in the mail"
+        val send = MailTask.gmailSend(s) ?: return Outcome(READ_MARK + "Gmail's Send button isn't on the screen, so the mail wasn't sent.", failed = true)
+        val t = tapItem(send)
+        if (t.denied) return t
+        if (t.failed) {
+            log.add(ActionLog.Kind.MAIL, who, false, plain(t.text).lineSequence().firstOrNull().orEmpty())
+            return t
+        }
+        pause(1500)
+        val after = readUntil(1) { !MailTask.composeOpen(it) }
+        if (MailTask.composeOpen(after)) {
+            log.add(ActionLog.Kind.MAIL, who, false, "Gmail still showed the mail after Send")
+            return Outcome(READ_MARK + "Send was tapped, but Gmail still shows the mail: it may not have gone. Don't press Send again; use done and say so.", failed = true)
+        }
+        mailSent = true
+        log.add(ActionLog.Kind.MAIL, who, true, at = now())
+        emit(event("maya_step").put("text", "Sent the mail to $who."))
+        return Outcome(READ_MARK + "Sent the mail to $who from Gmail (its mail screen closed after Send).", sent = true)
+    }
+
+    /**
+     * AG-1, AP-1, phone test 21: a screenshot of only some items of the screen (their rows: RegionShot), keys, tokens,
+     * card and phone numbers masked but for what the user typed (their own mail address stays), saved in
+     * Pictures/Maya under the name the model gives; later steps send it or put it in a note by that name.
+     */
+    private fun screenshotRegion(x: JSONObject): Outcome {
+        toUserScreen("the picture is of the user's screen")?.let { return it }
+        val s = look()
+        val labels = mutableListOf<String>()
+        val items = x.optJSONArray("items") ?: JSONArray()
+        for (i in 0 until items.length()) items.optString(i).trim().takeIf { it.isNotEmpty() }?.let { labels += it }
+        val ids = x.optJSONArray("ids") ?: JSONArray()
+        if (labels.isEmpty() && ids.length() == 0) labels += RegionShot.mailItems(task)
+        val points = JSONArray()
+        for (i in 0 until ids.length()) s.byId(ids.optInt(i, -1))?.let { points.put(JSONObject().put("x", it.x).put("y", it.y)) }
+        for (l in labels) s.find(l)?.let { points.put(JSONObject().put("x", it.x).put("y", it.y)) }
+        if (labels.isEmpty() && points.length() == 0) {
+            return Outcome("Name the items to keep in the picture: their labels or item numbers from the newest list.", failed = true)
+        }
+        val name = RegionShot.clean(x.optString("name")).ifEmpty { RegionShot.clean(MailTask.keepTitle(task)) }.ifEmpty { "part" }
+        val r = use(QuickTools.REGION, JSONObject().put("labels", JSONArray(labels)).put("points", points).put("name", name).put("keep", task))
+        val shot = ScreenshotShare.shareName(r)
+        if (stepFailed(r) || shot == null) return Outcome(r, failed = true, denied = userSaidNo(r))
+        savedPictures[name.lowercase()] = shot
+        savedPictures[shot.lowercase()] = shot
+        regionShot = shot
+        lastShot = shot
+        lastShotStep = stepsTaken
+        mailDone += MailTask.REGION
+        emit(event("maya_step").put("text", "Saved a screenshot of part of the screen as $name."))
+        val what = if (labels.isNotEmpty()) labels.joinToString(" and ") else "those items"
+        return Outcome("Saved a screenshot of only $what as \"$name\" (Pictures/Maya/$shot). Use \"file\":\"$name\" to send it or " +
+            "put it in a note; don't take it again." + (if (mailTo != null && !mailSent) mailNext() else ""))
+    }
+
+    /**
+     * AG-1, phone test 21: a Google Keep note with a title and a picture saved in this run: shared to Keep (Android's
+     * share, the title as its subject), the title typed where Keep left it empty, saved (Keep's Save, else Back), then
+     * looked for in Keep's list. In a mail task Maya goes back to the mail afterwards.
+     */
+    private fun keepNote(x: JSONObject): Outcome {
+        val title = x.optString("title").trim().ifEmpty { MailTask.keepTitle(task).orEmpty() }
+        val file = x.optString("file").trim()
+        val named = if (file.isNotEmpty()) savedPicture(file) else null
+        if (file.isNotEmpty() && named == null) return Outcome("No picture named \"$file\" was saved in this task. " +
+            "Save it first (screenshot_region with that name).", failed = true)
+        val shot = named ?: regionShot ?: lastShot ?: return Outcome("No picture was saved in this task yet: take it first " +
+            "(screenshot_region), then keep_note with its name.", failed = true)
+        toUserScreen("the note is made on the user's screen, where they see it")?.let { return it }
+        val args = JSONObject().put("name", shot).put("title", title)
+        x.optString("text").trim().takeIf { it.isNotEmpty() }?.let { args.put("text", it) }
+        val opened = use(QuickTools.KEEP_NOTE, args)
+        if (stepFailed(opened)) return Outcome("Google Keep didn't open with the picture: " + plain(opened), failed = true, denied = userSaidNo(opened))
+        var typed = title.isEmpty()
+        var saveTapped = false
+        var backs = 0
+        var waited = 0
+        var closed = false
+        var rounds = 0
+        while (!stopped() && rounds++ < 12) {
+            val s = look()
+            val inKeep = s.front?.pkg?.startsWith(MailTask.KEEP) == true
+            if (!inKeep || !MailTask.keepEditor(s)) {
+                if (saveTapped || backs > 0) {
+                    closed = true
+                    break
+                }
+                if (waited++ < 3) {
+                    pause(1000)
+                    continue
+                }
+                return Outcome(READ_MARK + "Google Keep didn't show its note screen (" + (s.front?.title ?: s.front?.pkg ?: "nothing") + ").", failed = true)
+            }
+            val box = MailTask.keepTitleBox(s)
+            if (!typed) {
+                typed = true
+                if (box != null && !s.boxHolds(title)) {
+                    use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", title))
+                    continue
+                }
+            }
+            val save = if (saveTapped) null else MailTask.keepSaveButton(s)
+            if (save != null) {
+                saveTapped = true
+                val t = plainStep(QuickTools.TAP, JSONObject().put("element", save.id), { tapFailed(it) })
+                if (t.denied) return t
+                pause(1200)
+                continue
+            }
+            if (backs >= 3) break
+            backs++
+            use(QuickTools.PRESS, JSONObject().put("button", "back"))
+            pause(1000)
+        }
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        if (!closed) {
+            log.add(ActionLog.Kind.KEEP_NOTE, title.ifEmpty { "note" }, false, "Keep's note screen didn't close")
+            return Outcome(READ_MARK + "Maya couldn't close Keep's note screen, so the note may not be saved.", failed = true)
+        }
+        // the note in Keep's list: Keep opened, its title looked for
+        var seen = false
+        if (title.isNotEmpty() && !openApp("Keep Notes").failed) {
+            seen = readUntil(1) { it.shows(title) }.shows(title)
+            if (!seen) {
+                val f = use(QuickTools.FIND, JSONObject().put("text", title))
+                seen = !stepFailed(f) && !f.trim().startsWith("NOT FOUND") && look().shows(title)
+            }
+        }
+        mailDone += MailTask.KEEP_NOTE
+        log.add(ActionLog.Kind.KEEP_NOTE, title.ifEmpty { "note" }, true, at = now())
+        emit(event("maya_step").put("text", "Saved a Keep note" + (if (title.isEmpty()) "" else " titled $title") + " with the picture."))
+        val back = if (mailTo != null && !mailSent) {
+            if (backToMail()) " Back in the mail in Gmail." + mailNext() else " Maya couldn't get back to the mail in Gmail yet." + mailNext()
+        } else ""
+        return Outcome(READ_MARK + "Saved the note" + (if (title.isEmpty()) "" else " \"$title\"") + " in Google Keep with the picture" +
+            (if (title.isEmpty()) "." else if (seen) " (it shows in Keep's list)." else " (Maya couldn't see it in Keep's list).") + back)
     }
 
     /**
@@ -2237,11 +2524,13 @@ class LiteAgent(
             stop()
             return false
         }
-        val p = Planner.parse(answer)
-        if (p == null) {
+        val p0 = Planner.parse(answer)
+        if (p0 == null) {
             say("The plan couldn't be read; going ahead step by step.")
             return true
         }
+        // AG-1, phone test 21: a mail task's steps in the task's order (the steps before sending, then Send last)
+        val p = Planner.ordered(p0, task)
         plan = p
         say(Planner.stepLine(p, plannerName))
         val c = if (p.job == Planner.Job.CODING || p.gaps.isEmpty()) null else {

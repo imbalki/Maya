@@ -103,7 +103,20 @@ Actions:
     private const val CLOUD_BROWSER = """{"action":"open_url","url":"https://www.flipkart.com/search?q=ram"}"""
     // AG-1, phone test 11: a screenshot, kept in the phone's Pictures, or sent on WhatsApp in one step
     private const val CLOUD_SCREENSHOT = """{"action":"screenshot"} saves a screenshot of the screen now in the phone's Pictures
-{"action":"send_screenshot","contact":"Asha","text":"short note"} takes a screenshot of the screen now and sends it on WhatsApp"""
+{"action":"send_screenshot","contact":"Asha","text":"short note"} takes a screenshot of the screen now and sends it on WhatsApp
+{"action":"send_screenshot","contact":"Asha","file":"my_picture"} sends a picture Maya saved before (its name), not a new screenshot"""
+    // AG-1, phone test 21: a screenshot of only some items of the screen, saved under a name for later steps
+    private const val CLOUD_REGION = """{"action":"screenshot_region","items":["To","Subject"],"name":"my_picture"} saves a screenshot of only these items' rows (labels from the newest list, or "ids":[3,5]) in Pictures/Maya under that name"""
+    // AG-1, AP-1, phone test 21: a mail in Gmail: opened with its fields filled in, sent with Maya's own step
+    private const val CLOUD_MAIL = """{"action":"compose_mail","to":"name@example.com","subject":"Hello","text":"the mail's words"} opens a new mail in Gmail with these filled in (nothing is sent)
+{"action":"send_mail"} presses Send on that mail in Gmail (Maya asks the user first)"""
+    // AG-1, phone test 21: a Google Keep note with a title and a picture Maya saved
+    private const val CLOUD_KEEP = """{"action":"keep_note","title":"My note","file":"my_picture"} saves a note in Google Keep with this title and that saved picture (Maya checks it is in Keep)"""
+    private const val RULE_REGION = """- A screenshot of only part of the screen: screenshot_region with the items' labels from the newest list (a mail's
+  To line and Subject: "To" and "Subject"), named as the task says. Use that name ("file") in later steps; never take it again."""
+    private const val RULE_MAIL = """- Mail: compose_mail first (the address exactly as the user typed it, the subject and the words from the task). Do the
+  other steps the task puts before sending, in the task's order (Maya brings you back to the mail after them), then
+  send_mail as the last step. Never type the mail into Gmail yourself and never tap Gmail's Send: use send_mail."""
     // AG-1, phone test 14: Maya's own price table (prices checked on the page, links from the page) and its send
     private const val CLOUD_TABLE = """{"action":"search_store","store":"Flipkart"} opens the store's search for the product in Maya's browser; Maya reads the product cards and lists them above the page (P1, P2…: name, price, how it matches), best match first
 {"action":"add_row","store":"Flipkart","pick":"P1"} adds that product from Maya's list (its name, price and link come from the page)
@@ -149,6 +162,8 @@ Rules:
     private val NEEDS_MESSAGING = Regex("""(?i)\b(sms|text|texts|message|messages|msg|whatsapp|telegram|signal|send|reply|tell|chat|wish)\b""")
     private val NEEDS_CALLS = Regex("""(?i)\b(call|calls|dial|ring|phone him|phone her|phone them)\b""")
     private val NEEDS_BROWSER = Regex("""(?i)\b(web|browser|website|site|url|link|online|google|search for|look up|news|http|www)\b|\.(com|in|org|net)\b""")
+    private val NEEDS_MAIL = Regex("""(?iu)(?<![\p{L}])(?:e-?mails?|mails?|gmail)(?![\p{L}])""")
+    private val NEEDS_KEEP = Regex("""(?iu)(?<![\p{L}])(?:google keep|keep notes?|in keep|to keep)(?![\p{L}])""")
     private val NEEDS_SCREENSHOT = Regex("""(?i)\b(screen ?shots?|screen ?capture|capture (the|my|this) screen|snap ?shot)\b""")
     private val NEEDS_SEND_TABLE = Regex("""(?i)\b(send|share|whatsapp|forward)\b""")
     private val NEEDS_SHOP = Regex("""(?i)\b(buy|price|prices|cost|cheap|cheapest|compare|comparison|cart|order|shop|shopping|amazon|flipkart|myntra|meesho|deal|deals|ram|laptop|phone case)\b|₹|\brs\.?\s?\d""")
@@ -165,6 +180,17 @@ Rules:
             out += "screenshot"
             out += "messaging"
         }
+        // AG-1, phone test 21: a mail, a screenshot of part of the screen, a Keep note
+        if (MailTask.applies(task)) {
+            out += "mail"
+            out += "messaging"
+        }
+        if (RegionShot.wanted(task)) {
+            out += "region"
+            out += "screenshot"
+            out += "messaging"
+        }
+        if (NEEDS_KEEP.containsMatchIn(task)) out += "keep"
         if (QuickBudget.several(task)) out += "several"
         if (FinishInApp.calcTask(task)) out += "calc"
         // AG-1, phone test 14: a price table (add_row), and its send on WhatsApp (share_table)
@@ -190,6 +216,9 @@ Rules:
         if ("calls" in g) b.append('\n').append(CLOUD_CALLS)
         if ("messaging" in g) b.append('\n').append(CLOUD_MESSAGING)
         if ("screenshot" in g) b.append('\n').append(CLOUD_SCREENSHOT)
+        if ("region" in g) b.append('\n').append(CLOUD_REGION)
+        if ("mail" in g) b.append('\n').append(CLOUD_MAIL)
+        if ("keep" in g) b.append('\n').append(CLOUD_KEEP)
         if ("calc" in g) b.append('\n').append(CLOUD_CALC)
         if ("table" in g) b.append('\n').append(CLOUD_TABLE)
         if ("table_share" in g) b.append('\n').append(CLOUD_TABLE_SHARE)
@@ -198,6 +227,8 @@ Rules:
         if ("browser" in g) b.append('\n').append(RULE_BROWSER)
         if ("shopping" in g) b.append('\n').append(RULE_SHOP)
         if ("screenshot" in g) b.append('\n').append(RULE_SCREENSHOT)
+        if ("region" in g) b.append('\n').append(RULE_REGION)
+        if ("mail" in g) b.append('\n').append(RULE_MAIL)
         if ("calc" in g) b.append('\n').append(RULE_CALC)
         if ("several" in g) b.append('\n').append(RULE_SEVERAL)
         if ("table" in g) b.append('\n').append(RULE_TABLE)
@@ -276,6 +307,8 @@ Rules:
         "search_store",
         // AG-1, phone test 15: calculator keys in one step
         "tap_keys",
+        // AG-1, phone test 21: part of the screen as a picture, a mail in Gmail, a Keep note with a picture
+        "screenshot_region", "compose_mail", "send_mail", "keep_note",
     )
 
     /** Other words small models use for an action. */
@@ -308,6 +341,15 @@ Rules:
         "read_store" to "search_store", "shop_search" to "search_store", "searchstore" to "search_store", "check_store" to "search_store",
         "press_keys" to "tap_keys", "tap_sequence" to "tap_keys", "type_sequence" to "tap_keys", "keys" to "tap_keys",
         "tap_buttons" to "tap_keys", "press_buttons" to "tap_keys", "tapkeys" to "tap_keys", "key_sequence" to "tap_keys",
+        "crop_screenshot" to "screenshot_region", "screenshot_part" to "screenshot_region", "partial_screenshot" to "screenshot_region",
+        "region_screenshot" to "screenshot_region", "screenshot_items" to "screenshot_region", "screenshotregion" to "screenshot_region",
+        "save_screenshot_region" to "screenshot_region", "crop_screen" to "screenshot_region",
+        "write_mail" to "compose_mail", "new_mail" to "compose_mail", "compose_email" to "compose_mail", "write_email" to "compose_mail",
+        "draft_mail" to "compose_mail", "draft_email" to "compose_mail", "composemail" to "compose_mail", "open_mail" to "compose_mail",
+        "send_email" to "send_mail", "mail_send" to "send_mail", "sendmail" to "send_mail", "submit_mail" to "send_mail",
+        "send_gmail" to "send_mail", "press_send_mail" to "send_mail",
+        "save_to_keep" to "keep_note", "keep_note_image" to "keep_note", "google_keep_note" to "keep_note", "keep_save" to "keep_note",
+        "add_keep_note" to "keep_note", "keepnote" to "keep_note", "save_keep_note" to "keep_note",
         "finish" to "done", "answer" to "done", "reply" to "done", "final" to "done", "end" to "done",
     )
 
@@ -433,7 +475,38 @@ Rules:
                 if (kd == "screenshot" && to.isNullOrBlank()) Action(kd, a)
                 else if (to.isNullOrBlank()) null
                 else Action("send_screenshot", a.put("contact", to).put("text", str(o, "text", "message", "note", "caption", "body") ?: "")
-                    .put("app", str(o, "app", "via") ?: "whatsapp"))
+                    .put("app", str(o, "app", "via") ?: "whatsapp").also { x ->
+                        // AG-1, phone test 21: a picture Maya saved before (its name or share name), not a new capture
+                        str(o, "file", "picture", "image", "path", "saved", "shot", "share_name")?.let { f -> x.put("file", f) }
+                    })
+            }
+            // AG-1, phone test 21: the items to keep in the picture (labels or item numbers) and its name
+            "screenshot_region" -> {
+                val labels = org.json.JSONArray()
+                val ids = org.json.JSONArray()
+                for (k in listOf("items", "labels", "targets", "fields", "texts", "ids", "elements")) {
+                    val arr = o.optJSONArray(k) ?: continue
+                    for (i in 0 until arr.length()) {
+                        val v = arr.opt(i)
+                        val n = (v as? Number)?.toInt() ?: v?.toString()?.trim()?.removePrefix("#")?.toIntOrNull()
+                        if (n != null) ids.put(n) else v?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }?.let { labels.put(it) }
+                    }
+                }
+                str(o, "item", "label", "text", "target")?.let { labels.put(it) }
+                int(o, "id", "element")?.let { ids.put(it) }
+                Action(kd, a.put("items", labels).put("ids", ids).put("name", str(o, "name", "file", "title", "save_as", "as") ?: ""))
+            }
+            "compose_mail" -> {
+                val to = str(o, "to", "address", "email", "recipient", "contact") ?: only
+                if (to.isNullOrBlank()) null else Action(kd, a.put("to", to).put("subject", str(o, "subject", "title") ?: "")
+                    .put("text", str(o, "text", "body", "message", "content") ?: ""))
+            }
+            "send_mail" -> Action(kd, a)
+            "keep_note" -> {
+                a.put("title", str(o, "title", "name", "heading", "subject") ?: only ?: "")
+                str(o, "file", "picture", "image", "path", "saved", "shot", "share_name")?.let { a.put("file", it) }
+                str(o, "text", "note", "body", "content")?.let { a.put("text", it) }
+                Action(kd, a)
             }
             // AG-1, phone test 14: a row of Maya's price table (a link only by its item number: never an address of the model's)
             "add_row" -> {

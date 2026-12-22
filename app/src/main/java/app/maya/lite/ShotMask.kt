@@ -45,9 +45,11 @@ object ShotMask {
      */
     @JvmStatic
     @JvmOverloads
-    fun boxes(items: List<Item>, scale: Float, width: Int, height: Int, phones: Boolean = true): List<Box> {
+    fun boxes(items: List<Item>, scale: Float, width: Int, height: Int, phones: Boolean = true, said: String? = null): List<Box> {
         val out = mutableListOf<Box>()
         for (it in items) {
+            // AP-1, phone test 21: what the user typed in their own message (their own mail address) stays readable
+            if (typedByUser(it.text, said)) continue
             val label = cover(it.text, phones) ?: continue
             if (it.right <= it.left || it.bottom <= it.top) continue
             val l = maxOf(0, Math.floor(it.left * scale.toDouble()).toInt() - PAD)
@@ -62,6 +64,23 @@ object ShotMask {
     }
 
     private const val PAD = 2
+
+    /**
+     * AP-1, phone test 21: are these words ones the user typed in their own message ([said]: the task)? The whole item
+     * appears in it (case and spacing don't matter), or every phone number in it is one the user typed. Such an item
+     * isn't covered in a picture the user asked for (their own mail address in a mail's To line stays readable).
+     */
+    @JvmStatic
+    fun typedByUser(text: String?, said: String?): Boolean {
+        if (text.isNullOrBlank() || said.isNullOrBlank()) return false
+        val t = text.lowercase().replace(Regex("\\s+"), " ").trim()
+        val s = said.lowercase().replace(Regex("\\s+"), " ")
+        // (a key or card number is never kept, even if pasted in the message)
+        if (SecretMask.mask(text) != text) return false
+        if (t.length >= 3 && s.contains(t)) return true
+        val nums = PhoneMask.numbersIn(text)
+        return nums.isNotEmpty() && PhoneMask.numbersIn(said).containsAll(nums)
+    }
 
     /**
      * Is a placeholder kept instead of the picture? A lock, password or PIN screen ([secret]), or a screen whose items

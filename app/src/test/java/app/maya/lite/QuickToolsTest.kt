@@ -48,7 +48,9 @@ class QuickToolsTest {
         // every action the model may give is either a screen tool or one of the helper's own built from them
         // (AG-1, phone test 14: add_row writes Maya's price table; share_table is built from WhatsApp's sends)
         // (phone test 15: search_store opens the store's search in Maya's browser and reads its product cards)
-        val own = setOf("call", "send_sms", "whatsapp", "done", "send_screenshot", "add_row", "share_table", "search_store")
+        val own = setOf("call", "send_sms", "whatsapp", "done", "send_screenshot", "add_row", "share_table", "search_store",
+            // (phone test 21: send_mail presses Gmail's Send; keep_note shares the picture to Keep and saves it)
+            "send_mail", "keep_note")
         for (k in LitePrompt.KINDS) assertTrue(k, QuickTools.toolFor(k) != null || k in own)
     }
 

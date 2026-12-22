@@ -7,7 +7,7 @@ package app.maya.lite
  * sentence of the model's that says the opposite is left out. Pure, for JVM tests.
  */
 class ActionLog {
-    enum class Kind { SMS, WHATSAPP, CALL, SCREENSHOT, SEND_TAP, CALL_TAP, HANG_UP, TABLE_PICTURE, STORE_PICTURES }
+    enum class Kind { SMS, WHATSAPP, CALL, SCREENSHOT, SEND_TAP, CALL_TAP, HANG_UP, TABLE_PICTURE, STORE_PICTURES, MAIL, KEEP_NOTE }
 
     /** One step: [who] as the chat shows it (phone numbers by their last 4 digits), [ok] it happened, [at] when (ms, 0: not known). */
     data class Entry(val kind: Kind, val who: String, val ok: Boolean, val why: String = "", val at: Long = 0L)
@@ -70,6 +70,9 @@ class ActionLog {
             Kind.CALL -> if (e.ok) "Called ${e.who}." else "Not called: ${e.who}$why."
             Kind.SEND_TAP -> if (e.ok) "Tapped Send in ${e.who}." else "Send wasn't tapped in ${e.who}$why."
             Kind.CALL_TAP -> if (e.ok) "Tapped Call in ${e.who}." else "Call wasn't tapped in ${e.who}$why."
+            // AG-1, phone test 21: a mail sent from Gmail, a Keep note made with a picture
+            Kind.MAIL -> if (e.ok) "Sent the mail to ${e.who} from Gmail." else "Not sent: the mail to ${e.who}$why."
+            Kind.KEEP_NOTE -> if (e.ok) "Saved the Keep note \"${e.who}\"." else "Not saved: the Keep note \"${e.who}\"$why."
             Kind.HANG_UP -> if (e.ok) "Hung up the call${if (e.why.isBlank()) "" else " " + e.why}." else "Couldn't hang up the call$why: end it on the phone."
         }
     }
@@ -103,7 +106,7 @@ class ActionLog {
         /** One text message (an SMS, a WhatsApp message, or a Send pressed in another app). */
         private val MESSAGES = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SEND_TAP)
 
-        private val SENDS = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SCREENSHOT, Kind.TABLE_PICTURE, Kind.STORE_PICTURES, Kind.CALL)
+        private val SENDS = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SCREENSHOT, Kind.TABLE_PICTURE, Kind.STORE_PICTURES, Kind.CALL, Kind.MAIL, Kind.KEEP_NOTE)
 
         /** "Nothing was sent", "I couldn't call", "no message went". */
         private val DENIES = Regex(

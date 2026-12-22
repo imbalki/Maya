@@ -19,6 +19,10 @@ object StopNote {
         "search_store" -> "searched a store"
         "add_row" -> "added a price to the table"
         "screenshot" -> "took a screenshot"
+        // AG-1, phone test 21
+        "screenshot_region" -> "took a screenshot of part of the screen"
+        "compose_mail" -> "opened a new mail in Gmail"
+        "keep_note" -> "made a Keep note"
         else -> null
     }
 

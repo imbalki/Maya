@@ -31,6 +31,14 @@ object ScreenshotShare {
         return if (n.isEmpty()) "(a screenshot of your screen)" else "(a screenshot of your screen) $n"
     }
 
+    /** AG-1, phone test 21: the card's words for a picture Maya saved before ([name]), with the note. */
+    @JvmStatic
+    fun savedWords(name: String, note: String?): String {
+        val n = note?.trim().orEmpty()
+        val head = "(the picture \"$name\" Maya saved)"
+        return if (n.isEmpty()) head else "$head $n"
+    }
+
     /** On WhatsApp's own list of chats: the row of this contact (by name, else by number), never the search box. */
     @JvmStatic
     fun contactRow(s: LiteScreen, name: String?, number: String): LiteScreen.Item? {

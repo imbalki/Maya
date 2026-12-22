@@ -118,7 +118,12 @@ final class ShotRedact {
      * pixel; [phones]: phone numbers too. Returns the picture to use: [pic] itself, or a copy (then [pic] is recycled).
      */
     static Bitmap redact(Bitmap pic, List<ShotMask.Item> items, float scale, boolean phones) {
-        List<ShotMask.Box> boxes = ShotMask.boxes(items, scale, pic.getWidth(), pic.getHeight(), phones);
+        return redact(pic, items, scale, phones, null);
+    }
+
+    /** The same, keeping readable what the user typed in their own message ([said]: the task; AP-1, phone test 21). */
+    static Bitmap redact(Bitmap pic, List<ShotMask.Item> items, float scale, boolean phones, String said) {
+        List<ShotMask.Box> boxes = ShotMask.boxes(items, scale, pic.getWidth(), pic.getHeight(), phones, said);
         if (boxes.isEmpty()) return pic;
         Bitmap out = pic;
         if (!pic.isMutable() || pic.getConfig() == Bitmap.Config.HARDWARE) {

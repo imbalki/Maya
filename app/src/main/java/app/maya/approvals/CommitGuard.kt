@@ -126,6 +126,22 @@ object CommitGuard {
     fun enterSends(kind: AppKind): Boolean =
         kind == AppKind.SMS || kind == AppKind.CHAT || kind == AppKind.EMAIL || kind == AppKind.SOCIAL
 
+    /**
+     * AP-1, phone test 21: a mail (Gmail's Send, an email send like any message send) to an address the user typed in
+     * their own message for this task: they named it. The card still asks; it says the address is the one they typed.
+     */
+    @JvmStatic
+    fun namedByUser(c: Commit, task: String?): Boolean = c.kind == CommitKind.EMAIL && app.maya.lite.MailTask.recipientTyped(task, c.recipient)
+
+    /** The card's text with "(the address you typed)" after its first line. */
+    @JvmStatic
+    fun withNamed(summary: String): String {
+        val i = summary.indexOf('\n')
+        return if (i < 0) summary + TYPED_NOTE else summary.substring(0, i) + TYPED_NOTE + summary.substring(i)
+    }
+
+    const val TYPED_NOTE = " (the address you typed)"
+
     /** The groups a refusal holds for (Refusals): every messaging app is one route to the same message. */
     @JvmStatic
     fun group(kind: AppKind): String? = when (kind) {

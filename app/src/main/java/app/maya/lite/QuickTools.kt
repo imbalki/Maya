@@ -20,6 +20,11 @@ object QuickTools {
     const val OPEN_URL = "open_url"
     /** Back and Home: Tools' press, with button "back" or "home". */
     const val PRESS = "press"
+
+    /** AG-1, phone test 21: Tools' screenshot of part of the screen (RegionShot), a Keep note with a picture, a new mail. */
+    const val REGION = "save_screenshot_region"
+    const val KEEP_NOTE = "keep_note_image"
+    const val MAIL = "compose_mail"
     const val WAIT = "wait"
     const val CONFIRM = "confirm"
     const val ASK = "ask"
@@ -41,6 +46,9 @@ object QuickTools {
         "back", "home" -> PRESS
         "ask_ok" -> CONFIRM
         "screenshot" -> ScreenshotShare.SAVE
+        // AG-1, phone test 21: part of the screen as a picture, a new mail in Gmail
+        "screenshot_region" -> REGION
+        "compose_mail" -> MAIL
         else -> null
     }
 
