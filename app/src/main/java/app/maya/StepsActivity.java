@@ -48,6 +48,7 @@ public class StepsActivity extends Screen {
         setContentView(protect(frame));
 
         body.addView(text(this, getString(R.string.steps_intro), 13, MUTED), full());
+        StepLog.prune(this); // (AP-1, phone test 14: pictures saved before this build's masking never show)
         File[] runs = chat == null ? null : StepLog.dir(this, chat).listFiles();
         if (runs == null || runs.length == 0) {
             body.addView(text(this, getString(R.string.steps_none), 15, TEXT), gap(18));
@@ -110,6 +111,7 @@ public class StepsActivity extends Screen {
         r.setBackground(outlined(this, CARD, 12, OUTLINE, 1));
         r.setPaddingRelative(dp(this, 8), dp(this, 8), dp(this, 10), dp(this, 8));
         File shot = new File(dir, s.optInt("n") + ".jpg");
+        if (StepLog.stale(dir)) shot = new File(dir, "-"); // (an older run's picture is never shown)
         if (shot.isFile()) {
             ImageView iv = new ImageView(this);
             Bitmap b = BitmapFactory.decodeFile(shot.getPath());

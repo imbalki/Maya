@@ -11,6 +11,31 @@ object SendOnce {
     fun key(kind: String, number: String, text: String): String =
         kind + "|" + ContactMatch.same(number) + "|" + text.trim().replace(Regex("\\s+"), " ").lowercase()
 
+    /**
+     * AP-1, phone test 14: two keys ([key]) for the same text: the same channel and person, and the same words once
+     * case, spacing and punctuation are set aside, or one of them the other cut short (a model repeats a text loosely).
+     */
+    @JvmStatic
+    fun same(a: String, b: String): Boolean {
+        val pa = a.split('|', limit = 3)
+        val pb = b.split('|', limit = 3)
+        if (pa.size < 3 || pb.size < 3 || pa[0] != pb[0] || pa[1] != pb[1]) return false
+        return sameText(pa[2], pb[2])
+    }
+
+    /** The same words, set aside case, spacing and punctuation; or the shorter (6 characters or more) inside the longer. */
+    @JvmStatic
+    fun sameText(a: String, b: String): Boolean {
+        val x = words(a)
+        val y = words(b)
+        if (x == y) return true
+        val (short, long) = if (x.length <= y.length) x to y else y to x
+        return short.length >= 6 && long.contains(short)
+    }
+
+    private fun words(s: String): String =
+        s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
     /** The answer to a second try, from the first one's [first] outcome. Never sent again; never a loop. */
     @JvmStatic
     fun again(first: LiteAgent.Outcome, label: String): LiteAgent.Outcome = when {
@@ -22,4 +47,31 @@ object SendOnce {
             "(${first.text.take(200)}). Maya doesn't try it a second time, so it can never go twice. Use done and tell " +
             "the user what happened.", failed = true)
     }
+}
+
+/**
+ * AP-1, phone test 14: a task that asks for one text ("SMS big friend: test message") ends once Maya confirmed it went,
+ * so the helper can't wander on (into the contact's details) and report a later step instead. A task that asks for
+ * more (another person, a call, a screenshot, "and then…") goes on, told the text is done. The words of the message
+ * itself (quoted, or after ":", "saying", "that"…) aren't read as more of the task. Pure, for JVM tests.
+ */
+object SendTask {
+    private val QUOTED = Regex("""(?s)["\u201C\u201D].*?["\u201C\u201D]""")
+    private val BODY = Regex("""(?i):|\b(saying|says|say|that|with (the )?(text|message|words?|note)|telling (him|her|them))\b""")
+    private val MORE = Regex(
+        """(?i)\b(and|then|also|after|before|both|each|every|everyone|all|call|dial|ring|screen ?shots?|e-?mail|mail|""" +
+            """remind|reminder|alarm|search|open|play|book|order|check|read|find|look|compare|prices?|table|share)\b|[,&;+]""",
+    )
+
+    /** Does the task ask for more than the one text? */
+    @JvmStatic
+    fun moreAfterSend(task: String): Boolean {
+        var t = QUOTED.replace(task, " ")
+        BODY.find(t)?.let { t = t.substring(0, it.range.first) }
+        return MORE.containsMatchIn(t)
+    }
+
+    /** What the model is told when the task goes on after the text went. */
+    const val SENT_NOTE = "SENT: Maya confirmed this message went. It is done: don't send it again, and don't open " +
+        "Messages, WhatsApp or the contact for it. Do the rest of the task, or use done."
 }

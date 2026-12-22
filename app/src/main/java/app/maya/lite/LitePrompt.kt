@@ -303,16 +303,25 @@ Rules:
      * around it, spell the action's name in other ways or put it as the object's only key ({"open_app":"Clock"}):
      * the first {...} that parses is taken. A plain answer with no JSON at all counts as done.
      */
-    fun parse(answer: String): Action? {
+    fun parse(answer0: String): Action? {
+        // AG-1, phone test 14: a tool call written as text (DeepSeek's DSML, its tool-call tokens, <tool_call>…) is
+        // read as the JSON action it stands for; markup Maya can't read is no action (never a done with the markup)
+        val think = answer0.replace(Regex("(?s)<think>.*?</think>"), "").trim()
+        val answer = when {
+            ToolCallText.has(think) -> ToolCallText.extract(think)?.toString() ?: return null
+            ToolCallText.hasMarkup(think) -> ToolCallText.clean(think) // (a stray special token: taken out)
+            else -> think
+        }
         val a = parseAction(answer) ?: return null
-        val o = firstObject(answer.replace(Regex("(?s)<think>.*?</think>"), "").trim()) ?: return a
+        val o = firstObject(answer)?.let { ToolCallText.flatten(it) } ?: return a
         val n = str(o, "notes", "note", "plan", "progress", "found")
-        return if (n == null) a else a.copy(notes = n)
+        val done = if (a.kind == "done") a.copy(answer = ToolCallText.clean(a.answer)) else a
+        return if (n == null) done else done.copy(notes = n)
     }
 
     private fun parseAction(answer: String): Action? {
         val text = answer.replace(Regex("(?s)<think>.*?</think>"), "").trim()
-        val o = firstObject(text)
+        val o = firstObject(text)?.let { ToolCallText.flatten(it) }
         if (o == null) {
             if (text.isNotEmpty() && !text.contains('{')) return Action("done", JSONObject(), text)
             return null

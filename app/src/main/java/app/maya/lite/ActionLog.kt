@@ -20,8 +20,19 @@ class ActionLog {
     val anyDone: Boolean get() = list.any { it.ok && it.kind != Kind.HANG_UP }
 
     fun add(kind: Kind, who: String, ok: Boolean, why: String = "") {
-        list += Entry(kind, PhoneMask.maskText(who), ok, PhoneMask.maskText(why).trim().take(160))
+        val w = PhoneMask.maskText(who)
+        // AP-1, phone test 14: a send that went wins over a later failed try of it (the same kind, to the same person):
+        // the summary never says "Not sent" about a text Android confirmed
+        if (!ok && kind in SENDS && list.any { it.ok && it.kind == kind && samePerson(it.who, w) }) return
+        list += Entry(kind, w, ok, PhoneMask.maskText(why).trim().take(160))
     }
+
+    /** Was a [kind] send to [who] recorded as gone? */
+    fun went(kind: Kind, who: String): Boolean = PhoneMask.maskText(who).let { w -> list.any { it.ok && it.kind == kind && samePerson(it.who, w) } }
+
+    /** "big friend (••••3210)" and "big friend" are the same person (the label with or without its number). */
+    private fun samePerson(a: String, b: String): Boolean =
+        a.equals(b, ignoreCase = true) || a.substringBefore(" (").trim().equals(b.substringBefore(" (").trim(), ignoreCase = true)
 
     /** One plain line a step ("Sent an SMS to big friend (••••3210).", "Not sent: WhatsApp to Asha (…)."). */
     fun lines(): List<String> = list.map { e ->
@@ -65,6 +76,8 @@ class ActionLog {
     }
 
     companion object {
+        private val SENDS = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SCREENSHOT, Kind.TABLE_PICTURE, Kind.CALL)
+
         /** "Nothing was sent", "I couldn't call", "no message went". */
         private val DENIES = Regex(
             "(?i)\\b(nothing (was|has been|got) (sent|called)|(was|were|is|has)( not|n'?t)( been)? (sent|called|delivered|placed)|" +

@@ -55,6 +55,11 @@ final class Tools {
     private int lastNodesDisplay = Display.DEFAULT_DISPLAY;
     /** This call reads the user's real screen for a background chat (read_screen/screenshot with screen "user"). */
     private static final ThreadLocal<Boolean> USER_SCREEN = new ThreadLocal<>();
+    /**
+     * AP-1, phone test 14: this call is Maya's own quick helper's (ChatHub.callTool), which masks phone numbers itself
+     * where its model reads them (CloudModel.safe): its tools' results keep the numbers it compares with the screen.
+     */
+    static final ThreadLocal<Boolean> OWN_HELPER = new ThreadLocal<>();
     /** What this call's last tap or typing went to: how Maya notes the step for a routine (see noteStep). */
     private static final ThreadLocal<AccessibilityNodeInfo> REC_NODE = new ThreadLocal<>();
     private final BrowserTools browser;
@@ -587,12 +592,18 @@ final class Tools {
         // what a tool read from outside (a page, the screen, a calendar, a command's output) can't pass for Maya's
         // own lines: its markers are taken apart, and a real update of the user's gets this run's mark
         final String mark = Untrusted.updateMark(McpServer.CALLER_CHAT.get());
+        java.util.Set<String> keep = null;
         JSONArray parts = r.optJSONArray("content");
         for (int i = 0; parts != null && i < parts.length(); i++) {
             JSONObject part = parts.optJSONObject(i);
             if (part == null || !"text".equals(part.optString("type"))) continue;
             // AP-1, phone test 11: keys, tokens and card numbers on the screen or a page never reach the model
             String t = SecretMask.maskText(part.optString("text"));
+            // AP-1, phone test 14: nor a phone number but by its last 4 digits (those the user typed for the task stay)
+            if (!Boolean.TRUE.equals(OWN_HELPER.get())) {
+                if (keep == null) keep = ChatHub.get(svc).typedNumbers(McpServer.CALLER_CHAT.get());
+                t = app.maya.lite.PhoneMask.forModelText(t, keep);
+            }
             if (!t.equals(part.optString("text"))) part.put("text", t);
             boolean real = t.contains(Untrusted.MARK);
             String[] cut = real ? t.split(java.util.regex.Pattern.quote(Untrusted.MARK), -1) : new String[]{t};
