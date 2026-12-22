@@ -125,7 +125,7 @@ Rules:
     fun jsonIn(answer: String?): JSONObject? {
         val t = answer?.trim().orEmpty()
         if (t.isEmpty()) return null
-        val body = Regex("(?s)```(?:json)?\\s*(\\{.*?})\\s*```").find(t)?.groupValues?.get(1) ?: run {
+        val body = Regex("(?s)```(?:json)?\\s*(\\{.*?\\})\\s*```").find(t)?.groupValues?.get(1) ?: run {
             val a = t.indexOf('{')
             val b = t.lastIndexOf('}')
             if (a < 0 || b <= a) return null
