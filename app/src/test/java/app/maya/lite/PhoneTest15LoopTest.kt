@@ -132,6 +132,8 @@ class PhoneTest15LoopTest {
         p.on["open_app"] = { "Opened Keep (com.google.android.keep)." }
         p.on["tap"] = { unchanged }
         p.on["type_text"] = { "Typed." }
+        // r31: a note typed by the model counts as made once Keep's list shows it (Back saves it there)
+        p.on["press"] = { p.screen = "## App window [com.google.android.keep] \"Keep\" (active)\n[0] TextView \"Maya test\" @360,600 {click}"; "Pressed back." }
         val task = "Open Keep and make a note: Maya test"
         var i = 0
         val r = agent(p, task) { all ->
