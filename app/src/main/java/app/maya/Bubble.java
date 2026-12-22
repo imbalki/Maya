@@ -97,10 +97,27 @@ final class Bubble implements ChatHub.Listener {
         if (ch.getHideOverlay()) alert.hideOverlay();
         if (ch.getCancel() != null) alert.cancel(ch.getCancel().chat);
         final Card show = ch.getShowOverlay();
-        if (show != null) {
-            String title = svc.getString(show.options != null ? R.string.card_label_question : R.string.card_label_approval);
-            String contact = show.options != null ? null : show.contact;
-            alert.showOverlay(title, show.text, contact, show.options, new ApprovalAlert.Answers() {
+        if (show != null) drawOverlay(show);
+        Card n = ch.getNotify();
+        if (n != null) {
+            Sessions.Session s = n.chat == null ? null : sessions.find(n.chat);
+            String who = s != null ? s.label() : n.from != null ? n.from : svc.getString(R.string.app_name);
+            alert.notify(n.chat, svc.getString(R.string.card_locked_title, who), n.text,
+                    n.options != null ? null : n.contact, n.options);
+        }
+        if (ch.getVibrate()) vibrate(250);
+    }
+
+    /**
+     * AP-1, phone test 12: draws the waiting card on the real screen: a small banner at the top while a lock, password
+     * or PIN screen is in front (secretFront), else the full card.
+     */
+    private void drawOverlay(final Card show) {
+        if (alert == null) return;
+        String title = svc.getString(show.options != null ? R.string.card_label_question : R.string.card_label_approval);
+        String contact = show.options != null ? null : show.contact;
+        alert.setOnLost(() -> svc.mainHandler().post(() -> overlayLost(show)));
+        alert.showOverlay(title, show.text, contact, show.options, new ApprovalAlert.Answers() {
                 private boolean mine() {
                     return pendingConfirm != null && shownCard == show; // still the card it was drawn for
                 }
@@ -129,16 +146,56 @@ final class Bubble implements ChatHub.Listener {
                 public void option(String o) {
                     if (mine() && asking) answerOption(o);
                 }
-            });
+            }, secretFront);
+    }
+
+    /** A lock, password or PIN screen is in front (MayaService): cards shrink to a banner, the bubble keeps away. */
+    private boolean secretFront;
+    /** How often the card's overlay was drawn again after Android took it away (a few times a card, then left). */
+    private int overlayRedraws;
+    private Card overlayLostCard;
+
+    /** Is a card waiting, or the front-screen check still on (MayaService asks only then: it reads the screen). */
+    boolean wantsFrontCheck() {
+        return pendingConfirm != null || secretFront;
+    }
+
+    /**
+     * AP-1, phone test 12 (App Lock's keypad covered by Maya's window while a question waited): a lock, password or PIN
+     * screen came to the front or went. While it's there the card is a small banner at the top, the panel folds and the
+     * bubble keeps away; the question stays answerable there, in its notification and in the chat.
+     */
+    void onFrontScreen(boolean secret) {
+        if (secretFront == secret) return;
+        secretFront = secret;
+        if (secret && expanded && pendingConfirm != null) collapse();
+        Card c = alertState.getOverlay();
+        if (c != null && alert != null && pendingConfirm != null) {
+            alert.hideOverlay();
+            drawOverlay(c);
         }
-        Card n = ch.getNotify();
-        if (n != null) {
-            Sessions.Session s = n.chat == null ? null : sessions.find(n.chat);
-            String who = s != null ? s.label() : n.from != null ? n.from : svc.getString(R.string.app_name);
-            alert.notify(n.chat, svc.getString(R.string.card_locked_title, who), n.text,
-                    n.options != null ? null : n.contact, n.options);
+        applyEnabled();
+    }
+
+    /**
+     * AP-1, phone test 12: the card's overlay went away without an answer. The question still waits: its notification
+     * is posted again (with its answers), the chat says where to answer, and the overlay is drawn again a few times.
+     */
+    private void overlayLost(Card c) {
+        if (pendingConfirm == null || shownCard != c || alert == null) return;
+        if (overlayLostCard != c) {
+            overlayLostCard = c;
+            overlayRedraws = 0;
+            if (cardChat != null) hub.note(cardChat, Kind.NOTE, svc.getString(R.string.card_lost_note));
         }
-        if (ch.getVibrate()) vibrate(250);
+        Sessions.Session s = c.chat == null ? null : sessions.find(c.chat);
+        String who = s != null ? s.label() : c.from != null ? c.from : svc.getString(R.string.app_name);
+        alert.notify(c.chat, svc.getString(R.string.card_locked_title, who), c.text, c.options != null ? null : c.contact, c.options);
+        if (overlayRedraws++ < 3 && alertState.getOverlay() == c) {
+            svc.mainHandler().postDelayed(() -> {
+                if (pendingConfirm != null && shownCard == c && alertState.getOverlay() == c) drawOverlay(c);
+            }, 1500);
+        }
     }
 
 
@@ -1378,6 +1435,9 @@ final class Bubble implements ChatHub.Listener {
         // phone test 13: it covered Maya's own switch on the phone's Accessibility settings page; away there and on
         // Maya's own permission screens, unless the user opened its panel (a card's notification still asks)
         if (permissionPage && !expanded) show = false;
+        // AP-1, phone test 12: away from a lock, password or PIN screen (its keypad); a card asks in the small banner
+        // at the top, its notification and the chat
+        if (secretFront && !expanded && !talkListening && !talkLocked) show = false;
         boolean wasHidden = root.getVisibility() != View.VISIBLE;
         root.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show && wasHidden && !expanded) popIn();
@@ -3138,7 +3198,9 @@ final class Bubble implements ChatHub.Listener {
         layoutOptions();
         confirmOptions.setVisibility(asking || contact != null ? View.VISIBLE : View.GONE);
         confirmOwn.setVisibility(asking ? View.VISIBLE : View.GONE);
-        // a question only needs Skip in the bottom row
+        // a question only needs Skip in the bottom row, and none when one of its answers already skips (phone test 12:
+        // the App Lock question showed "Skip" twice)
+        confirmDeny.setVisibility(asking && !app.maya.approvals.CardButtons.extraSkip(options) ? View.GONE : View.VISIBLE);
         confirmDeny.setText(asking ? R.string.card_skip : R.string.card_deny);
         confirmDeny.setTextColor(asking ? Ui.TEXT : Ui.ERR);
         confirmDeny.setBackground(rounded(asking ? Ui.CARD : Ui.ERR_SOFT, 16, 0, 0));
@@ -3151,7 +3213,8 @@ final class Bubble implements ChatHub.Listener {
         refreshStatus(); // (also puts it on the real screen and in a notification, and buzzes once: syncAlert)
         if (!open) collapse(); // the screen stays free for the step; the pill asks
         // in the chat's own screen the card shows there, with the same buttons: no panel popping up over it (#41)
-        else if (!hub.onScreen(cardChat) && !(MainActivity.shown && cardChat != null && Prefs.bubbleHideInApp(svc)
+        // AP-1, phone test 12: never over a lock, password or PIN screen (it covered App Lock's keypad): the banner asks
+        else if (!secretFront && !hub.onScreen(cardChat) && !(MainActivity.shown && cardChat != null && Prefs.bubbleHideInApp(svc)
                 && Prefs.hadReply(svc))) expand(); // (the chat list shows it too: issue #73)
         // on the lock screen the card waits out of sight (a notification says so): approving needs the phone unlocked
         applyEnabled();
@@ -3506,6 +3569,7 @@ final class Bubble implements ChatHub.Listener {
         if (browserTab != null) screenSeen.put(browserTab, activityAt);
         svc.mainHandler().removeCallbacks(activityExpired);
         svc.mainHandler().postDelayed(activityExpired, ACTIVITY_MS + 100);
+        svc.mainHandler().postDelayed(activityExpired, app.maya.ui.PillRules.STEP_MS + 100); // (the short working line)
         refreshStatus();
     }
 
@@ -3526,15 +3590,22 @@ final class Bubble implements ChatHub.Listener {
         String text = pendingConfirm == null ? hub.pillText()
                 : handsOn ? svc.getString(R.string.bubble_pill_hands_on, clip(confirmText.getText().toString(), 90))
                 : svc.getString(asking ? R.string.bubble_pill_waiting_answer : R.string.bubble_pill_waiting_approval);
-        boolean fresh = activity != null && android.os.SystemClock.elapsedRealtime() - activityAt < ACTIVITY_MS;
+        // UX-4, phone test 12: a step's line goes the moment the run ends (it covered the Calculator's display after)
+        long nowMs = android.os.SystemClock.elapsedRealtime();
+        boolean runningNow = hub.runningCount() > 0;
+        boolean fresh = activity != null && app.maya.ui.PillRules.stepShows(activityAt, nowMs, ACTIVITY_MS, runningNow,
+                hub.lastRunEndedAt());
         boolean browsing = fresh && activityBrowser && !controlling; // only the background browser: the phone is free
         if (paused && pendingConfirm == null) {
             text = svc.getString(R.string.bubble_pill_paused);
         } else if (controlling && pendingConfirm == null) {
             // each step shows for a few seconds, then the pill goes until the next one (issue #73: a long phone command
             // kept it on the screen the whole time); the working ring and the screen's edge still say it's at work
-            String step = fresh && !activityBrowser ? activity : null;
-            text = step == null || step.isEmpty() ? null : svc.getString(R.string.bubble_using_phone_status, step);
+            // UX-4, phone test 12: short and brief on the phone's screen: the step alone, a few words, for a moment
+            boolean shortFresh = fresh && app.maya.ui.PillRules.stepShows(activityAt, nowMs, app.maya.ui.PillRules.STEP_MS,
+                    runningNow, hub.lastRunEndedAt());
+            String step = shortFresh && !activityBrowser ? activity : null;
+            text = app.maya.ui.PillRules.workingText(step);
         } else if (browsing && pendingConfirm == null) {
             text = activity;
         }

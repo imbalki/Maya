@@ -296,6 +296,15 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- AG-9: Maya's built-in browser (a WebView) for the web version of an app -->
+        <activity
+            android:name=".WebActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="app.maya.web"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity
             android:name=".BrowserActivity"
             android:exported="false"

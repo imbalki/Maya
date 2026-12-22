@@ -3768,4 +3768,8 @@
     <string name="voice_bar_hold_hint">Hold to record, release to send</string>
     <string name="voice_bar_language">Language the mic listens for: %1$s</string>
     <string name="voice_bar_too_long">Paused after %1$d minutes. Tap Resume to go on.</string>
+    <!-- AG-9: the bar on top of Maya's built-in browser; %1$s is the site (amazon.in). -->
+    <string name="web_bar">Maya\'s browser · %1$s</string>
+    <!-- AP-1: said in the chat when the question over the phone's screen went away before it was answered. -->
+    <string name="card_lost_note">Maya\'s question is still waiting. Answer it here, or in its notification.</string>
 </resources>

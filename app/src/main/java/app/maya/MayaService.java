@@ -426,6 +426,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             frontClass = event.getClassName().toString();
         }
         checkPermissionPage(root, pkg == null ? null : pkg.toString(), app == null ? null : app.getTitle());
+        // AP-1, phone test 12: a lock, password or PIN screen in front while a card waits: the card shrinks to a banner
+        if (bubble.wantsFrontCheck()) bubble.onFrontScreen(secretScreen(root, pkg, app == null ? null : app.getTitle()));
         // Maya's own windows don't count (the text cursor's handle over the bubble is one)
         if (pkg == null || pkg.toString().equals(getPackageName())) return;
         String front = pkg.toString();
@@ -1175,7 +1177,44 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     }
 
     /** No Maya chat is running anymore (main thread): a pause nothing waits in has nothing left to hold. */
+    /**
+     * AP-1, phone test 12: is the app in front a lock, password or PIN screen (realme's App Lock, an app's own lock)?
+     * Reads its package, title and the words and password fields of its first items (CardButtons.secretScreen).
+     */
+    private boolean secretScreen(android.view.accessibility.AccessibilityNodeInfo root, CharSequence pkg, CharSequence title) {
+        String p = pkg == null ? null : pkg.toString();
+        if (p != null && p.equals(getPackageName())) return false; // (Maya's own screens)
+        // a lock window of its own over the app (some App Locks are a system window): by its package
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                android.view.accessibility.AccessibilityNodeInfo r = w.getRoot();
+                CharSequence wp = r == null ? null : r.getPackageName();
+                if (wp != null && app.maya.approvals.CardButtons.lockPackage(wp.toString())) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        if (root == null) return app.maya.approvals.CardButtons.secretScreen(p, title == null ? null : title.toString(),
+                java.util.Collections.<String>emptyList(), false);
+        java.util.List<String> texts = new java.util.ArrayList<>();
+        boolean password = false;
+        java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen < 150) {
+            android.view.accessibility.AccessibilityNodeInfo n = q.poll();
+            seen++;
+            if (n == null) continue;
+            if (n.isPassword() && n.isVisibleToUser()) password = true;
+            if (n.getText() != null) texts.add(n.getText().toString());
+            if (n.getContentDescription() != null) texts.add(n.getContentDescription().toString());
+            if (n.getHintText() != null) texts.add(n.getHintText().toString());
+            for (int i = 0; i < n.getChildCount() && q.size() < 300; i++) q.add(n.getChild(i));
+        }
+        return app.maya.approvals.CardButtons.secretScreen(p, title == null ? null : title.toString(), texts, password);
+    }
+
     void onRunsEnded() {
+        if (control != null) control.runsEnded(); // UX-4, phone test 12: "Using your phone" goes with the run
         if (!paused) return;
         synchronized (pauseLock) {
             if (waiters > 0) return;

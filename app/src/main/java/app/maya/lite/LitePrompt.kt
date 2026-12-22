@@ -112,7 +112,8 @@ Rules:
 - If a step fails, try another way (tap_text with other words, scroll, back). If it can't be done, use done and say why."""
     private const val RULE_SEND = "- To text or call someone, use send_sms, whatsapp or call. Maya asks the user before anything is sent."
     private const val RULE_BROWSER = "- If an app can't be used, Maya offers the user its web version: carry on there with the same actions.\n" +
-        "- open_url opens a web page in Maya's own browser (only for a site that is no app on the phone)."
+        "- open_url opens a web page in Maya's own browser (only for a site that is no app on the phone).\n" +
+        "- " + app.maya.web.SiteSearch.HINT + "."
     private const val RULE_SHOP = """- Never add to cart, buy or pay unless the task asks and the user approves.
 - For a question or a comparison, gather what you need from the screen, then use done with a short answer.
   A comparison may be a small Markdown table (item, price, where)."""
@@ -339,7 +340,9 @@ Rules:
                     Action("scroll", a.put("direction", if (raw in setOf("up", "down", "left", "right")) raw else "down"))
                 }
             }
-            "open_url" -> (str(o, "url", "link", "address", "href", "text") ?: only)?.takeIf { it.startsWith("http") }
+            // AG-9, phone test 12: "amazon.in/s?k=ram" is a web address too (made whole: https://)
+            "open_url" -> (str(o, "url", "link", "address", "href", "text") ?: only)
+                ?.let { u -> if (u.startsWith("http")) u else app.maya.web.WebScripts.normalize(u) }
                 ?.let { Action(kd, a.put("url", it)) }
             "scroll" -> {
                 val raw = (str(o, "direction", "dir", "to") ?: only ?: "").lowercase()
