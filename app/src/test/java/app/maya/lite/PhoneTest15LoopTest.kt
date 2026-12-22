@@ -148,7 +148,8 @@ class PhoneTest15LoopTest {
         assertTrue(r.asked.any { it.contains("this same step changed nothing the last 2 times") })
         // the next, different step (typing the note) went ahead, and the chat got an answer
         assertEquals(1, p.count("type_text"))
-        assertTrue(r.result, r.result!!.startsWith("Made the note Maya test in Keep."))
+        // (phone test 20: a note task's answer says only what Maya made)
+        assertEquals("Made a Keep note: Maya test.", r.result)
         assertFalse(r.stopped)
     }
 

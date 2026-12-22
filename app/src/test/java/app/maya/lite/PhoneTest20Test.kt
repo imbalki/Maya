@@ -119,7 +119,7 @@ class PhoneTest20Test {
         assertTrue(SmsTask.applies(task))
         assertFalse(SmsTask.applies("send a WhatsApp message to big friend: hi"))
         assertFalse(SmsTask.applies("call big friend"))
-        assertFalse(SmsTask.applies("send an SMS to big friend: hi and then call Ravi"))
+        assertFalse(SmsTask.applies("send an SMS to big friend and call Ravi: hi"))
         assertFalse(SmsTask.applies("open Messages and send a screenshot to big friend"))
     }
 
@@ -356,7 +356,7 @@ class PhoneTest20Test {
         val note = events.drop(i + 1).firstOrNull { it.getString("type") == "assistant" }
         assertNotNull(types.toString(), note)
         val text = note!!.getJSONObject("message").getJSONArray("content").getJSONObject(0).getString("text")
-        assertTrue(text, text.startsWith("Stopped. Before that, Maya opened Keep"))
+        assertTrue(text, text.startsWith("Stopped. Before that, Maya opened Google Keep"))
         assertEquals("maya_done", types.last())
     }
 

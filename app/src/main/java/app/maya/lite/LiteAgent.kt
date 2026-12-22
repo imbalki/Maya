@@ -3017,6 +3017,8 @@ class LiteAgent(
     /** The answer, with what the app in front shows when the task did something on the phone. */
     private fun withScreen(answer: String, acted: Boolean): String {
         if (!acted || web) return answer
+        // AG-1, phone test 20 (a note task's summary pasted another, pinned note's words): no screen text in a note task
+        if (NoteTask.applies(task)) return answer
         val shown = try {
             look().summary()
         } catch (e: Exception) {
@@ -3056,7 +3058,7 @@ class LiteAgent(
         var text = one?.let { forModelText(it) }
             ?: forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
         // AG-1, phone test 20: a note task says only what Maya made, never the model's words or the screen's other text
-        if (table.isEmpty() && log.isEmpty && NoteTask.applies(task)) text = NoteTask.answer(task, noteMade, noteApp ?: currentApp)
+        if (table.isEmpty() && log.isEmpty && noteMade && NoteTask.applies(task)) text = NoteTask.answer(task, true, noteApp ?: currentApp)
         if (!table.isEmpty()) {
             // AG-1, phone test 17: the bio (name, what it is, key specs) above the table, the store pages' pictures after
             // AG-1, phone test 18: first Maya's own line from the rows (cheapest exact match, or the closest ones)
