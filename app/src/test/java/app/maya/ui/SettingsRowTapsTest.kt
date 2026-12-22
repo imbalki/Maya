@@ -24,13 +24,14 @@ class SettingsRowTapsTest {
     fun ux6_everyRowTap_neverToggles() {
         for (f in ExtraFeature.entries) taps.rowAction(f)?.invoke()
         assertTrue(toggled.isEmpty())
-        assertEquals(listOf(ExtraFeature.BACKGROUND, ExtraFeature.LOCAL_MODELS, ExtraFeature.MORE_AGENTS, ExtraFeature.ANSWER_CALLS), opened)
+        // (MA-1: Mini apps and widgets opens My mini apps)
+        assertEquals(listOf(ExtraFeature.BACKGROUND, ExtraFeature.MINI_APPS, ExtraFeature.LOCAL_MODELS, ExtraFeature.MORE_AGENTS,
+            ExtraFeature.ANSWER_CALLS), opened)
     }
 
     @Test
     fun ux6_rowWithoutPage_isNotTappable() {
         assertNull(taps.rowAction(ExtraFeature.MEMORY))
-        assertNull(taps.rowAction(ExtraFeature.MINI_APPS))
     }
 
     @Test
