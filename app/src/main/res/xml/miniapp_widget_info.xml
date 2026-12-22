@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WI-3: one generic widget for every mini app; each placed widget is set to one mini app -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="app.maya.miniapp.MiniAppWidgetConfig"
+    android:description="@string/miniapp_widget_desc"
+    android:initialLayout="@layout/miniapp_widget"
+    android:minHeight="110dp"
+    android:minWidth="180dp"
+    android:previewLayout="@layout/miniapp_widget"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="3"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional" />

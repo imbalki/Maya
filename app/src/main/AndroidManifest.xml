@@ -185,6 +185,45 @@
             </intent-filter>
         </activity>
 
+        <!-- MA-1, MA-3: mini apps the user's model writes and Maya runs (a sandboxed WebView each) -->
+        <activity
+            android:name=".miniapp.MiniAppActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:label="@string/miniapp_label"
+            android:launchMode="singleTask"
+            android:taskAffinity="app.maya.miniapps"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".miniapp.MiniAppsActivity"
+            android:exported="false"
+            android:label="@string/miniapps_label" />
+
+        <!-- MA-4: "Add to a Maya mini app": a picture from any app, into a mini app -->
+        <activity
+            android:name=".miniapp.MiniAppShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/miniapp_share_label">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- WI-3: which mini app a placed "Maya mini app" widget shows -->
+        <activity
+            android:name=".miniapp.MiniAppWidgetConfig"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/miniapp_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".CheckActivity"
             android:exported="false" />
@@ -326,6 +365,19 @@
             android:authorities="app.maya.files"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- WI-3: the generic home-screen widget for mini apps (from the launcher, so exported) -->
+        <receiver
+            android:name=".miniapp.MiniAppWidget"
+            android:exported="true"
+            android:label="@string/miniapp_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/miniapp_widget_info" />
+        </receiver>
 
         <receiver
             android:name=".HiddenNotice"

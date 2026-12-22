@@ -172,6 +172,9 @@ object QuickRoute {
         !quickReady -> Helper.AGENT
         pin == PIN_AGENT -> Helper.AGENT
         pin == PIN_QUICK -> Helper.QUICK
+        // MA-5 (owner-approved "Maya writes, Maya runs"): a widget or mini app is written by the user's model through
+        // the quick helper and run by Maya, not built as an APK by the agent (an Android app still is)
+        app.maya.miniapp.MiniAppIntent.applies(text) -> Helper.QUICK
         isCoding(text) -> Helper.AGENT
         afterCoding && continuesCoding(text) -> Helper.AGENT
         else -> Helper.QUICK

@@ -39,6 +39,8 @@ final class Helper {
             {"linux/android-app/build-apk.sh", "/root/.agents/skills/android-app/build-apk.sh", "700"},
             {"linux/android-app/setup-toolchain.sh", "/root/.agents/skills/android-app/setup-toolchain.sh", "700"},
             {"linux/android-app/new-app.sh", "/root/.agents/skills/android-app/new-app.sh", "700"},
+            // MA-5: mini apps and widgets the agent writes as small web apps, saved and run by Maya (save_mini_app)
+            {"linux/mini-app/SKILL.md", "/root/.agents/skills/mini-app/SKILL.md", "600"},
     };
     private static final ExecutorService pool = Executors.newCachedThreadPool();
     private static int syncedFor = -1;

@@ -215,7 +215,9 @@ class MayaSettingsActivity : ComponentActivity() {
             ExtraFeature.LOCAL_MODELS -> startActivity(Intent(this, ModelsActivity::class.java))
             ExtraFeature.MORE_AGENTS -> LegacyBridge.openOldSettings(this, "agents")
             ExtraFeature.ANSWER_CALLS -> startActivity(Intent(this, AnswerCallsActivity::class.java))
-            ExtraFeature.MEMORY, ExtraFeature.MINI_APPS -> Unit // TODO(ME-1, MA-1): their screens
+            // MA-1: the mini apps Maya made (the user's model wrote them), with their widgets
+            ExtraFeature.MINI_APPS -> startActivity(Intent(this, app.maya.miniapp.MiniAppsActivity::class.java))
+            ExtraFeature.MEMORY -> Unit // TODO(ME-1): its screen
         }
     }
 

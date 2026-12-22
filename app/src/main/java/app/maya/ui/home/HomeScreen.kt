@@ -90,6 +90,9 @@ fun HomeScreen(
     onHelp: () -> Unit,
     onRunning: () -> Unit,
     onTab: (MainTab) -> Unit,
+    /** MA-1: how many mini apps Maya made (a row opens My mini apps when there is one). */
+    miniApps: Int = 0,
+    onMiniApps: () -> Unit = {},
 ) {
     Column(
         Modifier
@@ -139,6 +142,26 @@ fun HomeScreen(
             // UX-5, phone test 10: a tap only fills the box below. While the keyboard is up the suggestions step aside, so
             // none slides into the place where the box sits when the keyboard goes down (a mis-tap there started tasks)
             if (!WindowInsets.isImeVisible) for (s in Suggestions.home) SuggestionCard(s) { onSuggestion(s) }
+            if (miniApps > 0 && !WindowInsets.isImeVisible) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MayaShapes.Card)
+                        .background(MayaTints.AmberSoft)
+                        .clickable(role = Role.Button, onClick = onMiniApps)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        if (miniApps == 1) "My mini apps · 1" else "My mini apps · $miniApps",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MayaColors.Ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("Open", style = MaterialTheme.typography.titleMedium, color = MayaColors.Accent, maxLines = 1, softWrap = false)
+                }
+            }
             if (running > 0) {
                 Row(
                     Modifier

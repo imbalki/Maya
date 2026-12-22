@@ -20,6 +20,8 @@ class CloudModel(
     private val model: String,
     private val chat: String?,
     private val clock: LiteClock?,
+    /** The longest answer asked for (MA-5: a whole mini app needs more than one step's answer). */
+    private val maxTokens: Int = MAX_TOKENS,
 ) {
     /** Asks the model; returns its answer's text. Throws with a plain message on an error. Not on the main thread. */
     fun ask(messages0: List<Pair<String, String>>): String {
@@ -44,7 +46,7 @@ class CloudModel(
             if (!key.isNullOrBlank()) con.setRequestProperty("Authorization", "Bearer $key")
             if (base.contains("openrouter.ai")) con.setRequestProperty("X-Title", "Maya")
             val openRouter = base.contains("openrouter.ai")
-            con.outputStream.use { it.write(body(model, messages, openRouter).toByteArray()) }
+            con.outputStream.use { it.write(body(model, messages, openRouter, maxTokens).toByteArray()) }
             clock?.requestSent(LitePrompt.tokens(messages.joinToString("\n") { it.second }),
                 LitePrompt.tokens(messages.firstOrNull { it.first == "system" }?.second.orEmpty()))
             val code = con.responseCode
@@ -102,7 +104,7 @@ class CloudModel(
          */
         @JvmStatic
         @JvmOverloads
-        fun body(model: String, messages: List<Pair<String, String>>, openRouter: Boolean = false): String {
+        fun body(model: String, messages: List<Pair<String, String>>, openRouter: Boolean = false, maxTokens: Int = MAX_TOKENS): String {
             val arr = JSONArray()
             val mark = openRouter && cacheMark(model)
             for ((role, text) in messages) {
@@ -110,7 +112,7 @@ class CloudModel(
                     .put("text", text).put("cache_control", JSONObject().put("type", "ephemeral"))) else text
                 arr.put(JSONObject().put("role", role).put("content", content))
             }
-            val o = JSONObject().put("model", model).put("messages", arr).put("max_tokens", MAX_TOKENS)
+            val o = JSONObject().put("model", model).put("messages", arr).put("max_tokens", maxTokens)
                 .put("temperature", 0.2).put("stream", true)
             if (openRouter) o.put("usage", JSONObject().put("include", true))
             return o.toString()

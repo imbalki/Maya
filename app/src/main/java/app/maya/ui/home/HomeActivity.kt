@@ -29,6 +29,7 @@ class HomeActivity : ComponentActivity() {
     /** The suggestion the box was filled from (UX-5), so Send checks its switches first; null once the box is empty. */
     private var picked by mutableStateOf<String?>(null)
     private var running by mutableIntStateOf(0)
+    private var miniApps by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +55,8 @@ class HomeActivity : ComponentActivity() {
                     onHelp = { startActivity(FirstRunActivity.replay(this)) },
                     onRunning = { LegacyBridge.openTasks(this) },
                     onTab = ::tab,
+                    miniApps = miniApps,
+                    onMiniApps = { startActivity(Intent(this, app.maya.miniapp.MiniAppsActivity::class.java)) },
                 )
             }
         }
@@ -69,6 +72,11 @@ class HomeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         running = LegacyBridge.runningCount(this)
+        miniApps = try {
+            app.maya.MiniAppGlue.store(this).list().size
+        } catch (e: Exception) {
+            0
+        }
     }
 
     /**

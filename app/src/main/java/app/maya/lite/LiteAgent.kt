@@ -68,6 +68,13 @@ class LiteAgent(
      * can't have been read, and is asked again ([PlanAsk]). 0 in tests (their answers come at once).
      */
     private val minReadMs: Long = 0L,
+    /**
+     * MA-5 (owner-approved "Maya writes, Maya runs"): the user's model with room for a whole mini app in one answer
+     * ([MiniAppMaker]); null: no mini apps from this helper (the model on this phone, and older tests).
+     */
+    private val writer: ((List<Pair<String, String>>) -> String)? = null,
+    /** The writer model's name, as the run's steps say it. */
+    private val writerName: String = "",
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -222,12 +229,19 @@ class LiteAgent(
             }
         }
         if (note != null) emit(event("maya_step").put("text", note))
+        // MA-5: a widget or mini app to build or change: the plan (its job), then the user's model writes it
+        if (writer != null && app.maya.miniapp.MiniAppIntent.applies(task)) {
+            if (planner != null && !planFirst(forModelText(earlier))) return
+            return miniAppTask(task)
+        }
         // AP-1, phone test 20: one SMS is Maya's own steps, start to end (no plan, no model step, no screen for it)
         if (ownSms && SmsTask.applies(task) && !MailTask.applies(task)) return smsTask(task)
         // AG-1, phone test 21 r24: a plain Google Keep note is Maya's own steps too (share, save, check in Keep's list)
         if (ownSms && NoteTask.keepPlain(task)) return keepTextTask(task)
         // AG-1, r19: the plan first, and its questions answered, before anything on the phone
         if (planner != null && !planFirst(forModelText(earlier))) return
+        // MA-5: the planner said it is a mini app (words Maya's own rules didn't catch)
+        if (writer != null && plan?.job == Planner.Job.MINI_APP) return miniAppTask(task)
         val steps = mutableListOf<LitePrompt.Step>()
         // AG-1, AP-1, phone test 21 r24 (the model filled only Gmail's To box and pressed Enter there): a mail to an
         // address the user typed is opened by Maya itself before the first model step, To, Subject and the words filled
@@ -1736,6 +1750,52 @@ class LiteAgent(
      * Maya's own steps, no model-driven tap: Android's share to Keep (the title as its subject, the words as its text),
      * Keep's Save (else Back), then the note looked for in Keep's list. The answer comes only from that check.
      */
+    /**
+     * MA-5 (owner-approved "Maya writes, Maya runs"): a widget or mini app. The user's own model writes it as a small
+     * web app; Maya checks the code, saves it, opens it and offers the home-screen widget on its card ([MiniAppMaker]).
+     * The files go to Maya's tools quietly (no step line with a whole app in it); opening and pinning show as steps.
+     */
+    private fun miniAppTask(task: String) {
+        val w = writer ?: return finish("Mini apps need an online model for Maya's quick helper.")
+        val quiet = setOf(app.maya.miniapp.MiniAppMaker.T_LIST, app.maya.miniapp.MiniAppMaker.T_READ,
+            app.maya.miniapp.MiniAppMaker.T_SAVE, app.maya.miniapp.MiniAppMaker.T_CHECK)
+        try {
+            val r = app.maya.miniapp.MiniAppMaker(w, { n, a ->
+                when (n) {
+                    QuickTools.ASK -> {
+                        val o = a.optJSONArray("options")
+                        askCard(a.optString("question"), (0 until (o?.length() ?: 0)).map { o!!.optString(it) })
+                    }
+                    in quiet -> if (stopped()) RunStop.STOPPED else try {
+                        tool(n, a)
+                    } catch (e: Exception) {
+                        "ERROR: " + (e.message ?: e.javaClass.simpleName)
+                    }
+                    else -> use(n, a)
+                }
+            }, { say(it) }, stopped, writerName.ifBlank { plannerName }).run(task)
+            // (Maya's own words: no step list from the task's words, which describe the app, not steps on the phone)
+            when {
+                r.stopped || stopped() -> stop()
+                r.failed -> {
+                    emit(event("maya_error").put("text", r.text))
+                    emit(event("maya_done"))
+                }
+                else -> {
+                    emit(event("assistant").put("message", JSONObject().put("content",
+                        JSONArray().put(JSONObject().put("type", "text").put("text", r.text)))))
+                    emit(event("result").put("subtype", "success").put("result", r.text))
+                    emit(event("maya_done"))
+                }
+            }
+        } catch (e: Exception) {
+            if (stopped()) stop() else {
+                emit(event("maya_error").put("text", "Couldn't make the mini app: " + LitePrompt.cut(e.message ?: e.javaClass.simpleName, 200)))
+                emit(event("maya_done"))
+            }
+        }
+    }
+
     private fun keepTextTask(task: String) {
         try {
             val title = NoteTask.keepTitle(task) ?: return finish(NoteTask.keepAnswer(task, saved = false, seen = false))
@@ -2784,7 +2844,7 @@ class LiteAgent(
             why = "The plan couldn't be read"
             if (round == 0) say("The plan couldn't be read; asking the planner once more for the plan alone…")
         }
-        val made = p0 ?: Planner.fallback(task).takeIf { it.job == Planner.Job.SHOPPING }?.also {
+        val made = p0 ?: Planner.fallback(task).takeIf { it.job == Planner.Job.SHOPPING || it.job == Planner.Job.MINI_APP }?.also {
             say("$why, so Maya made the plan from your request.")
         } ?: run {
             say("$why; going ahead step by step.")
@@ -2795,7 +2855,7 @@ class LiteAgent(
         val p = Planner.withProductGaps(Planner.ordered(made, task), task)
         plan = p
         say(Planner.stepLine(p, if (p0 == null) "Maya's own rules" else plannerName))
-        val c = if (p.job == Planner.Job.CODING || p.gaps.isEmpty()) null else {
+        val c = if (p.job == Planner.Job.CODING || p.job == Planner.Job.MINI_APP || p.gaps.isEmpty()) null else {
             val product = p.job == Planner.Job.SHOPPING && p.gaps.any { it.kind == "variant" || it.kind == "storage" }
             val looked = if (product) lookUpVariants(p) else Looked()
             Clarify(p, task, looked.cards, looked.lineup) { m -> sizesFor(m, looked) }
@@ -4311,12 +4371,15 @@ class LiteAgent(
             val thread = Thread({
                 try {
                     val cm = CloudModel(base, key, model, session, clock)
+                    val wm = CloudModel(base, key, model, session, null, app.maya.miniapp.MiniAppMaker.MAX_TOKENS)
                     val planModel = if (own) CloudModel(base, key, pm, session, null) else CloudModel(plannerBase!!, plannerKey, pm, session, null)
                     // AG-1, phone test 11: 120 steps for a task over several apps or sites (40 otherwise), ten minutes
                     LiteAgent(session, { cm.ask(it) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
                         { RunStop.isStopped(session) }, maxSteps = QuickBudget.steps(task), phone = phone, cloud = true,
                         clock = clock, timeCapMs = QuickBudget.timeCapMs(task),
-                        planner = { planModel.ask(it) }, plannerName = pm, ownSms = true, minReadMs = PlanAsk.MIN_READ_MS)
+                        planner = { planModel.ask(it) }, plannerName = pm, ownSms = true, minReadMs = PlanAsk.MIN_READ_MS,
+                        // MA-5: the same model the user picked, with room for a whole mini app in one answer
+                        writer = { wm.ask(it) }, writerName = model)
                         .run(task, earlier, note)
                     clock.finished(if (RunStop.isStopped(session)) "stopped" else "ended")
                 } finally {

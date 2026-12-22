@@ -450,6 +450,7 @@ final class Tools {
                         .put("min_version_code", intProp("Wait for at least this versionCode (for updates)"))
                         .put("timeout_s", intProp("Default 120, max 300")),
                 "package"));
+        MiniAppTools.list(t); // MA-5: mini apps the user's model writes and Maya runs
         PhoneTools.list(t); // the clipboard, alarms, sharing, Downloads, status, camera, location
         if (Browser.available(svc)) BrowserTools.list(t); // the background browser (Settings)
         else MayaWeb.list(t); // AG-9: Maya's built-in browser (a WebView: no setting)
@@ -709,6 +710,8 @@ final class Tools {
         if ("web_lookup".equals(name)) return text(WebLookup.fetch(a.optJSONArray("urls"), a.optLong("wait_ms", 10_000), a.optBoolean("links")));
         // AG-1, phone test 20: Maya's research log, kept in its files for the tester (adb pull)
         if ("save_research_log".equals(name)) return text(saveResearchLog(a));
+        // MA-1, MA-5: mini apps (list, read, save, check, open, pin): none uses the phone's screen
+        if (MiniAppTools.isTool(name)) return text(MiniAppTools.call(svc, McpServer.CALLER_CHAT.get(), name, a));
         if (MayaWeb.isTool(name)) {
             boolean visible = !Background.onFor(svc, screenKey());
             svc.onToolActivity(name, !visible);

@@ -3781,4 +3781,10 @@
     <string name="web_bar">Maya\'s browser · %1$s</string>
     <!-- AP-1: said in the chat when the question over the phone's screen went away before it was answered. -->
     <string name="card_lost_note">Maya\'s question is still waiting. Answer it here, or in its notification.</string>
+    <!-- MA-1, MA-4, WI-3: mini apps the user's model writes and Maya runs -->
+    <string name="miniapp_label">Mini app</string>
+    <string name="miniapps_label">My mini apps</string>
+    <string name="miniapp_share_label">Add to a Maya mini app</string>
+    <string name="miniapp_widget_label">Maya mini app</string>
+    <string name="miniapp_widget_desc">A mini app Maya made for you, at a glance</string>
 </resources>

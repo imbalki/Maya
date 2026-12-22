@@ -21,6 +21,8 @@ object Planner {
         SETTINGS("settings"),
         CODING("coding"),
         QUESTION("a question"),
+        /** MA-5: build or change a widget or mini app (the user's model writes it; Maya runs it). */
+        MINI_APP("a mini app"),
         OTHER("a phone task"),
     }
 
@@ -49,13 +51,15 @@ object Planner {
     val SYSTEM = """
 You plan a task for Maya, an assistant that works the user's Android phone (apps, a built-in browser, calls, SMS,
 WhatsApp). Read the task (and the chat before it) and answer with ONE JSON object only, no other words:
-{"job":"shopping|messaging|call|app|settings|coding|question|other",
+{"job":"shopping|messaging|call|app|settings|coding|miniapp|question|other",
  "entities":{"product":"","contact":"","app":"","stores":[]},
  "gaps":[{"kind":"variant|storage|contact|app|other","question":"","options":[]}],
  "plan":{"steps":["",""],"done":""}}
 Rules:
 - job: shopping for price research or buying research; messaging for SMS/WhatsApp/sending something; call; app for
-  using an app; settings for phone settings; coding for code; question when it is only a question.
+  using an app; settings for phone settings; coding for code; question when it is only a question; miniapp when the
+  user asks to build or change a widget, a home-screen widget, a mini app or a tracker (Maya has their model write it
+  as a small web app it runs itself; no gaps for it).
 - gaps: only what is unclear AND changes the result. None when the task is already exact. At most 2.
   For a product whose line has several models or storage sizes with different prices (for example "iPhone 17" can
   mean iPhone 17, iPhone 17 Pro, iPhone 17 Pro Max), and the task doesn't say which: a "variant" gap ("Which iPhone
@@ -87,6 +91,8 @@ Rules:
         val t = s?.trim()?.lowercase().orEmpty()
         return when {
             t.isEmpty() -> Job.OTHER
+            // MA-5 (before coding's "build"): a widget, a mini app or a tracker
+            Regex("mini.?app|widget|tracker").containsMatchIn(t) -> Job.MINI_APP
             Regex("shop|price|buy|compar|product").containsMatchIn(t) -> Job.SHOPPING
             Regex("messag|sms|whatsapp|text|send|share|e-?mail|\\bmail|gmail").containsMatchIn(t) -> Job.MESSAGING
             Regex("\\bcall|dial|phone call").containsMatchIn(t) -> Job.CALL
@@ -178,6 +184,8 @@ Rules:
         val t = task.trim()
         val mail = MailTask.steps(t)
         val job = when {
+            // MA-5: a widget or mini app to build (or one to change)
+            app.maya.miniapp.MiniAppIntent.applies(t) -> Job.MINI_APP
             mail.isNotEmpty() -> Job.MESSAGING
             PriceTable.wanted(t) || StoreResearch.leading(t) || Regex("(?i)\\b(price|prices|cost|cheapest|buy)\\b").containsMatchIn(t) -> Job.SHOPPING
             else -> jobOf(t)

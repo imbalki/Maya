@@ -61,7 +61,7 @@ object SettingsRules {
     /** Features with a setup screen today (the others are only a switch for now). */
     fun hasSetUp(f: ExtraFeature): Boolean =
         f == ExtraFeature.BACKGROUND || f == ExtraFeature.LOCAL_MODELS || f == ExtraFeature.MORE_AGENTS ||
-            f == ExtraFeature.ANSWER_CALLS
+            f == ExtraFeature.ANSWER_CALLS || f == ExtraFeature.MINI_APPS
 }
 
 /**

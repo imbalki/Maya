@@ -25,7 +25,7 @@ class QuickRouteTest {
     @Test
     fun ag1_codingTasks_goToOpenCode() {
         for (t in listOf(
-            "build a widget app", "Build me a widget that shows the weather", "make an app for my shop's bills",
+            "make an app for my shop's bills", "build an android app for my shop", "make me an APK that tracks expenses",
             "write a python script to rename my photos", "create a website for Kool Maxx", "fix the bug in my kotlin code",
             "list the files in linux", "run git status in my repo", "debug this stack trace", "make a todo app",
         )) assertEquals(t, Helper.AGENT, route(t))
@@ -54,6 +54,20 @@ class QuickRouteTest {
         assertTrue(c.svc.openRouter)
         assertEquals("deepseek/deepseek-v4.1-flash", c.model)
         assertTrue(QuickService.pick("", "", listOf(or))!!.needsModel)
+    }
+
+    @Test
+    fun ma5_widgetsAndMiniApps_goToQuickHelper_whichHasTheUsersModelWriteThem() {
+        for (t in listOf(
+            "build a widget app", "Build me a widget that shows the weather",
+            "Build me a home-screen widget to track expenses: when I share a payment screenshot, read it and add a row " +
+                "with date, time, amount, to whom and remarks, and let me add comments.",
+            "make a mini app to log my petrol", "create an expense tracker",
+        )) assertEquals(t, Helper.QUICK, route(t))
+        // the chat pinned to its agent: OpenCode writes it (with Maya's mini-app skill)
+        assertEquals(Helper.AGENT, route("Build me a widget that shows the weather", pin = QuickRoute.PIN_AGENT))
+        // no online model for the quick helper: the agent, as before
+        assertEquals(Helper.AGENT, route("Build me a widget that shows the weather", ready = false))
     }
 
     @Test

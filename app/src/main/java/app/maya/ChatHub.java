@@ -1090,7 +1090,7 @@ final class ChatHub {
     }
 
     /** AG-1: the services the quick helper could use (OpenAI-style address; a key saved, or a server of the user's own). */
-    private java.util.List<QuickService.Svc> quickServices() {
+    java.util.List<QuickService.Svc> quickServices() { // (MA-3: also the mini apps' model, MiniAppGlue)
         java.util.List<QuickService.Svc> out = new ArrayList<>();
         for (Providers.P q : Providers.all()) {
             if (q.openai.isEmpty() || OnPhone.ID.equals(q.id) || PhoneModelProvider.ID.equals(q.id)) continue;
