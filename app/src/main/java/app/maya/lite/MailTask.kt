@@ -211,7 +211,10 @@ object MailTask {
 
     /** Does [task] ask for the mail to be sent (not only written or drafted)? */
     @JvmStatic
-    fun wantsSend(task: String?): Boolean = applies(task) && (THEN_SEND.containsMatchIn(task!!) || SEND_MAIL.containsMatchIn(task))
+    fun wantsSend(task: String?): Boolean = applies(task) && (THEN_SEND.containsMatchIn(task!!) || SEND_MAIL.containsMatchIn(task)) &&
+        !(DRAFT.containsMatchIn(task) && !THEN_SEND.containsMatchIn(task) && !Regex("""(?iu)(?<![\p{L}])send(?![\p{L}])""").containsMatchIn(task))
+
+    private val DRAFT = Regex("""(?iu)(?<![\p{L}])(?:draft|don'?t send|do not send)(?![\p{L}])""")
 
     /**
      * Phone test 22: the steps a mail task asks for, in its order, for the final checklist: the mail written (To,
