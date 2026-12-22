@@ -13,9 +13,28 @@ import org.json.JSONObject
  * answer ends with the same table in Markdown. Pure, for JVM tests.
  */
 class PriceTable {
-    /** One store: [price] as the page showed it (empty when not found), [link] from the page, [note] why no price. */
-    data class Row(val store: String, val product: String, val price: String, val link: String, val note: String = "") {
+    /**
+     * One store: [price] as the page showed it (empty when not found), [link] from the page, [note] why no price.
+     * Phone test 15: [closest] what differs from the variant asked for ("24GB RAM (wanted 48GB)"; empty for an exact
+     * match), [starting] the price is the model's starting price (Apple's general page), not the configuration asked for.
+     */
+    data class Row(
+        val store: String,
+        val product: String,
+        val price: String,
+        val link: String,
+        val note: String = "",
+        val closest: String = "",
+        val starting: Boolean = false,
+    ) {
         val found: Boolean get() = price.isNotBlank()
+
+        /** The product with what differs ("… (closest match: 24GB RAM, wanted 48GB)"). */
+        val productWords: String
+            get() = product.trim().let { p -> if (closest.isBlank()) p else (if (p.isEmpty()) "" else "$p ") + "(closest match: " + closestWords(closest) + ")" }
+
+        /** The price with "starting price" where it is one ("₹2,49,900 (starting price)"). */
+        val priceWords: String get() = if (starting) price.trim() + " (starting price)" else price.trim()
     }
 
     private val rows = linkedMapOf<String, Row>()
@@ -30,7 +49,7 @@ class PriceTable {
     }
 
     /** What the table holds, compared (a share of it isn't sent twice; one changed since is). */
-    fun signature(): String = rows.values.joinToString(";") { "${it.store}|${it.price}|${it.link}|${it.note}" }
+    fun signature(): String = rows.values.joinToString(";") { "${it.store}|${it.price}|${it.link}|${it.note}|${it.closest}|${it.starting}" }
 
     /** The table in Markdown for the chat: the rows with short links, then each full link (tappable). */
     fun markdown(title: String): String {
@@ -38,8 +57,8 @@ class PriceTable {
         if (title.isNotBlank()) b.append("**").append(cell(title, 90)).append("**\n\n")
         b.append("| Store | Product | Price | Link |\n|---|---|---|---|\n")
         for (r in rows.values) {
-            b.append("| ").append(cell(r.store, 24)).append(" | ").append(if (r.product.isBlank()) "—" else cell(r.product, 60))
-                .append(" | ").append(if (r.found) cell(r.price, 20) else cell(r.note.ifBlank { NOT_FOUND }, 30))
+            b.append("| ").append(cell(r.store, 24)).append(" | ").append(if (r.productWords.isBlank()) "—" else cell(r.productWords, 100))
+                .append(" | ").append(if (r.found) cell(r.priceWords, 32) else cell(r.note.ifBlank { NOT_FOUND }, 30))
                 .append(" | ").append(if (r.link.isBlank()) "—" else shortLink(r.link)).append(" |\n")
         }
         val links = rows.values.filter { it.link.isNotBlank() }
@@ -51,23 +70,28 @@ class PriceTable {
         return b.toString().trim()
     }
 
-    /** The WhatsApp message: "Store – Product – ₹price – link" a line, with the full link (WhatsApp makes it tappable). */
+    /**
+     * The WhatsApp message (phone test 15, the text went with prices only): a line a store, "Store: product, Rs price,
+     * full link", with "closest match: …" where it isn't the exact variant, "starting price" where it is one, and
+     * "not found" rows. The full link ends its line (WhatsApp makes it tappable and leaves no comma on it). Prices are
+     * written "Rs 3,16,990": WhatsApp turns "₹3,16,990" into a payment shortcut.
+     */
     fun whatsappText(title: String): String {
         val b = StringBuilder()
-        if (title.isNotBlank()) b.append('*').append(title.trim().replace("*", "")).append("*\n")
+        if (title.isNotBlank()) b.append('*').append(rupees(title.trim().replace("*", ""))).append("*\n")
         var n = 0
         for (r in rows.values) {
             n++
-            b.append(n).append(". ").append(r.store.trim())
+            b.append(n).append(". ").append(r.store.trim()).append(": ")
+            val parts = mutableListOf<String>()
             if (r.found) {
-                if (r.product.isNotBlank()) b.append(" – ").append(r.product.trim())
-                b.append(" – ").append(r.price.trim())
-                if (r.link.isNotBlank()) b.append(" – ").append(r.link)
+                if (r.productWords.isNotBlank()) parts += r.productWords
+                parts += (if (r.starting) "starting price " else "") + rupees(r.price.trim())
             } else {
-                b.append(" – ").append(r.note.ifBlank { NOT_FOUND })
-                if (r.link.isNotBlank()) b.append(" – ").append(r.link)
+                parts += r.note.ifBlank { NOT_FOUND }
             }
-            b.append('\n')
+            if (r.link.isNotBlank()) parts += r.link.trim()
+            b.append(rupees(parts.joinToString(", "))).append('\n')
         }
         b.append(SOURCE_NOTE)
         return b.toString().trim()
@@ -75,7 +99,7 @@ class PriceTable {
 
     /** The cells of the table's picture, a list a row: store, product, price (or why none), short link. */
     fun imageCells(): List<List<String>> = rows.values.map { r ->
-        listOf(r.store.trim(), r.product.trim().ifBlank { "—" }, if (r.found) r.price.trim() else r.note.ifBlank { NOT_FOUND },
+        listOf(r.store.trim(), r.productWords.ifBlank { "—" }, if (r.found) r.priceWords else r.note.ifBlank { NOT_FOUND },
             if (r.link.isBlank()) "—" else shortLink(r.link))
     }
 
@@ -83,7 +107,7 @@ class PriceTable {
     fun toJson(title: String): JSONObject {
         val a = JSONArray()
         for (r in rows.values) a.put(JSONObject().put("store", r.store).put("product", r.product).put("price", r.price)
-            .put("link", r.link).put("note", r.note))
+            .put("link", r.link).put("note", r.note).put("closest", r.closest).put("starting", r.starting))
         return JSONObject().put("title", title).put("rows", a)
     }
 
@@ -93,7 +117,7 @@ class PriceTable {
         if (rows.isEmpty() && todo.isEmpty()) return ""
         val b = StringBuilder("Maya's price table so far: ")
         b.append(if (rows.isEmpty()) "no rows yet." else rows.values.joinToString("; ") {
-            it.store + ": " + if (it.found) it.price else it.note.ifBlank { NOT_FOUND }
+            it.store + ": " + if (it.found) it.priceWords else it.note.ifBlank { NOT_FOUND }
         } + ".")
         if (todo.isNotEmpty()) b.append(" Still to do: ").append(todo.joinToString(", ")).append('.')
         return b.toString()
@@ -116,6 +140,14 @@ class PriceTable {
         const val NOT_FOUND = "not found"
 
         const val SOURCE_NOTE = "Prices as shown on each store's page."
+
+        /** "₹3,16,990" → "Rs 3,16,990" (WhatsApp's texts: ₹ and an amount become a payment shortcut there). */
+        @JvmStatic
+        fun rupees(s: String): String = s.replace(Regex("₹\\s*"), "Rs ")
+
+        /** What differs, for a sentence: "24GB RAM (wanted 48GB)" → "24GB RAM, wanted 48GB". */
+        @JvmStatic
+        fun closestWords(c: String): String = c.trim().replace(Regex("""\s*\(wanted ([^)]*)\)"""), ", wanted $1")
 
         /** share_table with no rows. */
         const val EMPTY = "There's nothing in the table yet: use add_row for each store first (the price as the page shows it)."
@@ -256,6 +288,23 @@ object PriceText {
         val paise = hit.substringAfter('.', "").takeIf { it.isNotEmpty() && it.trim('0').isNotEmpty() }
         val shown = if (whole.contains(',')) whole else indian(whole)
         return "₹" + shown + (paise?.let { ".$it" } ?: "")
+    }
+
+    private val FROM_BEFORE = Regex("""(?i)\b(from|starting|starts|starting at|starts at|starting from|starts from|onwards)\W*(₹|rs\.?|inr|mrp:?)?\s*$""")
+
+    /**
+     * Phone test 15 (Apple's row came from its general MacBook Pro page): does the page show this price as a starting
+     * price ("From ₹2,39,900", "Starting at ₹…")? [shown] is the price as Maya keeps it.
+     */
+    @JvmStatic
+    fun startsFrom(shown: String, page: String): Boolean {
+        val want = digits(shown) ?: return false
+        for (m in Regex("""[0-9][0-9,]*(?:\.[0-9]{1,2})?""").findAll(page)) {
+            if (digits(m.value) != want) continue
+            val before = page.substring(maxOf(0, m.range.first - 28), m.range.first)
+            if (FROM_BEFORE.containsMatchIn(before)) return true
+        }
+        return false
     }
 
     /** Indian digit grouping: 249900 → 2,49,900. */

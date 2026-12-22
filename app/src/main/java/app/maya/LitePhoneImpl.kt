@@ -304,6 +304,11 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         asCaller(session) { Guard.approved(summary) }
     }
 
+    /** AP-1, phone test 15: the user's OK for a picture covers WhatsApp's picture Send taps (Guard); "" ends it. */
+    override fun preApprovePicture(session: String, pkg: String) {
+        asCaller(session) { Guard.approvedPicture(pkg.ifBlank { null }) }
+    }
+
     /** AG-9: the app is on the phone now (its known package, or the one launchable app its name means). */
     override fun installed(app: String): Boolean? {
         val k = AppFinder.known(app)

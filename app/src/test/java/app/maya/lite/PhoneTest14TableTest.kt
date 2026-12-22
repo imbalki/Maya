@@ -71,9 +71,11 @@ class PhoneTest14TableTest {
         val w = sample().whatsappText("Prices: MacBook Pro M5")
         val lines = w.lines()
         assertEquals("*Prices: MacBook Pro M5*", lines[0])
-        assertEquals("1. Amazon – Apple MacBook Pro M5 48GB 1TB – ₹2,49,900 – https://www.amazon.in/dp/B0ABCDEFGH", lines[1])
-        assertEquals("2. Croma – not found", lines[2])
-        assertEquals("3. Reliance Digital – page didn't load", lines[3])
+        // (phone test 15: "Store: product, Rs price, full link"; WhatsApp turns ₹ and an amount into a payment shortcut)
+        assertEquals("1. Amazon: Apple MacBook Pro M5 48GB 1TB, Rs 2,49,900, https://www.amazon.in/dp/B0ABCDEFGH", lines[1])
+        assertEquals("2. Croma: not found", lines[2])
+        assertEquals("3. Reliance Digital: page didn't load", lines[3])
+        assertFalse(w, w.contains("₹"))
         assertEquals(PriceTable.SOURCE_NOTE, lines.last())
     }
 
@@ -327,8 +329,11 @@ class PhoneTest14TableTest {
         // one card for both sends, naming the message (with full links) and the picture
         assertEquals(1, lp.cards.size)
         val words = lp.cards.single().second!!
-        assertTrue(words, words.contains("1. Amazon – Apple 2025 MacBook Pro M5 48GB 1TB – ₹2,49,900 – https://www.amazon.in/dp/B0ABCDEFGH"))
-        assertTrue(words, words.contains("2. Croma – not found"))
+        assertTrue(words, words.contains("1. Amazon: Apple 2025 MacBook Pro M5 48GB 1TB, Rs 2,49,900, https://www.amazon.in/dp/B0ABCDEFGH"))
+        assertTrue(words, words.contains("2. Croma: not found"))
+        // (Apple's general MacBook Pro page: its price is where the model starts)
+        assertTrue(words, words.contains("5. Apple Store India: MacBook Pro 14-inch M5 Pro, starting price Rs 3,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro"))
+        assertTrue(rows[4].starting)
         assertTrue(words, words.contains("picture of the table"))
         assertEquals(1, lp.pre.size) // the same OK covers the picture's Send
         // the picture made, the message sent in WhatsApp's chat, then the picture shared to the same chat

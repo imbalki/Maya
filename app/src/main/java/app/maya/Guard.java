@@ -379,6 +379,32 @@ final class Guard {
         }
     }
 
+    /** AP-1, phone test 15: a picture's send the user OK'd on Maya's card: the app, whose, when, taps left. */
+    private static String picturePkg, pictureFor;
+    private static long pictureAt;
+    private static int pictureTaps;
+    private static final long PICTURE_USE_MS = 120_000;
+
+    /**
+     * AP-1, phone test 15: the user OK'd sending a picture on Maya's card. WhatsApp's picture screens (its contact
+     * list, then the preview) show no words an OK could be matched to, so this covers their Send taps for that one
+     * picture: in that app only, for the calling chat, two taps at most, for two minutes. null ends it.
+     */
+    static synchronized void approvedPicture(String pkg) {
+        picturePkg = pkg;
+        pictureFor = pkg == null ? null : who();
+        pictureAt = pkg == null ? 0 : System.currentTimeMillis();
+        pictureTaps = pkg == null ? 0 : 2;
+    }
+
+    /** A Send in this app is covered by the picture's OK (and uses one of its taps). */
+    static synchronized boolean takePictureApproval(String pkg) {
+        if (picturePkg == null || pkg == null || !pkg.startsWith(picturePkg) || pictureTaps <= 0) return false;
+        if (!java.util.Objects.equals(pictureFor, who()) || System.currentTimeMillis() - pictureAt >= PICTURE_USE_MS) return false;
+        pictureTaps--;
+        return true;
+    }
+
     /** The agent's confirm was approved: that covers the next risky action. */
     static synchronized void approved(String summary) {
         approved(summary, false);

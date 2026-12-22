@@ -83,6 +83,19 @@ object StoreResearch {
         }
     }
 
+    /**
+     * Phone test 15: Apple's page for a model as a whole (apple.com/in/macbook-pro, or the buy page before a
+     * configuration is chosen), whose prices are where each model starts.
+     */
+    @JvmStatic
+    fun appleGeneralPage(url: String?): Boolean {
+        val u = url?.trim()?.substringBefore('?')?.substringBefore('#')?.trimEnd('/')?.lowercase() ?: return false
+        if (!Regex("^https?://(www\\.)?apple\\.com/").containsMatchIn(u)) return false
+        val path = u.substringAfter("apple.com").removePrefix("/in")
+        return Regex("^/(mac|macbook-pro|macbook-air|imac|mac-mini|mac-studio|iphone[\\w-]*|ipad[\\w-]*)$").matches(path) ||
+            Regex("^/shop/buy-(mac|iphone|ipad)(/[a-z0-9-]+)?$").matches(path)
+    }
+
     /** The store's search page for [query] (Apple: its buy page for a Mac), or null for one Maya has none for. */
     @JvmStatic
     fun searchUrl(key: String, query: String): String? {

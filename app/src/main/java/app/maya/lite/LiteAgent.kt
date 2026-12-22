@@ -499,7 +499,11 @@ class LiteAgent(
             "ask_ok" -> ownCard(x.getString("summary")) ?: Outcome("APPROVED by the user. Go ahead.")
             "call" -> call(x.getString("contact"))
             "send_sms" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = false)
-            "whatsapp" -> sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
+            // phone test 15: the price table the model wrote out itself goes as Maya's share_table (every row with its
+            // full link, Rs prices, and the table's picture)
+            "whatsapp" -> if (PriceTable.wanted(task) && !table.isEmpty() && !tableShared && WhatsAppShare.looksLikeTable(x.getString("text")))
+                shareTable(x.getString("contact"), "", "")
+            else sendText(x.getString("contact"), x.getString("text"), whatsapp = true)
             // AG-1, phone test 11: a screenshot kept in the phone's Pictures, or sent on WhatsApp in one step
             "screenshot" -> plainStep(ScreenshotShare.SAVE, JSONObject())
             // AG-1, phone test 14: "a screenshot of the table" is the table's picture, sent with share_table
@@ -1139,10 +1143,21 @@ class LiteAgent(
         if (whatsapp && s.front?.pkg?.contains("whatsapp") == false && !s.unreadable) {
             return Outcome(READ_MARK + "WhatsApp didn't open its chat (${s.front?.title ?: s.front?.pkg}). Is WhatsApp installed and set up?", failed = true)
         }
-        if (!s.boxHolds(text)) {
+        // phone test 15 (the table's text arrived without its links): a long WhatsApp message is typed whole, and
+        // type_text's own read-back says the box holds all of it (a screen read shows only its first 157 characters);
+        // where setting the text fell short, it is pasted from the clipboard instead. Never sent cut short.
+        val whole = whatsapp && WhatsAppShare.typeWhole(text)
+        if (whole || !s.boxHolds(text)) {
             val box = s.textBox() ?: return Outcome(READ_MARK + "The chat opened, but Maya found no box to type in.", failed = true)
-            val typed = use("type_text", JSONObject().put("element", box.id).put("text", text))
+            var typed = use("type_text", JSONObject().put("element", box.id).put("text", text))
             if (stepFailed(typed)) return Outcome(typed, failed = true, denied = userSaidNo(typed))
+            if (whole && WhatsAppShare.typedShort(typed)) {
+                typed = use("type_text", JSONObject().put("element", box.id).put("text", text).put("paste", true))
+                if (stepFailed(typed)) return Outcome(typed, failed = true, denied = userSaidNo(typed))
+                if (WhatsAppShare.typedShort(typed)) {
+                    return Outcome(READ_MARK + "WhatsApp's box didn't take the whole message, so Maya didn't send it: " + plain(typed), failed = true)
+                }
+            }
             s = look()
         }
         val send = s.sendButton()
@@ -1183,6 +1198,7 @@ class LiteAgent(
             else -> Unit // DONE: approved (covers WhatsApp's Send once); UNSUPPORTED: Guard asks at the Send button
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        if (card.status == Direct.Status.DONE) phone.preApprovePicture(session, ScreenshotShare.WHATSAPP)
         return sharePicture(who, digits, shot, note, "the screenshot")
     }
 
@@ -1190,7 +1206,21 @@ class LiteAgent(
      * AG-1, AP-1: hands a kept picture ([shot], its share name) to WhatsApp for [who]'s chat and taps Send on the
      * user's screen, after the user's OK on Maya's card (asked before this). [what] names the picture in the chat.
      */
-    private fun sharePicture(who: Who, digits: String?, shot: String, note: String, what: String): Outcome {
+    private fun sharePicture(who: Who, digits: String?, shot: String, note: String, what: String): Outcome =
+        try {
+            sharePictureOnce(who, digits, shot, note, what)
+        } finally {
+            phone.preApprovePicture(session, "") // (the OK for this picture's Send taps ends with it)
+        }
+
+    /**
+     * Phone test 15 (the table's picture stayed on WhatsApp's send screen): Android's share straight to WhatsApp
+     * (ACTION_SEND, the picture's content address with read permission, and the chat id "jid" = number@s.whatsapp.net),
+     * which opens the preview in that contact's chat; Send there is found by its description. Where WhatsApp shows its
+     * contact list instead, the contact is picked (searched for when not in the first rows), then its Send. Afterwards
+     * Maya looks for the picture in the chat.
+     */
+    private fun sharePictureOnce(who: Who, digits: String?, shot: String, note: String, what: String): Outcome {
         if (hidden) { // sent on the user's own screen, where they see it
             use("use_real_screen", JSONObject().put("why", "the picture is sent on the user's screen, where they see it"))
             hidden = false
@@ -1202,9 +1232,12 @@ class LiteAgent(
         if (stepFailed(opened)) return Outcome("WhatsApp didn't open with $what. Is it installed? (${plain(opened)})", failed = true)
         var taps = 0
         var pickedContact = false
+        var searched = false
         var waited = 0
+        var last: LiteScreen? = null
         while (!stopped()) {
             val s = look()
+            last = s
             val pkg = s.front?.pkg
             if (pkg != null && !pkg.startsWith(ScreenshotShare.WHATSAPP) && !s.unreadable) {
                 if (taps > 0) break // (back in another app after the send: it went)
@@ -1214,7 +1247,7 @@ class LiteAgent(
                 }
                 return Outcome(READ_MARK + "WhatsApp didn't open its send screen (${s.front?.title ?: pkg}).", failed = true)
             }
-            val send = s.sendButton()
+            val send = WhatsAppShare.sendOn(s)
             if (send == null) {
                 if (taps > 0) break // the send screen is gone: sent
                 // WhatsApp's own list of chats (it didn't take the number): pick the contact, once
@@ -1225,6 +1258,18 @@ class LiteAgent(
                     if (t.denied) return t
                     continue
                 }
+                // not among the first rows: WhatsApp's search, then the contact's name
+                val search = if (pickedContact || searched) null else WhatsAppShare.searchButton(s)
+                if (search != null) {
+                    searched = true
+                    val t = tapItem(search)
+                    if (t.denied) return t
+                    look().textBox()?.let { box ->
+                        use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", who.name ?: who.number))
+                        pause(800)
+                    }
+                    continue
+                }
                 if (waited++ < 2) {
                     pause(1000)
                     continue
@@ -1233,19 +1278,23 @@ class LiteAgent(
                     (who.name ?: who.number) + " or its Send button. Tap the contact, then Send (tap_text).", failed = true)
             }
             if (taps >= 3) return Outcome(READ_MARK + "Send was tapped, but WhatsApp still shows its send screen: $what may not have gone.", failed = true)
-            // the note as the picture's caption, where WhatsApp didn't fill it in
-            if (note.isNotBlank() && !s.boxHolds(note)) ScreenshotShare.captionBox(s)?.let { box ->
+            // the note as the picture's caption, where WhatsApp didn't fill it in (on the preview only)
+            var target = send
+            if (note.isNotBlank() && WhatsAppShare.preview(s) && !s.boxHolds(note)) ScreenshotShare.captionBox(s)?.let { box ->
                 use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", note.trim()))
+                target = WhatsAppShare.sendOn(look()) ?: send
             }
-            val t = tapItem(if (note.isNotBlank()) look().sendButton() ?: send else send)
+            val t = tapItem(target)
             if (t.denied || t.failed) return t
             taps++
             pause(1500)
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        val seen = last?.let { WhatsAppShare.pictureInChat(it, note) } == true || WhatsAppShare.pictureInChat(look(), note)
         emit(event("maya_step").put("text", "Sent $what to ${who.label} on WhatsApp."))
         return Outcome(READ_MARK + "Sent $what to ${who.label} on WhatsApp" +
-            (if (note.isBlank()) "." else " with \"${note.trim()}\"."), sent = true)
+            (if (note.isBlank()) "" else " with \"${note.trim()}\"") +
+            (if (seen) " (it shows in the chat)." else " (WhatsApp's send screen closed after Send)."), sent = true)
     }
 
     // ------------------------------------------------------------------ AG-1, phone test 14: the price table
@@ -1327,7 +1376,7 @@ class LiteAgent(
         val store = PriceTable.display(cur)
         val best = found[cur]?.firstOrNull()?.takeIf { it.match.exact }
         val said = if (best != null) {
-            table.put(PriceTable.Row(store, StoreResearch.product(best), best.card.price, LinkTidy.clean(best.card.href)))
+            table.put(PriceTable.Row(store, best.card.title, best.card.price, LinkTidy.clean(best.card.href), starting = best.card.starting))
             q.finish(cur, best.card.price)
             "Moving on: $store took its share of steps, so Maya added its exact match (${best.id}, ${best.card.price})."
         } else {
@@ -1399,9 +1448,13 @@ class LiteAgent(
                 ?: return Outcome("Not added: there's no $pick in Maya's list for $store. Use an id from the newest list (P1, P2…), " +
                     "or add_row with \"status\":\"not found\".", failed = true)
             val link = LinkTidy.clean(item.card.href)
-            table.put(PriceTable.Row(store, StoreResearch.product(item), item.card.price, link))
+            // phone test 15: what differs from the variant asked for is kept apart (the WhatsApp text says "closest
+            // match"), and Apple's price for another configuration is only where the asked one starts from
+            val row = PriceTable.Row(store, item.card.title, item.card.price, link,
+                closest = item.match.differs.joinToString(", "), starting = item.card.starting || key == "apple" && !item.match.exact)
+            table.put(row)
             key?.let { queue?.finish(it, item.card.price) }
-            return Outcome("Added to the table: $store – ${StoreResearch.product(item)} – ${item.card.price} – " +
+            return Outcome("Added to the table: $store – ${StoreResearch.product(item)} – ${row.priceWords} – " +
                 link.ifEmpty { "no link" } + ". " + table.summary(task) + nextLine())
         }
         if (price.isEmpty() || PriceTable.saysNotFound(status)) {
@@ -1411,6 +1464,16 @@ class LiteAgent(
             return Outcome("Added to the table: $store – $note. " + table.summary(task) + nextLine())
         }
         val pageText = if (web) page?.text.orEmpty() else lastRaw
+        // phone test 15 (Apple's row came from its general MacBook Pro page): the configuration asked for, where
+        // Maya's list of that store's page has it exactly, is the row
+        val exact = key?.let { found[it] }?.firstOrNull { it.match.exact }
+        if (key == "apple" && exact != null && PriceText.digits(exact.card.price) != PriceText.digits(price)) {
+            val link = LinkTidy.clean(exact.card.href)
+            table.put(PriceTable.Row(store, exact.card.title, exact.card.price, link, starting = exact.card.starting))
+            queue?.finish("apple", exact.card.price)
+            return Outcome("Added to the table: $store – ${exact.card.title} – ${exact.card.price} – " + link.ifEmpty { "no link" } +
+                " (the configuration asked for, ${exact.id} in Maya's list, instead of $price). " + table.summary(task) + nextLine())
+        }
         val shown = PriceText.onPage(price, pageText) ?: return Outcome("Not added: the page Maya read doesn't show the " +
             "price \"$price\". Add only a price you see in the newest page list (scroll to the product first), or add_row " +
             "with \"status\":\"not found\".", failed = true)
@@ -1424,9 +1487,12 @@ class LiteAgent(
             }
             if (link.isEmpty()) link = LinkTidy.clean(page?.url)
         }
-        table.put(PriceTable.Row(store, product, shown, link))
+        // phone test 15: a price the page gives as a starting one ("From ₹…"), or Apple's general page for a model
+        val starting = PriceText.startsFrom(shown, pageText) || key == "apple" && StoreResearch.appleGeneralPage(page?.url)
+        val row = PriceTable.Row(store, product, shown, link, starting = starting)
+        table.put(row)
         key?.let { queue?.finish(it, shown) }
-        return Outcome("Added to the table: $store – ${product.ifEmpty { "(no name)" }} – $shown – " +
+        return Outcome("Added to the table: $store – ${product.ifEmpty { "(no name)" }} – ${row.priceWords} – " +
             link.ifEmpty { "no link (seen in an app)" } + said + ". " + table.summary(task) + nextLine())
     }
 
@@ -1479,6 +1545,9 @@ class LiteAgent(
         // the user's one OK named both sends: it covers WhatsApp's Send for the picture too
         if (card.status == Direct.Status.DONE) {
             phone.preApprove(session, CommsCard.text(CommsKind.WHATSAPP, if (who.name == null) intl else "${who.name} ($intl)", words))
+            // (WhatsApp's picture screens show no words Guard could match to that OK: it covers their Send taps for
+            // this one picture, in WhatsApp only, for a short while)
+            phone.preApprovePicture(session, ScreenshotShare.WHATSAPP)
         }
         // (WhatsApp's chat is in front after the message: Home first, so the picture's send screen is the one read next)
         plainStep(QuickTools.PRESS, JSONObject().put("button", "home"))
@@ -1924,6 +1993,12 @@ interface LitePhone {
      * step Guard would ask about again (the Play Store's Install button for that app): it covers that step once.
      */
     fun preApprove(session: String, summary: String) {}
+
+    /**
+     * AP-1, phone test 15: the user's OK on Maya's card for a picture covers the Send taps on [pkg]'s picture screens
+     * (the contact list's and the preview's, which show no words Guard could match), for a short while; "" ends it.
+     */
+    fun preApprovePicture(session: String, pkg: String) {}
 
     /** AP-6, phone test 12: the contact saved under this number, or null (none, or contacts not allowed). */
     fun nameFor(number: String): String? = null

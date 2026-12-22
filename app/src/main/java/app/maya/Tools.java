@@ -102,6 +102,7 @@ final class Tools {
                 props().put("text", strProp("Text to type"))
                         .put("element", intProp("Optional element id of the text field"))
                         .put("append", boolProp("Append instead of replacing"))
+                        .put("paste", boolProp("Paste the text from the clipboard instead of setting it (for a long text a field cut short)"))
                         .put("submit", boolProp("Press the IME enter/send action after typing")),
                 "text"));
         t.put(tool("scroll",
@@ -2882,6 +2883,8 @@ final class Tools {
         }
         boolean send = c.getSends();
         String words = c.getText();
+        // AP-1, phone test 15: a picture the user OK'd on Maya's card (WhatsApp's picture screens have no words to match)
+        if (send && c.getKind() == CommitKind.SEND_TEXT && Guard.takePictureApproval(c.getApp())) return null;
         // a send whose words Maya can't read gets a card: an earlier OK can't be matched to it
         boolean known = !send || (words != null && !words.trim().isEmpty());
         if (known && Guard.takeApproval(send, send ? words : null, !send)) return null;
@@ -3097,8 +3100,10 @@ final class Tools {
         CharSequence cur = target.isShowingHintText() ? null : target.getText();
         if (a.optBoolean("append")) value = (cur == null ? "" : cur.toString()) + text;
         String result;
-        if (!text.isEmpty() && !target.isPassword() && inWeb(target) && paste(target, cur, text, a.optBoolean("append"))) {
-            result = "Typed " + text.length() + " characters (pasted, as this is a web page; the clipboard now holds them).";
+        // phone test 15: paste (from the clipboard) where setting the text fell short, as for a long WhatsApp message
+        boolean pasteAsked = a.optBoolean("paste");
+        if (!text.isEmpty() && !target.isPassword() && (inWeb(target) || pasteAsked) && paste(target, cur, text, a.optBoolean("append"))) {
+            result = "Typed " + text.length() + " characters (pasted" + (pasteAsked ? "" : ", as this is a web page") + "; the clipboard now holds them).";
             Thread.sleep(300);
             target.refresh();
             CharSequence now = target.isShowingHintText() ? "" : target.getText();

@@ -271,6 +271,10 @@ class PhoneTest15ResearchTest {
 
     private class Fake(val approval: Direct = Direct(Direct.Status.DONE)) : LitePhone {
         val cards = mutableListOf<Pair<CommsKind, String?>>()
+        val pictures = mutableListOf<String>()
+        override fun preApprovePicture(session: String, pkg: String) {
+            pictures += pkg
+        }
         override fun contacts(name: String) = listOf("big friend" to "98765 43210").filter { it.first.contains(name, true) }
         override fun international(number: String): String? = "+91" + number.filter { it.isDigit() }.takeLast(10)
         override fun approve(session: String, kind: CommsKind, name: String?, number: String, text: String?): Direct {
@@ -327,17 +331,53 @@ class PhoneTest15ResearchTest {
         assertEquals("https://www.flipkart.com/apple-macbook-pro-m5-pro-48-gb-1-tb-ssd/p/itmfake123?pid=COMFAKE123", rows[1].link)
         assertEquals(PriceTable.NOT_FOUND, rows[2].note)
         assertEquals("₹2,82,900", rows[3].price)
-        assertTrue(rows[4].product, rows[4].product.startsWith("Closest (24GB RAM (wanted 48GB)): MacBook Pro 14-inch"))
+        assertTrue(rows[4].product, rows[4].product.startsWith("MacBook Pro 14-inch"))
+        assertEquals("24GB RAM (wanted 48GB)", rows[4].closest)
+        assertTrue(rows[4].starting) // (Apple's price for another configuration: where the one asked for starts)
         assertTrue(r.agent.storeQueue!!.allDone)
         // after the last row the model was told to send it
         assertTrue(r.requests[10].joinToString("\n") { it.second }.contains("Every store has a row: now use share_table with \"big friend\""))
         // one card for the message (with full links) and the picture
         assertEquals(1, lp.cards.size)
         val words = lp.cards.single().second!!
-        assertTrue(words, words.contains("1. Amazon – Apple 2025 MacBook Pro Laptop with M5 Pro chip"))
-        assertTrue(words, words.contains("https://www.amazon.in/dp/B0FAKE1234"))
-        assertTrue(words, words.contains("3. Croma – not found"))
+        assertTrue(words, words.contains("1. Amazon: Apple 2025 MacBook Pro Laptop with M5 Pro chip"))
+        assertTrue(words, words.contains("Rs 2,89,900, https://www.amazon.in/dp/B0FAKE1234\n"))
+        assertTrue(words, words.contains("3. Croma: not found"))
+        assertTrue(words, words.contains("5. Apple Store India: MacBook Pro 14-inch M5 Pro chip"))
+        assertTrue(words, words.contains("(closest match: 24GB RAM, wanted 48GB), starting price Rs 2,49,900, https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch"))
         assertEquals(1, p.calls.count { it.first == "share_image" })
+        assertTrue(r.result, r.result.contains("| Amazon |"))
+    }
+
+    @Test
+    fun ag1_ap1_pt16_modelsOwnWhatsappTable_goesAsShareTable_withLinks_typedWhole_picturePreApproved() {
+        val p = Phone()
+        val lp = Fake()
+        val q = ArrayDeque(listOf(
+            """{"action":"search_store","store":"Amazon"}""",
+            """{"action":"add_row","store":"Amazon","pick":"P1"}""",
+            """{"action":"search_store","store":"Flipkart"}""",
+            """{"action":"add_row","store":"Flipkart","pick":"P1"}""",
+            """{"action":"search_store","store":"Croma"}""",
+            """{"action":"add_row","store":"Croma","status":"not found"}""",
+            """{"action":"search_store","store":"Reliance Digital"}""",
+            """{"action":"add_row","store":"Reliance Digital","pick":"P1"}""",
+            """{"action":"search_store","store":"Apple Store India"}""",
+            """{"action":"add_row","store":"Apple Store India","pick":"P1"}""",
+            // phone test 15: the model wrote the table out itself, prices only
+            """{"action":"whatsapp","contact":"big friend","text":"Amazon ₹2,89,900\nFlipkart ₹2,84,990\nReliance ₹2,82,900"}""",
+        ))
+        val r = run(p, lp, 40) { q.removeFirstOrNull() ?: """{"action":"done","answer":"Here is the table."}""" }
+        assertEquals(1, lp.cards.size)
+        val words = lp.cards.single().second!!
+        assertTrue(words, words.contains("https://www.amazon.in/dp/B0FAKE1234"))
+        assertTrue(words, words.contains("https://www.flipkart.com/apple-macbook-pro-m5-pro-48-gb-1-tb-ssd/p/itmfake123?pid=COMFAKE123"))
+        assertFalse(words, words.contains("₹"))
+        // the whole message typed into WhatsApp's box (a screen read shows only its start), links and all
+        val typed = p.calls.filter { it.first == "type_text" }.map { it.second.getString("text") }
+        assertTrue(typed.toString(), typed.any { it.contains("https://www.apple.com/in/shop/buy-mac/macbook-pro/14-inch") && it.contains("\n3. Croma: not found\n") })
+        assertEquals(1, p.calls.count { it.first == "share_image" })
+        assertEquals(listOf("com.whatsapp", ""), lp.pictures) // the picture's OK, then ended after the share
         assertTrue(r.result, r.result.contains("| Amazon |"))
     }
 

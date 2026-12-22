@@ -15,8 +15,11 @@ object ProductCards {
     /** Cards read from one page at most. */
     const val MAX_CARDS = 16
 
-    /** One product as its card shows it: [price] as "₹2,49,900", [href] the page's own absolute link. */
-    data class Card(val title: String, val price: String, val href: String)
+    /**
+     * One product as its card shows it: [price] as "₹2,49,900", [href] the page's own absolute link; [starting] the card
+     * shows it as a starting price ("From ₹1,69,900", phone test 15).
+     */
+    data class Card(val title: String, val price: String, val href: String, val starting: Boolean = false)
 
     /** One page's cards. */
     data class Page(val url: String, val title: String, val cards: List<Card>)
@@ -99,7 +102,7 @@ return JSON.stringify({url:location.href,title:document.title,cards:out});
         val price = price(root) ?: return null
         val title = title(root) ?: return null
         val href = link(root, base, title) ?: return null
-        return Card(title, price, href)
+        return Card(title, price, href, app.maya.lite.PriceText.startsFrom(price, root.text(skip = ::excluded)))
     }
 
     private fun excluded(n: Html.Node): Boolean {
