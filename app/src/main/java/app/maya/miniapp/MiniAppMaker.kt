@@ -123,7 +123,7 @@ class MiniAppMaker(
         const val PIN_NO = "Not now"
 
         /** Room for a whole small app in one answer. */
-        const val MAX_TOKENS = 12_000
+        const val MAX_TOKENS = 8_000
 
         val SYSTEM = """
 You write a small mini app that runs inside Maya, an Android assistant, in a sandboxed WebView with no network. It is

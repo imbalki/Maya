@@ -150,4 +150,17 @@ body { font-family: sans-serif; }
         assertTrue(events.any { it.optString("text").startsWith("Planned with test/planner: a mini app") })
         assertTrue(p.calls.any { it.first == MiniAppMaker.T_SAVE })
     }
+
+    @Test
+    fun ma5_liteAgent_plannerSaysCoding_MayasRulesMakeItAMiniApp_noQuestions() {
+        val p = Phone(pin = "ANSWER: \u201cNot now\u201d")
+        val events = mutableListOf<JSONObject>()
+        val agent = LiteAgent("s", { "{\"action\":\"done\",\"answer\":\"x\"}" }, p::tool, { events += it }, { false },
+            cloud = true, planner = { "{\"job\":\"coding\",\"gaps\":[{\"kind\":\"other\",\"question\":\"Which currency?\",\"options\":[\"INR\",\"USD\"]}],\"plan\":{\"steps\":[\"code it\"]}}" },
+            plannerName = "test/planner", writer = { tracker }, writerName = "test/writer")
+        agent.run("create an expense tracker widget", "")
+        assertEquals(app.maya.lite.Planner.Job.MINI_APP, agent.currentPlan!!.job)
+        assertFalse(p.calls.any { it.first == "ask" && it.second.optString("question") == "Which currency?" })
+        assertTrue(events.last { it.getString("type") == "result" }.getString("result").startsWith("Made"))
+    }
 }

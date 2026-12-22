@@ -2852,7 +2852,10 @@ class LiteAgent(
         }
         // AG-1, phone test 21: a mail task's steps in the task's order (the steps before sending, then Send last)
         // AG-1, phone test 22: a shopping plan for a known line without its exact model or storage still asks about it
-        val p = Planner.withProductGaps(Planner.ordered(made, task), task)
+        val p = Planner.withProductGaps(Planner.ordered(made, task), task).let {
+            // MA-5: Maya's own rules saw a widget or mini app: that is the job, whatever the planner called it
+            if (writer != null && it.job != Planner.Job.MINI_APP && app.maya.miniapp.MiniAppIntent.applies(task)) it.copy(job = Planner.Job.MINI_APP, gaps = emptyList()) else it
+        }
         plan = p
         say(Planner.stepLine(p, if (p0 == null) "Maya's own rules" else plannerName))
         val c = if (p.job == Planner.Job.CODING || p.job == Planner.Job.MINI_APP || p.gaps.isEmpty()) null else {
