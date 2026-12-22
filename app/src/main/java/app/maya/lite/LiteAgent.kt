@@ -1876,11 +1876,12 @@ class LiteAgent(
         if (intl == null || digits == null) {
             return Outcome("WhatsApp needs ${who.label}'s number with its country code (like +91…). Give the number that way.", failed = true)
         }
+        // AG-1, phone test 16: labels and links checked first (and the same table is never sent twice)
+        relabel()
         val once = SendOnce.key("TABLE", who.number, table.signature())
         sendTries[once]?.let { return SendOnce.again(it, who.label) }
         val title = PriceTable.title(titleIn, task)
         tableTitle = title
-        relabel()
         // AG-1, phone test 17: the bio (name, what it is, key specs) first, then a line a store with its listing, exact
         // or closest match, price and link; the store pages' pictures after the table's
         val message = ProductReport.whatsappText(table, title, bioNow(), query.ifEmpty { StoreResearch.query(task) }, details)

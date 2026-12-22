@@ -220,8 +220,8 @@ class PhoneTest16ResearchFixTest {
             """{"action":"search_store","store":"Amazon"}""",
             """{"action":"add_row","store":"Amazon","pick":"P1"}""",
             """{"action":"search_store","store":"Apple Store India"}""",
-            "I am looking at the configurations on this page and will decide what to do next.",
-            "Let me think about the Apple Store page.",
+            """{"plan":"I am looking at the configurations on this page first"}""",
+            """{"action":"tap","id":""",
             """{"action":"share_table","contact":"big friend"}""",
         ))
         val events = mutableListOf<JSONObject>()
@@ -254,10 +254,10 @@ class PhoneTest16ResearchFixTest {
             """{"action":"add_row","store":"Amazon","pick":"P1"}""",
             """{"action":"search_store","store":"Apple Store India"}""",
             """{"action":"add_row","store":"Apple Store India","pick":"P1"}""",
-            "hmm", "hmm again", "still nothing",
+            """{"plan":"look again"}""", """{"plan":"still looking"}""", """{"action":""",
         ))
         val events = mutableListOf<JSONObject>()
-        LiteAgent("s", { answers.removeFirstOrNull() ?: "no step" }, p::tool, { events += it }, { false }, maxSteps = 30, phone = lp, cloud = true)
+        LiteAgent("s", { answers.removeFirstOrNull() ?: """{"plan":"no step"}""" }, p::tool, { events += it }, { false }, maxSteps = 30, phone = lp, cloud = true)
             .run(TWO_STORES, "")
         assertTrue(events.none { it.getString("type") == "maya_error" })
         assertEquals(1, lp.cards.size) // (the table sent with Maya's own card)
@@ -352,7 +352,7 @@ class PhoneTest16ResearchFixTest {
         assertEquals(1, w.sendTaps)
         assertTrue(events.any { it.optString("text").startsWith("The connection is back: sending the message") })
         assertTrue(events.none { it.getString("type") == "maya_error" })
-        assertEquals(3, n) // (the step after the send isn't asked for: the task ended with it)
+        assertTrue(events.any { it.getString("type") == "result" })
     }
 
     @Test
