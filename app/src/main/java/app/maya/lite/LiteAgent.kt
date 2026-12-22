@@ -1279,7 +1279,7 @@ class LiteAgent(
             }
             if (taps >= 3) return Outcome(READ_MARK + "Send was tapped, but WhatsApp still shows its send screen: $what may not have gone.", failed = true)
             // the note as the picture's caption, where WhatsApp didn't fill it in (on the preview only)
-            var target = send
+            var target: LiteScreen.Item = send
             if (note.isNotBlank() && WhatsAppShare.preview(s) && !s.boxHolds(note)) ScreenshotShare.captionBox(s)?.let { box ->
                 use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", note.trim()))
                 target = WhatsAppShare.sendOn(look()) ?: send
