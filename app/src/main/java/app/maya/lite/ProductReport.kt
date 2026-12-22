@@ -41,6 +41,7 @@ object ProductReport {
                 chipTier = if (t.chip != null) t.chipTier else page.chipTier,
                 line = t.line ?: page.line,
                 accessory = t.accessory || page.accessory,
+                model = t.model ?: page.model, // (AG-1, r19: a phone's model, from the listing first)
             )
         }
     }
@@ -105,8 +106,9 @@ object ProductReport {
     fun verdict(want: VariantMatch.Spec, have: VariantMatch.Spec): Verdict {
         val m = VariantMatch.compareSpec(want, have)
         // (the model line unknown alone doesn't stop an exact match; RAM, SSD and chip do)
-        val unknown = m.unknown.filter { it != "model" }.map { if (it == "storage") "SSD" else it }
-        val differs = m.differs.map { it.replace(" storage (wanted", " SSD (wanted") }
+        val phone = want.model != null || have.model != null
+        val unknown = m.unknown.filter { it != "model" }.map { if (it == "storage" && !phone) "SSD" else it }
+        val differs = if (phone) m.differs else m.differs.map { it.replace(" storage (wanted", " SSD (wanted") }
         return Verdict(differs.isEmpty() && unknown.isEmpty() && !have.accessory, differs, unknown, m.score)
     }
 
@@ -139,9 +141,10 @@ object ProductReport {
     /** "M5 Pro / 48GB RAM / 1TB SSD": the configuration asked for, in words. */
     @JvmStatic
     fun specWords(w: VariantMatch.Spec): String = listOfNotNull(
+        w.model, // (AG-1, r19: a phone: its model, and "storage", not "SSD")
         w.chip?.let { c -> c.uppercase() + (w.chipTier?.let { " " + it.replaceFirstChar { ch -> ch.uppercase() } } ?: "") },
         w.ramGb?.let { VariantMatch.size(it) + " RAM" },
-        w.storageGb?.let { VariantMatch.size(it) + " SSD" },
+        w.storageGb?.let { VariantMatch.size(it) + if (w.model != null) " storage" else " SSD" },
     ).joinToString(" / ")
 
     /**

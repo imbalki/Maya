@@ -1,0 +1,409 @@
+package app.maya.lite
+
+import app.maya.web.ProductCards
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * AG-1, r19 (owner-approved planning step): before Maya's quick helper touches the phone, one request to the planner
+ * model (the model the user picked for planning in Settings, else their main quick-helper model; never one they didn't
+ * pick) reads the request and the recent chat and answers with a plan as JSON: the kind of job, what it is about
+ * (product, contact, app, stores), the gaps (anything unclear that changes the result), the ordered steps and what
+ * "done" looks like. Maya asks the user about the gaps first ([Clarify]), the step model follows the plan, and before
+ * the final answer Maya checks the results against it ([PlanCheck]). Pure, for JVM tests.
+ */
+object Planner {
+    enum class Job(val words: String) {
+        SHOPPING("price research"),
+        MESSAGING("messaging"),
+        CALL("a call"),
+        APP_TASK("an app task"),
+        SETTINGS("settings"),
+        CODING("coding"),
+        QUESTION("a question"),
+        OTHER("a phone task"),
+    }
+
+    /** One gap: [kind] "variant" (which model), "storage", "contact", "app" or "other"; the question and its options. */
+    data class Gap(val kind: String, val question: String, val options: List<String>)
+
+    data class Plan(
+        val job: Job,
+        val product: String = "",
+        val contact: String = "",
+        val app: String = "",
+        val stores: List<String> = emptyList(),
+        val gaps: List<Gap> = emptyList(),
+        val steps: List<String> = emptyList(),
+        val done: String = "",
+    )
+
+    /** At most this many questions before Maya goes. */
+    const val MAX_QUESTIONS = 2
+
+    /** Options on one question at most. */
+    const val MAX_OPTIONS = 4
+
+    const val MAX_STEPS = 6
+
+    val SYSTEM = """
+You plan a task for Maya, an assistant that works the user's Android phone (apps, a built-in browser, calls, SMS,
+WhatsApp). Read the task (and the chat before it) and answer with ONE JSON object only, no other words:
+{"job":"shopping|messaging|call|app|settings|coding|question|other",
+ "entities":{"product":"","contact":"","app":"","stores":[]},
+ "gaps":[{"kind":"variant|storage|contact|app|other","question":"","options":[]}],
+ "plan":{"steps":["",""],"done":""}}
+Rules:
+- job: shopping for price research or buying research; messaging for SMS/WhatsApp/sending something; call; app for
+  using an app; settings for phone settings; coding for code; question when it is only a question.
+- gaps: only what is unclear AND changes the result. None when the task is already exact. At most 2.
+  For a product whose line has several models or storage sizes with different prices (for example "iPhone 17" can
+  mean iPhone 17, iPhone 17 Pro, iPhone 17 Pro Max), and the task doesn't say which: a "variant" gap ("Which iPhone
+  17?") and, if the size isn't named, a "storage" gap. Options short (at most 4); Maya replaces product options with
+  the ones the store's page lists.
+- stores for shopping: the stores the task names; else Amazon, Flipkart, Croma, Reliance Digital (and Apple Store for
+  an Apple product).
+- steps: at most 6 short steps in order. done: one line saying what must be true when the task is finished (for
+  example "every store searched, one row each with the exact or closest listing, price, link and picture; the report
+  sent to the contact").
+""".trim()
+
+    /** The planner's request: its rules, then the chat before (short) and the task (as "Task: …", so it is masked as the step model's). */
+    @JvmStatic
+    fun messages(task: String, earlier: String): List<Pair<String, String>> {
+        val e = earlier.trim()
+        return listOf("system" to SYSTEM, "user" to (if (e.isEmpty()) "" else "Earlier in this chat:\n" + e.takeLast(1200) + "\n\n") +
+            "Task: " + task.trim())
+    }
+
+    /** The job a word means ("price research", "SMS", "app task"…). */
+    @JvmStatic
+    fun jobOf(s: String?): Job {
+        val t = s?.trim()?.lowercase().orEmpty()
+        return when {
+            t.isEmpty() -> Job.OTHER
+            Regex("shop|price|buy|compar|product").containsMatchIn(t) -> Job.SHOPPING
+            Regex("messag|sms|whatsapp|text|send|share|email").containsMatchIn(t) -> Job.MESSAGING
+            Regex("\\bcall|dial|phone call").containsMatchIn(t) -> Job.CALL
+            Regex("setting").containsMatchIn(t) -> Job.SETTINGS
+            Regex("cod|program|script|build").containsMatchIn(t) -> Job.CODING
+            Regex("question|answer|info|explain").containsMatchIn(t) -> Job.QUESTION
+            Regex("\\bapp").containsMatchIn(t) -> Job.APP_TASK
+            else -> Job.OTHER
+        }
+    }
+
+    private val KINDS = setOf("variant", "storage", "contact", "app", "other")
+
+    private fun kindOf(s: String?): String {
+        val t = s?.trim()?.lowercase().orEmpty()
+        return when {
+            t in KINDS -> t
+            Regex("model|variant|version|which product").containsMatchIn(t) -> "variant"
+            Regex("storage|size|capacity|memory|gb|tb").containsMatchIn(t) -> "storage"
+            Regex("contact|person|who|recipient").containsMatchIn(t) -> "contact"
+            Regex("\\bapp").containsMatchIn(t) -> "app"
+            else -> "other"
+        }
+    }
+
+    private fun strings(a: JSONArray?, max: Int, cut: Int = 80): List<String> {
+        if (a == null) return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until a.length()) {
+            val v = a.opt(i)
+            val s = (if (v is JSONObject) v.optString("name", v.optString("label", v.optString("text"))) else v?.toString()).orEmpty()
+                .trim().take(cut)
+            if (s.isNotEmpty() && s != "null" && out.none { it.equals(s, ignoreCase = true) }) out += s
+            if (out.size >= max) break
+        }
+        return out
+    }
+
+    /** The JSON object in a model's answer (in a ```json fence, or with words around it), or null. */
+    @JvmStatic
+    fun jsonIn(answer: String?): JSONObject? {
+        val t = answer?.trim().orEmpty()
+        if (t.isEmpty()) return null
+        val body = Regex("(?s)```(?:json)?\\s*(\\{.*?})\\s*```").find(t)?.groupValues?.get(1) ?: run {
+            val a = t.indexOf('{')
+            val b = t.lastIndexOf('}')
+            if (a < 0 || b <= a) return null
+            t.substring(a, b + 1)
+        }
+        return try {
+            JSONObject(body)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** The planner's answer read; null when it holds no plan Maya can use. */
+    @JvmStatic
+    fun parse(answer: String?): Plan? {
+        val o = jsonIn(answer) ?: return null
+        if (!o.has("job") && !o.has("plan") && !o.has("gaps")) return null
+        val ent = o.optJSONObject("entities") ?: JSONObject()
+        fun entity(name: String): String = (ent.optString(name).ifBlank { o.optString(name) }).trim().take(100).takeIf { it != "null" }.orEmpty()
+        val planObj = o.optJSONObject("plan")
+        val steps = strings(planObj?.optJSONArray("steps") ?: o.optJSONArray("plan") ?: o.optJSONArray("steps"), MAX_STEPS, 120)
+        val stores = strings(ent.optJSONArray("stores") ?: planObj?.optJSONArray("stores") ?: o.optJSONArray("stores"), 8, 40)
+        val done = (planObj?.optString("done").orEmpty().ifBlank { o.optString("done") }).trim().take(240).takeIf { it != "null" }.orEmpty()
+        val gaps = mutableListOf<Gap>()
+        val ga = o.optJSONArray("gaps")
+        for (i in 0 until (ga?.length() ?: 0)) {
+            val g = ga!!.optJSONObject(i) ?: continue
+            val q = g.optString("question").trim().take(120)
+            if (q.isEmpty() || q == "null") continue
+            gaps += Gap(kindOf(g.optString("kind")), q, strings(g.optJSONArray("options"), MAX_OPTIONS, 40))
+        }
+        return Plan(jobOf(o.optString("job")), entity("product"), entity("contact"), entity("app"), stores, gaps.take(MAX_QUESTIONS + 1), steps, done)
+    }
+
+    /** The run's step that says which model planned and what: "Planned with vendor/model: price research (4 steps)…". */
+    @JvmStatic
+    fun stepLine(plan: Plan, model: String): String {
+        val what = plan.product.ifBlank { plan.contact.ifBlank { plan.app } }
+        val head = "Planned with " + model.ifBlank { "your model" } + ": " + plan.job.words + (if (what.isEmpty()) "" else " ($what)")
+        val steps = plan.steps.take(MAX_STEPS).mapIndexed { i, s -> "${i + 1}. $s" }
+        return if (steps.isEmpty()) "$head." else head + ". " + steps.joinToString(" ")
+    }
+
+    /**
+     * The plan as the step model reads it, first in its notes (short: the notes are cut at LitePrompt.NOTES_CHARS):
+     * the steps, the user's answers, the exact search, and what done means.
+     */
+    @JvmStatic
+    fun block(plan: Plan, chosen: List<Pair<String, String>>, query: String): String {
+        val b = StringBuilder("Maya's plan (follow it):")
+        plan.steps.take(MAX_STEPS).forEachIndexed { i, s -> b.append(' ').append(i + 1).append(". ").append(LitePrompt.cut(s, 90)) }
+        if (chosen.isNotEmpty()) b.append("\nThe user's answers: ").append(chosen.joinToString("; ") { "${it.first} → ${it.second}" }).append('.')
+        if (plan.job == Job.SHOPPING && query.isNotBlank()) b.append("\nSearch each store for exactly: \"").append(query)
+            .append("\" (search_store). A store without it: add_row \"not found\" and go on; no scrolling around.")
+        if (plan.done.isNotBlank()) b.append("\nDone means: ").append(LitePrompt.cut(plan.done, 160))
+        return LitePrompt.cut(b.toString(), 700)
+    }
+}
+
+/**
+ * AG-1, r19: the questions before any browsing. For a product, the options are the real ones: the model names and
+ * storage sizes read from a store's search page for the product ([cards]), not the planner's guesses (those are used
+ * only when the page gave none). At most [Planner.MAX_QUESTIONS]; none when the plan has no gaps (an exact request).
+ * [next] gives the question to ask, [answer] takes the user's pick (null: no answer, go on as asked). Pure.
+ */
+class Clarify(private val plan: Planner.Plan, private val task: String, private val cards: List<ProductCards.Card> = emptyList()) {
+    data class Question(val kind: String, val text: String, val options: List<String>)
+
+    private val product = plan.product.ifBlank { StoreResearch.query(task) }
+    private val todo = ArrayDeque<Planner.Gap>()
+    private var asked = 0
+    private var pending: Question? = null
+
+    /** What the user chose: (the question, the answer). */
+    val chosen = mutableListOf<Pair<String, String>>()
+
+    /** The model and storage picked (by the user, or the only one the page lists). */
+    var model: String? = null
+        private set
+    var storage: String? = null
+        private set
+
+    init {
+        val gaps = plan.gaps
+        val pg = gaps.firstOrNull { it.kind == "variant" }
+        val sg = gaps.firstOrNull { it.kind == "storage" }
+        if (plan.job == Planner.Job.SHOPPING && (pg != null || sg != null)) {
+            // the model first, then its storage (asked whenever the model was unclear and the size isn't named)
+            if (pg != null) todo += pg else model = VariantMatch.phoneModel(product)
+            if (!namesSize(task)) todo += sg ?: Planner.Gap("storage", "", emptyList())
+        }
+        gaps.filter { it.kind != "variant" && it.kind != "storage" }.forEach { todo += it }
+    }
+
+    /** The next question, or null when Maya goes (every gap settled, or two asked already). */
+    fun next(): Question? {
+        pending?.let { return it }
+        while (todo.isNotEmpty()) {
+            val g = todo.removeFirst()
+            val q = when (g.kind) {
+                "variant" -> variantQuestion(g)
+                "storage" -> storageQuestion(g)
+                // (Maya's question card takes 2 to 4 buttons; the user can always type their own answer)
+                else -> if (g.question.isBlank() || g.options.size < 2) null else Question(g.kind, g.question, g.options.take(Planner.MAX_OPTIONS))
+            } ?: continue
+            if (asked >= Planner.MAX_QUESTIONS) return null
+            asked++
+            pending = q
+            return q
+        }
+        return null
+    }
+
+    /** The user's answer to the question [next] gave ([text]: the option or their own words; null: no answer). */
+    fun answer(text: String?) {
+        val q = pending ?: return
+        pending = null
+        val a = text?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val picked = q.options.firstOrNull { it.equals(a, ignoreCase = true) } ?: a
+        chosen += q.text to picked
+        when (q.kind) {
+            "variant" -> model = picked
+            "storage" -> storage = picked
+        }
+    }
+
+    private fun variantQuestion(g: Planner.Gap): Question? {
+        val real = models(cards, product)
+        // (the page's own names; else the planner's options the page shows; else the planner's, when the page had none)
+        val shown = onPage(g.options, cards)
+        val options = when {
+            real.isNotEmpty() -> real
+            shown.size >= 2 -> shown
+            else -> g.options
+        }.take(Planner.MAX_OPTIONS)
+        if (options.size == 1) model = options[0]
+        if (options.size < 2) return null
+        val text = g.question.ifBlank { "Which ${product.ifBlank { "model" }}?" }
+        return Question("variant", text, options)
+    }
+
+    private fun storageQuestion(g: Planner.Gap): Question? {
+        val real = storages(cards, model)
+        val options = (if (real.isNotEmpty()) real else g.options).take(Planner.MAX_OPTIONS)
+        if (options.size == 1) storage = options[0]
+        if (options.size < 2) return null
+        val text = g.question.ifBlank { "Which storage?" }.let { if (it.equals("Which storage?", true) && model != null) "Which storage for the $model?" else it }
+        return Question("storage", text, options)
+    }
+
+    /** What to search the stores for now: the picked model (else the product), and the size as shops write it. */
+    fun query(base: String): String {
+        val m = model ?: base.ifBlank { product }
+        // (the size picked, else the one the request named)
+        val s = storage?.let { sizeWords(it) } ?: sizeWords(base) ?: sizeWords(task)
+        if (s == null || namesSize(m)) return m.trim()
+        return (m.trim() + " " + s).trim()
+    }
+
+    companion object {
+        private val SIZE = Regex("""(?i)\b(\d{1,4})\s?(GB|TB)\b""")
+
+        /** Does the text name a size ("256GB", "1 TB")? */
+        @JvmStatic
+        fun namesSize(text: String): Boolean = SIZE.containsMatchIn(text)
+
+        /** "256 GB" → "256GB" (as the shops write it). */
+        @JvmStatic
+        fun sizeWords(s: String): String? = SIZE.find(s)?.let { it.groupValues[1] + it.groupValues[2].uppercase() }
+
+        private fun amount(c: ProductCards.Card): Long = PriceText.digits(c.price)?.toLongOrNull() ?: Long.MAX_VALUE
+
+        /**
+         * The phone models a store's page lists for [product] ("iPhone 17" → iPhone 17, iPhone Air, iPhone 17 Pro,
+         * iPhone 17 Pro Max): the ones of the same line (same number, or a line without one, such as "Air"), never an
+         * accessory or another generation; cheapest first.
+         */
+        @JvmStatic
+        fun models(cards: List<ProductCards.Card>, product: String): List<String> {
+            val want = VariantMatch.phoneModel(product) ?: return emptyList()
+            val family = want.substringBefore(' ').lowercase()
+            val number = Regex("\\d+").find(want)?.value
+            val best = LinkedHashMap<String, Long>()
+            val names = HashMap<String, String>()
+            for (c in cards) {
+                if (VariantMatch.parse(c.title).accessory) continue
+                val m = VariantMatch.phoneModel(c.title) ?: continue
+                if (m.substringBefore(' ').lowercase() != family) continue
+                val n = Regex("\\d+").find(m)?.value
+                if (n != null && number != null && n != number) continue
+                val k = m.lowercase()
+                names.putIfAbsent(k, m)
+                best[k] = minOf(best[k] ?: Long.MAX_VALUE, amount(c))
+            }
+            return best.entries.toList().sortedBy { it.value }.map { names.getValue(it.key) } // (stable: page order for ties)
+        }
+
+        /** The storage sizes the page lists ("256 GB", "512 GB", "1 TB"), for [model] when one was picked; smallest first. */
+        @JvmStatic
+        fun storages(cards: List<ProductCards.Card>, model: String?): List<String> {
+            val sizes = sortedSetOf<Int>()
+            for (c in cards) {
+                val s = VariantMatch.parse(c.title)
+                if (s.accessory) continue
+                if (model != null && !matches(c.title, s, model)) continue
+                s.storageGb?.let { sizes += it }
+            }
+            return sizes.map { if (it >= 1024 && it % 1024 == 0) "${it / 1024} TB" else "$it GB" }
+        }
+
+        private fun matches(title: String, s: VariantMatch.Spec, model: String): Boolean {
+            val want = VariantMatch.phoneModel(model)
+            if (want != null) return s.model.equals(want, ignoreCase = true)
+            return wordsIn(model, title)
+        }
+
+        private fun wordsIn(option: String, title: String): Boolean {
+            val t = title.lowercase().replace(Regex("[^a-z0-9]+"), " ")
+            val words = option.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 || it.any(Char::isDigit) }
+            return words.isNotEmpty() && words.all { Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(t) }
+        }
+
+        /** The planner's options that the page shows (every word of the option in one product's name). */
+        @JvmStatic
+        fun onPage(options: List<String>, cards: List<ProductCards.Card>): List<String> =
+            options.filter { o -> cards.any { wordsIn(o, it.title) } }
+
+        /** The user's pick from the ask tool's answer ("ANSWER: “iPhone 17 Pro”", typed words too), or null for none. */
+        @JvmStatic
+        fun answerOf(result: String?): String? {
+            val t = result?.trim().orEmpty()
+            if (!t.startsWith("ANSWER", ignoreCase = true)) return null
+            val quoted = Regex("[\u201c\"](.*?)[\u201d\"]").find(t)?.groupValues?.get(1)
+            return (quoted ?: t.substringAfter(':').substringBefore("\n")).trim().trim('"', '\u201c', '\u201d', '.').trim().takeIf { it.isNotEmpty() }
+        }
+    }
+}
+
+/**
+ * AG-1, r19: before the final answer, the results against the plan's "done": every planned store tried, each row
+ * labelled (exact or closest) with its link and page picture, and the send confirmed when the task asks for one; a
+ * message or call that was asked for actually went. Each gap is said in plain words (UX-8); none when all is done. Pure.
+ */
+object PlanCheck {
+    data class Facts(
+        /** The stores planned, as place keys ("amazon", "reliance"). */
+        val stores: List<String> = emptyList(),
+        val rows: List<PriceTable.Row> = emptyList(),
+        /** Stores (place keys) whose product page picture was saved. */
+        val pictures: Set<String> = emptySet(),
+        val sendWanted: Boolean = false,
+        val sent: Boolean = false,
+        val callWanted: Boolean = false,
+        val called: Boolean = false,
+        val contact: String = "",
+    )
+
+    @JvmStatic
+    fun gaps(plan: Planner.Plan, f: Facts): List<String> {
+        val out = mutableListOf<String>()
+        if (plan.job == Planner.Job.SHOPPING) {
+            for (k in f.stores) {
+                val s = PriceTable.display(k)
+                val row = f.rows.firstOrNull { StoreResearch.keyOf(it.store) == k || LiteScreen.norm(it.store) == LiteScreen.norm(s) }
+                when {
+                    row == null || row.note == LiteAgent.NOT_CHECKED -> out += "$s wasn't checked"
+                    row.found && row.link.isBlank() -> out += "$s has no link"
+                    row.found && row.exact != true && row.closest.isBlank() && !row.starting -> out += "$s's listing isn't confirmed as the exact model"
+                    row.found && k !in f.pictures -> out += "no page picture for $s"
+                }
+            }
+        }
+        if (f.sendWanted && !f.sent) out += if (f.contact.isNotBlank()) "nothing was sent to ${f.contact}" else "nothing was sent"
+        if (f.callWanted && !f.called) out += "no call was made"
+        return out
+    }
+
+    /** The answer's last line: "Checked against the plan: …" with the gaps; "" when nothing is missing. */
+    @JvmStatic
+    fun line(gaps: List<String>): String = if (gaps.isEmpty()) "" else "Checked against the plan, not done: " + gaps.joinToString("; ") + "."
+}

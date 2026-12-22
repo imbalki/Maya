@@ -96,7 +96,8 @@ class MayaSettingsActivity : ComponentActivity() {
         super.onResume()
         for (f in ExtraFeature.entries) on[f] = features.isOn(f)
         brain = SettingsRules.brainStatus(LegacyBridge.openRouterConnected(), LegacyBridge.openCodeGoConnected())
-        quick = QuickSettings.summary(QuickSettings.on(this), QuickSettings.model(this))
+        quick = QuickSettings.summary(QuickSettings.on(this), QuickSettings.model(this)) +
+            if (QuickSettings.on(this)) " · " + QuickSettings.plannerSummary(QuickSettings.planner(this)) else ""
         work = workSummary()
     }
 
@@ -164,19 +165,35 @@ class MayaSettingsActivity : ComponentActivity() {
             hint = "vendor/model, as OpenRouter lists it" // (PR-1: an example only; Maya never picks one)
             setText(QuickSettings.model(this@MayaSettingsActivity))
         }
+        // AG-1, r19: the planner model (reads the request first, asks what's unclear, checks the result at the end)
+        val planInfo = android.widget.TextView(this).apply {
+            text = "Planner model: reads your request first, asks you what's unclear, and checks the result at the end " +
+                "(empty: the same model as above):"
+            setPadding(0, pad / 2, 0, pad / 4)
+        }
+        val planner = android.widget.EditText(this).apply {
+            setSingleLine(true)
+            hint = "same model"
+            setText(QuickSettings.planner(this@MayaSettingsActivity))
+        }
         box.addView(on)
         box.addView(info)
         box.addView(model)
+        box.addView(planInfo)
+        box.addView(planner)
         android.app.AlertDialog.Builder(this)
             .setTitle("Quick helper")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
                 QuickSettings.set(this, on.isChecked, model.text.toString())
-                quick = QuickSettings.summary(on.isChecked, model.text.toString().trim())
+                QuickSettings.setPlanner(this, planner.text.toString())
+                quick = QuickSettings.summary(on.isChecked, model.text.toString().trim()) + " · " +
+                    QuickSettings.plannerSummary(planner.text.toString())
             }
             .setNeutralButton("Use my chat's model") { _, _ ->
                 QuickSettings.set(this, on.isChecked, "")
-                quick = QuickSettings.summary(on.isChecked, "")
+                QuickSettings.setPlanner(this, planner.text.toString())
+                quick = QuickSettings.summary(on.isChecked, "") + " · " + QuickSettings.plannerSummary(planner.text.toString())
             }
             .setNegativeButton("Cancel", null)
             .show()

@@ -15,8 +15,10 @@ object VariantMatch {
         val chipTier: String? = null,
         val line: String? = null,
         val accessory: Boolean = false,
+        /** AG-1, r19 planner: a phone's model as people write it ("iPhone 17 Pro", "Galaxy S25 Ultra"), or null. */
+        val model: String? = null,
     ) {
-        val empty: Boolean get() = ramGb == null && storageGb == null && chip == null && line == null
+        val empty: Boolean get() = ramGb == null && storageGb == null && chip == null && line == null && model == null
     }
 
     /** One product compared with the task's variant: [exact] (nothing differs, nothing missing), what differs. */
@@ -40,10 +42,49 @@ object VariantMatch {
     private val ACCESSORY = Regex("""(?i)\b(sleeve|case|cover|skin|shell|charger|adapter|adaptor|protector|guard|keyboard cover|""" +
         """bag|backpack|stand|hub|dock|docking|cable|stickers?|decal|film|mouse|pouch|organi[sz]er|replacement|battery for)\b""")
 
+    private val IPHONE = Regex("""(?i)\biphone\s*(air|se|\d{1,2}e?)\b(?:\s*(pro\s*max|pro|plus|mini|max)\b)?""")
+    private val GALAXY = Regex("""(?i)\bgalaxy\s+(s|a|m|f|z\s?fold|z\s?flip)\s?(\d{1,2})(?:\s*(\+|ultra\b|plus\b|fe\b|edge\b))?""")
+    private val PIXEL = Regex("""(?i)\bpixel\s+(\d{1,2}a?)\b(?:\s*(pro\s*xl|pro\s*fold|pro|xl|fold)\b)?""")
+
+    private fun words(s: String): String = s.trim().split(Regex("\\s+")).joinToString(" ") { w ->
+        when (w.lowercase()) {
+            "xl", "se", "fe" -> w.uppercase()
+            else -> w.lowercase().replaceFirstChar { it.uppercase() }
+        }
+    }
+
+    /**
+     * AG-1, r19 planner: the phone model a text names, as people write it: "Apple iPhone 17 Pro Max (256 GB)" →
+     * "iPhone 17 Pro Max", "iPhone Air", "Galaxy S25 Ultra", "Pixel 10 Pro XL"; null when it names none.
+     */
+    @JvmStatic
+    fun phoneModel(text: String): String? {
+        IPHONE.find(text)?.let { m ->
+            val tier = m.groupValues[2].trim()
+            return "iPhone " + words(m.groupValues[1]) +
+                if (tier.isEmpty()) "" else " " + words(tier.replace(Regex("\\s+"), " "))
+        }
+        GALAXY.find(text)?.let { m ->
+            val line = m.groupValues[1].replace(Regex("\\s+"), "").uppercase().let { if (it.startsWith("Z")) "Z " + it.substring(1).lowercase().replaceFirstChar { c -> c.uppercase() } + " " else it }
+            val tier = m.groupValues[3].trim()
+            return "Galaxy " + line + m.groupValues[2] + when {
+                tier.isEmpty() -> ""
+                tier == "+" -> "+"
+                else -> " " + words(tier)
+            }
+        }
+        PIXEL.find(text)?.let { m ->
+            val tier = m.groupValues[2].trim()
+            return "Pixel " + m.groupValues[1].lowercase() + if (tier.isEmpty()) "" else " " + words(tier.replace(Regex("\\s+"), " "))
+        }
+        return null
+    }
+
     /** Reads a task's or a title's words. */
     @JvmStatic
     fun parse(text: String): Spec {
         val t = SLOPPY_CHIP.replace(text) { "MacBook ${it.groupValues[2]} M${it.groupValues[1]}" }
+        val phone = phoneModel(t)
         var ram: Int? = null
         var storage: Int? = null
         for (m in SIZE.findAll(t)) {
@@ -54,6 +95,8 @@ object VariantMatch {
             when {
                 tb || STORAGE_AFTER.containsMatchIn(after) || gb >= 256 -> if (storage == null) storage = gb
                 RAM_AFTER.containsMatchIn(after) -> ram = gb
+                // (r19: a phone's "(128 GB)" is its storage)
+                phone != null && gb >= 64 -> if (storage == null) storage = gb
                 gb in 2..128 -> if (ram == null) ram = gb
             }
         }
@@ -64,6 +107,7 @@ object VariantMatch {
             chipTier = chip?.groupValues?.get(2)?.lowercase()?.takeIf { it.isNotEmpty() },
             line = LINE.find(t)?.groupValues?.get(1)?.lowercase(),
             accessory = ACCESSORY.containsMatchIn(t),
+            model = phone,
         )
     }
 
@@ -92,6 +136,16 @@ object VariantMatch {
             } else if (have.line != want.line) {
                 differs += "MacBook ${cap(have.line)} (wanted ${cap(want.line)})"
                 score -= 60
+            }
+        }
+        // AG-1, r19 planner: "iPhone 17 Pro" is not "iPhone 17 Pro Max" (nor "iPhone 17")
+        if (want.model != null) {
+            if (have.model == null) {
+                unknown += "model"
+                score -= 5
+            } else if (!have.model.equals(want.model, ignoreCase = true)) {
+                differs += "${have.model} (wanted ${want.model})"
+                score -= 50
             }
         }
         if (want.chip != null) {

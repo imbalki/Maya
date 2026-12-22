@@ -330,6 +330,21 @@ object QuickSettings {
         c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(ON, on).putString(MODEL, model.trim()).apply()
     }
 
+    private const val PLANNER = "planner"
+
+    /** AG-1, r19: the planner model ("" : the same model as the quick helper's steps). */
+    @JvmStatic
+    fun planner(c: Context): String = c.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(PLANNER, "").orEmpty()
+
+    @JvmStatic
+    fun setPlanner(c: Context, model: String) {
+        c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(PLANNER, model.trim()).apply()
+    }
+
+    /** The planner's line in the quick helper's setting. */
+    @JvmStatic
+    fun plannerSummary(model: String): String = "Plans with " + model.trim().ifBlank { "the same model" }
+
     /** The line under "Quick helper" in Settings. */
     @JvmStatic
     fun summary(on: Boolean, model: String): String =

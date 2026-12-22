@@ -1102,12 +1102,34 @@ final class ChatHub {
         quickRun = true;
         android.util.Log.i("Maya", "timing: quick helper send (" + choice.getSvc().getName() + ", " + choice.getModel() + ")");
         String key = Secrets.get(app, Providers.secretName(choice.getSvc().getId()));
+        // AG-1, r19: the planner model the user picked in Settings (none: the same model as the steps)
+        QuickService.Choice plan = plannerChoice(choice);
+        String planKey = plan == choice ? key : Secrets.get(app, Providers.secretName(plan.getSvc().getId()));
         LiteAgent.startCloud(id, task, earlier == null ? "" : earlier, null,
                 ev -> main.post(() -> onEvent(ev)),
                 (name, args) -> callTool(liveService(svc), id, name, args),
                 new LitePhoneImpl(app),
-                choice.getSvc().getBase(), key, choice.getModel());
+                choice.getSvc().getBase(), key, choice.getModel(),
+                plan.getSvc().getBase(), planKey, plan.getModel());
         return true;
+    }
+
+    /**
+     * AG-1, r19: the planner's service and model: the one picked under Quick helper, Planner model, when it can be
+     * used; else the steps' own [steps] (never a model the user didn't pick).
+     */
+    private QuickService.Choice plannerChoice(QuickService.Choice steps) {
+        String p = QuickSettings.planner(app);
+        if (p.isEmpty()) return steps;
+        try {
+            QuickService.Choice c = QuickService.pick("", p, quickServices());
+            if (c == null || c.getNeedsModel()) return steps;
+            // (only the exact model picked: never a service's other default in its place)
+            String want = p.startsWith("@") && p.indexOf('/') > 0 ? p.substring(p.indexOf('/') + 1) : p;
+            return want.equals(c.getModel()) ? c : steps;
+        } catch (Exception e) {
+            return steps;
+        }
     }
 
     /** PR-1: chats asked which model the quick helper should use (once each while Maya runs). */

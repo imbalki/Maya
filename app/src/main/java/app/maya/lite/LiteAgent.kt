@@ -51,6 +51,13 @@ class LiteAgent(
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
     /** AP-1, phone test 16: a time as the summary says it ("12:10 PM"). */
     private val clockText: (Long) -> String = { java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(it)) },
+    /**
+     * AG-1, r19: the planner model (the one the user picked for planning, else their main model): asked once before
+     * Maya touches the phone ([Planner]). Null: no planning step (the model on this phone, and older tests).
+     */
+    private val planner: ((List<Pair<String, String>>) -> String)? = null,
+    /** The planner model's name, as the run's steps say it. */
+    private val plannerName: String = "",
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -98,6 +105,22 @@ class LiteAgent(
 
     /** The model's newest notes (tests). */
     val runningNotes: String get() = notes
+
+    // AG-1, r19: the plan ([Planner]), the user's answers to its questions, and the plan as the step model reads it
+    private var plan: Planner.Plan? = null
+    private var planChosen: List<Pair<String, String>> = emptyList()
+    private var planNote = ""
+    /** The plan's questions are past: the run is at work (the plan check is said from then on). */
+    private var acting = false
+
+    /** The plan the planner made (tests). */
+    val currentPlan: Planner.Plan? get() = plan
+
+    /** The user's answers to the plan's questions (tests). */
+    val planAnswers: List<Pair<String, String>> get() = planChosen
+
+    /** What the stores are searched for (tests). */
+    val searchQuery: String get() = query
 
     // AG-1, phone test 12: what the calls, texts and screenshots came to (the answer says these, not the model's
     // guess); a call placed (the task then ends, or goes on without calling again); who the last call or text was to
@@ -179,6 +202,8 @@ class LiteAgent(
             }
         }
         if (note != null) emit(event("maya_step").put("text", note))
+        // AG-1, r19: the plan first, and its questions answered, before anything on the phone
+        if (planner != null && !planFirst(forModelText(earlier))) return
         val steps = mutableListOf<LitePrompt.Step>()
         var misses = 0
         var markupMisses = 0
@@ -1867,7 +1892,124 @@ class LiteAgent(
     private fun notesNow(): String? {
         val t = if (PriceTable.wanted(task)) table.summary(task) else ""
         val q = queue?.takeIf { !it.allDone }?.line().orEmpty()
-        return listOf(notes.trim(), t, q).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+        return listOf(planNote, notes.trim(), t, q).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+    }
+
+    // ------------------------------------------------------------------ AG-1, r19: plan, ask, then act
+
+    private fun say(text: String) {
+        emit(event("maya_step").put("text", text))
+    }
+
+    /**
+     * AG-1, r19: the planner reads the task and the chat before it and plans (job, entities, gaps, steps, done). The
+     * run's steps say which model planned and the plan. Where the plan has gaps, Maya asks the user on its question card
+     * (real buttons; it stays open until answered or Stop) before any browsing; for a product, the options are the
+     * models and sizes a store's search page lists. The answers make the exact search. False when the run ended here
+     * (Stop, or no answer in 10 minutes). A planner that fails or answers something unreadable never stops the task.
+     */
+    private fun planFirst(earlier: String): Boolean {
+        val ask = planner ?: return true
+        say("Planning the task with ${plannerName.ifBlank { "your model" }}…")
+        val answer = try {
+            ask(Planner.messages(task, earlier))
+        } catch (e: Exception) {
+            if (stopped()) {
+                stop()
+                return false
+            }
+            say("Couldn't make a plan first (" + LitePrompt.cut(e.message ?: e.javaClass.simpleName, 120) + "); going ahead step by step.")
+            return true
+        }
+        if (stopped()) {
+            stop()
+            return false
+        }
+        val p = Planner.parse(answer)
+        if (p == null) {
+            say("The plan couldn't be read; going ahead step by step.")
+            return true
+        }
+        plan = p
+        say(Planner.stepLine(p, plannerName))
+        val c = if (p.job == Planner.Job.CODING || p.gaps.isEmpty()) null else {
+            val product = p.job == Planner.Job.SHOPPING && p.gaps.any { it.kind == "variant" || it.kind == "storage" }
+            Clarify(p, task, if (product) lookUpVariants(p) else emptyList())
+        }
+        while (c != null) {
+            if (stopped()) {
+                stop()
+                return false
+            }
+            val q = c.next() ?: break
+            say(q.text + " (" + q.options.joinToString(" / ") + ")")
+            val r = askCard(q.text, q.options)
+            if (stopped()) {
+                stop()
+                return false
+            }
+            if (capped(r)) {
+                finish(ApprovalAlertState.CAP_TEXT)
+                return false
+            }
+            val a = Clarify.answerOf(r)
+            c.answer(a)
+            if (a == null) {
+                say("No answer to \"${q.text}\": going on with the request as it is.")
+                break
+            }
+        }
+        if (c != null) {
+            planChosen = c.chosen.toList()
+            if (p.job == Planner.Job.SHOPPING && (c.model != null || c.storage != null)) {
+                query = c.query(query.ifEmpty { StoreResearch.query(task) })
+                say("Searching the stores for: $query")
+            }
+        }
+        planNote = Planner.block(p, planChosen, query)
+        acting = true
+        return true
+    }
+
+    /**
+     * AG-1, r19: the real models and sizes of a product: one store's search for it (the first store of the task, else
+     * Amazon) in Maya's browser, its product cards read by Maya. Empty when the page couldn't be read.
+     */
+    private fun lookUpVariants(p: Planner.Plan): List<app.maya.web.ProductCards.Card> {
+        val base = p.product.ifBlank { query.ifEmpty { StoreResearch.query(task) } }
+        if (base.isBlank()) return emptyList()
+        val key = queue?.stores?.firstOrNull() ?: p.stores.firstNotNullOfOrNull { StoreResearch.keyOf(it) } ?: "amazon"
+        val url = StoreResearch.searchUrl(key, base) ?: return emptyList()
+        say("Checking which $base models ${PriceTable.display(key)} lists…")
+        val r = use(WEB_OPEN, JSONObject().put("url", url))
+        if (stepFailed(r) || stopped()) return emptyList()
+        web = true
+        page = LitePage.parse(r)
+        sawApp = true
+        return app.maya.web.ProductCards.parse(use(WEB_PRODUCTS, JSONObject())).cards
+    }
+
+    /** AG-1, r19: the results against the plan's done ("" when nothing is missing, or no plan was made). */
+    private fun planCheckLine(): String {
+        val p = plan ?: return ""
+        if (!acting) return ""
+        val price = PriceTable.wanted(task)
+        val stores = queue?.stores.orEmpty()
+        val pictures = details.values.filter { !it.shot.isNullOrBlank() }.map { it.key }.toSet()
+        val shareWanted = price && wantsSend(task)
+        val msgWanted = !price && p.job == Planner.Job.MESSAGING && wantsSend(task)
+        val callWanted = p.job == Planner.Job.CALL
+        val f = PlanCheck.Facts(
+            stores = if (price) stores else emptyList(),
+            rows = table.all,
+            pictures = pictures,
+            sendWanted = shareWanted || msgWanted,
+            sent = if (shareWanted) tableShared else log.anyDone,
+            callWanted = callWanted,
+            called = callPlaced,
+            contact = (StoreResearch.contact(task) ?: p.contact),
+        )
+        return PlanCheck.line(PlanCheck.gaps(p, f))
     }
 
     // ------------------------------------------------------------------ AG-1, phone test 15: research over stores
@@ -1890,7 +2032,22 @@ class LiteAgent(
         failedTaps = 0
         page = LitePage.parse(r)
         sawApp = true
-        return Outcome(READ_MARK + "Opened ${PriceTable.display(key)}'s search for \"$q\" in Maya's browser." + storeList(page?.url, key))
+        var listLine = storeList(page?.url, key)
+        // AG-1, r19: with a plan, a store whose page lists nothing like the exact product is skipped at once (read once
+        // more after a moment, for a page still loading), never scrolled around
+        if (plan != null && queue != null && found[key].isNullOrEmpty()) {
+            pause(1500)
+            if (stopped()) return Outcome(RunStop.STOPPED)
+            listLine = storeList(page?.url, key)
+            if (found[key].isNullOrEmpty()) {
+                val store = PriceTable.display(key)
+                if (table.all.none { StoreResearch.keyOf(it.store) == key && it.found }) table.put(PriceTable.Row(store, "", "", "", PriceTable.NOT_FOUND))
+                queue?.finish(key, PriceTable.NOT_FOUND)
+                say("$store doesn't list \"$q\": marked not found, moving on.")
+                return Outcome(READ_MARK + "Opened $store's search for \"$q\": no matching product, so Maya marked it not found." + nextLine())
+            }
+        }
+        return Outcome(READ_MARK + "Opened ${PriceTable.display(key)}'s search for \"$q\" in Maya's browser." + listLine)
     }
 
     /**
@@ -2496,6 +2653,9 @@ class LiteAgent(
             if (shareNote.isNotBlank() && !text.contains(shareNote)) text = if (text == "Done.") shareNote else "$text\n\n$shareNote"
             text = if (text == "Done.") md else "$text\n\n$md"
         }
+        // AG-1, r19: before the final answer, the results against the plan (what wasn't done, said plainly)
+        val check = planCheckLine()
+        if (check.isNotBlank()) text = "$text\n\n$check"
         emit(event("assistant").put("message", JSONObject().put("content",
             JSONArray().put(JSONObject().put("type", "text").put("text", text)))))
         emit(event("result").put("subtype", "success").put("result", text))
@@ -2730,16 +2890,34 @@ class LiteAgent(
             tool: java.util.function.BiFunction<String, JSONObject, String>,
             phone: LitePhone,
             base: String, key: String?, model: String,
+        ) = startCloud(session, task, earlier, note, emit, tool, phone, base, key, model, null, null, null)
+
+        /**
+         * AG-1, r19: as above, with the planner model ([plannerBase], [plannerKey], [plannerModel]: the one the user
+         * picked for planning in Settings; null or blank: the same model and service as the steps).
+         */
+        @JvmStatic
+        fun startCloud(
+            session: String, task: String, earlier: String, note: String?,
+            emit: java.util.function.Consumer<JSONObject>,
+            tool: java.util.function.BiFunction<String, JSONObject, String>,
+            phone: LitePhone,
+            base: String, key: String?, model: String,
+            plannerBase: String?, plannerKey: String?, plannerModel: String?,
         ) {
             RunStop.clear(session)
             val clock = LiteClock("quick helper ($model)")
+            val pm = plannerModel?.trim().takeUnless { it.isNullOrEmpty() } ?: model
+            val own = plannerModel.isNullOrBlank() || plannerBase.isNullOrBlank()
             val thread = Thread({
                 try {
                     val cm = CloudModel(base, key, model, session, clock)
+                    val planModel = if (own) CloudModel(base, key, pm, session, null) else CloudModel(plannerBase!!, plannerKey, pm, session, null)
                     // AG-1, phone test 11: 120 steps for a task over several apps or sites (40 otherwise), ten minutes
                     LiteAgent(session, { cm.ask(it) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
                         { RunStop.isStopped(session) }, maxSteps = QuickBudget.steps(task), phone = phone, cloud = true,
-                        clock = clock, timeCapMs = QuickBudget.timeCapMs(task))
+                        clock = clock, timeCapMs = QuickBudget.timeCapMs(task),
+                        planner = { planModel.ask(it) }, plannerName = pm)
                         .run(task, earlier, note)
                     clock.finished(if (RunStop.isStopped(session)) "stopped" else "ended")
                 } finally {
