@@ -66,7 +66,7 @@ class PhoneTest21ResearchTest {
                 "web_lookup" -> lookup(a.getJSONArray("urls"), a.optBoolean("links"))
                 "web_check" -> check()
                 "web_page_info" -> if (url.contains("/p/itm")) JSONObject().put("url", url)
-                    .put("html", "<h1>Apple iPhone 17 (Black, 256 GB)</h1><div class=\"price\">₹82,900</div>").toString() else "ok"
+                    .put("html", "<h1>Apple iPhone 17 (Black, 256 GB)</h1><div data-maya=\"price\">₹82,900</div>").toString() else "ok"
                 "web_shot" -> "Took a picture of the page in Maya's browser (capture: drawn, file checked). share name: Maya_page_" +
                     a.getString("store").replace(" ", "") + "_1.jpg"
                 "ask" -> {
@@ -208,7 +208,7 @@ class PhoneTest21ResearchTest {
         assertTrue(p.calls.any { it.first == "web_open" && it.second.getString("url") ==
             "https://www.flipkart.com/search?q=Apple+iPhone+17+256+GB&marketplace=FLIPKART" })
         val fk = rows.first { it.store == "Flipkart" }
-        assertEquals("₹82,900", fk.price)
+        assertEquals(log + rows, "₹82,900", fk.price)
         assertEquals(FK_PRODUCT, fk.link)
         assertEquals(true, fk.exact)
         assertTrue(log, log.contains("first search: the page (\"Search results\""))
