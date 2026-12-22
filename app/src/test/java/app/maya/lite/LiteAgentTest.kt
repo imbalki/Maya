@@ -141,7 +141,7 @@ class LiteAgentTest {
         assertEquals(2, p.first("tap").getInt("element")) // the Send button, by the tap tool: Guard's card comes there
         assertFalse(p.names().contains("type_text")) // the link filled the box
         // phone test 12: the answer says what Maya recorded (the number by its last 4 digits), not the model's "Sent."
-        assertTrue(r.result, r.result.startsWith("Sent an SMS to Asha Rao (\u2022\u2022\u2022\u20223210)."))
+        assertTrue(r.result, r.result.startsWith("Sent an SMS to Asha Rao (\u2022\u2022\u2022\u20223210) at "))
     }
 
     @Test

@@ -102,7 +102,7 @@ class PhoneTest12Test {
             listOf("""{"action":"send_sms","contact":"big friend","text":"Test message from Maya, please ignore"}"""), lp)
         assertEquals(listOf("open_url", "tap"), p.names())
         assertEquals(2, p.calls.first { it.first == "tap" }.second.getInt("element"))
-        assertTrue(r.result, r.result.startsWith("Sent an SMS to big friend (${dots}3210)."))
+        assertTrue(r.result, r.result.startsWith("Sent an SMS to big friend (${dots}3210) at "))
     }
 
     @Test
@@ -214,7 +214,7 @@ class PhoneTest12Test {
                 """{"action":"done","answer":"I couldn't do it. Nothing was sent or called."}"""), lp)
         assertFalse(r.result, r.result.contains("Nothing was sent", ignoreCase = true))
         assertFalse(r.result, r.result.contains("couldn't"))
-        assertTrue(r.result, r.result.startsWith("Tapped Send in WhatsApp."))
+        assertTrue(r.result, r.result.startsWith("Sent the message in WhatsApp at "))
     }
 
     @Test

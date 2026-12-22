@@ -9,8 +9,8 @@ package app.maya.lite
 class ActionLog {
     enum class Kind { SMS, WHATSAPP, CALL, SCREENSHOT, SEND_TAP, CALL_TAP, HANG_UP, TABLE_PICTURE, STORE_PICTURES }
 
-    /** One step: [who] as the chat shows it (phone numbers by their last 4 digits), [ok] it happened. */
-    data class Entry(val kind: Kind, val who: String, val ok: Boolean, val why: String = "")
+    /** One step: [who] as the chat shows it (phone numbers by their last 4 digits), [ok] it happened, [at] when (ms, 0: not known). */
+    data class Entry(val kind: Kind, val who: String, val ok: Boolean, val why: String = "", val at: Long = 0L)
 
     private val list = mutableListOf<Entry>()
 
@@ -19,12 +19,31 @@ class ActionLog {
     /** Something was sent or a call was placed. */
     val anyDone: Boolean get() = list.any { it.ok && it.kind != Kind.HANG_UP }
 
-    fun add(kind: Kind, who: String, ok: Boolean, why: String = "") {
+    @JvmOverloads
+    fun add(kind: Kind, who: String, ok: Boolean, why: String = "", at: Long = 0L) {
         val w = PhoneMask.maskText(who)
         // AP-1, phone test 14: a send that went wins over a later failed try of it (the same kind, to the same person):
         // the summary never says "Not sent" about a text Android confirmed
         if (!ok && kind in SENDS && list.any { it.ok && it.kind == kind && samePerson(it.who, w) }) return
-        list += Entry(kind, w, ok, PhoneMask.maskText(why).trim().take(160))
+        // AP-1, phone test 16: one message is recorded once, however many times Send was pressed for it
+        if (ok && kind != Kind.SEND_TAP && kind in MESSAGES && list.any { it.ok && it.kind == kind && samePerson(it.who, w) }) return
+        list += Entry(kind, w, ok, PhoneMask.maskText(why).trim().take(160), at)
+    }
+
+    /**
+     * AP-1, phone test 16: the whole answer of a task that asked for one message, when exactly one message went and
+     * nothing else was done: "Sent an SMS to big friend (••••3210) at 12:10 PM." Null otherwise (the usual lines).
+     */
+    fun oneLine(clock: (Long) -> String): String? {
+        val done = list.filter { it.ok && it.kind != Kind.HANG_UP }
+        if (done.size != 1 || done[0].kind !in MESSAGES) return null
+        val e = done[0]
+        val time = if (e.at > 0L) " at " + clock(e.at) else ""
+        return when (e.kind) {
+            Kind.SMS -> "Sent an SMS to ${e.who}$time."
+            Kind.WHATSAPP -> "Sent a WhatsApp message to ${e.who}$time."
+            else -> "Sent the message in ${e.who}$time."
+        }
     }
 
     /** Was a [kind] send to [who] recorded as gone? */
@@ -78,6 +97,9 @@ class ActionLog {
     }
 
     companion object {
+        /** One text message (an SMS, a WhatsApp message, or a Send pressed in another app). */
+        private val MESSAGES = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SEND_TAP)
+
         private val SENDS = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SCREENSHOT, Kind.TABLE_PICTURE, Kind.STORE_PICTURES, Kind.CALL)
 
         /** "Nothing was sent", "I couldn't call", "no message went". */
