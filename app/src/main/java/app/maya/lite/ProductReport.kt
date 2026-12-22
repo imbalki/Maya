@@ -133,6 +133,11 @@ object ProductReport {
                 table.put(PriceTable.Row(r.store, "", "", "", PriceTable.NO_LISTING))
                 continue
             }
+            // AG-1, phone test 20: a short or tracking link (Flipkart's /tyy/…/pr) is never the row's link
+            if (r.link.isNotBlank() && app.maya.web.PageCheck.unstable(r.link)) {
+                table.put(PriceTable.Row(r.store, "", "", "", PriceTable.note("page didn't load")))
+                continue
+            }
             val v = rowVerdict(r, query, details[LiteScreen.norm(r.store)]) ?: continue
             table.put(r.copy(exact = v.exact, closest = if (v.exact) "" else v.closest))
         }
@@ -452,7 +457,8 @@ object ProductReport {
     fun shots(table: PriceTable, details: Map<String, Detail>): List<Pair<String, String>> = table.all.mapNotNull { r ->
         val d = details[LiteScreen.norm(r.store)] ?: return@mapNotNull null
         val shot = d.shot ?: return@mapNotNull null
-        shot to caption(r.store, r)
+        // AG-1, phone test 20: a card of the page's words (its picture came out blank) says so in its caption
+        shot to caption(r.store, r) + if (app.maya.web.PageTextCard.isCard(shot)) " (" + app.maya.web.PageTextCard.LABEL + ")" else ""
     }.take(MAX_SHOTS)
 
     /**

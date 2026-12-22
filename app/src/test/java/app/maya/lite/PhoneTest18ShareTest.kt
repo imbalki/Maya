@@ -274,7 +274,7 @@ class PhoneTest18ShareTest {
 
         val names = p.calls.map { it.first }
         val from = names.indexOf("save_table_image")
-        val share = names.drop(from).filter { it != "read_screen" && it != "wait" }
+        val share = names.drop(from).filter { it != "read_screen" && it != "wait" && it != "save_research_log" } // (phone test 20: the run's research log)
         // (type_text: each picture's caption on WhatsApp's preview)
         // (phone test 19b: the store pages one by one, each with its own caption)
         assertEquals(listOf("save_table_image", "kept_pictures", "share_text", "tap", "press", "share_image", "type_text", "tap",

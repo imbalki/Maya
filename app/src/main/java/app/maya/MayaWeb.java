@@ -98,7 +98,7 @@ final class MayaWeb {
                     case "web_link": return link(c, a.optInt("ref", -1), visible);
                     case "web_products": return products(c, visible, a.optLong("wait_ms", 0));
                     case "web_page_info": return pageInfo(c, visible);
-                    case "web_check": return check(c, visible);
+                    case "web_check": return check(c, visible, a.optInt("max", 0));
                     default: return "ERROR: Maya's browser has no step called " + name + ".";
                 }
             } catch (InterruptedException e) {
@@ -245,11 +245,12 @@ final class MayaWeb {
      * AG-1, phone test 19b: the page's own address, its canonical link, title and first words (PageCheck.SCRIPT), so a
      * product page that didn't really show ("Something went wrong! E002") is never a row or a picture.
      */
-    private static String check(Context c, boolean visible) throws Exception {
+    private static String check(Context c, boolean visible, int max) throws Exception {
         ensure(c, visible, true);
         waitLoad(15_000);
         settle(5000);
-        String json = js(app.maya.web.PageCheck.SCRIPT, 10_000);
+        // AG-1, phone test 20: more of the page's words where asked (Apple's buy page: every model's price)
+        String json = js(max > 0 ? app.maya.web.PageCheck.script(max) : app.maya.web.PageCheck.SCRIPT, 10_000);
         if (json == null) return "Couldn't check the page in Maya's browser.";
         return json;
     }
@@ -259,11 +260,16 @@ final class MayaWeb {
         Bitmap picture;
         String items;
         String error;
+        /** AG-1, phone test 20: how the picture was made, for Maya's research log ("drawn", "software layer", "blank"…). */
+        String how = "";
     }
 
     /**
      * AG-1, phone test 17: the page in Maya's browser drawn into a picture of the part in view, after scrolling to the
-     * product's title and price (product). The page is drawn as it is laid out, in sight or not.
+     * product's title and price (product). The page is drawn as it is laid out, in sight or not. AG-1, phone test 20
+     * (Croma's picture was almost all black, only its header): its price shows first (Croma builds its page late: the
+     * page is polled up to PageShot.PRICE_WAIT_MS for it), is scrolled into view, and a picture that comes out black or
+     * blank is drawn again on a software layer (then copied from the screen when in sight); still blank, none.
      */
     static Shot shot(Context c, boolean visible, boolean product) {
         Shot out = new Shot();
@@ -273,39 +279,73 @@ final class MayaWeb {
                 waitLoad(15_000);
                 settle(5000);
                 closePopups();
+                boolean priced = true;
                 if (product) {
+                    priced = awaitPrice(app.maya.web.PageShot.PRICE_WAIT_MS);
                     js(app.maya.web.PageShot.TO_PRODUCT, 5000);
                     Thread.sleep(900); // (pictures that load as they come into view)
+                    if (priced && !priceInView()) {
+                        js(app.maya.web.PageShot.TO_PRODUCT, 5000);
+                        Thread.sleep(700);
+                    }
                 }
-                // AG-1, phone test 19b (Croma's picture was almost all black, only its header): the page has finished
-                // loading and painted its content (a few seconds at most) before it is drawn
                 awaitPainted(3500);
                 out.items = js(app.maya.web.PageShot.ITEMS, 10_000);
                 Bitmap b = draw(false);
-                // a mostly black or blank picture is no picture of the page: once more after a moment, then by
-                // copying the screen's pixels (in sight) or drawing in software (out of sight)
-                for (int attempt = 0; attempt < 2 && (b == null || blank(b)); attempt++) {
+                out.how = "drawn";
+                // a mostly black or blank picture is no picture of the page: once more on a software layer after a
+                // moment, then by copying the screen's pixels (in sight)
+                if (b == null || blank(b)) {
                     if (b != null) b.recycle();
-                    Thread.sleep(attempt == 0 ? 1500 : 800);
+                    Thread.sleep(1200);
                     awaitPainted(2500);
-                    if (attempt == 0) out.items = js(app.maya.web.PageShot.ITEMS, 10_000);
-                    b = attempt == 0 ? draw(false) : (screen != null ? copyPixels() : draw(true));
+                    out.items = js(app.maya.web.PageShot.ITEMS, 10_000);
+                    b = draw(true);
+                    out.how = "software layer";
+                }
+                if ((b == null || blank(b)) && screen != null) {
+                    if (b != null) b.recycle();
+                    Thread.sleep(600);
+                    b = copyPixels();
+                    out.how = "copied from the screen";
                 }
                 if (b != null && blank(b)) {
                     b.recycle();
                     b = null;
+                    out.how = "blank" + (priced ? "" : " (no price showed in 8 s)");
                     out.error = "Couldn't take a picture of the page: it came out blank (the page hadn't painted).";
                 }
                 out.picture = b;
-                if (out.picture == null && out.error == null) out.error = "Couldn't take a picture of the page: Maya's browser shows nothing yet.";
+                if (!priced && b != null) out.how += " (no price showed in 8 s)";
+                if (out.picture == null && out.error == null) {
+                    out.how = "nothing shown";
+                    out.error = "Couldn't take a picture of the page: Maya's browser shows nothing yet.";
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 out.error = "ERROR: stopped.";
             } catch (Exception e) {
+                out.how = "error";
                 out.error = "Couldn't take a picture of the page: " + (e.getMessage() == null ? e.toString() : e.getMessage());
             }
         }
         return out;
+    }
+
+    /** AG-1, phone test 20: until the page shows its price (PageShot.PRICE_READY), at most ms; whether it did. */
+    private static boolean awaitPrice(long ms) throws Exception {
+        long end = SystemClock.elapsedRealtime() + ms;
+        while (true) {
+            String r = js(app.maya.web.PageShot.PRICE_READY, 3000);
+            if (app.maya.web.PageShot.priceReady(r).getFirst()) return true;
+            if (SystemClock.elapsedRealtime() >= end) return false;
+            Thread.sleep(500);
+        }
+    }
+
+    /** AG-1, phone test 20: is the page's price in view now? */
+    private static boolean priceInView() throws Exception {
+        return app.maya.web.PageShot.priceReady(js(app.maya.web.PageShot.PRICE_READY, 3000)).getSecond();
     }
 
     /** Until the page's content shows in view (PageShot.PAINTED), at most ms. */

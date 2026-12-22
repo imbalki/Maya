@@ -184,7 +184,10 @@ object StoreResearch {
             val t = c.title.lowercase().replace(" ", "")
             kw.count { t.contains(it) } >= need
         }
-        return VariantMatch.rank(VariantMatch.parse(query), fit) { it.title }.take(max)
+        // AG-1, phone test 20: of two as good, the one with a product page's own link first (never a short /tyy/… link)
+        return VariantMatch.rank(VariantMatch.parse(query), fit) { it.title }
+            .withIndex().sortedWith(compareBy<IndexedValue<Pair<ProductCards.Card, VariantMatch.Match>>>({ !it.value.second.exact }, { app.maya.web.PageCheck.unstable(it.value.first.href) }, { it.index }))
+            .map { it.value }.take(max)
             .mapIndexed { i, (c, m) -> Listed("P${i + 1}", c, m) }
     }
 

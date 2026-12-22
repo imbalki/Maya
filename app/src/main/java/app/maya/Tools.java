@@ -705,6 +705,10 @@ final class Tools {
             svc.onToolActivity(name, !visible);
             return text(webShot(a, visible));
         }
+        // AG-1, phone test 20: the clarify lookup, read silently over HTTPS (nothing shows on the phone)
+        if ("web_lookup".equals(name)) return text(WebLookup.fetch(a.optJSONArray("urls"), a.optLong("wait_ms", 10_000)));
+        // AG-1, phone test 20: Maya's research log, kept in its files for the tester (adb pull)
+        if ("save_research_log".equals(name)) return text(saveResearchLog(a));
         if (MayaWeb.isTool(name)) {
             boolean visible = !Background.onFor(svc, screenKey());
             svc.onToolActivity(name, !visible);
@@ -835,8 +839,10 @@ final class Tools {
                     String v = o.optString(i, "").trim();
                     if (!v.isEmpty() && !options.contains(v)) options.add(v);
                 }
-                if (options.size() < 2 || options.size() > 4) { // the card has room for four: none is dropped quietly
-                    return text("Give 2 to 4 options (you gave " + options.size() + "). The user can always type their "
+                // the card lists its buttons one under another: room for six (AG-1, phone test 20: five models and
+                // "Other (type it)"); none is dropped quietly
+                if (options.size() < 2 || options.size() > 6) {
+                    return text("Give 2 to 6 options (you gave " + options.size() + "). The user can always type their "
                             + "own answer.");
                 }
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");
@@ -4151,7 +4157,19 @@ final class Tools {
      */
     private String webShot(JSONObject a, boolean visible) throws Exception {
         MayaWeb.Shot shot = MayaWeb.shot(svc, visible, a.optBoolean("product", true));
-        if (shot.error != null) return shot.error;
+        if (shot.error != null) {
+            // AG-1, phone test 20: no picture of the page came out: a card of the page's own words, labelled "page text"
+            Bitmap card = PageTextImage.render(a.optString("store_name", a.optString("store", "")), a.optString("fallback_title", ""),
+                    a.optString("fallback_price", ""), a.optString("fallback_url", ""));
+            if (card == null) return shot.error + " (capture: " + shot.how + ")";
+            String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date());
+            String name = app.maya.web.PageTextCard.fileName(a.optString("store", ""), stamp);
+            ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+            card.compress(Bitmap.CompressFormat.JPEG, 90, jpg);
+            card.recycle();
+            return "The page's picture came out blank (capture: " + shot.how + "), so Maya made a page-text card of its title, "
+                    + "price and address." + keepPicture(name, jpg.toByteArray(), "image/jpeg") + " share name: " + name;
+        }
         app.maya.web.PageShot.View v = app.maya.web.PageShot.items(shot.items);
         Bitmap pic = ShotRedact.redact(shot.picture, v.getItems(),
                 app.maya.web.PageShot.scale(shot.picture.getWidth(), v.getWidth()), true);
@@ -4160,7 +4178,34 @@ final class Tools {
         ByteArrayOutputStream jpg = new ByteArrayOutputStream();
         pic.compress(Bitmap.CompressFormat.JPEG, 88, jpg);
         pic.recycle();
-        return "Took a picture of the page in Maya's browser." + keepPicture(name, jpg.toByteArray(), "image/jpeg") + " share name: " + name;
+        return "Took a picture of the page in Maya's browser (capture: " + shot.how + ")." + keepPicture(name, jpg.toByteArray(), "image/jpeg")
+                + " share name: " + name;
+    }
+
+    /**
+     * AG-1, phone test 20: Maya's price research log (ResearchLog) written to its own files on the phone's storage,
+     * Android/data/app.maya/files/research/ (research_<time>.txt, and latest.txt), where adb can pull it.
+     */
+    private String saveResearchLog(JSONObject a) {
+        String text = a.optString("text", "");
+        if (text.trim().isEmpty()) return "Nothing to write.";
+        try {
+            java.io.File dir = svc.getExternalFilesDir("research");
+            if (dir == null) dir = new java.io.File(svc.getFilesDir(), "research");
+            if (!dir.isDirectory() && !dir.mkdirs()) return "Couldn't write the research log.";
+            String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date());
+            byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            java.io.File f = new java.io.File(dir, "research_" + stamp + ".txt");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                out.write(bytes);
+            }
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(dir, "latest.txt"))) {
+                out.write(bytes);
+            }
+            return "Saved the research log: " + f.getAbsolutePath();
+        } catch (Exception e) {
+            return "Couldn't write the research log: " + e.getMessage();
+        }
     }
 
     /** Keeps a picture as the share copy, and in the phone's Pictures/Maya where it can; says where it was saved. */

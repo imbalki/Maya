@@ -16,6 +16,13 @@ object PageCheck {
     /** Words read from the page at most. */
     const val MAX_TEXT = 4_000
 
+    /** Words read from the page at most when more are asked for (AG-1, phone test 20: Apple's buy page). */
+    const val MAX_TEXT_LONG = 30_000
+
+    /** [SCRIPT] reading up to [max] of the page's words (at most [MAX_TEXT_LONG]). */
+    @JvmStatic
+    fun script(max: Int): String = SCRIPT.replace("})($MAX_TEXT)", "})(" + max.coerceIn(200, MAX_TEXT_LONG) + ")")
+
     /** Answers {"url","canonical","og","title","h1","text"}. */
     @JvmField
     val SCRIPT = """

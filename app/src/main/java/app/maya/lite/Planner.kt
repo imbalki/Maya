@@ -191,8 +191,17 @@ Rules:
  * only when the page gave none). At most [Planner.MAX_QUESTIONS]; none when the plan has no gaps (an exact request).
  * [next] gives the question to ask, [answer] takes the user's pick (null: no answer, go on as asked). Pure.
  */
-class Clarify(private val plan: Planner.Plan, private val task: String, private val cards: List<ProductCards.Card> = emptyList()) {
-    data class Question(val kind: String, val text: String, val options: List<String>)
+class Clarify @JvmOverloads constructor(
+    private val plan: Planner.Plan,
+    private val task: String,
+    private val cards: List<ProductCards.Card> = emptyList(),
+    /** AG-1, phone test 20: the line's models the brand's lineup page and the stores' search titles name (Lineup.models). */
+    private val lineup: List<String> = emptyList(),
+    /** AG-1, phone test 20: the storage sizes a silent look at the picked model's page lists ("256 GB"…), or none. */
+    private val sizesFor: (String) -> List<String> = { emptyList() },
+) {
+    /** [asked]: the question the answer is recorded under (the first one, when the user is asked to type it). */
+    data class Question(val kind: String, val text: String, val options: List<String>, val asked: String = text)
 
     private val product = plan.product.ifBlank { StoreResearch.query(task) }
     private val todo = ArrayDeque<Planner.Gap>()
@@ -244,8 +253,20 @@ class Clarify(private val plan: Planner.Plan, private val task: String, private 
         val q = pending ?: return
         pending = null
         val a = text?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        val picked = q.options.firstOrNull { it.equals(a, ignoreCase = true) } ?: a
-        chosen += q.text to picked
+        // AG-1, phone test 20: "Other (type it)": the same question again, for the user's own words (not a new question)
+        if (isOther(a) && (q.kind == "variant" || q.kind == "storage")) {
+            val rest = q.options.filterNot { isOther(it) }
+            pending = Question(q.kind, "Type the " + (if (q.kind == "variant") product.ifBlank { "model" } else "storage") +
+                " you want in the chat box.", if (rest.size >= 2) rest else q.options, q.asked)
+            return
+        }
+        val typed = when (q.kind) {
+            "variant" -> typedModel(a, product)
+            "storage" -> typedSize(a)
+            else -> a
+        }
+        val picked = q.options.firstOrNull { it.equals(a, ignoreCase = true) || it.equals(typed, ignoreCase = true) } ?: typed
+        chosen += q.asked to picked
         when (q.kind) {
             "variant" -> model = picked
             "storage" -> storage = picked
@@ -253,27 +274,28 @@ class Clarify(private val plan: Planner.Plan, private val task: String, private 
     }
 
     private fun variantQuestion(g: Planner.Gap): Question? {
-        val real = models(cards, product)
-        // (the page's own names; else the planner's options the page shows; else the planner's, when the page had none)
+        // AG-1, phone test 20: the store pages' models (with prices) and the brand lineup page's, merged and deduped
+        val real = merged(cards, lineup, product)
+        // (the pages' own names; else the planner's options the page shows; else the planner's, when the pages had none)
         val shown = onPage(g.options, cards)
         val options = when {
             real.isNotEmpty() -> real
             shown.size >= 2 -> shown
             else -> g.options
-        }.take(Planner.MAX_OPTIONS)
+        }.take(MODEL_OPTIONS)
         if (options.size == 1) model = options[0]
         if (options.size < 2) return null
         val text = g.question.ifBlank { "Which ${product.ifBlank { "model" }}?" }
-        return Question("variant", text, options)
+        return Question("variant", text, options + OTHER)
     }
 
     private fun storageQuestion(g: Planner.Gap): Question? {
-        val real = storages(cards, model)
-        val options = (if (real.isNotEmpty()) real else g.options).take(Planner.MAX_OPTIONS)
+        val real = storages(cards, model).ifEmpty { model?.let { m -> sizesFor(m) }.orEmpty() }
+        val options = (if (real.isNotEmpty()) real else g.options).take(MODEL_OPTIONS)
         if (options.size == 1) storage = options[0]
         if (options.size < 2) return null
         val text = g.question.ifBlank { "Which storage?" }.let { if (it.equals("Which storage?", true) && model != null) "Which storage for the $model?" else it }
-        return Question("storage", text, options)
+        return Question("storage", text, options + OTHER)
     }
 
     /** What to search the stores for now: the picked model (else the product), and the size as shops write it. */
@@ -286,6 +308,72 @@ class Clarify(private val plan: Planner.Plan, private val task: String, private 
     }
 
     companion object {
+        /** AG-1, phone test 20: the option for the user's own words, on every model and storage question. */
+        const val OTHER = "Other (type it)"
+
+        /** Models (or sizes) on one question at most, besides [OTHER] (the card takes six buttons). */
+        const val MODEL_OPTIONS = 5
+
+        @JvmStatic
+        fun isOther(s: String?): Boolean = s?.trim()?.let { it.equals(OTHER, true) || Regex("(?i)^other\\b").containsMatchIn(it) } ?: false
+
+        /**
+         * AG-1, phone test 20 (the user typed "17 Pro" and every store was searched for "17 Pro 256GB", Apple's buy page
+         * never found): a typed model read against the product's line: "17 pro" → "iPhone 17 Pro", "pro max" →
+         * "iPhone 17 Pro Max", "s25 ultra" → "Galaxy S25 Ultra"; the words as typed when they name no model.
+         */
+        @JvmStatic
+        fun typedModel(typed: String, product: String): String {
+            val t = typed.trim()
+            VariantMatch.phoneModel(t)?.let { return it }
+            val want = VariantMatch.phoneModel(product) ?: return t
+            val family = want.substringBefore(' ')
+            VariantMatch.phoneModel("$family $t")?.let { return it }
+            // (a tier alone: "pro max", "ultra")
+            if (Regex("(?i)^(pro\\s*max|pro\\s*xl|pro|plus|max|mini|ultra|fe|edge|xl|fold)$").matches(t)) VariantMatch.phoneModel("$want $t")?.let { return it }
+            return t
+        }
+
+        /** A typed size: "256" → "256 GB", "1tb" → "1 TB"; the words as typed otherwise. */
+        @JvmStatic
+        fun typedSize(typed: String): String {
+            val t = typed.trim()
+            SIZE.find(t)?.let { return it.groupValues[1] + " " + it.groupValues[2].uppercase() }
+            val n = Regex("^(\\d{1,4})$").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: return t
+            return if (n in 1..4) "$n TB" else "$n GB"
+        }
+
+        /**
+         * AG-1, phone test 20: the store cards' models ([models], with their prices) and the lineup page's [lineup]
+         * (same line only), deduped. By price when every one has a price (cheapest first); else by the line's order
+         * (e, base, Air, Pro, Pro Max), so a model with no price on the pages still shows.
+         */
+        @JvmStatic
+        fun merged(cards: List<ProductCards.Card>, lineup: List<String>, product: String): List<String> {
+            val priced = models(cards, product)
+            val want = VariantMatch.phoneModel(product)
+            val family = want?.substringBefore(' ')?.lowercase()
+            val number = want?.let { Regex("\\d+").find(it)?.value }
+            val out = LinkedHashMap<String, String>()
+            for (m in priced) out.putIfAbsent(m.lowercase(), m)
+            for (raw in lineup) {
+                val m = VariantMatch.phoneModel(raw) ?: continue
+                if (family != null && m.substringBefore(' ').lowercase() != family) continue
+                val n = Regex("\\d+").find(m)?.value
+                if (n != null && number != null && n != number) continue
+                out.putIfAbsent(m.lowercase(), m)
+            }
+            val all = out.values.toList()
+            if (all.size == priced.size) return all
+            val price = HashMap<String, Long>()
+            for (c in cards) {
+                val m = VariantMatch.phoneModel(c.title)?.lowercase() ?: continue
+                price[m] = minOf(price[m] ?: Long.MAX_VALUE, amount(c))
+            }
+            return all.withIndex().sortedWith(compareBy<IndexedValue<String>>({ app.maya.web.Lineup.tierRank(it.value) }, { price[it.value.lowercase()] ?: Long.MAX_VALUE }, { it.index }))
+                .map { it.value }
+        }
+
         private val SIZE = Regex("""(?i)\b(\d{1,4})\s?(GB|TB)\b""")
 
         /** Does the text name a size ("256GB", "1 TB")? */

@@ -17,17 +17,67 @@ object PageShot {
 
     /**
      * Scrolls to the product's title (Amazon's #productTitle, else the first heading), a little above it so the store's
-     * header and the price under the title show. Answers "TITLE" when it found one, "TOP" when it stayed at the top.
+     * header and the price under the title show; AG-1, phone test 20 (Croma's picture showed only its header: its
+     * content comes late and lower down): when the price is still out of view after that, or there is no title, the
+     * price is scrolled to about a third of the window. Answers "TITLE", "PRICE" or "TOP" (stayed at the top).
      */
     @JvmField
     val TO_PRODUCT = """
 (function(){
+var H=window.innerHeight,Y=window.pageYOffset||0;
 var h=document.querySelector('#productTitle,#title,h1,[class*="product-title" i],[class*="productTitle" i],[class*="pdp-title" i]');
-if(!h||!h.getBoundingClientRect){window.scrollTo(0,0);return 'TOP';}
-var r=h.getBoundingClientRect(),y=r.top+(window.pageYOffset||0)-Math.round(window.innerHeight*0.12);
-window.scrollTo(0,Math.max(0,y));return 'TITLE';
+var out='TOP';
+if(h&&h.getBoundingClientRect&&h.getBoundingClientRect().height>0){var r=h.getBoundingClientRect();
+window.scrollTo(0,Math.max(0,r.top+(window.pageYOffset||0)-Math.round(H*0.12)));out='TITLE';}
+var p=$PRICE_FIND;
+if(p){var q=p.getBoundingClientRect();if(q.top<0||q.bottom>H*0.9){window.scrollTo(0,Math.max(0,q.top+(window.pageYOffset||0)-Math.round(H*0.35)));out='PRICE';}}
+else if(out==='TOP')window.scrollTo(0,0);
+return out;
 })()
 """.trim()
+
+    /**
+     * AG-1, phone test 20: the page's selling price element (a visible element whose own words, or short words, show a
+     * ₹ amount; never in the page's header, navigation or footer), or null. A JavaScript expression.
+     */
+    private const val PRICE_FIND = """(function(){
+function own(e){var t='';for(var c=e.firstChild;c;c=c.nextSibling){if(c.nodeType===3)t+=c.nodeValue;}return t;}
+function chrome(e){for(var p=e;p&&p!==document.body;p=p.parentElement){if(/^(HEADER|NAV|FOOTER)$/.test(p.tagName))return true;}return false;}
+var R=/(\u20B9|Rs\.?)\s?[0-9][0-9,]{3,}/,all=document.body?document.body.getElementsByTagName('*'):[];
+for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|SELECT)$/.test(e.tagName))continue;
+var t=own(e);if(!R.test(t)&&e.children.length<=4){var it=(e.innerText||'');if(it.length<60)t=it;}
+if(!R.test(t))continue;var r=e.getBoundingClientRect();if(r.width<2||r.height<2)continue;if(chrome(e))continue;
+var st=getComputedStyle(e);if(st.visibility==='hidden'||st.display==='none'||parseFloat(st.opacity)===0)continue;return e;}
+return null;})()"""
+
+    /**
+     * AG-1, phone test 20: is the product's price on the page yet, and in view? {"price": found, "inView": its box in
+     * the window, "title": a product title shows}.
+     */
+    @JvmField
+    val PRICE_READY = """
+(function(){
+var H=window.innerHeight,p=$PRICE_FIND,res={price:!!p,inView:false,title:false};
+var h=document.querySelector('#productTitle,#title,h1,[class*="product-title" i],[class*="productTitle" i],[class*="pdp-title" i]');
+res.title=!!(h&&h.getBoundingClientRect().height>0&&(h.innerText||'').trim().length>2);
+if(p){var r=p.getBoundingClientRect();res.inView=r.bottom>0&&r.top<H;}
+return JSON.stringify(res);
+})()
+""".trim()
+
+    /** How long the picture waits for the price to show (Croma builds its page late). */
+    const val PRICE_WAIT_MS = 8_000L
+
+    /** [PRICE_READY]'s answer: (the price is on the page, it is in view). An answer that can't be read holds nothing back. */
+    @JvmStatic
+    fun priceReady(json: String?): Pair<Boolean, Boolean> {
+        val o = try {
+            JSONObject(json?.trim().orEmpty())
+        } catch (e: Exception) {
+            return true to true
+        }
+        return o.optBoolean("price") to o.optBoolean("inView")
+    }
 
     /** The words in view, each with its box in CSS pixels: {"w": innerWidth, "h": innerHeight, "items":[[text,l,t,r,b]…]}. */
     @JvmField
@@ -112,8 +162,13 @@ return JSON.stringify({h:Math.max(b.scrollHeight,document.documentElement?docume
         }
         if (n == 0) return true
         val most = counts.values.maxOrNull() ?: 0
-        return most >= n * 0.99
+        // AG-1, phone test 20 (Croma's picture passed with only its header and a small mark on black): less than
+        // [CONTENT_MIN] of the part below the header painted in anything but its one background is no page
+        return most >= n * (1 - CONTENT_MIN)
     }
+
+    /** The share of the picture below the header that must differ from its background (words, a product picture). */
+    const val CONTENT_MIN = 0.03
 
     /** What [ITEMS] answered: the page's width in CSS pixels and its words with their boxes. */
     data class View(val width: Int, val height: Int, val items: List<ShotMask.Item>)

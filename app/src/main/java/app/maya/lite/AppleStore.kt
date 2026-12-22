@@ -41,6 +41,19 @@ object AppleStore {
         return null
     }
 
+    /**
+     * AG-1, phone test 20: a Mac's or iPad's model as Apple's buy page names it ("MacBook Pro", "iPad Air"), or null.
+     * (A phone's is VariantMatch.phoneModel.)
+     */
+    @JvmStatic
+    fun macModel(query: String): String? {
+        val q = query.trim()
+        Regex("(?i)\\bmac ?book (pro|air)\\b").find(q)?.let { return "MacBook " + it.groupValues[1].lowercase().replaceFirstChar { c -> c.uppercase() } }
+        Regex("(?i)\\bipad\\s+(pro|air|mini)\\b").find(q)?.let { return "iPad " + it.groupValues[1].lowercase().let { t -> if (t == "mini") t else t.replaceFirstChar { c -> c.uppercase() } } }
+        if (Regex("(?i)\\bipad\\b").containsMatchIn(q)) return "iPad"
+        return null
+    }
+
     /** Is [query] an Apple product Maya knows a buy page for? */
     @JvmStatic
     fun known(query: String): Boolean = buyUrl(query) != null
@@ -62,6 +75,15 @@ object AppleStore {
     /** A price this close after a size (and no model named between) is that size's price. */
     private const val SIZE_GAP = 60
 
+    private val OFFER_BEFORE = Regex("""(?i)(up\s*to|upto|save|saving|savings|cashback|off|discount|exchange|trade[- ]?in|credit|extra|instant)\W{0,3}$""")
+    private val OFFER_AFTER = Regex("""(?i)^(\.[0-9]{2})?\W{0,3}(instant|cashback|savings?|off\b|discount|back\b|credit)""")
+
+    /** AG-1, phone test 20: an offer's amount ("Get up to ₹10,000.00 instant savings"), never a price. */
+    @JvmStatic
+    fun offer(text: String, at: IntRange): Boolean =
+        OFFER_BEFORE.containsMatchIn(text.substring(maxOf(0, at.first - 24), at.first)) ||
+            OFFER_AFTER.containsMatchIn(text.substring(at.last + 1).take(24))
+
     private class Token(val at: Int, val kind: Char, val value: String, val amount: Long = 0)
 
     /** The page's models, sizes and prices in the order they show (monthly instalments and small amounts left out). */
@@ -69,6 +91,7 @@ object AppleStore {
         val out = mutableListOf<Token>()
         for (r in listOf(IPHONE, GALAXY, PIXEL)) for (m in r.findAll(text)) out += Token(m.range.first, 'm', VariantMatch.phoneModel(m.value) ?: m.value)
         for (m in Regex("""(?i)\bmac ?book (pro|air)\b""").findAll(text)) out += Token(m.range.first, 'm', "MacBook " + m.groupValues[1].lowercase().replaceFirstChar { it.uppercase() })
+        for (m in Regex("""(?i)\bipad(\s+(pro|air|mini))?\b""").findAll(text)) out += Token(m.range.first, 'm', macModel(m.value) ?: "iPad")
         for (m in SIZE.findAll(text)) {
             val n = m.groupValues[1].toInt()
             val gb = if (m.groupValues[2].equals("TB", true)) n * 1024 else n
@@ -77,6 +100,7 @@ object AppleStore {
         }
         for (m in MONEY.findAll(text)) {
             if (MONTHLY.containsMatchIn(text.substring(m.range.last + 1).take(14))) continue
+            if (offer(text, m.range)) continue
             val amount = m.groupValues[1].replace(",", "").toLongOrNull() ?: continue
             if (amount < 5_000) continue
             out += Token(m.range.first, 'p', "₹" + PriceText.indian(amount.toString()), amount)
@@ -116,7 +140,8 @@ object AppleStore {
             }
         }
         val want = (VariantMatch.phoneModel(model) ?: model).trim()
-        val start = starts[want.lowercase()]
+        // AG-1, phone test 20: where no price was tied to the model's token, the first price after its name itself
+        val start = starts[want.lowercase()] ?: near(text, want)
         val cheapest = starts.isNotEmpty() && start != null && start <= starts.values.minOrNull()!!
         val smallest = sized.keys.minOrNull()
         var storage: Long? = null
@@ -130,6 +155,27 @@ object AppleStore {
         }
         fun r(v: Long?) = v?.let { "₹" + PriceText.indian(it.toString()) }
         return Prices(want, r(start), r(storage), storageGb)
+    }
+
+    /**
+     * AG-1, phone test 20: the first price (₹5,000 or more, not a monthly one) within a few hundred characters after
+     * [model]'s own name on the page, where the name isn't a longer model's ("iPhone 17 Pro" never in "iPhone 17 Pro
+     * Max"); null when there is none.
+     */
+    @JvmStatic
+    fun near(text: String, model: String): Long? {
+        if (model.isBlank()) return null
+        val name = Regex("(?i)" + Regex.escape(model).replace(" ", "\\E\\s*\\Q") + "(?!\\s*(pro|max|plus|mini|air|e)\\b)")
+        for (m in name.findAll(text)) {
+            val after = text.substring(m.range.last + 1, minOf(text.length, m.range.last + 1 + 400))
+            for (p in MONEY.findAll(after)) {
+                if (MONTHLY.containsMatchIn(after.substring(p.range.last + 1).take(14))) continue
+                if (offer(after, p.range)) continue
+                val amount = p.groupValues[1].replace(",", "").toLongOrNull() ?: continue
+                if (amount >= 5_000) return amount
+            }
+        }
+        return null
     }
 
     /**
