@@ -121,7 +121,7 @@ object StoreResearch {
         q = Regex("""(?i)\bmac\s?book\s+(?:m\s?)?([1-9])\s+(pro|air)\b""").replace(q) { "MacBook ${it.groupValues[2]} M${it.groupValues[1]}" }
         q = Regex("""(?i)(\d{1,4})\s+(gb|tb)\b""").replace(q) { it.groupValues[1] + it.groupValues[2].uppercase() }
         q = Regex("""(?i)(\d{1,4})(gb|tb)\b""").replace(q) { it.groupValues[1] + it.groupValues[2].uppercase() }
-        q = Regex("""(?i)\b(GB|TB)\s+(ram|ssd|storage|memory|unified memory|hdd|of ram|of storage)\b""").replace(q) { it.groupValues[1] }
+        q = Regex("""(?i)(?<=\d)(GB|TB)\s+(ram|ssd|storage|memory|unified memory|hdd|of ram|of storage)\b""").replace(q) { it.groupValues[1] }
         q = Regex("""(?i)\b(with|and|having|of|the|a|an|price|prices|variant|model|laptop's|its)\b""").replace(q, " ")
         q = q.replace(Regex("""[^\w .+-]"""), " ").replace(Regex("\\s+"), " ").trim()
         return q.take(80)
