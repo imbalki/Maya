@@ -244,6 +244,13 @@ object StoreResearch {
             if (s.started < 0) s.started = now
         }
 
+        /** Time left of [key]'s slice at [now] (its whole slice when it hasn't started; 0 when used up). */
+        fun timeLeft(key: String, now: Long): Long {
+            val s = state[key] ?: return 0L
+            if (s.started < 0) return sliceMs
+            return maxOf(0L, sliceMs - (now - s.started))
+        }
+
         /** Has [key] used up its slice of steps or time? */
         fun over(key: String, now: Long): Boolean {
             val s = state[key] ?: return false

@@ -7,7 +7,7 @@ package app.maya.lite
  * sentence of the model's that says the opposite is left out. Pure, for JVM tests.
  */
 class ActionLog {
-    enum class Kind { SMS, WHATSAPP, CALL, SCREENSHOT, SEND_TAP, CALL_TAP, HANG_UP, TABLE_PICTURE }
+    enum class Kind { SMS, WHATSAPP, CALL, SCREENSHOT, SEND_TAP, CALL_TAP, HANG_UP, TABLE_PICTURE, STORE_PICTURES }
 
     /** One step: [who] as the chat shows it (phone numbers by their last 4 digits), [ok] it happened. */
     data class Entry(val kind: Kind, val who: String, val ok: Boolean, val why: String = "")
@@ -43,6 +43,8 @@ class ActionLog {
             Kind.SCREENSHOT -> if (e.ok) "Sent the screenshot to ${e.who} on WhatsApp." else "Not sent: screenshot to ${e.who}$why."
             // AG-1, phone test 14: the price table's picture (share_table)
             Kind.TABLE_PICTURE -> if (e.ok) "Sent the picture of the table to ${e.who} on WhatsApp." else "Not sent: the picture of the table to ${e.who}$why."
+            // AG-1, phone test 17: the store pages' pictures (share_table)
+            Kind.STORE_PICTURES -> if (e.ok) "Sent the pictures of the store pages to ${e.who} on WhatsApp." else "Not sent: the pictures of the store pages to ${e.who}$why."
             Kind.CALL -> if (e.ok) "Called ${e.who}." else "Not called: ${e.who}$why."
             Kind.SEND_TAP -> if (e.ok) "Tapped Send in ${e.who}." else "Send wasn't tapped in ${e.who}$why."
             Kind.CALL_TAP -> if (e.ok) "Tapped Call in ${e.who}." else "Call wasn't tapped in ${e.who}$why."
@@ -76,7 +78,7 @@ class ActionLog {
     }
 
     companion object {
-        private val SENDS = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SCREENSHOT, Kind.TABLE_PICTURE, Kind.CALL)
+        private val SENDS = setOf(Kind.SMS, Kind.WHATSAPP, Kind.SCREENSHOT, Kind.TABLE_PICTURE, Kind.STORE_PICTURES, Kind.CALL)
 
         /** "Nothing was sent", "I couldn't call", "no message went". */
         private val DENIES = Regex(

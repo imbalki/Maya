@@ -26,6 +26,8 @@ class PriceTable {
         val note: String = "",
         val closest: String = "",
         val starting: Boolean = false,
+        /** Phone test 17: the listing is the exact variant asked for (true), another (false), or not checked (null). */
+        val exact: Boolean? = null,
     ) {
         val found: Boolean get() = price.isNotBlank()
 

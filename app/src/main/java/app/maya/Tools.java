@@ -698,6 +698,12 @@ final class Tools {
         }
         // AG-9, phone test 12: Maya's built-in browser (a WebView inside Maya): no setting, no Linux; on the phone's
         // screen in Watch mode, out of sight for a chat in background mode
+        // AG-1, AP-1, phone test 17: a picture of the product page in Maya's browser, masked, kept in Pictures/Maya
+        if ("web_shot".equals(name)) {
+            boolean visible = !Background.onFor(svc, screenKey());
+            svc.onToolActivity(name, !visible);
+            return text(webShot(a, visible));
+        }
         if (MayaWeb.isTool(name)) {
             boolean visible = !Background.onFor(svc, screenKey());
             svc.onToolActivity(name, !visible);
@@ -4006,6 +4012,25 @@ final class Tools {
         return "Made a picture of the table." + keepPicture(name, png.toByteArray(), "image/png") + " share name: " + name;
     }
 
+    /**
+     * AG-1, AP-1, phone test 17: the product page in Maya's browser as a picture (scrolled to its title and price),
+     * with keys, tokens, card and phone numbers on it blacked out like every step picture (ShotMask), saved in the
+     * phone's Pictures/Maya and kept as the share copy share_image hands to WhatsApp.
+     */
+    private String webShot(JSONObject a, boolean visible) throws Exception {
+        MayaWeb.Shot shot = MayaWeb.shot(svc, visible, a.optBoolean("product", true));
+        if (shot.error != null) return shot.error;
+        app.maya.web.PageShot.View v = app.maya.web.PageShot.items(shot.items);
+        Bitmap pic = ShotRedact.redact(shot.picture, v.getItems(),
+                app.maya.web.PageShot.scale(shot.picture.getWidth(), v.getWidth()), true);
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date());
+        String name = app.maya.web.PageShot.fileName(a.optString("store", ""), stamp);
+        ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+        pic.compress(Bitmap.CompressFormat.JPEG, 88, jpg);
+        pic.recycle();
+        return "Took a picture of the page in Maya's browser." + keepPicture(name, jpg.toByteArray(), "image/jpeg") + " share name: " + name;
+    }
+
     /** Keeps a picture as the share copy, and in the phone's Pictures/Maya where it can; says where it was saved. */
     private String keepPicture(String name, byte[] bytes, String mime) throws Exception {
         java.io.File share = FilesProvider.shareFile(svc, name);
@@ -4042,20 +4067,35 @@ final class Tools {
      * tapped on the screen, where Maya's approval card asks (CommitGuard).
      */
     private String shareImage(JSONObject a) throws Exception {
-        String name = a.optString("name", "").trim();
-        if (name.isEmpty() || name.contains("/") || name.startsWith(".")) return "Give the screenshot's share name from save_screenshot.";
-        java.io.File f = new java.io.File(new java.io.File(svc.getCacheDir(), "share"), name);
-        if (!f.isFile()) return "Not found: that screenshot isn't kept any more. Take it again with save_screenshot.";
-        Uri u = FilesProvider.shareUri(name);
-        Intent send = new Intent(Intent.ACTION_SEND).setType(name.endsWith(".png") ? "image/png" : "image/jpeg").putExtra(Intent.EXTRA_STREAM, u)
+        // AG-1, phone test 17: several pictures (the table and the store pages) go as one share (ACTION_SEND_MULTIPLE)
+        java.util.List<String> names = new java.util.ArrayList<>();
+        JSONArray many = a.optJSONArray("names");
+        if (many != null) for (int i = 0; i < many.length(); i++) names.add(many.optString(i, ""));
+        String one = a.optString("name", "").trim();
+        if (!one.isEmpty() && !names.contains(one)) names.add(0, one);
+        if (names.isEmpty()) return "Give the screenshot's share name from save_screenshot.";
+        java.io.File dir = new java.io.File(svc.getCacheDir(), "share");
+        for (String n : names) {
+            if (!app.maya.lite.ShareIntent.validName(n)) return "Give the screenshot's share name from save_screenshot.";
+            if (!new java.io.File(dir, n.trim()).isFile()) return "Not found: that screenshot isn't kept any more. Take it again with save_screenshot.";
+        }
+        app.maya.lite.ShareIntent.Spec spec = app.maya.lite.ShareIntent.build(names, a.optString("package", ""),
+                a.optString("jid", ""), a.optString("text", ""));
+        if (spec == null) return "Give the screenshot's share name from save_screenshot.";
+        java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
+        for (String n : spec.getNames()) uris.add(FilesProvider.shareUri(n));
+        Intent send = new Intent(spec.getAction()).setType(spec.getType())
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        send.setClipData(ClipData.newRawUri(name, u));
-        String text = a.optString("text", "").trim();
-        if (!text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
-        String pkg = a.optString("package", "").trim();
+        if (spec.getMultiple()) send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        else send.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+        ClipData clip = ClipData.newRawUri(spec.getNames().get(0), uris.get(0));
+        for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
+        send.setClipData(clip);
+        String text = spec.getText();
+        if (text != null) send.putExtra(Intent.EXTRA_TEXT, text);
+        final String pkg = spec.getPkg() == null ? "" : spec.getPkg();
         if (!pkg.isEmpty()) send.setPackage(pkg);
-        String jid = a.optString("jid", "").trim();
-        if (!jid.isEmpty()) send.putExtra("jid", jid);
+        if (spec.getJid() != null) send.putExtra("jid", spec.getJid());
         final AtomicReference<String> err = new AtomicReference<>();
         final CountDownLatch started = new CountDownLatch(1);
         svc.runOnMain(() -> {
@@ -4071,7 +4111,7 @@ final class Tools {
         started.await(3, TimeUnit.SECONDS);
         if (err.get() != null) return err.get();
         Thread.sleep(1800);
-        return "Opened " + (pkg.isEmpty() ? "the app" : frontNameOr(pkg)) + " with the screenshot. Nothing is sent yet: "
+        return "Opened " + (pkg.isEmpty() ? "the app" : frontNameOr(pkg)) + " with the " + (spec.getMultiple() ? spec.getNames().size() + " pictures" : "screenshot") + ". Nothing is sent yet: "
                 + "pick the chat if it asks, then tap Send.";
     }
 
