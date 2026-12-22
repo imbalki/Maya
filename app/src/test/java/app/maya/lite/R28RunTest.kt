@@ -226,4 +226,9 @@ class R28RunTest {
         assertTrue(r.pictured.isEmpty())
         assertTrue(r.agent.mailWent)
     }
+
+    @Test
+    fun probe_failsOnPurpose() {
+        org.junit.Assert.fail("probe")
+    }
 }
