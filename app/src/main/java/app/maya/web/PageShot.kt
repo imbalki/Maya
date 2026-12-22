@@ -167,6 +167,29 @@ return JSON.stringify({h:Math.max(b.scrollHeight,document.documentElement?docume
         return most >= n * (1 - CONTENT_MIN)
     }
 
+    /**
+     * AG-1, phone test 21 (Croma's picture was black on WhatsApp while the log said "picture ok (drawn)"): is the saved
+     * picture itself ([pixels] of the file as decoded, ARGB, [w] by [h]) mostly black, more than [BLACK_SHARE] of it
+     * near black? Checked on the very file that is kept and shared (after the masking boxes and the JPEG). Pure.
+     */
+    @JvmStatic
+    fun mostlyBlack(pixels: IntArray, w: Int, h: Int): Boolean {
+        if (w <= 0 || h <= 0 || pixels.size < w * h) return true
+        var dark = 0
+        for (i in 0 until w * h) {
+            val p = pixels[i]
+            if (((p shr 16) and 0xFF) < 28 && ((p shr 8) and 0xFF) < 28 && (p and 0xFF) < 28) dark++
+        }
+        return dark > w * h * BLACK_SHARE
+    }
+
+    /** More than this share of a saved picture near black: it is no picture of the page. */
+    const val BLACK_SHARE = 0.9
+
+    /** AG-1, phone test 21: stores whose pages are drawn on a software layer from the start (their canvas came out black). */
+    @JvmStatic
+    fun softwareFirst(store: String?): Boolean = Regex("(?i)\\bcroma\\b").containsMatchIn(store.orEmpty())
+
     /** The share of the picture below the header that must differ from its background (words, a product picture). */
     const val CONTENT_MIN = 0.03
 

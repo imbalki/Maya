@@ -297,8 +297,12 @@ class Clarify @JvmOverloads constructor(
     }
 
     private fun variantQuestion(g: Planner.Gap): Question? {
-        // AG-1, phone test 20: the store pages' models (with prices) and the brand lineup page's, merged and deduped
-        val real = merged(cards, lineup, product)
+        // AG-1, phone test 21: the brand's lineup page's models of the named line when it names two or more (iPhone 17:
+        // 17e if listed, 17, Air, 17 Pro, 17 Pro Max); else the store pages' models and the lineup's, merged and deduped
+        val brand = lineup.filter { app.maya.web.Lineup.sameLine(it, product) }
+        val real = if (brand.size >= 2) brand.distinctBy { VariantMatch.phoneModel(it)?.lowercase() ?: it.lowercase() }
+            .withIndex().sortedWith(compareBy<IndexedValue<String>>({ app.maya.web.Lineup.tierRank(it.value) }, { it.index })).map { it.value }
+        else merged(cards, lineup, product)
         // (the pages' own names; else the planner's options the page shows; else the planner's, when the pages had none)
         val shown = onPage(g.options, cards)
         val options = when {
@@ -384,6 +388,7 @@ class Clarify @JvmOverloads constructor(
                 if (family != null && m.substringBefore(' ').lowercase() != family) continue
                 val n = Regex("\\d+").find(m)?.value
                 if (n != null && number != null && n != number) continue
+                if (want != null && !app.maya.web.Lineup.sameLine(m, want)) continue
                 out.putIfAbsent(m.lowercase(), m)
             }
             val all = out.values.toList()
@@ -427,6 +432,8 @@ class Clarify @JvmOverloads constructor(
                 if (m.substringBefore(' ').lowercase() != family) continue
                 val n = Regex("\\d+").find(m)?.value
                 if (n != null && number != null && n != number) continue
+                // AG-1, phone test 21: never an older line without a number (iPhone SE) for a numbered product
+                if (!app.maya.web.Lineup.sameLine(m, want)) continue
                 val k = m.lowercase()
                 names.putIfAbsent(k, m)
                 best[k] = minOf(best[k] ?: Long.MAX_VALUE, amount(c))
@@ -517,4 +524,68 @@ object PlanCheck {
     /** The answer's last line: "Checked against the plan: …" with the gaps; "" when nothing is missing. */
     @JvmStatic
     fun line(gaps: List<String>): String = if (gaps.isEmpty()) "" else "Checked against the plan, not done: " + gaps.joinToString("; ") + "."
+}
+
+/**
+ * AG-1, AP-1, phone test 21 (the planner's two questions, "Which iPhone 17?" and "Which storage?", were done within
+ * about 20 seconds with no card in sight, and Maya searched for "iPhone 17 512 GB": both picks were the card's second
+ * button, the one a stray tap at the top of the screen lands on, and the planner took any answer at once, and went on
+ * "with the request as it is" on anything that wasn't one). What one try of a planner question came to, so Maya
+ * only goes on with the user's own answer: [kind] reads the ask tool's result and how long it took. Pure.
+ */
+object PlanAsk {
+    enum class Kind {
+        /** The user picked an option or typed an answer. */
+        ANSWER,
+
+        /** An answer that came before anyone could have read the card: asked again. */
+        TOO_FAST,
+
+        /** The user pressed Skip on the card: Maya goes on with the request as it is, and says so. */
+        SKIPPED,
+
+        /** The user pressed Stop. */
+        STOPPED,
+
+        /** No answer in 10 minutes: the run ends politely. */
+        CAPPED,
+
+        /** Anything else (the card couldn't be shown, a refusal, an error): the run ends before any search. */
+        NOT_SHOWN,
+    }
+
+    /** The shortest time in which a person can read a question card and tap an answer. */
+    const val MIN_READ_MS = 1_500L
+
+    /** Answers that came too fast that are asked again before the next one is taken. */
+    const val MAX_FAST = 2
+
+    @JvmStatic
+    @JvmOverloads
+    fun kind(result: String?, tookMs: Long, minReadMs: Long = MIN_READ_MS): Kind {
+        val t = result?.trim().orEmpty()
+        return when {
+            t.startsWith(app.maya.run.RunStop.STOPPED) || t.startsWith("STOPPED") -> Kind.STOPPED
+            t.startsWith(app.maya.approvals.ApprovalAlertState.CAP_PREFIX) -> Kind.CAPPED
+            t.startsWith("NO ANSWER: the user closed the question") -> Kind.SKIPPED
+            Clarify.answerOf(t) != null -> if (tookMs < minReadMs) Kind.TOO_FAST else Kind.ANSWER
+            else -> Kind.NOT_SHOWN
+        }
+    }
+
+    /** The research log's line for one try: "asked \"Which iPhone 17?\" (6 options): answer \"iPhone 17\" after 12 s". */
+    @JvmStatic
+    @JvmOverloads
+    fun logLine(question: String, options: Int, result: String?, tookMs: Long, minReadMs: Long = MIN_READ_MS): String {
+        val t = result?.trim().orEmpty()
+        val what = when (kind(t, tookMs, minReadMs)) {
+            Kind.ANSWER -> "answer \"" + Clarify.answerOf(t) + "\"" + (if (t.contains("typed by the user")) " (typed)" else "")
+            Kind.TOO_FAST -> "answer \"" + Clarify.answerOf(t) + "\" too fast to be read, asked again"
+            Kind.SKIPPED -> "skipped by the user"
+            Kind.STOPPED -> "stopped"
+            Kind.CAPPED -> "no answer in 10 minutes"
+            Kind.NOT_SHOWN -> "not shown: " + t.take(120)
+        }
+        return "asked \"" + question.take(80) + "\" (" + options + " options): " + what + " after " + (tookMs / 100) / 10.0 + " s"
+    }
 }

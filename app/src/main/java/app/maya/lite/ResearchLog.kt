@@ -69,6 +69,8 @@ class ResearchLog(private val task: String = "", private val clock: () -> Long =
             st.notes.forEach { b.append("  note: ").append(it).append('\n') }
             val row = table?.all?.firstOrNull { StoreResearch.keyOf(it.store) == k || LiteScreen.norm(it.store) == LiteScreen.norm(PriceTable.display(k)) }
             if (row != null) b.append("  row: ").append(if (row.found) row.priceWords + " – " + row.link.ifEmpty { "no link" } else row.note.ifBlank { PriceTable.NOT_FOUND }).append('\n')
+            // AG-1, phone test 21: a row with a price the log never read is said plainly (it shouldn't happen)
+            if (row != null && row.found && st.price.isEmpty()) b.append("  warning: the row's price wasn't read from a checked page\n")
             b.append('\n')
         }
         return b.toString()
