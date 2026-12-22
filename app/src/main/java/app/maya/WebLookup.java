@@ -32,6 +32,14 @@ final class WebLookup {
 
     /** {"pages":[{"url","text"}]} for the https addresses in urls, read within budget ms (at most 12 s). */
     static String fetch(JSONArray urls, long budget) {
+        return fetch(urls, budget, false);
+    }
+
+    /**
+     * As above; links (AG-1, phone test 21: Flipkart's search page gave Maya's browser no product cards): each page also
+     * with its links to products' own pages ({"links":[[words, address]…]}, Lineup.productLinks).
+     */
+    static String fetch(JSONArray urls, long budget, boolean links) {
         long ms = Math.max(2000, Math.min(budget <= 0 ? 10_000 : budget, 12_000));
         List<String> list = new ArrayList<>();
         for (int i = 0; urls != null && i < urls.length() && list.size() < 4; i++) {
@@ -57,7 +65,14 @@ final class WebLookup {
                 String text = app.maya.web.Lineup.text(html);
                 if (text.length() > MAX_TEXT) text = text.substring(0, MAX_TEXT);
                 try {
-                    pages.put(new JSONObject().put("url", list.get(i)).put("text", text));
+                    JSONObject pg = new JSONObject().put("url", list.get(i)).put("text", text);
+                    if (links) {
+                        JSONArray ls = new JSONArray();
+                        for (kotlin.Pair<String, String> l : app.maya.web.Lineup.productLinks(html, list.get(i)))
+                            ls.put(new JSONArray().put(l.getFirst()).put(l.getSecond()));
+                        pg.put("links", ls);
+                    }
+                    pages.put(pg);
                 } catch (Exception ignored) {
                 }
             }

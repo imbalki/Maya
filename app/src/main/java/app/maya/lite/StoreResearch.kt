@@ -191,6 +191,62 @@ object StoreResearch {
             .mapIndexed { i, (c, m) -> Listed("P${i + 1}", c, m) }
     }
 
+    /**
+     * AG-1, phone test 21 (Flipkart was "not found" for the iPhone 17 with no reason in the log): Flipkart's search for
+     * the exact variant as it names its listings ("iPhone 17 256GB" → "Apple iPhone 17 256 GB": the brand first, the
+     * size with a space).
+     */
+    @JvmStatic
+    fun flipkartUrl(query: String): String? {
+        var q = query.trim()
+        if (q.isEmpty()) return null
+        val brand = when {
+            Regex("(?i)\\b(iphone|ipad|mac ?book|airpods)\\b").containsMatchIn(q) -> "Apple"
+            Regex("(?i)\\bgalaxy\\b").containsMatchIn(q) -> "Samsung"
+            Regex("(?i)\\bpixel\\b").containsMatchIn(q) -> "Google"
+            else -> null
+        }
+        if (brand != null && !q.lowercase().startsWith(brand.lowercase())) q = "$brand $q"
+        q = Regex("(?i)(\\d{1,4})(gb|tb)\\b").replace(q) { it.groupValues[1] + " " + it.groupValues[2].uppercase() }
+        return "https://www.flipkart.com/search?q=" + java.net.URLEncoder.encode(q, "UTF-8") + "&marketplace=FLIPKART"
+    }
+
+    /**
+     * AG-1, phone test 21: of a store page's links to products' own pages (words, address), the ones that are the
+     * product searched for: a phone's same model ("iPhone 17", never the 17 Pro for it), never an accessory; the exact
+     * variant first, then the closest; numbered P1, P2… with no price (the product page gives it).
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun productPicks(links: List<Pair<String, String>>, query: String, max: Int = LIST_MAX): List<Listed> {
+        val want = VariantMatch.phoneModel(query)
+        val kw = keyWords(query)
+        val fit = links.filter { (w, h) ->
+            if (!app.maya.web.PageCheck.productPage(h)) return@filter false
+            val s = VariantMatch.parse(w)
+            if (s.accessory) return@filter false
+            if (want != null) VariantMatch.phoneModel(w).equals(want, ignoreCase = true)
+            else kw.isNotEmpty() && kw.count { w.lowercase().replace(" ", "").contains(it) } >= minOf(2, kw.size)
+        }.map { ProductCards.Card(it.first, "", it.second) }
+        return VariantMatch.rank(VariantMatch.parse(query), fit) { it.title }
+            .withIndex().sortedWith(compareBy<IndexedValue<Pair<ProductCards.Card, VariantMatch.Match>>>({ !it.value.second.exact }, { it.index }))
+            .map { it.value }.take(max)
+            .mapIndexed { i, (c, m) -> Listed("P${i + 1}", c, m) }
+    }
+
+    /**
+     * AG-1, phone test 21: why a store's search page gave Maya nothing to list, for the research log: no product cards
+     * at all (with the page's title and address), or how many it read and the first names, none naming the product.
+     */
+    @JvmStatic
+    fun whyNone(page: ProductCards.Page?, query: String): String {
+        if (page == null) return "its product cards couldn't be read"
+        val where = "\"" + page.title.take(60) + "\" " + page.url.take(120)
+        if (page.cards.isEmpty()) return "the page ($where) gave no product cards"
+        val names = page.cards.take(3).joinToString("; ") { it.title.take(50) }
+        return "${page.cards.size} product card${if (page.cards.size == 1) "" else "s"} read on $where, none naming \"$query\" (first: $names)"
+    }
+
     /** The list as the model reads it, above the page: each product's id, name, price and how it matches. */
     @JvmStatic
     fun block(key: String, query: String, listed: List<Listed>): String {

@@ -706,7 +706,7 @@ final class Tools {
             return text(webShot(a, visible));
         }
         // AG-1, phone test 20: the clarify lookup, read silently over HTTPS (nothing shows on the phone)
-        if ("web_lookup".equals(name)) return text(WebLookup.fetch(a.optJSONArray("urls"), a.optLong("wait_ms", 10_000)));
+        if ("web_lookup".equals(name)) return text(WebLookup.fetch(a.optJSONArray("urls"), a.optLong("wait_ms", 10_000), a.optBoolean("links")));
         // AG-1, phone test 20: Maya's research log, kept in its files for the tester (adb pull)
         if ("save_research_log".equals(name)) return text(saveResearchLog(a));
         if (MayaWeb.isTool(name)) {
@@ -4267,7 +4267,34 @@ final class Tools {
      * phone's Pictures/Maya and kept as the share copy share_image hands to WhatsApp.
      */
     private String webShot(JSONObject a, boolean visible) throws Exception {
-        MayaWeb.Shot shot = MayaWeb.shot(svc, visible, a.optBoolean("product", true));
+        String store = a.optString("store", "");
+        boolean software = app.maya.web.PageShot.softwareFirst(store);
+        MayaWeb.Shot shot = MayaWeb.shot(svc, visible, a.optBoolean("product", true), software);
+        // AG-1, phone test 21 (Croma's picture was black on WhatsApp though the drawing passed): the file that is kept and
+        // shared is checked itself (decoded, its pixels sampled); a black one is drawn again on a software layer, and
+        // if that is black too, the page-text card goes in its place
+        byte[] bytes = null;
+        String checked = "";
+        for (int round = 0; round < 2 && shot.error == null; round++) {
+            app.maya.web.PageShot.View v = app.maya.web.PageShot.items(shot.items);
+            Bitmap pic = ShotRedact.redact(shot.picture, v.getItems(),
+                    app.maya.web.PageShot.scale(shot.picture.getWidth(), v.getWidth()), true);
+            ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+            pic.compress(Bitmap.CompressFormat.JPEG, 88, jpg);
+            pic.recycle();
+            if (!savedBlack(jpg.toByteArray())) {
+                bytes = jpg.toByteArray();
+                checked = round == 0 ? ", file checked" : ", file checked after a black one";
+                break;
+            }
+            if (round == 0 && !software) {
+                shot = MayaWeb.shot(svc, visible, a.optBoolean("product", true), true);
+                software = true;
+                continue;
+            }
+            shot.error = "Couldn't take a picture of the page: the saved picture came out black.";
+            shot.how = shot.how + ", saved picture black";
+        }
         if (shot.error != null) {
             // AG-1, phone test 20: no picture of the page came out: a card of the page's own words, labelled "page text"
             Bitmap card = PageTextImage.render(a.optString("store_name", a.optString("store", "")), a.optString("fallback_title", ""),
@@ -4281,16 +4308,27 @@ final class Tools {
             return "The page's picture came out blank (capture: " + shot.how + "), so Maya made a page-text card of its title, "
                     + "price and address." + keepPicture(name, jpg.toByteArray(), "image/jpeg") + " share name: " + name;
         }
-        app.maya.web.PageShot.View v = app.maya.web.PageShot.items(shot.items);
-        Bitmap pic = ShotRedact.redact(shot.picture, v.getItems(),
-                app.maya.web.PageShot.scale(shot.picture.getWidth(), v.getWidth()), true);
         String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new java.util.Date());
-        String name = app.maya.web.PageShot.fileName(a.optString("store", ""), stamp);
-        ByteArrayOutputStream jpg = new ByteArrayOutputStream();
-        pic.compress(Bitmap.CompressFormat.JPEG, 88, jpg);
-        pic.recycle();
-        return "Took a picture of the page in Maya's browser (capture: " + shot.how + ")." + keepPicture(name, jpg.toByteArray(), "image/jpeg")
+        String name = app.maya.web.PageShot.fileName(store, stamp);
+        return "Took a picture of the page in Maya's browser (capture: " + shot.how + checked + ")." + keepPicture(name, bytes, "image/jpeg")
                 + " share name: " + name;
+    }
+
+    /** AG-1, phone test 21: is this saved picture (JPEG bytes, decoded small) mostly black (PageShot.mostlyBlack)? */
+    private static boolean savedBlack(byte[] jpg) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = 8;
+            Bitmap b = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length, o);
+            if (b == null) return true;
+            int w = b.getWidth(), h = b.getHeight();
+            int[] px = new int[w * h];
+            b.getPixels(px, 0, w, 0, 0, w, h);
+            b.recycle();
+            return app.maya.web.PageShot.mostlyBlack(px, w, h);
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     /**

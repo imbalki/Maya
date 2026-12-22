@@ -73,6 +73,16 @@ class ApprovalAlertState<K : Any> {
             if (contact.isNullOrBlank()) listOf(ALLOW_ONCE, NOT_NOW)
             else listOf(ALLOW_ONCE, "Always with ${contact.trim()}", NEVER, NOT_NOW)
 
+        /**
+         * AG-1, AP-1, phone test 21: a tap on the card's overlay this soon after it was drawn was meant for the app under
+         * it (the overlay appears at the top of the screen, over whatever is being tapped there): it doesn't answer.
+         */
+        const val TAP_GUARD_MS = 700L
+
+        /** Does a tap on the overlay [sinceShownMs] after it was drawn answer the card? */
+        @JvmStatic
+        fun tapCounts(sinceShownMs: Long): Boolean = sinceShownMs >= TAP_GUARD_MS
+
         const val ALLOW_ONCE = "Allow once"
         const val NOT_NOW = "Not now"
         const val NEVER = "Never"

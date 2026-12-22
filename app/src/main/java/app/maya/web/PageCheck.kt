@@ -57,7 +57,8 @@ title:document.title||'',h1:h?(h.innerText||h.textContent||'').replace(/\s+/g,' 
             """\bare you a (human|robot)\b|\bunusual traffic\b|\bservice unavailable\b|\b50[23] (bad gateway|service)""",
     )
 
-    private val MONEY = Regex("""(?i)(₹|\bRs\.?|\bINR)\s?[0-9][0-9,]{2,}""")
+    // (AG-1, phone test 21: "From ₹92,000", "₹ 92,000.00" with a no-break space, "Rs. 92,000" all count)
+    private val MONEY = Regex("""(?i)(₹|\bRs\.?|\bINR)[\s\u00a0]{0,2}[0-9][0-9,]{2,}""")
 
     /** The error a page shows ("Something went wrong", "E002"…), or null when it shows none. */
     @JvmStatic
@@ -68,6 +69,12 @@ title:document.title||'',h1:h?(h.innerText||h.textContent||'').replace(/\s+/g,' 
         return null
     }
 
+    /** AG-1, phone test 21: did the check find the page fine but no price in the words it read (read more of it)? */
+    @JvmStatic
+    fun noPrice(c: Check): Boolean = why(c) == NO_PRICE
+
+    private const val NO_PRICE = "it showed no price"
+
     /** Did the product page really show: a title, a price, and no error words? */
     @JvmStatic
     fun loaded(c: Check): Boolean = why(c) == null
@@ -77,7 +84,7 @@ title:document.title||'',h1:h?(h.innerText||h.textContent||'').replace(/\s+/g,' 
     fun why(c: Check): String? {
         error(c.title + " " + c.h1, c.text)?.let { return "it showed \"$it\"" }
         if (c.title.isBlank() && c.h1.isBlank()) return "it showed no product name"
-        if (!MONEY.containsMatchIn(c.text)) return "it showed no price"
+        if (!MONEY.containsMatchIn(c.text) && !MONEY.containsMatchIn(c.h1)) return NO_PRICE
         return null
     }
 
@@ -87,6 +94,14 @@ title:document.title||'',h1:h?(h.innerText||h.textContent||'').replace(/\s+/g,' 
         "croma.com" to Regex("""(?i)/p/\d{5,}"""),
         "reliancedigital.in" to Regex("""(?i)/(product/|[a-z0-9-]+/p/\d+|.+-\d{6,}$)"""),
     )
+
+    /** AG-1, phone test 21: is this address a store's product page (Flipkart's /p/itm…, Amazon's /dp/…, Croma's /p/…)? */
+    @JvmStatic
+    fun productPage(url: String?): Boolean {
+        val host = SiteHost.of(url) ?: return false
+        val form = PRODUCT.entries.firstOrNull { host.endsWith(it.key) }?.value ?: return false
+        return form.containsMatchIn(url!!.substringAfter(host).substringBefore('?')) && !LinkTidy.isSearch(url)
+    }
 
     /** Is this a store's short or tracking link that may not open the product (Flipkart's /tyy/…, /dl/…, a /pr link)? */
     @JvmStatic

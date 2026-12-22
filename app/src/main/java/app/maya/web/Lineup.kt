@@ -29,8 +29,8 @@ object Lineup {
         }
     }
 
-    /** A fetched page: its address and its words. */
-    data class Page(val url: String, val text: String)
+    /** A fetched page: its address and its words; [links] its links to products' own pages (words, address). */
+    data class Page(val url: String, val text: String, val links: List<Pair<String, String>> = emptyList())
 
     /** web_lookup's answer ({"pages":[{"url","text"}]}) read; empty when it is none. */
     @JvmStatic
@@ -45,7 +45,15 @@ object Lineup {
         for (i in 0 until a.length()) {
             val p = a.optJSONObject(i) ?: continue
             val t = p.optString("text")
-            if (t.isNotBlank()) out += Page(p.optString("url"), t)
+            val ls = mutableListOf<Pair<String, String>>()
+            val la = p.optJSONArray("links")
+            for (j in 0 until (la?.length() ?: 0)) {
+                val l = la!!.optJSONArray(j) ?: continue
+                val w = l.optString(0)
+                val h = l.optString(1)
+                if (w.isNotBlank() && h.isNotBlank()) ls += w to h
+            }
+            if (t.isNotBlank() || ls.isNotEmpty()) out += Page(p.optString("url"), t, ls)
         }
         return out
     }
@@ -66,6 +74,37 @@ object Lineup {
         t = Regex("&#([0-9]{1,7});").replace(t) { m -> m.groupValues[1].toIntOrNull()?.let { cp(it) } ?: " " }
         for ((k, v) in ENTITIES) t = t.replace(k, v)
         return t.replace(Regex("\\s+"), " ").trim()
+    }
+
+    private val ANCHOR = Regex("""(?is)<a\b([^>]*)>(.*?)</a\s*>""")
+    private val HREF = Regex("""(?i)\bhref\s*=\s*["']([^"']{1,600})["']""")
+    private val TITLE_ATTR = Regex("""(?i)\b(?:title|aria-label)\s*=\s*["']([^"']{4,200})["']""")
+
+    /**
+     * AG-1, phone test 21 (Flipkart's search page gave Maya's browser no product cards): a store page's links to its
+     * products' own pages (Flipkart's /p/itm…, Amazon's /dp/…, Croma's /p/…: [PageCheck.productPage]), each with its
+     * words (the link's own words, else its title), made absolute against [base]; deduped by address, at most 40.
+     */
+    @JvmStatic
+    fun productLinks(html: String, base: String): List<Pair<String, String>> {
+        val out = LinkedHashMap<String, String>()
+        for (m in ANCHOR.findAll(html)) {
+            val href = HREF.find(m.groupValues[1])?.groupValues?.get(1)?.replace("&amp;", "&") ?: continue
+            val abs = when {
+                Regex("(?i)^https?://").containsMatchIn(href) -> href
+                href.startsWith("//") -> "https:$href"
+                href.startsWith("/") -> Regex("(?i)^https?://[^/?#]+").find(base)?.value?.plus(href) ?: continue
+                else -> continue
+            }
+            if (!PageCheck.productPage(abs)) continue
+            val words = text(m.groupValues[2]).ifBlank { TITLE_ATTR.find(m.groupValues[1])?.groupValues?.get(1)?.let { text(it) }.orEmpty() }
+            if (words.length < 6) continue
+            val key = abs.substringBefore('#')
+            val was = out[key]
+            if (was == null || words.length > was.length) out[key] = words.take(200)
+            if (out.size >= 40) break
+        }
+        return out.entries.map { it.value to it.key }
     }
 
     private fun cp(n: Int): String = if (n in 1..0x10FFFF) String(Character.toChars(n)) else " "
@@ -98,11 +137,42 @@ object Lineup {
             if (n != null && number != null && n != number) continue
             // (a line without a number, such as Air, only from a page that also names the asked number's line)
             if (n == null && number != null && !Regex("(?i)\\b" + Regex.escape(family) + "\\s*" + number + "\\b").containsMatchIn(t)) continue
+            // AG-1, phone test 21 ("Which iPhone 17?" offered iPhone SE and no Pro Max): only the line's own models
+            if (!sameLine(name, want)) continue
             val k = name.lowercase()
             val before = t.substring(maxOf(0, m.range.first - 24), m.range.first)
             if (ACCESSORY_NEAR.containsMatchIn(before)) accessoryOnly.putIfAbsent(k, name) else clean.putIfAbsent(k, name)
         }
         return clean.values.toList()
+    }
+
+    /**
+     * AG-1, phone test 21: is [name] a model of [want]'s own line, sold beside it? The same family and number, or the
+     * one line without a number that is sold beside the numbered ones (Apple's iPhone Air); never an older line such as
+     * the iPhone SE, never another generation. Pure.
+     */
+    @JvmStatic
+    fun sameLine(name: String, want: String): Boolean {
+        val m = VariantMatch.phoneModel(name) ?: return false
+        val w = VariantMatch.phoneModel(want) ?: return false
+        if (m.substringBefore(' ').lowercase() != w.substringBefore(' ').lowercase()) return false
+        val n = Regex("\\d+").find(m)?.value
+        val number = Regex("\\d+").find(w)?.value
+        if (n != null && number != null) return n == number
+        if (n == null && number != null) return Regex("(?i)\\bair\\b").containsMatchIn(m)
+        return true
+    }
+
+    /**
+     * AG-1, phone test 21: the clarify question's models: the brand's lineup page's models of the named line when it
+     * names two or more (in the line's order: e, base, Air, Pro, Pro Max), else none (the caller falls back to the
+     * stores' search pages). [brandTexts]: the brand's lineup page's words only.
+     */
+    @JvmStatic
+    fun family(brandTexts: List<String>, product: String): List<String> {
+        val ms = models(brandTexts, product)
+        if (ms.size < 2) return emptyList()
+        return ms.withIndex().sortedWith(compareBy<IndexedValue<String>>({ tierRank(it.value) }, { it.index })).map { it.value }
     }
 
     private val MONEY = Regex("""(?:₹|\bRs\.?\s?)\s?([0-9][0-9,]{3,})(?:\.[0-9]{2})?""")

@@ -272,6 +272,14 @@ final class MayaWeb {
      * blank is drawn again on a software layer (then copied from the screen when in sight); still blank, none.
      */
     static Shot shot(Context c, boolean visible, boolean product) {
+        return shot(c, visible, product, false);
+    }
+
+    /**
+     * As above; software (AG-1, phone test 21: Croma's picture came out black on WhatsApp although the drawing looked
+     * fine): the page is drawn on a software layer from the start (no hardware layer or canvas left black).
+     */
+    static Shot shot(Context c, boolean visible, boolean product, boolean software) {
         Shot out = new Shot();
         synchronized (LOCK) {
             try {
@@ -291,8 +299,8 @@ final class MayaWeb {
                 }
                 awaitPainted(3500);
                 out.items = js(app.maya.web.PageShot.ITEMS, 10_000);
-                Bitmap b = draw(false);
-                out.how = "drawn";
+                Bitmap b = draw(software);
+                out.how = software ? "software layer" : "drawn";
                 // a mostly black or blank picture is no picture of the page: once more on a software layer after a
                 // moment, then by copying the screen's pixels (in sight)
                 if (b == null || blank(b)) {

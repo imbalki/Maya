@@ -43,6 +43,9 @@ class ApprovalAlert(private val svc: MayaService) {
     private val wm: WindowManager = svc.getSystemService(WindowManager::class.java)
     private var view: View? = null
 
+    /** When the overlay was last drawn (uptime ms): see ApprovalAlertState.tapCounts. */
+    private var shownAt = 0L
+
     /** AP-1, phone test 12: the overlay's window went away without an answer (Android took it): the card isn't lost. */
     fun interface Lost {
         fun lost()
@@ -139,6 +142,8 @@ class ApprovalAlert(private val svc: MayaService) {
                 setSingleLine(true)
                 ellipsize = TextUtils.TruncateAt.END
                 setOnClickListener {
+                    // AG-1, AP-1, phone test 21: a tap that came as the overlay appeared was meant for the app under it
+                    if (!ApprovalAlertState.tapCounts(android.os.SystemClock.uptimeMillis() - shownAt)) return@setOnClickListener
                     hideOverlay()
                     act()
                 }
@@ -179,6 +184,7 @@ class ApprovalAlert(private val svc: MayaService) {
             }
         })
         try {
+            shownAt = android.os.SystemClock.uptimeMillis()
             wm.addView(frame, lp)
             view = frame
         } catch (e: Exception) {
