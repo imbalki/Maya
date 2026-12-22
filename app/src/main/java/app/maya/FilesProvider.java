@@ -39,8 +39,20 @@ public class FilesProvider extends ContentProvider {
     /** A file from Maya's Linux handed to the share sheet (share): a copy, by its name. */
     static File shareFile(android.content.Context c, String name) {
         File dir = new File(c.getCacheDir(), "share");
+        // AG-1, phone test 18: a run's pictures (the table's and the store pages') are all kept until the share
+        // (each new one used to clear the others, so the store pages' pictures were gone when they were to go):
+        // only pictures older than a day go, and the newest 40 at most stay
         File[] old = dir.listFiles();
-        if (old != null) for (File f : old) f.delete(); // one share at a time
+        if (old != null) {
+            long now = System.currentTimeMillis();
+            java.util.List<File> left = new java.util.ArrayList<>();
+            for (File f : old) {
+                if (now - f.lastModified() > 24L * 3600 * 1000 || f.getName().equals(name)) f.delete();
+                else left.add(f);
+            }
+            java.util.Collections.sort(left, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
+            for (int i = 40; i < left.size(); i++) left.get(i).delete();
+        }
         dir.mkdirs();
         return new File(dir, name);
     }

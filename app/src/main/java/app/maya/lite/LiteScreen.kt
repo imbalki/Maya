@@ -26,6 +26,8 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
         /** The window it is in ([windows]' index). */
         val window: Int,
         val covered: Boolean,
+        /** Phone test 18: the app's own id for it (read_screen's vid, WhatsApp's "entry", "send"), or "". */
+        val vid: String = "",
     ) {
         val label: String get() = text.ifEmpty { desc }
         val clickable: Boolean get() = "click" in flags
@@ -221,13 +223,14 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
                 val text0 = Regex("""^\s*"((?:[^"\\]|\\.)*)"""").find(rest)?.groupValues?.get(1) ?: ""
                 val desc = Regex("""\sdesc="((?:[^"\\]|\\.)*)"""").find(rest)?.groupValues?.get(1) ?: ""
                 val hint = Regex("""\shint="((?:[^"\\]|\\.)*)"""").find(rest)?.groupValues?.get(1) ?: ""
+                val vid = Regex("""\svid="([^"]*)"""").find(rest)?.groupValues?.get(1) ?: ""
                 val flags = m.groupValues[7].split(' ').filter { it.isNotBlank() }.toMutableSet()
                 if (Regex("""\s\(hint\)""").containsMatchIn(rest)) flags += "hint"
                 items += Item(
                     m.groupValues[2].toInt(), m.groupValues[3], text0, desc,
                     if ("hint" in flags) text0 else hint,
                     m.groupValues[5].toInt(), m.groupValues[6].toInt(), flags,
-                    windows.size - 1, m.groupValues[8].isNotEmpty(),
+                    windows.size - 1, m.groupValues[8].isNotEmpty(), vid,
                 )
             }
             return LiteScreen(items, windows)

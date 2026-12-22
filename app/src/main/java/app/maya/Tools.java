@@ -790,6 +790,9 @@ final class Tools {
             case "screenshot": return screenshot();
             case "save_screenshot": return text(saveScreenshot());
             case "share_image": return text(shareImage(a));
+            case "share_text": return text(shareText(a));
+            case "kept_pictures": return text(keptPictures(a));
+            case "back_to_maya": return text(backToMaya());
             case "save_table_image": return text(saveTableImage(a));
             case "wait_for": return text(waitFor(a));
             case "do_steps": return text(doSteps(a.getJSONArray("steps")));
@@ -1154,7 +1157,7 @@ final class Tools {
 
     private static final java.util.Set<String> SCREEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "read_screen", "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url",
-            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine", "save_screenshot", "share_image"));
+            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine", "save_screenshot", "share_image", "share_text"));
 
     /** What a working helper (which works like its chat, see Helpers) still may not: what belongs to the chat itself. */
     private static final java.util.Set<String> WORKER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -1529,6 +1532,13 @@ final class Tools {
             if (!empty(n.getStateDescription())) sb.append(" state=\"").append(clip(n.getStateDescription())).append('"');
             if (!empty(tooltip) && !tooltip.toString().equals(String.valueOf(desc))) sb.append(" tooltip=\"").append(clip(tooltip)).append('"');
             if (!empty(pane)) sb.append(" pane=\"").append(clip(pane)).append('"');
+            // AG-1, phone test 18: WhatsApp's own ids (its compose box "entry", its Send "send"), so Maya finds them
+            // whatever words they show
+            String vid = n.getViewIdResourceName();
+            if (vid != null && n.getPackageName() != null && n.getPackageName().toString().startsWith("com.whatsapp")) {
+                int k = vid.indexOf(":id/");
+                sb.append(" vid=\"").append(k >= 0 ? vid.substring(k + 4) : vid).append('"');
+            }
             sb.append(" @").append(r.centerX()).append(',').append(r.centerY());
             StringBuilder f = new StringBuilder();
             if (n.isClickable()) f.append(" click");
@@ -4168,7 +4178,7 @@ final class Tools {
         java.io.File dir = new java.io.File(svc.getCacheDir(), "share");
         for (String n : names) {
             if (!app.maya.lite.ShareIntent.validName(n)) return "Give the screenshot's share name from save_screenshot.";
-            if (!new java.io.File(dir, n.trim()).isFile()) return "Not found: that screenshot isn't kept any more. Take it again with save_screenshot.";
+            if (!restoreShare(n.trim())) return "Not found: that screenshot isn't kept any more. Take it again with save_screenshot.";
         }
         app.maya.lite.ShareIntent.Spec spec = app.maya.lite.ShareIntent.build(names, a.optString("package", ""),
                 a.optString("jid", ""), a.optString("text", ""));
@@ -4204,6 +4214,97 @@ final class Tools {
         Thread.sleep(1800);
         return "Opened " + (pkg.isEmpty() ? "the app" : frontNameOr(pkg)) + " with the " + (spec.getMultiple() ? spec.getNames().size() + " pictures" : "screenshot") + ". Nothing is sent yet: "
                 + "pick the chat if it asks, then tap Send.";
+    }
+
+    /**
+     * AG-1, AP-1, phone test 18: the text handed to one app's chat with Android's share (ACTION_SEND text/plain, the
+     * whole text in EXTRA_TEXT, the app's package and, for WhatsApp, the chat id "jid" = number@s.whatsapp.net):
+     * WhatsApp opens that contact's chat with the text in its box. Nothing is sent by this: the app's Send button is
+     * still tapped on the screen, where Maya's approval card asks (CommitGuard).
+     */
+    private String shareText(JSONObject a) throws Exception {
+        String body = a.optString("text", "");
+        if (body.trim().isEmpty()) return "Give the text to share.";
+        final String pkg = a.optString("package", "").trim();
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, body)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!pkg.isEmpty()) send.setPackage(pkg);
+        String jid = a.optString("jid", "").trim();
+        if (!jid.isEmpty()) send.putExtra("jid", jid);
+        String err = startShare(send, pkg);
+        if (err != null) return err;
+        Thread.sleep(1500);
+        return "Opened " + (pkg.isEmpty() ? "the app" : frontNameOr(pkg)) + " with the text in the chat's box. Nothing is sent yet: tap Send.";
+    }
+
+    /** Starts a share intent on the main thread; null when it started, else why not. */
+    private String startShare(Intent send, String pkg) throws InterruptedException {
+        final AtomicReference<String> err = new AtomicReference<>();
+        final CountDownLatch started = new CountDownLatch(1);
+        svc.runOnMain(() -> {
+            try {
+                svc.startActivity(send);
+            } catch (android.content.ActivityNotFoundException e) {
+                err.set("Not installed: no app " + (pkg.isEmpty() ? "" : pkg + " ") + "takes this on this phone.");
+            } catch (Exception e) {
+                err.set("Couldn't open the app to share: " + e.getMessage());
+            }
+            started.countDown();
+        });
+        started.await(3, TimeUnit.SECONDS);
+        return err.get();
+    }
+
+    /**
+     * AG-1, phone test 18: which of these share names Maya still keeps; a kept copy that is gone is put back from the
+     * phone's Pictures/Maya (Maya's own gallery copy) where it can. Answers "Kept: a.jpg, b.png" and "Missing: …".
+     */
+    private String keptPictures(JSONObject a) {
+        JSONArray many = a.optJSONArray("names");
+        java.util.List<String> kept = new java.util.ArrayList<>(), missing = new java.util.ArrayList<>();
+        if (many != null) for (int i = 0; i < many.length(); i++) {
+            String n = many.optString(i, "").trim();
+            if (n.isEmpty()) continue;
+            if (app.maya.lite.ShareIntent.validName(n) && restoreShare(n)) kept.add(n); else missing.add(n);
+        }
+        return "Kept: " + (kept.isEmpty() ? "none" : android.text.TextUtils.join(", ", kept)) + "\nMissing: "
+                + (missing.isEmpty() ? "none" : android.text.TextUtils.join(", ", missing));
+    }
+
+    /** The share copy of a picture Maya made is there, or was put back from Pictures/Maya; false when neither. */
+    private boolean restoreShare(String name) {
+        java.io.File dir = new java.io.File(svc.getCacheDir(), "share");
+        java.io.File f = new java.io.File(dir, name);
+        if (f.isFile() && f.length() > 0) return true;
+        android.content.ContentResolver cr = svc.getContentResolver();
+        Uri base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        try (android.database.Cursor c = cr.query(base, new String[]{android.provider.MediaStore.MediaColumns._ID},
+                android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?", new String[]{name}, null)) {
+            if (c == null || !c.moveToFirst()) return false;
+            Uri u = android.content.ContentUris.withAppendedId(base, c.getLong(0));
+            dir.mkdirs();
+            try (java.io.InputStream in = cr.openInputStream(u); java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                if (in == null) return false;
+                byte[] buf = new byte[16384];
+                for (int r; (r = in.read(buf)) > 0; ) out.write(buf, 0, r);
+            }
+            return f.length() > 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** AG-1, phone test 18: Maya's own screen back in front after a share (as its icon would open it). */
+    private String backToMaya() {
+        Intent open = svc.getPackageManager().getLaunchIntentForPackage(svc.getPackageName());
+        if (open == null) return "Couldn't open Maya.";
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try {
+            String err = startShare(open, svc.getPackageName());
+            return err == null ? "Back in Maya." : err;
+        } catch (InterruptedException e) {
+            return "Couldn't open Maya.";
+        }
     }
 
     /** The app in front's name, or the package given. */

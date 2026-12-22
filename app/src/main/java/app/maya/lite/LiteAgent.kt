@@ -350,6 +350,9 @@ class LiteAgent(
                 } else if (opened == null) repeatRefusals = 0
                 if (again == null && loop == null) record(action, out, target)
                 if (out.denied) return finish("Stopped: you said no.")
+                // AG-1, phone test 18: once the table went, the run ends here with Maya's own answer, built from the
+                // table's rows (the model takes no more steps, so it never takes over the share or retells the rows)
+                if (tableShared && out.sent && PriceTable.wanted(task)) return finish("")
                 // AP-1, phone test 16: the model's own Send press counts only once the box emptied; then a one-message
                 // task ends there (no more presses, no detours), else the model is told it went
                 var looked = false
@@ -880,7 +883,12 @@ class LiteAgent(
             // AG-1, phone test 11: a screenshot kept in the phone's Pictures, or sent on WhatsApp in one step
             "screenshot" -> plainStep(ScreenshotShare.SAVE, JSONObject())
             // AG-1, phone test 14: "a screenshot of the table" is the table's picture, sent with share_table
-            "send_screenshot" -> if (PriceTable.tableShot(task) && !table.isEmpty()) shareTable(x.getString("contact"), "", x.optString("text"))
+            // AG-1, phone test 18: in a price-table task, never a screenshot of the screen for the table or the store
+            // pages (they go as Maya's saved pictures with share_table, once)
+            "send_screenshot" -> if (PriceTable.wanted(task) && !table.isEmpty()) {
+                if (tableTried || tableShared) Outcome(TableShare.NO_LIVE_SHOT, failed = true)
+                else shareTable(x.getString("contact"), "", x.optString("text"))
+            } else if (PriceTable.tableShot(task) && !table.isEmpty()) shareTable(x.getString("contact"), "", x.optString("text"))
             else sendScreenshot(x.getString("contact"), x.optString("text"))
             "add_row" -> addRow(x)
             "share_table" -> shareTable(x.getString("contact"), x.optString("title"), x.optString("text"))
@@ -1517,7 +1525,67 @@ class LiteAgent(
             opened = use("open_url", JSONObject().put("url", url))
             if (stepFailed(opened)) return Outcome("The chat didn't open on your screen: $opened", failed = true)
         }
-        return pressSend(text, whatsapp, who)
+        // phone test 18: WhatsApp's chat goes by its own steps (text already in the box: Send, never "no box")
+        return if (whatsapp) pressWhatsAppSend(text, who, prefilled = false) else pressSend(text, whatsapp, who)
+    }
+
+    /**
+     * AG-1, AP-1, phone test 18, try 1 (WhatsApp opened with the whole report in its box and Send showing; a second
+     * later Maya said "found no box to type in" and the report stayed unsent): WhatsApp's chat is read again until its
+     * compose box or Send shows (a few reads), then [TableShare.next] decides: text already in the box ([prefilled]
+     * by Android's share, or put there by the link) goes with Send; an empty box is typed in (whole, checked by
+     * type_text's read-back). After Send, the box must be empty; the bubble is looked for.
+     */
+    private fun pressWhatsAppSend(text: String, who: Who, prefilled: Boolean): Outcome {
+        var s = look()
+        val whole = WhatsAppShare.typeWhole(text)
+        var waits = WA_READS
+        var typed = false
+        while (!stopped()) {
+            val pkg = s.front?.pkg
+            if (pkg != null && !pkg.startsWith(ScreenshotShare.WHATSAPP) && !s.unreadable && waits <= 0) {
+                return Outcome(READ_MARK + "WhatsApp didn't open its chat (${s.front?.title ?: pkg}). Is WhatsApp installed and set up?", failed = true)
+            }
+            val box = TableShare.composeBox(s)
+            val holds = TableShare.holds(s, text) || (box != null && s.boxHolds(text))
+            val typeable = box != null && box.enabled && !box.covered && !typed
+            val send = TableShare.sendButton(s)
+            val shown = s.shows(LiteScreen.probe(text).take(60))
+            when (TableShare.next(box != null, holds, prefilled || typed, whole, typeable, send != null, shown, waits)) {
+                TableShare.Next.SEND -> break
+                TableShare.Next.WAIT -> {
+                    waits--
+                    pause(700)
+                    s = look()
+                }
+                TableShare.Next.NO_BOX -> return Outcome(READ_MARK + "The chat opened, but Maya found no box to type in.", failed = true)
+                TableShare.Next.TYPE -> {
+                    val b = box ?: return Outcome(READ_MARK + "The chat opened, but Maya found no box to type in.", failed = true)
+                    var r = use("type_text", JSONObject().put("element", b.id).put("text", text))
+                    if (stepFailed(r)) return Outcome(r, failed = true, denied = userSaidNo(r))
+                    if (whole && WhatsAppShare.typedShort(r)) {
+                        r = use("type_text", JSONObject().put("element", b.id).put("text", text).put("paste", true))
+                        if (stepFailed(r)) return Outcome(r, failed = true, denied = userSaidNo(r))
+                        if (WhatsAppShare.typedShort(r)) {
+                            return Outcome(READ_MARK + "WhatsApp's box didn't take the whole message, so Maya didn't send it: " + plain(r), failed = true)
+                        }
+                    }
+                    typed = true
+                    s = look()
+                }
+            }
+        }
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        val send = TableShare.sendButton(s) ?: TableShare.sendButton(look().also { s = it })
+            ?: return Outcome(READ_MARK + "The message is in WhatsApp's box, but Maya couldn't find the Send button. Use tap_text with its label.", failed = true)
+        val t = tapItem(send)
+        if (t.denied || t.failed) return t
+        s = look()
+        if (TableShare.holds(s, text) || s.boxHolds(text)) {
+            return Outcome(READ_MARK + "Send was tapped, but the message is still in the box: it may not have gone.", failed = true)
+        }
+        val seen = TableShare.bubbleShown(s, text)
+        return Outcome(READ_MARK + "Sent to ${who.label}: \"$text\"" + (if (seen) " (it shows in the chat)." else "."), sent = true)
     }
 
     /** The conversation is open with the words (or the box empty): types them where needed and taps Send once. */
@@ -1986,7 +2054,14 @@ class LiteAgent(
         // the picture first, so the one card names every send
         val made = use(TABLE_IMAGE, table.toJson(title))
         val shot = if (stepFailed(made)) null else ScreenshotShare.shareName(made)
-        val words = ProductReport.cardWords(message, shot != null, caption, pages.map { it.second })
+        // AG-1, phone test 18: the pictures are this run's kept files, by name (one Maya no longer has is left out and
+        // said, never replaced by a screenshot of the screen); the whole share is one fixed sequence (TableShare)
+        val asked = listOfNotNull(shot) + pages.map { it.first }
+        val kept = if (asked.isEmpty()) null else TableShare.kept(use(TableShare.KEPT, TableShare.keptArgs(asked)), asked)
+        val plan = TableShare.plan(message, ScreenshotShare.jid(digits), shot, caption, pages, kept)
+        val tablePic = plan.pictures.firstOrNull { it.table }
+        val storePics = plan.pictures.filter { !it.table }.map { it.name to it.caption }
+        val words = ProductReport.cardWords(message, tablePic != null, caption, storePics.map { it.second })
         val card = phone.approve(session, CommsKind.WHATSAPP, who.name, intl, words)
         when (card.status) {
             Direct.Status.DENIED -> return Outcome(card.text, denied = true).also { sendTries[once] = it }
@@ -1994,48 +2069,116 @@ class LiteAgent(
             else -> Unit
         }
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
-        val text = sendTextOnce(who, message, whatsapp = true, kind = CommsKind.WHATSAPP, given = card)
-        log.add(ActionLog.Kind.WHATSAPP, who.label, text.sent, if (text.sent) "" else plain(text.text).lineSequence().firstOrNull().orEmpty())
-        if (!text.sent) {
-            val out = if (text.denied) text else Outcome(text.text, failed = true)
+        tableTried = true
+        sharingTable = true
+        try {
+            val text = sendTableText(who, plan, card)
+            log.add(ActionLog.Kind.WHATSAPP, who.label, text.sent, if (text.sent) "" else plain(text.text).lineSequence().firstOrNull().orEmpty())
+            if (!text.sent) {
+                val out = if (text.denied) text else Outcome(text.text, failed = true)
+                sendTries[once] = out
+                return out
+            }
+            tableShared = true
+            val left = TableShare.leftOutWords(plan.leftOut)
+            shareNote = left.trim()
+            if (tablePic == null && storePics.isEmpty()) {
+                return Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp (the message with every link)." +
+                    (if (shot == null) " The picture of the table couldn't be made: ${plain(made)}" else "") + left, sent = true).also { sendTries[once] = it }
+            }
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+            // the user's one OK named every send: it covers WhatsApp's Send for the pictures too
+            if (card.status == Direct.Status.DONE) {
+                phone.preApprove(session, CommsCard.text(CommsKind.WHATSAPP, if (who.name == null) intl else "${who.name} ($intl)", words))
+                // (WhatsApp's picture screens show no words Guard could match to that OK: it covers their Send taps for
+                // this one picture, in WhatsApp only, for a short while)
+                phone.preApprovePicture(session, ScreenshotShare.WHATSAPP)
+            }
+            var pic: Outcome? = null
+            if (tablePic != null) {
+                // (WhatsApp's chat is in front after the message: Home first, so the picture's send screen is the one read next)
+                plainStep(QuickTools.PRESS, JSONObject().put("button", "home"))
+                pic = sharePicture(who, digits, tablePic.name, tablePic.caption, "the picture of the table")
+                log.add(ActionLog.Kind.TABLE_PICTURE, who.label, pic.sent, if (pic.sent) "" else plain(pic.text).lineSequence().firstOrNull().orEmpty())
+            }
+            // phone test 17: then the store pages' pictures (the same one OK covers them), each with its own store's caption
+            val more = if (pic?.denied == true || storePics.isEmpty() || stopped()) null else {
+                val p = sendStorePictures(who, digits, storePics, card.status == Direct.Status.DONE)
+                log.add(ActionLog.Kind.STORE_PICTURES, who.label, p.sent, if (p.sent) "" else plain(p.text).lineSequence().firstOrNull().orEmpty())
+                p
+            }
+            val pagesWords = when {
+                more == null -> ""
+                more.sent -> ", then the store pages' pictures"
+                else -> " (the store pages' pictures didn't go: " + plain(more.text) + ")"
+            }
+            val noTable = if (shot == null) " The picture of the table couldn't be made." else ""
+            val out = when {
+                pic == null -> Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp: the message with every link" + pagesWords + "." + noTable + left, sent = true)
+                pic.sent -> Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp: the message with every link, then the picture of the table" + pagesWords + "." + left, sent = true)
+                pic.denied -> pic
+                else -> Outcome(READ_MARK + "Sent the table's message with every link to ${who.label} on WhatsApp, but the picture didn't go: " + plain(pic.text) + pagesWords + left, sent = true)
+            }
             sendTries[once] = out
             return out
+        } finally {
+            sharingTable = false
+            tidyAfterShare()
         }
-        tableShared = true
-        if (shot == null) {
-            return Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp (the message with every link). The " +
-                "picture of the table couldn't be made: ${plain(made)}", sent = true).also { sendTries[once] = it }
+    }
+
+    /** AG-1, phone test 18: the pictures the table's share left out (no longer kept), said in the answer. */
+    private var shareNote = ""
+
+    /** AG-1, phone test 18: a share of the table was tried in this run (the model never sends a live screenshot for it). */
+    private var tableTried = false
+
+    /** AG-1, phone test 18: share_table is running: no screenshot of the screen is taken (TableShare.allowedInShare). */
+    private var sharingTable = false
+
+    /**
+     * AG-1, AP-1, phone test 18: the table's text first: Android's share straight to the contact's chat (ACTION_SEND
+     * text/plain, WhatsApp, the chat id), which opens the chat with the whole text in its box; then Send there. Where
+     * that chat doesn't come up with the text, WhatsApp's link opens it instead (sendTextOnce, the same card).
+     */
+    private fun sendTableText(who: Who, plan: TableShare.Plan, card: Direct): Outcome {
+        if (hidden) { // sent on the user's own screen, where they see it
+            use("use_real_screen", JSONObject().put("why", "the message is sent on the user's screen, where they see it"))
+            hidden = false
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
         }
-        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
-        // the user's one OK named both sends: it covers WhatsApp's Send for the picture too
-        if (card.status == Direct.Status.DONE) {
-            phone.preApprove(session, CommsCard.text(CommsKind.WHATSAPP, if (who.name == null) intl else "${who.name} ($intl)", words))
-            // (WhatsApp's picture screens show no words Guard could match to that OK: it covers their Send taps for
-            // this one picture, in WhatsApp only, for a short while)
-            phone.preApprovePicture(session, ScreenshotShare.WHATSAPP)
+        val opened = use(TableShare.SHARE_TEXT, TableShare.textArgs(plan.text, plan.jid))
+        if (!stepFailed(opened) && !stopped()) {
+            reachedSend = true
+            var s = look()
+            var n = 0
+            while (!TableShare.holds(s, plan.text) && n < WA_READS && !stopped()) {
+                pause(700)
+                s = look()
+                n++
+            }
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+            if (TableShare.holds(s, plan.text)) return pressWhatsAppSend(plan.text, who, prefilled = true)
+            // WhatsApp showed its own list (or no chat): out of it, then the link's way
+            if (s.front?.pkg?.startsWith(ScreenshotShare.WHATSAPP) == true || TableShare.leftOpen(s)) {
+                plainStep(QuickTools.PRESS, JSONObject().put("button", "back"))
+            }
         }
-        // (WhatsApp's chat is in front after the message: Home first, so the picture's send screen is the one read next)
-        plainStep(QuickTools.PRESS, JSONObject().put("button", "home"))
-        val pic = sharePicture(who, digits, shot, caption, "the picture of the table")
-        log.add(ActionLog.Kind.TABLE_PICTURE, who.label, pic.sent, if (pic.sent) "" else plain(pic.text).lineSequence().firstOrNull().orEmpty())
-        // phone test 17: then the store pages' pictures (the same one OK covers them)
-        val more = if (pic.denied || pages.isEmpty() || stopped()) null else {
-            val p = sendStorePictures(who, digits, pages, card.status == Direct.Status.DONE)
-            log.add(ActionLog.Kind.STORE_PICTURES, who.label, p.sent, if (p.sent) "" else plain(p.text).lineSequence().firstOrNull().orEmpty())
-            p
+        return sendTextOnce(who, plan.text, whatsapp = true, kind = CommsKind.WHATSAPP, given = card)
+    }
+
+    /**
+     * AG-1, phone test 18, try 2 (WhatsApp's file picker was left open): after the share, Back on any send screen,
+     * picker or share sheet still in front (three at most), then Maya's own screen comes back.
+     */
+    private fun tidyAfterShare() {
+        if (stopped()) return
+        for (i in 0 until 3) {
+            if (!TableShare.leftOpen(look())) break
+            plainStep(QuickTools.PRESS, JSONObject().put("button", "back"))
+            pause(400)
         }
-        val pagesWords = when {
-            more == null -> ""
-            more.sent -> ", then the store pages' pictures"
-            else -> " (the store pages' pictures didn't go: " + plain(more.text) + ")"
-        }
-        val out = when {
-            pic.sent -> Outcome(READ_MARK + "Sent the table to ${who.label} on WhatsApp: the message with every link, then the picture of the table" + pagesWords + ".", sent = true)
-            pic.denied -> pic
-            else -> Outcome(READ_MARK + "Sent the table's message with every link to ${who.label} on WhatsApp, but the picture didn't go: " + plain(pic.text) + pagesWords, sent = true)
-        }
-        sendTries[once] = out
-        return out
+        if (!stopped()) use(TableShare.BACK_TO_MAYA, JSONObject())
     }
 
     /**
@@ -2186,6 +2329,8 @@ class LiteAgent(
     private fun use(name: String, args: JSONObject): String {
         // AG-1, AP-1, phone test 10: after Stop no phone action runs, and no approval card shows
         if (stopped()) return RunStop.STOPPED
+        // AG-1, phone test 18: while share_table runs, no screenshot of the screen is taken for its pictures
+        if (sharingTable && !TableShare.allowedInShare(name)) return "ERROR: " + TableShare.NO_LIVE_SHOT
         emit(toolUse(name, args))
         return try {
             tool(name, args).also { if (ScreenGate.isNotConnected(it)) screenGone = true }
@@ -2221,7 +2366,10 @@ class LiteAgent(
     private fun finish(answer: String) {
         // AG-1, phone test 12: what was sent or called comes from Maya's own record of the steps
         // AG-1, phone test 14: Maya's own price table (prices checked on the pages) takes the place of the model's
-        val words = if (table.isEmpty()) answer else PriceTable.stripTables(answer)
+        // AG-1, phone test 18: the model's sentences that call a closest (or starting-price) row the cheapest, the best
+        // or the exact model are taken out; the answer's first line comes from the table's rows (below)
+        if (!table.isEmpty()) relabel()
+        val words = if (table.isEmpty()) answer else TableAnswer.clean(PriceTable.stripTables(answer), table)
         // AG-1, AP-1, phone test 14: never markup in the chat, and phone numbers by their last 4 digits (but the
         // user's own); Maya's table (its links) is added after
         // AP-1, phone test 16: a task that asked for one message ends with one line from Maya's own record ("Sent an
@@ -2230,10 +2378,12 @@ class LiteAgent(
         var text = one?.let { forModelText(it) }
             ?: forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
         if (!table.isEmpty()) {
-            relabel()
             // AG-1, phone test 17: the bio (name, what it is, key specs) above the table, the store pages' pictures after
-            val md = listOf(ProductReport.chatBio(bioNow()), table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) }),
+            // AG-1, phone test 18: first Maya's own line from the rows (cheapest exact match, or the closest ones)
+            val spec = ProductReport.wanted(query.ifEmpty { StoreResearch.query(task) })?.let { ProductReport.specWords(it) }.orEmpty()
+            val md = listOf(TableAnswer.verdict(table, spec), ProductReport.chatBio(bioNow()), table.markdown(tableTitle.ifBlank { PriceTable.title(null, task) }),
                 ProductReport.picturesNote(details.values.toList())).filter { it.isNotBlank() }.joinToString("\n\n")
+            if (shareNote.isNotBlank() && !text.contains(shareNote)) text = if (text == "Done.") shareNote else "$text\n\n$shareNote"
             text = if (text == "Done.") md else "$text\n\n$md"
         }
         emit(event("assistant").put("message", JSONObject().put("content",
