@@ -58,6 +58,11 @@ class LiteAgent(
     private val planner: ((List<Pair<String, String>>) -> String)? = null,
     /** The planner model's name, as the run's steps say it. */
     private val plannerName: String = "",
+    /**
+     * AP-1, phone test 20: an SMS task is Maya's own steps from start to end ([SmsTask]); the model never gets the
+     * screen. (Off in older tests, which drive the model's own steps in Messages.)
+     */
+    private val ownSms: Boolean = false,
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -202,6 +207,8 @@ class LiteAgent(
             }
         }
         if (note != null) emit(event("maya_step").put("text", note))
+        // AP-1, phone test 20: one SMS is Maya's own steps, start to end (no plan, no model step, no screen for it)
+        if (ownSms && SmsTask.applies(task)) return smsTask(task)
         // AG-1, r19: the plan first, and its questions answered, before anything on the phone
         if (planner != null && !planFirst(forModelText(earlier))) return
         val steps = mutableListOf<LitePrompt.Step>()
@@ -381,7 +388,7 @@ class LiteAgent(
                     }
                     continue
                 }
-                val msgNo = if (opened == null) messageRefusal(action, target, sendTap, typedBefore) else null
+                val msgNo = if (opened == null) messageRefusal(action, target, sendTap, typedBefore) ?: noteRefusal(target) else null
                 val rkey = if (opened == null && msgNo == null) repeatKey(action, target) else null
                 val repeat = rkey?.let { repeats.check(it) }?.let { RepeatGuard.helperNote(it) }
                 val loop = opened ?: msgNo ?: repeat
@@ -405,6 +412,13 @@ class LiteAgent(
                 val focusNote = if (loop == null && target != null && target.editable && !out.failed &&
                     (out.text.contains(NOTHING_CHANGED) || "focused" in target.flags)) "\n" + RepeatGuard.focusedNote(target.label.ifEmpty { target.hint }) else ""
                 steps += LitePrompt.Step(compact(action), forModelText(tidy(out.text)) + focusNote)
+                // AG-1, phone test 20: a note task's words typed in the notes app (the answer says only what was made)
+                if (action.kind == "type" && !out.failed && !web && loop == null && NoteTask.applies(task) &&
+                    NoteTask.typedIt(task, action.args.optString("text"))) {
+                    noteMade = true
+                    noteApp = screen?.front?.pkg ?: currentApp
+                }
+                stepLine(action, out, target)?.let { stepLines += it }
                 if (loop == null && rkey != null) {
                     // (a tap that failed is the browser question's to count: Fallback.FAILED_TAPS)
                     repeats.record(rkey, changedScreen = !out.text.contains(NOTHING_CHANGED))
@@ -941,6 +955,18 @@ class LiteAgent(
                     if (TaskIntent.textOnly(task)) {
                         val now = look()
                         now.near(x.getInt("x"), x.getInt("y"))?.let { there -> placeRefusal(there, now)?.let { return Outcome(it, failed = true) } }
+                        // AP-1, phone test 20: what is at that point must be something Maya can name as safe (the box,
+                        // Send, a labelled item); an unnamed button or nothing at all (the microphone where Send was)
+                        // and the chat's title aren't tapped
+                        TapPlace.refusal(task, now, x.getInt("x"), x.getInt("y"), chatWith(now) ?: lastTextTo)
+                            ?.let { return Outcome(it, failed = true) }
+                    }
+                    // AG-1, phone test 20: in a note task, Archive, Delete, Pin and other notes aren't tapped by place
+                    if (NoteTask.applies(task)) {
+                        val now = look()
+                        now.near(x.getInt("x"), x.getInt("y"), TapPlace.REACH_PX)?.let { there ->
+                            NoteTask.refusal(task, there.text, there.desc, there.vid)?.let { return Outcome(it, failed = true) }
+                        }
                     }
                     plainStep(QuickTools.TAP, JSONObject().put("x", x.getInt("x")).put("y", x.getInt("y")), { tapFailed(it) })
                 }
@@ -1473,7 +1499,7 @@ class LiteAgent(
      * A tap on one item of the newest read: by its number (the node itself, clicked or tapped by the tool), and when
      * that fails for any reason but the user's no, once more at its centre, as a finger does.
      */
-    private fun tapItem(item: LiteScreen.Item): Outcome {
+    private fun tapItem(item: LiteScreen.Item, byPlace: Boolean = true): Outcome {
         val wasSend = isSendItem(item)
         // AP-1, phone test 15: a text task never taps a call button (Guard refuses it too, whatever Always says)
         if (LiteScreen.callLike(item)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
@@ -1483,6 +1509,8 @@ class LiteAgent(
         if (userSaidNo(r)) return Outcome(r, denied = true)
         if (!tapFailed(r)) return Outcome(r)
         if (r.startsWith("BLOCKED")) return Outcome(r, failed = true) // (a card is up, or one of Maya's own screens)
+        // AP-1, phone test 20: Maya's own SMS presses Send once, by the element; never again by its place
+        if (!byPlace) return Outcome(r, failed = true)
         // AP-1, phone test 18 (Send went, turned into a microphone, and a second tap by its place would have pressed
         // the microphone): in a text task, what is at that place now is read first; another button there isn't tapped
         if (TaskIntent.textOnly(task)) {
@@ -1544,6 +1572,92 @@ class LiteAgent(
         return Outcome("Calling ${who.label}.", sent = true)
     }
 
+    // ------------------------------------------------------------------ AP-1, phone test 20: an SMS, Maya's own steps
+
+    /**
+     * AP-1, phone test 20: one SMS, start to end, with no model-driven tap: who and the words from the task (the model
+     * only reads them where Maya can't, never the screen), Maya's permission card the first time, the user's card for
+     * this text, then SmsManager (Android's sent result) or the SMS app's Send pressed once. The task ends there.
+     */
+    private fun smsTask(task: String) {
+        smsOwn = true
+        try {
+            val ask = SmsTask.parse(task) ?: extractSms(task)
+            if (stopped()) return stop()
+            if (ask == null) return finish(SmsTask.UNCLEAR)
+            val out = smsOnly(ask.contact, ask.text)
+            if (stopped()) return stop()
+            if (screenGone) return finish(ScreenGate.CHAT_TEXT)
+            if (out.denied) return finish(saidNo())
+            val who = lastWho ?: ask.contact
+            if (out.sent && !out.failed) {
+                if (!log.went(ActionLog.Kind.SMS, who)) log.add(ActionLog.Kind.SMS, who, true, at = now())
+                return finish("")
+            }
+            // (not sent: said plainly, from Maya's own steps; the model is never handed the screen to try again)
+            log.add(ActionLog.Kind.SMS, who, false, plain(out.text).lineSequence().firstOrNull().orEmpty())
+            finish(SmsTask.notSent(who, plain(out.text)))
+        } catch (e: Exception) {
+            if (stopped()) stop() else fail(e.message ?: "The SMS step stopped with an error.")
+        }
+    }
+
+    /** AG-1, phone test 20: a note task: Archive, Delete, Pin and other notes aren't tapped ([NoteTask]). */
+    private fun noteRefusal(target: LiteScreen.Item?): String? {
+        if (web || target == null || !NoteTask.applies(task)) return null
+        return NoteTask.refusal(task, target.text, target.desc, target.vid)
+    }
+
+    /** AG-1, phone test 20: the note's words were typed (in [noteApp]): the note was made. */
+    private var noteMade = false
+    private var noteApp: String? = null
+
+    /** AG-1, phone test 20: what each step did, in a few words (said when the user stops the run). */
+    private val stepLines = mutableListOf<String>()
+
+    private fun stepLine(a: LitePrompt.Action, out: Outcome, target: LiteScreen.Item?): String? {
+        if (out.failed || out.denied) return null
+        return StopNote.step(a.kind, a.args.optString("name"), a.args.optString("text"), a.args.optString("contact"),
+            target?.label?.takeIf { it.isNotBlank() })
+    }
+
+    /** AP-1, phone test 20: this run is Maya's own SMS steps (Send is pressed once, never by its place). */
+    private var smsOwn = false
+
+    /** The model reads who and the words from the task (words only, never a step), or null. */
+    private fun extractSms(task: String): SmsTask.Ask? {
+        val said = try {
+            model(SmsTask.extractPrompt(forModelText(task)))
+        } catch (e: Exception) {
+            null
+        }
+        return SmsTask.extracted(said)
+    }
+
+    /** Who it goes to, Maya's permission card (once), then the text (Maya's own steps). */
+    private fun smsOnly(contact: String, text: String): Outcome {
+        val who = resolve(contact) ?: return notFound(contact)
+        who.stop?.let { return it }
+        lastWho = who.label
+        emit(event("maya_step").put("text", "Sending an SMS to ${who.label}."))
+        smsAccessCard()?.let { return it }
+        return sendTextTo(who, text, whatsapp = false)
+    }
+
+    /**
+     * AP-1, phone test 20 (Maya never asked for the SMS permission): the first SMS task without it shows Maya's own
+     * card "Let Maya send texts directly?"; Allow brings Android's question. Null: go on (sent by Maya or in the app).
+     */
+    private fun smsAccessCard(): Outcome? {
+        if (phone.smsGranted() != false || !phone.smsCardDue()) return null
+        phone.smsCardShown()
+        val r = askCard(SmsTask.accessCard(), listOf(SmsTask.ALLOW, SmsTask.NOT_NOW))
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        if (!SmsTask.allowed(r)) return null
+        if (!phone.requestSmsAccess()) emit(event("maya_step").put("text", SmsTask.ANDROID_SAID_NO))
+        return null
+    }
+
     /**
      * A text by SMS or WhatsApp (AP-1, AP-2, AP-6): Maya's card first, with the exact words (Only this time / Always
      * with this contact / Never). An SMS then goes from Maya itself (SmsManager, the default SIM or the one the user
@@ -1554,6 +1668,11 @@ class LiteAgent(
     private fun sendText(contact: String, text: String, whatsapp: Boolean): Outcome {
         val who = resolve(contact) ?: return notFound(contact)
         who.stop?.let { return it }
+        return sendTextTo(who, text, whatsapp)
+    }
+
+    /** [sendText] once who it goes to is known. */
+    private fun sendTextTo(who: Who, text: String, whatsapp: Boolean): Outcome {
         lastWho = who.label
         val kind = if (whatsapp) CommsKind.WHATSAPP else CommsKind.SMS
         // AP-1, phone test 13 (send_sms was called 4 times and went round a chooser): one try per text and person in a
@@ -1715,6 +1834,16 @@ class LiteAgent(
     /** The conversation is open with the words (or the box empty): types them where needed and taps Send once. */
     private fun pressSend(text: String, whatsapp: Boolean, who: Who): Outcome {
         var s = look()
+        // AP-1, phone test 20 ("found no box to type in" while Messages was still opening): the SMS app is read again
+        // a few times, a moment apart, until its box or its Send button shows
+        if (!whatsapp) {
+            var reads = SmsTask.OPEN_READS
+            while (reads-- > 0 && !stopped() && s.textBox() == null && SmsTask.sendButton(s) == null) {
+                pause(SmsTask.OPEN_WAIT_MS)
+                s = look()
+            }
+            if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        }
         if (whatsapp && s.front?.pkg?.contains("whatsapp") == false && !s.unreadable) {
             return Outcome(READ_MARK + "WhatsApp didn't open its chat (${s.front?.title ?: s.front?.pkg}). Is WhatsApp installed and set up?", failed = true)
         }
@@ -1735,12 +1864,13 @@ class LiteAgent(
             }
             s = look()
         }
-        val send = s.sendButton()
+        // (phone test 20: an SMS app's Send button by its words, the icon beside the box, else the app's id for it)
+        val send = (if (whatsapp) s.sendButton() else SmsTask.sendButton(s))
             ?: return Outcome(READ_MARK + "The message is typed, but Maya couldn't find the Send button. Use tap_text with its label.", failed = true)
         // AP-1, phone test 19b: an SMS Send press is an attempt the phone's sent box can prove (from just before it)
         val mine = if (!whatsapp) Attempt(text, who.label, who.number, now(), sendKey) else null
         attempt = mine
-        val t = tapItem(send)
+        val t = tapItem(send, byPlace = !smsOwn)
         if (t.denied) return t.also { attempt = null }
         val gone = Outcome(READ_MARK + "Sent to ${who.label}: \"$text\".", sent = true)
         // (the phone tools' own check after the tap: the box emptied)
@@ -2925,6 +3055,8 @@ class LiteAgent(
         val one = if (table.isEmpty() && !SendTask.moreAfterSend(task)) log.oneLine(clockText) else null
         var text = one?.let { forModelText(it) }
             ?: forModelText(ToolCallText.clean(log.answer(words.ifBlank { "Done." }))).ifBlank { "Done." }
+        // AG-1, phone test 20: a note task says only what Maya made, never the model's words or the screen's other text
+        if (table.isEmpty() && log.isEmpty && NoteTask.applies(task)) text = NoteTask.answer(task, noteMade, noteApp ?: currentApp)
         if (!table.isEmpty()) {
             // AG-1, phone test 17: the bio (name, what it is, key specs) above the table, the store pages' pictures after
             // AG-1, phone test 18: first Maya's own line from the rows (cheapest exact match, or the closest ones)
@@ -2954,12 +3086,13 @@ class LiteAgent(
         if (ended) return
         ended = true
         // AP-1, phone test 18: what went before Stop is still said (Maya's own record)
-        if (log.anyDone) {
-            val said = forModelText(log.oneLine(clockText) ?: log.answer(""))
-            if (said.isNotBlank()) emit(event("assistant").put("message", JSONObject().put("content",
-                JSONArray().put(JSONObject().put("type", "text").put("text", said)))))
-        }
+        // AG-1, phone test 20 (a stopped run showed "11 tool calls ✓" and no reply): otherwise one line of what was done
+        val said = if (log.anyDone) forModelText(log.oneLine(clockText) ?: log.answer(""))
+        else forModelText(StopNote.line(stepLines))
+        // (the chat's "Stopped" first, so the step log shows it, then the line of what was done under it)
         emit(event("maya_stopped"))
+        if (said.isNotBlank()) emit(event("assistant").put("message", JSONObject().put("content",
+            JSONArray().put(JSONObject().put("type", "text").put("text", said)))))
         emit(event("maya_done"))
     }
 
@@ -3161,7 +3294,7 @@ class LiteAgent(
                         return@Thread
                     }
                     LiteAgent(session, { LiteModel.ask(it, session) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
-                        { RunStop.isStopped(session) }, phone = phone).run(task, earlier, note)
+                        { RunStop.isStopped(session) }, phone = phone, ownSms = true).run(task, earlier, note)
                 } finally {
                     running.remove(session, Thread.currentThread())
                     TaskIntent.end(session)
@@ -3210,7 +3343,7 @@ class LiteAgent(
                     LiteAgent(session, { cm.ask(it) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
                         { RunStop.isStopped(session) }, maxSteps = QuickBudget.steps(task), phone = phone, cloud = true,
                         clock = clock, timeCapMs = QuickBudget.timeCapMs(task),
-                        planner = { planModel.ask(it) }, plannerName = pm)
+                        planner = { planModel.ask(it) }, plannerName = pm, ownSms = true)
                         .run(task, earlier, note)
                     clock.finished(if (RunStop.isStopped(session)) "stopped" else "ended")
                 } finally {
@@ -3310,6 +3443,23 @@ interface LitePhone {
      * (no permission and no shell helper, or tests): the screen decides instead.
      */
     fun smsSent(number: String?, text: String, since: Long): Boolean? = null
+
+    /**
+     * AP-1, phone test 20: may Maya send texts itself (SEND_SMS granted)? Null: not known here (tests): no card.
+     */
+    fun smsGranted(): Boolean? = null
+
+    /** AP-1, phone test 20: Maya's "Let Maya send texts directly?" card wasn't shown yet (it is shown once). */
+    fun smsCardDue(): Boolean = false
+
+    /** AP-1, phone test 20: the card was shown (not again). */
+    fun smsCardShown() {}
+
+    /**
+     * AP-1, phone test 20: after Allow on that card: Android's own question for SEND_SMS (with READ_SMS for the proof
+     * and the phone state for the SIM). True when sending is allowed afterwards.
+     */
+    fun requestSmsAccess(): Boolean = false
 
     /**
      * AG-1, phone test 12: ends the call in progress with Android's own call control (only where the user allowed

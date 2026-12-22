@@ -291,6 +291,29 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         return SmsProof.matches(rows, number, text, since)
     }
 
+    // AP-1, phone test 20: Maya's own "Let Maya send texts directly?" card, shown once, then Android's question
+    override fun smsGranted(): Boolean? =
+        c.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+
+    override fun smsCardDue(): Boolean =
+        !c.getSharedPreferences("maya_direct", Context.MODE_PRIVATE).getBoolean(SMS_CARD, false)
+
+    override fun smsCardShown() {
+        c.getSharedPreferences("maya_direct", Context.MODE_PRIVATE).edit().putBoolean(SMS_CARD, true).apply()
+    }
+
+    override fun requestSmsAccess(): Boolean {
+        if (c.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) return true
+        c.getSharedPreferences("maya_direct", Context.MODE_PRIVATE).edit()
+            .putBoolean("asked_" + PhoneToolActivity.SMS_PERMISSION, true).apply()
+        try {
+            PhoneToolActivity.run(c, PhoneToolActivity.SMS_PERMISSION, null, 120)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return c.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+    }
+
     private fun sentRows(since: Long): List<SmsProof.Row>? {
         if (c.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
             return try {
@@ -391,6 +414,9 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
 
     companion object {
         private const val HIDDEN = "maya_hidden_screen_apps"
+
+        /** AP-1, phone test 20: the "Let Maya send texts directly?" card was shown (once). */
+        private const val SMS_CARD = "sms_card_shown"
 
         /** AG-9: the launchable apps on the phone (Android's launcher list), for AppFinder. */
         @JvmStatic

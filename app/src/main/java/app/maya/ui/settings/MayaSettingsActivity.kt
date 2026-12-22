@@ -160,30 +160,27 @@ class MayaSettingsActivity : ComponentActivity() {
                 "if none is picked, Maya asks you in the chat):"
             setPadding(0, pad / 2, 0, pad / 4)
         }
-        val model = android.widget.EditText(this).apply {
-            setSingleLine(true)
-            hint = "vendor/model, as OpenRouter lists it" // (PR-1: an example only; Maya never picks one)
-            setText(QuickSettings.model(this@MayaSettingsActivity))
-        }
+        // (phone test 20: plain fields that take Backspace and Delete, each with a clear button: ModelField)
+        val modelField = ModelField.make(this, "vendor/model, as OpenRouter lists it", // (PR-1: an example only)
+            QuickSettings.model(this@MayaSettingsActivity))
+        val model = modelField.box
         // AG-1, r19: the planner model (reads the request first, asks what's unclear, checks the result at the end)
         val planInfo = android.widget.TextView(this).apply {
             text = "Planner model: reads your request first, asks you what's unclear, and checks the result at the end " +
                 "(empty: the same model as above):"
             setPadding(0, pad / 2, 0, pad / 4)
         }
-        val planner = android.widget.EditText(this).apply {
-            setSingleLine(true)
-            hint = "same model"
-            setText(QuickSettings.planner(this@MayaSettingsActivity))
-        }
+        val plannerField = ModelField.make(this, "same model", QuickSettings.planner(this@MayaSettingsActivity))
+        val planner = plannerField.box
         box.addView(on)
         box.addView(info)
-        box.addView(model)
+        box.addView(modelField.row)
         box.addView(planInfo)
-        box.addView(planner)
-        android.app.AlertDialog.Builder(this)
+        box.addView(plannerField.row)
+        val scroll = ModelField.scrolling(this, box)
+        val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("Quick helper")
-            .setView(box)
+            .setView(scroll)
             .setPositiveButton("Save") { _, _ ->
                 QuickSettings.set(this, on.isChecked, model.text.toString())
                 QuickSettings.setPlanner(this, planner.text.toString())
@@ -196,7 +193,9 @@ class MayaSettingsActivity : ComponentActivity() {
                 quick = QuickSettings.summary(on.isChecked, "") + " · " + QuickSettings.plannerSummary(planner.text.toString())
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        ModelField.keepAboveKeyboard(dialog, scroll, listOf(model, planner))
+        dialog.show()
     }
 
     private fun toggle(f: ExtraFeature, value: Boolean) {

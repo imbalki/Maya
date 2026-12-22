@@ -31,6 +31,22 @@ object LinuxAsk {
     fun needed(dev: Boolean, text: String, helper: QuickRoute.Helper, subChat: Boolean): Boolean =
         !dev && !subChat && helper == QuickRoute.Helper.AGENT && QuickRoute.isCoding(text)
 
+    /**
+     * AG-1, phone test 20 (the card was missed: it showed only inside the chat): the same question on Maya's own card
+     * in the bubble, which also brings its heads-up notification with both answers.
+     */
+    const val CARD = "$QUESTION $WHY"
+
+    /** The answer on that card: true for Turn on, false for Not now, null for none (taken down, stopped). */
+    @JvmStatic
+    fun choice(fromButton: Boolean, answer: String?): Boolean? {
+        val a = answer?.trim()?.trim('.', '!', '"')?.lowercase() ?: return null
+        if (a.isEmpty()) return null
+        if (a == TURN_ON.lowercase() || (!fromButton && (a == "yes" || a == "ok" || a == "on" || a.startsWith("turn on") || a.startsWith("yes")))) return true
+        if (a == NOT_NOW.lowercase() || (!fromButton && (a == "no" || a.startsWith("not now") || a.startsWith("no ") || a == "off"))) return false
+        return null
+    }
+
     /** Is this chat note the one above (the chat makes it tappable)? */
     @JvmStatic
     fun isNote(text: String?): Boolean = text == NOTE

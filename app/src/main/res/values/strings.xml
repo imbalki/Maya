@@ -855,6 +855,8 @@
     <string name="hub_stopping">Stopping…</string>
     <!-- Note after the task was stopped. -->
     <string name="hub_stopped">Stopped.</string>
+    <!-- Phone test 20: the step log's header of a run the user stopped. %1$s: "11 tool calls". -->
+    <string name="chat_tool_calls_stopped">%1$s · Stopped</string>
     <string name="hub_interrupted">Android closed Maya while the agent was working, so it stopped.</string>
     <!-- Phone test 19: Maya itself crashed during a run. %1$s: a short technical reason, e.g. "PatternSyntaxException in Planner.parse". -->
     <string name="hub_crashed">Maya hit an error and stopped this task (%1$s).</string>

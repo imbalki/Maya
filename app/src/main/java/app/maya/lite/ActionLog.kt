@@ -19,6 +19,9 @@ class ActionLog {
     /** Something was sent or a call was placed. */
     val anyDone: Boolean get() = list.any { it.ok && it.kind != Kind.HANG_UP }
 
+    /** Nothing was recorded (no call, text or screenshot tried). */
+    val isEmpty: Boolean get() = list.isEmpty()
+
     @JvmOverloads
     fun add(kind: Kind, who: String, ok: Boolean, why: String = "", at: Long = 0L) {
         val w = PhoneMask.maskText(who)

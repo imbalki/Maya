@@ -408,6 +408,7 @@ final class ChatHub {
             add(ses, Bubble.Kind.NOTE, LinuxAsk.NOTE);
             sessions.save(ses);
             changed();
+            linuxCard(ses); // AG-1, phone test 20: also on Maya's own card (bubble and its notification)
             return null;
         }
         boolean was = userSend;
@@ -440,6 +441,44 @@ final class ChatHub {
     /** Chats whose held message is being sent now, after the answer (not asked again). */
     private final java.util.Set<String> linuxAskSkip = new java.util.HashSet<>();
 
+    /** AG-1, phone test 20: the bubble's card for a chat's Linux question, while it waits (main thread). */
+    private final java.util.Map<String, Bubble.ConfirmCallback> linuxCards = new java.util.HashMap<>();
+
+    /**
+     * AG-1, phone test 20 (the "Turn on Linux tools for this chat?" card was missed in an OpenCode chat): the same
+     * question on Maya's own card in the bubble, which brings its heads-up notification with both answers too. The
+     * answer there is the same as in the chat; one taken down unanswered leaves the chat's note to tap.
+     */
+    private void linuxCard(Sessions.Session ses) {
+        MayaService svc = MayaService.get();
+        if (svc == null || svc.bubble() == null || linuxCards.containsKey(ses.id)) return;
+        final String id = ses.id;
+        final Bubble.ConfirmCallback[] me = new Bubble.ConfirmCallback[1];
+        me[0] = (fromButton, change) -> main.post(() -> {
+            if (linuxCards.get(id) != me[0]) return;
+            linuxCards.remove(id);
+            Boolean on = LinuxAsk.choice(fromButton, change);
+            Sessions.Session s = sessions.find(id);
+            if (on == null || s == null || !linuxAsks.containsKey(id)) return;
+            String err = answerLinuxAsk(s, on);
+            if (err != null) add(s, Bubble.Kind.ERROR, err);
+        });
+        linuxCards.put(id, me[0]);
+        try {
+            svc.bubble().askQuestion(LinuxAsk.CARD, java.util.Arrays.asList(LinuxAsk.TURN_ON, LinuxAsk.NOT_NOW), id, false,
+                    me[0], null, null);
+        } catch (RuntimeException e) {
+            linuxCards.remove(id);
+        }
+    }
+
+    /** Takes the bubble's Linux card for this chat down, if it waits. */
+    private void dropLinuxCard(String id) {
+        Bubble.ConfirmCallback cb = linuxCards.remove(id);
+        MayaService svc = MayaService.get();
+        if (cb != null && svc != null && svc.bubble() != null) svc.bubble().cancelConfirm(cb);
+    }
+
     /** Does this chat wait for the answer to "Turn on Linux tools for this chat?" (main thread)? */
     boolean linuxAskPending(Sessions.Session ses) {
         return ses != null && linuxAsks.containsKey(ses.id);
@@ -451,6 +490,7 @@ final class ChatHub {
      */
     String answerLinuxAsk(Sessions.Session ses, boolean on) {
         LinuxPending p = linuxAsks.remove(ses.id);
+        dropLinuxCard(ses.id); // (answered in the chat: the bubble's card goes; answered there: already gone)
         if (p == null) return null;
         if (on) setDev(ses, true);
         add(ses, Bubble.Kind.NOTE, on ? LinuxAsk.ON_NOTE : LinuxAsk.OFF_NOTE);
@@ -2554,6 +2594,22 @@ final class ChatHub {
         changed();
     }
 
+    /**
+     * AG-1, phone test 20: the line after a stopped run that said nothing itself: how many steps it took before the
+     * stop (StopNote). Null when it replied after the user's message, or took no step.
+     */
+    private String stoppedNote(Sessions.Session ses) {
+        String stopped = app.getString(R.string.hub_stopped);
+        int steps = 0;
+        for (int i = ses.messages.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = ses.messages.get(i);
+            if (m.kind == Bubble.Kind.USER || m.turn) break;
+            if (m.kind == Bubble.Kind.MAYA || m.kind == Bubble.Kind.ERROR) return null;
+            if (m.kind == Bubble.Kind.STEP && m.thought == null && !stopped.equals(m.text)) steps++;
+        }
+        return app.maya.lite.StopNote.fallback(steps);
+    }
+
     /** After Stop the light helper gets this long to say it ended; then the chat is stopped without it. */
     private static final long LITE_STOP_GIVE_UP_MS = 3000;
 
@@ -2805,6 +2861,11 @@ final class ChatHub {
             case "maya_done":
                 foldThought(ses);
                 if (ses.running) {
+                    // AG-1, phone test 20 (a stopped run showed "11 tool calls" and no reply): one line of what was done
+                    if ("stopped".equals(ses.outcome)) {
+                        String note = stoppedNote(ses);
+                        if (note != null) add(ses, Bubble.Kind.MAYA, note);
+                    }
                     ses.running = false;
                     ses.status = "";
                     List<String> left0 = savedFiles.remove(ses.id); // saved, but no reply came to show them under

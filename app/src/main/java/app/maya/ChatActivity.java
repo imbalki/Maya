@@ -1159,13 +1159,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** AG-1, phone test 12: the card "Turn on Linux tools for this chat?" (Turn on / Not now) for the held message. */
     private void askLinux() {
         if (!hub.linuxAskPending(ses) || isFinishing()) return;
-        new android.app.AlertDialog.Builder(this)
+        if (linuxDialog != null && linuxDialog.isShowing()) return;
+        linuxDialog = new android.app.AlertDialog.Builder(this)
                 .setTitle(app.maya.lite.LinuxAsk.QUESTION)
                 .setMessage(app.maya.lite.LinuxAsk.WHY)
                 .setPositiveButton(app.maya.lite.LinuxAsk.TURN_ON, (d, w) -> answerLinux(true))
                 .setNegativeButton(app.maya.lite.LinuxAsk.NOT_NOW, (d, w) -> answerLinux(false))
                 .show();
     }
+
+    /** AG-1, phone test 20: the chat's Linux question, closed when it was answered on Maya's card in the bubble. */
+    private android.app.AlertDialog linuxDialog;
 
     private void answerLinux(boolean on) {
         String err = hub.answerLinuxAsk(ses, on);
@@ -1178,6 +1182,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             finish();
             return;
         }
+        if (linuxDialog != null && linuxDialog.isShowing() && !hub.linuxAskPending(ses)) linuxDialog.dismiss();
         refresh();
     }
 
@@ -5198,6 +5203,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
 
         void add(String raw, Sessions.Msg msg) {
+            // AG-1, phone test 20 (a stopped run showed "11 tool calls ✓"): the run's "Stopped." isn't a tool call;
+            // the log's header says Stopped, with a stop mark instead of the check
+            if (raw != null && raw.trim().equals(getString(R.string.hub_stopped))) {
+                if (lastMark != null) swapToCheck(lastMark);
+                lastMark = null;
+                stopped = true;
+                paintCount();
+                paintHead();
+                return;
+            }
             if (msg != null && msg.thought != null) { // the agent's thinking: its own row, not a tool call
                 if (lastMark != null) swapToCheck(lastMark); // (the step before it is done)
                 lastMark = null;
@@ -5293,9 +5308,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         /** "3 tool calls"; a log of thinking alone says what its thinking says ("Thought for 12 s"). */
         private void paintCount() {
-            count.setText(n == 0 && !thoughts.isEmpty() ? ThoughtRow.label(ChatActivity.this, thoughts.get(thoughts.size() - 1).msg)
-                    : getResources().getQuantityString(R.plurals.chat_tool_calls, n, n));
+            String c = n == 0 && !thoughts.isEmpty() ? ThoughtRow.label(ChatActivity.this, thoughts.get(thoughts.size() - 1).msg)
+                    : getResources().getQuantityString(R.plurals.chat_tool_calls, n, n);
+            count.setText(stopped ? getString(R.string.chat_tool_calls_stopped, c) : c);
         }
+
+        /** AG-1, phone test 20: the user stopped the run: its header shows a stop mark and says Stopped (never ✓). */
+        boolean stopped;
 
         private void swapToCheck(View mark) {
             if ("notDone".equals(mark.getTag())) return;
@@ -5329,6 +5348,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         private void paintHead() {
             headMark.removeAllViews();
             View v = live ? spinner(ChatActivity.this, 14) : failed ? icon(ChatActivity.this, R.drawable.ms_close, ERR, 16)
+                    : stopped ? icon(ChatActivity.this, R.drawable.ic_stop, MUTED, 16)
                     : icon(ChatActivity.this, R.drawable.ms_check, OK, 16);
             int sz = dp(ChatActivity.this, live ? 14 : 16);
             headMark.addView(v, new FrameLayout.LayoutParams(sz, sz, Gravity.CENTER));
