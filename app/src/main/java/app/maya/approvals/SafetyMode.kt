@@ -253,6 +253,12 @@ object SafetyMode {
         callOkAt = now
     }
 
+    /** Forgets the last approved call (tests). */
+    @JvmStatic
+    fun clearCallApproval() {
+        callOkAt = 0L
+    }
+
     /** Was a call approved at or after [since]? */
     @JvmStatic
     fun callApprovedSince(since: Long): Boolean = callOkAt != 0L && callOkAt >= since

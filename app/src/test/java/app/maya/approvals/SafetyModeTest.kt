@@ -27,7 +27,10 @@ class SafetyModeTest {
     fun on() = SafetyMode.set(true)
 
     @After
-    fun off() = SafetyMode.set(false) // (the other JVM tests run with the strict rules)
+    fun off() {
+        SafetyMode.set(false) // (the other JVM tests run with the strict rules)
+        SafetyMode.clearCallApproval()
+    }
 
     private fun policy() = ApprovalPolicy(MemoryRuleStore())
 
