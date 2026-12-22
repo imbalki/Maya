@@ -168,6 +168,25 @@ class LitePage private constructor(val text: String, val items: List<Item>) {
     /** The page as the model reads it, cut to [max] characters. */
     fun compact(max: Int): String = LitePrompt.cut(SecretMask.maskText(text.trim()), max) // (AP-1: masked before the cut)
 
+    /** The page's own lines (after its Page/URL lines), whose length a scroll moves through. */
+    val body: String get() = if (text.contains("\n\n")) text.substringAfter("\n\n") else text
+
+    private val head: String get() = if (text.contains("\n\n")) text.substringBefore("\n\n") else ""
+
+    /**
+     * AG-1, phone test 15 (18 steps of scrolling Amazon showed the model the same top of the page each time): the page
+     * from [offset] characters of its own lines on, at a line's start, its Page/URL lines kept, cut to [max]. Offset 0
+     * is [compact].
+     */
+    fun window(offset: Int, max: Int): String {
+        val b = body
+        if (offset <= 0 || b.isEmpty()) return compact(max)
+        val at = offset.coerceAtMost(b.length - 1)
+        val start = b.lastIndexOf('\n', at).let { if (it < 0) 0 else it + 1 }
+        val shown = head + "\n(…the top of the page is above: scroll up to see it again)\n" + b.substring(start)
+        return LitePrompt.cut(SecretMask.maskText(shown.trim()), max)
+    }
+
     companion object {
         private val ITEM = Regex("""\[(\d+)]\s+([a-z]+)(?:\s+"([^"]*)")?([^\[\n]*)""")
 

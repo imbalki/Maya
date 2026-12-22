@@ -99,10 +99,17 @@ class PriceTable {
         return b.toString()
     }
 
-    /** The stores the task names that have no row yet (display names). */
-    fun missing(task: String): List<String> {
+    /**
+     * The stores the task means that have no row yet (display names): the ones it names, or (phone test 15) the
+     * leading stores Maya picked for "leading e-commerce stores".
+     */
+    fun missing(task: String): List<String> = missingKeys(task).map { display(it) }
+
+    /** The same, as place keys. */
+    fun missingKeys(task: String): List<String> {
         val done = rows.keys
-        return QuickBudget.places(task).filter { key -> done.none { it.contains(key.substringBefore(' ')) } }.map { display(it) }
+        val want = StoreResearch.stores(task).ifEmpty { QuickBudget.placesInOrder(task) }
+        return want.filter { key -> done.none { it.contains(key.substringBefore(' ')) } }
     }
 
     companion object {
@@ -124,7 +131,9 @@ class PriceTable {
         /** Does the task ask for a price table (Maya's add_row / share_table)? */
         @JvmStatic
         fun wanted(task: String): Boolean = TABLE_WORD.containsMatchIn(task) && PRICE_WORD.containsMatchIn(task) ||
-            PRICE_WORD.containsMatchIn(task) && LINK_WORD.containsMatchIn(task) && QuickBudget.several(task)
+            PRICE_WORD.containsMatchIn(task) && LINK_WORD.containsMatchIn(task) && QuickBudget.several(task) ||
+            // AG-1, phone test 15: prices over two or more stores (named, or "the leading stores") are Maya's table too
+            PRICE_WORD.containsMatchIn(task) && StoreResearch.stores(task).size >= 2
 
         /** Does the task ask for a screenshot (a picture) of the table? That is the table's picture share_table sends. */
         @JvmStatic
@@ -188,8 +197,9 @@ class PriceTable {
         fun rowsMissing(table: PriceTable, task: String): String {
             val todo = table.missing(task)
             val what = if (table.isEmpty()) "has no rows yet" else "has no row yet for " + todo.joinToString(", ")
-            return "Not finished: Maya's price table $what. Use add_row for each store (its price as the page shows it, " +
-                "and the id of the product's link), or add_row with \"status\":\"not found\" for one you can't check."
+            return "Not finished: Maya's price table $what. For each store: search_store (Maya lists its products), then " +
+                "add_row with \"pick\" (or its price as the page shows it and the id of the product's link), or add_row with " +
+                "\"status\":\"not found\" for one you can't check."
         }
 
         /** A store's name as the user reads it, from QuickBudget's place key. */

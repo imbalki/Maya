@@ -96,6 +96,22 @@ class LiteAgent(
     private var tableTitle = ""
     private var tableShared = false
 
+    // AG-1, phone test 15: research over several stores. [queue]: the stores in order, each with its slice of steps and
+    // time; [query]: what the stores are searched for; [found]: each store's product list read from its page (P1…);
+    // [listStore]/[listUrl]: the list shown above the page now. [pageOffset]: how far the model scrolled the page (the
+    // part of it shown); [stepNow]: the time at the start of this step.
+    private var queue: StoreResearch.Queue? = null
+    private var query = ""
+    private val found = HashMap<String, List<StoreResearch.Listed>>()
+    private var listStore: String? = null
+    private var listUrl: String? = null
+    private var pageOffset = 0
+    private var pageUrl: String? = null
+    private var stepNow = 0L
+
+    /** The stores' queue (tests). */
+    val storeQueue: StoreResearch.Queue? get() = queue
+
     /** Maya's price table (tests). */
     val priceTable: PriceTable get() = table
     private var callPlaced = false
@@ -112,6 +128,14 @@ class LiteAgent(
 
     fun run(task: String, earlier: String, note: String? = null) {
         this.task = task
+        // AG-1, phone test 15: a price table over stores is researched store by store, each with its slice
+        if (PriceTable.wanted(task)) {
+            val stores = StoreResearch.stores(task)
+            if (stores.isNotEmpty()) {
+                queue = StoreResearch.Queue(stores)
+                query = StoreResearch.query(task)
+            }
+        }
         if (note != null) emit(event("maya_step").put("text", note))
         val steps = mutableListOf<LitePrompt.Step>()
         var misses = 0
@@ -130,8 +154,9 @@ class LiteAgent(
                 if (timeCapMs > 0 && now() - started >= timeCapMs) return wrapUp(earlierSafe, steps)
                 clock?.stepStart(steps.size + 1)
                 val shown = SecretMask.mask(shownNow())
+                stepNow = now()
                 val budget = QuickBudget.wrapNote(maxSteps - steps.size,
-                    if (timeCapMs > 0) timeCapMs - (now() - started) else Long.MAX_VALUE, sharePending())
+                    if (timeCapMs > 0) timeCapMs - (stepNow - started) else Long.MAX_VALUE, sharePending())
                     ?: if (loops.stuck) QuickBudget.wrapNote(0, 0, sharePending()) else null
                 val answer = model(LitePrompt.messages(task, earlierSafe, steps, shown, cloud, web, notesNow(), budget))
                 if (stopped()) return stop()
@@ -172,6 +197,9 @@ class LiteAgent(
                         })
                         continue
                     }
+                    // AG-1, phone test 15: a price table ended without its send (or with stores never checked):
+                    // Maya marks those stores and sends the table itself (its card asks the user first)
+                    if ((why == "unsent" || why == "rows") && finishTable(action.answer)) return
                     return finish(when (why) {
                         "failed" -> "I couldn't finish this. The last step didn't work: " + LitePrompt.cut(plain(lastWhy), 200)
                         "unsent" -> "I couldn't do this: nothing was sent or called."
@@ -237,6 +265,8 @@ class LiteAgent(
                     val last = steps.removeAt(steps.size - 1)
                     steps += last.copy(result = last.result + "\n" + said)
                 }
+                // AG-1, phone test 15: the store in work used up its slice (or keeps going round): the run moves on
+                queueCheck(action, steps)
                 // AG-1, AP-1, phone test 12: App Lock over the app: the user unlocks it, or it's skipped
                 if (!web && currentApp != null && screen?.let { AppLock.locked(it) } == true && !out.denied) {
                     if (appLocked(steps)) return
@@ -257,8 +287,27 @@ class LiteAgent(
     }
 
     /** What the model sees of the screen (or the web page) now, before masking. */
-    private fun shownNow(): String? = if (web) page?.compact(if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS)
-    else screen?.compact(if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS)
+    private fun shownNow(): String? {
+        val max = if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS
+        if (!web) return screen?.compact(max)
+        val p = page ?: return null
+        if (p.url != pageUrl) { // (another page: shown from its top)
+            pageUrl = p.url
+            pageOffset = 0
+        }
+        // AG-1, phone test 15: Maya's list of the store's products (read from this page) above the page itself
+        val list = listStore?.takeIf { listUrl != null && listUrl == p.url }?.let { StoreResearch.block(it, query, found[it].orEmpty()) }
+        if (list == null) return p.window(pageOffset, max)
+        return list + "\n\n" + p.window(pageOffset, maxOf(1500, max - list.length))
+    }
+
+    /** AG-1, phone test 15: how far one scroll moves the part of the page the model reads. */
+    private fun scrollPage(up: Boolean) {
+        val p = page ?: return
+        val shift = ((if (cloud) LitePrompt.CLOUD_SCREEN_CHARS else LitePrompt.SCREEN_CHARS) * 0.8).toInt()
+        val end = maxOf(0, p.body.length - shift / 2)
+        pageOffset = if (up) maxOf(0, pageOffset - shift) else minOf(end, pageOffset + shift)
+    }
 
     /**
      * AG-1, phone test 11: the step budget or the time cap ran out without an answer. The model is asked once more,
@@ -276,6 +325,8 @@ class LiteAgent(
         if (stopped()) return stop()
         if (answer != null && answer.notes.isNotBlank()) notes = LitePrompt.cut(SecretMask.maskText(answer.notes.trim()), LitePrompt.NOTES_CHARS)
         val said = answer?.takeIf { it.kind == "done" }?.answer?.trim().orEmpty()
+        // AG-1, phone test 15: out of steps or time with the table found but not sent: Maya sends it (its card asks)
+        if (PriceTable.wanted(task) && !table.isEmpty() && finishTable(if (said.isNotEmpty()) QuickBudget.CUT_SHORT + said else "")) return
         when {
             said.isNotEmpty() -> finish(QuickBudget.CUT_SHORT + said)
             notes.isNotBlank() -> finish(QuickBudget.fromNotes(notes))
@@ -432,6 +483,7 @@ class LiteAgent(
             else sendScreenshot(x.getString("contact"), x.optString("text"))
             "add_row" -> addRow(x)
             "share_table" -> shareTable(x.getString("contact"), x.optString("title"), x.optString("text"))
+            "search_store" -> searchStore(x)
             else -> Outcome("Maya doesn't know that step.", failed = true)
         }
     }
@@ -470,7 +522,7 @@ class LiteAgent(
         page = LitePage.parse(r)
         sawApp = true
         return Outcome(READ_MARK + "Opened $url in Maya's own browser. The list below is the web page: use tap_text, tap " +
-            "(item number), type, scroll, back and open_url the same way. Never sign in, never add to cart or buy.")
+            "(item number), type, scroll, back and open_url the same way. Never sign in, never add to cart or buy." + storeList(page?.url))
     }
 
     // ------------------------------------------------------------------ PC-2, PC-4, phone test 12: the hidden screen
@@ -592,14 +644,22 @@ class LiteAgent(
                 plainStep(WEB_TYPE, JSONObject().put("ref", box.ref).put("text", x.getString("text"))
                     .put("submit", x.optBoolean("submit")))
             }
-            "scroll" -> plainStep(WEB_SCROLL, JSONObject().put("direction", if (x.optString("direction") == "up") "up" else "down"))
+            "scroll" -> {
+                val up = x.optString("direction") == "up"
+                val out = plainStep(WEB_SCROLL, JSONObject().put("direction", if (up) "up" else "down"))
+                if (!out.failed) {
+                    if (page?.url != pageUrl) shownNow() // (the window belongs to this page)
+                    scrollPage(up)
+                }
+                out
+            }
             "back" -> plainStep(WEB_BACK, JSONObject())
             "open_url" -> {
                 if (AppFinder.isStoreLink(x.getString("url"))) return null // (the phone's rules: Maya asks first)
                 val r = use(WEB_OPEN, JSONObject().put("url", app.maya.web.WebScripts.normalize(x.getString("url")) ?: x.getString("url")))
                 if (stepFailed(r)) Outcome(r, failed = true) else {
                     page = LitePage.parse(r)
-                    Outcome(READ_MARK + "Opened " + x.getString("url") + ".")
+                    Outcome(READ_MARK + "Opened " + x.getString("url") + "." + storeList(page?.url))
                 }
             }
             else -> null
@@ -1167,7 +1227,126 @@ class LiteAgent(
     /** The model's notes, with Maya's table so far for a price-table task (the model keeps it across steps). */
     private fun notesNow(): String? {
         val t = if (PriceTable.wanted(task)) table.summary(task) else ""
-        return listOf(notes.trim(), t).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+        val q = queue?.takeIf { !it.allDone }?.line().orEmpty()
+        return listOf(notes.trim(), t, q).filter { it.isNotBlank() }.joinToString("\n").ifBlank { null }
+    }
+
+    // ------------------------------------------------------------------ AG-1, phone test 15: research over stores
+
+    /**
+     * Opens the store's search page for the product in Maya's browser and reads its product cards itself (no
+     * scrolling by the model): the list (P1, P2…, best variant match first) shows above the page.
+     */
+    private fun searchStore(x: JSONObject): Outcome {
+        val key = StoreResearch.keyOf(x.optString("store")) ?: queue?.current()
+            ?: return Outcome("Name the store: Amazon, Flipkart, Croma, Reliance Digital, Apple Store or Google Shopping.", failed = true)
+        val q = x.optString("query").trim().ifEmpty { query }.ifEmpty { StoreResearch.query(task) }
+        if (q.isEmpty()) return Outcome("Say what to search for: search_store with \"query\".", failed = true)
+        if (query.isEmpty()) query = q
+        val url = StoreResearch.searchUrl(key, q)
+            ?: return Outcome("Maya has no search page for ${PriceTable.display(key)}: use open_url with its search address.", failed = true)
+        val r = use(WEB_OPEN, JSONObject().put("url", url))
+        if (stepFailed(r)) return Outcome(r + " (If it doesn't load after one more try, add_row with \"status\":\"page didn't load\".)", failed = true)
+        web = true
+        failedTaps = 0
+        page = LitePage.parse(r)
+        sawApp = true
+        return Outcome(READ_MARK + "Opened ${PriceTable.display(key)}'s search for \"$q\" in Maya's browser." + storeList(page?.url, key))
+    }
+
+    /**
+     * After a store's page opened in a price-table task: its product cards read from the page (web_products), ranked
+     * by the task's variant, shown above the page from now on. Its line for the step's result ("" for no store page).
+     */
+    private fun storeList(url: String?, known: String? = null): String {
+        if (queue == null && !PriceTable.wanted(task)) return ""
+        val key = known ?: StoreResearch.keyOfUrl(url) ?: return ""
+        val q = query.ifEmpty { StoreResearch.query(task) }.ifEmpty { return "" }
+        val r = use(WEB_PRODUCTS, JSONObject())
+        val listed = StoreResearch.rank(app.maya.web.ProductCards.parse(r).cards, q)
+        found[key] = listed
+        listStore = key
+        listUrl = page?.url
+        val best = listed.firstOrNull()
+        return when {
+            best == null -> " Maya found no matching product cards on it: look at the page once, or add_row \"not found\"."
+            best.match.exact -> " Maya listed ${listed.size} product${if (listed.size == 1) "" else "s"} above the page; ${best.id} is an exact match: add_row with \"pick\":\"${best.id}\"."
+            else -> " Maya listed ${listed.size} product${if (listed.size == 1) "" else "s"} above the page (no exact match; ${best.id} is the closest): pick one with add_row \"pick\"."
+        }
+    }
+
+    /** What the model is told after a store's row: the next store, or the send (or done) once every store has one. */
+    private fun nextLine(): String {
+        val q = queue ?: return ""
+        val next = q.current()
+        return when {
+            next != null -> " Next: ${PriceTable.display(next)} (search_store)."
+            PriceTable.wanted(task) && wantsSend(task) && !tableShared ->
+                " Every store has a row: now use share_table" + (StoreResearch.contact(task)?.let { " with \"$it\"" } ?: "") + "."
+            else -> " Every store has a row: use done."
+        }
+    }
+
+    /**
+     * After each step: it counts against the store in work. When that store used up its slice of steps or time (or
+     * the model keeps going round), Maya adds its exact match from the list if it has one, else marks it not found,
+     * and the model is told to go on with the next store.
+     */
+    private fun queueCheck(a: LitePrompt.Action, steps: MutableList<LitePrompt.Step>) {
+        val q = queue ?: return
+        if (a.kind == "add_row" || a.kind == "share_table" || a.kind == "done") return
+        val cur = q.current() ?: return
+        q.step(cur, stepNow)
+        if (!q.over(cur, stepNow) && !loops.stuck) return
+        val store = PriceTable.display(cur)
+        val best = found[cur]?.firstOrNull()?.takeIf { it.match.exact }
+        val said = if (best != null) {
+            table.put(PriceTable.Row(store, StoreResearch.product(best), best.card.price, LinkTidy.clean(best.card.href)))
+            q.finish(cur, best.card.price)
+            "Moving on: $store took its share of steps, so Maya added its exact match (${best.id}, ${best.card.price})."
+        } else {
+            if (table.all.none { StoreResearch.keyOf(it.store) == cur }) table.put(PriceTable.Row(store, "", "", "", PriceTable.NOT_FOUND))
+            q.finish(cur, PriceTable.NOT_FOUND)
+            "Moving on: $store took its share of steps without a row, so Maya marked it not found."
+        }
+        loops.reset()
+        emit(event("maya_step").put("text", said))
+        if (steps.isNotEmpty()) {
+            val last = steps.removeAt(steps.size - 1)
+            steps += last.copy(result = last.result + "\n" + said + nextLine())
+        }
+    }
+
+    /**
+     * AG-1, phone test 15: the model ended a price-table task (done, or out of steps or time) with stores never
+     * checked or without the send the task asks for. Those stores are marked "not checked", and the table goes to the
+     * contact the task names with share_table (Maya's own card asks the user first). False when there is nothing to
+     * do here (no table, or no contact named): the usual answer then.
+     */
+    private fun finishTable(answer: String): Boolean {
+        if (!PriceTable.wanted(task) || table.isEmpty()) return false
+        for (k in table.missingKeys(task)) {
+            table.put(PriceTable.Row(PriceTable.display(k), "", "", "", NOT_CHECKED))
+            queue?.finish(k, NOT_CHECKED)
+        }
+        if (!wantsSend(task) || tableShared) return false
+        val who = StoreResearch.contact(task) ?: return false
+        if (stopped()) {
+            stop()
+            return true
+        }
+        emit(event("maya_step").put("text", "Sending the table to $who…"))
+        val out = shareTable(who, "", "")
+        if (stopped()) {
+            stop()
+            return true
+        }
+        finish(when {
+            out.denied -> "Stopped: you said no."
+            out.failed -> answer.ifBlank { "I couldn't send the table: " + plain(out.text) }
+            else -> answer
+        })
+        return true
     }
 
     /** The task asks to send the table, it has rows, and it hasn't gone yet. */
@@ -1185,10 +1364,25 @@ class LiteAgent(
         val product = SecretMask.maskText(x.optString("product").trim()).take(140)
         val price = x.optString("price").trim()
         val status = x.optString("status").trim()
+        val key = StoreResearch.keyOf(store)
+        // AG-1, phone test 15: a product from Maya's list (read from the store's page): its name, price and link
+        val pick = x.optString("pick").trim()
+        if (pick.isNotEmpty() && !PriceTable.saysNotFound(status)) {
+            val list = (key?.let { found[it] } ?: listStore?.let { found[it] }).orEmpty()
+            val item = list.firstOrNull { it.id.equals(pick, ignoreCase = true) }
+                ?: return Outcome("Not added: there's no $pick in Maya's list for $store. Use an id from the newest list (P1, P2…), " +
+                    "or add_row with \"status\":\"not found\".", failed = true)
+            val link = LinkTidy.clean(item.card.href)
+            table.put(PriceTable.Row(store, StoreResearch.product(item), item.card.price, link))
+            key?.let { queue?.finish(it, item.card.price) }
+            return Outcome("Added to the table: $store – ${StoreResearch.product(item)} – ${item.card.price} – " +
+                link.ifEmpty { "no link" } + ". " + table.summary(task) + nextLine())
+        }
         if (price.isEmpty() || PriceTable.saysNotFound(status)) {
             val note = PriceTable.note(status)
             table.put(PriceTable.Row(store, "", "", "", note))
-            return Outcome("Added to the table: $store – $note. " + table.summary(task))
+            key?.let { queue?.finish(it, note) }
+            return Outcome("Added to the table: $store – $note. " + table.summary(task) + nextLine())
         }
         val pageText = if (web) page?.text.orEmpty() else lastRaw
         val shown = PriceText.onPage(price, pageText) ?: return Outcome("Not added: the page Maya read doesn't show the " +
@@ -1205,8 +1399,9 @@ class LiteAgent(
             if (link.isEmpty()) link = LinkTidy.clean(page?.url)
         }
         table.put(PriceTable.Row(store, product, shown, link))
+        key?.let { queue?.finish(it, shown) }
         return Outcome("Added to the table: $store – ${product.ifEmpty { "(no name)" }} – $shown – " +
-            link.ifEmpty { "no link (seen in an app)" } + said + ". " + table.summary(task))
+            link.ifEmpty { "no link (seen in an app)" } + said + ". " + table.summary(task) + nextLine())
     }
 
     /**
@@ -1468,8 +1663,14 @@ class LiteAgent(
         /** AG-1, phone test 14: the web address of an item on the page (MayaWeb, from the page itself). */
         const val WEB_LINK = "web_link"
 
+        /** AG-1, phone test 15: the product cards of a store's page, read by Maya (MayaWeb, ProductCards). */
+        const val WEB_PRODUCTS = "web_products"
+
         /** AG-1, phone test 14: draws Maya's price table as a picture, kept in Pictures/Maya (Tools). */
         const val TABLE_IMAGE = "save_table_image"
+
+        /** A store the run never got to (phone test 15): its row in the table. */
+        const val NOT_CHECKED = "not checked"
 
         /** AP-1, phone test 11: how many times a card that closed by itself is shown again (10 minutes cap it first). */
         private const val MAX_REASKS = 120

@@ -62,9 +62,17 @@ object QuickBudget {
     @JvmStatic
     fun places(task: String): Set<String> = PLACES.filterValues { it.containsMatchIn(task) }.keys
 
-    /** Does the task name several apps, stores or sites (or compare across a list of them)? */
+    /** The places this task names, in the order the task names them (phone test 15: the stores' queue). */
     @JvmStatic
-    fun several(task: String): Boolean = places(task).size >= 2 || LIST.containsMatchIn(task)
+    fun placesInOrder(task: String): List<String> = PLACES.mapNotNull { (k, r) -> r.find(task)?.let { k to it.range.first } }
+        .sortedBy { it.second }.map { it.first }
+
+    /**
+     * Does the task name several apps, stores or sites (or compare across a list of them)? Phone test 15: also "the
+     * leading e-commerce stores" or "compare prices" with no store named (StoreResearch picks the stores then).
+     */
+    @JvmStatic
+    fun several(task: String): Boolean = places(task).size >= 2 || LIST.containsMatchIn(task) || StoreResearch.leading(task)
 
     /** The step budget for this task. */
     @JvmStatic

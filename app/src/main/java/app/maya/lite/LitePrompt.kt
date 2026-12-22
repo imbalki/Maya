@@ -105,13 +105,16 @@ Actions:
     private const val CLOUD_SCREENSHOT = """{"action":"screenshot"} saves a screenshot of the screen now in the phone's Pictures
 {"action":"send_screenshot","contact":"Asha","text":"short note"} takes a screenshot of the screen now and sends it on WhatsApp"""
     // AG-1, phone test 14: Maya's own price table (prices checked on the page, links from the page) and its send
-    private const val CLOUD_TABLE = """{"action":"add_row","store":"Amazon","product":"Apple MacBook Pro M5 48GB 1TB","price":"₹2,49,900","id":34} adds a store's row to Maya's price table: the price exactly as the page shows it; id = the number of the product's link on the page (Maya reads its web address from the page)
+    private const val CLOUD_TABLE = """{"action":"search_store","store":"Flipkart"} opens the store's search for the product in Maya's browser; Maya reads the product cards and lists them above the page (P1, P2…: name, price, how it matches), best match first
+{"action":"add_row","store":"Flipkart","pick":"P1"} adds that product from Maya's list (its name, price and link come from the page)
+{"action":"add_row","store":"Amazon","product":"Apple MacBook Pro M5 48GB 1TB","price":"₹2,49,900","id":34} adds a store's row to Maya's price table: the price exactly as the page shows it; id = the number of the product's link on the page (Maya reads its web address from the page)
 {"action":"add_row","store":"Croma","status":"not found"} a store without the product (or "page didn't load")"""
     private const val CLOUD_TABLE_SHARE = """{"action":"share_table","contact":"Asha","title":"MacBook Pro M5 prices"} sends Maya's table on WhatsApp: a message with every row and its full link, then a picture of the table"""
-    private const val RULE_TABLE = """- Price table: open each store's search page with open_url (Maya's browser gives each product's link, an app doesn't).
-  Find the product that matches, then add_row with its price exactly as the page shows it and the id of its link.
-  Never write a price you didn't see on the page. A store without it, or whose page doesn't load after one retry: add_row
-  with "status":"not found" (or "page didn't load") and go on. One add_row per store; Maya keeps the table for you.
+    private const val RULE_TABLE = """- Price table: take the stores one at a time, in the order of Maya's notes. For each: search_store, then add_row with
+  "pick" for the product in Maya's list that matches the task (an exact match first, else the closest: Maya notes what
+  differs). Don't scroll through results to find prices: Maya's list is read from the page. If the list has nothing
+  that fits, look at the page once (scroll at most twice), then add_row with "status":"not found" (or "page didn't load").
+  Never write a price or a link yourself. One add_row per store; each store gets about 15 steps, then Maya moves on.
   When every store has a row, use done; Maya puts its table in your answer."""
     private const val RULE_TABLE_SHARE = """- To send the table, use share_table once (after every store has a row): it sends the links and a picture of the
   table, which is the screenshot of the table. Don't use send_screenshot or whatsapp for it. Then use done."""
@@ -261,6 +264,8 @@ Rules:
         "screenshot", "send_screenshot",
         // AG-1, phone test 14: Maya's price table, and its send on WhatsApp
         "add_row", "share_table",
+        // AG-1, phone test 15: a store's search, read by Maya (its product list)
+        "search_store",
     )
 
     /** Other words small models use for an action. */
@@ -289,6 +294,8 @@ Rules:
         "add_to_table" to "add_row", "note_price" to "add_row", "row" to "add_row", "addrow" to "add_row",
         "send_table" to "share_table", "whatsapp_table" to "share_table", "share_prices" to "share_table",
         "send_prices" to "share_table", "sharetable" to "share_table", "send_price_table" to "share_table",
+        "store_search" to "search_store", "search_shop" to "search_store", "open_store" to "search_store",
+        "read_store" to "search_store", "shop_search" to "search_store", "searchstore" to "search_store", "check_store" to "search_store",
         "finish" to "done", "answer" to "done", "reply" to "done", "final" to "done", "end" to "done",
     )
 
@@ -415,11 +422,19 @@ Rules:
                     str(o, "product", "item", "title", "name")?.let { a.put("product", it) }
                     str(o, "price", "cost", "amount")?.let { a.put("price", it) }
                     int(o, "id", "link_id", "item_id", "link", "element", "ref")?.let { a.put("id", it) }
+                    // AG-1, phone test 15: a product of Maya's list ("P2", or 2)
+                    (str(o, "pick", "product_id", "choice", "option") ?: str(o, "id")?.takeIf { Regex("(?i)^p\\d+$").matches(it) })
+                        ?.let { v -> a.put("pick", if (Regex("^\\d+$").matches(v)) "P$v" else v.uppercase()) }
                     val status = str(o, "status", "note", "why", "result")
                     if (status != null) a.put("status", status)
                     else if (o.optBoolean("not_found") || o.optBoolean("notfound")) a.put("status", PriceTable.NOT_FOUND)
                     Action(kd, a)
                 }
+            }
+            "search_store" -> (str(o, "store", "shop", "site", "name", "where") ?: only)?.takeIf { it.isNotBlank() }?.let {
+                a.put("store", it)
+                str(o, "query", "product", "text", "search", "q")?.let { q -> a.put("query", q) }
+                Action(kd, a)
             }
             "share_table" -> {
                 val to = str(o, "contact", "to", "name", "number", "phone", "recipient", "who") ?: only

@@ -41,6 +41,13 @@ class LoopGuard(private val limit: Int = 3) {
         return SAME_SCREEN
     }
 
+    /** AG-1, phone test 15: the run moved on to the next store: the loops so far no longer count. */
+    fun reset() {
+        nudges = 0
+        sameScreens = 0
+        lastScreen = null
+    }
+
     /** Many loops: the run should give its answer now. */
     val stuck: Boolean get() = nudges >= STUCK
 

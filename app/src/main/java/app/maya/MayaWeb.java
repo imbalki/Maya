@@ -67,6 +67,8 @@ final class MayaWeb {
         t.put(Tools.tool("web_scroll", "Scroll the page in Maya's built-in browser.", Tools.props().put("direction",
                 new JSONObject().put("type", "string").put("enum", new org.json.JSONArray().put("down").put("up"))), "direction"));
         t.put(Tools.tool("web_back", "Go back a page in Maya's built-in browser.", Tools.props()));
+        t.put(Tools.tool("web_products", "The products on a shop's search page in Maya's built-in browser (each card's "
+                + "name, price and link, read from the page), as JSON.", Tools.props()));
         t.put(Tools.tool("web_link", "The web address of an item on the page in Maya's built-in browser (a product's link), "
                 + "by its number from web_read.", Tools.props().put("ref", Tools.intProp("The item's number")), "ref"));
     }
@@ -87,6 +89,7 @@ final class MayaWeb {
                     case "web_scroll": return scroll(c, "up".equals(a.optString("direction")), visible);
                     case "web_back": return back(c, visible);
                     case "web_link": return link(c, a.optInt("ref", -1), visible);
+                    case "web_products": return products(c, visible);
                     default: return "ERROR: Maya's browser has no step called " + name + ".";
                 }
             } catch (InterruptedException e) {
@@ -178,6 +181,38 @@ final class MayaWeb {
         if (ref < 0) return "Give the item's number from the page.";
         ensure(c, visible, true);
         return WebScripts.linkAnswer(ref, js(WebScripts.link(ref), 8000));
+    }
+
+    /**
+     * AG-1, phone test 15: the product cards of the page (ProductCards.SCRIPT: name, price, absolute link, as small
+     * HTML pieces in JSON), read once the page has settled; a page that shows few cards yet is scrolled once to load
+     * more, then back to the top. The JSON, or why there is none.
+     */
+    private static String products(Context c, boolean visible) throws Exception {
+        ensure(c, visible, true);
+        waitLoad(15_000);
+        settle(6000);
+        closePopups();
+        String json = js(app.maya.web.ProductCards.SCRIPT, 20_000);
+        if (json == null || cardCount(json) < 3) {
+            js(WebScripts.SCROLL_DOWN, 5000);
+            Thread.sleep(1500);
+            String again = js(app.maya.web.ProductCards.SCRIPT, 20_000);
+            js("(function(){window.scrollTo(0,0);return 'OK';})()", 5000);
+            if (again != null && cardCount(again) > cardCount(json)) json = again;
+        }
+        if (json == null) return "Couldn't read the products on this page. Read the page instead.";
+        return json;
+    }
+
+    private static int cardCount(String json) {
+        if (json == null) return -1;
+        try {
+            org.json.JSONArray a = new JSONObject(json).optJSONArray("cards");
+            return a == null ? 0 : a.length();
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     private static String scroll(Context c, boolean up, boolean visible) throws Exception {
