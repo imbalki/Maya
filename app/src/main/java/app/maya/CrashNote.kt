@@ -62,7 +62,10 @@ object CrashNote {
     /** The first frame in Maya's own code (app.maya), not this handler's. */
     @JvmStatic
     fun appFrame(frames: Array<StackTraceElement>?): StackTraceElement? =
-        frames?.firstOrNull { it.className.startsWith("app.maya.") && !it.className.startsWith("app.maya.CrashNote") }
+        frames?.firstOrNull {
+            it.className.startsWith("app.maya.") && it.className != "app.maya.CrashNote" &&
+                !it.className.startsWith("app.maya.CrashNote$")
+        }
 
     /** "Planner.parse" (a Kotlin lambda's or inner class's own name stripped to its class). */
     @JvmStatic
