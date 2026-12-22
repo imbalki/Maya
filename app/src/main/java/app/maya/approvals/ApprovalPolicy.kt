@@ -334,7 +334,8 @@ class ApprovalPolicy @JvmOverloads constructor(
      * name and numbers, once contacts can be read.
      */
     private fun migrate() {
-        if (migrated || book == null || !runCatching { book.ready() }.getOrDefault(false)) return
+        val b = book ?: return
+        if (migrated || !runCatching { b.ready() }.getOrDefault(false)) return
         migrated = true
         for (r in store.all()) {
             if (!ContactFix.needsFix(r)) continue
