@@ -1,7 +1,9 @@
 package app.maya.lite
 
+import app.maya.approvals.TaskIntent
 import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * AG-1, phone test 9: one read of the screen (the text Maya's read_screen tool gives), as items the light helper can
@@ -77,7 +79,23 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
      * "SIM 1" under the icon and says "Send SMS" only in the description.
      */
     fun sendButton(): Item? = usable.filter { isSend(it) }
-        .maxByOrNull { score(it) }
+        .maxWithOrNull(compareBy<Item>({ score(it) }, { it.y }))
+        ?: composeRowSend()
+
+    /**
+     * AP-1, phone test 15 (an SMS task typed the words, found no Send by its words, and the call icon in Messages' top
+     * bar was tapped): the button beside the compose box when it has no telling words (an icon, or only "SMS", "RCS",
+     * "SIM 1"): in the box's row, to its right, clickable, never a call button, never one in a bar above the box.
+     */
+    private fun composeRowSend(): Item? {
+        val box = usable.filter { it.editable && "hint" !in it.flags && it.text.isNotBlank() }
+            .let { b -> b.firstOrNull { "focused" in it.flags } ?: b.lastOrNull() } ?: return null
+        return usable.filter {
+            it.clickable && !it.editable && it.window == box.window && it.x > box.x && abs(it.y - box.y) <= ROW_PX &&
+                !callLike(it) && (it.label.isEmpty() || TRANSPORT.matches(norm(it.text)) && (it.desc.isEmpty() || isSend(it))) &&
+                !NOT_SEND.containsMatchIn(norm(it.text + " " + it.desc))
+        }.maxByOrNull { it.x }
+    }
 
     /** The dialer's call button (Call, Dial, Voice call), or null. */
     fun callButton(): Item? = usable.filter { !it.editable && isCall(it) }
@@ -151,16 +169,29 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
         private val ITEM = Regex("""^(\s*)\[(\d+)]\s+(\S+)(.*?)\s@(-?\d+),(-?\d+)(?:\s\{([^}]*)\})?(\s\(covered by .*\))?\s*$""")
         private val HEADER = Regex("""^##\s+(\S+)\s+window(?:\s+\[([^\]]+)])?(?:\s+"(.*?)")?(.*)$""")
         private val UNREADABLE = Regex("""^##\s+App window(?:\s+"(.*?)")?.*can't read this window.*$""")
+        // phone test 15: also how it goes and the SIM ("Send RCS message with SIM 1", "Send encrypted message via Jio")
         private val SEND = Regex(
-            """^(send|send (sms|mms|text|message|text message|rcs message|chat message|encrypted message|end-to-end encrypted message)|""" +
-                """send( (sms|mms|message))? (via|with|from|using) .{1,24}|sms senden|enviar|envoyer|invia)$""",
+            """^(send( (an?|the|your))?( end-to-end)?( encrypted)?( (sms|mms|rcs|chat|text|whatsapp))*( (message|text message|text|sms|mms|rcs))?""" +
+                """( (via|with|from|using|to) .{1,30})?|sms senden|enviar|envoyer|invia)$""",
         )
+        /** What Messages prints under its send icon instead of a name: how it goes, or the SIM. */
+        private val TRANSPORT = Regex("""^(|sms|mms|rcs|chat|text|sim ?\d|\d)$""")
+        /** Buttons beside a compose box that send nothing. */
+        private val NOT_SEND = Regex("""(attach|emoji|sticker|gif|camera|gallery|photo|media|mic|voice|record|audio|plus|more|add|""" +
+            """keyboard|location|contact|expand|collapse|back|navigate|cancel|close|delete|clear|search|menu|option|schedule)""")
+        /** How far from the box's centre (pixels, up or down) its row's buttons' centres are. */
+        private const val ROW_PX = 150
         private val END_CALL = Regex("""^(end call|end|hang up|end the call|disconnect|decline|end voice call)$""")
         private val CALL = Regex("""^(call|dial|voice call|audio call|make a call|call button|place call|dial button)$""")
 
         /** AG-1, phone test 12: an item that sends a message (its text or its description says so). */
         @JvmStatic
-        fun isSend(it: Item): Boolean = !it.editable && (SEND.matches(norm(it.text)) || SEND.matches(norm(it.desc)))
+        fun isSend(it: Item): Boolean = !it.editable && !callLike(it) && (SEND.matches(norm(it.text)) || SEND.matches(norm(it.desc)))
+
+        /** AP-1, phone test 15: an item that looks like a call button (Call, Voice call, Video call, Dial, Phone). */
+        @JvmStatic
+        fun callLike(it: Item): Boolean =
+            TaskIntent.callLike(app.maya.approvals.UiNode(text = it.text, desc = it.desc, editable = it.editable))
 
         /** AG-1, phone test 12: an item that places a call. */
         @JvmStatic

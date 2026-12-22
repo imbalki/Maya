@@ -8,6 +8,7 @@ import app.maya.approvals.CommitGuard;
 import app.maya.lite.SecretMask;
 import app.maya.approvals.CommitKind;
 import app.maya.approvals.Refusals;
+import app.maya.approvals.TaskIntent;
 import app.maya.run.RunStop;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
@@ -959,6 +960,9 @@ final class Tools {
     /** phone_shell (issue #22): a command line on the phone itself, through background mode's helper. */
     private String phoneShell(JSONObject a) throws Exception {
         String chat = McpServer.CALLER_CHAT.get();
+        // AP-1, phone test 15: a text task places no call, by a shell command either (am start -a …CALL, tel:)
+        String noCall = TaskIntent.callCommand(a.optString("command")) ? TaskIntent.callRefusal(currentTask()) : null;
+        if (noCall != null) return noCall;
         if (ruleRun()) return "Not available in a notification rule's run. Tell the user what's needed instead.";
         if (!Prefs.phoneShell(svc) || !Background.setUp(svc)) {
             return "Phone commands are off. Only the user turns them on: Settings → Background mode → Phone commands "
@@ -1999,6 +2003,22 @@ final class Tools {
         return Computers.run(svc, m, command, timeout);
     }
 
+    /**
+     * AP-1, phone test 15: the task the calling chat works on now: the quick helper's own task (TaskIntent), else the
+     * chat's newest request from the user; null outside a chat.
+     */
+    private String currentTask() {
+        String chat = McpServer.CALLER_CHAT.get();
+        if (chat == null) return null;
+        String t = TaskIntent.task(chat);
+        if (t != null) return t;
+        try {
+            return ChatHub.get(svc).latestRequest(chat);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     /** Whose noted steps these are: the chat's, or the session's outside Maya (each computer and the terminal apart). */
     private static String noteKey() {
         String chat = McpServer.CALLER_CHAT.get();
@@ -2809,6 +2829,14 @@ final class Tools {
      * it isn't one, null when it may go ahead, else why it didn't happen.
      */
     private String commitGuard(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) throws InterruptedException {
+        // AP-1, phone test 15 (an SMS task typed the words and then tapped the call icon in Messages' top bar, and the
+        // contact's Always for calls let it call): in a text task a tap on a call button never happens
+        String task = currentTask();
+        for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
+            if (n == null || Guard.isMaya(n) || onKeyboard(n)) continue;
+            String no = TaskIntent.tapRefusal(task, Guard.targetNodes(n));
+            if (no != null) return no;
+        }
         // phone test 11: the keyboard's own Enter or Send key, while a messaging app's box has the focus, sends the
         // message as Enter would: the same card (an unnamed key is not taken for Enter)
         for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{target, hit}) {
@@ -2854,10 +2882,15 @@ final class Tools {
         app.maya.approvals.ApprovalRequest req = Approvals.forCommit(c.getKind(), c.getApp(), c.getRecipient());
         String contact = req == null ? null : c.getRecipient();
         boolean isCall = c.getKind() == CommitKind.CALL;
+        // AP-1, AP-6, phone test 15: a call in a text task never happens; a call the task didn't ask for always gets
+        // the card (the contact's Always for calls counts only when the task is a call; an SMS Always never calls)
+        TaskIntent.CallRule callRule = isCall ? TaskIntent.callRule(currentTask()) : TaskIntent.CallRule.RULES;
+        if (callRule == TaskIntent.CallRule.REFUSE) return TaskIntent.REFUSE_CALL;
+        boolean cardOnly = callRule == TaskIntent.CallRule.CARD;
         if (req != null) {
             Decision d = Approvals.policy(svc).decide(req);
             if (d == Decision.BLOCK) return isCall ? neverCall(contact) : neverText(contact);
-            if (d == Decision.ALLOW) {
+            if (d == Decision.ALLOW && !cardOnly) {
                 noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.card_note_contact_always_used, contact));
                 return null;
             }
@@ -2868,7 +2901,7 @@ final class Tools {
         if (send && c.getKind() == CommitKind.SEND_TEXT && Guard.takePictureApproval(c.getApp())) return null;
         // a send whose words Maya can't read gets a card: an earlier OK can't be matched to it
         boolean known = !send || (words != null && !words.trim().isEmpty());
-        if (known && Guard.takeApproval(send, send ? words : null, !send)) return null;
+        if (known && !cardOnly && Guard.takeApproval(send, send ? words : null, !send)) return null;
         String summary = c.summary(frontName());
         CARD_SHOWN.set(true);
         String answer = ask(summary, c.getKind() == CommitKind.SEND_TEXT, summary, contact);
@@ -3864,6 +3897,9 @@ final class Tools {
     }
 
     private String openUrl(String url) throws InterruptedException {
+        // AP-1, phone test 15: a text task opens no tel: link or call intent (the dialer, then its Call button)
+        String noCall = TaskIntent.callUrl(url) ? TaskIntent.callRefusal(currentTask()) : null;
+        if (noCall != null) return noCall;
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         // AG-9, phone test 11: a Play Store link opens in the Play Store itself, never Android's chooser (F-Droid and
         // other stores take market:// links too, and the install went nowhere)

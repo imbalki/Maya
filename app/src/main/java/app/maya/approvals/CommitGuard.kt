@@ -203,6 +203,10 @@ object CommitGuard {
     private val CALL_PREFIX = Regex("""(?iu)^(?:call|dial|voice call|video call|audio call|start voice call with|start video call with)\s+""")
     private val NUMBER_TYPE = Regex("""(?iu)^(?:mobile|work|home|main|other|phone|landline|office)\s+""")
 
+    /** A call button's label ("Call", "Video call", "Call Asha"), for [TaskIntent]. */
+    @JvmStatic
+    fun isCallLabel(s: String): Boolean = callLabel(s)
+
     private fun callLabel(s: String): Boolean {
         val l = s.trim()
         if (CALL_WORD.matches(l)) return true
@@ -270,6 +274,8 @@ object CommitGuard {
      */
     private fun messagingSend(kind: AppKind, target: List<UiNode>, screen: List<UiNode>, typed: String?): Boolean {
         if (kind != AppKind.SMS && kind != AppKind.CHAT && kind != AppKind.EMAIL) return false
+        // phone test 15 (an SMS task called the contact): a call button (Call, Voice call, an id with call/dial) is never Send
+        if (TaskIntent.callLike(target)) return false
         val long = target.flatMap { longLabels(it) }
         if (long.any { SEND_TRANSPORT.containsMatchIn(it) }) return true
         // a suggested reply under the last message: one tap sends it (Google Messages)
@@ -281,10 +287,18 @@ object CommitGuard {
         val ids = target.mapNotNull { idTail(it) }
         if (ids.any { NOT_SEND.containsMatchIn(it.replace('_', ' ')) }) return false
         if (long.isNotEmpty() && !long.all { TRANSPORT_TAG.matches(it) }) return false
-        // an icon with no words (or only "RCS", "SMS", "1"): the one in the compose box's row sends
+        // an icon with no words (or only "RCS", "SMS", "1"): only the one in the compose box's row sends. Phone test 15:
+        // never an icon in the top bar or the toolbar (the call icon there), and never one whose place Maya can't tell
         val box = screen.filter { it.editable && !it.showingHint && !it.text.isNullOrBlank() }.let { b -> b.firstOrNull { it.focused } ?: b.lastOrNull() }
         val top = target.firstOrNull { it.clickable }?.top ?: target.first().top
-        return box == null || box.top < 0 || top < 0 || top >= box.top - ROW_SLACK
+        return inComposeRow(top, box)
+    }
+
+    /** Phone test 15: is a button whose top edge is [top] in the compose [box]'s row (beside it, not in a bar above)? */
+    @JvmStatic
+    fun inComposeRow(top: Int, box: UiNode?): Boolean {
+        if (box == null || box.top < 0 || top < 0) return false
+        return top >= box.top - ROW_SLACK && top <= box.top + ROW_BELOW
     }
 
     /** Ids of suggested-reply chips, which send their words at one tap. */
@@ -293,6 +307,9 @@ object CommitGuard {
 
     /** How far above a compose box's top edge its row's buttons may start (pixels: a tall icon beside a one-line box). */
     private const val ROW_SLACK = 160
+
+    /** How far below a compose box's top edge its row's buttons may start (a box of several lines, its Send at the bottom). */
+    private const val ROW_BELOW = 600
 
     /**
      * Does a tap on this button commit something? target: the node the tap lands on, the button it belongs to and
@@ -319,7 +336,12 @@ object CommitGuard {
 
         // 2. send, call, post: by the button alone (a chat about money isn't a pay screen)
         val typed = draft(screen)
-        val sends = words.any { sendLabel(it) } || ids.any { SEND_ID.containsMatchIn(it) }
+        val namedSend = words.any { sendLabel(it) } || ids.any { SEND_ID.containsMatchIn(it) }
+        // phone test 15 (an SMS task tapped the call icon in Messages' top bar and called): a call button is a call,
+        // never a send, in a messaging or phone app also when its only sign is its id or an icon's name
+        if (!namedSend && (kind == AppKind.SMS || kind == AppKind.CHAT || kind == AppKind.DIALER) && TaskIntent.callLike(target))
+            return Commit(CommitKind.CALL, pkg, recipient(CommitKind.CALL, screen), null, label)
+        val sends = namedSend
                 || (typed != null && words.any { REPLY.containsMatchIn(it) })
                 || messagingSend(kind, target, screen, typed)
         if (sends) {

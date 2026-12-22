@@ -100,7 +100,15 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
         val never = if (kind == CommsKind.CALL) "BLOCKED by Maya: the user chose never to call \u201c$name\u201d. Nothing was called. " +
             "Only they can change it, in Maya's Settings."
         else "BLOCKED by Maya: the user chose never to text \u201c$name\u201d. Nothing was sent. Only they can change it, in Maya's Settings."
-        when (policy.decide(req)) {
+        // AP-1, AP-6, phone test 15: a call in a text task never happens; a call's Always counts only when the task
+        // itself asks for a call (any other call gets the card)
+        val callRule = if (kind == CommsKind.CALL) app.maya.approvals.TaskIntent.callRule(app.maya.approvals.TaskIntent.task(session))
+        else app.maya.approvals.TaskIntent.CallRule.RULES
+        if (callRule == app.maya.approvals.TaskIntent.CallRule.REFUSE) return Direct(Direct.Status.DENIED, app.maya.approvals.TaskIntent.REFUSE_CALL)
+        val decision = policy.decide(req).let {
+            if (it == Decision.ALLOW && callRule == app.maya.approvals.TaskIntent.CallRule.CARD) Decision.ASK else it
+        }
+        when (decision) {
             Decision.BLOCK -> return Direct(Direct.Status.DENIED, never)
             Decision.ALLOW -> { // their Always for this contact
                 asCaller(session) { Guard.approved(card) }
@@ -201,6 +209,8 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
     private val handles = java.util.concurrent.ConcurrentHashMap<String, PhoneAccountHandle>()
 
     override fun directCall(session: String, label: String, number: String, sim: String?): Direct {
+        // AP-1, phone test 15: never from a text task, whatever was approved
+        app.maya.approvals.TaskIntent.callRefusal(app.maya.approvals.TaskIntent.task(session))?.let { return Direct(Direct.Status.DENIED, it) }
         if (c.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) return Direct(Direct.Status.NO_PERMISSION)
         if (RunStop.isStopped(session)) return Direct(Direct.Status.DENIED, RunStop.STOPPED)
         val uri = Uri.fromParts("tel", number, null)

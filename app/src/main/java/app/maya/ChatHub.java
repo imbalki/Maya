@@ -2397,6 +2397,21 @@ final class ChatHub {
         return s != null ? s.approvals : "";
     }
 
+    /**
+     * AP-1, phone test 15: the user's newest request in this chat (any thread: a snapshot of its messages), so a tool
+     * can tell a text task from a call; or null.
+     */
+    String latestRequest(String chat) {
+        Sessions.Session s = byId(chat);
+        if (s == null) return null;
+        Object[] all = s.messages.toArray();
+        for (int i = all.length - 1; i >= 0; i--) {
+            Sessions.Msg m = (Sessions.Msg) all[i];
+            if (m != null && m.kind == Bubble.Kind.USER) return m.text;
+        }
+        return null;
+    }
+
     /** The chat with this id, for a tool's thread (a copy of the list: it changes on the main thread); or null. */
     private Sessions.Session byId(String chat) {
         if (chat == null) return null;

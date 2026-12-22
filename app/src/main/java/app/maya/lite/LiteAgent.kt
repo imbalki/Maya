@@ -1,6 +1,7 @@
 package app.maya.lite
 
 import app.maya.approvals.ApprovalAlertState
+import app.maya.approvals.TaskIntent
 import app.maya.run.RunStop
 import app.maya.run.ScreenGate
 import org.json.JSONArray
@@ -143,6 +144,9 @@ class LiteAgent(
 
     fun run(task: String, earlier: String, note: String? = null) {
         this.task = task
+        // AP-1, phone test 15: Maya's tools know what this task asks for (a text never calls; a call's Always counts
+        // only when the task is a call)
+        TaskIntent.begin(session, task)
         keep = PhoneMask.numbersIn(task)
         // AG-1, phone test 15: a price table over stores is researched store by store, each with its slice
         if (PriceTable.wanted(task)) {
@@ -624,6 +628,8 @@ class LiteAgent(
      * opens in Maya's own browser, never the phone's browser app. Other links (tel:, smsto:…) go to the phone.
      */
     private fun openUrl(url: String): Outcome {
+        // AP-1, phone test 15: nor opens a tel: link or a call intent
+        if (TaskIntent.callUrl(url)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
         if (AppFinder.isStoreLink(url)) {
             return Outcome("Not opened: Maya installs apps only after asking the user. Use open_app with the app's name; " +
                 "if it isn't on the phone, Maya asks them (Install / Use the web version / Cancel).", failed = true)
@@ -1091,6 +1097,8 @@ class LiteAgent(
      * that fails for any reason but the user's no, once more at its centre, as a finger does.
      */
     private fun tapItem(item: LiteScreen.Item): Outcome {
+        // AP-1, phone test 15: a text task never taps a call button (Guard refuses it too, whatever Always says)
+        if (LiteScreen.callLike(item)) TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
         val r = use(QuickTools.TAP, JSONObject().put("element", item.id))
         if (userSaidNo(r)) return Outcome(r, denied = true)
         if (!tapFailed(r)) return Outcome(r)
@@ -1105,6 +1113,8 @@ class LiteAgent(
      * with the number and its Call button (covered by the OK just given).
      */
     private fun call(contact: String): Outcome {
+        // AP-1, phone test 15: a text task places no call
+        TaskIntent.callRefusal(task)?.let { return Outcome(it, failed = true) }
         val who = resolve(contact) ?: return notFound(contact)
         who.stop?.let { return it }
         lastWho = who.label
@@ -2003,6 +2013,7 @@ class LiteAgent(
                         { RunStop.isStopped(session) }, phone = phone).run(task, earlier, note)
                 } finally {
                     running.remove(session, Thread.currentThread())
+                    TaskIntent.end(session)
                 }
             }, "maya-lite-$session")
             running[session] = thread
@@ -2035,6 +2046,7 @@ class LiteAgent(
                     clock.finished(if (RunStop.isStopped(session)) "stopped" else "ended")
                 } finally {
                     running.remove(session, Thread.currentThread())
+                    TaskIntent.end(session)
                 }
             }, "maya-quick-$session")
             running[session] = thread
