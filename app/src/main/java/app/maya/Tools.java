@@ -2851,6 +2851,10 @@ final class Tools {
             // the contact's details, info or profile, nor the Contacts app
             no = app.maya.lite.MessageGuard.detailsRefusal(task, str(n.getPackageName()), Guard.targetNodes(n));
             if (no != null) return no;
+            // AP-1, phone test 18 (after the SMS went, Send turned into a microphone and Maya asked to tap it): a text
+            // task never taps a microphone, voice-record, attach, emoji or camera button in a messaging app
+            no = app.maya.lite.SentState.extraRefusal(task, str(n.getPackageName()), Guard.targetNodes(n));
+            if (no != null) return no;
         }
         // phone test 11: the keyboard's own Enter or Send key, while a messaging app's box has the focus, sends the
         // message as Enter would: the same card (an unnamed key is not taken for Enter)
