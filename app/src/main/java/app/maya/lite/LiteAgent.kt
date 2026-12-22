@@ -2480,6 +2480,9 @@ class LiteAgent(
         /** (An outcome's text starts with it when its step read the screen at its end: not read twice. Never shown.) */
         private const val READ_MARK = "\u200B"
 
+        /** Phone test 18: reads of WhatsApp's chat while it opens, before Maya says it found no box. */
+        private const val WA_READS = 4
+
         /** A tool's answer that means the step didn't happen. */
         @JvmStatic
         fun stepFailed(r: String): Boolean {
