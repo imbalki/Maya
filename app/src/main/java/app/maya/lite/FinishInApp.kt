@@ -42,7 +42,89 @@ object FinishInApp {
 
     /** What the helper is told when its answer isn't on the app's screen. */
     const val NOT_SHOWN = "Not finished: the app doesn't show this result. Press the button that finishes it in the " +
-        "app (= in Calculator, or Send, Save, Done), then read the result from the screen and use done with it."
+        "app (= in Calculator, or Send, Save, Done), then read the result from the screen and use done with it. " +
+        "In Calculator that is the \"=\" key (labelled = or \"equals\"); the small grey line under the sum is only a preview."
+
+    // ------------------------------------------------------------ AG-1, phone test 15: "=" really pressed
+
+    private val EQUALS = setOf("=", "equals", "equal", "equal to", "equals sign", "result")
+    private val CALC_INPUT = Regex("^(\\d+|[×xX*÷/+−\\-.,%()]|plus|minus|multiply|times|divide|divided by|point|decimal point|percent)$")
+
+    /** Is this item a calculator's "=" key (its label, or its description "equals")? */
+    @JvmStatic
+    fun isEquals(item: LiteScreen.Item): Boolean = !item.editable &&
+        (item.text.trim() == "=" || item.desc.trim() == "=" || LiteScreen.norm(item.text) in EQUALS || LiteScreen.norm(item.desc) in EQUALS)
+
+    /** Is this item a digit or an operator key (what makes the sum, before "=")? */
+    @JvmStatic
+    fun isCalcInput(item: LiteScreen.Item): Boolean = !item.editable && !isEquals(item) &&
+        (CALC_INPUT.matches(item.text.trim()) || CALC_INPUT.matches(LiteScreen.norm(item.desc)))
+
+    /**
+     * Phone test 15: Calculator answered from its small live preview ("shows 391") while "=" was never pressed. A done
+     * for a calculation is taken only after "=" was pressed since the last key of the sum.
+     */
+    const val NO_EQUALS = "Not finished: you haven't pressed \"=\" yet. The small grey number under the sum is only a " +
+        "preview, not the result. Press the \"=\" key (labelled = or \"equals\"), then read the result from the main " +
+        "display and use done with it."
+
+    /** The answer when the helper still answers without pressing "=". */
+    const val NO_EQUALS_ANSWER = "I typed the sum in the calculator, but \"=\" was never pressed, so the app didn't show " +
+        "the result and I won't give an answer of my own."
+
+    /**
+     * Other labels a calculator's key goes by: the model writes ×, x or *, a calculator shows × with the description
+     * "multiply", and so on. The label itself comes first.
+     */
+    @JvmStatic
+    fun keyLabels(key: String): List<String> {
+        val k = key.trim()
+        val more = when (k.lowercase()) {
+            "×", "x", "*", "multiply", "times" -> listOf("×", "multiply", "times", "*", "x")
+            "÷", "/", "divide" -> listOf("÷", "divide", "divided by", "/")
+            "-", "−", "minus", "subtract" -> listOf("−", "-", "minus", "subtract")
+            "+", "plus", "add" -> listOf("+", "plus", "add")
+            "=", "equals", "equal" -> listOf("=", "equals", "equal")
+            ".", ",", "point", "decimal" -> listOf("point", "decimal point", "decimal", ".", ",")
+            "%", "percent" -> listOf("%", "percent")
+            "c", "ac", "clear", "all clear" -> listOf("AC", "C", "clear", "all clear")
+            "⌫", "del", "delete", "backspace" -> listOf("backspace", "delete", "del", "⌫")
+            else -> emptyList()
+        }
+        return (listOf(k) + more).distinct()
+    }
+
+    /** The key to tap for [key] on [screen] (its label, else another name it goes by), or null. */
+    @JvmStatic
+    fun keyItem(screen: LiteScreen, key: String): LiteScreen.Item? {
+        for (l in keyLabels(key)) {
+            // (punctuation keys: norm() trims "." and ",", so they are matched as they are written)
+            screen.items.firstOrNull { !it.editable && it.clickable && (it.text.trim() == l || it.desc.trim() == l) }?.let { return it }
+            if (LiteScreen.norm(l).isNotEmpty()) screen.find(l)?.takeIf { !it.editable }?.let { return it }
+        }
+        return null
+    }
+
+    /** "17×23=" written as one word: its keys one by one (digits each on their own; AC and DEL kept whole). */
+    @JvmStatic
+    fun splitKeys(text: String): List<String> {
+        val out = ArrayList<String>()
+        var i = 0
+        val t = text.trim()
+        while (i < t.length) {
+            val rest = t.substring(i)
+            val word = Regex("^(?i)(AC|DEL|clear|equals|plus|minus|times|divide)").find(rest)?.value
+            if (word != null) {
+                out += word
+                i += word.length
+                continue
+            }
+            val c = t[i]
+            if (!c.isWhitespace()) out += c.toString()
+            i++
+        }
+        return out
+    }
 
     /** The answer when the helper still gives a result the app never showed. */
     const val NOT_SHOWN_ANSWER = "I typed it in the app, but the app never showed the result, so I won't give an answer of my own."

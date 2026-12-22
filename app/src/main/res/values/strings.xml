@@ -2252,7 +2252,7 @@
         <item quantity="one">%1$d check failed</item>
         <item quantity="other">%1$d checks failed</item>
     </plurals>
-    <string name="tools_step_loop">Stopped: it did the same thing %1$d times in a row, which looks like a loop.</string>
+    <string name="tools_step_loop">Skipped one step: doing the same thing again and again (%1$d times in a row, or back and forth) looks like a loop. The task goes on.</string>
     <!-- Read aloud for a step in the chat that Maya refused (its loop guard had stopped the run); %1$s: the step. -->
     <string name="chat_step_refused">%1$s (refused by Maya, not done)</string>
     <!-- ===== Background mode (BackgroundActivity, Background): an agent works on a screen of its own that the user doesn't see ===== -->

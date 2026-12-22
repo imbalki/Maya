@@ -8,6 +8,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import app.maya.lite.ChatRemask;
 import java.util.List;
 import java.util.UUID;
 
@@ -376,6 +377,9 @@ final class Sessions {
     private final java.util.concurrent.ExecutorService writer = java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile boolean frozen;
     final List<Session> all = new ArrayList<>(); // most recent first
+    /** While the chats are first read: mask their messages again (ChatRemask), once for this build. */
+    private boolean remask;
+    private static final String PREF_REMASK = "remask_v";
     Session current;
     /**
      * Every chat was read without trouble: only then may the Linux folders of chats that no longer exist be removed
@@ -388,7 +392,14 @@ final class Sessions {
         sp = c.getSharedPreferences("maya_sessions", Context.MODE_PRIVATE);
         dir = new java.io.File(c.getFilesDir(), "chats");
         dir.mkdirs();
+        // AP-1, phone test 15: chats saved before this build's masking are masked again, once (see ChatRemask)
+        remask = sp.getInt(PREF_REMASK, 0) < ChatRemask.VERSION;
         boolean older = load(); // chats from before Linux tools were per chat
+        if (remask) {
+            remask = false;
+            save(); // (the chats that changed have no fingerprint: written again)
+            sp.edit().putInt(PREF_REMASK, ChatRemask.VERSION).apply();
+        }
         if (all.isEmpty()) create(Prefs.backend(c));
         String cur = sp.getString("current", null);
         current = find(cur);
@@ -888,10 +899,18 @@ final class Sessions {
         java.io.File f = file(id);
         try {
             String json = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
-            Session s = fromJson(new JSONObject(json), older);
+            JSONObject o = new JSONObject(json);
+            boolean masked = false;
+            if (remask) {
+                try {
+                    masked = ChatRemask.remask(o);
+                } catch (Exception ignored) { // (read as it was: shown as it was saved)
+                }
+            }
+            Session s = fromJson(o, older);
             if (!s.id.equals(id)) return false;
             all.add(s);
-            written.put(id, fingerprint(json));
+            if (!masked) written.put(id, fingerprint(json)); // (a masked one is written again by the next save)
             return true;
         } catch (Exception e) {
             return false;
