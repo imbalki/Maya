@@ -46,7 +46,8 @@ class QuickToolsTest {
         assertEquals("home", QuickTools.button("home"))
         assertNull(QuickTools.toolFor("done"))
         // every action the model may give is either a screen tool or one of the helper's own built from them
-        val own = setOf("call", "send_sms", "whatsapp", "done", "send_screenshot")
+        // (AG-1, phone test 14: add_row writes Maya's price table; share_table is built from WhatsApp's sends)
+        val own = setOf("call", "send_sms", "whatsapp", "done", "send_screenshot", "add_row", "share_table")
         for (k in LitePrompt.KINDS) assertTrue(k, QuickTools.toolFor(k) != null || k in own)
     }
 
