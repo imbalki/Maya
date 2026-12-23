@@ -140,6 +140,14 @@ class TaskChecklist private constructor(val parts: List<Part>, val extras: List<
 
         const val MAX_EXTRAS = 4
 
+        /**
+         * r34: the checklist of a split task: one part for each of the split's steps ([TaskSplit.parts]: its key, what
+         * the model is told, the summary's words), never parts read from the task's words.
+         */
+        @JvmStatic
+        fun ofSplit(parts: List<TaskSplit.PartSpec>): TaskChecklist =
+            TaskChecklist(parts.distinctBy { it.key }.map { Part(it.key, it.todo, it.wanted.doneText, it.wanted.notText) }, emptyList())
+
         /** What is still to do for a part, in the model's words (with the action that does it). */
         @JvmStatic
         fun todo(key: String, task: String): String {
@@ -149,7 +157,7 @@ class TaskChecklist private constructor(val parts: List<Part>, val extras: List<
             val two = MailTask.shots(task).size >= 2
             return when (key) {
                 MailTask.K_COMPOSE -> "the mail to $to written in Gmail with its subject and words (compose_mail)"
-                MailTask.K_REGION -> "the screenshot of only " + RegionShot.mailItems(task).ifEmpty { listOf("To", "Subject") }.joinToString(" and ") +
+                MailTask.K_REGION -> "the screenshot of only " + MailTask.cropItems(task).ifEmpty { listOf("To", "Subject") }.joinToString(" and ") +
                     (name?.let { ", named $it" } ?: "") + " (screenshot_region)"
                 MailTask.K_FULL -> "the screenshot of the whole mail with its words, named " + MailTask.shotName(task, MailTask.FULL) + " (screenshot)"
                 MailTask.K_WHATSAPP -> if (two) "the picture " + MailTask.shotName(task, MailTask.shotFor(task, MailTask.WHATSAPP) ?: MailTask.REGION) +

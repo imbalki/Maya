@@ -35,7 +35,7 @@ object LeaveOrder {
 
     /** The user's words fix the order: the item is finished only after the steps elsewhere (r32's sharesFirst, and "in this order"). */
     @JvmStatic
-    fun fixed(task: String?): Boolean = MailTask.sharesFirst(task) || (!task.isNullOrBlank() && IN_ORDER.containsMatchIn(task))
+    fun fixed(task: String?): Boolean = app.maya.lite.TaskSplit.mailOf(task)?.sharesFirst ?: (MailTask.sharesFirst(task) || (!task.isNullOrBlank() && IN_ORDER.containsMatchIn(task)))
 
     /**
      * The keys of [steps] in the preferred order. The first [Role.WRITE] and its app's next [Role.COMMIT] bound the

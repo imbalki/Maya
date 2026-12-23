@@ -231,6 +231,15 @@ class LiteAgent(
     private fun forModelText(t: String): String = PhoneMask.forModelText(t, keep)
 
     fun run(taskIn: String, earlier: String, note: String? = null) {
+        try {
+            runTask(taskIn, earlier, note)
+        } finally {
+            // r34: MailTask goes back to the task's words once this run is over
+            if (split != null) TaskSplit.release(task)
+        }
+    }
+
+    private fun runTask(taskIn: String, earlier: String, note: String? = null) {
         // (the task is the field from here on: an answer the user gives to Maya's question joins it, AP-1 phone test 23)
         this.task = taskIn
         startedAt = now() // (phone test 24: what Gmail's lists show from this run is told by this time)
@@ -253,15 +262,24 @@ class LiteAgent(
             if (planner != null && !planFirst(forModelText(earlier))) return
             return miniAppTask(task)
         }
-        // AP-1, phone test 20: one SMS is Maya's own steps, start to end (no plan, no model step, no screen for it)
-        if (ownSms && SmsTask.applies(task) && !MailTask.applies(task)) return smsTask(task)
-        // AG-1, phone test 21 r24: a plain Google Keep note is Maya's own steps too (share, save, check in Keep's list)
-        if (ownSms && NoteTask.keepPlain(task)) return keepTextTask(task)
-        // r32 (runs 25-27: the model merged the two screenshots and the mail was lost between apps): a mail task Maya
-        // understands whole is Maya's own steps, start to end, in a fixed order (no plan request, no model step)
-        if (ownSms) MailTask.ownOrder(task)?.let { return ownMailTask(it) }
-        // AG-1, r19: the plan first, and its questions answered, before anything on the phone
-        if (planner != null && !planFirst(forModelText(earlier))) return
+        // AG-1, r34 (phone run 28: word rules took the rest of the task as the mail's words or the note's text): a task of
+        // more than one step is split once by the planner model into structured steps, and Maya's own code runs them;
+        // a one-step task keeps the paths below, with no model request ([TaskSplit.multiStep])
+        if (ownSms && planner != null && !web && TaskSplit.multiStep(task)) {
+            if (splitFirst(earlier)) return
+        }
+        if (!splitTried) {
+            // AP-1, phone test 20: one SMS is Maya's own steps, start to end (no plan, no model step, no screen for it)
+            if (ownSms && SmsTask.applies(task) && !MailTask.applies(task)) return smsTask(task)
+            // AG-1, phone test 21 r24: a plain Google Keep note is Maya's own steps too (share, save, check in Keep's list)
+            if (ownSms && NoteTask.keepPlain(task)) return keepTextTask(task)
+            // r32 (runs 25-27: the model merged the two screenshots and the mail was lost between apps): a mail task Maya
+            // understands whole is Maya's own steps, start to end, in a fixed order (no plan request, no model step)
+            if (ownSms) MailTask.ownOrder(task)?.let { return ownMailTask(it) }
+        }
+        // AG-1, r19: the plan first, and its questions answered, before anything on the phone (r34: a split task's
+        // steps are its plan: no second request)
+        if (!splitTried && planner != null && !planFirst(forModelText(earlier))) return
         // MA-5: the planner said it is a mini app (words Maya's own rules didn't catch)
         if (writer != null && plan?.job == Planner.Job.MINI_APP) return miniAppTask(task)
         val steps = mutableListOf<LitePrompt.Step>()
@@ -276,7 +294,8 @@ class LiteAgent(
             if (stopped()) return stop()
             if (a == null || MailTask.address(task) == null) return finishOwn(UserAsk.MAIL_NO_ADDRESS)
         }
-        if (ownSms && !web && mailTo == null && MailTask.applies(task)) MailTask.address(task)?.let { to ->
+        // (r34: a split that failed its checks leaves the mail's words to the model, never the word rules)
+        if (ownSms && !web && mailTo == null && MailTask.applies(task) && (!splitTried || split != null)) MailTask.address(task)?.let { to ->
             val r = composeMail(JSONObject().put("to", to))
             if (stopped()) return stop()
             if (r.denied) return finish(saidNo())
@@ -1738,7 +1757,13 @@ class LiteAgent(
             if (a.equals("Stop the task", ignoreCase = true)) a = null
         }
         if (a == null || UserAsk.skipped(a) || UserAsk.wantsToType(a)) return null
+        val before = task
         task = UserAsk.taskWith(task, a)
+        // r34: the split stays the task's when the user's answer joins it
+        split?.let {
+            TaskSplit.release(before)
+            TaskSplit.activate(task, it)
+        }
         TaskIntent.begin(session, task)
         keep = PhoneMask.numbersIn(task)
         emit(event("maya_step").put("text", "You answered: $a"))
@@ -2932,7 +2957,7 @@ class LiteAgent(
                 if (stopped()) return stop()
                 when (k) {
                     MailTask.K_REGION -> {
-                        val items = RegionShot.mailItems(task).ifEmpty { listOf("To", "Subject") }
+                        val items = MailTask.cropItems(task).ifEmpty { listOf("To", "Subject") }
                         val out = screenshotRegion(JSONObject().put("items", JSONArray(items)).put("name", MailTask.shotName(task, MailTask.REGION)))
                         if (stopped()) return stop()
                         if (out.failed || out.denied) return finish("")
@@ -2974,6 +2999,290 @@ class LiteAgent(
         } catch (e: Exception) {
             if (stopped()) stop() else fail(e.message ?: "The mail steps stopped with an error.")
         }
+    }
+
+    // ------------------------------------------------------------------ r34: the task split once, Maya's own code runs it
+
+    /** r34: the run's validated split (null: none, or it failed its checks). */
+    private var split: TaskSplit.Split? = null
+
+    /** r34: this multi-step task was split (or tried): its checklist comes from the split, never the task's words. */
+    private var splitTried = false
+
+    /** r34: the checklist's parts from the split, or from the attempt that failed its checks. */
+    private var splitParts: List<TaskSplit.PartSpec>? = null
+
+    /** r34: requests the split took (tests). */
+    var splitRequests = 0
+        private set
+
+    /** The run's split (tests). */
+    val taskSplit: TaskSplit.Split? get() = split
+
+    /**
+     * r34 items 2-4: one request to the planner model (two at most: "JSON only" again, or the errors) for the task's
+     * steps ([TaskSplit.ask]); a valid split runs as Maya's own mail run ([ownMailTask], the mail's values from the
+     * split), Maya's own chat and note steps ([ownSplitTask]), or the model's loop with the split's checklist. A split
+     * that fails its checks: the model's loop with the checklist from that attempt (never from the word rules). True
+     * when the run ended here.
+     */
+    private fun splitFirst(earlier: String): Boolean {
+        val ask = planner ?: return false
+        splitTried = true
+        say("Splitting the task into steps with ${plannerName.ifBlank { "your model" }}…")
+        val res = try {
+            TaskSplit.ask(task, forModelText(earlier)) { m -> splitRequests++; ask(m) }
+        } catch (e: Exception) {
+            if (stopped()) {
+                stop()
+                return true
+            }
+            TaskSplit.Result(null, null, listOf("the planner failed (" + LitePrompt.cut(e.message ?: e.javaClass.simpleName, 120) + ")"), splitRequests)
+        }
+        if (stopped()) {
+            stop()
+            return true
+        }
+        val s = res.split
+        if (s == null) {
+            // (the attempt's checklist shows who and which note only: its words may hold other steps' instructions)
+            splitParts = res.attempt?.let { TaskSplit.parts(it, values = false) }.orEmpty()
+            checklistNow = null
+            say("The steps couldn't be used (" + LitePrompt.cut(res.errors.firstOrNull() ?: "no steps", 140) + "); going ahead step by step" +
+                (if (splitParts!!.isEmpty()) "." else " with this checklist: " + splitParts!!.mapIndexed { i, p -> "${i + 1}. " + p.todo.substringBeforeLast(" (") }.joinToString(" ")))
+            return false
+        }
+        split = s
+        TaskSplit.activate(task, s)
+        val route = TaskSplit.route(s)
+        plan = Planner.Plan(if (s.steps.any { it.action == TaskSplit.Action.OTHER || it.action == TaskSplit.Action.OPEN_APP }) Planner.Job.APP_TASK else Planner.Job.MESSAGING,
+            steps = TaskSplit.parts(s).map { it.todo })
+        say("Planned with ${plannerName.ifBlank { "your model" }}: " + TaskSplit.planLine(s))
+        when (route) {
+            TaskSplit.Route.MAIL -> MailTask.ownOrder(task)?.let {
+                ownMailTask(it)
+                return true
+            }
+            TaskSplit.Route.OWN -> {
+                ownSplitTask(s)
+                return true
+            }
+            TaskSplit.Route.MODEL -> Unit
+        }
+        splitParts = TaskSplit.parts(s)
+        checklistNow = null
+        planNote = Planner.block(plan!!, emptyList(), "")
+        return false
+    }
+
+    /**
+     * r34 item 3: a split of typed and sent WhatsApp messages, text notes and SMS, as Maya's own steps in the split's
+     * order ([TaskSplit.ordered]), each checked on the phone. A WhatsApp message typed and kept unsent is bookmarked
+     * (r33) before Maya leaves the chat; the later send comes back to it by the chat's recipe (its link, the chat list,
+     * Recents) and checks the words are still there before Send. A step that didn't work stops the steps that wait for
+     * it. The summary is the split's checklist.
+     */
+    private fun ownSplitTask(s: TaskSplit.Split) {
+        try {
+            val keys = TaskSplit.keys(s)
+            splitParts = TaskSplit.parts(s)
+            checklistNow = null
+            val failed = mutableSetOf<String>()
+            for (st in TaskSplit.ordered(s)) {
+                if (stopped()) return stop()
+                val key = keys[st.id] ?: continue
+                val waits = s.edges.filter { it.second == st.id }.map { it.first }
+                if (waits.any { it in failed }) {
+                    ledger.stopHere(key, labelOf(st), "a step it waits for didn't work")
+                    failed += st.id
+                    continue
+                }
+                val out = when (st.action) {
+                    TaskSplit.Action.WHATSAPP_TYPE_NO_SEND -> splitTypeWhatsApp(st, key)
+                    TaskSplit.Action.WHATSAPP_SEND_TEXT -> splitSendWhatsApp(st, key)
+                    TaskSplit.Action.KEEP_NOTE -> splitKeepText(st, key)
+                    TaskSplit.Action.SMS_SEND -> splitSms(st, key)
+                    else -> Outcome("Maya has no own step for ${st.action.word}.", failed = true)
+                }
+                if (stopped()) return stop()
+                if (screenGone) return finish(ScreenGate.CHAT_TEXT)
+                if (out.denied) {
+                    ledger.stopHere(key, labelOf(st), StepLedger.USER_SAID_NO)
+                    return finish("")
+                }
+                if (out.failed || (!out.sent && st.action.let { it == TaskSplit.Action.WHATSAPP_SEND_TEXT || it == TaskSplit.Action.SMS_SEND })) failed += st.id
+            }
+            finish("")
+        } catch (e: Exception) {
+            if (stopped()) stop() else fail(e.message ?: "The steps stopped with an error.")
+        }
+    }
+
+    private fun labelOf(st: TaskSplit.Step): String = when (st.action) {
+        TaskSplit.Action.WHATSAPP_TYPE_NO_SEND -> "The WhatsApp message typed to ${st.fields.contact}"
+        TaskSplit.Action.WHATSAPP_SEND_TEXT -> "The WhatsApp message to ${st.fields.contact}"
+        TaskSplit.Action.KEEP_NOTE -> "The Keep note" + (if (st.fields.title.isBlank()) "" else " \"${st.fields.title}\"")
+        TaskSplit.Action.SMS_SEND -> "The SMS to ${st.fields.contact}"
+        else -> st.action.word
+    }
+
+    /** r34: who the typed-and-kept WhatsApp message is for (the send step comes back to it). */
+    private var typedWho: Who? = null
+
+    /**
+     * r34: a WhatsApp message typed and kept unsent ("… but don't send it yet"): the chat opened by WhatsApp's link with
+     * the words, the words checked in its box (typed there where the link left them out), then the r33 bookmark (the
+     * chat, its words, the number for the direct link) and WhatsApp's own keep (it keeps typed words by itself).
+     * Nothing is sent, so no card.
+     */
+    private fun splitTypeWhatsApp(st: TaskSplit.Step, key: String): Outcome {
+        val label = labelOf(st)
+        val text = st.fields.text.trim()
+        val who = resolve(st.fields.contact) ?: return notFound(st.fields.contact).also { ledger.failed(key, label, "no such contact") }
+        who.stop?.let { return it }
+        lastWho = who.label
+        val intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") }
+        val url = intl?.let { WhatsAppLink.build(it, text) }
+        if (url == null) {
+            ledger.failed(key, label, "no number with its country code")
+            return Outcome("WhatsApp needs ${who.label}'s number with its country code (like +91…).", failed = true)
+        }
+        toUserScreen("the message is typed on the user's screen, where they see it")?.let { return it }
+        var opened = use(QuickTools.OPEN_URL, JSONObject().put("url", url))
+        if (stepFailed(opened)) WhatsAppLink.web(intl, text)?.let { w -> use(QuickTools.OPEN_URL, JSONObject().put("url", w)).let { if (!stepFailed(it)) opened = it } }
+        if (stepFailed(opened)) {
+            ledger.failed(key, label, "WhatsApp didn't open")
+            return Outcome("WhatsApp didn't open: " + plain(opened), failed = true)
+        }
+        currentApp = "WhatsApp"
+        sawApp = true
+        var s = readUntil(WA_READS) { Recipes.waEntry(it) != null }
+        val box = Recipes.waEntry(s) ?: TableShare.composeBox(s)
+        if (box == null) {
+            ledger.failed(key, label, "WhatsApp's chat showed no message box")
+            return Outcome(READ_MARK + "WhatsApp's chat opened, but Maya found no box to type in.", failed = true)
+        }
+        if (!s.boxHolds(text) && !TableShare.holds(s, text)) {
+            val r = use(QuickTools.TYPE, JSONObject().put("element", box.id).put("text", text))
+            if (stepFailed(r)) {
+                ledger.failed(key, label, plain(r))
+                return Outcome(r, failed = true, denied = userSaidNo(r))
+            }
+            s = look()
+        }
+        if (!s.boxHolds(text) && !TableShare.holds(s, text) && Recipes.typed(Recipes.waEntry(s))?.let { LiteScreen.norm(it).contains(LiteScreen.norm(text)) } != true) {
+            ledger.failed(key, label, "the words aren't in WhatsApp's box")
+            return Outcome(READ_MARK + "Maya typed the message, but WhatsApp's box doesn't show it.", failed = true)
+        }
+        // r33: the bookmark before leaving the chat with its words unsent; the send step comes back to it
+        val r = Recipes.WHATSAPP_RECIPE
+        var b = r.bookmark(s, TaskSteps.WHATSAPP, now())
+        b = b.copy(key = b.key.copy(contact = b.key.contact ?: who.name ?: st.fields.contact, number = intl), words = b.words ?: text)
+        val kept = returner.keep(r, b)
+        bookmark = b.copy(kept = kept)
+        typedWho = who
+        ledger.ok(key, label)
+        emit(event("maya_step").put("text", "Typed the message to ${who.label} in WhatsApp, not sent. Maya noted the chat to come back to it."))
+        return Outcome(READ_MARK + "Typed the message to ${who.label} in WhatsApp; not sent yet.")
+    }
+
+    /**
+     * r34: a WhatsApp message sent. When the same message was typed and kept earlier (its bookmark), Maya comes back to
+     * that chat first (r33's ways back, checked on arrival), then Maya's card for the send, then Send on the typed
+     * words. Without a bookmark (or when the chat couldn't be found and writing it again is safe), Maya's own send.
+     */
+    private fun splitSendWhatsApp(st: TaskSplit.Step, key: String): Outcome {
+        val label = labelOf(st)
+        val text = st.fields.text.trim()
+        val b = bookmark?.takeIf { Recipes.WHATSAPP_RECIPE.owns(it.pkg) && typedWho != null }
+        val out = if (b == null) sendText(st.fields.contact, text, whatsapp = true) else {
+            val who = typedWho!!
+            when (val res = comeBack(b)) {
+                is Returner.Result.Back -> {
+                    lastWho = who.label
+                    val intl = phone.international(who.number) ?: who.number.takeIf { it.startsWith("+") } ?: who.number
+                    val card = phone.approve(session, CommsKind.WHATSAPP, who.name, intl, text)
+                    when (card.status) {
+                        Direct.Status.DENIED -> Outcome(card.text, denied = true)
+                        Direct.Status.CHANGES -> Outcome(card.text, failed = true)
+                        else -> if (stopped()) Outcome(RunStop.STOPPED, denied = true) else pressWhatsAppSend(text, who, prefilled = res.intact)
+                    }
+                }
+                is Returner.Result.Redo -> sendText(st.fields.contact, text, whatsapp = true)
+                is Returner.Result.Lost -> Outcome(READ_MARK + res.words + ".", failed = true)
+            }
+        }
+        typedWho = null
+        when {
+            out.denied -> Unit
+            out.sent && !out.failed -> {
+                val who = lastWho ?: st.fields.contact
+                sentMsgs.record(who, text, now())
+                if (!log.went(ActionLog.Kind.WHATSAPP, who)) log.add(ActionLog.Kind.WHATSAPP, who, true, at = now())
+                ledger.ok(key, label)
+            }
+            else -> ledger.failed(key, label, plain(out.text).lineSequence().firstOrNull().orEmpty())
+        }
+        return out
+    }
+
+    /**
+     * r34: a Keep note with its title and words, as [keepTextTask] makes one (Android's share to Keep, Keep's Save, the
+     * saved note looked for in Keep's list), as one step of the split.
+     */
+    private fun splitKeepText(st: TaskSplit.Step, key: String): Outcome {
+        val label = labelOf(st)
+        val note = NoteTask.KeepNote(st.fields.title.trim(), st.fields.text.trim().ifEmpty { st.fields.title.trim() })
+        toUserScreen("the note is made on the user's screen, where they see it")?.let { return it }
+        emit(event("maya_step").put("text", "Making a Keep note: ${note.name}."))
+        val r = use(QuickTools.KEEP_TEXT, JSONObject().put("title", note.title).put("text", note.body))
+        if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        if (stepFailed(r)) {
+            ledger.failed(key, label, plain(r))
+            return Outcome(r, failed = true, denied = userSaidNo(r))
+        }
+        currentApp = "Keep"
+        sawApp = true
+        saveKeepNote(note.title, note.body)?.let { o ->
+            if (!o.denied) ledger.failed(key, label, plain(o.text))
+            return o
+        }
+        val seen = keepSavedCheck(note)
+        keepSeen = seen
+        noteApp = MailTask.KEEP
+        return when {
+            seen.title && (seen.text || !note.ownBody) -> {
+                noteMade = true
+                ledger.ok(key, label)
+                log.add(ActionLog.Kind.KEEP_NOTE, note.name, true, at = now())
+                emit(event("maya_step").put("text", "Saved the Keep note ${note.name} (it shows in Keep's list)."))
+                Outcome(READ_MARK + "Saved the Keep note \"${note.name}\".")
+            }
+            seen.title -> {
+                ledger.unsure(key, label, "its words aren't in the saved note")
+                Outcome(READ_MARK + "Keep shows the note \"${note.name}\", but not its words.")
+            }
+            else -> {
+                ledger.unsure(key, label, KEEP_UNSEEN)
+                Outcome(READ_MARK + "Keep's note screen closed, but Maya couldn't see \"${note.name}\" in Keep's list.")
+            }
+        }
+    }
+
+    /** r34: an SMS as one step of the split (Maya's own SMS steps: its card, then Android's sent result). */
+    private fun splitSms(st: TaskSplit.Step, key: String): Outcome {
+        val label = labelOf(st)
+        val out = smsOnly(st.fields.contact, st.fields.text.trim())
+        val who = lastWho ?: st.fields.contact
+        when {
+            out.denied -> Unit
+            out.sent && !out.failed -> {
+                if (!log.went(ActionLog.Kind.SMS, who)) log.add(ActionLog.Kind.SMS, who, true, at = now())
+                ledger.ok(key, label)
+            }
+            else -> ledger.failed(key, label, plain(out.text).lineSequence().firstOrNull().orEmpty())
+        }
+        return out
     }
 
     /** What a mail task did of the steps it puts before Send (MailTask.REGION, WHATSAPP, KEEP_NOTE). */
@@ -3051,6 +3360,12 @@ class LiteAgent(
 
     /** AG-1, phone test 22: the final checklist of a multi-step task ("" when it isn't one). */
     private fun stepsBlock(): String {
+        // r34: a split task's summary is its checklist (the split's steps), never the task's words
+        if (splitTried && ownWanted == null) {
+            if (!checklistOn()) return ""
+            syncChecklist()
+            return StepLedger.block(checklist().summary(all = true))
+        }
         val wanted = TaskSteps.wanted(task)
         if (wanted.isEmpty()) return ""
         val mail = MailTask.applies(task)
@@ -3076,7 +3391,13 @@ class LiteAgent(
     private fun checklist(): TaskChecklist {
         val c = checklistNow
         if (c != null && checklistTask == task) return c
-        val fresh = TaskChecklist.build(task, ownWanted ?: TaskSteps.wanted(task), plan?.steps.orEmpty())
+        // r34: a split task's parts are the split's steps (or its failed attempt's), never read from the task's words
+        val own = ownWanted
+        val fresh = when {
+            own != null -> TaskChecklist.build(task, own, plan?.steps.orEmpty())
+            splitTried -> TaskChecklist.ofSplit(splitParts.orEmpty())
+            else -> TaskChecklist.build(task, TaskSteps.wanted(task), plan?.steps.orEmpty())
+        }
         c?.parts?.forEach { old -> if (old.state != TaskChecklist.State.PENDING) fresh.mark(old.key, old.state, old.proof, old.final) }
         checklistNow = fresh
         checklistTask = task
@@ -3172,7 +3493,7 @@ class LiteAgent(
     private fun checklistFinished(): Boolean {
         if (!checklistOn()) return false
         syncChecklist()
-        return checklist().allDone() && (MailTask.applies(task) || TaskChecklist.covers(task))
+        return checklist().allDone() && (MailTask.applies(task) || (if (splitTried) split?.let { TaskSplit.covered(it) } == true else TaskChecklist.covers(task)))
     }
 
     /** Steps whose unconfirmed result the user was asked about (asked once each). */
@@ -3666,7 +3987,7 @@ class LiteAgent(
         val items = x.optJSONArray("items") ?: JSONArray()
         for (i in 0 until items.length()) items.optString(i).trim().takeIf { it.isNotEmpty() }?.let { labels += it }
         val ids = x.optJSONArray("ids") ?: JSONArray()
-        if (labels.isEmpty() && ids.length() == 0) labels += RegionShot.mailItems(task)
+        if (labels.isEmpty() && ids.length() == 0) labels += MailTask.cropItems(task)
         val points = JSONArray()
         for (i in 0 until ids.length()) s.byId(ids.optInt(i, -1))?.let { points.put(JSONObject().put("x", it.x).put("y", it.y)) }
         for (l in labels) s.find(l)?.let { points.put(JSONObject().put("x", it.x).put("y", it.y)) }

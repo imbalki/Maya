@@ -143,7 +143,7 @@ class StepLedger {
          */
         @JvmStatic
         fun retryable(key: String): Boolean = key == MailTask.K_COMPOSE || key == MailTask.K_REGION || key == MailTask.K_FULL || key == MailTask.K_KEEP ||
-            key.startsWith("keep:") || key == TaskSteps.NOTE
+            key.startsWith("keep:") || key == TaskSteps.NOTE || key == TaskSplit.WA_TYPED
 
         /** r28: is this step a send (a message, a picture, the mail's Send, a call)? */
         @JvmStatic

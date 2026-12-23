@@ -289,7 +289,7 @@ object Recipes {
     fun appOfPart(key: String?): String? = when {
         key == null -> null
         key == MailTask.K_COMPOSE || key == MailTask.K_SEND || key == MailTask.K_REGION || key == MailTask.K_FULL -> GMAIL
-        key == TaskSteps.WHATSAPP -> WHATSAPP
+        key == TaskSteps.WHATSAPP || key == app.maya.lite.TaskSplit.WA_TYPED -> WHATSAPP
         key == TaskSteps.NOTE || key.startsWith("keep:") -> KEEP
         key == TaskSteps.SMS -> MESSAGES
         else -> null

@@ -37,11 +37,11 @@ object MailTask {
 
     /** Does [task] write a mail? */
     @JvmStatic
-    fun applies(task: String?): Boolean = !task.isNullOrBlank() && MAIL.containsMatchIn(task) && WRITE.containsMatchIn(task)
+    fun applies(task: String?): Boolean = TaskSplit.mailOf(task) != null || (!task.isNullOrBlank() && MAIL.containsMatchIn(task) && WRITE.containsMatchIn(task))
 
     /** The first mail address the user typed in [task], or null. */
     @JvmStatic
-    fun address(task: String?): String? = task?.let { ADDR.find(it)?.value?.trimEnd('.') }
+    fun address(task: String?): String? = TaskSplit.mailOf(task)?.let { f -> f.to.ifBlank { null } } ?: task?.let { ADDR.find(it)?.value?.trimEnd('.') }
 
     /** Is [to] an address the user typed in [task] (case doesn't matter)? Every address in [to] must be one. */
     @JvmStatic
@@ -60,11 +60,17 @@ object MailTask {
 
     /** The subject the task gives ("Test Maya"), or null. */
     @JvmStatic
-    fun subject(task: String?): String? = task?.let { SUBJECT.find(it)?.groupValues?.get(1)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+    fun subject(task: String?): String? {
+        // r34: a multi-step task's subject is the split's (never the word rule's)
+        TaskSplit.mailOf(task)?.let { return it.subject.ifBlank { null } }
+        return task?.let { SUBJECT.find(it)?.groupValues?.get(1)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+    }
 
     /** The mail's words the task gives ("test test test test 21 on the way"), or null. */
     @JvmStatic
     fun body(task: String?): String? {
+        // r34 (phone run 28: the words became the whole rest of the task): a multi-step task's words are the split's
+        TaskSplit.mailOf(task)?.let { return it.body.ifBlank { null } }
         val t = task ?: return null
         val s = SUBJECT.find(t)
         val from = s?.range?.last?.plus(1) ?: 0
@@ -147,6 +153,7 @@ object MailTask {
      */
     @JvmStatic
     fun before(task: String?): List<String> {
+        TaskSplit.mailOf(task)?.let { return it.before }
         if (!applies(task)) return emptyList()
         return found(task!!).map { it.step }.distinct()
     }
@@ -162,6 +169,7 @@ object MailTask {
      */
     @JvmStatic
     fun shotFor(task: String?, share: String): String? {
+        TaskSplit.mailOf(task)?.let { f -> return if (share !in f.before) null else f.shotOf[share] ?: f.before.firstOrNull { it == REGION || it == FULL } }
         if (!applies(task)) return null
         val f = found(task!!)
         val at = f.firstOrNull { it.step == share }?.at ?: return null
@@ -183,7 +191,7 @@ object MailTask {
 
     /** r32: the task says the shares must happen before the mail is sent. */
     @JvmStatic
-    fun sharesFirst(task: String?): Boolean = !task.isNullOrBlank() && SHARES_FIRST.containsMatchIn(task)
+    fun sharesFirst(task: String?): Boolean = TaskSplit.mailOf(task)?.sharesFirst ?: (!task.isNullOrBlank() && SHARES_FIRST.containsMatchIn(task))
 
     /**
      * r32 (owner-approved for the test, and the default plan): a mail task that sends the mail and asks for screenshots
@@ -208,6 +216,8 @@ object MailTask {
      */
     @JvmStatic
     fun ownOrder(task: String?): List<String>? {
+        // r34: a split task's order comes from its steps (null when they aren't one mail run)
+        TaskSplit.mailOf(task)?.let { return it.ownOrder }
         if (!applies(task) || !wantsSend(task)) return null
         val t = task!!
         if (address(t) == null || subject(t) == null || body(t) == null) return null
@@ -250,6 +260,10 @@ object MailTask {
     @JvmStatic
     fun pending(task: String?, done: Set<String>): List<String> = before(task).filter { it !in done }
 
+    /** r34: the mail's lines a crop keeps: the split's crop_target, else the task's words ([RegionShot.mailItems]). */
+    @JvmStatic
+    fun cropItems(task: String?): List<String> = TaskSplit.mailOf(task)?.cropItems ?: RegionShot.mailItems(task)
+
     /** The words for a step left ("the screenshot of the To and Subject lines"). */
     @JvmStatic
     fun said(step: String): String = when (step) {
@@ -273,6 +287,7 @@ object MailTask {
     /** Who the picture goes to on WhatsApp ("big friend"), or null. */
     @JvmStatic
     fun whatsAppContact(task: String?): String? {
+        TaskSplit.mailOf(task)?.let { return it.contact }
         val t = task ?: return null
         for (r in CONTACT) r.find(t)?.let { m ->
             val who = m.groupValues[1].trim().removePrefix("my ").trim()
@@ -288,6 +303,7 @@ object MailTask {
     /** The Keep note's title the task gives ("test_mail-maya"), or null. */
     @JvmStatic
     fun keepTitle(task: String?): String? {
+        TaskSplit.mailOf(task)?.let { return it.keepTitle }
         val t = task ?: return null
         val k = KEEP_WORD.find(t) ?: return null
         val m = TITLE.find(t, k.range.first) ?: TITLE_AS.find(t, k.range.first) ?: return null
@@ -325,7 +341,7 @@ object MailTask {
         val name = keepTitle(task) ?: "mail_picture"
         val out = mutableListOf("compose_mail in Gmail to $to" + (subj?.let { " (subject \"$it\")" } ?: ""))
         for (s in before(task)) out += when (s) {
-            REGION -> "screenshot_region of " + RegionShot.mailItems(task).ifEmpty { listOf("To", "Subject") }.joinToString(" and ") + ", named " + shotName(task, REGION)
+            REGION -> "screenshot_region of " + cropItems(task).ifEmpty { listOf("To", "Subject") }.joinToString(" and ") + ", named " + shotName(task, REGION)
             FULL -> "screenshot of the whole mail with its words, named " + shotName(task, FULL)
             WHATSAPP -> "send_screenshot of that picture (file " + (shotFor(task, WHATSAPP)?.let { shotName(task, it) } ?: name) + ") to " +
                 (whatsAppContact(task) ?: "the contact") + " on WhatsApp"
@@ -360,8 +376,8 @@ object MailTask {
 
     /** Does [task] ask for the mail to be sent (not only written or drafted)? */
     @JvmStatic
-    fun wantsSend(task: String?): Boolean = applies(task) && (THEN_SEND.containsMatchIn(task!!) || SEND_MAIL.containsMatchIn(task)) &&
-        !(DRAFT.containsMatchIn(task) && !THEN_SEND.containsMatchIn(task) && !Regex("""(?iu)(?<![\p{L}])send(?![\p{L}])""").containsMatchIn(task))
+    fun wantsSend(task: String?): Boolean = TaskSplit.mailOf(task)?.wantsSend ?: (applies(task) && (THEN_SEND.containsMatchIn(task!!) || SEND_MAIL.containsMatchIn(task)) &&
+        !(DRAFT.containsMatchIn(task) && !THEN_SEND.containsMatchIn(task) && !Regex("""(?iu)(?<![\p{L}])send(?![\p{L}])""").containsMatchIn(task)))
 
     private val DRAFT = Regex("""(?iu)(?<![\p{L}])(?:draft|don'?t send|do not send)(?![\p{L}])""")
 
