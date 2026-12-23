@@ -47,8 +47,10 @@ object MailTask {
     @JvmStatic
     fun attach(task: String?): GalleryPick.Want? {
         TaskSplit.mailOf(task)?.let { return it.attach }
-        if (task.isNullOrBlank() || !MAIL.containsMatchIn(task)) return null
-        return GalleryPick.wanted(task)
+        // (r35: the task as the user typed it: an answer to one of Maya's questions never names a picture)
+        val t = UserAsk.withoutAnswers(task)
+        if (t.isBlank() || !MAIL.containsMatchIn(t)) return null
+        return GalleryPick.wanted(t)
     }
 
     /** r35: the words the mail's word rules read: the task without its gallery phrase ([GalleryPick.withoutAttach]). */
@@ -281,7 +283,8 @@ object MailTask {
     fun attachOrder(task: String): List<String>? {
         // (no address typed: Maya's own run asks for it before anything happens on the phone)
         if (!applies(task) || attach(task) == null || !wantsSend(task)) return null
-        val p = words(task)
+        // (r35: the word rules read the task as the user typed it; the answers to Maya's questions are its fields)
+        val p = words(UserAsk.withoutAnswers(task))
         if (DRAFT.containsMatchIn(p)) return null
         var rest = p.replace(Regex("""(?s)["\u201C].*?["\u201D]"""), " ")
         SUBJECT.find(rest)?.let { rest = rest.removeRange(it.range) }
