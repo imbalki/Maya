@@ -22,7 +22,9 @@ public class PhoneToolActivity extends Activity {
             // AP-1, phone test 12: calls and SMS straight from Maya after the user's OK (explained first)
             CALL_PERMISSION = "call", SMS_PERMISSION = "sms",
             // AP-1, dual-SIM: see the phone's SIMs, when no default SIM is set for calls or texts
-            SIMS_PERMISSION = "sims";
+            SIMS_PERMISSION = "sims",
+            // r35: the gallery's pictures, for a mail that attaches one (Android 13+: photos only)
+            PHOTOS_PERMISSION = "photos";
     private static final int REQ = 7;
 
     private static CompletableFuture<Object> pending;
@@ -79,6 +81,8 @@ public class PhoneToolActivity extends Activity {
             // before it: with the per-call card that made three prompts for one call). Maya's card still comes
             // before every call or text. (With the phone state, to pick the right SIM on a dual-SIM phone.)
             requestPermissions(directPermissions(CALL_PERMISSION.equals(job)), REQ);
+        } else if (PHOTOS_PERMISSION.equals(job)) {
+            requestPermissions(new String[]{photosPermission()}, REQ);
         } else if (SIMS_PERMISSION.equals(job)) {
             new android.app.AlertDialog.Builder(this)
                     .setTitle("Let Maya see your SIMs?")
@@ -92,6 +96,12 @@ public class PhoneToolActivity extends Activity {
         } else if (!CLIPBOARD.equals(job)) {
             finish(null);
         }
+    }
+
+    /** r35: the permission that lets Maya read the gallery's pictures on this Android version. */
+    static String photosPermission() {
+        return android.os.Build.VERSION.SDK_INT >= 33 ? android.Manifest.permission.READ_MEDIA_IMAGES
+                : android.Manifest.permission.READ_EXTERNAL_STORAGE;
     }
 
     /** AP-1: what Android is asked for when Maya may call or text itself (no dialog of Maya's first). */

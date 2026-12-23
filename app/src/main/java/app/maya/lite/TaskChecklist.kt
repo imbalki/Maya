@@ -165,6 +165,7 @@ class TaskChecklist private constructor(val parts: List<Part>, val extras: List<
                 MailTask.K_KEEP -> "the Keep note" + (name?.let { " \"$it\"" } ?: "") + (if (two) " saved with the picture " +
                     MailTask.shotName(task, MailTask.shotFor(task, MailTask.KEEP_NOTE) ?: MailTask.REGION) else " saved with that picture") + " (keep_note)"
                 MailTask.K_SEND -> "the mail sent from Gmail (send_mail, last)"
+                MailTask.K_ATTACH -> (MailTask.attach(task)?.said ?: "the picture from your gallery") + " picked (Maya's own step)"
                 TaskSteps.SMS -> "the SMS sent (send_sms)"
                 TaskSteps.WHATSAPP -> "the WhatsApp message sent (whatsapp)"
                 TaskSteps.CALL -> "the call placed (call)"

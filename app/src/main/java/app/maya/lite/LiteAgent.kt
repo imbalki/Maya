@@ -2976,13 +2976,25 @@ class LiteAgent(
     private fun ownMailTask(order: List<String>) {
         ownMail = true
         try {
-            val named = MailTask.wanted(task, named = true).associateBy { it.key }
-            ownWanted = order.mapNotNull { named[it] }
+            // r35: a mail with a gallery picture: the picture is picked first (its own checklist part)
+            val want = MailTask.attach(task)
+            val keys = if (want != null) listOf(MailTask.K_ATTACH) + order else order
+            fun wantedNow(picked: String?): List<StepLedger.Wanted> =
+                MailTask.wanted(task, named = true, picked = picked).associateBy { it.key }.let { m -> keys.mapNotNull { m[it] } }
+            ownWanted = wantedNow(null)
             checklistNow = null
-            emit(event("maya_step").put("text", "Maya's plan: " + order.mapIndexed { i, k ->
+            emit(event("maya_step").put("text", "Maya's plan: " + keys.mapIndexed { i, k ->
                 "${i + 1}. " + TaskChecklist.todo(k, task).substringBeforeLast(" (") }.joinToString(" ")))
-            val to = MailTask.address(task) ?: return finish("")
-            val c = composeMail(JSONObject().put("to", to))
+            val c = if (want == null) {
+                val to = MailTask.address(task) ?: return finish("")
+                composeMail(JSONObject().put("to", to))
+            } else {
+                val mail = attachMail(want) ?: return if (stopped()) stop() else finish("")
+                ownWanted = wantedNow(attachPick?.name)
+                checklistNow = null
+                composeMail(mail)
+            }
+            val to = mailTo ?: MailTask.address(task).orEmpty()
             if (stopped()) return stop()
             if (c.denied) return finish(saidNo())
             if (c.failed || !mailIntact()) {
@@ -3036,6 +3048,113 @@ class LiteAgent(
         } catch (e: Exception) {
             if (stopped()) stop() else fail(e.message ?: "The mail steps stopped with an error.")
         }
+    }
+
+    // ------------------------------------------------------------------ r35: a gallery picture attached to the mail
+
+    /** r35: the picture picked from the gallery for this run's mail (null: none). */
+    private var attachPick: GalleryPick.Image? = null
+
+    /** The picture attached to the mail (tests). */
+    val attachedPicture: GalleryPick.Image? get() = attachPick
+
+    /**
+     * r35 items 2-3: what the mail with a gallery picture needs before Gmail opens: the mail's values read before any
+     * question joins the task; the address asked when none was typed; the picture picked ([pickPicture]); the subject
+     * asked when the words give none (a suggestion, no subject, or the user's own). The compose_mail arguments, or null
+     * (stopped, or a detail missing: the ledger says which).
+     */
+    private fun attachMail(want: GalleryPick.Want): JSONObject? {
+        val subject0 = MailTask.subject(task)
+        val body0 = MailTask.body(task).orEmpty()
+        var to = MailTask.address(task)
+        if (to == null) {
+            askUserFor(UserAsk.MAIL_TO, emptyList())
+            if (stopped()) return null
+            to = MailTask.address(task)
+            if (to == null) {
+                ledger.failed(MailTask.K_COMPOSE, "The new mail in Gmail", "your message has no email address")
+                return null
+            }
+        }
+        pickPicture(want) ?: return null
+        var subject = subject0
+        if (subject == null) {
+            val suggest = if (want.kind == GalleryPick.Kind.LATEST_SCREENSHOT || want.screenshot) "Screenshot" else "Photo"
+            val a = askUserFor("What should the mail's subject be?", listOf(suggest, NO_SUBJECT, UserAsk.TYPE))
+            if (stopped()) return null
+            if (a == null) {
+                ledger.failed(MailTask.K_COMPOSE, "The new mail to $to in Gmail", "the mail had no subject and none was given")
+                return null
+            }
+            subject = if (a.equals(NO_SUBJECT, ignoreCase = true)) "" else a.trim()
+        }
+        return JSONObject().put("to", to).put("subject", subject).put("text", body0).put("exact", true)
+    }
+
+    /**
+     * r35 items 2-3: the picture [want] names, from the phone's gallery (MediaStore, newest first; Android's Photos
+     * permission asked once by the phone where it isn't given). None fits: Maya asks (the latest picture instead, its
+     * name typed, or stop; an empty gallery: try again or stop), never guesses. Recorded as the checklist's first part.
+     */
+    private fun pickPicture(want: GalleryPick.Want): GalleryPick.Image? {
+        val label = "The picture from your gallery"
+        var list = phone.galleryImages(GalleryPick.SCAN)
+        if (stopped()) return null
+        if (list == null) {
+            ledger.failed(MailTask.K_ATTACH, label, GalleryPick.NO_ACCESS)
+            emit(event("maya_step").put("text", GalleryPick.NO_ACCESS + "."))
+            return null
+        }
+        var img = GalleryPick.choose(list, want, now())
+        var asks = 0
+        while (img == null && asks++ < 2 && !stopped()) {
+            val q = GalleryPick.question(want, list!!)
+            val a = askUserFor(q.question, q.options)
+            if (stopped()) return null
+            when {
+                a == null || a.equals(GalleryPick.STOP, ignoreCase = true) -> break
+                a.equals(GalleryPick.TRY_AGAIN, ignoreCase = true) -> {
+                    list = phone.galleryImages(GalleryPick.SCAN) ?: list
+                    img = GalleryPick.choose(list, want, now())
+                }
+                q.latestOption != null && a.equals(q.latestOption, ignoreCase = true) -> img = GalleryPick.latest(list)
+                else -> img = GalleryPick.choose(list, GalleryPick.Want(GalleryPick.Kind.BY_NAME, name = a.trim()), now())
+            }
+        }
+        if (img == null) {
+            ledger.failed(MailTask.K_ATTACH, label, GalleryPick.NONE)
+            return null
+        }
+        attachPick = img
+        ledger.ok(MailTask.K_ATTACH, "$label (${img.name})")
+        emit(event("maya_step").put("text", "Picked ${img.name} from your gallery (added ${GalleryPick.whenSaid(img, now())})."))
+        return img
+    }
+
+    /**
+     * r35: Gmail's new mail shows [pic] attached (its file name, or Gmail's attachment tile), read again while Gmail
+     * loads it; the keyboard put away where it covers the tile (the mail found again if Back closed it), then one
+     * scroll down in the mail.
+     */
+    private fun attachedNow(pic: GalleryPick.Image): Boolean {
+        var s = readUntil(4) { GalleryPick.attachmentShown(it, pic.name) }
+        if (GalleryPick.attachmentShown(s, pic.name)) return true
+        if (stopped()) return false
+        if (s.keyboard && MailTask.composeOpen(s)) {
+            use(QuickTools.PRESS, JSONObject().put("button", "back"))
+            pause(700)
+            s = look()
+            if (!MailTask.ourMailOpen(s, mailSubject)) {
+                if (!backToMail()) return false
+                s = look()
+            }
+            if (GalleryPick.attachmentShown(s, pic.name)) return true
+        }
+        use(QuickTools.SCROLL, JSONObject().put("direction", "down"))
+        pause(600)
+        s = readUntil(2) { GalleryPick.attachmentShown(it, pic.name) }
+        return GalleryPick.attachmentShown(s, pic.name)
     }
 
     // ------------------------------------------------------------------ r34: the task split once, Maya's own code runs it
@@ -3659,8 +3778,10 @@ class LiteAgent(
                 (if (typed != null) " ($typed). Use that address." else ", and this task has none. Use ask_user to ask the user " +
                 "for it; never look for it in other apps."), failed = true)
         }
-        val subject = x.optString("subject").trim().ifEmpty { MailTask.subject(task).orEmpty() }
-        val body = x.optString("text").trim().ifEmpty { MailTask.body(task).orEmpty() }
+        // (r35: Maya's own values, read before a question joined the task, are used as they are)
+        val exact = x.optBoolean("exact")
+        val subject = x.optString("subject").trim().let { if (exact) it else it.ifEmpty { MailTask.subject(task).orEmpty() } }
+        val body = x.optString("text").trim().let { if (exact) it else it.ifEmpty { MailTask.body(task).orEmpty() } }
         val label = "The new mail to $to in Gmail"
         toUserScreen("the mail is written on the user's screen, where they see it")?.let { return it }
         // AG-1, phone test 24 (the mail was written a second time after the Keep note: the send card named the address
@@ -3674,7 +3795,11 @@ class LiteAgent(
             return Outcome(READ_MARK + "Maya couldn't get back to the mail to $mailTo it opened earlier, and it never writes a second " +
                 "copy. Go on with the other steps, or use done and say so." + mailNext(), failed = true)
         }
-        val r = use(QuickTools.MAIL, JSONObject().put("to", to).put("subject", subject).put("text", body))
+        // r35: the picture Maya picked from the gallery goes with the mail (Android's share, pinned to Gmail)
+        val pic = attachPick
+        val args = JSONObject().put("to", to).put("subject", subject).put("text", body)
+        if (pic != null) args.put("stream", pic.uri).put("stream_type", pic.mime.ifBlank { "image/*" })
+        val r = use(QuickTools.MAIL, args)
         if (stepFailed(r)) {
             ledger.failed(MailTask.K_COMPOSE, label, plain(r))
             return Outcome(r, failed = true, denied = userSaidNo(r))
@@ -3690,6 +3815,16 @@ class LiteAgent(
             return Outcome(READ_MARK + "Asked Gmail for a new mail to $to; its mail screen isn't showing yet (look at the screen)." + mailNext(), failed = true)
         }
         val words = fillBody(s, body)
+        if (pic != null) {
+            // r35: the picture must show in the mail before Send (else the mail would go without it)
+            if (!attachedNow(pic)) {
+                ledger.failed(MailTask.K_COMPOSE, label, "Gmail's new mail didn't show the picture ${pic.name} attached, so Maya didn't send it")
+                return Outcome(READ_MARK + "Gmail's new mail doesn't show the picture ${pic.name} attached; nothing is sent.", failed = true)
+            }
+            ledger.ok(MailTask.K_COMPOSE, label)
+            emit(event("maya_step").put("text", "Opened a new mail to $to in Gmail with ${pic.name} attached."))
+            return Outcome(READ_MARK + "Gmail's new mail is open: to $to, subject \"$subject\", $words The picture ${pic.name} is attached. Nothing is sent yet." + mailNext())
+        }
         ledger.ok(MailTask.K_COMPOSE, label)
         emit(event("maya_step").put("text", "Opened a new mail to $to in Gmail."))
         return Outcome(READ_MARK + "Gmail's new mail is open: to $to, subject \"$subject\", $words Nothing is sent yet." + mailNext())
@@ -5644,6 +5779,9 @@ class LiteAgent(
         /** r32: Keep showed the note, but no picture in it. */
         const val KEEP_NO_PICTURE = "Keep shows the note, but Maya couldn't see the picture in it"
 
+        /** r35: the subject question's answer for a mail with no subject. */
+        const val NO_SUBJECT = "No subject"
+
         /** How the chat knows a step is the phone's (ChatHub's TOOL_PREFIX). */
         const val TOOL_PREFIX = "mcp__phone__"
 
@@ -6018,6 +6156,12 @@ interface LitePhone {
      * Maya to answer and end calls). False when Maya can't: the End call button on the screen is tapped instead.
      */
     fun endCall(session: String): Boolean = false
+
+    /**
+     * r35: the newest [limit] images in the phone's gallery (MediaStore, newest DATE_ADDED first), or null when Maya
+     * may not read them (Android's Photos permission, asked once here where it isn't given) or can't here (tests).
+     */
+    fun galleryImages(limit: Int): List<GalleryPick.Image>? = null
 
     /** PC-2, phone test 12: was this app (its package, or its name) found blank on the hidden screen before? */
     fun hiddenScreenFails(app: String): Boolean = false

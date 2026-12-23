@@ -348,6 +348,54 @@ class LitePhoneImpl(private val c: Context) : LitePhone {
     }
 
     /**
+     * r35: the newest images in the gallery (MediaStore, newest DATE_ADDED first). Android's Photos permission is asked
+     * where it isn't given (no card when it is; Android itself stops asking after the user's second no). Null: not
+     * allowed, or the gallery couldn't be read.
+     */
+    override fun galleryImages(limit: Int): List<app.maya.lite.GalleryPick.Image>? {
+        val perm = PhoneToolActivity.photosPermission()
+        if (c.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            try {
+                PhoneToolActivity.run(c, PhoneToolActivity.PHOTOS_PERMISSION, null, 120)
+            } catch (e: InterruptedException) {
+                return null
+            }
+            if (c.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) return null
+        }
+        val base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val cols = arrayOf(
+            android.provider.MediaStore.Images.Media._ID,
+            android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+            android.provider.MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+            android.provider.MediaStore.Images.Media.DATE_ADDED,
+            android.provider.MediaStore.Images.Media.MIME_TYPE,
+            android.provider.MediaStore.Images.Media.SIZE,
+        )
+        return try {
+            val out = mutableListOf<app.maya.lite.GalleryPick.Image>()
+            c.contentResolver.query(base, cols, null, null, android.provider.MediaStore.Images.Media.DATE_ADDED + " DESC")?.use { cur ->
+                while (cur.moveToNext() && out.size < limit) {
+                    val id = cur.getLong(0)
+                    out += app.maya.lite.GalleryPick.Image(
+                        id = id,
+                        name = cur.getString(1).orEmpty(),
+                        bucket = cur.getString(2).orEmpty(),
+                        path = cur.getString(3).orEmpty(),
+                        dateAdded = cur.getLong(4),
+                        mime = cur.getString(5).orEmpty(),
+                        uri = android.content.ContentUris.withAppendedId(base, id).toString(),
+                        size = if (cur.isNull(6)) 1 else cur.getLong(6),
+                    )
+                }
+            } ?: return null
+            out
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
      * Has the user given this permission? The first time, Maya explains why and Android asks (PhoneToolActivity);
      * after a no, Maya doesn't ask again by itself (the user can allow it in Android's settings) and taps the app.
      */
