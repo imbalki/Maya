@@ -11,6 +11,7 @@ public class MayaApp extends Application {
     public void onCreate() {
         super.onCreate();
         ctx = this;
+        SafetyMode.load(this); // Maya: "Fewer checks while testing" (on unless the user turned it off)
         // Maya starts (opened, or woken by the phone after a restart or an update): its accessibility service, if
         // Android dropped it and Maya may put it back
         MayaService.restoreAccess(this);

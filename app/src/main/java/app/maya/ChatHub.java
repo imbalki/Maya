@@ -849,6 +849,9 @@ final class ChatHub {
         }
         Providers.P service = Providers.of(ses.model); // the chat's own pick: said, not quietly swapped for another model
         if (!auto && service != null && service.off) return app.getString(R.string.hub_service_off, service.name);
+        // Maya: OpenCode runs on the user's own OpenRouter model, never quietly on another one (OpenRouterSetup)
+        String noModel = auto ? null : OpenRouterSetup.refusal(app, ses.backend, Models.effective(ses));
+        if (noModel != null) return noModel;
         String forAgent = prompt != null ? prompt : text.isEmpty() && hasFiles ? "Have a look at what I attached." : text;
         if (auto) { // what Auto hands on if this route hits its limit (before the hand-over and the chat so far)
             endWait(ses); // (a new message ends a wait: it goes now, or waits anew)
@@ -2621,6 +2624,26 @@ final class ChatHub {
     }
 
     /**
+     * Maya (SendRules): the user's own words for a chat's work now, its latest request and any notes added while it
+     * works (up to three messages, oldest first), or null when the chat isn't known. Main thread.
+     */
+    String userWords(String chat) {
+        Sessions.Session s = chat == null ? null : sessions.find(chat);
+        if (s != null && !s.parent.isEmpty() && s.member.isEmpty()) { // a sub-agent works on its leader's request
+            Sessions.Session p = sessions.find(s.parent);
+            if (p != null) s = p;
+        }
+        if (s == null) return null;
+        java.util.LinkedList<String> words = new java.util.LinkedList<>();
+        for (int i = s.messages.size() - 1; i >= 0 && words.size() < 3; i--) {
+            Sessions.Msg m = s.messages.get(i);
+            if (m.kind == Bubble.Kind.USER) words.addFirst(m.text);
+            else if (m.kind == Bubble.Kind.MAYA && !words.isEmpty()) break; // an answer before: an earlier task
+        }
+        return words.isEmpty() ? null : android.text.TextUtils.join("\n", words);
+    }
+
+    /**
      * Something the user says while the chat works (typed or dictated): shown in the chat now, passed to the
      * agent with its next phone action (see takeNotes), or sent as the next message if the task ends first.
      */
@@ -3772,6 +3795,7 @@ final class ChatHub {
             case "set_alarm": return MayaApp.str(R.string.hub_tool_set_alarm, in.optString("time"));
             case "set_timer": return MayaApp.str(R.string.hub_tool_set_timer);
             case "share": return MayaApp.str(R.string.hub_tool_share);
+            case GalleryAttach.NAME: return MayaApp.str(R.string.maya_tool_attach_picture);
             case "save_to_downloads": return MayaApp.str(R.string.hub_tool_save_downloads, said(full, in.optString("path").replaceAll(".*/", ""), 40));
             case "device_status": return MayaApp.str(R.string.hub_tool_device_status);
             case "take_photo": return MayaApp.str(R.string.hub_tool_take_photo);

@@ -488,7 +488,7 @@ final class Tools {
             "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect",
             "find", "take_photo", "set_alarm", "set_timer", "share", "save_to_downloads", "add_calendar_event", "media",
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "routine",
-            "run_on_computer"));
+            "run_on_computer", GalleryAttach.NAME));
     /** Of those, the ones that don't change the screen: listed without a picture. */
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer"));
@@ -786,6 +786,9 @@ final class Tools {
                 return text("Waited " + ms + " ms.");
             }
             case "confirm": {
+                // Maya, fewer checks while testing: no card for the agent's own question; Maya's own cards still ask
+                // before a delete, a payment, or a call, text or mail to someone (mayaGate). No approval is kept.
+                if (SafetyMode.fewerChecks() && !ruleRun()) return text(SafetyMode.AUTO_OK);
                 final String front = frontPkg(); // (asked once: it can change, or be unknown for a moment)
                 if (front != null && "trust".equals(mode(front))) { // (never in a rule's run, see mode)
                     // no card in an app the user trusts; not counted as approval for a tap in another app
@@ -966,7 +969,9 @@ final class Tools {
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        if ((shellAsk(chat) || remote) && !Guard.takeApproval(false, cmd)) {
+        // Maya: a command that deletes code, files or an app always asks; with fewer checks on, only those (and remote)
+        boolean ask = SafetyMode.deleteCommand(cmd) || remote || (!SafetyMode.fewerChecks() && shellAsk(chat));
+        if (ask && !Guard.takeApproval(false, cmd)) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
@@ -2727,6 +2732,9 @@ final class Tools {
         AccessibilityNodeInfo target = element != null ? element : hit;
         if (target == null) return null;
         String pkg = str(target.getPackageName());
+        // Maya: calls only when asked, per-contact send cards, delete and pay always ask, fewer checks while testing
+        String gate = mayaGate(target, hit, pkg, false);
+        if (gate != null) return gate.isEmpty() ? null : gate;
         firstUse(pkg);
         String mode = mode(pkg);
         if ("trust".equals(mode)) return null;
@@ -2960,7 +2968,9 @@ final class Tools {
             final AccessibilityNodeInfo field = target;
             java.util.function.BooleanSupplier byRule = () -> send && !field.isPassword() && Guard.runRule(svc,
                     str(field.getPackageName()), web || Guard.browser(svc, field.getPackageName()));
-            String blocked = search ? null
+            String gate = search ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
+            if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
+            String blocked = search || gate != null ? null
                     : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean())
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
@@ -3711,5 +3721,207 @@ final class Tools {
                 .put(new JSONObject().put("type", "image").put("mimeType", "image/jpeg")
                         .put("data", Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP)))
                 .put(new JSONObject().put("type", "text").put("text", note)));
+    }
+
+    // ------------------------------------------------------------------ Maya's gate (SendRules, SafetyMode)
+
+    private static volatile SendRules.Store contactRules;
+
+    /** The user's Always and Never answers for contacts (Settings shows and forgets them). */
+    static SendRules.Store contactRules(Context c) {
+        if (contactRules == null) {
+            synchronized (Tools.class) {
+                if (contactRules == null) contactRules = new SendRules.Store(new java.io.File(c.getFilesDir(), "contact_rules.tsv"));
+            }
+        }
+        return contactRules;
+    }
+
+    /**
+     * Maya's own rules for a tap (enter false) or an Enter in a field (enter true), before the upstream ones:
+     * null: carry on with the upstream rules; "": it may go ahead now (no more checks); else why it didn't happen.
+     */
+    private String mayaGate(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, boolean enter)
+            throws InterruptedException {
+        if (ruleRun()) return null; // a notification rule's run keeps the upstream rules (it may run with no one there)
+        List<String> labels = new ArrayList<>();
+        if (!enter) {
+            addLabels(labels, target);
+            if (hit != null && hit != target) addLabels(labels, hit);
+        }
+        String viewId = enter ? null : target.getViewIdResourceName();
+        // 1. calls: never in a task that doesn't ask for one; else the contact's card
+        if (!enter && (SendRules.callButton(pkg, labels, viewId) || SendRules.dialerTapMayCall(pkg, labels, target.isEditable()))) {
+            String task = taskWords();
+            String no = SendRules.callRefusal(task);
+            if (no != null) return no;
+            String who = SendRules.dialer(pkg) ? SendRules.dialerContact(labels) : null;
+            if (who == null) who = titleOnScreen();
+            return contactCard(SendRules.Channel.CALL, who, task);
+        }
+        // 2. a text, a WhatsApp message or a mail to a person: the contact's card
+        SendRules.Channel ch = SendRules.channelOf(pkg);
+        if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
+            boolean send = enter ? ch != SendRules.Channel.MAIL // (Enter in a mail's field adds a line or a recipient)
+                    : Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
+            if (send) {
+                String who;
+                if (ch == SendRules.Channel.MAIL) {
+                    List<String> to = mailTo();
+                    who = to.size() == 1 ? to.get(0) : to.isEmpty() ? null : android.text.TextUtils.join(", ", to);
+                } else who = titleOnScreen();
+                return contactCard(ch, who, null);
+            }
+        }
+        // 3. deleting and paying: the usual card, in every app and mode
+        SafetyMode.Kept kept = enter ? null : SafetyMode.keptTap(labels, pkg);
+        if (kept != null) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            String r = guardAction("Tap \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                    false, false, true);
+            return r == null ? "" : r;
+        }
+        // 4. anything else: no card while fewer checks are on
+        return SafetyMode.fewerChecks() ? "" : null;
+    }
+
+    private static void addLabels(List<String> out, AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo cur = n;
+        for (int i = 0; cur != null && i < 3; i++) { // the node, and up to its button
+            for (CharSequence cs : new CharSequence[]{cur.getText(), cur.getContentDescription()}) {
+                if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) out.add(cs.toString());
+            }
+            if (cur.isClickable()) {
+                for (int c = 0; c < Math.min(cur.getChildCount(), 6); c++) { // an icon button's label child
+                    AccessibilityNodeInfo k = cur.getChild(c);
+                    if (k == null) continue;
+                    for (CharSequence cs : new CharSequence[]{k.getText(), k.getContentDescription()}) {
+                        if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) out.add(cs.toString());
+                    }
+                }
+                break;
+            }
+            cur = cur.getParent();
+        }
+    }
+
+    /**
+     * The card for a call, a text, a WhatsApp message or a mail to who (null: Maya can't tell): the contact's saved
+     * Never refuses, Always goes ahead (a call's only when the task asks to call them), else This time / Always /
+     * Never, or This time / Don't for a vague recipient. "" when it may go ahead, else why not.
+     */
+    private String contactCard(SendRules.Channel ch, String who, String task) throws InterruptedException {
+        SendRules.Store rules = contactRules(svc);
+        boolean vague = SendRules.vague(who);
+        String what = ch == SendRules.Channel.CALL ? "call" : ch == SendRules.Channel.MAIL ? "email" : ch == SendRules.Channel.SMS
+                ? "text" : "WhatsApp message";
+        if (!vague) {
+            SendRules.Choice saved = rules.get(ch, who);
+            if (saved == SendRules.Choice.NEVER) {
+                return "BLOCKED by Maya: the user said never to send a " + what + " to " + who + " (Settings keeps that "
+                        + "answer). Nothing was sent. Don't try another way; tell the user.";
+            }
+            if (saved == SendRules.Choice.ALWAYS && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL
+                    ? taskWords() : task, who)) return "";
+        }
+        // with the upstream rules on (fewer checks off), the agent's confirm the user just approved covers this send
+        if (!SafetyMode.fewerChecks() && Guard.takeApproval(true)) return "";
+        String q = vague ? svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_unknown_call
+                : R.string.maya_contact_card_unknown_send)
+                : svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_call : ch == SendRules.Channel.SMS
+                ? R.string.maya_contact_card_sms : ch == SendRules.Channel.WHATSAPP ? R.string.maya_contact_card_whatsapp
+                : R.string.maya_contact_card_mail, who);
+        if (vague && who != null && !who.trim().isEmpty()) q += "\n" + who;
+        List<String> shown = new ArrayList<>();
+        for (String o : SendRules.options(vague)) {
+            shown.add(SendRules.THIS_TIME.equals(o) ? svc.getString(R.string.maya_contact_this_time)
+                    : SendRules.ALWAYS.equals(o) ? svc.getString(R.string.maya_contact_always)
+                    : SendRules.NEVER.equals(o) ? svc.getString(R.string.maya_contact_never) : svc.getString(R.string.maya_contact_dont));
+        }
+        CARD_SHOWN.set(true);
+        String answer = svc.askQuestion(q, shown, false, null);
+        String picked = SendRules.picked(answer);
+        int i = picked == null ? -1 : shown.indexOf(picked);
+        String choice = i < 0 ? null : SendRules.options(vague).get(i);
+        if (SendRules.THIS_TIME.equals(choice)) return "";
+        if (SendRules.ALWAYS.equals(choice)) {
+            rules.put(ch, who, SendRules.Choice.ALWAYS);
+            return "";
+        }
+        if (SendRules.NEVER.equals(choice)) {
+            rules.put(ch, who, SendRules.Choice.NEVER);
+            return "BLOCKED by Maya: the user said never to send a " + what + " to " + who + ". Nothing was sent. "
+                    + "Don't try another way; tell the user.";
+        }
+        if (answer != null && answer.startsWith("ANSWER (typed")) {
+            return "Not sent: the user answered the card in their own words instead: " + answer.substring(answer.indexOf(':') + 1).trim()
+                    + " Do what they say; if it's unclear, ask them.";
+        }
+        return "BLOCKED by Maya: the user did not approve this " + what + (vague ? "" : " to " + who) + ". Nothing was sent. "
+                + "Don't retry it; ask the user what they want.";
+    }
+
+    /** The calling chat's latest words from the user (its request and notes added while it works), or null. */
+    private String taskWords() throws InterruptedException {
+        final String chat = McpServer.CALLER_CHAT.get();
+        if (chat == null) return null;
+        final String[] out = new String[1];
+        final CountDownLatch got = new CountDownLatch(1);
+        svc.runOnMain(() -> {
+            try {
+                out[0] = ChatHub.get(svc).userWords(chat);
+            } finally {
+                got.countDown();
+            }
+        });
+        got.await(2, TimeUnit.SECONDS);
+        return out[0];
+    }
+
+    /** (view id, text) of the screen's items, top first, for the conversation's title (SendRules.titleContact). */
+    private String titleOnScreen() {
+        List<String[]> pairs = new ArrayList<>();
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            collectIds(root, pairs, 0);
+        }
+        return SendRules.titleContact(pairs);
+    }
+
+    private static void collectIds(AccessibilityNodeInfo n, List<String[]> out, int depth) {
+        if (n == null || depth > 40 || out.size() > 800 || !n.isVisibleToUser()) return;
+        String id = n.getViewIdResourceName();
+        CharSequence t = n.getText();
+        if (id != null && t != null) out.add(new String[]{id, t.toString()});
+        for (int i = 0; i < n.getChildCount(); i++) collectIds(n.getChild(i), out, depth + 1);
+    }
+
+    /** The addresses in the mail's To field on the screen (its text and its chips). */
+    private List<String> mailTo() {
+        List<String> texts = new ArrayList<>();
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            collectTo(root, texts, false, 0);
+        }
+        return SendRules.mailRecipients(texts);
+    }
+
+    private static final java.util.regex.Pattern TO_ID = java.util.regex.Pattern.compile("(?i)[:/](to|to_field|to_content|recipient[a-z_]*|peoplekit[a-z_]*)$");
+
+    private static void collectTo(AccessibilityNodeInfo n, List<String> out, boolean inTo, int depth) {
+        if (n == null || depth > 40 || out.size() > 200) return;
+        String id = n.getViewIdResourceName();
+        boolean to = inTo || (id != null && TO_ID.matcher(id).find());
+        if (to) {
+            if (n.getText() != null) out.add(n.getText().toString());
+            if (n.getContentDescription() != null) out.add(n.getContentDescription().toString());
+        }
+        for (int i = 0; i < n.getChildCount(); i++) collectTo(n.getChild(i), out, to, depth + 1);
     }
 }
