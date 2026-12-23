@@ -27,6 +27,9 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- AG-1: the light helper's call or text by a contact's name, asked for the first time it's used -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- r35: a picture from the gallery attached to a mail the user asked for (read only, never sent elsewhere) -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <!-- AP-1, phone test 12: after the user's OK on Maya's card, a call or an SMS goes straight from Maya (asked the
          first time, with Maya's own explanation first; refused: Maya taps the Phone or Messages app as before) -->
     <uses-permission android:name="android.permission.CALL_PHONE" />

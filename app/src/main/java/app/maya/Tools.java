@@ -4443,15 +4443,25 @@ final class Tools {
         String subject = a.optString("subject", "");
         String body = a.optString("text", "");
         String pkg = a.optString("package", app.maya.lite.MailTask.GMAIL).trim();
+        // r35: a picture from the phone's gallery attached (a MediaStore address only: never another app's or Maya's own files)
+        String stream = a.optString("stream", "").trim();
+        if (!stream.isEmpty() && !stream.startsWith("content://media/")) return "Not opened: only a picture from the phone's gallery can be attached.";
+        Uri streamUri = stream.isEmpty() ? null : Uri.parse(stream);
+        String streamType = streamUri == null ? null : a.optString("stream_type", "image/*").trim();
+        if (streamType != null && !streamType.startsWith("image/")) streamType = "image/*";
         String opened = null;
         String last = null;
-        for (app.maya.lite.MailTask.ComposeWay w : app.maya.lite.MailTask.composeWays(to, subject, body, pkg)) {
+        for (app.maya.lite.MailTask.ComposeWay w : app.maya.lite.MailTask.composeWays(to, subject, body, pkg, streamType)) {
             Intent mail = app.maya.lite.MailTask.SEND.equals(w.getAction())
                     ? new Intent(Intent.ACTION_SEND).setType(w.getType())
                     : new Intent(Intent.ACTION_SENDTO, Uri.parse(w.getUri()));
             mail.putExtra(Intent.EXTRA_EMAIL, new String[]{to}).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (!subject.isEmpty()) mail.putExtra(Intent.EXTRA_SUBJECT, subject);
             if (!body.isEmpty()) mail.putExtra(Intent.EXTRA_TEXT, body);
+            if (streamUri != null && app.maya.lite.MailTask.SEND.equals(w.getAction())) {
+                mail.putExtra(Intent.EXTRA_STREAM, streamUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                mail.setClipData(android.content.ClipData.newRawUri("picture", streamUri));
+            }
             if (w.getPkg() != null) mail.setPackage(w.getPkg());
             String err = startShare(mail, w.getPkg() == null ? "" : w.getPkg());
             if (err == null) {
@@ -4463,7 +4473,8 @@ final class Tools {
         }
         if (opened == null && last != null) return "Not installed: no mail app on this phone takes a new mail.";
         Thread.sleep(1800);
-        return "Opened a new mail" + (opened != null ? " in " + frontNameOr(opened) : "") + " to " + to + " with the subject and the words filled in. Nothing is sent yet.";
+        return "Opened a new mail" + (opened != null ? " in " + frontNameOr(opened) : "") + " to " + to + " with the subject and the words filled in"
+                + (streamUri != null ? " and the picture attached" : "") + ". Nothing is sent yet.";
     }
 
     /**

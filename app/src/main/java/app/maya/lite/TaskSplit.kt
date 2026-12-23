@@ -56,6 +56,11 @@ object TaskSplit {
         val cropTarget: String = "",
         /** A few words saying what an "other" or "open_app" step is (not a value Maya types anywhere). */
         val what: String = "",
+        /**
+         * r35: compose_mail's picture from the phone's gallery ("latest_photo", "latest_screenshot", "name:<file>",
+         * "date:<today|yesterday|YYYY-MM-DD>"; [GalleryPick.parseWant]), "" for none.
+         */
+        val attach: String = "",
     )
 
     data class Step(
@@ -115,6 +120,10 @@ object TaskSplit {
             """and\s+(?:save|send|share|post|forward|put|keep)(?!\s+(?:an?\s+|the\s+)?(?:e-?mail|mail|message|sms|text)(?![\p{L}])))(?![\p{L}])""",
     )
 
+    /** r35: [text] has words that put one step after another ("then", "after", "and send"…), quoted words aside. */
+    @JvmStatic
+    fun sequenced(text: String?): Boolean = SEQUENCE.containsMatchIn(text.orEmpty().replace(QUOTED, " "))
+
     /** The kinds of step [task] names ("mail", "whatsapp", "keep", "sms", "call", "screenshot"), quoted words aside. */
     @JvmStatic
     fun kinds(task: String?): Set<String> {
@@ -132,6 +141,11 @@ object TaskSplit {
         val t = task?.trim().orEmpty()
         if (t.isEmpty()) return false
         if (PriceTable.wanted(t) || StoreResearch.leading(t) || app.maya.miniapp.MiniAppIntent.applies(t)) return false
+        // r35: a mail with a gallery picture is one step when Maya's own word rules read it whole (the picture's words,
+        // "my last screenshot", are no screenshot to take); else the planner splits it (its words for the mail)
+        // ([MailTask.attachOrder] reads the words without the subject and the mail's words: a subject "Screenshot test"
+        // is no screenshot step)
+        if (GalleryPick.wanted(t) != null && kinds(t).contains("mail")) return MailTask.attachOrder(t) == null
         val k = kinds(t)
         if (k.size >= 2) return true
         return k.isNotEmpty() && SEQUENCE.containsMatchIn(t.replace(QUOTED, " "))
@@ -144,14 +158,18 @@ You split a phone task into its steps for Maya, an assistant that works the user
 does each step; you only say what the steps are. Answer with ONE JSON object only, no other words:
 {"steps":[{"id":"s1","app":"gmail|whatsapp|keep|sms|phone|<other app>",
   "action":"compose_mail|send_mail|screenshot_crop|screenshot_full|whatsapp_send_text|whatsapp_send_picture|whatsapp_type_no_send|keep_note|sms_send|call|open_app|other",
-  "fields":{"to":"","subject":"","body":"","contact":"","text":"","title":"","picture_ref":"","crop_target":""},
+  "fields":{"to":"","subject":"","body":"","contact":"","text":"","title":"","picture_ref":"","crop_target":"","attach":""},
   "depends_on":[],"must_happen_before":[]}],
  "order":[{"first":"s2","then":"s3","words":"the user's words that fix this order"}]}
 Steps:
 - One step for each thing the user wants done, in the order the user said them. No step the user didn't ask for. No
   open_app step when a later step works in that app.
 - compose_mail: a new mail in Gmail (to, subject, body); not sent. send_mail: Send on that mail, its own step, only when
-  the user asks to send it.
+  the user asks to send it ("send", "mail it to", "email it to" ask for it).
+- attach (compose_mail only): a picture already in the phone's gallery to attach: "latest_photo" (the newest picture),
+  "latest_screenshot" (the newest screenshot), "name:<file name as typed>", "date:today|yesterday|YYYY-MM-DD"
+  ("screenshot_date:…" for a screenshot of that day). "Attach my last screenshot" or "mail the latest photo" is attach,
+  never a screenshot step: screenshot steps are only for a NEW screenshot the user asks Maya to take.
 - screenshot_crop: a screenshot of only some lines (crop_target: what it keeps, e.g. "To address and subject line").
   screenshot_full: the whole screen (crop_target: what it must show, e.g. "the mail with its content").
 - whatsapp_send_picture: a screenshot to a contact on WhatsApp (contact; picture_ref: the screenshot step's id).
@@ -207,15 +225,44 @@ Order:
     fun ask(task: String, earlier: String, call: (List<Pair<String, String>>) -> String): Result {
         var answer = call(messages(task, earlier))
         var requests = 1
-        var s = parse(answer)
+        var s = parse(answer)?.let { attachFix(task, it) }
         var errors = if (s == null) listOf("the answer couldn't be read as JSON") else validate(task, s)
         if (errors.isEmpty()) return Result(s, s, emptyList(), requests)
         answer = call(if (s == null) strictMessages(task, earlier) else retryMessages(task, earlier, answer, errors))
         requests++
-        val s2 = parse(answer)
+        val s2 = parse(answer)?.let { attachFix(task, it) }
         if (s2 == null) return Result(null, s, errors, requests)
         errors = validate(task, s2)
         return Result(if (errors.isEmpty()) s2 else null, s2, errors, requests)
+    }
+
+    /**
+     * r35: a split of a task that attaches a gallery picture, set right by Maya's own word rules ([GalleryPick.wanted]):
+     * the mail's attach is the picture the words name; a screenshot step the planner made of the picture's words ("my
+     * last screenshot") goes when the task asks for no new screenshot and no step uses it; and Send is a step when the
+     * words ask for it ("mail … to x@y", "email it to …"). Unchanged when the task attaches nothing or writes no mail.
+     */
+    @JvmStatic
+    fun attachFix(task: String, s: Split): Split {
+        val w = GalleryPick.wanted(task) ?: return s
+        val compose = s.steps.firstOrNull { it.action == Action.COMPOSE_MAIL } ?: return s
+        val plain = GalleryPick.withoutAttach(task)
+        val used = s.steps.map { it.fields.pictureRef }.filter { it.isNotBlank() }.toSet()
+        val drop = if ("screenshot" in kinds(plain)) emptySet() else s.steps.filter {
+            (it.action == Action.SCREENSHOT_CROP || it.action == Action.SCREENSHOT_FULL) && it.id !in used
+        }.map { it.id }.toSet()
+        fun keep(l: List<String>) = l.filter { it !in drop }
+        var steps = s.steps.filter { it.id !in drop }.map { st ->
+            val f = if (st.id == compose.id) st.fields.copy(attach = w.word) else st.fields
+            st.copy(fields = f, dependsOn = keep(st.dependsOn), mustHappenBefore = keep(st.mustHappenBefore))
+        }
+        if (steps.none { it.action == Action.SEND_MAIL } && MailTask.wantsSend(task)) {
+            val ids = steps.map { it.id }.toSet()
+            val id = generateSequence(steps.size + 1) { it + 1 }.map { "s$it" }.first { it !in ids }
+            val at = steps.indexOfFirst { it.id == compose.id } + 1
+            steps = steps.take(at) + Step(id, "gmail", Action.SEND_MAIL, Fields(), dependsOn = listOf(compose.id)) + steps.drop(at)
+        }
+        return Split(steps, s.order.filter { it.first !in drop && it.then !in drop }, s.unknown)
     }
 
     // ------------------------------------------------------------------ reading the answer
@@ -289,6 +336,7 @@ Order:
                     pictureRef = str(f, "picture_ref", "pictureRef", "picture", "file"),
                     cropTarget = str(f, "crop_target", "cropTarget", "target"),
                     what = str(f, "what", "description").ifEmpty { str(so, "what", "description") },
+                    attach = str(f, "attach", "attachment").ifEmpty { str(so, "attach", "attachment") },
                 ),
                 dependsOn = ids(so.opt("depends_on") ?: so.opt("dependsOn")),
                 mustHappenBefore = ids(so.opt("must_happen_before") ?: so.opt("mustHappenBefore") ?: so.opt("before")),
@@ -440,6 +488,12 @@ Order:
                 Action.COMPOSE_MAIL -> {
                     need(f.to, "to")
                     if (f.to.isNotBlank() && !MailTask.recipientTyped(task, f.to)) e += "${st.id}: the address \"${f.to}\" isn't one the user typed"
+                    // r35: a gallery picture by its kind, or by a name the user typed
+                    if (f.attach.isNotBlank()) {
+                        val w = GalleryPick.parseWant(f.attach)
+                        if (w == null) e += "${st.id}: attach \"${LitePrompt.cut(f.attach, 40)}\" isn't latest_photo, latest_screenshot, name:<file> or date:<day>"
+                        else if (w.kind == GalleryPick.Kind.BY_NAME && !typedIn(task, w.name)) e += "${st.id}: the picture name \"${w.name}\" isn't in the user's words"
+                    }
                 }
                 Action.WHATSAPP_SEND_TEXT, Action.WHATSAPP_TYPE_NO_SEND, Action.SMS_SEND -> {
                     need(f.contact, "contact")
@@ -481,7 +535,8 @@ Order:
             }
         }
         // every app or action the task names has its step (the task's words without the values)
-        var rest = task
+        // (r35: a gallery picture's words, "my last screenshot", are the attach, not a step of their own)
+        var rest = if (s.steps.any { it.action == Action.COMPOSE_MAIL && it.fields.attach.isNotBlank() }) GalleryPick.withoutAttach(task) else task
         for (v in all.sortedByDescending { it.value.length }) rest = rest.replace(v.value.trim(), " ", ignoreCase = true)
         for (k in kinds(rest)) {
             val has = when (k) {
@@ -663,8 +718,11 @@ Order:
             val title = q(f.title)
             val k = keys[st.id]!!
             val (todo, done, not) = when (st.action) {
-                Action.COMPOSE_MAIL -> Triple("the mail to ${f.to.ifBlank { "the address the user typed" }} written in Gmail with its subject and words",
-                    "Wrote the mail to ${f.to} in Gmail.", "Mail not written in Gmail")
+                Action.COMPOSE_MAIL -> GalleryPick.parseWant(f.attach).let { pic ->
+                    Triple("the mail to ${f.to.ifBlank { "the address the user typed" }} written in Gmail with its subject and words" +
+                        (pic?.let { " and ${it.said} attached" } ?: ""),
+                        "Wrote the mail to ${f.to} in Gmail" + (if (pic != null) " with the picture attached." else "."), "Mail not written in Gmail")
+                }
                 Action.SEND_MAIL -> Triple("the mail sent from Gmail", "Sent the mail from Gmail.", "Mail not sent")
                 Action.SCREENSHOT_CROP -> Triple("the screenshot of only ${f.cropTarget.ifBlank { "part of the screen" }}",
                     "Took the screenshot of only ${f.cropTarget}.", "Screenshot of ${f.cropTarget.ifBlank { "part of the screen" }} not taken")
@@ -710,6 +768,8 @@ Order:
         val wantsSend: Boolean,
         val sharesFirst: Boolean,
         val ownOrder: List<String>?,
+        /** r35: the gallery picture the mail attaches, or null. */
+        val attach: GalleryPick.Want? = null,
     )
 
     private val CROP_WORDS = listOf("To" to Regex("""(?iu)(?<![\p{L}])(?:to|recipient)(?![\p{L}])"""),
@@ -758,6 +818,7 @@ Order:
             wantsSend = send != null,
             sharesFirst = sharesFirst,
             ownOrder = ownOrder,
+            attach = GalleryPick.parseWant(compose.fields.attach),
         )
     }
 

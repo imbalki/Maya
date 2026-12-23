@@ -37,7 +37,22 @@ object MailTask {
 
     /** Does [task] write a mail? */
     @JvmStatic
-    fun applies(task: String?): Boolean = TaskSplit.mailOf(task) != null || (!task.isNullOrBlank() && MAIL.containsMatchIn(task) && WRITE.containsMatchIn(task))
+    fun applies(task: String?): Boolean = TaskSplit.mailOf(task) != null || (!task.isNullOrBlank() && MAIL.containsMatchIn(task) &&
+        (WRITE.containsMatchIn(task) || GalleryPick.wanted(task) != null))
+
+    /**
+     * r35: the gallery picture the mail attaches ("attach the latest photo from my gallery", "mail my last screenshot
+     * to …"): the split's when one is active, else the task's words; null when it attaches none.
+     */
+    @JvmStatic
+    fun attach(task: String?): GalleryPick.Want? {
+        TaskSplit.mailOf(task)?.let { return it.attach }
+        if (task.isNullOrBlank() || !MAIL.containsMatchIn(task)) return null
+        return GalleryPick.wanted(task)
+    }
+
+    /** r35: the words the mail's word rules read: the task without its gallery phrase ([GalleryPick.withoutAttach]). */
+    private fun words(task: String): String = if (GalleryPick.wanted(task) != null) GalleryPick.withoutAttach(task) else task
 
     /** The first mail address the user typed in [task], or null. */
     @JvmStatic
@@ -63,7 +78,7 @@ object MailTask {
     fun subject(task: String?): String? {
         // r34: a multi-step task's subject is the split's (never the word rule's)
         TaskSplit.mailOf(task)?.let { return it.subject.ifBlank { null } }
-        return task?.let { SUBJECT.find(it)?.groupValues?.get(1)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        return task?.let { SUBJECT.find(words(it))?.groupValues?.get(1)?.trim()?.takeIf { s -> s.isNotEmpty() } }
     }
 
     /** The mail's words the task gives ("test test test test 21 on the way"), or null. */
@@ -71,7 +86,7 @@ object MailTask {
     fun body(task: String?): String? {
         // r34 (phone run 28: the words became the whole rest of the task): a multi-step task's words are the split's
         TaskSplit.mailOf(task)?.let { return it.body.ifBlank { null } }
-        val t = task ?: return null
+        val t = task?.let { words(it) } ?: return null
         val s = SUBJECT.find(t)
         val from = s?.range?.last?.plus(1) ?: 0
         return BODY.find(t, from.coerceAtMost(t.length))?.groupValues?.get(1)?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }
@@ -218,6 +233,8 @@ object MailTask {
     fun ownOrder(task: String?): List<String>? {
         // r34: a split task's order comes from its steps (null when they aren't one mail run)
         TaskSplit.mailOf(task)?.let { return it.ownOrder }
+        // r35: a mail with a gallery picture: Maya's own run when the words are only the mail and the picture
+        if (attach(task) != null) return attachOrder(task!!)
         if (!applies(task) || !wantsSend(task)) return null
         val t = task!!
         if (address(t) == null || subject(t) == null || body(t) == null) return null
@@ -241,6 +258,39 @@ object MailTask {
         // r33 item 4: r32's send-first rule is now the general one (LeaveOrder): every screenshot while the mail is
         // open, Send, then the shares; the shares before Send only when the task's words fix that order
         return app.maya.lite.ret.LeaveOrder.order(app.maya.lite.ret.LeaveOrder.mailSteps(steps), fixed = !sendFirst(t))
+    }
+
+    /** r35: words that may stand around a plain mail with a picture (none of them are the mail's own words). */
+    private val FILLER = Regex(
+        """(?iu)(?<![\p{L}])(?:please|kindly|can\s+you|could\s+you|send|sending|mail|e-?mail|gmail|an?|the|it|this|that|to|me|my|""" +
+            """with|and|via|by|using|in|from|new|app|now|subject|open|write|compose|then)(?![\p{L}])""",
+    )
+
+    /**
+     * r35: Maya's own order for a mail with a gallery picture ([attach]), when the task's words (its gallery phrase
+     * aside, [GalleryPick.withoutAttach]) are only the mail: Send asked, no screenshot, share or
+     * other step, and no words for the mail that the word rules can't place (then the split reads them). The picture is
+     * picked before the mail is written ([K_ATTACH]); a missing subject is asked. Null otherwise.
+     */
+    @JvmStatic
+    fun attachOrder(task: String): List<String>? {
+        // (no address typed: Maya's own run asks for it before anything happens on the phone)
+        if (!applies(task) || attach(task) == null || !wantsSend(task)) return null
+        val p = words(task)
+        if (DRAFT.containsMatchIn(p)) return null
+        var rest = p.replace(Regex("""(?s)["\u201C].*?["\u201D]"""), " ")
+        SUBJECT.find(rest)?.let { rest = rest.removeRange(it.range) }
+        // (the mail's words too: the word rules may have read a next step into them, "body hi, then send it on WhatsApp")
+        if (WHATSAPP_WORD.containsMatchIn(rest) || KEEP_WORD.containsMatchIn(rest) || TaskSplit.sequenced(rest)) return null
+        body(task)?.let { b -> rest = rest.replace(b, " ") }
+        if (OTHER_STEP.containsMatchIn(rest) || SHOT_WORD.containsMatchIn(rest)) return null
+        if (body(task) == null) {
+            // (words the rules can't place, "saying hello", "about the trip": the planner reads them)
+            val left = rest.replace(ADDR, " ").replace(Regex("""(?iu)(?<![\p{L}])(?:text|body|content|message|words)(?![\p{L}])"""), " ")
+                .replace(FILLER, " ")
+            if (Regex("""[\p{L}\p{N}]""").containsMatchIn(left)) return null
+        }
+        return listOf(K_COMPOSE, K_SEND)
     }
 
     /**
@@ -361,6 +411,8 @@ object MailTask {
     const val K_KEEP = "mail.keep"
     const val K_FULL = "mail.full"
     const val K_SEND = "mail.send"
+    /** r35: the picture picked from the gallery for the mail. */
+    const val K_ATTACH = "mail.attach"
 
     /** The ledger key of a step before Send ([REGION], [WHATSAPP], [KEEP_NOTE]). */
     @JvmStatic
@@ -376,8 +428,9 @@ object MailTask {
 
     /** Does [task] ask for the mail to be sent (not only written or drafted)? */
     @JvmStatic
-    fun wantsSend(task: String?): Boolean = TaskSplit.mailOf(task)?.wantsSend ?: (applies(task) && (THEN_SEND.containsMatchIn(task!!) || SEND_MAIL.containsMatchIn(task)) &&
-        !(DRAFT.containsMatchIn(task) && !THEN_SEND.containsMatchIn(task) && !Regex("""(?iu)(?<![\p{L}])send(?![\p{L}])""").containsMatchIn(task)))
+    fun wantsSend(task: String?): Boolean = TaskSplit.mailOf(task)?.wantsSend ?: (applies(task) && words(task!!).let { t ->
+        (THEN_SEND.containsMatchIn(t) || SEND_MAIL.containsMatchIn(t)) &&
+            !(DRAFT.containsMatchIn(t) && !THEN_SEND.containsMatchIn(t) && !Regex("""(?iu)(?<![\p{L}])send(?![\p{L}])""").containsMatchIn(t)) })
 
     private val DRAFT = Regex("""(?iu)(?<![\p{L}])(?:draft|don'?t send|do not send)(?![\p{L}])""")
 
@@ -387,7 +440,7 @@ object MailTask {
      */
     @JvmStatic
     @JvmOverloads
-    fun wanted(task: String?, named: Boolean = false): List<StepLedger.Wanted> {
+    fun wanted(task: String?, named: Boolean = false, picked: String? = null): List<StepLedger.Wanted> {
         if (!applies(task)) return emptyList()
         val to = address(task) ?: "the address you typed"
         val name = keepTitle(task) ?: "the picture"
@@ -406,6 +459,19 @@ object MailTask {
             else -> StepLedger.Wanted(key(s), s, s)
         }
         if (wantsSend(task)) out += StepLedger.Wanted(K_SEND, "Sent the mail to $to from Gmail.", "Mail not sent")
+        // r35: a mail with a gallery picture: the picture picked first, the mail written with it attached, Send naming it
+        attach(task)?.let { w ->
+            val pic = picked?.let { "the picture $it" } ?: "the picture"
+            out.replaceAll {
+                when (it.key) {
+                    K_COMPOSE -> StepLedger.Wanted(K_COMPOSE, "Wrote the mail to $to in Gmail with $pic attached.", "Mail with the picture not written in Gmail")
+                    K_SEND -> StepLedger.Wanted(K_SEND, "Sent the mail to $to from Gmail" + (if (picked != null) " with $pic attached." else "."), "Mail not sent")
+                    else -> it
+                }
+            }
+            out.add(0, StepLedger.Wanted(K_ATTACH, "Picked $pic from your gallery (" + w.said.removePrefix("the ").removeSuffix(" in your gallery") + ").",
+                "Picture not picked from your gallery"))
+        }
         return out
     }
 
@@ -421,8 +487,12 @@ object MailTask {
     const val SENDTO = "SENDTO"
 
     @JvmStatic
-    fun composeWays(to: String, subject: String?, body: String?, pkg: String = GMAIL): List<ComposeWay> {
+    @JvmOverloads
+    fun composeWays(to: String, subject: String?, body: String?, pkg: String = GMAIL, attachType: String? = null): List<ComposeWay> {
         val uri = mailUri(to, subject, body)
+        // r35: a mail with a picture: Android's share only (a mailto: link carries no attachment), the picture's own
+        // type first, then message/rfc822; both pinned to Gmail
+        if (!attachType.isNullOrBlank()) return listOf(ComposeWay(SEND, attachType, null, pkg), ComposeWay(SEND, "message/rfc822", null, pkg))
         return listOf(
             ComposeWay(SEND, "message/rfc822", null, pkg),
             ComposeWay(SEND, "text/plain", null, pkg),
