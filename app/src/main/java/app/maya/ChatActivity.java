@@ -326,6 +326,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // sub-agent, which only looks things up, nor a notification rule's chat, which has its own stricter rules)
         approvals = protect(approvalsLine(this));
         approvals.setOnClickListener(v -> approvalsSheet());
+        if (!MayaSettings.advanced(this)) approvals.setVisibility(View.GONE); // Maya: fixed rules (UX-AP1)
         root.addView(approvals, full());
 
         // the slim line under the top bar while the agent works (WorkLine): what goes on, for how long, Stop; what it
@@ -776,7 +777,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 if (!isFinishing() && !isDestroyed()) rowHost.full(stepMsg);
             });
         }
-        if (state == null && getIntent().getBooleanExtra("approvals", false)) input.post(this::approvalsSheet);
+        if (state == null && getIntent().getBooleanExtra("approvals", false) && MayaSettings.advanced(this))
+            input.post(this::approvalsSheet);
         // from the bubble's Linux tools chip: turning them on is this sheet (off is done there at once)
         if (state == null && getIntent().getBooleanExtra("linux", false)) input.post(() -> {
             if (!ses.dev) switchLinuxTools();
@@ -4062,7 +4064,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         usageRan = ses.running;
         if (linux != null) paintLinuxChip(this, linux, ses.dev);
         if (approvals != null) {
-            approvals.setVisibility(hub.approvalsEditable(ses) ? View.VISIBLE : View.GONE);
+            // Maya: fixed approval rules; the bar shows only with Advanced on (MayaSettings, UX-AP1)
+            approvals.setVisibility(MayaSettings.showApprovalsBar(MayaSettings.advanced(this), hub.approvalsEditable(ses))
+                    ? View.VISIBLE : View.GONE);
             paintApprovals(this, approvals, ses.approvals);
         }
         paintBackgroundChip();

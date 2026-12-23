@@ -1469,8 +1469,10 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         perms.addView(pt, weight1());
         perms.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 20));
         perms.setOnClickListener(v -> startActivity(new android.content.Intent(this, AppPermissionsActivity.class)));
-        ex.addView(perms, full());
-        ex.addView(divider(), lineParams());
+        if (MayaSettings.showAppLevels(MayaSettings.advanced(this))) { // Maya: per-app levels only with Advanced on
+            ex.addView(perms, full());
+            ex.addView(divider(), lineParams());
+        }
         // Maya: fewer checks while testing (SafetyMode), and the contacts' saved Always / Never answers (SendRules)
         LinearLayout fewer = protect(switchRow(this, getString(R.string.maya_fewer_checks_title),
                 getString(SafetyMode.fewerChecks() ? R.string.maya_fewer_checks_on : R.string.maya_fewer_checks_off),
@@ -1485,7 +1487,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         pp.addView(text(this, saved == 0 ? getString(R.string.maya_contact_rules_none) : String.valueOf(saved), 13, MUTED), topGap(2));
         people.addView(pp, weight1());
         people.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 20));
-        people.setOnClickListener(v -> contactRulesSheet());
+        people.setOnClickListener(v -> startActivity(new android.content.Intent(this, SavedChoicesActivity.class)));
         ex.addView(people, full());
         ex.addView(divider(), lineParams());
         ex.addView(protect(switchRow(this, getString(R.string.setup_ask_new_apps),
@@ -2627,32 +2629,5 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
 
     private void openUrl(String url) {
         Ui.openLink(this, url);
-    }
-
-    /** Maya: the contacts' saved answers (Always / Never, per channel); a tap forgets one, so its card asks again. */
-    private void contactRulesSheet() {
-        final java.util.List<SendRules.Store.Rule> rules = Tools.contactRules(this).all();
-        if (rules.isEmpty()) {
-            android.widget.Toast.makeText(this, R.string.maya_contact_rules_none, android.widget.Toast.LENGTH_LONG).show();
-            return;
-        }
-        String[] items = new String[rules.size()];
-        for (int i = 0; i < items.length; i++) {
-            SendRules.Store.Rule r = rules.get(i);
-            String ch = r.channel == SendRules.Channel.CALL ? "Calls" : r.channel == SendRules.Channel.SMS ? "Texts"
-                    : r.channel == SendRules.Channel.WHATSAPP ? "WhatsApp" : "Email";
-            items[i] = (r.choice == SendRules.Choice.ALWAYS ? getString(R.string.maya_contact_always)
-                    : getString(R.string.maya_contact_never)) + " \u00b7 " + ch + " \u00b7 " + r.name;
-        }
-        new android.app.AlertDialog.Builder(this).setTitle(R.string.maya_contact_rules_title)
-                .setItems(items, (d, which) -> {
-                    SendRules.Store.Rule r = rules.get(which);
-                    new android.app.AlertDialog.Builder(this).setMessage(items[which])
-                            .setPositiveButton(R.string.maya_contact_rules_forget, (d2, w2) -> {
-                                Tools.contactRules(this).remove(r.channel, r.key);
-                                recreate();
-                            })
-                            .setNegativeButton(android.R.string.cancel, null).show();
-                }).show();
     }
 }

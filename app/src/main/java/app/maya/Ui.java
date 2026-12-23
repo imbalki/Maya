@@ -2262,7 +2262,7 @@ final class Ui {
         Object[][] items = {
                 {R.drawable.ms_chat_bubble, a.getString(R.string.ui_nav_chats), MainActivity.class},
                 {R.drawable.ms_terminal, a.getString(R.string.ui_nav_sessions), MonitorActivity.class},
-                {R.drawable.ms_tune, a.getString(R.string.ui_nav_settings), SetupActivity.class},
+                {R.drawable.ms_tune, a.getString(R.string.ui_nav_settings), MayaSettingsActivity.class}, // Maya's front page
         };
         for (int i = 0; i < items.length; i++) {
             final int idx = i;

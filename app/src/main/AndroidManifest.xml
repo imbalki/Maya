@@ -253,6 +253,14 @@
             android:exported="false" />
 
         <activity
+            android:name=".MayaSettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".SavedChoicesActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".WaitingActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
