@@ -20,6 +20,16 @@ object TaskGaps {
     const val Q_BODY = "What should the mail say?"
     const val Q_TITLE = "What should the note's title be?"
 
+    /**
+     * r35 (gallery mail): the subject answer that means "send it without a subject". A mail that carries a gallery
+     * picture offers it beside the suggestions; picked, the subject is left empty (the card's Skip does the same).
+     */
+    const val NO_SUBJECT = "No subject"
+
+    /** Did the user pick [NO_SUBJECT]? */
+    @JvmStatic
+    fun noSubject(answer: String?): Boolean = answer?.trim()?.trimEnd('.')?.equals(NO_SUBJECT, ignoreCase = true) == true
+
     /** Suggestions when nothing in the task gives one. */
     val SUBJECTS = listOf("Quick update", "Hello", "Following up")
     val BODIES = listOf("Hi, just checking in.", "Please see the subject line.", "Thanks!")
@@ -84,13 +94,31 @@ object TaskGaps {
         return rest.replaceFirstChar { it.uppercaseChar() }
     }
 
-    /** The gaps of a mail of [to], [subject], [body] in [task]: the address, then the subject, then the words. */
-    private fun mailGaps(task: String?, to: String?, subject: String?, body: String?): List<Planner.Gap> {
+    /**
+     * r35 (gallery mail): a mail that carries a gallery picture's subject answers: a title from its words, "Photo" or
+     * "Screenshot" for the picture, then [NO_SUBJECT] (3 at most).
+     */
+    @JvmStatic
+    fun pictureSubjectOptions(body: String?, picture: GalleryPick.Want): List<String> {
+        val shot = picture.kind == GalleryPick.Kind.LATEST_SCREENSHOT || picture.screenshot
+        return pick(listOf(titleFrom(body), if (shot) "Screenshot" else "Photo", NO_SUBJECT), emptyList())
+    }
+
+    /**
+     * The gaps of a mail of [to], [subject], [body] in [task]: the address, then the subject, then the words. r35: a
+     * mail that carries a gallery picture ([picture]) needs no words (the picture is what it sends), and its subject
+     * question offers the picture's own answers and "No subject"; the subject is asked once, here only.
+     */
+    private fun mailGaps(task: String?, to: String?, subject: String?, body: String?, picture: GalleryPick.Want? = null): List<Planner.Gap> {
         val out = mutableListOf<Planner.Gap>()
         if (to.isNullOrBlank()) out += Planner.Gap(TO, Q_TO, emptyList())
         val free = described(task)
         val noSubject = subject.isNullOrBlank()
         val noBody = body.isNullOrBlank()
+        if (picture != null) {
+            if (noSubject && (!noBody || !free)) out += Planner.Gap(SUBJECT, Q_SUBJECT, pictureSubjectOptions(body, picture))
+            return out
+        }
         if (noSubject && (!noBody || !free)) out += Planner.Gap(SUBJECT, Q_SUBJECT, subjectOptions(body))
         if (noBody && (!noSubject || !free)) out += Planner.Gap(BODY, Q_BODY, bodyOptions(task))
         return out
@@ -100,7 +128,7 @@ object TaskGaps {
     @JvmStatic
     fun mail(task: String?): List<Planner.Gap> {
         if (!mailWritten(task)) return emptyList()
-        return mailGaps(task, MailTask.address(task), MailTask.subject(task), MailTask.body(task))
+        return mailGaps(task, MailTask.address(task), MailTask.subject(task), MailTask.body(task), MailTask.attach(task))
     }
 
     /**
@@ -113,7 +141,7 @@ object TaskGaps {
         s.steps.firstOrNull { it.action == TaskSplit.Action.COMPOSE_MAIL }?.let { c ->
             val f = c.fields
             out += mailGaps(task, UserAsk.fieldIn(task, TO) ?: f.to, UserAsk.fieldIn(task, SUBJECT) ?: f.subject,
-                UserAsk.fieldIn(task, BODY) ?: f.body)
+                UserAsk.fieldIn(task, BODY) ?: f.body, GalleryPick.parseWant(f.attach))
         }
         s.steps.firstOrNull { it.action == TaskSplit.Action.KEEP_NOTE && it.fields.title.isBlank() && it.fields.text.isBlank() && it.fields.pictureRef.isBlank() }
             ?.let { if (UserAsk.fieldIn(task, TITLE) == null) out += Planner.Gap(TITLE, Q_TITLE, titleOptions(null)) }

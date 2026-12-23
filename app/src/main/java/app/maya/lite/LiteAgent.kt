@@ -1769,9 +1769,11 @@ class LiteAgent(
         }
         if (a == null || UserAsk.skipped(a) || UserAsk.wantsToType(a)) return null
         val before = task
-        // r35: an answer for one of the task's fields becomes that field (the split's step too)
-        if (field != null) split = split?.let { TaskSplit.withAnswer(it, field, a) }
-        task = if (field != null) UserAsk.taskWithField(task, field, a) else UserAsk.taskWith(task, a)
+        // r35: an answer for one of the task's fields becomes that field (the split's step too); "No subject" is an
+        // empty subject (the mail goes without one), never the words "No subject"
+        val value = if (field == TaskGaps.SUBJECT && TaskGaps.noSubject(a)) "" else a
+        if (field != null) split = split?.let { TaskSplit.withAnswer(it, field, value) }
+        task = if (field != null) UserAsk.taskWithField(task, field, value) else UserAsk.taskWith(task, a)
         // r34: the split stays the task's when the user's answer joins it
         split?.let {
             TaskSplit.release(before)
@@ -1790,6 +1792,7 @@ class LiteAgent(
      */
     private fun askGaps(gaps: List<Planner.Gap>): Boolean {
         for (g in gaps) {
+            gapsAsked += g.kind
             val a = askUserFor(g.question, g.options, g.kind)
             if (stopped()) {
                 stop()
@@ -1806,6 +1809,9 @@ class LiteAgent(
         }
         return true
     }
+
+    /** r35: the task's fields asked on the question card this run ([askGaps]): each is asked once only. */
+    private val gapsAsked = mutableSetOf<String>()
 
     private fun askUser(x: JSONObject): Outcome {
         val q = x.optString("question").trim().take(160)
@@ -3060,8 +3066,9 @@ class LiteAgent(
 
     /**
      * r35 items 2-3: what the mail with a gallery picture needs before Gmail opens: the mail's values read before any
-     * question joins the task; the address asked when none was typed; the picture picked ([pickPicture]); the subject
-     * asked when the words give none (a suggestion, no subject, or the user's own). The compose_mail arguments, or null
+     * question joins the task; the address asked when none was typed; the subject the user gave on [TaskGaps]' one
+     * question (a suggestion, "No subject", their own words; skipped: none); the picture picked ([pickPicture]). The
+     * compose_mail arguments, or null
      * (stopped, or a detail missing: the ledger says which).
      */
     private fun attachMail(want: GalleryPick.Want): JSONObject? {
@@ -3077,18 +3084,13 @@ class LiteAgent(
                 return null
             }
         }
-        pickPicture(want) ?: return null
-        var subject = subject0
-        if (subject == null) {
-            val suggest = if (want.kind == GalleryPick.Kind.LATEST_SCREENSHOT || want.screenshot) "Screenshot" else "Photo"
-            val a = askUserFor("What should the mail's subject be?", listOf(suggest, NO_SUBJECT, UserAsk.TYPE))
-            if (stopped()) return null
-            if (a == null) {
-                ledger.failed(MailTask.K_COMPOSE, "The new mail to $to in Gmail", "the mail had no subject and none was given")
-                return null
-            }
-            subject = if (a.equals(NO_SUBJECT, ignoreCase = true)) "" else a.trim()
+        // r35: the subject is asked once, as one of the task's gaps ([TaskGaps], before anything on the phone); asked
+        // here only when that question wasn't put this run. Skipped, or "No subject": the mail goes without one.
+        if (subject0 == null && TaskGaps.SUBJECT !in gapsAsked) {
+            if (!askGaps(TaskGaps.mail(task).filter { it.kind == TaskGaps.SUBJECT })) return null
         }
+        pickPicture(want) ?: return null
+        val subject = MailTask.subject(task).orEmpty()
         return JSONObject().put("to", to).put("subject", subject).put("text", body0).put("exact", true)
     }
 
@@ -5780,7 +5782,7 @@ class LiteAgent(
         const val KEEP_NO_PICTURE = "Keep shows the note, but Maya couldn't see the picture in it"
 
         /** r35: the subject question's answer for a mail with no subject. */
-        const val NO_SUBJECT = "No subject"
+        const val NO_SUBJECT = TaskGaps.NO_SUBJECT
 
         /** How the chat knows a step is the phone's (ChatHub's TOOL_PREFIX). */
         const val TOOL_PREFIX = "mcp__phone__"

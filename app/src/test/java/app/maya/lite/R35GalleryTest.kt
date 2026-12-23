@@ -240,7 +240,11 @@ class R35GalleryTest {
             p.screen = compose(a.optString("subject"), a.optString("text"), if (name != null && showsTile) tile(name) else "")
             "Opened a new mail in Gmail."
         }
-        p.on["ask"] = { "ANSWER: \u201c" + (q.removeFirstOrNull() ?: "Stop the task") + "\u201d" }
+        p.on["ask"] = {
+            val a = q.removeFirstOrNull() ?: "Stop the task"
+            // (a card's own result as it comes back: Skip's "NO ANSWER …", a typed "ANSWER (typed by the user): …")
+            if (a.startsWith("NO ANSWER") || a.startsWith("ANSWER")) a else "ANSWER: \u201c" + a + "\u201d"
+        }
         p.on["tap"] = { a ->
             if (p.screen.contains("desc=\"Send\"") && a.optInt("element", -1) == 4) p.screen = sentInbox
             "Tapped."
@@ -297,11 +301,12 @@ class R35GalleryTest {
         assertEquals(1, p.count("ask"))
         val ask = p.first("ask")
         assertEquals("What should the mail's subject be?", ask.getString("question"))
-        assertEquals(listOf("Photo", LiteAgent.NO_SUBJECT, UserAsk.TYPE), (0 until ask.getJSONArray("options").length()).map { ask.getJSONArray("options").getString(it) })
+        // (the new card: its own Skip and "Something else…" rows stand for skipping and typing)
+        assertEquals(listOf("Photo", LiteAgent.NO_SUBJECT), (0 until ask.getJSONArray("options").length()).map { ask.getJSONArray("options").getString(it) })
         assertTrue(p.log() + "\n" + r.result, r.agent.mailWent)
         assertEquals("Photo", p.first("compose_mail").getString("subject"))
         assertEquals("", p.first("compose_mail").getString("text"))
-        // (the picture was picked before the question: nothing on the phone asked twice)
+        // (one subject question, TaskGaps', before anything on the phone; the picture is still the checklist's first part)
         assertTrue(r.result, r.marks().first().startsWith("\u2713 Picked the picture"))
     }
 
@@ -312,6 +317,43 @@ class R35GalleryTest {
         val r = run(p, T3)
         assertTrue(p.log() + "\n" + r.result, r.agent.mailWent)
         assertEquals("", p.first("compose_mail").getString("subject"))
+    }
+
+    @Test
+    fun r35_run3_subjectSkippedOnTheCard_sendsWithoutOne_askedOnce() {
+        val p = Phone(home)
+        wire(p, answers = listOf("NO ANSWER: the user closed the question."))
+        val r = run(p, T3)
+        assertEquals(p.log(), 1, p.count("ask"))
+        assertTrue(p.log() + "\n" + r.result, r.agent.mailWent)
+        assertEquals("", p.first("compose_mail").getString("subject"))
+    }
+
+    @Test
+    fun r35_run3_subjectTypedOnTheCard_isTheSubject() {
+        val p = Phone(home)
+        wire(p, answers = listOf("ANSWER (typed by the user): \u201cTrip pics\u201d"))
+        val r = run(p, T3)
+        assertEquals(p.log(), 1, p.count("ask"))
+        assertTrue(p.log() + "\n" + r.result, r.agent.mailWent)
+        assertEquals("Trip pics", p.first("compose_mail").getString("subject"))
+    }
+
+    @Test
+    fun r35_gaps_aPictureMail_needsNoWords_itsSubjectAskedOnce_withNoSubject() {
+        // the picture is what the mail sends: no words question; a subject given: nothing asked
+        assertTrue(TaskGaps.mail(T1).isEmpty())
+        assertTrue(TaskGaps.mail(T2).isEmpty())
+        val g = TaskGaps.mail(T3)
+        assertEquals(listOf(TaskGaps.SUBJECT), g.map { it.kind })
+        assertEquals(listOf("Photo", TaskGaps.NO_SUBJECT), g[0].options)
+        assertEquals(listOf("Screenshot", TaskGaps.NO_SUBJECT), TaskGaps.mail("mail my last screenshot to $TO").single().options)
+        // "No subject" answered: the subject is empty, never the words
+        val t = UserAsk.taskWithField(T3, TaskGaps.SUBJECT, "")
+        assertNull(MailTask.subject(t))
+        assertTrue(TaskGaps.noSubject("no subject."))
+        // (a mail without a picture asks as before)
+        assertEquals(listOf(TaskGaps.SUBJECT, TaskGaps.BODY), TaskGaps.mail("Send a mail to $TO").map { it.kind })
     }
 
     @Test
