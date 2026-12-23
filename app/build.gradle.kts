@@ -90,3 +90,14 @@ android {
         buildConfig = false
     }
 }
+
+// Maya: JVM unit tests for Maya's own pure logic (app/src/test), run by CI (testGithubDebugUnitTest)
+android {
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}

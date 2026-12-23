@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maya's own texts (kept apart from the upstream strings.xml so upstream updates merge cleanly). Plain words. -->
+<resources>
+    <!-- first run: OpenCode on the user's own OpenRouter key and model -->
+    <string name="maya_onboarding_openrouter_title">OpenRouter</string>
+    <string name="maya_onboarding_openrouter">Your own OpenRouter key and the model you pick. Maya runs it with OpenCode.</string>
+    <string name="maya_onboarding_openrouter_key">OpenRouter key</string>
+    <string name="maya_onboarding_openrouter_none">Not added yet</string>
+    <string name="maya_onboarding_openrouter_model">Added · model: %1$s</string>
+    <string name="maya_onboarding_openrouter_how">Paste your key from openrouter.ai/keys, or sign in with OpenRouter. Then pick the model Maya uses.</string>
+    <string name="maya_onboarding_openrouter_paste">Paste my key</string>
+    <string name="maya_onboarding_openrouter_sign_in">Sign in with OpenRouter</string>
+    <string name="maya_onboarding_openrouter_choose">Choose the model</string>
+    <string name="maya_openrouter_needed">Maya has no OpenRouter model to use yet. Add your OpenRouter key and pick a model in Settings → Agents and models, then send this again.</string>
+
+    <!-- send approvals per contact -->
+    <string name="maya_contact_card_call">Call %1$s?</string>
+    <string name="maya_contact_card_sms">Send a text to %1$s?</string>
+    <string name="maya_contact_card_whatsapp">Send a WhatsApp message to %1$s?</string>
+    <string name="maya_contact_card_mail">Send this email to %1$s?</string>
+    <string name="maya_contact_card_unknown_call">Place this call? Maya can\'t tell who it goes to.</string>
+    <string name="maya_contact_card_unknown_send">Send this? Maya can\'t tell who it goes to.</string>
+    <string name="maya_contact_this_time">This time</string>
+    <string name="maya_contact_always">Always</string>
+    <string name="maya_contact_never">Never</string>
+    <string name="maya_contact_dont">Don\'t</string>
+
+    <string name="tool_attach_picture">Attach a gallery picture</string>
+    <string name="tool_attach_picture_info">Opens a new email with a picture from your gallery attached</string>
+    <string name="maya_tool_attach_picture">Attaching a picture from the gallery to a new email</string>
+
+    <!-- Settings: fewer checks while testing -->
+    <string name="maya_fewer_checks_title">Fewer checks while testing</string>
+    <string name="maya_fewer_checks_on">On: Maya asks only before it deletes, pays, or calls, texts or emails someone.</string>
+    <string name="maya_fewer_checks_off">Off: Maya asks before every risky step, as in the full rules.</string>
+    <string name="maya_contact_rules_title">People Maya may contact</string>
+    <string name="maya_contact_rules_none">No saved answers yet. Cards for calls, texts and emails offer Always and Never.</string>
+    <string name="maya_contact_rules_forget">Forget</string>
+</resources>

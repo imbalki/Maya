@@ -123,7 +123,9 @@ public class OnboardingActivity extends Screen implements Account.Listener {
                 return SetupState.accessibilityEnabled(c);
             case AGENTS:
                 for (String a : wanted(c)) if (!SetupState.signedIn(c, a)) return false;
-                return !Prefs.localSetup(c) || localServer() != null; // "Local model": its server too
+                if (Prefs.localSetup(c)) return localServer() != null; // "Local model": its server too
+                // Maya's default set-up: the OpenRouter key too (its model is picked on the service's screen)
+                return !"opencode".equals(Prefs.agents(c)) || OpenRouterSetup.ready(c);
             case BACKGROUND:
                 return SetupState.batteryOk(c);
             default:
@@ -278,6 +280,8 @@ public class OnboardingActivity extends Screen implements Account.Listener {
         header(R.drawable.ms_forum, getString(R.string.onboarding_brain_title), getString(R.string.onboarding_brain_text), false);
         String cur = Prefs.agents(this);
         String[][] opts = {
+                // Maya's default: OpenCode on the user's own OpenRouter key and model (OpenRouterSetup)
+                {"openrouter", getString(R.string.maya_onboarding_openrouter_title), getString(R.string.maya_onboarding_openrouter)},
                 {"claude", "Claude Code", getString(R.string.onboarding_brain_claude)},
                 {"codex", "Codex", getString(R.string.onboarding_brain_codex)},
                 {"opencode", "OpenCode", getString(R.string.onboarding_brain_opencode)},
@@ -293,9 +297,12 @@ public class OnboardingActivity extends Screen implements Account.Listener {
                 {"local", getString(R.string.onboarding_brain_local_title), getString(R.string.onboarding_brain_local)},
         };
         final boolean localNow = Prefs.localSetup(this) && "opencode".equals(cur);
+        final boolean orNow = !localNow && OpenRouterSetup.on(this) && "opencode".equals(cur);
         for (String[] o : opts) {
             final boolean local = "local".equals(o[0]);
-            boolean on = local ? localNow : o[0].equals(cur) && !("opencode".equals(o[0]) && localNow);
+            final boolean openRouter = "openrouter".equals(o[0]);
+            boolean on = local ? localNow : openRouter ? orNow
+                    : o[0].equals(cur) && !("opencode".equals(o[0]) && (localNow || orNow));
             LinearLayout r = row(this);
             r.setPaddingRelative(dp(this, 14), dp(this, 14), dp(this, 14), dp(this, 14));
             r.setBackground(outlined(this, CARD, 16, on ? ACCENT : OUTLINE, on ? 2 : 1));
@@ -312,6 +319,8 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             } else if (local) {
                 r.addView(icon(this, R.drawable.ms_terminal, ACCENT_TEXT, 28),
                         new LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)));
+            } else if (openRouter) {
+                r.addView(agentTile(this, "opencode"));
             } else {
                 r.addView(agentTile(this, o[0]));
             }
@@ -319,7 +328,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             t.setPaddingRelative(dp(this, 14), 0, dp(this, 8), 0);
             LinearLayout tr = row(this);
             tr.addView(title(this, o[1], 16));
-            if ("claude".equals(o[0])) {
+            if (openRouter) {
                 TextView tag = monoText(this, getString(R.string.onboarding_recommended), 11, ACCENT_TEXT);
                 tag.setPaddingRelative(dp(this, 6), dp(this, 1), dp(this, 6), dp(this, 1));
                 tag.setBackground(rounded(this, ACCENT_SOFT, 6));
@@ -338,8 +347,9 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             r.addView(radio(on));
             r.setOnClickListener(v -> {
                 Prefs.setLocalSetup(this, local);
-                Prefs.setAgents(this, local ? "opencode" : o[0]);
-                Prefs.setBackend(this, local ? "opencode" : Account.known(o[0]) ? o[0] : "claude");
+                OpenRouterSetup.set(this, openRouter);
+                Prefs.setAgents(this, local || openRouter ? "opencode" : o[0]);
+                Prefs.setBackend(this, local || openRouter ? "opencode" : Account.known(o[0]) ? o[0] : "claude");
                 render();
             });
             LinearLayout.LayoutParams p = full();
@@ -421,6 +431,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             body.addView(card, p);
         }
         if (Prefs.localSetup(this)) localServerCard();
+        else if (OpenRouterSetup.on(this) && "opencode".equals(Prefs.agents(this))) openRouterCard();
         if (!ok) {
             note(getString(R.string.onboarding_agents_wifi));
             stuck(getString(R.string.onboarding_stuck_sign_in_q), getString(R.string.onboarding_stuck_sign_in_a),
@@ -460,6 +471,63 @@ public class OnboardingActivity extends Screen implements Account.Listener {
                 checkAdvance();
             }));
             card.addView(b, wrap());
+        }
+        LinearLayout.LayoutParams lp = full();
+        lp.topMargin = dp(this, 12);
+        body.addView(card, lp);
+    }
+
+    /**
+     * Maya's default set-up: the user's own OpenRouter key (pasted, or by signing in with OpenRouter), then the model
+     * OpenCode's chats use (picked on the service's screen, among OpenRouter's models).
+     */
+    private void openRouterCard() {
+        Providers.P p = OpenRouterSetup.service();
+        if (p != null) OpenRouterSetup.saved(this, p); // a key saved before this choice: OpenCode uses it from now on
+        LinearLayout card = column(this);
+        card.setPaddingRelative(dp(this, 16), dp(this, 14), dp(this, 16), dp(this, 14));
+        card.setBackground(rounded(this, CARD, 16));
+        LinearLayout r = row(this);
+        r.addView(agentTile(this, "opencode"));
+        LinearLayout t = column(this);
+        t.setPaddingRelative(dp(this, 12), 0, 0, 0);
+        t.addView(title(this, getString(R.string.maya_onboarding_openrouter_key), 15));
+        String model = p == null ? "" : Models.agentDefault("opencode");
+        t.addView(single(monoText(this, p == null ? getString(R.string.maya_onboarding_openrouter_none)
+                : getString(R.string.maya_onboarding_openrouter_model, model.isEmpty() ? "?" : Models.label("opencode", model)),
+                12, p == null ? MUTED : OK)));
+        r.addView(t, weight1());
+        if (p != null) r.addView(icon(this, R.drawable.ms_check, OK, 22));
+        card.addView(r, full());
+        if (p == null) {
+            TextView how = text(this, getString(R.string.maya_onboarding_openrouter_how), 14, MUTED);
+            how.setPaddingRelative(0, dp(this, 10), 0, dp(this, 10));
+            card.addView(how);
+            Button paste = button(this, getString(R.string.maya_onboarding_openrouter_paste), true);
+            paste.setOnClickListener(v -> ServiceEditor.add(this, "OpenRouter", saved -> {
+                render();
+                checkAdvance();
+            }));
+            card.addView(paste, wrap());
+            Button sign = button(this, getString(R.string.maya_onboarding_openrouter_sign_in), false);
+            sign.setOnClickListener(v -> {
+                String url = OpenRouterAuth.start(false);
+                if (url != null) openLink(this, url);
+                else ServiceEditor.add(this, "OpenRouter", saved -> {
+                    render();
+                    checkAdvance();
+                });
+            });
+            LinearLayout.LayoutParams sp = wrap();
+            sp.topMargin = dp(this, 8);
+            card.addView(sign, sp);
+        } else {
+            Button choose = button(this, getString(R.string.maya_onboarding_openrouter_choose), false);
+            final String id = p.id;
+            choose.setOnClickListener(v -> startActivity(new Intent(this, ConnectionActivity.class).putExtra("id", id)));
+            LinearLayout.LayoutParams cp = wrap();
+            cp.topMargin = dp(this, 10);
+            card.addView(choose, cp);
         }
         LinearLayout.LayoutParams lp = full();
         lp.topMargin = dp(this, 12);

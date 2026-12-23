@@ -182,6 +182,7 @@ final class Connections {
         if (Prefs.localSetup(c) && q.local() && q.fits("opencode") && Prefs.agentDefault(c, "opencode").isEmpty()) {
             Prefs.setAgentDefault(c, "opencode", Providers.ref(q, q.defaultModel()));
         }
+        OpenRouterSetup.saved(c, q); // Maya: the user's OpenRouter key is what OpenCode's chats run on
         refreshAgents(c);
         if (check && !OnPhone.ID.equals(q.id)) check(c, q);
         changed();
