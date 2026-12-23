@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class PhoneToolActivity extends Activity {
     static final String CLIPBOARD = "clipboard", PHOTO = "photo", LOCATION_PERMISSION = "location",
-            CALENDAR_PERMISSION = "calendar";
+            CALENDAR_PERMISSION = "calendar", PHOTOS_PERMISSION = "photos";
     private static final int REQ = 7;
 
     private static CompletableFuture<Object> pending;
@@ -71,6 +71,9 @@ public class PhoneToolActivity extends Activity {
                     android.Manifest.permission.ACCESS_COARSE_LOCATION}, REQ);
         } else if (CALENDAR_PERMISSION.equals(job)) {
             requestPermissions(new String[]{android.Manifest.permission.READ_CALENDAR}, REQ);
+        } else if (PHOTOS_PERMISSION.equals(job)) { // Maya: attach_picture reads the gallery
+            requestPermissions(new String[]{android.os.Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES"
+                    : android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ);
         } else if (!CLIPBOARD.equals(job)) {
             finish(null);
         }
