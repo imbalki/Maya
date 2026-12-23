@@ -124,7 +124,9 @@ object AskRows {
             setSingleLine(false)
             maxLines = Int.MAX_VALUE
             setLineSpacing(0f, 1.1f)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            // r36 (phone run 29): the answer's words are in the accessibility tree as text (not only the row's
+            // description), so a tester over adb finds the row by its text; TalkBack still reads the row once
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
         row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         return row

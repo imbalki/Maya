@@ -35,6 +35,10 @@ class Refusals {
         if (task != null) byTask.remove(task)
     }
 
+    /** r36 (memory): how many tasks' refusals are held now. */
+    @Synchronized
+    fun size(): Int = byTask.size
+
     companion object {
         /** The app-wide record (Tools). */
         @JvmField

@@ -64,6 +64,23 @@ object RunStop {
         cancellers.remove(chat, cancel)
     }
 
+    /**
+     * r36 (memory): the run in [chat] ended: what cancelled its request goes (it holds the request's connection). The
+     * Stop mark stays until the chat's next run ([clear]).
+     */
+    @JvmStatic
+    fun release(chat: String?) {
+        if (chat != null) cancellers.remove(chat)
+    }
+
+    /** r36: requests that can be cancelled now (0 when no run waits on a model). */
+    @JvmStatic
+    fun cancellerCount(): Int = cancellers.size
+
+    /** r36: chats the user stopped whose next run hasn't started (kept on purpose, see [clear]). */
+    @JvmStatic
+    fun stoppedCount(): Int = stopped.size
+
     private fun runCancel(r: Runnable) {
         try {
             r.run()

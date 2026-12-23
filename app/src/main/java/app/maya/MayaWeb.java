@@ -573,6 +573,24 @@ final class MayaWeb {
         }, 8000);
     }
 
+    /**
+     * r36 (memory: a WebView with a store's page holds tens of MB, and the out-of-sight one stayed after the task, for
+     * as long as Maya ran): Maya is idle (no run, no card), so the out-of-sight page goes. The next web step makes a new
+     * one at the last page (ensure). A page the user sees on Maya's web screen stays. Main thread.
+     */
+    static void releaseIdle() {
+        WebView w = view;
+        if (w == null || screen != null || w.getParent() != null) return;
+        view = null;
+        try {
+            w.stopLoading();
+            w.loadUrl("about:blank");
+            w.destroy();
+        } catch (Exception e) {
+            android.util.Log.w("Maya", "web page let go: " + e);
+        }
+    }
+
     /** The visible screen made its WebView (main thread). */
     static void attach(WebActivity a, WebView w) {
         configure(w);

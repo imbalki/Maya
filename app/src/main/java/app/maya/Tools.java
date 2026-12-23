@@ -1191,6 +1191,32 @@ final class Tools {
         return false;
     }
 
+    /** r36 (memory): a chat's run ended: its repeat check goes (it held the run's last actions and their arguments). */
+    static void runEnded(String chat) {
+        if (chat != null) steps.remove(chat);
+    }
+
+    /** r36: how many chats' repeat checks are held now (0 once every run has ended). */
+    static int repeatChecks() {
+        return steps.size();
+    }
+
+    /**
+     * r36 (memory): Maya is idle (no run, no card): the last screen read's nodes are let go (up to 350 copies of the
+     * screen's elements, kept until the next read otherwise).
+     */
+    void releaseNodes() {
+        synchronized (lock) {
+            for (AccessibilityNodeInfo n : lastNodes) {
+                try {
+                    n.recycle();
+                } catch (Exception ignored) {
+                }
+            }
+            lastNodes.clear();
+        }
+    }
+
     /** A chat's run starts: its count starts again. */
     static void runStarted(String chat) {
         steps.remove(chat);
@@ -4268,19 +4294,32 @@ final class Tools {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Bitmap> shot = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
+        // r36 (memory): a screenshot that comes after the wait below gave up has no one to take it: let go at once
+        final java.util.concurrent.atomic.AtomicBoolean late = new java.util.concurrent.atomic.AtomicBoolean();
         try {
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult r) {
+                    android.hardware.HardwareBuffer buf = r.getHardwareBuffer();
                     try {
-                        Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
-                        if (hw != null) {
-                            shot.set(hw.copy(Bitmap.Config.ARGB_8888, false));
-                            hw.recycle();
+                        if (!late.get()) {
+                            Bitmap hw = Bitmap.wrapHardwareBuffer(buf, r.getColorSpace());
+                            if (hw != null) {
+                                Bitmap copy = hw.copy(Bitmap.Config.ARGB_8888, false);
+                                hw.recycle();
+                                synchronized (late) {
+                                    if (late.get()) copy.recycle();
+                                    else shot.set(copy);
+                                }
+                            }
                         }
-                        r.getHardwareBuffer().close();
-                    } catch (Exception e) {
+                    } catch (Throwable e) {
                         error.set(String.valueOf(e.getMessage()));
+                    } finally {
+                        try {
+                            buf.close(); // (r36: always, also when the copy failed: graphics memory otherwise)
+                        } catch (Exception ignored) {
+                        }
                     }
                     done.countDown();
                 }
@@ -4296,7 +4335,11 @@ final class Tools {
         } finally {
             svc.setBubblePassThrough(false);
         }
-        Bitmap full = shot.get();
+        Bitmap full;
+        synchronized (late) {
+            late.set(true);
+            full = shot.getAndSet(null);
+        }
         if (full == null) throw new IllegalStateException(error.get() != null ? error.get() : "Screenshot timed out.");
         return full;
     }

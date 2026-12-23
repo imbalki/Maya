@@ -236,6 +236,8 @@ class LiteAgent(
         } finally {
             // r34: MailTask goes back to the task's words once this run is over
             if (split != null) TaskSplit.release(task)
+            // r36 (memory): what the run left in app-wide state goes with it
+            app.maya.run.RunCleanup.ended(session)
         }
     }
 
@@ -1753,8 +1755,9 @@ class LiteAgent(
         var r = ""
         for (round in 0 until MAX_REASKS) {
             r = use(QuickTools.ASK, JSONObject().put("question", question).put("options", JSONArray(options)))
+            if (capped(r)) waitedOut = true // r36: no answer in 10 minutes: the run ends saying so
             if (stopped() || !closedUnanswered(r)) return r
-            if (now() - start >= ApprovalAlertState.CARD_CAP_MS) return ApprovalAlertState.CAP_PREFIX + "."
+            if (now() - start >= ApprovalAlertState.CARD_CAP_MS) return (ApprovalAlertState.CAP_PREFIX + ".").also { waitedOut = true }
             pause(1000)
         }
         return r
@@ -1814,6 +1817,10 @@ class LiteAgent(
                 stop()
                 return false
             }
+            if (waitedOut) { // r36: no answer in 10 minutes: never "skipped" and on without it
+                finishOwn(ApprovalAlertState.CAP_TEXT)
+                return false
+            }
             // (an address is the one thing Maya can't go on without: none, or words that hold none, end the run here)
             if (g.kind == TaskGaps.TO && MailTask.address(task) == null) {
                 finishOwn(UserAsk.MAIL_NO_ADDRESS)
@@ -1836,6 +1843,7 @@ class LiteAgent(
         val given = if (arr == null) emptyList() else (0 until arr.length()).map { arr.optString(it) }
         val a = askUserFor(q, given)
         if (stopped()) return Outcome(RunStop.STOPPED, denied = true)
+        if (waitedOut) return Outcome(ApprovalAlertState.CAP_TEXT, denied = true) // r36: ends the run (saidNo)
         return if (a == null) Outcome(UserAsk.NO_ANSWER, failed = true) else Outcome(UserAsk.answered(a))
     }
 
@@ -2808,7 +2816,11 @@ class LiteAgent(
      * AP-1, phone test 18: the answer when the user said no to a step. What went (recorded) wins: a message that went
      * before the refused step is still said ("Sent an SMS to big friend at 1:58 PM."), never only "Stopped".
      */
+    /** AP-1, r36: a card of this run had no answer in 10 minutes: the run ends plainly saying it waited ([saidNo]). */
+    private var waitedOut = false
+
     private fun saidNo(): String {
+        if (waitedOut) return ApprovalAlertState.CAP_TEXT
         if (unconfirmed != null && !web) {
             look()
             noticeSent()
@@ -5585,9 +5597,10 @@ class LiteAgent(
         return when (d.status) {
             Direct.Status.DONE -> null
             Direct.Status.CHANGES -> Outcome(d.text, failed = true)
-            Direct.Status.DENIED -> Outcome(d.text, denied = true)
+            Direct.Status.DENIED -> Outcome(d.text, denied = true).also { if (capped(d.text)) waitedOut = true }
             else -> {
                 val ok = use("confirm", JSONObject().put("summary", summary))
+                if (capped(ok)) waitedOut = true
                 if (ok.trim().startsWith("APPROVED", ignoreCase = true)) null else Outcome(ok, denied = true)
             }
         }

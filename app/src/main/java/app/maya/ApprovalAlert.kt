@@ -245,6 +245,9 @@ class ApprovalAlert(private val svc: MayaService) {
         }
     }
 
+    /** AP-1, r36: is the card's overlay on the screen now (Android may take it away: a reconnect, a crash of the UI)? */
+    val showing: Boolean get() = view?.isAttachedToWindow == true
+
     fun hideOverlay() {
         val v = view ?: return
         view = null
@@ -323,6 +326,15 @@ class ApprovalAlert(private val svc: MayaService) {
             nm.notify(TAG, id, b.build())
         } catch (ignored: SecurityException) {
         }
+    }
+
+    /**
+     * AP-1, r36: the card waited minutes with no answer: its notification goes again, so the phone sounds once more
+     * (a notification posted again with the same id stays quiet: it is taken down first).
+     */
+    fun remind(chat: String?, title: String, text: String, contact: String?, options: List<String>?) {
+        cancel(chat)
+        notify(chat, title, text, contact, options)
     }
 
     fun cancel(chat: String?) {

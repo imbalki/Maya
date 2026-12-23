@@ -161,6 +161,10 @@ object MessageGuard {
     fun runStarted(chat: String?) {
         if (chat != null) chats.remove(chat)
     }
+
+    /** r36 (memory): how many chats' sent messages are held now (0 once every run has ended). */
+    @JvmStatic
+    fun size(): Int = chats.size
 }
 
 /**
