@@ -188,10 +188,10 @@ object MailTask {
     /**
      * r32 (owner-approved for the test, and the default plan): a mail task that sends the mail and asks for screenshots
      * of it takes them all while the mail is open, sends it, then shares the saved pictures (WhatsApp, Keep). Not when
-     * the task says the shares must come first ([sharesFirst]).
+     * the task says the shares must come first ([sharesFirst]) or names its order ("in this order": r33, LeaveOrder.fixed).
      */
     @JvmStatic
-    fun sendFirst(task: String?): Boolean = wantsSend(task) && shots(task).isNotEmpty() && !sharesFirst(task)
+    fun sendFirst(task: String?): Boolean = wantsSend(task) && shots(task).isNotEmpty() && !app.maya.lite.ret.LeaveOrder.fixed(task)
 
     /** r32: words for steps Maya's own mail run doesn't do (the model's loop does those tasks). */
     private val OTHER_STEP = Regex(
@@ -228,16 +228,9 @@ object MailTask {
             val after = t.substring(m.range.last + 1).replace(Regex("""(?iu)^\s*(?:the\s+|this\s+|that\s+)?(?:e-?mail|mail|it)?"""), "")
             if (Regex("""\p{L}""").containsMatchIn(after)) return null
         }
-        val out = mutableListOf(K_COMPOSE)
-        out += shots.map { key(it) }
-        if (sendFirst(t)) {
-            out += K_SEND
-            out += shares.map { key(it) }
-        } else {
-            out += shares.map { key(it) }
-            out += K_SEND
-        }
-        return out
+        // r33 item 4: r32's send-first rule is now the general one (LeaveOrder): every screenshot while the mail is
+        // open, Send, then the shares; the shares before Send only when the task's words fix that order
+        return app.maya.lite.ret.LeaveOrder.order(app.maya.lite.ret.LeaveOrder.mailSteps(steps), fixed = !sendFirst(t))
     }
 
     /**

@@ -1,5 +1,10 @@
 package app.maya.lite
 
+import app.maya.lite.ret.Bookmark
+import app.maya.lite.ret.Kept
+import app.maya.lite.ret.LeaveWatch
+import app.maya.lite.ret.Recipes
+import app.maya.lite.ret.Returner
 import app.maya.approvals.ApprovalAlertState
 import app.maya.approvals.TaskIntent
 import app.maya.run.RunStop
@@ -80,6 +85,8 @@ class LiteAgent(
      * ([ScreenToModel]); null: words only (the model on this phone, and older tests).
      */
     private val vision: ((List<Pair<String, String>>, String) -> String)? = null,
+    /** r33: Maya leaves an app mid-task and comes back to the exact item (off only in tests that compare runs). */
+    private val returns: Boolean = true,
 ) {
     private var toolIds = 0
     private var screen: LiteScreen? = null
@@ -1171,7 +1178,145 @@ class LiteAgent(
 
     // ------------------------------------------------------------------ actions
 
+    // ------------------------------------------------------------------ r33: leaving any app mid-task and coming back
+
+    /** r33: the unfinished part Maya left in an app (one at a time), or null. */
+    private var bookmark: Bookmark? = null
+
+    /** The bookmark (tests). */
+    val leftWork: Bookmark? get() = bookmark
+
+    private val returner by lazy { Returner(AgentHands()) }
+
+    /** r33: Maya's own screen tools for the runner (the same steps the rest of the run uses). */
+    private inner class AgentHands : Returner.Hands {
+        override fun look(): LiteScreen = this@LiteAgent.look()
+        override fun openApp(pkg: String, app: String): Boolean = !this@LiteAgent.openApp(app).failed
+        override fun openLink(uri: String): Boolean = !stepFailed(use(QuickTools.OPEN_URL, JSONObject().put("url", uri)))
+        override fun tap(item: LiteScreen.Item): Boolean = tapItem(item).let { !it.failed && !it.denied }
+        override fun type(item: LiteScreen.Item, text: String): Boolean =
+            !stepFailed(use(QuickTools.TYPE, JSONObject().put("element", item.id).put("text", text)))
+        override fun press(button: String) {
+            use(QuickTools.PRESS, JSONObject().put("button", button))
+        }
+        override fun pause(ms: Long) = this@LiteAgent.pause(ms)
+        override fun stopped(): Boolean = this@LiteAgent.stopped()
+        override fun pictureShows(what: String): Boolean? = pictureCheck(what)
+    }
+
+    /**
+     * r33 item 3: the screenshot-to-model check when the screen's words can't tell: "does the screen show <item>?",
+     * asked of the user's model with the screen's picture. Null when no picture can be sent (no model that takes
+     * pictures, pictures off, a private screen) or the answer isn't a plain yes or no.
+     */
+    private fun pictureCheck(what: String): Boolean? {
+        val v = vision ?: return null
+        if (!cloud || imagesOff || stopped()) return null
+        val pic = try {
+            ScreenToModel.picture(tool(ScreenToModel.TOOL, JSONObject().put("width", ScreenToModel.WIDTH).put("quality", ScreenToModel.QUALITY)))
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        picturesSent++
+        val answer = try {
+            v(listOf("system" to "You look at a phone's screen. Answer with one word: yes or no.",
+                "user" to "Does this screen show $what, open and ready to go on?"), ScreenToModel.dataUrl(pic))
+        } catch (e: Exception) {
+            return null
+        }
+        val w = LiteScreen.norm(answer).substringBefore(' ').trim('.', ',', '!')
+        return when (w) {
+            "yes" -> true
+            "no" -> false
+            else -> null
+        }
+    }
+
+    /** r33: the checklist's open part done in the app [pkg] ("" when none). */
+    private fun partIn(pkg: String): String =
+        if (!checklistOn()) "" else checklist().left().firstOrNull { Recipes.appOfPart(it.key) == pkg }?.key.orEmpty()
+
+    /** r33: the checklist's next part (null: no checklist, or nothing left). */
+    private fun nextPartKey(): String? = if (!checklistOn()) null else checklist().next()?.key
+
+    /**
+     * r33 items 1 and 6: before a step that leaves the app in front while its screen shows unfinished work there (a
+     * typed message, a note, a mail Maya didn't open itself), Maya writes a bookmark and runs the app's keep step. When
+     * the app can't keep it, the step is refused once: finish it there first. Null: the step goes on. Nothing is read
+     * unless the last screen read shows an app with a recipe and the step leaves it.
+     */
+    private fun leaveCheck(a: LitePrompt.Action, name: String?): String? {
+        if (!returns || bookmark != null || web || hidden) return null
+        val cached = screen ?: return null
+        val front = cached.front?.pkg ?: return null
+        val r = Recipes.forPkg(front) ?: return null
+        if (!LeaveWatch.leaves(a.kind, name, front)) return null
+        if (mailTo != null && r === Recipes.GMAIL_RECIPE) return null
+        val s = look()
+        if (s.front?.pkg != front) return null
+        if (!LeaveWatch.bookmarkFirst(a.kind, name, front, r.unfinished(s), mailTo != null)) return null
+        var b = r.bookmark(s, partIn(front), now())
+        if (b.key.isEmpty()) return null
+        val kept = returner.keep(r, b)
+        if (stopped()) return null
+        if (kept == Kept.NO) return LeaveWatch.finishFirst(b)
+        b = b.copy(kept = kept)
+        bookmark = b
+        emit(event("maya_step").put("text", "Before leaving " + r.app + ", Maya noted " + b.said() + " to come back to it."))
+        leaveNote = LeaveWatch.keptSaid(b, kept)
+        return null
+    }
+
+    /** r33: what the model reads after the step that left (Maya kept the part), once. */
+    private var leaveNote = ""
+
+    /**
+     * r33 items 2 and 3: back to the bookmarked item (a direct link, the app's saved place, Recents), checked on the
+     * screen on arrival; else written again only when safe, else stopped and said plainly. The bookmark is then cleared.
+     */
+    private fun comeBack(b: Bookmark): Returner.Result {
+        val r = Recipes.forPkg(b.pkg)
+        val p = b.part.takeIf { it.isNotEmpty() }
+        val settled = p != null && (ledger.settled(p) || (checklistOn() && checklist().part(p)?.let { it.state == TaskChecklist.State.DONE ||
+            it.state == TaskChecklist.State.UNSURE } == true))
+        val res = returner.comeBack(r, b, settled)
+        bookmark = null
+        when (res) {
+            is Returner.Result.Back -> {
+                currentApp = r?.app ?: b.app
+                sawApp = true
+                emit(event("maya_step").put("text", "Back in " + b.said() + "."))
+            }
+            is Returner.Result.Redo -> emit(event("maya_step").put("text", res.why))
+            is Returner.Result.Lost -> emit(event("maya_step").put("text", res.words + "."))
+        }
+        return res
+    }
+
+    /** r33: Maya's step, with leaving and coming back around it. */
     private fun perform(a: LitePrompt.Action): Outcome {
+        val name = if (a.kind == "open_app") a.args.optString("name") else null
+        if (!web) bookmark?.let { b ->
+            // the model opens the bookmarked app again: Maya opens the exact item instead of the app's home screen
+            if (LeaveWatch.returnOnOpen(a.kind, name, b)) {
+                val res = comeBack(b)
+                return Outcome(READ_MARK + LeaveWatch.said(b, res).trim(), failed = res is Returner.Result.Lost)
+            }
+        }
+        if (!web) leaveCheck(a, name)?.let { return Outcome(it, failed = true) }
+        var out = performStep(a)
+        if (leaveNote.isNotEmpty()) {
+            out = out.copy(text = out.text + leaveNote)
+            leaveNote = ""
+        }
+        val b = bookmark
+        if (b != null && !web && !stopped() && LeaveWatch.dueAfter(a.kind, !out.failed && !out.denied, nextPartKey(), b)) {
+            out = out.copy(text = out.text + LeaveWatch.said(b, comeBack(b)))
+        }
+        return out
+    }
+
+    private fun performStep(a: LitePrompt.Action): Outcome {
         val x = a.args
         if (web) webPerform(a)?.let { return it }
         return when (a.kind) {

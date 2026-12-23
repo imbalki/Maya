@@ -71,7 +71,8 @@ Rules:
   screenshot_region (a screenshot of only some items, saved under a name), send_screenshot (a saved picture, by its
   name, on WhatsApp), keep_note (a Google Keep note with a title and a saved picture), send_mail (Send in Gmail),
   whatsapp, send_sms, call, search_store. Keep the task's order: what it says to do "before sending" comes before
-  send_mail, and send_mail is the last step.
+  send_mail, and send_mail is the last step. Other tasks: don't leave work half done in one app to go to another (take
+  what you need from its screen and finish it there, sent or saved, first), unless the task says another order.
 - steps: at most 6 short steps in order. done: one line saying what must be true when the task is finished (for
   example "every store searched, one row each with the exact or closest listing, price, link and picture; the report
   sent to the contact").
