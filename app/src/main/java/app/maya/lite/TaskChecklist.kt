@@ -85,7 +85,7 @@ class TaskChecklist private constructor(val parts: List<Part>, val extras: List<
         return b.toString()
     }
 
-    private fun proofOf(p: Part): String = if (p.proof.isBlank()) "" else " [" + LitePrompt.cut(p.proof, 80) + "]"
+    private fun proofOf(p: Part): String = StepLedger.tidyWhy(p.proof).let { if (it.isBlank()) "" else " [" + LitePrompt.cut(it, 80) + "]" }
 
     /** The answer when the model asks again for the part [key] that is done; null when it isn't done. */
     fun refusal(key: String): String? {
@@ -104,8 +104,9 @@ class TaskChecklist private constructor(val parts: List<Part>, val extras: List<
     fun summary(all: Boolean): List<String> = parts.mapNotNull { p ->
         when (p.state) {
             State.DONE -> if (all) "\u2713 " + p.doneText else null
-            State.UNSURE -> "? " + p.notText + ": it may have gone, but Maya couldn't confirm it" + (if (p.proof.isBlank()) "." else " (" + p.proof.trimEnd('.') + ").")
-            State.FAILED -> "\u2717 " + p.notText + ": " + p.proof.ifBlank { "it didn't work" }.trimEnd('.') + "."
+            // r32 (run 27: page text trailed the summary): a reason is one plain line, never screen text
+            State.UNSURE -> StepLedger.tidyWhy(p.proof).let { w -> "? " + p.notText + ": it may have gone, but Maya couldn't confirm it" + (if (w.isBlank()) "." else " (" + w.trimEnd('.') + ").") }
+            State.FAILED -> "\u2717 " + p.notText + ": " + StepLedger.tidyWhy(p.proof).ifBlank { "it didn't work" }.trimEnd('.') + "."
             State.PENDING -> "\u2717 " + p.notText + ": " + StepLedger.NOT_TRIED + "."
         }
     }
@@ -145,12 +146,16 @@ class TaskChecklist private constructor(val parts: List<Part>, val extras: List<
             val to = MailTask.address(task) ?: "the address the user typed"
             val name = MailTask.keepTitle(task)
             val who = MailTask.whatsAppContact(task) ?: StoreResearch.contact(task) ?: "the contact"
+            val two = MailTask.shots(task).size >= 2
             return when (key) {
                 MailTask.K_COMPOSE -> "the mail to $to written in Gmail with its subject and words (compose_mail)"
                 MailTask.K_REGION -> "the screenshot of only " + RegionShot.mailItems(task).ifEmpty { listOf("To", "Subject") }.joinToString(" and ") +
                     (name?.let { ", named $it" } ?: "") + " (screenshot_region)"
-                MailTask.K_WHATSAPP -> "that picture sent to $who on WhatsApp (send_screenshot with \"file\")"
-                MailTask.K_KEEP -> "the Keep note" + (name?.let { " \"$it\"" } ?: "") + " saved with that picture (keep_note)"
+                MailTask.K_FULL -> "the screenshot of the whole mail with its words, named " + MailTask.shotName(task, MailTask.FULL) + " (screenshot)"
+                MailTask.K_WHATSAPP -> if (two) "the picture " + MailTask.shotName(task, MailTask.shotFor(task, MailTask.WHATSAPP) ?: MailTask.REGION) +
+                    " sent to $who on WhatsApp (send_screenshot with \"file\")" else "that picture sent to $who on WhatsApp (send_screenshot with \"file\")"
+                MailTask.K_KEEP -> "the Keep note" + (name?.let { " \"$it\"" } ?: "") + (if (two) " saved with the picture " +
+                    MailTask.shotName(task, MailTask.shotFor(task, MailTask.KEEP_NOTE) ?: MailTask.REGION) else " saved with that picture") + " (keep_note)"
                 MailTask.K_SEND -> "the mail sent from Gmail (send_mail, last)"
                 TaskSteps.SMS -> "the SMS sent (send_sms)"
                 TaskSteps.WHATSAPP -> "the WhatsApp message sent (whatsapp)"
@@ -170,6 +175,9 @@ class TaskChecklist private constructor(val parts: List<Part>, val extras: List<
                 has("send_mail", "send the mail", "send the e-mail", "send the email", "press send in gmail", "send in gmail") -> listOf(MailTask.K_SEND)
                 has("compose", "write the mail", "write a mail", "new mail", "draft") -> listOf(MailTask.K_COMPOSE)
                 has("screenshot_region", "crop", "part of the screen", "to and subject", "to address and subject") -> listOf(MailTask.K_REGION)
+                // r32: the picture of the whole mail with its words
+                has("screenshot", "picture") && has("whole mail", "full mail", "its words", "its content", "showing its") &&
+                    !has("whatsapp", "keep") -> listOf(MailTask.K_FULL)
                 has("keep") -> listOf(MailTask.K_KEEP, TaskSteps.NOTE)
                 has("send_screenshot", "screenshot") && has("whatsapp") -> listOf(MailTask.K_WHATSAPP, TaskSteps.SCREENSHOT)
                 has("whatsapp") -> listOf(MailTask.K_WHATSAPP, TaskSteps.WHATSAPP, TaskSteps.SCREENSHOT)

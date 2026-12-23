@@ -15,7 +15,8 @@ import java.io.File
  * 1. "Create a Google Keep note titled Maya test 25 with the text checklist test" went to the model loop ("checklist"
  *    in the note's words read as a list), Keep kept only the title, and the summary said the text was added.
  * 2. The Gmail task: after the Keep note Gmail's icon opened its inbox; the mail Maya opened by its share stayed in
- *    Recents (its own task) and was never sent. One run also left Gmail showing only "Important".
+ *    Recents (its own task) and was never sent. One run also left Gmail showing only "Important". (r32: the Recents
+ *    route that r31 added is gone; the mail comes back from Drafts: R32Test.)
  * 3. Memory: picture data must never stay in the run's step history.
  * 4. The "Fewer checks while testing" switch wasn't on the Settings screen the app opens.
  */
@@ -274,42 +275,30 @@ class R31Test {
         }
     }
 
+    // r32 (run 27): the Recents route never reached the mail on realme's Recents and is gone: the mail comes back from
+    // Gmail's Drafts, never from Recents, and never as a second mail
+
     @Test
-    fun ag1_r31_afterTheKeepNote_theMailComesBackFromRecents_andIsSent() {
+    fun ag1_r32_afterTheKeepNote_theMailComesBackFromDrafts_neverRecents() {
         val p = Phone("## App window [com.android.launcher] \"Home\" (active)\n[0] TextView \"Gmail\" @100,100 {click}")
-        wire(p)
+        wire(p, draftsOpen = true)
         val r = run(p, PhoneTest21MailTest.TASK, listOf(c, region, pic, keepStep, send), own = false)
         assertTrue(r.result, r.agent.mailWent)
         assertEquals(1, p.count("compose_mail")) // (never a second mail)
-        val log = p.calls.filter { it.first != "read_screen" && it.first != "wait" }.joinToString("\n") { it.first + " " + it.second }
-        assertTrue(log, p.calls.any { it.first == "press" && it.second.optString("button") == "recents" })
-        // (Gmail's card once, after the Keep note: never its small icon, Clear all or a second Recents look)
-        assertEquals(log, 1, p.taps(3))
-        assertEquals(log, 1, p.presses("recents"))
-        assertFalse(p.calls.any { it.first == "open_app" && it.second.optString("app").contains("Gmail", true) }) // (not Gmail's icon)
-        assertTrue(r.steps().toString(), r.steps().any { it.contains("from the phone's recent apps") })
+        assertEquals(0, p.presses("recents"))
+        assertTrue(r.steps().toString(), r.steps().contains("Opened the mail again from Gmail's Drafts."))
         assertTrue(r.result, r.result.contains("\u2713 Sent the mail to kris@example.com from Gmail."))
     }
 
     @Test
-    fun ag1_r31_recentsCards_bestFirst_neverCloseButtons() {
-        val s = LiteScreen.parse(recents)
-        assertEquals(listOf(3, 2), MailTask.recentsCards(s, "Test Maya").map { it.id })
-        assertTrue(MailTask.inRecents(s))
-        val named = LiteScreen.parse(recents + "\n[5] View desc=\"Gmail, Test Maya\" @2000,1200 {click}\n[6] ImageButton desc=\"Close Gmail\" @1300,2000 {click}")
-        assertEquals(5, MailTask.recentsCards(named, "Test Maya").first().id)
-        assertFalse(MailTask.recentsCards(named, "Test Maya").any { it.id == 6 })
-        assertTrue(MailTask.recentsCards(LiteScreen.parse(compose), "Test Maya").isEmpty()) // (not on Recents)
-    }
-
-    @Test
-    fun ag1_r31_noGmailCardInRecents_backThenTheOldWay_noSecondMail() {
+    fun ag1_r32_mailNotInDrafts_saysSo_oneRetry_noSecondMail_noRecents() {
         val p = Phone("## App window [com.android.launcher] \"Home\" (active)\n[0] TextView \"Gmail\" @100,100 {click}")
-        wire(p, recentsHasGmail = false)
+        wire(p)
         val r = run(p, PhoneTest21MailTest.TASK, listOf(c, region, pic, keepStep, send, send), own = false)
         assertEquals(1, p.count("compose_mail"))
         assertFalse(r.agent.mailWent)
-        assertTrue(p.presses("back") >= 1) // (Recents left with Back)
+        assertEquals(0, p.presses("recents"))
+        assertTrue(p.calls.count { it.first == "open_app" && it.second.optString("app").contains("Gmail", true) } <= 2)
         assertTrue(r.result, r.result.contains(MailTask.LOST))
     }
 

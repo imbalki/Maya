@@ -11,7 +11,7 @@ import kotlin.math.abs
  * label ([find]) picks the item whose words match; every item keeps its centre, for a tap where the node itself
  * takes none.
  */
-class LiteScreen private constructor(val items: List<Item>, val windows: List<Window>) {
+class LiteScreen private constructor(val items: List<Item>, val windows: List<Window>, val keyboard: Boolean = false) {
     data class Window(val kind: String, val pkg: String?, val title: String?, val active: Boolean, val unreadable: Boolean)
 
     data class Item(
@@ -222,8 +222,11 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
         fun parse(text: String): LiteScreen {
             val items = mutableListOf<Item>()
             val windows = mutableListOf<Window>()
+            var keyboard = false
             for (raw in text.lineSequence()) {
                 val line = raw.trimEnd()
+                // r32: read_screen's line when the on-screen keyboard is up
+                if (line.contains("on-screen keyboard is open", ignoreCase = true)) keyboard = true
                 if (line.startsWith("## ")) {
                     val u = UNREADABLE.matchEntire(line)
                     if (u != null) {
@@ -252,7 +255,7 @@ class LiteScreen private constructor(val items: List<Item>, val windows: List<Wi
                     windows.size - 1, m.groupValues[8].isNotEmpty(), vid,
                 )
             }
-            return LiteScreen(items, windows)
+            return LiteScreen(items, windows, keyboard)
         }
 
         /** Words as compared: case, accents, punctuation at the ends and spacing don't matter. */

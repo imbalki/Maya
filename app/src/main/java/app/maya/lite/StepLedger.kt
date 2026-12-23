@@ -142,7 +142,7 @@ class StepLedger {
          * screenshot, a Keep note). Every send waits for the user's word instead.
          */
         @JvmStatic
-        fun retryable(key: String): Boolean = key == MailTask.K_COMPOSE || key == MailTask.K_REGION || key == MailTask.K_KEEP ||
+        fun retryable(key: String): Boolean = key == MailTask.K_COMPOSE || key == MailTask.K_REGION || key == MailTask.K_FULL || key == MailTask.K_KEEP ||
             key.startsWith("keep:") || key == TaskSteps.NOTE
 
         /** r28: is this step a send (a message, a picture, the mail's Send, a call)? */
@@ -169,7 +169,40 @@ class StepLedger {
          * that say nothing about what happened to a step (the checklist, from Maya's own record, says that).
          */
         @JvmStatic
-        fun extras(words: String): String = ActionLog.sentences(words).filterNot { STATUS.containsMatchIn(it) }.joinToString(" ").trim()
+        fun extras(words: String): String = ActionLog.sentences(words).filterNot { STATUS.containsMatchIn(it) || junk(it) }.joinToString(" ").trim()
+
+        /** r32: a line of read_screen's listing ("## App window …", "[3] TextView …", the keyboard note). */
+        private val SCREEN_LINE = Regex("""^\s*(?:##\s|\[\d+\]\s|\(The on-screen keyboard)""")
+
+        /** r32: where screen text starts inside a line (an item number and class, a window head, vid=, @x,y, {click). */
+        private val SCREEN_BITS = Regex("""\s(?:\[\d+\]\s+[A-Za-z]|##\s|vid=|desc=|hint=|@\d+,\d+|\{click|\{edit)""")
+
+        /**
+         * r32 (run 27: page junk trailed the final checklist): screen text, not a sentence: read_screen's listing, or
+         * words that are mostly capitalised labels in a row ("Primary Social Promotions Updates Compose").
+         */
+        @JvmStatic
+        fun junk(sentence: String): Boolean {
+            val t = sentence.trim()
+            if (t.isEmpty()) return false
+            if (SCREEN_LINE.containsMatchIn(t) || SCREEN_BITS.containsMatchIn(" $t")) return true
+            val words = Regex("""[\p{L}][\p{L}'\-]*""").findAll(t).map { it.value }.toList()
+            if (words.size < 4) return false
+            val lower = words.count { it.first().isLowerCase() }
+            return lower * 4 < words.size
+        }
+
+        /**
+         * r32: a step's reason as the summary shows it: its first line that isn't screen text, cut where screen text
+         * starts, at most 160 characters.
+         */
+        @JvmStatic
+        fun tidyWhy(why: String): String {
+            val line = why.replace("\u200B", "").lineSequence().map { it.trim() }
+                .firstOrNull { it.isNotEmpty() && !SCREEN_LINE.containsMatchIn(it) }.orEmpty()
+            val cut = SCREEN_BITS.find(line)?.let { line.substring(0, it.range.first) } ?: line
+            return cut.trim().trimEnd(',', ';', ':').take(160)
+        }
 
         /** The checklist block, or "" when [lines] is empty. */
         @JvmStatic

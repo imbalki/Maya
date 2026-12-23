@@ -13,6 +13,10 @@ package app.maya.lite
  * - [isGmailSend]: Gmail's Send button (its description "Send"): pressed only through Maya's send_mail, where Guard's
  *   card asks the user (CommitGuard treats it as an email send);
  * - [steps]: the plan's steps for such a task, in the task's order, Send last.
+ * - r32 (phone run 27): each screenshot the task asks for is its own step ([REGION] the crop, [FULL] the whole mail
+ *   with its words), each share is bound to its screenshot ([shotFor]); [ownOrder] is the fixed order of Maya's own
+ *   mail run (send first by default, [sendFirst]); the mail comes back from Gmail's Drafts ([draftRow], [fields]),
+ *   never from Recents.
  *
  * Pure, for JVM tests.
  */
@@ -24,6 +28,8 @@ object MailTask {
     const val REGION = "region"
     const val WHATSAPP = "whatsapp"
     const val KEEP_NOTE = "keep"
+    /** r32: a screenshot of the whole mail with its words (not a crop). */
+    const val FULL = "full"
 
     private val MAIL = Regex("""(?iu)(?<![\p{L}])(?:e-?mails?|mails?|gmail)(?![\p{L}])""")
     private val WRITE = Regex("""(?iu)(?<![\p{L}])(?:write|send|compose|draft|reply|e-?mail)(?![\p{L}])""")
@@ -88,18 +94,163 @@ object MailTask {
         return rest.substring(0, end)
     }
 
-    /** What the task says to do before Send, in the task's order ([REGION], [WHATSAPP], [KEEP_NOTE]). */
+    /**
+     * r32: a new screenshot in the task's words ("take a screenshot", "a screenshot of"); "send that picture" or
+     * "save it" only point back to one.
+     */
+    private val NEW_SHOT = Regex(
+        """(?iu)(?<![\p{L}])(?:(?:take|took|taking|capture|grab|make|get)\s+(?:a\s+|an\s+|another\s+|one\s+more\s+|the\s+|one\s+)?""" +
+            """(?:screen\s?shot|snapshot|picture|crop)|screen\s?shot\s+of|crop\s+of)(?![\p{L}])""",
+    )
+
+    /** r32: what ends a screenshot's own words ("… subject line" | " and send it …"). */
+    private val SHOT_END = Regex("""(?iu)[.;]\s|[.;]?$|,\s|\s+(?:and\s+|then\s+)?(?:send|share|save|put|post|forward|keep|then)(?![\p{L}])""")
+    private val ONLY_WORD = Regex("""(?iu)(?<![\p{L}])only(?![\p{L}])""")
+    private val FULL_WORDS = Regex(
+        """(?iu)(?<![\p{L}])(?:content|contents|body|whole|full|entire|complete|showing|with\s+(?:its|the)\s+(?:text|words|message))(?![\p{L}])""",
+    )
+
+    /** r32: one step the task puts before Send, where its words start in [beforePart]. */
+    private data class Found(val at: Int, val step: String)
+
+    /** r32: the screenshots of [part], each [REGION] (only some lines) or [FULL] (the mail with its words), by place. */
+    private fun shotsIn(part: String): List<Found> {
+        val news = NEW_SHOT.findAll(part).toList()
+        if (news.isEmpty()) return listOfNotNull(SHOT_WORD.find(part)?.let { Found(it.range.first, REGION) })
+        return news.mapIndexed { i, m ->
+            val stop = news.getOrNull(i + 1)?.range?.first ?: part.length
+            val rest = part.substring(m.range.last + 1, stop)
+            val end = SHOT_END.find(rest)?.range?.first ?: rest.length
+            val words = m.value + rest.substring(0, end)
+            val kind = when {
+                ONLY_WORD.containsMatchIn(words) -> REGION
+                FULL_WORDS.containsMatchIn(words) -> FULL
+                else -> REGION
+            }
+            Found(m.range.first, kind)
+        }
+    }
+
+    private fun found(task: String): List<Found> {
+        val part = beforePart(task)
+        if (part.isBlank()) return emptyList()
+        val out = shotsIn(part).toMutableList()
+        WHATSAPP_WORD.find(part)?.let { out += Found(it.range.first, WHATSAPP) }
+        KEEP_WORD.find(part)?.let { out += Found(it.range.first, KEEP_NOTE) }
+        return out.sortedBy { it.at }
+    }
+
+    /**
+     * What the task says to do before Send, in the task's order ([REGION], [FULL], [WHATSAPP], [KEEP_NOTE]). r32 (run
+     * 27: "a screenshot of only the To address and subject line … Then take a screenshot of the mail showing its
+     * content": the second one was never taken): each screenshot the task asks for is a step of its own.
+     */
     @JvmStatic
     fun before(task: String?): List<String> {
         if (!applies(task)) return emptyList()
-        val part = beforePart(task!!)
-        if (part.isBlank()) return emptyList()
-        val found = listOfNotNull(
-            SHOT_WORD.find(part)?.let { it.range.first to REGION },
-            WHATSAPP_WORD.find(part)?.let { it.range.first to WHATSAPP },
-            KEEP_WORD.find(part)?.let { it.range.first to KEEP_NOTE },
-        )
-        return found.sortedBy { it.first }.map { it.second }
+        return found(task!!).map { it.step }.distinct()
+    }
+
+    /** r32: the screenshots the task asks for before Send ([REGION], [FULL]), in its order. */
+    @JvmStatic
+    fun shots(task: String?): List<String> = before(task).filter { it == REGION || it == FULL }
+
+    /**
+     * r32 (run 27: the Keep note got the To+subject crop, not the full mail): the screenshot a share ([WHATSAPP] or
+     * [KEEP_NOTE]) sends: the newest one the task asked for before that share's words, else its first one. Null when
+     * the task asks for no screenshot.
+     */
+    @JvmStatic
+    fun shotFor(task: String?, share: String): String? {
+        if (!applies(task)) return null
+        val f = found(task!!)
+        val at = f.firstOrNull { it.step == share }?.at ?: return null
+        val shots = f.filter { it.step == REGION || it.step == FULL }
+        return shots.lastOrNull { it.at < at }?.step ?: shots.firstOrNull()?.step
+    }
+
+    /**
+     * r32: the task says in so many words that the mail goes only after the shares ("don't send it until …", "send
+     * the mail only after …", "… must be shared before sending"). "Before sending, take a screenshot …" isn't that: it
+     * says when the picture is taken.
+     */
+    private val SHARES_FIRST = Regex(
+        """(?iu)(?<![\p{L}])(?:don'?t|do\s+not|never)\s+send\s+(?:the\s+|this\s+|that\s+)?(?:e-?mail\s+|mail\s+|it\s+)?(?:until|till|before)(?![\p{L}])""" +
+            """|(?<![\p{L}])send\s+(?:the\s+|this\s+)?(?:e-?mail|mail|it)\s+only\s+(?:after|once|when)(?![\p{L}])""" +
+            """|(?<![\p{L}])only\s+(?:after|once|when)\s+[^.]{0,80}?send\s+(?:the\s+|this\s+)?(?:e-?mail|mail)(?![\p{L}])""" +
+            """|(?<![\p{L}])(?:must|has\s+to|have\s+to|should)\s+(?:be\s+)?(?:shared|sent|saved|done|posted)[^.]{0,40}?before\s+(?:you\s+)?(?:send|sending)(?![\p{L}])""",
+    )
+
+    /** r32: the task says the shares must happen before the mail is sent. */
+    @JvmStatic
+    fun sharesFirst(task: String?): Boolean = !task.isNullOrBlank() && SHARES_FIRST.containsMatchIn(task)
+
+    /**
+     * r32 (owner-approved for the test, and the default plan): a mail task that sends the mail and asks for screenshots
+     * of it takes them all while the mail is open, sends it, then shares the saved pictures (WhatsApp, Keep). Not when
+     * the task says the shares must come first ([sharesFirst]).
+     */
+    @JvmStatic
+    fun sendFirst(task: String?): Boolean = wantsSend(task) && shots(task).isNotEmpty() && !sharesFirst(task)
+
+    /** r32: words for steps Maya's own mail run doesn't do (the model's loop does those tasks). */
+    private val OTHER_STEP = Regex(
+        """(?iu)(?<![\p{L}])(?:sms|text\s+message|call|dial|attach\w*|cc|bcc|schedule\w*|reply|forward|telegram|signal|slack|instagram|""" +
+            """facebook|twitter|drive|calendar|remind\w*|alarm|translate|summari[sz]e|read\s+(?:my|the)|find|search|look\s+up)(?![\p{L}])""",
+    )
+
+    /**
+     * r32 (runs 25-27: the model merged the two screenshots and the mail was lost between apps): the order of Maya's
+     * own mail run, as ledger keys, when Maya understands every part of [task]: the mail written (address, subject and
+     * words given), each screenshot before Send, each share bound to its screenshot, Send. With [sendFirst]: the mail
+     * written, every screenshot while it is open, Send, then the shares from the saved pictures; else the shares before
+     * Send (the mail kept in Drafts meanwhile). Null when the task asks for anything else (the model's loop then).
+     */
+    @JvmStatic
+    fun ownOrder(task: String?): List<String>? {
+        if (!applies(task) || !wantsSend(task)) return null
+        val t = task!!
+        if (address(t) == null || subject(t) == null || body(t) == null) return null
+        if (DRAFT.containsMatchIn(t) && !THEN_SEND.containsMatchIn(t)) return null
+        var rest = t
+        for (w in listOfNotNull(body(t), subject(t))) rest = rest.replace(w, " ")
+        // (the mail's words count too, unless quoted: "body hello, then call big friend" may be a second step)
+        val unquoted = t.replace(Regex("""(?s)["\u201C].*?["\u201D]"""), " ").let { u -> subject(t)?.let { u.replace(it, " ") } ?: u }
+        if (OTHER_STEP.containsMatchIn(unquoted)) return null
+        val steps = before(t)
+        val shots = steps.filter { it == REGION || it == FULL }
+        val shares = steps.filter { it == WHATSAPP || it == KEEP_NOTE }
+        if (shares.isNotEmpty() && shots.isEmpty()) return null
+        if (WHATSAPP in shares && whatsAppContact(t) == null) return null
+        // (a screenshot or a share the task names outside the part before Send: the model's loop)
+        if (beforePart(t).isBlank() && (SHOT_WORD.containsMatchIn(rest) || WHATSAPP_WORD.containsMatchIn(rest) || KEEP_WORD.containsMatchIn(rest))) return null
+        THEN_SEND.find(t)?.let { m ->
+            val after = t.substring(m.range.last + 1).replace(Regex("""(?iu)^\s*(?:the\s+|this\s+|that\s+)?(?:e-?mail|mail|it)?"""), "")
+            if (Regex("""\p{L}""").containsMatchIn(after)) return null
+        }
+        val out = mutableListOf(K_COMPOSE)
+        out += shots.map { key(it) }
+        if (sendFirst(t)) {
+            out += K_SEND
+            out += shares.map { key(it) }
+        } else {
+            out += shares.map { key(it) }
+            out += K_SEND
+        }
+        return out
+    }
+
+    /**
+     * r32: the name a screenshot of the mail is saved under: the Keep note's title for the one the note holds (or the
+     * only one), else "mail-to-subject" for the crop and "mail-full" for the whole mail.
+     */
+    @JvmStatic
+    fun shotName(task: String?, shot: String): String {
+        val title = keepTitle(task)?.let { RegionShot.clean(it) }?.takeIf { it.isNotEmpty() }
+        val list = shots(task)
+        if (title != null && (list.size <= 1 || shotFor(task, KEEP_NOTE) == shot)) return title
+        if (list.size <= 1) return "mail_picture"
+        return if (shot == FULL) "mail-full" else "mail-to-subject"
     }
 
     /** What is still left of [before] (in order), given the steps [done]. */
@@ -110,6 +261,7 @@ object MailTask {
     @JvmStatic
     fun said(step: String): String = when (step) {
         REGION -> "the screenshot of part of the mail (screenshot_region)"
+        FULL -> "the screenshot of the whole mail with its words (screenshot)"
         WHATSAPP -> "sending that picture on WhatsApp (send_screenshot with \"file\")"
         KEEP_NOTE -> "the Keep note with that picture (keep_note)"
         else -> step
@@ -180,9 +332,11 @@ object MailTask {
         val name = keepTitle(task) ?: "mail_picture"
         val out = mutableListOf("compose_mail in Gmail to $to" + (subj?.let { " (subject \"$it\")" } ?: ""))
         for (s in before(task)) out += when (s) {
-            REGION -> "screenshot_region of " + RegionShot.mailItems(task).ifEmpty { listOf("To", "Subject") }.joinToString(" and ") + ", named $name"
-            WHATSAPP -> "send_screenshot of that picture (file $name) to " + (whatsAppContact(task) ?: "the contact") + " on WhatsApp"
-            KEEP_NOTE -> "keep_note titled \"$name\" with that picture"
+            REGION -> "screenshot_region of " + RegionShot.mailItems(task).ifEmpty { listOf("To", "Subject") }.joinToString(" and ") + ", named " + shotName(task, REGION)
+            FULL -> "screenshot of the whole mail with its words, named " + shotName(task, FULL)
+            WHATSAPP -> "send_screenshot of that picture (file " + (shotFor(task, WHATSAPP)?.let { shotName(task, it) } ?: name) + ") to " +
+                (whatsAppContact(task) ?: "the contact") + " on WhatsApp"
+            KEEP_NOTE -> "keep_note titled \"$name\" with the picture " + (shotFor(task, KEEP_NOTE)?.let { shotName(task, it) } ?: name)
             else -> s
         }
         out += "send_mail (Send in Gmail, last)"
@@ -196,12 +350,14 @@ object MailTask {
     const val K_REGION = "mail.region"
     const val K_WHATSAPP = "mail.whatsapp"
     const val K_KEEP = "mail.keep"
+    const val K_FULL = "mail.full"
     const val K_SEND = "mail.send"
 
     /** The ledger key of a step before Send ([REGION], [WHATSAPP], [KEEP_NOTE]). */
     @JvmStatic
     fun key(step: String): String = when (step) {
         REGION -> K_REGION
+        FULL -> K_FULL
         WHATSAPP -> K_WHATSAPP
         KEEP_NOTE -> K_KEEP
         else -> "mail.$step"
@@ -221,16 +377,23 @@ object MailTask {
      * subject, words), the steps before Send, then Send (when the task asks to send).
      */
     @JvmStatic
-    fun wanted(task: String?): List<StepLedger.Wanted> {
+    @JvmOverloads
+    fun wanted(task: String?, named: Boolean = false): List<StepLedger.Wanted> {
         if (!applies(task)) return emptyList()
         val to = address(task) ?: "the address you typed"
         val name = keepTitle(task) ?: "the picture"
         val who = whatsAppContact(task) ?: "the contact"
+        // r32: with two screenshots (or in Maya's own run, [named]) each line names its picture
+        val two = named || shots(task).size >= 2
         val out = mutableListOf(StepLedger.Wanted(K_COMPOSE, "Wrote the mail to $to in Gmail (To, subject and words filled in).", "Mail not written in Gmail"))
         for (s in before(task)) out += when (s) {
-            REGION -> StepLedger.Wanted(K_REGION, "Took the screenshot of only the To and subject lines ($name).", "Screenshot of the To and subject lines not taken")
-            WHATSAPP -> StepLedger.Wanted(K_WHATSAPP, "Sent the screenshot to $who on WhatsApp.", "Screenshot not sent to $who on WhatsApp")
-            KEEP_NOTE -> StepLedger.Wanted(K_KEEP, "Saved the Keep note \"$name\".", "Keep note \"$name\" not saved")
+            REGION -> StepLedger.Wanted(K_REGION, "Took the screenshot of only the To and subject lines (" + (if (two) shotName(task, REGION) else name) + ").",
+                "Screenshot of the To and subject lines not taken")
+            FULL -> StepLedger.Wanted(K_FULL, "Took the screenshot of the whole mail with its words (${shotName(task, FULL)}).", "Screenshot of the whole mail not taken")
+            WHATSAPP -> StepLedger.Wanted(K_WHATSAPP, if (two) "Sent the screenshot ${shotName(task, shotFor(task, WHATSAPP) ?: REGION)} to $who on WhatsApp."
+                else "Sent the screenshot to $who on WhatsApp.", "Screenshot not sent to $who on WhatsApp")
+            KEEP_NOTE -> StepLedger.Wanted(K_KEEP, if (two) "Saved the Keep note \"$name\" with the picture ${shotName(task, shotFor(task, KEEP_NOTE) ?: REGION)}."
+                else "Saved the Keep note \"$name\".", "Keep note \"$name\" not saved")
             else -> StepLedger.Wanted(key(s), s, s)
         }
         if (wantsSend(task)) out += StepLedger.Wanted(K_SEND, "Sent the mail to $to from Gmail.", "Mail not sent")
@@ -457,9 +620,9 @@ object MailTask {
     }
 
     /** What the user is told when the mail's screen couldn't be found again. */
-    const val LOST = "Maya couldn't get back to the mail in Gmail (it looked for it in Gmail and in Drafts; it never writes a second copy), so it wasn't sent"
+    const val LOST = "Maya couldn't get back to the mail in Gmail (it looked for it in Gmail's Drafts; it never writes a second copy), so it wasn't sent"
 
-    // ------------------------------------------------------------------ r31: Gmail's view, and the mail from Recents
+    // ------------------------------------------------------------------ r31: Gmail's view
 
     private val FOLDER = Regex(
         """(?iu)^(primary|social|promotions|updates|forums|important|starred|snoozed|sent|scheduled|outbox|drafts?|all mail|""" +
@@ -504,42 +667,86 @@ object MailTask {
     const val VIEW_REFUSAL = "BLOCKED by Maya: this task doesn't ask to change which mails Gmail shows, so Maya doesn't open " +
         "another folder of Gmail's menu (nothing was tapped). Close the menu with back."
 
-    private val RECENTS_AVOID = Regex("""(?iu)(close|remove|dismiss|clear|lock|app info|split|pin|freeform|small window|uninstall)""")
+    // ------------------------------------------------------------------ r32: leaving the mail and coming back by Drafts
 
-    /** The phone's Recents screen is in front (a launcher's window, or one called Recents / Overview). */
+    /**
+     * r32 (run 27: the r31 Recents route never reached the mail on realme's Recents and was removed): Gmail's notice
+     * that the mail it closed is kept ("Saved as draft", "Draft saved", "Message saved as draft", "Saved to Drafts").
+     */
+    private val DRAFT_SAVED = Regex("""(?iu)^(?:(?:message\s+|mail\s+)?saved\s+(?:as\s+(?:a\s+)?|to\s+(?:your\s+)?)drafts?|drafts?\s+saved|saving\s+draft)(?:\s*[.…]+)?$""")
+
+    /** r32: Gmail's "Saved as draft" / "Draft saved" notice on this screen (any window but Maya's own). */
     @JvmStatic
-    fun inRecents(s: LiteScreen): Boolean {
-        val f = s.front ?: return false
-        val p = f.pkg.orEmpty().lowercase()
-        val t = f.title.orEmpty().lowercase()
-        return p.contains("launcher") || p == "com.android.systemui" || t.contains("recent") || t.contains("overview")
+    fun draftSavedNotice(s: LiteScreen): Boolean = s.items.any { i ->
+        !i.editable && s.windows.getOrNull(i.window)?.pkg?.startsWith(LiteScreen.OWN) != true &&
+            listOf(i.text, i.desc).any { w -> LiteScreen.norm(w).let { it.isNotEmpty() && it.length <= 40 && DRAFT_SAVED.matches(it) } }
+    }
+
+    private val SAVE_DRAFT = setOf("save", "save draft", "save as draft")
+
+    /** r32: a "Save draft?" question's Save button (never Discard), or null. */
+    @JvmStatic
+    fun saveDraftButton(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (LiteScreen.norm(it.text) in SAVE_DRAFT || LiteScreen.norm(it.desc) in SAVE_DRAFT)
     }
 
     /**
-     * r31 (Gmail keeps a mail opened by Maya's share in its own task, ComposeActivityGmailExternal; Gmail's icon then
-     * opens the inbox, not the mail): Gmail's cards on the Recents screen, best first: one that names the mail
-     * (its [subject], or Compose), then the card itself before its small icon, tappable first, lower on the screen
-     * (the card under its name). Never a close, lock or app-info button. Empty when Recents isn't in front.
+     * r32: the draft in Gmail's Drafts list for this run's mail: rows with its [subject] (else its [words]' start);
+     * of those, one whose line also shows the recipient [to] (the address, or its name before the @) first, then a
+     * tappable one. Null when none shows. Never a box, never on the mail's screen.
      */
     @JvmStatic
-    fun recentsCards(s: LiteScreen, subject: String?): List<LiteScreen.Item> {
-        if (!inRecents(s)) return emptyList()
-        val subj = LiteScreen.norm(subject.orEmpty()).takeIf { it.length >= 3 }
-        val cards = s.items.filter { i ->
-            val pkg = s.windows.getOrNull(i.window)?.pkg.orEmpty()
-            val words = LiteScreen.norm(i.text + " " + i.desc)
-            !i.editable && !pkg.startsWith(LiteScreen.OWN) && !pkg.startsWith(GMAIL) && !RECENTS_AVOID.containsMatchIn(words) &&
-                (LiteScreen.norm(i.text).startsWith("gmail") || LiteScreen.norm(i.desc).startsWith("gmail") ||
-                    (subj != null && words.contains(subj)) || (words.contains("compose") && words.contains("gmail")))
+    fun draftRow(s: LiteScreen, subject: String?, words: String?, to: String?): LiteScreen.Item? {
+        if (composeOpen(s)) return null
+        val want = LiteScreen.norm(subject.orEmpty()).ifEmpty { LiteScreen.norm(words.orEmpty()).take(30) }
+        if (want.length < 3) return null
+        val rows = s.items.filter { !it.editable && inGmail(s, it) && (LiteScreen.norm(it.text).contains(want) || LiteScreen.norm(it.desc).contains(want)) }
+        if (rows.isEmpty()) return null
+        val addr = LiteScreen.norm(to.orEmpty())
+        val local = addr.substringBefore('@').takeIf { it.length >= 3 }
+        fun showsTo(r: LiteScreen.Item): Boolean = addr.isNotEmpty() && s.items.any { o ->
+            o.window == r.window && kotlin.math.abs(o.y - r.y) <= 90 &&
+                listOf(o.text, o.desc).any { w -> LiteScreen.norm(w).let { it.contains(addr) || (local != null && it.contains(local)) } }
         }
-        fun names(i: LiteScreen.Item): Boolean {
-            val w = LiteScreen.norm(i.text + " " + i.desc)
-            return (subj != null && w.contains(subj)) || w.contains("compose")
-        }
-        fun icon(i: LiteScreen.Item): Boolean = i.vid.contains("icon", true) || i.cls.contains("Image", true)
-        return cards.sortedWith(compareByDescending<LiteScreen.Item> { names(it) }.thenBy { icon(it) }
-            .thenByDescending { it.clickable }.thenByDescending { it.y })
+        return rows.sortedWith(compareByDescending<LiteScreen.Item> { showsTo(it) }.thenByDescending { it.clickable }).first()
     }
+
+    /** r32: the pencil / Edit on a draft Gmail opened to read (back to its mail screen), or null. */
+    private val EDIT_PENCIL = setOf("edit", "edit draft", "continue editing", "compose", "edit message")
+
+    @JvmStatic
+    fun draftEditButton(s: LiteScreen): LiteScreen.Item? = editDraftButton(s) ?: s.items.firstOrNull {
+        !it.editable && inGmail(s, it) && (LiteScreen.norm(it.desc) in EDIT_PENCIL || it.vid.endsWith("edit_draft") || it.vid.endsWith(":id/edit"))
+    }
+
+    /** r32: what the mail screen holds, against this run's mail. Each field true when it is as Maya wrote it. */
+    data class Fields(val to: Boolean, val subject: Boolean, val body: Boolean) {
+        val intact: Boolean get() = to && subject && body
+        /** The fields that aren't as written ("To", "Subject", "words"). */
+        fun wrong(): List<String> = listOfNotNull("To".takeIf { !to }, "Subject".takeIf { !subject }, "words".takeIf { !body })
+    }
+
+    /**
+     * r32: the mail screen in front against this run's mail: the To line holds [to] (when the screen shows any address;
+     * a chip that shows a name only can't be compared and counts), the Subject box [subject], the words box [body].
+     * All false when no mail screen shows.
+     */
+    @JvmStatic
+    fun fields(s: LiteScreen, to: String?, subject: String?, body: String?): Fields {
+        if (!composeOpen(s)) return Fields(false, false, false)
+        val shown = recipients(s.items.filter { inGmail(s, it) }.flatMap { listOf(it.text, it.desc) })
+        val toOk = to.isNullOrBlank() || shown.isEmpty() || shown.any { it.equals(to.trim(), ignoreCase = true) }
+        val box = subjectBox(s)
+        val want = LiteScreen.norm(subject.orEmpty())
+        val subjOk = want.isEmpty() || (box != null && "hint" !in box.flags && LiteScreen.norm(box.text) == want)
+        return Fields(toOk, subjOk, bodyHas(s, body))
+    }
+
+    /** r32: the words when the mail's draft can't be found again (Maya never writes a second mail). */
+    const val DRAFT_LOST = "Maya couldn't find this mail in Gmail's Drafts (it looked twice; it never writes a second copy), so it wasn't sent"
+
+    /** r32: the words when Gmail didn't keep the mail as a draft before Maya left it. */
+    const val NOT_KEPT = "Gmail didn't show this mail in its Drafts after Maya closed it, so Maya stopped before leaving Gmail; nothing was sent"
 
     // ------------------------------------------------------------------ Google Keep's note screen
 
@@ -571,6 +778,31 @@ object MailTask {
     fun keepSaveButton(s: LiteScreen): LiteScreen.Item? = s.items.firstOrNull {
         !it.editable && it.clickable && s.windows.getOrNull(it.window)?.pkg?.startsWith(KEEP) == true &&
             (LiteScreen.norm(it.text) in KEEP_SAVE || LiteScreen.norm(it.desc) in KEEP_SAVE)
+    }
+
+    private val PICTURE_ID = Regex("""(?i)image|photo|drawing|thumbnail|picture""")
+    private val PICTURE_DESC = Regex("""(?iu)(?<![\p{L}])(?:image|photo|picture|drawing|screenshot)(?![\p{L}])""")
+
+    private fun keepImage(s: LiteScreen, i: LiteScreen.Item): Boolean =
+        s.windows.getOrNull(i.window)?.pkg?.startsWith(KEEP) == true && !i.editable && !i.cls.contains("Button") &&
+            (PICTURE_ID.containsMatchIn(i.vid) || PICTURE_DESC.containsMatchIn(i.desc) ||
+                (i.cls.contains("ImageView") && i.text.isBlank() && i.desc.isBlank() && !i.clickable))
+
+    /**
+     * r32 (the checklist must check the Keep note holds a picture): a picture shows in Keep's note screen: an image in
+     * Keep's window (an id with image/photo/drawing, a description naming a picture, or a plain picture that isn't a
+     * button). Toolbar buttons don't count.
+     */
+    @JvmStatic
+    fun keepPicture(s: LiteScreen): Boolean = keepEditor(s) && s.items.any { keepImage(s, it) }
+
+    /** r32: in Keep's list, the card titled [title] shows a picture (an image in Keep's window near the title). */
+    @JvmStatic
+    fun keepCardPicture(s: LiteScreen, title: String): Boolean {
+        val want = LiteScreen.norm(title)
+        if (want.isEmpty()) return false
+        val t = s.items.firstOrNull { !it.editable && !keepSearch(it) && LiteScreen.norm(it.text) == want } ?: return false
+        return s.items.any { it.window == t.window && kotlin.math.abs(it.y - t.y) <= 600 && keepImage(s, it) }
     }
 
     /** Keep's editor is open (a box to write in, in Keep's window). */
