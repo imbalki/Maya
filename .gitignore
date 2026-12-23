@@ -15,6 +15,7 @@ local.properties
 # signing keys — never commit
 *.jks
 *.keystore
+!app/maya-debug.keystore
 .buddy-keys/
 
 # design exports (kept locally)

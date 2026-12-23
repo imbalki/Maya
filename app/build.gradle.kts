@@ -18,7 +18,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.buddy.assistant"
+        // Maya's own id, so this build installs over the Maya already on the test phone
+        applicationId = "app.maya"
         minSdk = 30
         targetSdk = 36
         versionCode = appVersionCode
@@ -29,6 +30,14 @@ android {
     // Without them, assembleRelease produces an unsigned APK.
     val keystorePath = System.getenv("BUDDY_KEYSTORE")
     signingConfigs {
+        // Test builds: one fixed debug key kept in the repo (app/maya-debug.keystore, standard Android debug values),
+        // so every CI debug APK installs over the last one with `adb install -r`. Public: never use it for releases.
+        getByName("debug") {
+            storeFile = file("maya-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystorePath != null) {
             create("release") {
                 storeFile = file(keystorePath)
@@ -55,6 +64,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             vcsInfo.include = false
