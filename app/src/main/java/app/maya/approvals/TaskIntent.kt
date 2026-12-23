@@ -36,6 +36,10 @@ object TaskIntent {
         if (key != null) tasks.remove(key)
     }
 
+    /** r36 (memory): how many runs' tasks are held now (0 once every run has ended). */
+    @JvmStatic
+    fun size(): Int = tasks.size
+
     // ------------------------------------------------------------------ what the task asks for
 
     /** Quoted words and what follows "saying"/a colon: the message itself, which may hold "call me later". */

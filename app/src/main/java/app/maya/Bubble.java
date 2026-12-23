@@ -113,7 +113,7 @@ final class Bubble implements ChatHub.Listener {
      * or PIN screen is in front (secretFront), else the full card.
      */
     private void drawOverlay(final Card show) {
-        if (alert == null) return;
+        if (alert == null || removed) return;
         String title = svc.getString(show.options != null ? R.string.card_label_question : R.string.card_label_approval);
         String contact = show.options != null ? null : show.contact;
         alert.setOnLost(() -> svc.mainHandler().post(() -> overlayLost(show)));
@@ -184,11 +184,36 @@ final class Bubble implements ChatHub.Listener {
     }
 
     /**
+     * AP-1, r36 (phone run 29: the overlay went within seconds and wasn't drawn again): called every few seconds while a
+     * card waits (MayaService.pendingCheck): the overlay is drawn again whenever it should be up and isn't (not only
+     * three times), and the notification is posted again if it was cleared.
+     */
+    void keepCardUp() {
+        if (removed || alert == null || pendingConfirm == null || shownCard == null || !shownCard.open) return;
+        Card c = shownCard;
+        if (alertState.getOverlay() == c && !alert.getShowing()) {
+            android.util.Log.i("Maya", "card overlay was gone: drawn again");
+            drawOverlay(c);
+        }
+    }
+
+    /** AP-1, r36: the card waited minutes with no answer: its notification again (it sounds), and the overlay if gone. */
+    void remindCard() {
+        if (alert == null || pendingConfirm == null || shownCard == null) return;
+        Card c = shownCard;
+        Sessions.Session s = c.chat == null ? null : sessions.find(c.chat);
+        String who = s != null ? s.label() : c.from != null ? c.from : svc.getString(R.string.app_name);
+        alert.remind(c.chat, svc.getString(R.string.card_locked_title, who), c.text, c.options != null ? null : c.contact, c.options);
+        keepCardUp();
+    }
+
+    /**
      * AP-1, phone test 12: the card's overlay went away without an answer. The question still waits: its notification
      * is posted again (with its answers), the chat says where to answer, and the overlay is drawn again a few times.
      */
     private void overlayLost(Card c) {
-        if (pendingConfirm == null || shownCard != c || alert == null) return;
+        // (r36: a bubble taken down with its service draws nothing again: the new service's bubble shows the card)
+        if (removed || pendingConfirm == null || shownCard != c || alert == null) return;
         if (overlayLostCard != c) {
             overlayLostCard = c;
             overlayRedraws = 0;
@@ -4626,7 +4651,25 @@ final class Bubble implements ChatHub.Listener {
      * A message with its files, as in the chat screen: under a reply, above what the user wrote. Pictures show, other
      * files are chips that open them (a PDF an agent saved to Downloads, say).
      */
+    /**
+     * r36 (memory: the panel added a view for every message while Maya ran, task after task, and never dropped one: a
+     * long day's chat held thousands of views and their pictures): the panel keeps the newest messages' views only, as
+     * many as it shows when it opens (Sessions.PAGE); older ones are in the app.
+     */
+    private void trimPanel() {
+        if (messages == null) return;
+        int over = app.maya.ui.PanelTrim.toRemove(messages.getChildCount());
+        if (over <= 0) return;
+        for (int i = 0; i < over; i++) {
+            View v = messages.getChildAt(0);
+            if (log != null && v == log.view) break; // (the run that's going on now stays whole)
+            if (v instanceof ImageView) ((ImageView) v).setImageDrawable(null); // (its picture goes with it)
+            messages.removeViewAt(0);
+        }
+    }
+
     private void showMessage(Sessions.Msg m) {
+        trimPanel();
         if (m.thought != null) { // the agent's thinking: a row among the steps (see ThoughtRow)
             openLog().addThought(m);
             followEnd();

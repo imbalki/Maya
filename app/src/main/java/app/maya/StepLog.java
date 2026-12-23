@@ -237,6 +237,8 @@ final class StepLog {
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
             java.util.concurrent.atomic.AtomicReference<Bitmap> got = new java.util.concurrent.atomic.AtomicReference<>();
             float[] scaleOut = {1f};
+            // r36 (memory): a picture that comes after the wait below gave up is let go at once
+            final java.util.concurrent.atomic.AtomicBoolean late = new java.util.concurrent.atomic.AtomicBoolean();
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult r) {
@@ -251,7 +253,10 @@ final class StepLog {
                                     Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true);
                             scaleOut[0] = (float) small.getWidth() / full.getWidth(); // picture pixels per screen pixel
                             if (small != full) full.recycle(); // (at once, as in Tools.picture: one a step adds up)
-                            got.set(small);
+                            synchronized (late) {
+                                if (late.get()) small.recycle();
+                                else got.set(small);
+                            }
                         }
                     } catch (Exception ignored) {
                     }
@@ -264,7 +269,11 @@ final class StepLog {
                 }
             });
             done.await(3, java.util.concurrent.TimeUnit.SECONDS);
-            Bitmap small = got.get();
+            Bitmap small;
+            synchronized (late) {
+                late.set(true);
+                small = got.getAndSet(null);
+            }
             if (small == null) return;
             ShotRedact.Reading after = ShotRedact.read(svc, Display.DEFAULT_DISPLAY);
             keep(small, before, after, scaleOut[0], out);

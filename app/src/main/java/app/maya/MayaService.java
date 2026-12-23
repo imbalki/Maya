@@ -234,6 +234,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             workNotice.update(); // (clears one left by a process that was killed mid-run)
             bubble.show();
         });
+        // AP-1, r36: cards that waited while the service was away (a reconnect took their overlay) show again
+        step("waiting cards", this::reshowPendingCards);
+        step("run cleanup", this::registerRunCleanup);
         step("tools server", () -> {
             if (server != null) server.stop(); // (connected again without a destroy: the old server's loop ends first)
             server = new McpServer(Prefs.token(this), this);
@@ -290,6 +293,54 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 }
             }
         }, 8000);
+    }
+
+    /**
+     * AG-1, r36 (memory, phone run 29: 109 MB idle at the start, 320 MB idle after 17 tasks): what a run leaves in
+     * Maya's Android parts goes when it ends (RunCleanup calls these from the run's finally), and once Maya is idle (no
+     * run, no card) a few seconds later, the larger things kept for a next step go too: the last screen read's nodes and
+     * the out-of-sight web page. Hooks go by name, so a service that connects again replaces them.
+     */
+    private void registerRunCleanup() {
+        app.maya.run.RunCleanup.onEnded("tools repeat checks", Tools::runEnded);
+        app.maya.run.RunCleanup.onEnded("idle release", chat -> {
+            MayaService s = instance;
+            if (s != null) s.main.postDelayed(s.idleRelease, IDLE_RELEASE_MS);
+        });
+        app.maya.run.RunCleanup.track("tools repeat checks", Tools::repeatChecks);
+        app.maya.run.RunCleanup.track("waiting cards", PENDING::size);
+        app.maya.run.RunCleanup.track("open cards", MayaService::openCardCount);
+    }
+
+    /** How long after a run's end Maya waits before letting go of what it kept for a next step (a follow-up comes fast). */
+    private static final long IDLE_RELEASE_MS = 8000;
+
+    /** Is Maya idle: no chat runs and no card waits? */
+    private boolean idle() {
+        try {
+            return ChatHub.get(this).runningCount() == 0 && PENDING.size() == 0 && openCardCount() == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** r36: Maya is idle: the last screen's nodes and the out-of-sight web page go (both are made again when needed). */
+    private final Runnable idleRelease = () -> {
+        if (instance != this || !idle()) return;
+        if (tools != null) tools.releaseNodes();
+        MayaWeb.releaseIdle();
+        String left = app.maya.run.RunCleanup.leftover();
+        android.util.Log.i(TAG, "memory: idle, per-run state " + (left.isEmpty() ? "all let go" : "still held: " + left));
+    };
+
+    /** r36: Android asks for memory back: when idle, Maya lets go of what it kept for a next step at once. */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            main.removeCallbacks(idleRelease);
+            main.post(idleRelease);
+        }
     }
 
     private final BroadcastReceiver lockReceiver = new BroadcastReceiver() {
@@ -960,6 +1011,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         CodexRemote.stop();
         WarmUp.end(this);
         main.removeCallbacks(updateCheck);
+        main.removeCallbacks(pendingCheck);
+        main.removeCallbacks(idleRelease);
         if (server != null) server.stop();
         if (autoPause != null) autoPause.stop();
         keepAwake.remove();
@@ -1659,6 +1712,68 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     }
 
     /**
+     * AP-1, r36 (phone run 29: the accessibility service reconnected while a question waited, Android took its overlay
+     * away, and the task waited with no card anywhere): every card a task waits on, kept until it ends. A service that
+     * (re)connects shows each one again on its new bubble (reshowPendingCards), with the same answer sink, so the
+     * answer reaches the task that waits; the chat screen and the notification answer it there too.
+     */
+    static final app.maya.approvals.PendingCards<Bubble.ConfirmCallback> PENDING = new app.maya.approvals.PendingCards<>();
+
+    /** A card starts to wait: kept for a reconnect, logged (a tester over adb finds its words in logcat, tag Maya). */
+    private void cardWaits(Bubble.ConfirmCallback cb, String chat, String text, java.util.List<String> options,
+                           String contact, int countdown, boolean handsOn, String key, String from, boolean question) {
+        PENDING.add(new app.maya.approvals.PendingCards.Card<>(cb, chat, text, options, contact, countdown, handsOn, key, from,
+                System.currentTimeMillis(), question));
+        android.util.Log.i(TAG, app.maya.approvals.PendingCards.logLine(text, options, contact));
+        main.post(pendingCheck);
+    }
+
+    /** The card ended (answered, stopped, timed out): it isn't shown again. */
+    private static void cardEnded(Bubble.ConfirmCallback cb) {
+        PENDING.remove(cb);
+    }
+
+    /**
+     * Takes a card down wherever it is: on this service's bubble and on the bubble of the service that runs now (a
+     * reconnect showed it there again). Main thread.
+     */
+    private void cancelCard(Bubble.ConfirmCallback cb) {
+        if (bubble != null) bubble.cancelConfirm(cb);
+        MayaService now = instance;
+        if (now != null && now != this && now.bubble != null) now.bubble.cancelConfirm(cb);
+    }
+
+    /** AP-1, r36: the waiting cards, shown again on this service's new bubble (after a (re)connect). Main thread. */
+    private void reshowPendingCards() {
+        if (bubble == null) return;
+        java.util.List<app.maya.approvals.PendingCards.Card<Bubble.ConfirmCallback>> all = PENDING.all();
+        for (app.maya.approvals.PendingCards.Card<Bubble.ConfirmCallback> c : all) {
+            android.util.Log.i(TAG, "card shown again after the service connected: "
+                    + app.maya.approvals.PendingCards.logLine(c.getText(), c.getOptions(), c.getContact()));
+            if (c.getQuestion()) bubble.askQuestion(c.getText(), c.getOptions(), c.getChat(), c.getHandsOn(), c.getSink(), c.getKey(), c.getFrom());
+            else bubble.askConfirm(c.getText(), c.getChat(), 0, c.getSink(), c.getKey(), c.getFrom(), c.getContact());
+        }
+        if (!all.isEmpty()) main.post(pendingCheck);
+    }
+
+    /**
+     * AP-1, r36: while a card waits, every few seconds: its overlay is drawn again if Android took it away, and a card
+     * with no answer for a few minutes gets its notification posted again (it buzzes once more). Stops when none waits.
+     */
+    private final Runnable pendingCheck = new Runnable() {
+        @Override
+        public void run() {
+            main.removeCallbacks(this);
+            if (instance != MayaService.this || PENDING.size() == 0) return;
+            if (bubble != null) {
+                bubble.keepCardUp();
+                if (!PENDING.remindDue(System.currentTimeMillis()).isEmpty()) bubble.remindCard();
+            }
+            main.postDelayed(this, app.maya.approvals.PendingCards.CHECK_EVERY_MS);
+        }
+    };
+
+    /**
      * Waits up to ms for a question's answer. Gives up sooner when the agent stops waiting (its tool call timed out or
      * it was stopped): a card nobody waits for would keep blocking every tap. Also as soon as stop has something to
      * say (see askQuestion).
@@ -1738,6 +1853,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     /** Does a card of this chat wait for the user now? (the team's Screens tab puts that member first) */
     static synchronized boolean cardWaiting(String chat) {
         return openCards.containsKey(String.valueOf(chat));
+    }
+
+    /** r36: how many chats have a card open now. */
+    static synchronized int openCardCount() {
+        return openCards.size();
     }
 
     private static synchronized int cardsOpen(String chat, int by) {
@@ -1871,6 +1991,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String from = McpServer.CALLER_REMOTE.get();
         final boolean phoneOnly = WebDevices.cardShown(text); // (before it shows: a paired browser never sees it)
         main.post(() -> bubble.askConfirm(text, chat, countdown, cb, key, from, contact));
+        cardWaits(cb, chat, text, null, contact, countdown, false, key, from, false);
         Triggers.approvalShown(this, chat, text, countdown, true, null);
         cardsOpen(chat, 1);
         String ended = null;
@@ -1887,12 +2008,13 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             else if (e == app.maya.approvals.CardWait.End.STALE) ended = STALE;
             else if (e == app.maya.approvals.CardWait.End.TIMED_OUT) ended = TIMED_OUT;
         } finally {
+            cardEnded(cb);
             if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
         }
         if (cardTouches != touches) rereadNeeded = true; // they used the screen meanwhile: ids may be stale
         if (ended != null) {
             main.post(() -> {
-                bubble.cancelConfirm(cb);
+                cancelCard(cb);
                 if (phoneOnly) WebDevices.cardGone(text);
             });
             return ended;
@@ -1939,6 +2061,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
         main.post(() -> bubble.askQuestion(question, options, chat, handsOn, cb, key, from));
+        cardWaits(cb, chat, question, options, null, 0, handsOn, key, from, true);
         Triggers.approvalShown(this, chat, question, 0, false, handsOn ? null : options);
         cardsOpen(chat, 1);
         final long askedAt = System.currentTimeMillis();
@@ -1948,12 +2071,13 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             // AP-1, phone test 11: open until the user answers or presses Stop, 10 minutes at most (never seconds)
             answered = awaitAnswer(done, app.maya.approvals.ApprovalAlertState.waitMs(rule, 0), stepDone);
         } finally {
+            cardEnded(cb);
             if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
         }
         boolean usedScreen = handsOn || cardTouches != touches;
         if (usedScreen) rereadNeeded = true;
         if (!answered) {
-            main.post(() -> bubble.cancelConfirm(cb));
+            main.post(() -> cancelCard(cb));
             if (RunStop.isStopped(chat)) return RunStop.STOPPED;
             String step = stepDone == null ? null : stepDone.get();
             if (step != null) {
