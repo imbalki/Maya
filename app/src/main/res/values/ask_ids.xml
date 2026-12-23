@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- r35: Maya's question card (AskCard, AskRows): stable ids a tester finds over adb (app.maya:id/...) -->
+    <item name="maya_ask_question" type="id" />
+    <item name="maya_ask_option_1" type="id" />
+    <item name="maya_ask_option_2" type="id" />
+    <item name="maya_ask_option_3" type="id" />
+    <item name="maya_ask_option_4" type="id" />
+    <item name="maya_ask_option_5" type="id" />
+    <item name="maya_ask_option_6" type="id" />
+    <item name="maya_ask_skip" type="id" />
+    <item name="maya_ask_other" type="id" />
+    <item name="maya_ask_other_text" type="id" />
+    <item name="maya_ask_other_send" type="id" />
+    <item name="maya_ask_allow_once" type="id" />
+    <item name="maya_ask_this_time" type="id" />
+    <item name="maya_ask_always" type="id" />
+    <item name="maya_ask_never" type="id" />
+    <item name="maya_ask_not_now" type="id" />
+</resources>

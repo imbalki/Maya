@@ -146,6 +146,12 @@ final class Bubble implements ChatHub.Listener {
                 public void option(String o) {
                     if (mine() && asking) answerOption(o);
                 }
+
+                @Override
+                public void typed(String text) {
+                    // r35: the user's own words from "Something else…": the same answer as typed in the chat
+                    if (mine() && asking) answerChange(text);
+                }
             }, secretFront);
     }
 
@@ -3363,10 +3369,7 @@ final class Bubble implements ChatHub.Listener {
         if (cardOnly && composer != null) composer.setVisibility(View.GONE);
         input.setHint(svc.getString(R.string.bubble_input_hint, sessions.current.brainName()));
         hideKeyboard();
-        if (asking) {
-            confirmOptions.setVisibility(View.VISIBLE);
-            confirmOwn.setVisibility(View.VISIBLE);
-        }
+        if (asking) confirmOptions.setVisibility(View.VISIBLE);
         confirmCard.requestLayout();
     }
 
@@ -3586,7 +3589,31 @@ final class Bubble implements ChatHub.Listener {
         String label = svc.getString(asking ? R.string.card_label_question : R.string.card_label_approval);
         setCardLabel(cardChat == null ? otherLabel(label) : label);
         confirmOptions.removeAllViews();
-        if (asking) for (String o : options) confirmOptions.addView(optionButton(o, false, v -> answerOption(o)));
+        if (asking) {
+            // r35 (owner, Dec 23): the answers one under another, large and wrapping, then "Something else…" (typed in
+            // the panel's message box, as before); the card's Skip stays in the bottom row, so it's there while typing
+            java.util.List<app.maya.approvals.AskCard.Row> rows = new java.util.ArrayList<>();
+            for (app.maya.approvals.AskCard.Row r : app.maya.approvals.AskCard.rows(options, svc.getString(R.string.card_skip))) {
+                if (r.getKind() != app.maya.approvals.AskCard.Kind.SKIP) rows.add(r);
+            }
+            confirmOptions.addView(AskRows.build(svc, rows, new AskRows.Listener() {
+                @Override
+                public void row(app.maya.approvals.AskCard.Row r) {
+                    if (pendingConfirm == null || !asking) return;
+                    if (r.getKind() == app.maya.approvals.AskCard.Kind.OTHER) startChange();
+                    else answerOption(r.getLabel());
+                }
+
+                @Override
+                public void typed(String text) {
+                    if (pendingConfirm != null && asking) answerChange(text);
+                }
+
+                @Override
+                public void fieldOpened() {
+                }
+            }, () -> true, false));
+        }
         // AP-6: a text to a contact Maya knows: Only this time (the Approve button), Always with them, or Never
         final String contact = asking ? null : card.contact;
         if (contact != null) {
@@ -3598,7 +3625,7 @@ final class Bubble implements ChatHub.Listener {
         confirmApprove.setText(contact != null ? R.string.card_only_this_time : R.string.card_approve);
         layoutOptions();
         confirmOptions.setVisibility(asking || contact != null ? View.VISIBLE : View.GONE);
-        confirmOwn.setVisibility(asking ? View.VISIBLE : View.GONE);
+        confirmOwn.setVisibility(View.GONE); // (r35: "Something else…" is the answers' last row)
         // a question only needs Skip in the bottom row, and none when one of its answers already skips (phone test 12:
         // the App Lock question showed "Skip" twice)
         confirmDeny.setVisibility(asking && !app.maya.approvals.CardButtons.extraSkip(options) ? View.GONE : View.VISIBLE);
@@ -3826,6 +3853,10 @@ final class Bubble implements ChatHub.Listener {
     private Button optionButton(String label, boolean muted, View.OnClickListener onClick) {
         Button b = actionButton(label, muted ? Ui.CARD : Ui.CARD2);
         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        // r35: readable at a glance, and never cut short (a contact's Always / Never)
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        b.setSingleLine(false);
+        b.setMaxLines(4);
         b.setTextColor(muted ? Ui.MUTED : Ui.TEXT);
         if (!muted) b.setBackground(rounded(Ui.CARD2, 16, Theme.withAlpha(Ui.ACCENT, 0x40), 1));
         b.setOnClickListener(onClick);
@@ -3883,6 +3914,16 @@ final class Bubble implements ChatHub.Listener {
         } else if (!asking) {
             answerConfirm(approved);
         }
+    }
+
+    /**
+     * r35: the user's own words from a question notification's reply box ("Something else…"). It answers only the
+     * question it was made for: the one showing now, of that chat and with that text.
+     */
+    void answerTypedFromNotice(String chat, String text, String typed) {
+        if (pendingConfirm == null || shownCard == null || text == null || typed == null || !asking) return;
+        if (!java.util.Objects.equals(shownCard.chat, chat) || !shownCard.text.equals(text)) return;
+        answerChange(typed);
     }
 
     /** The screen went dark with a card waiting: it gets its notification (see Triggers.approvalShown). */

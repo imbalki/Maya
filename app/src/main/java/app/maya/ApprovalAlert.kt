@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.maya.approvals.ApprovalAlertState
+import app.maya.approvals.AskCard
 
 /**
  * AP-1, AP-2, AP-6 (phone test 12): the card that waits for the user, on the REAL screen. "Call big friend" waited
@@ -38,6 +39,9 @@ class ApprovalAlert(private val svc: MayaService) {
         fun never()
         fun deny()
         fun option(o: String)
+
+        /** r35: the user's own words, typed under "Something else…" on a question. */
+        fun typed(text: String)
     }
 
     private val wm: WindowManager = svc.getSystemService(WindowManager::class.java)
@@ -83,16 +87,77 @@ class ApprovalAlert(private val svc: MayaService) {
         })
         box.addView(TextView(svc).apply {
             this.text = text
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 13f else 16f)
+            id = R.id.maya_ask_question
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 13f else AskCard.QUESTION_SP)
             setTextColor(Ui.TEXT)
             typeface = Ui.sans(svc, 500)
-            maxLines = if (compact) 2 else 6
+            maxLines = if (compact) 2 else 8
             ellipsize = TextUtils.TruncateAt.END
             if (compact) setPadding(0, 0, 0, dp(4)) else setPadding(0, dp(6), 0, dp(10))
             // TalkBack reads it out when it comes
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
         })
-        val labels: List<Pair<String, () -> Unit>> = if (options != null) {
+        // r35 (owner, Dec 23: the answers weren't legible two to a row and cut short): the full card lists its answers one
+        // under another, large and wrapping, then "Something else…" with a text field for the user's own words
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP
+            y = statusBar() + dp(8)
+            horizontalMargin = 0f
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            setTitle("Maya approval")
+        }
+        val frame = LinearLayout(svc)
+        if (!compact) {
+            val skip = svc.getString(R.string.card_skip)
+            val rows = if (options != null) AskCard.rows(options, skip) else AskCard.approvalRows(contact)
+            // (a long list scrolls inside the card, so the card never runs past the screen)
+            val most = (svc.resources.displayMetrics.heightPixels * 0.6f).toInt()
+            val scroll = object : android.widget.ScrollView(svc) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST))
+                }
+            }
+            box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            scroll.addView(AskRows.build(svc, rows, object : AskRows.Listener {
+                override fun row(r: AskCard.Row) {
+                    hideOverlay()
+                    when (r.kind) {
+                        AskCard.Kind.OPTION -> a.option(r.label)
+                        AskCard.Kind.SKIP, AskCard.Kind.NOT_NOW -> a.deny()
+                        AskCard.Kind.ALLOW_ONCE -> a.allowOnce()
+                        AskCard.Kind.ALWAYS -> a.always()
+                        AskCard.Kind.NEVER -> a.never()
+                        AskCard.Kind.OTHER -> Unit
+                    }
+                }
+
+                override fun typed(text: String) {
+                    hideOverlay()
+                    a.typed(text)
+                }
+
+                override fun fieldOpened() {
+                    // the overlay takes the keyboard now (it couldn't while it only had buttons); touches outside it
+                    // still go to the app under it
+                    lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                    try {
+                        if (view === frame) wm.updateViewLayout(frame, lp)
+                    } catch (e: Exception) {
+                        android.util.Log.w("Maya", "question overlay focus: " + e)
+                    }
+                }
+            }, canTap = {
+                // AG-1, AP-1, phone test 21: a tap that came as the overlay appeared was meant for the app under it
+                ApprovalAlertState.tapCounts(android.os.SystemClock.uptimeMillis() - shownAt)
+            }), android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val labels: List<Pair<String, () -> Unit>> = if (!compact) emptyList() else if (options != null) {
             // (the question's own Skip or Cancel stands for the card's: never two Skips)
             val skip = svc.getString(R.string.card_skip)
             app.maya.approvals.CardButtons.withSkip(options, skip).map { o -> o to (if (o == skip && o !in options) ({ a.deny() }) else ({ a.option(o) })) }
@@ -158,19 +223,7 @@ class ApprovalAlert(private val svc: MayaService) {
                 })
             }
         }
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP
-            y = statusBar() + dp(8)
-            horizontalMargin = 0f
-            setTitle("Maya approval")
-        }
-        val frame = LinearLayout(svc).apply {
+        frame.apply {
             setPadding(dp(10), 0, dp(10), 0)
             addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
@@ -250,12 +303,21 @@ class ApprovalAlert(private val svc: MayaService) {
             }
         } else {
             var k = 0
-            for (o in options.take(3)) {
+            // r35: the first two answers, then "Something else…", a reply box for the user's own words
+            for (o in AskCard.noticeAnswers(options)) {
                 val pi = PendingIntent.getBroadcast(svc, id * 8 + 2 + k++, Intent(Triggers.ACTION_CARD).setPackage(svc.packageName)
                     .putExtra("chat", chat).putExtra("text", text).putExtra("option", o),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 b.addAction(Notification.Action.Builder(null, o, pi).build())
             }
+            // (a reply box's answer is written into the intent, so its PendingIntent must be mutable on Android 12+)
+            val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val reply = PendingIntent.getBroadcast(svc, id * 8 + 7, Intent(Triggers.ACTION_CARD).setPackage(svc.packageName)
+                .putExtra("chat", chat).putExtra("text", text).putExtra("typed_reply", true),
+                mutable or PendingIntent.FLAG_UPDATE_CURRENT)
+            val input = android.app.RemoteInput.Builder(REPLY_KEY).setLabel(AskCard.OTHER_HINT).build()
+            b.addAction(Notification.Action.Builder(null, if (AskCard.answers(options).isEmpty()) AskCard.TYPE_ONLY else AskCard.OTHER, reply)
+                .addRemoteInput(input).build())
         }
         try {
             nm.notify(TAG, id, b.build())
@@ -270,5 +332,16 @@ class ApprovalAlert(private val svc: MayaService) {
     companion object {
         /** Triggers' tag for an approval's notification (one per chat). */
         const val TAG = "rule_ok"
+
+        /** r35: the reply box's key on a question's notification ("Something else…"). */
+        const val REPLY_KEY = "maya_ask_other_text"
+
+        /** r35: the words typed in a question notification's reply box, or null. */
+        @JvmStatic
+        fun typedReply(i: Intent): String? {
+            if (!i.getBooleanExtra("typed_reply", false)) return null
+            val r = android.app.RemoteInput.getResultsFromIntent(i) ?: return null
+            return AskCard.typed(r.getCharSequence(REPLY_KEY))
+        }
     }
 }

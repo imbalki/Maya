@@ -273,6 +273,8 @@ class LiteAgent(
             if (ownSms && SmsTask.applies(task) && !MailTask.applies(task)) return smsTask(task)
             // AG-1, phone test 21 r24: a plain Google Keep note is Maya's own steps too (share, save, check in Keep's list)
             if (ownSms && NoteTask.keepPlain(task)) return keepTextTask(task)
+            // r35: a mail's address, subject or words the user didn't give are asked first, one question each
+            if (ownSms && !web && !askGaps(TaskGaps.mail(task))) return
             // r32 (runs 25-27: the model merged the two screenshots and the mail was lost between apps): a mail task Maya
             // understands whole is Maya's own steps, start to end, in a fixed order (no plan request, no model step)
             if (ownSms) MailTask.ownOrder(task)?.let { return ownMailTask(it) }
@@ -1747,9 +1749,18 @@ class LiteAgent(
      * stopped, or the card couldn't be shown). Picking "I'll type it" asks once more for their words. The answer is
      * added to the task, so Maya's own checks (an address the user typed) see it.
      */
-    private fun askUserFor(question: String, given: List<String>): String? {
+    private fun askUserFor(question: String, given: List<String>, field: String? = null): String? {
         emit(event("maya_step").put("text", question))
-        var r = askCard(question, UserAsk.options(given))
+        // AG-1, AP-1, phone test 21: an answer that came before the card could be read is asked again (twice at most);
+        // r35: picked or typed under "Something else…", the user's answer goes on the same way
+        var r = ""
+        var fast = 0
+        while (true) {
+            val t0 = now()
+            r = askCard(question, UserAsk.options(given))
+            if (stopped() || PlanAsk.kind(r, now() - t0, minReadMs) != PlanAsk.Kind.TOO_FAST || fast++ >= PlanAsk.MAX_FAST) break
+            emit(event("maya_step").put("text", "That answer came before the question could be read, so I'm asking again: $question"))
+        }
         var a = if (stopped()) null else Clarify.answerOf(r)
         if (UserAsk.wantsToType(a)) {
             r = askCard(UserAsk.typePrompt(question), listOf(UserAsk.SKIP, "Stop the task"))
@@ -1758,7 +1769,9 @@ class LiteAgent(
         }
         if (a == null || UserAsk.skipped(a) || UserAsk.wantsToType(a)) return null
         val before = task
-        task = UserAsk.taskWith(task, a)
+        // r35: an answer for one of the task's fields becomes that field (the split's step too)
+        if (field != null) split = split?.let { TaskSplit.withAnswer(it, field, a) }
+        task = if (field != null) UserAsk.taskWithField(task, field, a) else UserAsk.taskWith(task, a)
         // r34: the split stays the task's when the user's answer joins it
         split?.let {
             TaskSplit.release(before)
@@ -1768,6 +1781,30 @@ class LiteAgent(
         keep = PhoneMask.numbersIn(task)
         emit(event("maya_step").put("text", "You answered: $a"))
         return a
+    }
+
+    /**
+     * AG-1, AP-1, r35: one question per field the task needs and the user didn't give ([TaskGaps]), before anything
+     * happens on the phone; each answer becomes its field. A skipped address ends the run (nothing is written); any
+     * other skipped field goes on as the task is. False when the run ended here.
+     */
+    private fun askGaps(gaps: List<Planner.Gap>): Boolean {
+        for (g in gaps) {
+            val a = askUserFor(g.question, g.options, g.kind)
+            if (stopped()) {
+                stop()
+                return false
+            }
+            // (an address is the one thing Maya can't go on without: none, or words that hold none, end the run here)
+            if (g.kind == TaskGaps.TO && MailTask.address(task) == null) {
+                finishOwn(UserAsk.MAIL_NO_ADDRESS)
+                return false
+            }
+            if (a == null) {
+                say("You skipped \"${g.question}\": going on with the request as it is.")
+            }
+        }
+        return true
     }
 
     private fun askUser(x: JSONObject): Outcome {
@@ -3055,21 +3092,24 @@ class LiteAgent(
         split = s
         TaskSplit.activate(task, s)
         val route = TaskSplit.route(s)
-        plan = Planner.Plan(if (s.steps.any { it.action == TaskSplit.Action.OTHER || it.action == TaskSplit.Action.OPEN_APP }) Planner.Job.APP_TASK else Planner.Job.MESSAGING,
-            steps = TaskSplit.parts(s).map { it.todo })
         say("Planned with ${plannerName.ifBlank { "your model" }}: " + TaskSplit.planLine(s))
+        // r35: the fields the split leaves empty (the mail's address, subject, words) are asked first, one each
+        if (!askGaps(TaskSplit.gaps(task, s))) return true
+        val sf = split ?: s
+        plan = Planner.Plan(if (sf.steps.any { it.action == TaskSplit.Action.OTHER || it.action == TaskSplit.Action.OPEN_APP }) Planner.Job.APP_TASK else Planner.Job.MESSAGING,
+            steps = TaskSplit.parts(sf).map { it.todo })
         when (route) {
             TaskSplit.Route.MAIL -> MailTask.ownOrder(task)?.let {
                 ownMailTask(it)
                 return true
             }
             TaskSplit.Route.OWN -> {
-                ownSplitTask(s)
+                ownSplitTask(sf)
                 return true
             }
             TaskSplit.Route.MODEL -> Unit
         }
-        splitParts = TaskSplit.parts(s)
+        splitParts = TaskSplit.parts(sf)
         checklistNow = null
         planNote = Planner.block(plan!!, emptyList(), "")
         return false

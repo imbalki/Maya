@@ -368,7 +368,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 android.widget.Toast.makeText(MayaService.this, R.string.card_unlock_first, android.widget.Toast.LENGTH_LONG).show();
                 return;
             }
-            if (bubble != null) bubble.answerFromNotice(i.getStringExtra("chat"), i.getStringExtra("text"),
+            // r35: the words the user typed in a question's reply box ("Something else…")
+            String typed = ApprovalAlert.typedReply(i);
+            if (typed != null) {
+                if (bubble != null) bubble.answerTypedFromNotice(i.getStringExtra("chat"), i.getStringExtra("text"), typed);
+            } else if (bubble != null) bubble.answerFromNotice(i.getStringExtra("chat"), i.getStringExtra("text"),
                     ok, i.getStringExtra("option"), i.getStringExtra("choice"));
             if (bubble == null || !bubble.confirming()) Triggers.approvalDone(MayaService.this, i.getStringExtra("chat"));
         }

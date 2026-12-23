@@ -11,12 +11,12 @@ object UserAsk {
     const val TYPE = "I'll type it"
     const val SKIP = "Skip it"
 
-    /** The card's options: the model's own (2 to 6), else [TYPE] and [SKIP]. */
+    /**
+     * The card's options: the model's own (at most 6, no repeats). r35: none is fine: the card always ends with
+     * "Something else…" for the user's own words, and adds its own Skip ([app.maya.approvals.AskCard.rows]).
+     */
     @JvmStatic
-    fun options(given: List<String>): List<String> {
-        val g = given.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
-        return if (g.size in 2..6) g else listOf(TYPE, SKIP)
-    }
+    fun options(given: List<String>): List<String> = app.maya.approvals.AskCard.answers(given.map { it.trim().take(80) })
 
     /** The same question again, for the user's own words after they picked [TYPE]. */
     @JvmStatic
@@ -36,6 +36,25 @@ object UserAsk {
      */
     @JvmStatic
     fun taskWith(task: String, answer: String): String = task.trimEnd() + "\n(The user's answer: " + answer.trim().take(200) + ")"
+
+    /**
+     * r35: the task with the user's answer for one of its fields ([field]: "to", "subject", "body", "title"), on a line
+     * of its own, so Maya's readers ([fieldIn], MailTask) take it as that field's value.
+     */
+    @JvmStatic
+    fun taskWithField(task: String, field: String, answer: String): String =
+        task.trimEnd() + "\n(The user's answer, " + field + ": " + answer.replace(Regex("\\s+"), " ").trim().take(200) + ")"
+
+    private val ANSWER_LINE = Regex("(?m)^\\(The user's answer(?:, ([a-z_]+))?: (.*)\\)[ \\t]*$")
+
+    /** r35: the value the user gave for [field] on Maya's question card (the newest), or null. */
+    @JvmStatic
+    fun fieldIn(task: String?, field: String): String? =
+        ANSWER_LINE.findAll(task.orEmpty()).filter { it.groupValues[1] == field }.lastOrNull()?.groupValues?.get(2)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** r35: the task as the user typed it, without the answers Maya's questions added (for the word rules). */
+    @JvmStatic
+    fun withoutAnswers(task: String?): String = task.orEmpty().replace(ANSWER_LINE, "").trimEnd()
 
     /** What the model is told after the user's answer. */
     @JvmStatic

@@ -132,13 +132,12 @@ class PhoneTest23SafetyTest {
     @Test
     fun ap1_askUser_action_putsTheQuestionOnMayasCard() {
         val p = Phone(home)
-        var asked = 0
-        p.on["ask"] = { asked++; if (asked == 1) "ANSWER: \u201c${UserAsk.TYPE}\u201d" else "ANSWER (typed by the user): \u201cAsha\u201d" }
+        // r35: the card itself ends with "Something else…" (a text field): the user's words come with the first answer
+        p.on["ask"] = { "ANSWER (typed by the user): \u201cAsha\u201d" }
         val r = run(p, "send a WhatsApp message saying hi", listOf("""{"action":"ask_user","question":"Who should get the message?"}"""))
         val asks = p.all("ask")
-        assertEquals(2, asks.size)
-        assertEquals(listOf(UserAsk.TYPE, UserAsk.SKIP), (0 until asks[0].getJSONArray("options").length()).map { asks[0].getJSONArray("options").getString(it) })
-        assertTrue(asks[1].getString("question").contains("Type it in the chat box"))
+        assertEquals(1, asks.size)
+        assertEquals(0, asks[0].getJSONArray("options").length())
         assertTrue(r.events.any { it.optString("text") == "You answered: Asha" })
         assertEquals("ask_user", LitePrompt.parse("""{"action":"ask_user","question":"Which address?"}""")!!.kind)
         assertEquals("ask_user", LitePrompt.parse("""{"action":"ask_question","question":"Which address?"}""")!!.kind)
@@ -147,7 +146,7 @@ class PhoneTest23SafetyTest {
 
     @Test
     fun ap1_userAsk_pureParts() {
-        assertEquals(listOf(UserAsk.TYPE, UserAsk.SKIP), UserAsk.options(emptyList()))
+        assertEquals(emptyList<String>(), UserAsk.options(emptyList()))
         assertEquals(listOf("Asha", "Ravi"), UserAsk.options(listOf("Asha", "Ravi", "asha")))
         val t = UserAsk.taskWith(cutTask, "kris@example.com, and call him")
         assertEquals("kris@example.com", MailTask.address(t))

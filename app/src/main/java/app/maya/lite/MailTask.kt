@@ -41,7 +41,8 @@ object MailTask {
 
     /** The first mail address the user typed in [task], or null. */
     @JvmStatic
-    fun address(task: String?): String? = TaskSplit.mailOf(task)?.let { f -> f.to.ifBlank { null } } ?: task?.let { ADDR.find(it)?.value?.trimEnd('.') }
+    fun address(task: String?): String? = UserAsk.fieldIn(task, TaskGaps.TO)?.let { a -> ADDR.find(a)?.value?.trimEnd('.') }
+        ?: TaskSplit.mailOf(task)?.let { f -> f.to.ifBlank { null } } ?: task?.let { ADDR.find(it)?.value?.trimEnd('.') }
 
     /** Is [to] an address the user typed in [task] (case doesn't matter)? Every address in [to] must be one. */
     @JvmStatic
@@ -61,17 +62,20 @@ object MailTask {
     /** The subject the task gives ("Test Maya"), or null. */
     @JvmStatic
     fun subject(task: String?): String? {
+        // r35: the subject the user typed or picked on Maya's question card
+        UserAsk.fieldIn(task, TaskGaps.SUBJECT)?.let { return it }
         // r34: a multi-step task's subject is the split's (never the word rule's)
         TaskSplit.mailOf(task)?.let { return it.subject.ifBlank { null } }
-        return task?.let { SUBJECT.find(it)?.groupValues?.get(1)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        return task?.let { UserAsk.withoutAnswers(it) }?.let { SUBJECT.find(it)?.groupValues?.get(1)?.trim()?.takeIf { s -> s.isNotEmpty() } }
     }
 
     /** The mail's words the task gives ("test test test test 21 on the way"), or null. */
     @JvmStatic
     fun body(task: String?): String? {
         // r34 (phone run 28: the words became the whole rest of the task): a multi-step task's words are the split's
+        UserAsk.fieldIn(task, TaskGaps.BODY)?.let { return it }
         TaskSplit.mailOf(task)?.let { return it.body.ifBlank { null } }
-        val t = task ?: return null
+        val t = task?.let { UserAsk.withoutAnswers(it) } ?: return null
         val s = SUBJECT.find(t)
         val from = s?.range?.last?.plus(1) ?: 0
         return BODY.find(t, from.coerceAtMost(t.length))?.groupValues?.get(1)?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }
@@ -138,7 +142,7 @@ object MailTask {
     }
 
     private fun found(task: String): List<Found> {
-        val part = beforePart(task)
+        val part = beforePart(UserAsk.withoutAnswers(task))
         if (part.isBlank()) return emptyList()
         val out = shotsIn(part).toMutableList()
         WHATSAPP_WORD.find(part)?.let { out += Found(it.range.first, WHATSAPP) }
@@ -219,13 +223,14 @@ object MailTask {
         // r34: a split task's order comes from its steps (null when they aren't one mail run)
         TaskSplit.mailOf(task)?.let { return it.ownOrder }
         if (!applies(task) || !wantsSend(task)) return null
-        val t = task!!
-        if (address(t) == null || subject(t) == null || body(t) == null) return null
+        if (address(task) == null || subject(task) == null || body(task) == null) return null
+        // r35: the word rules read the task as the user typed it (the answers to Maya's questions are its fields)
+        val t = UserAsk.withoutAnswers(task)
         if (DRAFT.containsMatchIn(t) && !THEN_SEND.containsMatchIn(t)) return null
         var rest = t
-        for (w in listOfNotNull(body(t), subject(t))) rest = rest.replace(w, " ")
+        for (w in listOfNotNull(body(task), subject(task))) rest = rest.replace(w, " ")
         // (the mail's words count too, unless quoted: "body hello, then call big friend" may be a second step)
-        val unquoted = t.replace(Regex("""(?s)["\u201C].*?["\u201D]"""), " ").let { u -> subject(t)?.let { u.replace(it, " ") } ?: u }
+        val unquoted = t.replace(Regex("""(?s)["\u201C].*?["\u201D]"""), " ").let { u -> subject(task)?.let { u.replace(it, " ") } ?: u }
         if (OTHER_STEP.containsMatchIn(unquoted)) return null
         val steps = before(t)
         val shots = steps.filter { it == REGION || it == FULL }
@@ -288,7 +293,7 @@ object MailTask {
     @JvmStatic
     fun whatsAppContact(task: String?): String? {
         TaskSplit.mailOf(task)?.let { return it.contact }
-        val t = task ?: return null
+        val t = task?.let { UserAsk.withoutAnswers(it) } ?: return null
         for (r in CONTACT) r.find(t)?.let { m ->
             val who = m.groupValues[1].trim().removePrefix("my ").trim()
             if (who.isNotEmpty() && !who.equals("it", true) && !who.equals("that picture", true)) return who
@@ -303,8 +308,9 @@ object MailTask {
     /** The Keep note's title the task gives ("test_mail-maya"), or null. */
     @JvmStatic
     fun keepTitle(task: String?): String? {
+        UserAsk.fieldIn(task, TaskGaps.TITLE)?.let { return it }
         TaskSplit.mailOf(task)?.let { return it.keepTitle }
-        val t = task ?: return null
+        val t = task?.let { UserAsk.withoutAnswers(it) } ?: return null
         val k = KEEP_WORD.find(t) ?: return null
         val m = TITLE.find(t, k.range.first) ?: TITLE_AS.find(t, k.range.first) ?: return null
         return m.groupValues[1].trim().trimEnd('.').takeIf { it.isNotEmpty() && !it.equals("a note", true) && !it.startsWith("a note ", true) }

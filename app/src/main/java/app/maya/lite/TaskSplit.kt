@@ -787,6 +787,34 @@ Order:
     @JvmStatic
     fun mailOf(task: String?): MailFacts? = task?.let { active[it.trim()]?.second }
 
+    // ------------------------------------------------------------------ r35: fields the user didn't give
+
+    /** r35: the required fields [s] leaves empty (the mail's address, subject, words; an empty note's title), one question each. */
+    @JvmStatic
+    fun gaps(task: String, s: Split): List<Planner.Gap> = TaskGaps.split(task, s)
+
+    /**
+     * r35: [s] with the user's answer for [field] ("to", "subject", "body": the mail's step; "title": the first Keep note
+     * without one), so Maya's own steps use it like a value the user typed. Unchanged for any other field.
+     */
+    @JvmStatic
+    fun withAnswer(s: Split, field: String, value: String): Split {
+        val v = value.trim()
+        val target = when (field) {
+            TaskGaps.TO, TaskGaps.SUBJECT, TaskGaps.BODY -> s.steps.firstOrNull { it.action == Action.COMPOSE_MAIL }
+            TaskGaps.TITLE -> s.steps.firstOrNull { it.action == Action.KEEP_NOTE && it.fields.title.isBlank() }
+            else -> null
+        } ?: return s
+        val f = target.fields
+        val nf = when (field) {
+            TaskGaps.TO -> f.copy(to = v)
+            TaskGaps.SUBJECT -> f.copy(subject = v)
+            TaskGaps.BODY -> f.copy(body = v)
+            else -> f.copy(title = v)
+        }
+        return s.copy(steps = s.steps.map { if (it === target) it.copy(fields = nf) else it })
+    }
+
     /** The plan line Maya shows: "1. … 2. …". */
     @JvmStatic
     fun planLine(s: Split): String = parts(s).mapIndexed { i, p -> "${i + 1}. " + p.todo.substringBeforeLast(" (") }.joinToString(" ")

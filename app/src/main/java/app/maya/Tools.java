@@ -867,9 +867,10 @@ final class Tools {
                     if (!v.isEmpty() && !options.contains(v)) options.add(v);
                 }
                 // the card lists its buttons one under another: room for six (AG-1, phone test 20: five models and
-                // "Other (type it)"); none is dropped quietly
-                if (options.size() < 2 || options.size() > 6) {
-                    return text("Give 2 to 6 options (you gave " + options.size() + "). The user can always type their "
+                // "Other (type it)"); none is dropped quietly. r35: the card always ends with "Something else…" for the
+                // user's own words, so a question with no answers of its own (an address, a subject) is fine
+                if (options.size() > 6) {
+                    return text("Give at most 6 options (you gave " + options.size() + "). The user can always type their "
                             + "own answer.");
                 }
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");

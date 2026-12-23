@@ -4058,7 +4058,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         lab.setPaddingRelative(dp(this, 8), 0, 0, 0);
         hr.addView(lab);
         card.addView(hr);
-        TextView well = text(this, ask, 14, TEXT);
+        TextView well = text(this, ask, options != null ? 17 : 14, TEXT); // (r35: a question reads at a glance)
         well.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         // long texts scroll inside the card, so its buttons always stay on screen
         final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.3f);
@@ -4101,42 +4101,36 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         approval.addView(card, full());
     }
 
-    /** A question from the ask tool: a button per answer, then Skip and "Type my own answer". */
+    /**
+     * A question from the ask tool. r35 (owner, Dec 23: "the options cards are not legible"): its answers one under
+     * another, a bullet each, large and wrapping; Skip when none of them skips; last "Something else…", a text field
+     * and Send for the user's own words (AskRows, the same rows as the overlay's).
+     */
     private void renderQuestion(LinearLayout card, java.util.List<String> options) {
-        LinearLayout opts = column(this);
-        for (String o : options) {
-            Button b = button(this, o, false);
-            b.setSingleLine(false);
-            b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            b.setBackground(outlined(this, CARD2, 12, Theme.withAlpha(ACCENT, 0x40), 1));
-            b.setOnClickListener(v -> {
+        card.addView(AskRows.build(this, app.maya.approvals.AskCard.rows(options, getString(R.string.chat_skip)), new AskRows.Listener() {
+            @Override
+            public void row(app.maya.approvals.AskCard.Row r) {
                 MayaService svc = MayaService.get();
-                if (svc != null && svc.bubble() != null) svc.bubble().pickFromApp(o);
+                if (svc == null || svc.bubble() == null) return;
+                if (r.getKind() == app.maya.approvals.AskCard.Kind.SKIP) {
+                    answer(false);
+                    return;
+                }
+                svc.bubble().pickFromApp(r.getLabel());
                 renderApproval();
-            });
-            LinearLayout.LayoutParams bp = full();
-            bp.bottomMargin = dp(this, 8);
-            opts.addView(b, bp);
-        }
-        card.addView(opts, full());
-        LinearLayout btns = new FitRow(this, dp(this, 8)); // (stacked when the buttons don't fit: issue #69)
-        btns.setGravity(Gravity.CENTER_VERTICAL);
-        Button skip = button(this, getString(R.string.chat_skip), false);
-        Button own = button(this, getString(R.string.chat_type_own_answer), false);
-        btns.addView(skip, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 2);
-        op.setMarginStart(dp(this, 10));
-        btns.addView(own, op);
-        LinearLayout.LayoutParams rp = full();
-        rp.topMargin = dp(this, 4);
-        card.addView(btns, rp);
-        // phone test 12: no second Skip when one of the answers already skips
-        if (!app.maya.approvals.CardButtons.extraSkip(options)) skip.setVisibility(View.GONE);
-        skip.setOnClickListener(v -> answer(false));
-        own.setOnClickListener(v -> {
-            opts.setVisibility(View.GONE);
-            askChange(card, btns, true);
-        });
+            }
+
+            @Override
+            public void typed(String text) {
+                MayaService svc = MayaService.get();
+                if (svc != null && svc.bubble() != null) svc.bubble().changeFromApp(text);
+                renderApproval();
+            }
+
+            @Override
+            public void fieldOpened() {
+            }
+        }, () -> true, true), full());
     }
 
     /** Change: the user writes what to adjust, and the agent gets it back instead of a yes/no. */
