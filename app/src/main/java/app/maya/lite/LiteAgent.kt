@@ -241,7 +241,8 @@ class LiteAgent(
 
     private fun runTask(taskIn: String, earlier: String, note: String? = null) {
         // (the task is the field from here on: an answer the user gives to Maya's question joins it, AP-1 phone test 23)
-        this.task = taskIn
+        // r36 item 4 (phone run 29: "screnshot" was read as an app's name): misspelled app and action words as meant
+        this.task = TaskWords.normalize(taskIn)
         startedAt = now() // (phone test 24: what Gmail's lists show from this run is told by this time)
         // AP-1, phone test 15: Maya's tools know what this task asks for (a text never calls; a call's Always counts
         // only when the task is a call)
@@ -367,7 +368,9 @@ class LiteAgent(
                     }
                 }
                 recovered = false
-                val action = LitePrompt.parse(answer)
+                // r36 item 3 (phone run 29: a final message was an internal instruction): the done answer keeps only the
+                // model's sentences for the user, never Maya's instructions, JSON or its notes to itself
+                val action = LitePrompt.parse(answer)?.let { a -> if (a.kind == "done") a.copy(answer = SummaryText.clean(a.answer)) else a }
                 if (action == null) {
                     // AG-1, phone test 16 (Apple Store's buy page: 6 of the model's last 8 answers unusable, the run quit):
                     // two unusable answers in a row on one store skip that store ("couldn't read"); the run goes on
@@ -900,14 +903,16 @@ class LiteAgent(
         }
         if (stopped()) return stop()
         if (answer != null && answer.notes.isNotBlank()) notes = LitePrompt.cut(forModelText(answer.notes.trim()), LitePrompt.NOTES_CHARS)
-        val said = answer?.takeIf { it.kind == "done" }?.answer?.trim().orEmpty()
+        // r36 item 3: only the model's sentences for the user (no instructions, JSON or notes to itself)
+        val said = SummaryText.clean(answer?.takeIf { it.kind == "done" }?.answer)
+        val noted = SummaryText.clean(notes)
         // AG-1, phone test 15: out of steps or time with the table found but not sent: Maya sends it (its card asks)
         if (PriceTable.wanted(task) && !table.isEmpty() && finishTable(if (said.isNotEmpty()) head + said else "")) return
         // AG-1, phone test 15: the run always ends with an answer in the chat (never only "stopped")
         val budget = ask == QuickBudget.LAST_CALL
         when {
             said.isNotEmpty() -> finish(head + said)
-            notes.isNotBlank() -> finish(if (budget) QuickBudget.fromNotes(notes) else head + "What I noted so far:\n\n" + notes.trim())
+            noted.isNotBlank() -> finish(if (budget) QuickBudget.fromNotes(noted) else head + "What I noted so far:\n\n" + noted.trim())
             else -> finish(RepeatGuard.summary(task, steps.map { it.action },
                 if (budget) "I reached my step limit before finishing." else RepeatGuard.LOOP_HEAD))
         }
@@ -1272,7 +1277,18 @@ class LiteAgent(
         val front = cached.front?.pkg ?: return null
         val r = Recipes.forPkg(front) ?: return null
         if (!LeaveWatch.leaves(a.kind, name, front)) return null
-        if (mailTo != null && r === Recipes.GMAIL_RECIPE) return null
+        if (mailTo != null && r === Recipes.GMAIL_RECIPE) {
+            // r36 item 2 (phone run 29: the model's loop left the mail open for WhatsApp, never kept it, and the Drafts
+            // return then found nothing): the mail Maya opened is kept in Drafts by Gmail's own keep step (Back, Save,
+            // its notice) before any step leaves Gmail with it unsent. Where Gmail leaves the mail open, it stays open
+            // and send_mail finds it there first (backToMail), never searching Drafts over it.
+            if (mailSent || ownMail) return null
+            val was = mailParked
+            parkMail()
+            if (stopped()) return null
+            if (!was && mailParked) leaveNote = " Maya closed the mail first; Gmail keeps it in Drafts and send_mail brings it back."
+            return null
+        }
         val s = look()
         if (s.front?.pkg != front) return null
         if (!LeaveWatch.bookmarkFirst(a.kind, name, front, r.unfinished(s), mailTo != null)) return null
@@ -3189,7 +3205,7 @@ class LiteAgent(
         splitTried = true
         say("Splitting the task into steps with ${plannerName.ifBlank { "your model" }}…")
         val res = try {
-            TaskSplit.ask(task, forModelText(earlier)) { m -> splitRequests++; ask(m) }
+            TaskSplit.ask(task, forModelText(earlier)) { m -> splitRequests++; ask(m).also { logPlannerAnswer(splitRequests, it) } }
         } catch (e: Exception) {
             if (stopped()) {
                 stop()
@@ -3201,7 +3217,19 @@ class LiteAgent(
             stop()
             return true
         }
-        val s = res.split
+        var s = res.split
+        var by = plannerName.ifBlank { "your model" }
+        if (s == null) {
+            // r36 item 2 (phone run 29: the split was cut off twice and the model's free loop lost the mail): a mail to an
+            // address the user typed is read from the user's words by Maya itself, clause by clause ([MailWords]), and
+            // still runs as Maya's own mail run when those steps pass the split's checks
+            MailWords.mailRun(task)?.let { w ->
+                say("The planner's steps couldn't be used (" + LitePrompt.cut(res.errors.firstOrNull() ?: "no steps", 140) +
+                    "); Maya read the mail's steps from your words instead.")
+                s = w
+                by = "Maya's own rules"
+            }
+        }
         if (s == null) {
             // (the attempt's checklist shows who and which note only: its words may hold other steps' instructions)
             splitParts = res.attempt?.let { TaskSplit.parts(it, values = false) }.orEmpty()
@@ -3210,13 +3238,14 @@ class LiteAgent(
                 (if (splitParts!!.isEmpty()) "." else " with this checklist: " + splitParts!!.mapIndexed { i, p -> "${i + 1}. " + p.todo.substringBeforeLast(" (") }.joinToString(" ")))
             return false
         }
-        split = s
-        TaskSplit.activate(task, s)
-        val route = TaskSplit.route(s)
-        say("Planned with ${plannerName.ifBlank { "your model" }}: " + TaskSplit.planLine(s))
+        val s0 = s!!
+        split = s0
+        TaskSplit.activate(task, s0)
+        val route = TaskSplit.route(s0)
+        say("Planned with $by: " + TaskSplit.planLine(s0))
         // r35: the fields the split leaves empty (the mail's address, subject, words) are asked first, one each
-        if (!askGaps(TaskSplit.gaps(task, s))) return true
-        val sf = split ?: s
+        if (!askGaps(TaskSplit.gaps(task, s0))) return true
+        val sf = split ?: s0
         plan = Planner.Plan(if (sf.steps.any { it.action == TaskSplit.Action.OTHER || it.action == TaskSplit.Action.OPEN_APP }) Planner.Job.APP_TASK else Planner.Job.MESSAGING,
             steps = TaskSplit.parts(sf).map { it.todo })
         when (route) {
@@ -3234,6 +3263,16 @@ class LiteAgent(
         checklistNow = null
         planNote = Planner.block(plan!!, emptyList(), "")
         return false
+    }
+
+    /**
+     * r36 item 1: the planner's raw answer in Android's log (tag Maya), masked (keys, card numbers, phone numbers) and
+     * cut to its first 2 KB, for diagnosis when a split can't be used.
+     */
+    private fun logPlannerAnswer(n: Int, answer: String) {
+        val cut = TaskSplit.cutOff(answer)
+        LiteClock.androidLog("planner answer $n (${answer.length} chars" + (if (cut) ", cut off" else "") + "): " +
+            forModelText(SecretMask.maskText(answer.take(2048))).replace('\n', ' '))
     }
 
     /**
@@ -3858,8 +3897,28 @@ class LiteAgent(
         while (draftTries < 2 && !stopped()) {
             draftTries++
             if (openApp("Gmail").failed) continue
-            val s = readUntil(2) { MailTask.ourMailOpen(it, mailSubject) || MailTask.drawerButton(it) != null }
+            var s = readUntil(2) { MailTask.ourMailOpen(it, mailSubject) || MailTask.drawerButton(it) != null || MailTask.composeOpen(it) }
+            composeChecked = true
             if (MailTask.ourMailOpen(s, mailSubject)) return mailIntact()
+            // r36 item 2 (phone run 29: Drafts was searched while a mail screen was still open): a mail screen in front
+            // that isn't this run's as Maya reads it is closed first (Gmail keeps it in Drafts), never searched over
+            if (MailTask.composeOpen(s)) {
+                if (MailTask.fields(s, mailTo, mailSubject, mailBody).to && mailIntact()) return true
+                var backs = 0
+                while (MailTask.composeOpen(s) && backs++ < 2 && !stopped()) {
+                    use(QuickTools.PRESS, JSONObject().put("button", "back"))
+                    pause(900)
+                    s = look()
+                    MailTask.saveDraftButton(s)?.let {
+                        tapItem(it)
+                        pause(800)
+                        s = look()
+                    }
+                }
+                mailCopies++
+                if (MailTask.composeOpen(s)) continue
+            }
+            draftsLooked = true
             if (openDraft(inPlace = !mailParked)) {
                 // (phone test 24: a mail that wasn't put in Drafts by Maya may leave a copy there, discarded after Send)
                 if (!mailParked) mailCopies++
@@ -3890,6 +3949,10 @@ class LiteAgent(
 
     /** AG-1, phone test 23/24: how often Drafts was tried in this run (twice at most). */
     private var draftTries = 0
+
+    /** r36 item 3: Maya looked at Gmail's open mail screen, and in its Drafts, for this run's mail (what a summary may claim). */
+    private var composeChecked = false
+    private var draftsLooked = false
 
     /** r32: Maya closed this run's mail itself and Gmail keeps it in Drafts ([parkMail]). */
     private var mailParked = false
@@ -4098,8 +4161,8 @@ class LiteAgent(
                 mailTo == null -> "there's no mail open in Gmail"
                 mailWrong.isNotEmpty() && MailTask.composeOpen(screen ?: look()) ->
                     "the mail in Gmail no longer had its $mailWrong as Maya wrote it, so Maya didn't press Send"
-                mailParked -> MailTask.DRAFT_LOST
-                else -> MailTask.LOST
+                // r36 item 3: "not found" only when Maya looked at Gmail's open mail screen AND in its Drafts
+                else -> MailTask.lostWords(mailParked, composeChecked, draftsLooked)
             }
             ledger.failed(MailTask.K_SEND, label, lost)
             if (mailTo != null) emit(event("maya_step").put("text", lost.replaceFirstChar { it.uppercase() } + "."))
@@ -6026,7 +6089,9 @@ class LiteAgent(
                 try {
                     val cm = CloudModel(base, key, model, session, clock)
                     val wm = CloudModel(base, key, model, session, null, app.maya.miniapp.MiniAppMaker.MAX_TOKENS)
-                    val planModel = if (own) CloudModel(base, key, pm, session, null) else CloudModel(plannerBase!!, plannerKey, pm, session, null)
+                    // r36 (phone run 29): the planner's answers have room for a whole split (PLANNER_MAX_TOKENS)
+                    val planModel = if (own) CloudModel(base, key, pm, session, null, CloudModel.PLANNER_MAX_TOKENS)
+                    else CloudModel(plannerBase!!, plannerKey, pm, session, null, CloudModel.PLANNER_MAX_TOKENS)
                     // AG-1, phone test 11: 120 steps for a task over several apps or sites (40 otherwise), ten minutes
                     LiteAgent(session, { cm.ask(it) }, { n, a -> tool.apply(n, a) }, { emit.accept(it) },
                         { RunStop.isStopped(session) }, maxSteps = QuickBudget.steps(task), phone = phone, cloud = true,

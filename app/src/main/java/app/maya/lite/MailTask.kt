@@ -833,6 +833,21 @@ object MailTask {
     /** r32: the words when the mail's draft can't be found again (Maya never writes a second mail). */
     const val DRAFT_LOST = "Maya couldn't find this mail in Gmail's Drafts (it looked twice; it never writes a second copy), so it wasn't sent"
 
+    /** r36 item 3: Maya didn't get back to the mail and didn't look everywhere it may be: no claim that it is lost. */
+    const val NOT_BACK = "Maya couldn't get back to the mail in Gmail, so it wasn't sent (it never writes a second copy)"
+
+    /**
+     * r36 item 3 (phone run 29: the summary said the draft was lost when Maya had never looked for it): why the mail
+     * wasn't sent, saying it wasn't found only when Maya looked at Gmail's open mail screen ([composeChecked]) and in
+     * its Drafts ([draftsLooked]).
+     */
+    @JvmStatic
+    fun lostWords(parked: Boolean, composeChecked: Boolean, draftsLooked: Boolean): String = when {
+        !composeChecked || !draftsLooked -> NOT_BACK
+        parked -> DRAFT_LOST
+        else -> LOST
+    }
+
     /** r32: the words when Gmail didn't keep the mail as a draft before Maya left it. */
     const val NOT_KEPT = "Gmail didn't show this mail in its Drafts after Maya closed it, so Maya stopped before leaving Gmail; nothing was sent"
 

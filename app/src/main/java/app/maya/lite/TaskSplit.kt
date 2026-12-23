@@ -181,7 +181,10 @@ Fields:
 - Copy every value exactly as the user typed it (address, subject, words, contact name, title): the same words, no
   more, no less. A field holds only its own value, never another step's instructions ("then …", "take a screenshot",
   "send it to …", another app's name).
-- Leave a field "" when it doesn't apply.
+- Leave out every field that doesn't apply, and every empty list (depends_on, must_happen_before, order): an empty
+  field is never written. Keep the JSON short, on one line if you can.
+- Read misspelled app and action words as the words meant ("screnshot" is screenshot, "watsapp" is WhatsApp, "gmal"
+  is Gmail, "kep" is Keep): never an app's name.
 Order:
 - depends_on: the steps whose result this step uses (a picture's share on its screenshot; send_mail on compose_mail;
   whatsapp_send_text on the whatsapp_type_no_send it sends).
@@ -192,6 +195,13 @@ Order:
 
     const val STRICT = "Your answer must be ONE JSON object and nothing else: start with { and end with }. No markdown, " +
         "no code fence, no tool call, no words before or after it. Use double quotes and no trailing commas."
+
+    /**
+     * r36 (phone run 29: every 4-5 step split was cut off at the answer's length limit, twice): the second request
+     * when the first answer was cut off: shorter, no empty fields.
+     */
+    const val SHORTER = "Your last answer was cut off before its end. Answer again, shorter: omit empty fields and empty lists, " +
+        "no spaces or line breaks between items, no words outside the JSON."
 
     private fun userText(task: String, earlier: String): String {
         val e = earlier.trim()
@@ -217,23 +227,103 @@ Order:
             "\nAnswer again with the corrected JSON only. Copy each value exactly from the task, and put each instruction in its own step.\n" + STRICT),
     )
 
+    /** r36: the second request when the first answer was cut off: the rules, the task, and "shorter". */
+    @JvmStatic
+    fun shorterMessages(task: String, earlier: String): List<Pair<String, String>> =
+        listOf("system" to (SYSTEM + "\n" + STRICT), "user" to (userText(task, earlier) + "\n\n" + SHORTER + " " + STRICT))
+
     /**
      * r34 item 2: the split, with at most two requests to the planner ([call]): the first; then once more as "JSON
-     * only" when it couldn't be read, or with its errors when it broke a rule.
+     * only" when it couldn't be read, or with its errors when it broke a rule. r36 (phone run 29): an answer cut off at
+     * its length limit ([cutOff]) is read up to its last whole step ([repaired]); when that isn't a valid split, the
+     * second request asks for a shorter answer ([SHORTER]).
      */
     @JvmStatic
     fun ask(task: String, earlier: String, call: (List<Pair<String, String>>) -> String): Result {
         var answer = call(messages(task, earlier))
         var requests = 1
-        var s = parse(answer)?.let { attachFix(task, it) }
-        var errors = if (s == null) listOf("the answer couldn't be read as JSON") else validate(task, s)
+        val cut = cutOff(answer)
+        var s = read(answer)?.let { attachFix(task, it) }
+        var errors = if (s == null) listOf(if (cut) CUT_OFF else NOT_JSON) else validate(task, s)
         if (errors.isEmpty()) return Result(s, s, emptyList(), requests)
-        answer = call(if (s == null) strictMessages(task, earlier) else retryMessages(task, earlier, answer, errors))
+        answer = call(when {
+            cut -> shorterMessages(task, earlier)
+            s == null -> strictMessages(task, earlier)
+            else -> retryMessages(task, earlier, answer, errors)
+        })
         requests++
-        val s2 = parse(answer)?.let { attachFix(task, it) }
-        if (s2 == null) return Result(null, s, errors, requests)
+        val cut2 = cutOff(answer)
+        val s2 = read(answer)?.let { attachFix(task, it) }
+        if (s2 == null) return Result(null, s, if (s == null) listOf(if (cut2) CUT_OFF else NOT_JSON) else errors, requests)
         errors = validate(task, s2)
         return Result(if (errors.isEmpty()) s2 else null, s2, errors, requests)
+    }
+
+    const val NOT_JSON = "the answer couldn't be read as JSON"
+
+    /** r36: the planner's answer stopped before its JSON closed (its length limit). */
+    const val CUT_OFF = "the planner's answer was cut off before its end"
+
+    /** r36: the split in [answer]: read as it is, else (an answer cut off) up to its last whole step. */
+    @JvmStatic
+    fun read(answer: String?): Split? = parse(answer) ?: if (cutOff(answer)) repaired(answer) else null
+
+    /**
+     * r36 (phone run 29): [answer] opened a JSON object that never closes (outside quotes): the model ran out of room
+     * (finish_reason "length"). False for an answer with no JSON at all.
+     */
+    @JvmStatic
+    fun cutOff(answer: String?): Boolean {
+        val t = answer.orEmpty()
+        val start = t.indexOf('{')
+        if (start < 0) return false
+        var depth = 0
+        var inStr = false
+        var esc = false
+        for (i in start until t.length) {
+            val c = t[i]
+            if (inStr) {
+                if (esc) esc = false else if (c == '\\') esc = true else if (c == '"') inStr = false
+                continue
+            }
+            when (c) {
+                '"' -> inStr = true
+                '{', '[' -> depth++
+                '}', ']' -> {
+                    depth--
+                    if (depth == 0) return false
+                }
+            }
+        }
+        return depth > 0
+    }
+
+    /**
+     * r36: a cut-off answer read up to an element that closed: each place where a bracket closed (outside quotes) is
+     * tried from the last one back, the rest closed for it ([PlanJson.lenient]); the first that reads as a split with
+     * steps. The step that was cut off is left out (the checks then say what is missing). Null when none reads.
+     */
+    @JvmStatic
+    fun repaired(answer: String?): Split? {
+        val t = answer.orEmpty()
+        val start = t.indexOf('{')
+        if (start < 0) return null
+        val closes = mutableListOf<Int>()
+        var inStr = false
+        var esc = false
+        for (i in start until t.length) {
+            val c = t[i]
+            if (inStr) {
+                if (esc) esc = false else if (c == '\\') esc = true else if (c == '"') inStr = false
+                continue
+            }
+            if (c == '"') inStr = true else if (c == '}' || c == ']') closes += i
+        }
+        for (i in closes.asReversed().take(60)) {
+            val fixed = PlanJson.lenient(t.substring(start, i + 1)) ?: continue
+            parse(fixed)?.let { return it }
+        }
+        return null
     }
 
     /**
@@ -319,8 +409,9 @@ Order:
         val steps = mutableListOf<Step>()
         for (i in 0 until arr.length()) {
             val so = arr.optJSONObject(i) ?: continue
-            val f = so.optJSONObject("fields") ?: so
-            val word = str(so, "action", "type", "kind")
+            // (r36: short keys too, for a compact answer)
+            val f = so.optJSONObject("fields") ?: so.optJSONObject("f") ?: so
+            val word = str(so, "action", "act", "a", "type", "kind")
             val a = actionOf(word) ?: Action.OTHER.also { if (word.isNotEmpty() && !word.equals("other", true)) bad += word }
             steps += Step(
                 id = str(so, "id").ifEmpty { "s${i + 1}" },
@@ -338,7 +429,7 @@ Order:
                     what = str(f, "what", "description").ifEmpty { str(so, "what", "description") },
                     attach = str(f, "attach", "attachment").ifEmpty { str(so, "attach", "attachment") },
                 ),
-                dependsOn = ids(so.opt("depends_on") ?: so.opt("dependsOn")),
+                dependsOn = ids(so.opt("depends_on") ?: so.opt("dependsOn") ?: so.opt("dep") ?: so.opt("after")),
                 mustHappenBefore = ids(so.opt("must_happen_before") ?: so.opt("mustHappenBefore") ?: so.opt("before")),
             )
         }
@@ -545,6 +636,9 @@ Order:
             }
             if (!has) e += "the task asks for something in ${KIND_WORDS[k] ?: k}, but no step does it"
         }
+        // r36 (a split cut off before its last step): a mail the user asks to send has its send_mail step
+        if (s.steps.any { it.action == Action.COMPOSE_MAIL } && s.steps.none { it.action == Action.SEND_MAIL } && MailTask.wantsSend(task))
+            e += "the task asks to send the mail, but no send_mail step does it"
         return e.distinct()
     }
 

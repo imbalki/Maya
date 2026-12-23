@@ -71,16 +71,31 @@ class CloudModel(
             val type = con.contentType.orEmpty()
             val reader = BufferedReader(InputStreamReader(con.inputStream, Charsets.UTF_8))
             return reader.use {
-                if (type.contains("event-stream")) readStream(it.lineSequence(), { u -> clock?.usage(u) }) { clock?.firstToken() }
+                if (type.contains("event-stream")) readStream(it.lineSequence(), { u -> clock?.usage(u) }, { why -> ended(why) }) { clock?.firstToken() }
                 else {
                     clock?.firstToken()
-                    plainAnswer(it.readText())
+                    val raw = it.readText()
+                    finishOf(raw)?.let { why -> ended(why) }
+                    plainAnswer(raw)
                 }
             }
         } finally {
             if (chat != null) RunStop.done(chat, cancel)
             con.disconnect()
         }
+    }
+
+    /**
+     * r36 (phone run 29: the split's answers were cut off at the answer limit): why the last answer ended, as the
+     * service said it ("stop", "length"…; null when it didn't say). An answer that ran out of room is logged.
+     */
+    @Volatile
+    var lastFinish: String? = null
+        private set
+
+    private fun ended(why: String) {
+        lastFinish = why
+        if (why == "length") LiteClock.androidLog("model answer cut off at its limit of $maxTokens tokens ($model)")
     }
 
     /** AG-1, r28: the service answered with an HTTP error: its [code] and its own words ([said]); the message is plain. */
@@ -109,6 +124,21 @@ class CloudModel(
 
         /** Each step's answer is one short JSON object: room for a plan line and a long done answer (a price table). */
         const val MAX_TOKENS = 1200
+
+        /**
+         * r36 (phone run 29: every split of 4-5 steps was cut off at 1,200 tokens, twice, and the task fell to the model's
+         * loop): the planner's answers (the plan, the task's split) have room for a split of 8 steps with every field,
+         * and for a model that thinks first (its reasoning counts against the limit on some services).
+         */
+        const val PLANNER_MAX_TOKENS = 4096
+
+        /** r36: the finish_reason of a whole (not streamed) answer, or null. */
+        @JvmStatic
+        fun finishOf(json: String): String? = try {
+            JSONObject(json).optJSONArray("choices")?.optJSONObject(0)?.optString("finish_reason")?.takeIf { it.isNotBlank() && it != "null" }
+        } catch (e: Exception) {
+            null
+        }
 
         /**
          * The request. PR-2: through OpenRouter the system prompt is marked for prompt caching where the model's
@@ -161,7 +191,7 @@ class CloudModel(
          */
         @JvmStatic
         @JvmOverloads
-        fun readStream(lines: Sequence<String>, usage: (Usage) -> Unit = {}, first: () -> Unit = {}): String {
+        fun readStream(lines: Sequence<String>, usage: (Usage) -> Unit = {}, finish: (String) -> Unit = {}, first: () -> Unit = {}): String {
             val out = StringBuilder()
             var started = false
             for (raw in lines) {
@@ -178,6 +208,8 @@ class CloudModel(
                 o.optJSONObject("error")?.let { throw IllegalStateException(errorText(it.optInt("code", 0), o.toString())) }
                 usageOf(o)?.let(usage)
                 val choice = o.optJSONArray("choices")?.optJSONObject(0) ?: continue
+                // r36: why the answer ended ("length": it ran out of room)
+                if (!choice.isNull("finish_reason")) choice.optString("finish_reason").takeIf { it.isNotBlank() }?.let(finish)
                 val d = choice.optJSONObject("delta") ?: choice.optJSONObject("message")
                 val piece = if (d == null || d.isNull("content")) "" else d.optString("content", "")
                 if (piece.isNotEmpty()) {
