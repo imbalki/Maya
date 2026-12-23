@@ -39,7 +39,7 @@ CREATE TABLE session (id text PRIMARY KEY, title text);
 db=$T/opencode.db
 sql "$db" "PRAGMA journal_mode = WAL; $schema
 INSERT INTO session VALUES ('ses_1', 'first chat');
-INSERT INTO credential VALUES ('cred_buddy_opencode_go', 'opencode-go', 'Buddy', '{\"type\":\"key\",\"key\":\"sk-SECRET-GO-KEY-0000000000\"}', NULL, NULL, 1, 1, 1);
+INSERT INTO credential VALUES ('cred_maya_opencode_go', 'opencode-go', 'Maya', '{\"type\":\"key\",\"key\":\"sk-SECRET-GO-KEY-0000000000\"}', NULL, NULL, 1, 1, 1);
 INSERT INTO account VALUES ('acc', 'a@example.com', 'https://example.com', 'SECRET-ACCESS', 'SECRET-REFRESH', 0, 1, 1);
 INSERT INTO account_state VALUES (1, 'acc', 'org');
 INSERT INTO session_share VALUES ('ses_1', 'sh', 'SECRET-SHARE', 'https://example.com/s');
@@ -74,7 +74,7 @@ check "restore takes no sign-ins from the backup, keeps this phone's" \
 cp "$T/copy.db" "$T/fresh.db"
 check "restore without this phone's database" "$(node --no-warnings "$JS" restore "$T/fresh.db" "$T/none.db" 2>&1)" "OK"
 
-# this phone's credential table has a column the backup's lacks: an error, so Buddy keeps this phone's file
+# this phone's credential table has a column the backup's lacks: an error, so Maya keeps this phone's file
 sql "$T/odd.db" "CREATE TABLE credential (id text PRIMARY KEY, label text NOT NULL); CREATE TABLE session (id text);"
 node --no-warnings "$JS" restore "$T/odd.db" "$phone" >/dev/null 2>&1
 check "a table that differs fails the restore" "$?" "1"

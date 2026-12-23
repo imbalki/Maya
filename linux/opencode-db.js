@@ -1,4 +1,4 @@
-// OpenCode's database (opencode.db) without its sign-ins, for Buddy's backups (Backup.java). OpenCode 2 keeps its
+// OpenCode's database (opencode.db) without its sign-ins, for Maya's backups (Backup.java). OpenCode 2 keeps its
 // conversations and its sign-ins in the same SQLite file, the sign-ins in plain text (a provider's key, an OpenCode
 // account's tokens), so the file can't go into a backup as it is. Node's own SQLite (node:sqlite) does it: OpenCode
 // installs Node, and nothing has to be downloaded.
@@ -6,11 +6,11 @@
 //   node opencode-db.js copy <opencode.db> <copy> [<session> ...]
 //       a consistent copy (its write-ahead log included) without them, and without those sessions (incognito chats')
 //   node opencode-db.js restore <backup's db> [<this phone's db>]
-//       the backup's copy without them (a backup from before Buddy took them out still has them), then this phone's
+//       the backup's copy without them (a backup from before Maya took them out still has them), then this phone's
 //       own sign-ins put into it, so a restore keeps this phone's and takes none from the file
 //
 // Prints OK at the end; anything else (an old Node without node:sqlite, a table that changed) ends with an error, and
-// Buddy then leaves OpenCode's database out rather than take it as it is.
+// Maya then leaves OpenCode's database out rather than take it as it is.
 "use strict";
 const fs = require("fs");
 const { DatabaseSync } = require("node:sqlite");

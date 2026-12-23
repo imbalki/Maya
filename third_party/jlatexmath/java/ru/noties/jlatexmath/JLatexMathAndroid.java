@@ -1,4 +1,4 @@
-// Modified for Buddy (2026-12-01): assets path, no androidx annotations. See third_party/jlatexmath/README.md.
+// Modified for Maya (2026-12-01): assets path, no androidx annotations. See third_party/jlatexmath/README.md.
 package ru.noties.jlatexmath;
 
 import android.annotation.SuppressLint;
@@ -11,7 +11,7 @@ import java.io.InputStream;
 
 public abstract class JLatexMathAndroid {
 
-    // (Buddy packs the fonts and tables under third_party/ in its assets)
+    // (Maya packs the fonts and tables under third_party/ in its assets)
     private static final String BASE = "third_party/jlatexmath/res/org/scilab/forge/jlatexmath/";
 
     @SuppressLint("StaticFieldLeak")

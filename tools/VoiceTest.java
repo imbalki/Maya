@@ -1,4 +1,4 @@
-package app.buddy.assistant;
+package app.maya;
 
 /** Cases for EndOfSpeech and ClaudePrompt (issue #118), and the composer mic's rules (MicRules). Run by tools/voice-test.sh; exits 1 when one fails. */
 public final class VoiceTest {

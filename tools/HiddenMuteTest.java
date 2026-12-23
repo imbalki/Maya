@@ -1,4 +1,4 @@
-package app.buddy.assistant;
+package app.maya;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -10,7 +10,7 @@ import java.util.Set;
 /**
  * Cases for HiddenMuteOps ("Mute apps on hidden screens", issue #121): HiddenMute's own mute, restore and repair, run
  * against a stand-in for `cmd appops` (Appops below, after AppOpsService: per user, "set … allow" drops the entry), and
- * what they make of each answer. An app Buddy muted is always put back to "allow", never to an explicit "default".
+ * what they make of each answer. An app Maya muted is always put back to "allow", never to an explicit "default".
  * Run by tools/mute-test.sh; exits 1 when one fails.
  */
 public final class HiddenMuteTest {
@@ -79,7 +79,7 @@ public final class HiddenMuteTest {
         }
     }
 
-    /** Buddy's list, as HiddenMute keeps it. */
+    /** Maya's list, as HiddenMute keeps it. */
     private static final class List0 implements HiddenMuteOps.Store {
         final Map<String, String> kept = new HashMap<>();
 
@@ -98,7 +98,7 @@ public final class HiddenMuteTest {
 
     /**
      * An app with this package mode (null: no entry) comes to a hidden screen and leaves it again, as HiddenMute does
-     * it: its mode while muted, then after, and what is left on Buddy's list.
+     * it: its mode while muted, then after, and what is left on Maya's list.
      */
     private static String visit(String before) {
         Appops a = new Appops().app(0, P, before);
@@ -140,7 +140,7 @@ public final class HiddenMuteTest {
         HiddenMuteOps.mute(0, P, u, new List0());
         check("uid mode ignore: hands off", String.valueOf(u.ran), "[cmd appops get --user 0 " + P + " PLAY_AUDIO]");
 
-        // what mute writes down, and that every command names Buddy's user
+        // what mute writes down, and that every command names Maya's user
         Appops a = new Appops().app(10, P, null);
         List0 l = new List0();
         HiddenMuteOps.mute(10, P, a, l);
@@ -148,7 +148,7 @@ public final class HiddenMuteTest {
         check("mute: the commands", String.valueOf(a.ran), "[cmd appops get --user 10 " + P + " PLAY_AUDIO, "
                 + "cmd appops set --user 10 " + P + " PLAY_AUDIO ignore]");
 
-        // putting back: only while it is still at Buddy's "ignore"; an old list entry ("default") comes back as allow
+        // putting back: only while it is still at Maya's "ignore"; an old list entry ("default") comes back as allow
         a = new Appops().app(0, P, "ignore");
         l = new List0();
         l.kept.put(P, "default");
@@ -237,7 +237,7 @@ public final class HiddenMuteTest {
                 "false [" + HiddenMuteOps.QUERY_STUCK + " (exit 255): Error: Unknown operation string: PLAY_AUDIO]");
         said.clear();
         HiddenMuteOps.Helper odd = c -> new String[]{"0", "com.example.clock\nrm -rf /\n"};
-        check("repair: an answer Buddy doesn't know", HiddenMuteOps.repair(0, odd, p -> true, said) + " " + said,
+        check("repair: an answer Maya doesn't know", HiddenMuteOps.repair(0, odd, p -> true, said) + " " + said,
                 "false [" + HiddenMuteOps.QUERY_STUCK + ": com.example.clock\nrm -rf /]");
         check("query command", HiddenMuteOps.QUERY_STUCK, "cmd appops query-op PLAY_AUDIO default");
 

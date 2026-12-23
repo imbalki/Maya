@@ -1,0 +1,11 @@
+Maya
+Copyright 2026 the Maya authors
+
+This product is a modified version of an open-source Android app published by
+ghorbelhamdi at https://github.com/ghorbelhamdi/buddy-android under the
+Apache License, Version 2.0 (see LICENSE). Starting point: upstream commit
+cba0dd17642475e7bfee8787cf55423b043179d5. The app was renamed and changed;
+docs/UPSTREAM.md lists the rename and the changes.
+
+Third-party components keep their own licenses: see third_party/README.md and
+the *-LICENSE.txt files in third_party/.

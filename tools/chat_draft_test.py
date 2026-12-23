@@ -7,7 +7,7 @@ import tempfile
 # Execute the actual initialization and watcher in order. The field only notifies
 # listeners already registered when setText runs, just like the Android view.
 source = (Path(__file__).resolve().parents[1] /
-          'app/src/main/java/app/buddy/assistant/ChatActivity.java').read_text()
+          'app/src/main/java/app/maya/ChatActivity.java').read_text()
 start = source.index('String draft = getIntent()')
 end = source.index('// and the files attached to it', start)
 init = source[start:end].replace('android.text.Editable', 'String').replace('android.text.TextWatcher', 'Watcher')

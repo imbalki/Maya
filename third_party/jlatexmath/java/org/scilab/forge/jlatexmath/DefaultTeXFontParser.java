@@ -1,4 +1,4 @@
-// Modified for Buddy (2026-12-01): no androidx annotations. See third_party/jlatexmath/README.md.
+// Modified for Maya (2026-12-01): no androidx annotations. See third_party/jlatexmath/README.md.
 /* DefaultTeXFontParser.java
  * =========================================================================
  * This file is originally part of the JMathTeX Library - http://jmathtex.sourceforge.net

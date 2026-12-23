@@ -5,12 +5,12 @@
 #   tools/shipped.sh <tag> [<its commit>]        (DRY=1: only says what it would do)
 #
 # The pull requests are the ones on this line of the release's commit, and no others (a "#12" elsewhere in it may be an
-# issue, or an idea Buddy built itself):
+# issue, or an idea Maya built itself):
 #
 #   Shipped-PRs: #143 #145 #159
 set -euo pipefail
 tag=$1 commit=${2:-$1}
-repo=${GITHUB_REPOSITORY:-ghorbelhamdi/buddy-android}
+repo=${GITHUB_REPOSITORY:-imbalki/maya}
 do_it() { if [ -n "${DRY:-}" ]; then printf 'would:'; printf ' %q' "$@"; echo; else "$@"; fi; }
 
 numbers=$(git log -1 --format=%B "$commit^{commit}" | sed -n 's/^Shipped-PRs: *//p' | grep -oE '[0-9]+' | sort -nu || true)

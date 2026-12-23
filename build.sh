@@ -1,13 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Builds a signed release APK on-device with aapt2 + javac + d8 + apksigner.
-# Output: build/buddy-release.apk
+# Output: build/maya-release.apk
 set -euo pipefail
 cd "$(dirname "$0")"
 
 SDK_JAR=${SDK_JAR:-$HOME/android-sdk/android-36/android.jar}
-KEYSTORE=${KEYSTORE:-$HOME/.buddy-keys/release.jks}
-PACKAGE=app.buddy.assistant
-INFO=app/src/main/java/app/buddy/assistant/BuildInfo.java
+KEYSTORE=${KEYSTORE:-$HOME/.maya-keys/release.jks}
+PACKAGE=app.maya
+INFO=app/src/main/java/app/maya/BuildInfo.java
 VERSION_NAME=$(sed -n 's/.*VERSION = "\(.*\)";/\1/p' "$INFO")
 VERSION_CODE=$(sed -n 's/.*VERSION_CODE = \([0-9]*\);/\1/p' "$INFO")
 SRC=app/src/main
@@ -20,8 +20,8 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 # proot and the other native libraries are built from source, not kept in git (a checkout that has them but not the
 # newer speech helper builds just that)
 if [[ ! -f $SRC/jniLibs/arm64-v8a/libproot.so ]]; then bash native/build.sh
-elif [[ ! -f $SRC/jniLibs/arm64-v8a/libbuddystt.so ]]; then bash native/build.sh stt; fi
-if [[ ! -f $SRC/jniLibs/arm64-v8a/libbuddyopencl.so ]]; then bash native/build.sh clshim; fi
+elif [[ ! -f $SRC/jniLibs/arm64-v8a/libmayastt.so ]]; then bash native/build.sh stt; fi
+if [[ ! -f $SRC/jniLibs/arm64-v8a/libmayaopencl.so ]]; then bash native/build.sh clshim; fi
 
 echo "1/6 Compiling resources"
 aapt2 compile --dir "$SRC/res" -o "$OUT/res.zip"
@@ -55,12 +55,12 @@ with zipfile.ZipFile(sys.argv[1], "a", zipfile.ZIP_DEFLATED) as z:
                 z.write(os.path.join(jni, abi, name), "lib/%s/%s" % (abi, name))
 EOF
 # Local Qwen4 developer builds only. Leave jniLibs and normal packages untouched.
-if [[ -n ${BUDDY_ENGINE_DIR:-} ]]; then
-  engine_args=("$OUT/unaligned.apk" "$BUDDY_ENGINE_DIR" "${BUDDY_ENGINE_SRC:?Set BUDDY_ENGINE_SRC to the engine checkout}")
-  if [[ -n ${BUDDY_DSP_DIR:-} ]]; then engine_args+=(--dsp "$BUDDY_DSP_DIR"); fi
-  python3 tools/pack_buddy_engine.py "${engine_args[@]}"
-elif [[ -n ${BUDDY_DSP_DIR:-} ]]; then
-  echo "BUDDY_DSP_DIR requires BUDDY_ENGINE_DIR" >&2
+if [[ -n ${MAYA_ENGINE_DIR:-} ]]; then
+  engine_args=("$OUT/unaligned.apk" "$MAYA_ENGINE_DIR" "${MAYA_ENGINE_SRC:?Set MAYA_ENGINE_SRC to the engine checkout}")
+  if [[ -n ${MAYA_DSP_DIR:-} ]]; then engine_args+=(--dsp "$MAYA_DSP_DIR"); fi
+  python3 tools/pack_maya_engine.py "${engine_args[@]}"
+elif [[ -n ${MAYA_DSP_DIR:-} ]]; then
+  echo "MAYA_DSP_DIR requires MAYA_ENGINE_DIR" >&2
   exit 1
 fi
 python3 tools/zipalign.py "$OUT/unaligned.apk" "$OUT/aligned.apk"
@@ -73,13 +73,13 @@ if [ ! -f "$KEYSTORE" ]; then
   PASS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
   printf '%s' "$PASS" > "$(dirname "$KEYSTORE")/password"
   chmod 600 "$(dirname "$KEYSTORE")/password"
-  keytool -genkeypair -keystore "$KEYSTORE" -alias buddy -keyalg RSA -keysize 4096 -validity 10000 \
-    -storepass "$PASS" -keypass "$PASS" -dname "CN=Buddy, O=Personal" >/dev/null 2>&1
+  keytool -genkeypair -keystore "$KEYSTORE" -alias maya -keyalg RSA -keysize 4096 -validity 10000 \
+    -storepass "$PASS" -keypass "$PASS" -dname "CN=Maya, O=Personal" >/dev/null 2>&1
 fi
-apksigner sign --ks "$KEYSTORE" --ks-key-alias buddy \
+apksigner sign --ks "$KEYSTORE" --ks-key-alias maya \
   --ks-pass "file:$(dirname "$KEYSTORE")/password" \
-  --out "$OUT/buddy-release.apk" "$OUT/aligned.apk"
-apksigner verify "$OUT/buddy-release.apk"
+  --out "$OUT/maya-release.apk" "$OUT/aligned.apk"
+apksigner verify "$OUT/maya-release.apk"
 
-ls -l "$OUT/buddy-release.apk"
-echo "Built $OUT/buddy-release.apk (version $VERSION_NAME, code $VERSION_CODE)"
+ls -l "$OUT/maya-release.apk"
+echo "Built $OUT/maya-release.apk (version $VERSION_NAME, code $VERSION_CODE)"

@@ -8,7 +8,7 @@
  * every import at load time, so on a phone whose vendor libOpenCL.so is older
  * than 3.0 the whole llama-server fails to start, even for CPU or NPU.
  *
- * Buddy ships it as libbuddyopencl.so (native/build.sh) and copies it into the
+ * Maya ships it as libmayaopencl.so (native/build.sh) and copies it into the
  * engine's lib folder as libOpenCL.so (OnPhone.shim), first in LD_LIBRARY_PATH. It exports the cl* functions libggml-opencl.so
  * imports, loads the vendor library with dlopen, and forwards each call. A
  * function the vendor library lacks returns an error instead of breaking the

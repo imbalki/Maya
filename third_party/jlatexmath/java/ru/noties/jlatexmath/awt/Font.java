@@ -1,4 +1,4 @@
-// Modified for Buddy (2026-12-01): no androidx annotations. See third_party/jlatexmath/README.md.
+// Modified for Maya (2026-12-01): no androidx annotations. See third_party/jlatexmath/README.md.
 package ru.noties.jlatexmath.awt;
 
 import android.annotation.SuppressLint;

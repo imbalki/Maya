@@ -23,7 +23,7 @@ copilot/thinking_1.0.114.jsonl    assistant.reasoning_delta pieces, assistant.me
                                   assistant.reasoning (after the message)
 pi/thinking_1.6.0.jsonl           message_update thinking_delta pieces, a thinking block in message_end, and a redacted one
 
-tools/LimitsTest.java checks that Buddy's limit recogniser (Limits.java) takes each limit_* fixture's error as a limit,
+tools/LimitsTest.java checks that Maya's limit recogniser (Limits.java) takes each limit_* fixture's error as a limit,
 and every error_* fixture's as not one. Replace a hand-made one with a recording when a real one comes along.
 
 (2026-12-03) Auto's other limit texts (OpenCode 2.3 "Free usage limit reached…", Copilot Free's monthly message, Grok's
@@ -35,7 +35,7 @@ Step results (2026-12-15: the chat's live window shows each step's output, time 
 codex/command_0.162.1.jsonl       a command that fails (exit_code 1) and a patch of two files that aren't there (names only)
 pi/edit_1.6.0.jsonl               an edit with its diff (details.diff), a command with output on the way and an error
 opencode/edit_2.3.0.jsonl         an edit with its diff (metadata.diff), a command that ends with exit 1
-test/hermes_result_test.py checks Hermes's (buddy-hermes.py writes Buddy's events itself, so it has no fixtures).
+test/hermes_result_test.py checks Hermes's (maya-hermes.py writes Maya's events itself, so it has no fixtures).
 
 Files written in pieces, shaped after the recordings next to them (input_json_delta, toolcall_delta, tool_call_delta):
 

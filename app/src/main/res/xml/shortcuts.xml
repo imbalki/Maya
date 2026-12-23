@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Long-press Buddy's icon: Talk, New chat, Bubble (ShortcutActivity does them). Each can be dragged onto the home screen. -->
+<!-- Long-press Maya's icon: Talk, New chat, Bubble (ShortcutActivity does them). Each can be dragged onto the home screen. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="talk"
@@ -7,9 +7,9 @@
         android:shortcutShortLabel="@string/shortcut_talk"
         android:shortcutLongLabel="@string/shortcut_talk_long">
         <intent
-            android:action="app.buddy.assistant.shortcut.TALK"
-            android:targetPackage="app.buddy.assistant"
-            android:targetClass="app.buddy.assistant.ShortcutActivity" />
+            android:action="app.maya.shortcut.TALK"
+            android:targetPackage="app.maya"
+            android:targetClass="app.maya.ShortcutActivity" />
     </shortcut>
     <shortcut
         android:shortcutId="new_chat"
@@ -17,9 +17,9 @@
         android:shortcutShortLabel="@string/main_new_chat"
         android:shortcutLongLabel="@string/main_new_chat">
         <intent
-            android:action="app.buddy.assistant.shortcut.NEW_CHAT"
-            android:targetPackage="app.buddy.assistant"
-            android:targetClass="app.buddy.assistant.ShortcutActivity" />
+            android:action="app.maya.shortcut.NEW_CHAT"
+            android:targetPackage="app.maya"
+            android:targetClass="app.maya.ShortcutActivity" />
     </shortcut>
     <shortcut
         android:shortcutId="bubble"
@@ -27,8 +27,8 @@
         android:shortcutShortLabel="@string/shortcut_bubble"
         android:shortcutLongLabel="@string/shortcut_bubble_long">
         <intent
-            android:action="app.buddy.assistant.shortcut.BUBBLE"
-            android:targetPackage="app.buddy.assistant"
-            android:targetClass="app.buddy.assistant.ShortcutActivity" />
+            android:action="app.maya.shortcut.BUBBLE"
+            android:targetPackage="app.maya"
+            android:targetClass="app.maya.ShortcutActivity" />
     </shortcut>
 </shortcuts>

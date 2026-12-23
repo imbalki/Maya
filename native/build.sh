@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Builds Buddy's native libraries for arm64 Android, all from source, into app/src/main/jniLibs/arm64-v8a:
+# Builds Maya's native libraries for arm64 Android, all from source, into app/src/main/jniLibs/arm64-v8a:
 #   libproot.so + libproot-loader.so  PRoot (Termux's fork), runs the built-in Linux
 #   libtalloc.so                      talloc, PRoot's memory allocator
 #   libandroid-shmem.so               System V shared memory for PRoot's guests
-#   libbuddypty.so                    the terminal's pty helper (pty.c)
-#   libbuddystt.so                    on-phone speech to text (stt.c), a program that runs sherpa-onnx downloaded at runtime
-#   libbuddyopencl.so                 a stand-in libOpenCL.so for the on-phone engine on older graphics drivers (clshim.c)
+#   libmayapty.so                    the terminal's pty helper (pty.c)
+#   libmayastt.so                    on-phone speech to text (stt.c), a program that runs sherpa-onnx downloaded at runtime
+#   libmayaopencl.so                 a stand-in libOpenCL.so for the on-phone engine on older graphics drivers (clshim.c)
 # `native/build.sh stt` or `native/build.sh clshim` builds only that one (a checkout that already has the others).
 # With ANDROID_NDK_HOME set it uses that NDK (CI); otherwise Termux's clang on the phone
 # (pkg install clang make readelf). Sources: third_party/proot and third_party/libandroid-shmem (git submodules:
@@ -47,14 +47,14 @@ finish() { # built file, name in the APK
 # header is needed here (third_party/sherpa-onnx)
 stt() {
   $CC -O2 -Wall -fPIE -pie $LDPAGE -I"$TP/sherpa-onnx" -o "$WORK/stt" "$HERE/stt.c" -ldl
-  finish "$WORK/stt" libbuddystt.so
+  finish "$WORK/stt" libmayastt.so
 }
 # the on-phone engine's stand-in libOpenCL.so: forwards to the phone's own, and lets llama.cpp's Snapdragon build load on
 # a graphics driver older than OpenCL 3.0 (issue #108); copied into the engine's lib folder as libOpenCL.so
 clshim() {
   $CC -shared -fPIC -O2 -fvisibility=hidden -Wall -Wextra $LDPAGE -Wl,-soname,libOpenCL.so -Wl,-Bsymbolic \
     -Wl,--no-undefined -o "$WORK/clshim.so" "$HERE/clshim.c" -ldl
-  finish "$WORK/clshim.so" libbuddyopencl.so
+  finish "$WORK/clshim.so" libmayaopencl.so
 }
 if [[ ${1:-} == stt ]]; then
   stt
@@ -90,7 +90,7 @@ $CC -shared -Wl,-soname,libandroid-shmem.so -Wl,--version-script="$S/exports.txt
   -o lib/libandroid-shmem.so -llog -landroid
 cp "$S/shm.h" include/sys/shm.h
 
-# PRoot, as Termux builds it, with the loader as its own file (Buddy passes its path in PROOT_LOADER).
+# PRoot, as Termux builds it, with the loader as its own file (Maya passes its path in PROOT_LOADER).
 # One source file gets string.h only through Termux's headers, so it's added for the NDK.
 sed -i '1i #include <string.h>' "proot/src/extension/ashmem_memfd/ashmem_memfd.c"
 # CPPFLAGS/LDFLAGS go in the environment so the Makefile's own additions still apply. The loader links with its own
@@ -112,6 +112,6 @@ if command -v javac >/dev/null; then
   JNI=(-I"$J" -I"$J/linux")
 fi
 $CC -shared -fPIC -O2 -Wall $LDPAGE "${JNI[@]}" -o pty.so "$HERE/pty.c"
-finish pty.so libbuddypty.so
+finish pty.so libmayapty.so
 stt
 clshim

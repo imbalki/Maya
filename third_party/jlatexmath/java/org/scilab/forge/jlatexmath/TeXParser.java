@@ -1,4 +1,4 @@
-// Modified for Buddy (2026-12-01): \newcommand and \renewcommand are no longer handled here (they are removed). See third_party/jlatexmath/README.md.
+// Modified for Maya (2026-12-01): \newcommand and \renewcommand are no longer handled here (they are removed). See third_party/jlatexmath/README.md.
 /* TeXParser.java
  * =========================================================================
  * This file is part of the JLaTeXMath Library - http://forge.scilab.org/p/jlatexmath

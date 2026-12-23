@@ -1,4 +1,4 @@
-// Modified for Buddy (2026-12-01): the commands that define or redefine commands, environments, colours and sizes, and \jlmExternalFont (it sets the font of every later formula), are removed. See third_party/jlatexmath/README.md.
+// Modified for Maya (2026-12-01): the commands that define or redefine commands, environments, colours and sizes, and \jlmExternalFont (it sets the font of every later formula), are removed. See third_party/jlatexmath/README.md.
 /* PredefinedCommands.java
  * =========================================================================
  * This file is part of the JLaTeXMath Library - http://forge.scilab.org/jlatexmath

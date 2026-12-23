@@ -1,9 +1,9 @@
-"""Checks Buddy's on-phone speech to text (native/stt.c with sherpa-onnx and Parakeet) on recordings, the way Buddy
+"""Checks Maya's on-phone speech to text (native/stt.c with sherpa-onnx and Parakeet) on recordings, the way Maya
 feeds it: accuracy (word errors against reference texts), speed and peak memory. Run it in Termux after a sherpa-onnx
 or model update. No recordings are in the repo: use your own 16 kHz mono 16-bit WAV files.
 
 usage: LD_LIBRARY_PATH=<folder with libsherpa-onnx-c-api.so and libonnxruntime.so> \
-         python3 -I tools/stt-bench.py <libbuddystt.so> <model dir> <threads> <wav dir> <refs.json> [sherpa version]
+         python3 -I tools/stt-bench.py <libmayastt.so> <model dir> <threads> <wav dir> <refs.json> [sherpa version]
 refs.json: {"en_0.wav": "what is said in it", ...}; the first two letters of a file name group the results.
 """
 import json, os, re, struct, subprocess, sys, threading, time, wave

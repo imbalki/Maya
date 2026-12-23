@@ -1,2 +1,2 @@
-{"buddy_session":"fixture","message":{"content":[{"text":"hello","type":"text"}]},"type":"assistant"}
-{"buddy_session":"fixture","result":"","subtype":"success","type":"result"}
+{"maya_session":"fixture","message":{"content":[{"text":"hello","type":"text"}]},"type":"assistant"}
+{"maya_session":"fixture","result":"","subtype":"success","type":"result"}

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Start a new app: a complete project that builds as it is, to change from there.
 #   new-app.sh <project-dir> "<App name>"
-# Makes <project-dir> with AndroidManifest.xml, app.properties and java/com/buddyapps/<name>/MainActivity.java
+# Makes <project-dir> with AndroidManifest.xml, app.properties and java/com/mayaapps/<name>/MainActivity.java
 # (<name>: the folder's name in lower-case letters and digits, with a number when another app has it). Refuses a folder that already has an app.
 set -euo pipefail
 [ $# -ge 1 ] || { echo 'usage: new-app.sh <project-dir> "<App name>"' >&2; exit 1; }
@@ -18,20 +18,20 @@ for f in AndroidManifest.xml app.properties java; do
   [ ! -e "$P/$f" ] || { echo "$P already has an app ($f): edit it, or pick another folder." >&2; exit 1; }
 done
 # Another project's app with this package (a "Timer" made in another chat) would be replaced by this one on the phone
-TAKEN=$(find "$HOME/.buddy/work" "$(dirname "$P")" -maxdepth 5 -name AndroidManifest.xml -exec grep -ho 'package="com\.buddyapps\.[a-z0-9]*"' {} + 2>/dev/null || true)
+TAKEN=$(find "$HOME/.maya/work" "$(dirname "$P")" -maxdepth 5 -name AndroidManifest.xml -exec grep -ho 'package="com\.mayaapps\.[a-z0-9]*"' {} + 2>/dev/null || true)
 # (and every package given out so far: an app stays on the phone after its folder is deleted)
-GIVEN=$HOME/.buddy/app-packages
+GIVEN=$HOME/.maya/app-packages
 TAKEN="$TAKEN
 $(cat "$GIVEN" 2>/dev/null || true)"
-used() { printf '%s\n' "$TAKEN" | grep -qxF "package=\"com.buddyapps.$1\""; }
+used() { printf '%s\n' "$TAKEN" | grep -qxF "package=\"com.mayaapps.$1\""; }
 if used "$NAME"; then
   n=2
   while used "$NAME$n"; do n=$((n + 1)); done
   NAME=$NAME$n
 fi
-PKG=com.buddyapps.$NAME
-mkdir -p "$HOME/.buddy" && echo "package=\"$PKG\"" >> "$GIVEN"
-SRC=$P/java/com/buddyapps/$NAME
+PKG=com.mayaapps.$NAME
+mkdir -p "$HOME/.maya" && echo "package=\"$PKG\"" >> "$GIVEN"
+SRC=$P/java/com/mayaapps/$NAME
 mkdir -p "$SRC"
 # (the name goes into XML: its & < > " are written as entities)
 XLABEL=$(printf '%s' "$LABEL" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')

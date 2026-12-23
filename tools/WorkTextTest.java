@@ -1,4 +1,4 @@
-package app.buddy.assistant;
+package app.maya;
 
 import java.util.List;
 
@@ -61,14 +61,14 @@ public class WorkTextTest {
         is("count", WorkText.count(WorkText.diff("-one\n+two\n+three"))[0], 2);
 
         is("telling", WorkText.telling("ok a\n83 runs, 1 failed\n\nsee log\n"), "83 runs, 1 failed");
-        is("telling, not markup", WorkText.telling("Built /root/.buddy/work/x/app.apk\n</manifest>\n}"), "Built app.apk");
+        is("telling, not markup", WorkText.telling("Built /root/.maya/work/x/app.apk\n</manifest>\n}"), "Built app.apk");
         is("why", WorkText.why("Exit code 2\n---\nname: x\nls: /root/a/b/c.txt: No such file or directory"), "ls: c.txt: No such file or directory");
         is("why, plain", WorkText.why("<tool_use_error>String to replace is missing</tool_use_error>"), "String to replace is missing");
         is("phone, wrong screen", WorkText.phoneWhy("Error: Element 40 is from the other screen's read. Call read_screen again."),
                 "Element 40 is from the other screen's read.");
         is("phone, read only", WorkText.phoneWhy("Element 41 is on the user's read-only screen. Stop tapping. Give the user the link."),
                 "Element 41 is on the user's read-only screen.");
-        is("phone, protected", WorkText.phoneWhy("BLOCKED: that's one of Buddy's own screens."), "that's one of Buddy's own screens.");
+        is("phone, protected", WorkText.phoneWhy("BLOCKED: that's one of Maya's own screens."), "that's one of Maya's own screens.");
         is("phone, missing", WorkText.phoneWhy("Error: Unknown element 35. Call read_screen again."), "Unknown element 35.");
         is("phone, no app", WorkText.phoneWhy("No installed app matches 'browser'. Nothing opened. Use list_apps."),
                 "No installed app matches 'browser'.");

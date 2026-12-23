@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>Buddy</title>
+<title>Maya</title>
 <style>
 :root{--bg:#121110;--side:#171614;--card:#1D1B19;--card2:#2A2724;--line:#2A2724;--text:#F3EFE8;--muted:#A39D93;--soft:#C9C3B9;
   --accent:#4F8BFF;--accent-text:#8FB4FF;--bubble:#263858;--bubble-text:#EEF3FF;--err:#F0A090;--err-bg:#3A2220;--ok:#5CC08A;--shadow:0 8px 28px rgba(0,0,0,.45)}
@@ -252,7 +252,7 @@ h2.sec{margin:8px 0 0;font-size:13px;letter-spacing:.5px;text-transform:uppercas
 .shot .hb button:hover{filter:brightness(1.12)}
 .rate{font-size:13px;min-height:34px;border-radius:10px;padding:0 32px 0 10px;background-position:right 8px center}
 .shell.view #quote,.shell.view #atts,.shell.view .composer,.shell.view #run{display:none}
-.buddy{max-width:100%}
+.maya{max-width:100%}
 .tm{--mc:var(--md)}
 .tm.lead{--md:#E89B7F;--ml:#B4502E}
 @media (prefers-color-scheme: light){:root:not([data-theme="dark"]) .tm{--mc:var(--ml)}}
@@ -361,32 +361,32 @@ dialog:has(.sheet.wide){width:min(720px,calc(100vw - 32px))}
 .from .qt{background:color-mix(in srgb,var(--bg) 55%,transparent);border-radius:10px;padding:6px 10px;font-size:12px;color:var(--soft);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap}
 .from .error{background:none;padding:0}
 .to{align-self:flex-end;font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.buddy>*:first-child{margin-top:0}
-.buddy>*:last-child{margin-bottom:0}
-.buddy p{margin:0 0 10px;white-space:pre-wrap}
-.buddy h3,.buddy h4{margin:16px 0 6px;font-size:16px;line-height:1.3}
-.buddy h4{font-size:15px}
-.buddy ul,.buddy ol{margin:0 0 10px;padding-inline-start:22px}
-.buddy li{margin:2px 0;white-space:pre-wrap}
-.buddy a{color:var(--accent-text)}
-.buddy code{font:13px/1.4 ui-monospace,"Cascadia Code",Menlo,Consolas,monospace;background:var(--card2);border-radius:6px;padding:1px 5px}
-.buddy pre{margin:0 0 10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;overflow-x:auto}
-.buddy pre code{background:none;padding:0;white-space:pre}
-.buddy blockquote{margin:0 0 10px;padding:2px 0 2px 12px;border-inline-start:3px solid var(--line);color:var(--soft);white-space:pre-wrap}
-.buddy .qbox{position:relative;margin:0 0 10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 44px 10px 14px}
-.buddy .qbox blockquote{margin:0;padding:0;border:0;color:inherit}
-.buddy .qcopy{position:absolute;top:4px;inset-inline-end:4px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:0;border-radius:10px;background:none;color:var(--soft);cursor:pointer}
-.buddy .qcopy:hover{background:var(--line)}
-.buddy hr{border:0;border-top:1px solid var(--line);margin:12px 0}
+.maya>*:first-child{margin-top:0}
+.maya>*:last-child{margin-bottom:0}
+.maya p{margin:0 0 10px;white-space:pre-wrap}
+.maya h3,.maya h4{margin:16px 0 6px;font-size:16px;line-height:1.3}
+.maya h4{font-size:15px}
+.maya ul,.maya ol{margin:0 0 10px;padding-inline-start:22px}
+.maya li{margin:2px 0;white-space:pre-wrap}
+.maya a{color:var(--accent-text)}
+.maya code{font:13px/1.4 ui-monospace,"Cascadia Code",Menlo,Consolas,monospace;background:var(--card2);border-radius:6px;padding:1px 5px}
+.maya pre{margin:0 0 10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;overflow-x:auto}
+.maya pre code{background:none;padding:0;white-space:pre}
+.maya blockquote{margin:0 0 10px;padding:2px 0 2px 12px;border-inline-start:3px solid var(--line);color:var(--soft);white-space:pre-wrap}
+.maya .qbox{position:relative;margin:0 0 10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 44px 10px 14px}
+.maya .qbox blockquote{margin:0;padding:0;border:0;color:inherit}
+.maya .qcopy{position:absolute;top:4px;inset-inline-end:4px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:0;border-radius:10px;background:none;color:var(--soft);cursor:pointer}
+.maya .qcopy:hover{background:var(--line)}
+.maya hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 .tbl{overflow-x:auto;margin:0 0 10px}
-.buddy table{border-collapse:collapse;font-size:14px}
-.buddy th,.buddy td{border:1px solid var(--line);padding:6px 10px;text-align:start;vertical-align:top;min-width:5em;max-width:22em;overflow-wrap:normal;word-break:normal}
+.maya table{border-collapse:collapse;font-size:14px}
+.maya th,.maya td{border:1px solid var(--line);padding:6px 10px;text-align:start;vertical-align:top;min-width:5em;max-width:22em;overflow-wrap:normal;word-break:normal}
 /* a wide table keeps readable columns and scrolls sideways in its box, instead of squeezing a word a letter a line */
 .tbl table{width:max-content;max-width:none}
 /* (a table cell's own max-width is ignored by table layout: a long cell wraps in its inner box) */
-.buddy td .cell{max-width:22em}
-.buddy th{white-space:nowrap}
-.buddy th{background:var(--card);font-weight:600}
+.maya td .cell{max-width:22em}
+.maya th{white-space:nowrap}
+.maya th{background:var(--card);font-weight:600}
 .spin{flex:none;width:14px;height:14px;border-radius:7px;border:2px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion: reduce){.spin,.pulse{animation:none}}
@@ -490,9 +490,9 @@ body{font-family:Roboto,"Segoe UI",Arial,sans-serif;font-size:16px;line-height:1
 #msg{caret-color:var(--accent)}
 .send:disabled{background:var(--accent);color:#101113;opacity:.72}
 .from{border:1px solid color-mix(in srgb,var(--mc) 40%,transparent)}
-.buddy table{border-radius:12px;overflow:hidden;border-collapse:separate;border-spacing:1px;background:var(--line)}
-.buddy td,.buddy th{border:0;background:var(--bg);padding:9px 12px}
-.buddy th{background:var(--card2)}
+.maya table{border-radius:12px;overflow:hidden;border-collapse:separate;border-spacing:1px;background:var(--line)}
+.maya td,.maya th{border:0;background:var(--bg);padding:9px 12px}
+.maya th{background:var(--card2)}
 .summary{display:flex;align-items:center;gap:10px;border-radius:15px;text-align:start;width:100%;min-height:44px;padding:6px 12px;font-size:14px}
 .summary>svg:last-child{color:var(--muted);flex:none}
 .summary .grow,.stepname{min-width:0;flex:1}
@@ -654,11 +654,11 @@ const T = /*phone*/null || {
   "auto_name": "Auto",
   "auto_new_chat_sub": "Free agents, one after the other: when one hits its limit, the next carries on.",
   "auto_row_help": "Starts on the first free agent that isn't at its limit. When one hits its limit, the next one carries on by itself.",
-  "auto_sheet_footer": "Times come from each agent's own message. One that gives no time is tried again every hour while Buddy waits.",
+  "auto_sheet_footer": "Times come from each agent's own message. One that gives no time is tried again every hour while Maya waits.",
   "auto_sheet_title": "Auto's agents",
   "auto_skip": "Next",
   "background_mute": "Mute apps on hidden screens",
-  "background_mute_info": "An app in front on a hidden screen makes no sound (a video that starts by itself), unless it's on your screen too. Buddy puts its sound back when it leaves the hidden screen, and never touches an app you muted yourself. Needs the helper running.",
+  "background_mute_info": "An app in front on a hidden screen makes no sound (a video that starts by itself), unless it's on your screen too. Maya puts its sound back when it leaves the hidden screen, and never touches an app you muted yourself. Needs the helper running.",
   "background_ready": "Ready",
   "background_setup": "Set up",
   "background_shell_info": "In chats with Linux tools, the agent can run commands on the phone itself, as “adb shell” does: install and start apps, change settings, read logs and files. A message or web page it reads could try to trick it into running one.",
@@ -681,7 +681,7 @@ const T = /*phone*/null || {
   "chat_approvals_routine_sum": "Routine steps go ahead in every app, without a card. Each one is noted in the chat.",
   "chat_approvals_short": "How this chat asks before its agent acts · new chats start on Ask",
   "chat_approvals_strict": "Always ask",
-  "chat_approvals_strict_sum": "Also in apps on %1$s, Buddy asks before these steps.",
+  "chat_approvals_strict_sum": "Also in apps on %1$s, Maya asks before these steps.",
   "chat_approve": "Approve",
   "chat_attach_description": "Attach a photo or file",
   "chat_attach_files_linux_sub": "PDFs, documents, anything. Over 25 MB, it goes straight to this chat’s Linux tools, at any size.",
@@ -709,7 +709,7 @@ const T = /*phone*/null || {
   "chat_input_hint": "Ask %1$s…",
   "chat_input_hint_running": "Add an instruction while it works…",
   "chat_linux_tools": "Linux tools",
-  "chat_linux_tools_info": "Commands, files and app builds in Buddy's Linux",
+  "chat_linux_tools_info": "Commands, files and app builds in Maya's Linux",
   "chat_linux_tools_turn_on": "Turn on",
   "chat_menu_archive": "Archive",
   "chat_menu_pin": "Pin to top",
@@ -747,11 +747,11 @@ const T = /*phone*/null || {
   "computers_host": "Address (Tailscale name or IP)",
   "computers_intro": "Agents run commands on your own computers over SSH, the way you would in a terminal. The commands show on a card first.",
   "computers_key_info": "Add this line to the computer’s ~/.ssh/authorized_keys (on Windows: turn on OpenSSH Server, then the same file in your user folder, or administrators_authorized_keys for an admin account):",
-  "computers_key_making": "Making Buddy’s key…",
+  "computers_key_making": "Making Maya’s key…",
   "computers_name_default": "My PC",
-  "computers_need_linux": "Adding a computer needs Buddy’s Linux tools: install them in Settings first.",
+  "computers_need_linux": "Adding a computer needs Maya’s Linux tools: install them in Settings first.",
   "computers_port": "SSH port",
-  "computers_remove_text": "Agents can’t reach it any more. Buddy’s key stays in its authorized_keys until you take it out there.",
+  "computers_remove_text": "Agents can’t reach it any more. Maya’s key stays in its authorized_keys until you take it out there.",
   "computers_title": "Computers agents can work on",
   "computers_user": "User on that computer",
   "conn_status_signed_in": "Signed in",
@@ -772,7 +772,7 @@ const T = /*phone*/null || {
   "files_delete_title": "Delete %1$s?",
   "files_empty": "Nothing here yet.",
   "files_incoming": "Sent to Linux tools",
-  "files_intro": "What’s in Buddy’s Linux, where agents with Linux tools work. Upload a file into a folder for them, or take out what they made.",
+  "files_intro": "What’s in Maya’s Linux, where agents with Linux tools work. Upload a file into a folder for them, or take out what they made.",
   "files_link": "Link to %1$s",
   "files_mention": "Mention in chat",
   "files_menu": "More",
@@ -842,7 +842,7 @@ const T = /*phone*/null || {
   "rules_approval_now_info": "Messages are sent right away, without a card, once a second AI has checked them against your rule. If it objects, the card waits for you. Paying, buying, deleting and opening links always wait for you.",
   "rules_from": "From (optional)",
   "rules_from_hint": "Anyone, or names separated by commas",
-  "rules_instruction": "What should Buddy do?",
+  "rules_instruction": "What should Maya do?",
   "rules_instruction_hint": "For example: Reply in my style. We're open 8 to 6, closed on Sundays.",
   "rules_limit": "Hourly limit",
   "rules_limit_off": "Off",
@@ -855,15 +855,15 @@ const T = /*phone*/null || {
   "rules_words_hint": "Anything, or words separated by commas",
   "schedule_add_time": "Add a time",
   "schedule_at_times": "At set times",
-  "schedule_bt_allow": "Allow nearby devices: Android tells Buddy about Bluetooth devices only with it.",
+  "schedule_bt_allow": "Allow nearby devices: Android tells Maya about Bluetooth devices only with it.",
   "schedule_cap": "Runs from events a day",
   "schedule_cap_info": "At most this many, so a flapping Wi-Fi can't use up your plan.",
   "schedule_daily": "Every day",
   "schedule_days": "Days",
   "schedule_events": "On events",
   "schedule_events_info": "The message is also sent when one of these happens, at least 10 minutes apart.",
-  "schedule_inexact": "Exact alarms are off for Buddy, so it may start a few minutes late.",
-  "schedule_info": "At the set time Buddy sends this message into the chat as if you typed it, with this chat's agent and options. Approval cards still wait for you. If it needs the screen while the phone is locked, it asks you to unlock.",
+  "schedule_inexact": "Exact alarms are off for Maya, so it may start a few minutes late.",
+  "schedule_info": "At the set time Maya sends this message into the chat as if you typed it, with this chat's agent and options. Approval cards still wait for you. If it needs the screen while the phone is locked, it asks you to unlock.",
   "schedule_message": "Message",
   "schedule_message_hint": "What to send, e.g. Open the app and do today's check-in",
   "schedule_quiet": "Only tell me when there's news",
@@ -878,7 +878,7 @@ const T = /*phone*/null || {
   "schedule_weekdays": "Weekdays",
   "schedule_wifi_any": "Any network",
   "schedule_wifi_location": "Allow location to pick a network: Android shows Wi-Fi names only to apps with location access.",
-  "schedule_wifi_named_note": "When Buddy can't read the network's name (location off), this doesn't run.",
+  "schedule_wifi_named_note": "When Maya can't read the network's name (location off), this doesn't run.",
   "schedules_none": "Nothing scheduled. Set a task in a chat's options → Schedule, or ask an agent to remind you of something.",
   "schedules_pause": "Pause",
   "schedules_paused": "paused",
@@ -891,27 +891,27 @@ const T = /*phone*/null || {
   "search_none": "No chat has “%1$s”.",
   "search_title": "Search chats",
   "settings_about": "Backup and about",
-  "settings_about_sub": "Backup and move, storage, updates, the guide, Check Buddy",
+  "settings_about_sub": "Backup and move, storage, updates, the guide, Check Maya",
   "settings_agents": "Agents and models",
   "settings_agents_sub": "What new chats use, what’s connected, adding a plan, key or model, GitHub, download server",
-  "settings_appearance_sub": "Light or dark, accent colour, surface, Buddy's look",
+  "settings_appearance_sub": "Light or dark, accent colour, surface, Maya's look",
   "settings_background": "Background and automation",
   "settings_background_sub": "Background mode, scheduled tasks, background browser",
   "settings_bubble": "Bubble and chat",
   "settings_bubble_sub": "Show the bubble, what a tap on it does, the panel's size",
   "settings_safety": "Safety and approvals",
-  "settings_safety_sub": "App permissions, notification rules, Linux tools, Buddy's own screens",
+  "settings_safety_sub": "App permissions, notification rules, Linux tools, Maya's own screens",
   "settings_tools": "Tools and connections",
   "settings_tools_sub": "MCP servers, skills, phone tools for other terminals, Remote Control, SSH",
   "settings_voice_sub": "Voice input and output, languages, live voice, reading replies aloud",
   "setup_accent": "Accent",
-  "setup_agents_tap": "Let agents tap Buddy's screens",
-  "setup_agents_tap_info": "For testing Buddy with an agent (for example Claude Code in Termux with the phone tools). Agents can then use the Chats list, a chat and this Settings screen. Everything that decides what they may do stays yours: the bubble, approval cards, Linux tools, Chat options and schedules, and the screens for App permissions, keys, rules, skills, background mode and backup.",
+  "setup_agents_tap": "Let agents tap Maya's screens",
+  "setup_agents_tap_info": "For testing Maya with an agent (for example Claude Code in Termux with the phone tools). Agents can then use the Chats list, a chat and this Settings screen. Everything that decides what they may do stays yours: the bubble, approval cards, Linux tools, Chat options and schedules, and the screens for App permissions, keys, rules, skills, background mode and backup.",
   "setup_app_permissions": "App permissions",
-  "setup_app_permissions_info": "Choose per app: Trust lets the agent work there without popups; Hard means Buddy itself asks you before Send, Pay, Delete…",
+  "setup_app_permissions_info": "Choose per app: Trust lets the agent work there without popups; Hard means Maya itself asks you before Send, Pay, Delete…",
   "setup_appearance": "Appearance",
-  "setup_bubble_hide_in_app": "Hide while Buddy is open",
-  "setup_bubble_hide_in_app_info": "No bubble over Buddy's own screens. It still comes up there for an approval card or a question, and it's back when you leave Buddy.",
+  "setup_bubble_hide_in_app": "Hide while Maya is open",
+  "setup_bubble_hide_in_app_info": "No bubble over Maya's own screens. It still comes up there for an approval card or a question, and it's back when you leave Maya.",
   "setup_chat_bubble": "Chat bubble",
   "setup_chat_bubble_info": "Floats over other apps. Drag it onto the ✕ to hide it; approval cards still pop up when an agent needs your OK.",
   "setup_mirror_custom_alpine": "Alpine mirror address",
@@ -920,7 +920,7 @@ const T = /*phone*/null || {
   "setup_remove": "Remove",
   "setup_rules": "Notification rules",
   "setup_rules_info": "Let an agent act when a notification arrives: answer a message, put a delivery in your calendar…",
-  "setup_settings_subtitle": "Buddy runs Claude Code, Codex, OpenCode, Antigravity, Grok, Copilot or Pi inside the app, on your own subscription (or OpenCode's free models and Antigravity's free plan).",
+  "setup_settings_subtitle": "Maya runs Claude Code, Codex, OpenCode, Antigravity, Grok, Copilot or Pi inside the app, on your own subscription (or OpenCode's free models and Antigravity's free plan).",
   "setup_settings_title": "Settings",
   "setup_step_name_a11y": "Turn on the accessibility service",
   "setup_step_name_background": "Allow background running",
@@ -936,7 +936,7 @@ const T = /*phone*/null || {
   "skills_name_hint": "Name, e.g. weekly-report",
   "skills_row_none": "Instructions the agents share",
   "skills_title": "Skills",
-  "storage_row": "What Buddy keeps on this phone, and what you can free",
+  "storage_row": "What Maya keeps on this phone, and what you can free",
   "storage_show_all": "Show all chats",
   "storage_title": "Storage",
   "team_add": "Add a member",
@@ -1022,7 +1022,7 @@ if (T.lang) {
   document.documentElement.dir = T.rtl ? 'rtl' : 'ltr';
 }
 let key = null;
-if (!demo) try { key = localStorage.getItem('buddy-key'); } catch (e) {}
+if (!demo) try { key = localStorage.getItem('maya-key'); } catch (e) {}
 // open: the chat shown (null: a new one). chatData: what the phone last said about it
 let state = null, open = null, chatData = null, v = 0, polling = false, online = true;
 // what the page itself keeps of a chat between the phone's updates: which rows are unfolded, how far back it shows
@@ -1047,7 +1047,7 @@ function icon(d, size) {
   if (d[0] === '@') { // one of the app's icons: filled, in Material Symbols' box
     s.setAttribute('viewBox', '0 -960 960 960'); s.setAttribute('fill', 'currentColor');
     p.setAttribute('d', d.slice(1));
-  } else if (d[0] === '%') { // one of Buddy's own, drawn in lines in a 960-unit box
+  } else if (d[0] === '%') { // one of Maya's own, drawn in lines in a 960-unit box
     s.setAttribute('viewBox', '0 0 960 960'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
     s.setAttribute('stroke-width', '64'); s.setAttribute('stroke-linejoin', 'round');
     p.setAttribute('d', d.slice(1));
@@ -1088,7 +1088,7 @@ async function api(path, body) {
   return r.json();
 }
 
-function forget() { clearSteps(); key = null; try { localStorage.removeItem('buddy-key'); } catch (e) {} pairScreen(); }
+function forget() { clearSteps(); key = null; try { localStorage.removeItem('maya-key'); } catch (e) {} pairScreen(); }
 
 function deviceName() {
   const u = navigator.userAgent;
@@ -1101,7 +1101,7 @@ function pairScreen(msg) {
   app.textContent = '';
   const name = el('input', {id: 'name', value: deviceName(), maxlength: '40'});
   const box = el('div', {class: 'pair'},
-    el('h1', {}, 'Buddy'),
+    el('h1', {}, 'Maya'),
     el('p', {class: 'muted'}, T.web_row),
     el('p', {class: 'muted'}, T.web_settings_access),
     el('label', {for: 'name'}, T.web_this_device), name,
@@ -1112,8 +1112,8 @@ function pairScreen(msg) {
     box.append(el('p', {}, T.web_match_code), el('div', {class: 'code'}, code.slice(0, 3) + ' ' + code.slice(3)));
     try {
       const r = await api('/web/pair', {name: name.value, code});
-      if (r.key) { key = r.key; try { localStorage.setItem('buddy-key', key); } catch (e) {} start(); }
-      else pairScreen('Not paired. Check that Other devices is on in Buddy, then try again.');
+      if (r.key) { key = r.key; try { localStorage.setItem('maya-key', key); } catch (e) {} start(); }
+      else pairScreen('Not paired. Check that Other devices is on in Maya, then try again.');
     } catch (e) { pairScreen('Not paired: ' + e.message); }
   }}, 'Pair');
   box.append(go);
@@ -1132,7 +1132,7 @@ function agentTile(id) {
 
 function start() {
   app.textContent = '';
-  const ta = el('textarea', {rows: '1', placeholder: 'Ask Buddy something', id: 'msg'});
+  const ta = el('textarea', {rows: '1', placeholder: 'Ask Maya something', id: 'msg'});
   const send = el('button', {class: 'send', id: 'send', 'aria-label': T.chat_send, disabled: true, onclick: () => sendIt()}, icon(I.up));
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendIt(); } });
   ta.addEventListener('input', () => { grow(ta); canSend(); });
@@ -1144,7 +1144,7 @@ function start() {
   pane.addEventListener('drop', e => { if (view) return; e.preventDefault(); attach([...e.dataTransfer.files]); });
   app.append(el('div', {class: 'shell list', id: 'shell'},
     el('aside', {},
-      el('div', {class: 'brand'}, el('img',{class:'logo',alt:'',src:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="21 22 68 68"><path fill="#601E0C" d="M42,35h26a13,13 0,0 1,13 13v13a13,13 0,0 1,-13 13H50l-11,9.5c-1.3,1.1 -3.2,0.2 -3.2,-1.5V74.6A13,13 0,0 1,29 63V48a13,13 0,0 1,13 -13z" /><path fill="#FFF8F1" d="M41,32h26a13,13 0,0 1,13 13v13a13,13 0,0 1,-13 13H49l-11,9.5c-1.3,1.1 -3.2,0.2 -3.2,-1.5V71.6A13,13 0,0 1,28 60V45a13,13 0,0 1,13 -13z" /><path stroke="#4A3228" stroke-width="2.5" stroke-linecap="round" d="M41,48.5Q45,43.6 49,48.5M59,48.5Q63,43.6 67,48.5" /><path fill="#F49678" d="M38.6,55m-3.3,0a3.3,2.2 0,1 1,6.6 0a3.3,2.2 0,1 1,-6.6 0M69.4,55m-3.3,0a3.3,2.2 0,1 1,6.6 0a3.3,2.2 0,1 1,-6.6 0" /><path fill="#4A3228" d="M47.5,54.5h13c0,4.2 -2.9,7 -6.5,7s-6.5,-2.8 -6.5,-7z" /><path fill="#F07864" d="M50.6,59.7c1,1 2.1,1.5 3.4,1.5s2.4,-0.5 3.4,-1.5c-1,-0.9 -2.1,-1.3 -3.4,-1.3s-2.4,0.4 -3.4,1.3z" /><path fill="#FFF8F1" d="M77,26c0.6,3 1.9,4.3 4.9,4.9c-3,0.6 -4.3,1.9 -4.9,4.9c-0.6,-3 -1.9,-4.3 -4.9,-4.9c3,-0.6 4.3,-1.9 4.9,-4.9z" /></svg>')}), el('b', {}, 'Buddy'), el('span', {class: 'status'}, el('span', {class: 'dot', id: 'dot'}), el('span', {id: 'status'}, T.setup_voice_phone)),
+      el('div', {class: 'brand'}, el('img',{class:'logo',alt:'',src:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="21 22 68 68"><path fill="#601E0C" d="M42,35h26a13,13 0,0 1,13 13v13a13,13 0,0 1,-13 13H50l-11,9.5c-1.3,1.1 -3.2,0.2 -3.2,-1.5V74.6A13,13 0,0 1,29 63V48a13,13 0,0 1,13 -13z" /><path fill="#FFF8F1" d="M41,32h26a13,13 0,0 1,13 13v13a13,13 0,0 1,-13 13H49l-11,9.5c-1.3,1.1 -3.2,0.2 -3.2,-1.5V71.6A13,13 0,0 1,28 60V45a13,13 0,0 1,13 -13z" /><path stroke="#4A3228" stroke-width="2.5" stroke-linecap="round" d="M41,48.5Q45,43.6 49,48.5M59,48.5Q63,43.6 67,48.5" /><path fill="#F49678" d="M38.6,55m-3.3,0a3.3,2.2 0,1 1,6.6 0a3.3,2.2 0,1 1,-6.6 0M69.4,55m-3.3,0a3.3,2.2 0,1 1,6.6 0a3.3,2.2 0,1 1,-6.6 0" /><path fill="#4A3228" d="M47.5,54.5h13c0,4.2 -2.9,7 -6.5,7s-6.5,-2.8 -6.5,-7z" /><path fill="#F07864" d="M50.6,59.7c1,1 2.1,1.5 3.4,1.5s2.4,-0.5 3.4,-1.5c-1,-0.9 -2.1,-1.3 -3.4,-1.3s-2.4,0.4 -3.4,1.3z" /><path fill="#FFF8F1" d="M77,26c0.6,3 1.9,4.3 4.9,4.9c-3,0.6 -4.3,1.9 -4.9,4.9c-0.6,-3 -1.9,-4.3 -4.9,-4.9c3,-0.6 4.3,-1.9 4.9,-4.9z" /></svg>')}), el('b', {}, 'Maya'), el('span', {class: 'status'}, el('span', {class: 'dot', id: 'dot'}), el('span', {id: 'status'}, T.setup_voice_phone)),
         el('button', {class: 'theme', id: 'theme', onclick: () => theme(true)})),
       el('div',{class:'chatstitle'},el('strong',{},T.ui_nav_chats),
         el('button', {class: 'new', onclick: () => show(null)}, icon(I.plus, 20), T.main_new_chat)),
@@ -1200,15 +1200,15 @@ function start() {
   if (!demo && !polling) poll();
 }
 
-/** Follow Buddy until the reader picks a different mode in this browser. */
+/** Follow Maya until the reader picks a different mode in this browser. */
 function theme(next) {
   const palette = state && state.palette, root = document.documentElement;
   let tone = null;
-  try { tone = localStorage.getItem('buddy-theme'); } catch (e) {}
+  try { tone = localStorage.getItem('maya-theme'); } catch (e) {}
   if (!tone) tone = palette ? palette.tone : demo || matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   if (next) {
     tone = tone === 'dark' ? 'light' : 'dark';
-    try { localStorage.setItem('buddy-theme',tone); } catch (e) {}
+    try { localStorage.setItem('maya-theme',tone); } catch (e) {}
   }
   root.dataset.theme = root.dataset.tone = tone;
   root.style.colorScheme = tone;
@@ -1626,8 +1626,8 @@ function drawChat() {
   }
   $('model').hidden = !d || !d.model || !!d.memberOf; // (a member's model is the team's: tell the leader)
   if (d && d.model) { $('model').textContent = ''; $('model').append(el('span', {}, d.model), icon(I.chev, 14)); }
-  $('msg').placeholder = d ? d.running ? T.chat_input_hint_running : d.hint : fmt(T.chat_input_hint,'Buddy');
-  document.title = d && d.title ? d.title + ' · Buddy' : 'Buddy';
+  $('msg').placeholder = d ? d.running ? T.chat_input_hint_running : d.hint : fmt(T.chat_input_hint,'Maya');
+  document.title = d && d.title ? d.title + ' · Maya' : 'Maya';
   const approval = $('approvals');
   approval.hidden = !d || d.approvals == null;
   if (!approval.hidden) approval.replaceChildren(icon(I.shield_person,16), el('span',{class:'grow'},T.chat_approvals + ' · ' + modes[d.approvals]),icon(I.chev,16));
@@ -1673,7 +1673,7 @@ function drawChat() {
       }
     }
     const node = row(all[i], d.running && i === all.length - 1);
-    if (all[i].k === 'buddy' || all[i].k === 'user')
+    if (all[i].k === 'maya' || all[i].k === 'user')
       (node.firstElementChild && node.nodeType === 11 ? node.firstElementChild : node).id = 'msg-' + all[i].at;
     col.append(node);
   }
@@ -1683,7 +1683,7 @@ function drawChat() {
   jump();
 }
 
-function inRound(r) { return r.k === 'buddy' && r.fn && r.c && !r.dr && !r.f && !r.lx; }
+function inRound(r) { return r.k === 'maya' && r.fn && r.c && !r.dr && !r.f && !r.lx; }
 
 function roundCard(rs, key) {
   const names = [...new Set(rs.map(r => r.fn))].slice(0, 4);
@@ -2053,8 +2053,8 @@ function row(r, live) {
       r.s || r.ne || inMember() ? null : el('button', {'aria-label': T.chat_edit, title: T.chat_edit, onclick: () => edit(r.at, say1)}, icon(I.edit, 18)),
       inMember() ? null : el('button', {'aria-label': T.chat_fork, title: T.chat_fork, onclick: () => fork(r.at)}, icon(I.fork, 18))));
   }
-  if (r.k === 'buddy') {
-    const b = el('div', {class: 'buddy'});
+  if (r.k === 'maya') {
+    const b = el('div', {class: 'maya'});
     markdown(b, r.t);
     const fs = msgFiles(r);
     if (fs) b.append(fs);
@@ -2073,14 +2073,14 @@ function row(r, live) {
 // ------------------------------------------------------------ a reply's formatting (built as elements: never as HTML text)
 
 function inline(into, s) {
-  // (a link to a file in Buddy's Linux, [answers](/root/.buddy/work/…/answers.md): its text, opening Files where it is)
+  // (a link to a file in Maya's Linux, [answers](/root/.maya/work/…/answers.md): its text, opening Files where it is)
   const re = /(`[^`\n]+`)|(\*\*[^\n]+?\*\*)|(\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|~?\/[^\s)]+)\))|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*])|(\*[^*\s](?:[^*\n]*[^*\s])?\*)/g;
   let at = 0, m;
   while ((m = re.exec(s))) {
     if (m.index > at) into.append(s.slice(at, m.index));
     if (m[1]) into.append(el('code', {}, m[1].slice(1, -1)));
     else if (m[2]) { const b = el('strong'); inline(b, m[2].slice(2, -2)); into.append(b); }
-    else if (m[3] && !/^https?:/.test(m[5])) { // in Buddy's Linux: Files at it (a file: at its folder, the phone says which)
+    else if (m[3] && !/^https?:/.test(m[5])) { // in Maya's Linux: Files at it (a file: at its folder, the phone says which)
       const p = m[5].startsWith('~/') ? '/root' + m[5].slice(1) : m[5], dir = p;
       into.append(el('a', {href: '#', title: p, onclick: e => { e.preventDefault(); openView('files',open,chatData && chatData.title,dir); }}, m[4]));
     }
@@ -2275,7 +2275,7 @@ function setup() {
     row.append(flip(T.chat_linux_tools,'dev',T.chat_linux_tools_info));
     row.append(pick(T.new_chat_works_in,draft.folder == null ? T.chat_own_folder : draft.folder || T.files_projects,async () => {
       try {
-        const r = await api('/web/files?path=' + encodeURIComponent('/root/.buddy/work'));
+        const r = await api('/web/files?path=' + encodeURIComponent('/root/.maya/work'));
         if (r.error) { say(r.error); return; }
         sheet((box,close) => {
           box.append(el('h2',{},T.new_chat_works_in));
@@ -2525,7 +2525,7 @@ function drawRun() {
   if (!box) return;
   box.textContent = '';
   if (!runOpen) return;
-  const agent = AGENTS[chatData?.agent] || chatData?.agent || 'Buddy';
+  const agent = AGENTS[chatData?.agent] || chatData?.agent || 'Maya';
   const r = runData, card = el('div', {class: 'card run', role: 'group', 'aria-label': T.monitor_running_now},
     el('div', {class: 'row', style: 'align-items:center'}, el('span', {class: 'lab', style: 'flex:1'}, T.cmd_sheet_title),
       el('button', {class: 'btn small', onclick: () => { runOpen = false; fetchRun(); }}, T.bubble_close)));
@@ -2770,13 +2770,13 @@ function openView(v, arg, title, path) {
 
 let panelFor = null, panelGen = 0;
 
-function panelHidden(id) { try { return (localStorage.getItem('buddy-nopanel') || '').split(',').includes(id); } catch (e) { return false; } }
+function panelHidden(id) { try { return (localStorage.getItem('maya-nopanel') || '').split(',').includes(id); } catch (e) { return false; } }
 
 function panelHide(id, hide) {
   try {
-    const l = (localStorage.getItem('buddy-nopanel') || '').split(',').filter(x => x && x !== id);
+    const l = (localStorage.getItem('maya-nopanel') || '').split(',').filter(x => x && x !== id);
     if (hide) l.push(id);
-    localStorage.setItem('buddy-nopanel', l.slice(-200).join(','));
+    localStorage.setItem('maya-nopanel', l.slice(-200).join(','));
   } catch (e) {}
   panelFor = null; drawn = ''; render();
 }
@@ -2819,7 +2819,7 @@ function viewHead(title) {
   $('title').textContent = title;
   for (const id of ['agent', 'optbtn', 'scrchip', 'devchip', 'bgchip', 'activity', 'approvals']) $(id).hidden = true;
   $('scrpanel').hidden = true; panelFor = null; panelGen++; document.querySelector('.chat').classList.remove('withpanel');
-  document.title = title + ' · Buddy';
+  document.title = title + ' · Maya';
 }
 
 async function loadView() {
@@ -3006,7 +3006,7 @@ async function saveSetting(r, x, section = settingsPath.at(-1).id) {
     if (section==='tools' && r.id==='disconnect') { forget(); return; }
     say('');
     if (section==='appearance' && r.id==='mode') {
-      try { localStorage.removeItem('buddy-theme'); } catch (e) {}
+      try { localStorage.removeItem('maya-theme'); } catch (e) {}
       theme(false);
     }
     await loadSettings();
@@ -3153,7 +3153,7 @@ function drawFiles(col) {
   if (fsv.path) {
     const parts = fsv.path.split('/').filter(Boolean);
     // from the place it's in (the workspace, or a chat's folder), not from /
-    const inWork = fsv.path === '/root/.buddy/work' || fsv.path.startsWith('/root/.buddy/work/');
+    const inWork = fsv.path === '/root/.maya/work' || fsv.path.startsWith('/root/.maya/work/');
     const base = inWork ? 3 : Math.min(parts.length, 5);
     for (let i = base - 1; i < parts.length; i++) {
       const p = '/' + parts.slice(0, i + 1).join('/');
@@ -3216,7 +3216,7 @@ function drawFiles(col) {
         msg.setRangeText(path+' ',msg.selectionStart,msg.selectionEnd,'end');
         msg.focus(); grow(msg); canSend();
       }},T.files_mention));
-      if (e.project && d.path === '/root/.buddy/work') box.append(el('button',{class:'btn',onclick:() => {
+      if (e.project && d.path === '/root/.maya/work') box.append(el('button',{class:'btn',onclick:() => {
         close();
         confirmRemove(fmt(T.files_project_title,e.name),T.files_project_text,T.files_project_yes,async () => {
           say(T.web_on_phone);
@@ -3304,13 +3304,13 @@ const shots = new Map(); // a screen → the address of its newest picture
 // how often the pictures come (ms; 0: paused), kept in this browser. The phone's own screen comes at most about once a
 // second whatever is set: Android lets an app take no more
 let rate = 2000;
-try { rate = Number(localStorage.getItem('buddy-rate') || 2000); } catch (e) {}
+try { rate = Number(localStorage.getItem('maya-rate') || 2000); } catch (e) {}
 const RATES = [[1000, 'Every second'], [2000, 'Every 2 seconds'], [5000, 'Every 5 seconds'], [10000, 'Every 10 seconds'], [30000, 'Every 30 seconds'], [0, T.schedules_paused]];
 
 function rateBox() {
   const s = el('select', {'aria-label': 'How often the screens refresh', class: 'rate', onchange: e => {
     rate = Number(e.target.value);
-    try { localStorage.setItem('buddy-rate', String(rate)); } catch (x) {}
+    try { localStorage.setItem('maya-rate', String(rate)); } catch (x) {}
     if (rate) { viewGen++; shotLoop(viewGen); } // (at once, not after the old wait)
     panelFor = null; panelGen++; // (a chat's small screen starts again at the new rate too)
   }});
@@ -3347,8 +3347,8 @@ function drawScreens(col) {
   }
   col.append(grid);
   if (hidden) col.append(el('p', {class: 'muted', style: 'margin:0;font-size:13px'}, hidden + (hidden === 1 ? ' screen hidden on this page. ' : ' screens hidden on this page. '),
-    el('button', {class: 'btn small', onclick: () => { try { localStorage.removeItem('buddy-noshot'); } catch (e) {} viewDrawn = ''; drawView(); }}, 'Show them')));
-  if (!d.phone && !d.screens.length) col.append(el('p', {class: 'muted'}, 'Nothing to show: Buddy’s accessibility isn’t on on the phone.'));
+    el('button', {class: 'btn small', onclick: () => { try { localStorage.removeItem('maya-noshot'); } catch (e) {} viewDrawn = ''; drawView(); }}, 'Show them')));
+  if (!d.phone && !d.screens.length) col.append(el('p', {class: 'muted'}, 'Nothing to show: Maya’s accessibility isn’t on on the phone.'));
   else if (!d.screens.length) col.append(el('p', {class: 'muted', style: 'margin:0;font-size:13px'}, 'No hidden screen is open. A chat in background mode gets one when its agent uses the phone.'));
   restartShots();
 }
@@ -3366,10 +3366,10 @@ function restartShots() {
   setTimeout(() => shotLoop(g), 0);
 }
 
-function hiddenShots() { try { return (localStorage.getItem('buddy-noshot') || '').split(',').filter(Boolean); } catch (e) { return []; } }
+function hiddenShots() { try { return (localStorage.getItem('maya-noshot') || '').split(',').filter(Boolean); } catch (e) { return []; } }
 
 function hideShot(id, hide) {
-  try { const l = hiddenShots().filter(x => x !== id); if (hide) l.push(id); localStorage.setItem('buddy-noshot', l.join(',')); } catch (e) {}
+  try { const l = hiddenShots().filter(x => x !== id); if (hide) l.push(id); localStorage.setItem('maya-noshot', l.join(',')); } catch (e) {}
   viewDrawn = ''; drawView();
 }
 
@@ -3461,7 +3461,7 @@ function confirmRemove(title, text, yes, run) {
       el('button', {class: 'btn deny', onclick: () => { close(); run(); }}, yes))));
 }
 
-/** Adding a computer: its details, Buddy's key to copy onto it, and the phone's OK (a card there), then a try. */
+/** Adding a computer: its details, Maya's key to copy onto it, and the phone's OK (a card there), then a try. */
 function addComputer(d) {
   const box = el('div', {class: 'pcard'});
   box.append(el('span', {class: 't'}, T.computers_add));
@@ -3687,7 +3687,7 @@ function sample(path, body) {
   const agents = ['claude','codex','opencode','agy','grok','copilot','pi','vibe'].map((id,i) => ({id,name:AGENTS[id],about:about[i],def:id==='opencode'}));
   const models = [T.models_default,'Opus 5.5','Opus 5','Sonnet 5.5','Haiku 5.5','Fable 5.1'].map((name,i) => ({name,id:i ? name.toLowerCase() : ''}));
   const step = (kind,title,sub,time,more) => ({k:'step',kind,title,sub,time,...more});
-  const user = t => ({k:'user',t}), reply = t => ({k:'buddy',t});
+  const user = t => ({k:'user',t}), reply = t => ({k:'maya',t});
   switch (u.pathname) {
     case '/web/settings': {
       if (u.searchParams.get('section')?.startsWith('chat.')) return {rows:[{title:T.tools_chat_title,info:T.tools_chat_intro},{title:T.chat_allowed,info:T.chat_allowed_short}]};
@@ -3705,7 +3705,7 @@ function sample(path, body) {
           toggle(T.background_shell_switch,T.background_shell_info,false)],
         tools:[{title:T.tools_title,info:T.tools_intro},{title:T.skills_title,info:T.skills_row_none},{title:T.mcp_title,info:T.mcp_row_none}],
         appearance:[{title:T.setup_theme_mode,info:T.prefs_theme_dark},{title:T.setup_accent,info:T.prefs_accent_ocean}],
-        about:[{title:T.backup_title,info:T.backup_row},{title:T.storage_title,info:T.storage_row},{title:'Buddy',info:'2.9.1'}]
+        about:[{title:T.backup_title,info:T.backup_row},{title:T.storage_title,info:T.storage_row},{title:'Maya',info:'2.9.1'}]
       };
       return {rows:rows[section] || []};
     }
@@ -3720,7 +3720,7 @@ function sample(path, body) {
       schedules:[{chat:'files',title:'Organize my photos',text:'Sort the new pictures by date.',minutes:[540],days:62,when:'Weekdays at 09:00'}],
       routines:[{name:'Check alarms',summary:'2 steps',detail:'1. Open Clock\n2. Tap “Alarms”',blanks:[]}]};
     case '/web/screens': return {off:true};
-    case '/web/places': return {places:[{name:T.files_projects,path:'/root/.buddy/work'}]};
+    case '/web/places': return {places:[{name:T.files_projects,path:'/root/.maya/work'}]};
     case '/web/files': return {path:u.searchParams.get('path'),entries:[]};
     case '/web/chat': break;
     case '/web/take-back': return {text:body.text};
@@ -3743,7 +3743,7 @@ function sample(path, body) {
       step(3,'Ran curl','','2 s',{fold:1,repeat:'Ran curl ×2',count:2}),
       step(3,'Ran curl','','1 s',{fold:1}),step(2,'Wrote mars.txt','+3','',{fold:1}),
       step(2,'Wrote jupiter.txt','+4','',{fold:1}),
-      reply('Mars has **two moons**, Phobos and Deimos. I saved [the comparison](/root/.buddy/work/planets).'),
+      reply('Mars has **two moons**, Phobos and Deimos. I saved [the comparison](/root/.maya/work/planets).'),
       user('Check the sources and add a table.'),
       {k:'thought',title:'Thought for 4 s',t:'I’ll check the dates of the two sources.'},
       step(0,'Opened the planetary catalog','example.org','3 s'),

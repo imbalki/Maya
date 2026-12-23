@@ -32,7 +32,7 @@ chmod +x "$T/bin/curl"
 export CURL_LOG=$T/curl.log
 sum() { sha256sum "$1" | cut -d' ' -f1; }
 
-# a small stand-in for sherpa-onnx's Android archive: the two libraries Buddy takes, and others it leaves
+# a small stand-in for sherpa-onnx's Android archive: the two libraries Maya takes, and others it leaves
 printf 'c api' > "$T/src/jniLibs/arm64-v8a/libsherpa-onnx-c-api.so"
 printf 'onnx runtime' > "$T/src/jniLibs/arm64-v8a/libonnxruntime.so"
 printf 'jni' > "$T/src/jniLibs/arm64-v8a/libsherpa-onnx-jni.so"

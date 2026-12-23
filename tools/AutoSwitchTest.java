@@ -1,4 +1,4 @@
-package app.buddy.assistant;
+package app.maya;
 
 import com.sun.net.httpserver.HttpServer;
 
@@ -124,7 +124,7 @@ public final class AutoSwitchTest {
         chat.add("NOTE Auto: " + r.name + " is at its limit. Continuing with " + o.to.name + ".");
         Answer ok = call(ports.get(o.to.key), message); // the same message again, no new user line
         LimitsTest.check("B answers", ok.code == 200 && ok.body.contains("\"ok\""));
-        chat.add("BUDDY ok");
+        chat.add("MAYA ok");
         int users = 0;
         for (String l : chat) if (l.startsWith("USER ")) users++;
         LimitsTest.check("one user bubble", users == 1);

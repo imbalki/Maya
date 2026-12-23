@@ -1,4 +1,4 @@
-"""buddy-hermes.py: its server's parts, with stand-ins for Hermes and for Buddy (no Hermes needed)."""
+"""maya-hermes.py: its server's parts, with stand-ins for Hermes and for Maya (no Hermes needed)."""
 import http.client
 import http.server
 import json
@@ -11,7 +11,7 @@ import threading
 import time
 import types
 
-file = pathlib.Path(__file__).resolve().parents[1] / "buddy-hermes.py"
+file = pathlib.Path(__file__).resolve().parents[1] / "maya-hermes.py"
 bh = types.ModuleType("bh")
 bh.__file__ = str(file)
 src = file.read_text().rstrip()
@@ -27,11 +27,11 @@ def until(what, seconds=8):
         time.sleep(0.05)
 
 
-# ---- Buddy: says what came in, holds a card open at /mcp?hold, has the chat so far
+# ---- Maya: says what came in, holds a card open at /mcp?hold, has the chat so far
 came, ended = [], []
 
 
-class Buddy(http.server.BaseHTTPRequestHandler):
+class Maya(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
@@ -52,9 +52,9 @@ class Buddy(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST
 
 
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Buddy)
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Maya)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-buddy = "http://127.0.0.1:%d" % srv.server_address[1]
+maya = "http://127.0.0.1:%d" % srv.server_address[1]
 
 
 def call(url, body=b"x", method="POST"):
@@ -67,8 +67,8 @@ def call(url, body=b"x", method="POST"):
 
 # ---- the door
 door = bh.Door(tmp)
-a = bh.Run({"chat": "aaa", "token": "ta", "buddy": buddy, "model": "custom:buddy-one:m"})
-b = bh.Run({"chat": "bbb", "token": "tb", "buddy": buddy, "model": ""})
+a = bh.Run({"chat": "aaa", "token": "ta", "maya": maya, "model": "custom:maya-one:m"})
+b = bh.Run({"chat": "bbb", "token": "tb", "maya": maya, "model": ""})
 assert call(door.base("aaa") + "/mcp?chat=aaa")[0] == 401  # nothing is being answered
 door.running += [a, b]
 assert call(door.base("aaa") + "/mcp?chat=aaa") == (200, b"ok") and came[-1][:2] == ("/mcp?chat=aaa", "Bearer ta")
@@ -156,8 +156,8 @@ session = tmp + "/session"
 
 def start(text, gone=None, **kw):
     mine, theirs = socket.socketpair()
-    j = dict({"chat": "ccc", "token": "tc", "buddy": buddy, "mode": "chat", "home": tmp, "cwd": "/w", "session": session, "text": text,
-              "first": "RULES", "servers": [{"name": "phone", "url": buddy + "/mcp?chat=ccc"}], "model": "", "effort": ""}, **kw)
+    j = dict({"chat": "ccc", "token": "tc", "maya": maya, "mode": "chat", "home": tmp, "cwd": "/w", "session": session, "text": text,
+              "first": "RULES", "servers": [{"name": "phone", "url": maya + "/mcp?chat=ccc"}], "model": "", "effort": ""}, **kw)
     open(asked, "w").close()
     c = bh.Chat(acp, theirs, j, door)
     if gone:
@@ -195,16 +195,16 @@ first = open(session).read()
 assert first.split(" ")[0] == "chat" and first.split(" ")[2:] == ["-", ""], first
 
 # a model and an effort, then Default again: Hermes is told each time, also by a server that has only the file
-_, asks = message("with one", model="custom:buddy-one:m", effort="high")
+_, asks = message("with one", model="custom:maya-one:m", effort="high")
 assert [m for m, _ in asks] == ["session/set_model", "session/set_config_option", "session/prompt"]
-assert open(session).read().endswith(" high custom:buddy-one:m")
+assert open(session).read().endswith(" high custom:maya-one:m")
 acp.open.clear()
 _, asks = message("default")
 assert [m for m, _ in asks] == ["session/load", "session/set_model", "session/set_config_option", "session/prompt"], asks
 assert asks[1][1]["modelId"] == "openai-codex:gpt" and asks[2][1]["value"] == "default"
 assert [m for m, _ in message("default still")[1]] == ["session/prompt"]
 # no default to name: the conversation goes on in a new session
-message("with one", model="custom:buddy-one:m")
+message("with one", model="custom:maya-one:m")
 pathlib.Path(tmp + "/config.yaml").write_text("{}")
 _, asks = message("default")
 assert [m for m, _ in asks] == ["session/load", "session/new", "session/prompt"] and "the word is pear" in prompt(asks)
@@ -239,7 +239,7 @@ pathlib.Path(session).write_text("chat busy-12345678 - ")
 out, asks = message("switched", mode="dev")
 assert out[-1]["subtype"] == "error" and "busy" in out[-1]["result"] and [m for m, _ in asks] == ["session/load"]
 assert open(session).read() == "chat busy-12345678 - "
-# Hermes doesn't have the conversation: what Buddy has of it goes along; not in a rule's run
+# Hermes doesn't have the conversation: what Maya has of it goes along; not in a rule's run
 pathlib.Path(session).write_text("chat gone-12345678")
 _, asks = message("restored")
 assert "the word is plum" in prompt(asks) and prompt(asks).endswith("restored") and open(session + ".old").read().endswith("gone-12345678\n")

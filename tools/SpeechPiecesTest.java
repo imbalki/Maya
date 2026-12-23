@@ -1,4 +1,4 @@
-package app.buddy.assistant;
+package app.maya;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;

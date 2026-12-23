@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# linux/buddy-update on a stand-in npm package (named @openai/codex, from a file: nothing is downloaded) whose install
-# script hard-links one of its files, as OpenCode's does. Under proot (Buddy's Linux) that link is a symlink to an
+# linux/maya-update on a stand-in npm package (named @openai/codex, from a file: nothing is downloaded) whose install
+# script hard-links one of its files, as OpenCode's does. Under proot (Maya's Linux) that link is a symlink to an
 # absolute path, which led back into the folder it was installed in once moved (2.9.1's test build 525 broke OpenCode
 # so). After an update nothing may lead there and the new version must answer; one that doesn't answer once in place,
 # one cut off midway and one stopped before it goes in place must each leave the old version answering. Needs npm.
 set -u
 cd "$(dirname "$0")" || exit 2
-U=$(cd .. && pwd)/buddy-update
+U=$(cd .. && pwd)/maya-update
 if ! command -v npm >/dev/null || ! command -v node >/dev/null; then
   echo "skip update (no npm here)"
   exit 0
@@ -19,8 +19,8 @@ check() { # name, got, want
 }
 P=$T/prefix
 D=$P/lib/node_modules/@openai/codex
-export npm_config_cache=$T/npm-cache BUDDY_UPDATE_LIB=$P/lib/node_modules BUDDY_UPDATE_BIN=$P/bin BUDDY_UPDATE_NEW=$T/new \
-  BUDDY_UPDATE_GATE=$T/gate BUDDY_UPDATE_LOG=$T/log BUDDY_UPDATE_LOCK=$T/lock
+export npm_config_cache=$T/npm-cache MAYA_UPDATE_LIB=$P/lib/node_modules MAYA_UPDATE_BIN=$P/bin MAYA_UPDATE_NEW=$T/new \
+  MAYA_UPDATE_GATE=$T/gate MAYA_UPDATE_LOG=$T/log MAYA_UPDATE_LOCK=$T/lock
 
 # pack <version> [a first line for its program]: the stand-in's file. Its program reads the hard-linked file.
 pack() {
@@ -36,7 +36,7 @@ EOF
   tar czf "$T/codex-$1.tgz" -C "$T/src-$1" package
 }
 update() { # update <version>: its output
-  BUDDY_UPDATE_SPEC=$T/codex-$1.tgz BUDDY_UPDATE_VERSION=$1 sh "$U" codex 2>&1
+  MAYA_UPDATE_SPEC=$T/codex-$1.tgz MAYA_UPDATE_VERSION=$1 sh "$U" codex 2>&1
 }
 now() { timeout 60 "$P/bin/codex" --version 2>/dev/null; }
 # links that lead nowhere, or into the folder it was installed in
@@ -65,7 +65,7 @@ check "no hard link left" "$(find "$P" -name '.l2s.*')" ""
 
 rm -rf "$T/gate"
 out=$(update 9.9.3); rc=$?
-check "doesn't answer in place: fails" "$rc|$(printf '%s\n' "$out" | grep '^BUDDY_FAIL')" "1|BUDDY_FAIL back"
+check "doesn't answer in place: fails" "$rc|$(printf '%s\n' "$out" | grep '^MAYA_FAIL')" "1|MAYA_FAIL back"
 check "doesn't answer in place: old one back" "$(now)" "codex-cli 9.9.2"
 check "doesn't answer in place: links" "$(loose)" ""
 check "doesn't answer in place: nothing left" "$(left)" ""
@@ -84,14 +84,14 @@ check "cut off: nothing left" "$(left)" ""
 # Cancel came first: the gate is taken, it doesn't go in place
 mkdir "$T/gate"
 out=$(update 9.9.4); rc=$?
-check "stopped" "$rc|$(printf '%s\n' "$out" | grep '^BUDDY_FAIL')" "1|BUDDY_FAIL stopped"
+check "stopped" "$rc|$(printf '%s\n' "$out" | grep '^MAYA_FAIL')" "1|MAYA_FAIL stopped"
 check "stopped: old one stays" "$(now)" "codex-cli 9.9.2"
 check "stopped: nothing left" "$(left)" ""
 rm -rf "$T/gate"
 
 # says the version but exits 1: not taken for it
 out=$(update 9.9.6); rc=$?
-check "says its version but fails" "$rc|$(printf '%s\n' "$out" | grep '^BUDDY_FAIL')" "1|BUDDY_FAIL start"
+check "says its version but fails" "$rc|$(printf '%s\n' "$out" | grep '^MAYA_FAIL')" "1|MAYA_FAIL start"
 check "says its version but fails: old one stays" "$(now)" "codex-cli 9.9.2"
 
 # cut off as it was put back, where there was no package of that name before (OpenCode 1 to 2: the old one was
@@ -99,7 +99,7 @@ check "says its version but fails: old one stays" "$(now)" "codex-cli 9.9.2"
 cp -a "$D" "$P/lib/node_modules/old-ai"
 old=../lib/node_modules/old-ai/bin/codex.js
 mkdir -p "$T/new" "$D.old"
-: > "$D.old/.buddy-none"
+: > "$D.old/.maya-none"
 printf 'codex\t%s\n' "$old" > "$T/new/.bin-before"
 sh "$U" --recover codex; rc=$?
 check "cut off putting back: recovered" "$rc|$(readlink "$P/bin/codex")|$(now)" "0|$old|codex-cli 9.9.2"
@@ -118,7 +118,7 @@ rm -rf "$D.gone.1"
 ( exec 9>"$T/lock"; flock 9; exec sleep 20 ) &
 holder=$!
 sleep 1
-BUDDY_UPDATE_WAIT=1 sh "$U" --recover codex; rc=$?
+MAYA_UPDATE_WAIT=1 sh "$U" --recover codex; rc=$?
 kill "$holder" 2>/dev/null
 wait "$holder" 2>/dev/null
 check "busy: says so" "$rc" "3"

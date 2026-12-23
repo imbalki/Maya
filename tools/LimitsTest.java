@@ -1,4 +1,4 @@
-package app.buddy.assistant;
+package app.maya;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -139,14 +139,14 @@ public final class LimitsTest {
         return s.length() > 80 ? s.substring(0, 79) + "…" : s;
     }
 
-    /** The errors Buddy shows from a fixture's events: an error result's "result", a buddy_error's "text". */
+    /** The errors Maya shows from a fixture's events: an error result's "result", a maya_error's "text". */
     static List<String> errors(File f) throws Exception {
         List<String> out = new ArrayList<>();
         for (String line : new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).split("\n")) {
             if (line.contains("\"is_error\":true")) {
                 String r = field(line, "result");
                 if (r != null) out.add(r);
-            } else if (line.contains("\"type\":\"buddy_error\"")) {
+            } else if (line.contains("\"type\":\"maya_error\"")) {
                 String t = field(line, "text");
                 if (t != null) out.add(t);
             }

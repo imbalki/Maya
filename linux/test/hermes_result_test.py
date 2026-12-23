@@ -1,9 +1,9 @@
-"""buddy-hermes.py: how a tool's start and end in Hermes's words become Buddy's steps (no Hermes needed)."""
+"""maya-hermes.py: how a tool's start and end in Hermes's words become Maya's steps (no Hermes needed)."""
 import json
 import pathlib
 import types
 
-file = pathlib.Path(__file__).resolve().parents[1] / "buddy-hermes.py"
+file = pathlib.Path(__file__).resolve().parents[1] / "maya-hermes.py"
 bh = types.ModuleType("bh")
 bh.__file__ = str(file)
 src = file.read_text().rstrip()
@@ -32,7 +32,7 @@ for u in [
 ]:
     c.update(u)
 got = [json.loads(x) for x in s.out.decode().splitlines()]
-assert [g["type"] for g in got] == ["assistant", "buddy_result", "assistant", "buddy_result"], got
+assert [g["type"] for g in got] == ["assistant", "maya_result", "assistant", "maya_result"], got
 assert got[0]["message"]["content"][0]["id"] == "a"
 assert got[1]["id"] == "a" and got[1]["failed"] and got[1]["text"] == "no x" and "ms" in got[1]
 assert got[2]["message"]["content"][0]["input"] == {"file_path": "a.txt", "old_string": "two", "new_string": "2"}

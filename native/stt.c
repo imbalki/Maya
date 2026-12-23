@@ -1,9 +1,9 @@
-// Buddy's on-phone speech to text (Parakeet): loads sherpa-onnx's C API, which Buddy downloads at runtime and finds
+// Maya's on-phone speech to text (Parakeet): loads sherpa-onnx's C API, which Maya downloads at runtime and finds
 // through LD_LIBRARY_PATH, loads the speech model once, then turns recordings into text until stdin closes.
-// Started by app.buddy.assistant.Parakeet as its own process. Build: native/build.sh → libbuddystt.so (a program)
-//   usage: libbuddystt.so <model dir> <threads> <sherpa-onnx version it was built against>
+// Started by app.maya.Parakeet as its own process. Build: native/build.sh → libmayastt.so (a program)
+//   usage: libmayastt.so <model dir> <threads> <sherpa-onnx version it was built against>
 //   in:  [4-byte big-endian n][n bytes of 16-bit little-endian mono PCM at 16 kHz] ... ; n == 0 or the end of stdin
-//        ends it (so it ends by itself when Buddy does)
+//        ends it (so it ends by itself when Maya does)
 //   out: "READY <sherpa-onnx version>" once, then "TEXT <words>" per recording, each on a line of its own;
 //        "ERROR <why>" and exit 1 when it can't go on. sherpa-onnx's and ONNX Runtime's own messages go to stderr.
 #include <dlfcn.h>
@@ -16,7 +16,7 @@
 #define SYM(name) typeof(&name) p_##name = (typeof(&name)) dlsym(h, #name); \
     if (!p_##name) { printf("ERROR sherpa-onnx has no %s\n", #name); return 1; }
 
-/** The longest recording taken in one piece: 2 minutes (Buddy sends pieces of 30 s at most). */
+/** The longest recording taken in one piece: 2 minutes (Maya sends pieces of 30 s at most). */
 #define MAX_BYTES (16000u * 2 * 120)
 
 static int readn(void *buf, size_t n) {

@@ -1,4 +1,4 @@
-// Modified for Buddy (2026-12-01): \DeclareMathOperator is removed (it defined a new command). See third_party/jlatexmath/README.md.
+// Modified for Maya (2026-12-01): \DeclareMathOperator is removed (it defined a new command). See third_party/jlatexmath/README.md.
 /* predefMacros.java
  * =========================================================================
  * This file is part of the JLaTeXMath Library - http://forge.scilab.org/jlatexmath

@@ -1,4 +1,4 @@
-// Modified for Buddy (2026-12-01): a column spec's *{n}{...} repeats are capped at 2,000 characters written out. See third_party/jlatexmath/README.md.
+// Modified for Maya (2026-12-01): a column spec's *{n}{...} repeats are capped at 2,000 characters written out. See third_party/jlatexmath/README.md.
 /* MatrixAtom.java
  * =========================================================================
  * This file is part of the JLaTeXMath Library - http://forge.scilab.org/jlatexmath
@@ -156,7 +156,7 @@ public class MatrixAtom extends Atom {
         this(false, array, type);
     }
 
-    /** Buddy: the longest column spec (after its *{n}{...} repeats are written out). */
+    /** Maya: the longest column spec (after its *{n}{...} repeats are written out). */
     private static final int MAX_SPEC = 2000;
 
     private void parsePositions(StringBuffer opt) {
@@ -212,7 +212,7 @@ public class MatrixAtom extends Atom {
                 String[] args = tp.getOptsArgs(2, 0);
                 pos += tp.getPos();
                 int nrep =  Integer.parseInt(args[1]);
-                // Buddy: repeats inside repeats multiply, so the whole spec is capped once expanded
+                // Maya: repeats inside repeats multiply, so the whole spec is capped once expanded
                 String rep = args[2] == null ? "" : args[2];
                 if (nrep < 0 || (long) nrep * rep.length() + opt.length() > MAX_SPEC) {
                     throw new ParseException("Too many columns in the array");

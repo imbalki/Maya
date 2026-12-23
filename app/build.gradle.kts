@@ -3,7 +3,7 @@ plugins {
 }
 
 // Version lives in BuildInfo.java so the Gradle and on-device (build.sh) builds always agree.
-val buildInfo = file("src/main/java/app/buddy/assistant/BuildInfo.java").readText()
+val buildInfo = file("src/main/java/app/maya/BuildInfo.java").readText()
 val appVersionName = Regex("""VERSION = "([^"]+)"""").find(buildInfo)!!.groupValues[1]
 val appVersionCode = Regex("""VERSION_CODE = (\d+)""").find(buildInfo)!!.groupValues[1].toInt()
 
@@ -14,7 +14,7 @@ android {
             useLegacyPackaging = true
         }
     }
-    namespace = "app.buddy.assistant"
+    namespace = "app.maya"
     compileSdk = 36
 
     defaultConfig {
@@ -28,7 +28,7 @@ android {
 
     // Release signing comes from environment variables (set as GitHub Actions secrets).
     // Without them, assembleRelease produces an unsigned APK.
-    val keystorePath = System.getenv("BUDDY_KEYSTORE")
+    val keystorePath = System.getenv("MAYA_KEYSTORE")
     signingConfigs {
         // Test builds: one fixed debug key kept in the repo (app/maya-debug.keystore, standard Android debug values),
         // so every CI debug APK installs over the last one with `adb install -r`. Public: never use it for releases.
@@ -41,9 +41,9 @@ android {
         if (keystorePath != null) {
             create("release") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("BUDDY_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("BUDDY_KEY_ALIAS") ?: "buddy"
-                keyPassword = System.getenv("BUDDY_KEY_PASSWORD") ?: System.getenv("BUDDY_KEYSTORE_PASSWORD")
+                storePassword = System.getenv("MAYA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MAYA_KEY_ALIAS") ?: "maya"
+                keyPassword = System.getenv("MAYA_KEY_PASSWORD") ?: System.getenv("MAYA_KEYSTORE_PASSWORD")
             }
         }
     }

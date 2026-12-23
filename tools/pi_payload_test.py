@@ -18,7 +18,7 @@ ERROR = json.dumps({'message': MESSAGE, 'type': 'invalid_request_error', 'param'
 def compile_relay(tmp):
     # Exercise the actual Java error path without Android. ANDROID_JSON_JAR is
     # com.vaadin.external.google:android-json:0.0.20131108.vaadin1.
-    source = (ROOT / 'app/src/main/java/app/buddy/assistant/Relay.java').read_text()
+    source = (ROOT / 'app/src/main/java/app/maya/Relay.java').read_text()
     methods = source[source.index('    static String hideKey'):source.index('    private static String read(')]
     expression = source.split('byte[] said = ', 1)[1].split(';', 1)[0].replace('read(in)', 'body')
     harness = tmp / 'Probe.java'
@@ -81,21 +81,21 @@ class Capture(BaseHTTPRequestHandler):
 
 
 def capture(home, url, text):
-    buddy = home / '.buddy'
-    (buddy / 'providers').mkdir(parents=True, exist_ok=True)
-    (buddy / 'browser-on').touch()
+    maya = home / '.maya'
+    (maya / 'providers').mkdir(parents=True, exist_ok=True)
+    (maya / 'browser-on').touch()
     for name in ('system-prompt.md', 'browser-prompt.md'):
-        (buddy / name).write_bytes((ROOT / 'linux' / name).read_bytes())
-    (buddy / 'providers/test.json').write_text(json.dumps({
+        (maya / name).write_bytes((ROOT / 'linux' / name).read_bytes())
+    (maya / 'providers/test.json').write_text(json.dumps({
         'openai': 'chat', 'models': {'probe': {'window': 128000}}}))
-    # Run Buddy's launcher and installed Pi in an empty home. Only the loopback port changes.
-    launcher = (ROOT / 'linux/buddy-run').read_text()
+    # Run Maya's launcher and installed Pi in an empty home. Only the loopback port changes.
+    launcher = (ROOT / 'linux/maya-run').read_text()
     assert 'URL=http://127.0.0.1:8765' in launcher
-    script = home / 'buddy-run'
+    script = home / 'maya-run'
     script.write_text(launcher.replace('URL=http://127.0.0.1:8765', 'URL=' + url))
     (home / 'events').write_text('')
     run = subprocess.run(['bash', str(script), 'test', 'ask', 'probe', 'pi', '1', text, '@test/probe'],
-                         env={'HOME': str(home), 'PATH': os.environ['PATH'], 'BUDDY_TEST_EVENTS': str(home / 'events'),
+                         env={'HOME': str(home), 'PATH': os.environ['PATH'], 'MAYA_TEST_EVENTS': str(home / 'events'),
                               'PI_SKIP_VERSION_CHECK': '1', 'TMPDIR': str(home)}, cwd=home,
                          capture_output=True, timeout=60)
     events = [json.loads(line) for line in (home / 'events').read_text().splitlines() if line.strip()]

@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What you asked Buddy to do, what you expected, and what happened instead.
+      description: What you asked Maya to do, what you expected, and what happened instead.
     validations:
       required: true
   - type: input
@@ -17,10 +17,10 @@ body:
     validations:
       required: true
   - type: input
-    id: buddy
+    id: maya
     attributes:
-      label: Buddy version
-      description: Settings → Check for updates shows it, or Android's App info for Buddy.
+      label: Maya version
+      description: Settings → Check for updates shows it, or Android's App info for Maya.
       placeholder: 2.1.5 (GitHub)
     validations:
       required: true
