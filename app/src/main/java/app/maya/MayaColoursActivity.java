@@ -51,13 +51,15 @@ public class MayaColoursActivity extends Activity {
         int cols = MayaLook.effectiveScale(this, s) > 1.4f ? 1 : 2;
         LinearLayout grid = MayaLook.column(this, 12);
         String[] colours = MayaSettings.COLOURS;
+        int totalRows = (colours.length + cols - 1) / cols;
+        MayaLook.applyChoiceGroup(grid, totalRows, cols);
         for (int i = 0; i < colours.length; i += cols) {
             LinearLayout row = MayaLook.row(this, 12);
             for (int j = 0; j < cols; j++) {
                 int idx = i + j;
                 if (idx < colours.length) {
                     String name = colours[idx];
-                    View card = colourCard(s, name, name.equals(selected));
+                    View card = colourCard(s, name, name.equals(selected), i / cols, j);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                     row.addView(card, lp);
@@ -80,7 +82,7 @@ public class MayaColoursActivity extends Activity {
         restoreScroll(root);
     }
 
-    private View colourCard(MayaLook.Style s, final String colourName, boolean on) {
+    private View colourCard(MayaLook.Style s, final String colourName, boolean on, int rowIndex, int colIndex) {
         LinearLayout card = MayaLook.column(this, 6);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         int padSide = MayaLook.dp(this, on ? 6 : 8);
@@ -114,7 +116,8 @@ public class MayaColoursActivity extends Activity {
         card.setSelected(on);
         card.setClickable(true);
         card.setFocusable(true);
-        card.setContentDescription(on ? getString(R.string.maya_colours_selected, label) : label);
+        card.setContentDescription(label);
+        MayaLook.applyRadioChoice(card, on, rowIndex, colIndex);
         card.setOnClickListener(v -> {
             if (!colourName.equals(MayaSettings.colour(this))) {
                 MayaSettings.setColour(this, colourName);

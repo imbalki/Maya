@@ -143,6 +143,18 @@ public class MayaLookTest {
         assertEquals(42.0f, MayaLook.scaledSize(30f, 2.0f), 0.01f);
         assertEquals(44.8f, MayaLook.scaledSize(32f, 2.0f), 0.01f);
         assertEquals(40.0f, MayaLook.scaledSize(24f, 2.0f), 0.01f);
+
+        // Non-linear platform sp (Android 14+) wins when larger than Maya's setting (reading text).
+        assertEquals(56f, MayaLook.chosenTextSizePx(56f, 16f, 1.0f, 2.0f), 0.01f);
+        // Maya's larger text setting wins when larger than platform sp.
+        assertEquals(64f, MayaLook.chosenTextSizePx(32f, 16f, 2.0f, 2.0f), 0.01f);
+        // Never drops below the 16sp reading floor (even for smaller base sizes or system fontScale < 1.0).
+        assertEquals(32f, MayaLook.chosenTextSizePx(24f, 12f, 1.0f, 2.0f), 0.01f);
+        assertEquals(32f, MayaLook.chosenTextSizePx(27.2f, 16f, 1.0f, 2.0f), 0.01f);
+        // Headings 23sp+ keep the approved cap (~40%, or 40sp floor) even when platform sp is larger.
+        assertEquals(84f, MayaLook.chosenTextSizePx(110f, 30f, 1.0f, 2.0f), 0.01f);
+        assertEquals(80f, MayaLook.chosenTextSizePx(96f, 24f, 2.0f, 2.0f), 0.01f);
+        assertEquals(78f, MayaLook.chosenTextSizePx(78f, 30f, 1.0f, 2.0f), 0.01f);
     }
 
     @Test

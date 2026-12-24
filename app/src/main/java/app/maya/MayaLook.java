@@ -442,6 +442,22 @@ final class MayaLook {
 
     // ------------------------------------------------------------------ text and headings
 
+    /**
+     * Pure-Java text-size choice in pixels: takes the larger of Android's platform sp size in
+     * pixels (preserving Android 14+'s non-linear scaling) and Maya's own scaled size in pixels,
+     * keeping the approved cap on large headings (23sp+) and never going below the 16sp reading size.
+     */
+    static float chosenTextSizePx(float platformSpPx, float baseSp, float mayaScale, float density) {
+        float safeBase = Math.max(16f, baseSp);
+        float safeDensity = density > 0f ? density : 1.0f;
+        float safeMayaScale = mayaScale > 0f ? mayaScale : 1.0f;
+        float mayaPx = scaledSize(safeBase, safeMayaScale) * safeDensity;
+        float maxPx = safeBase < 23f ? Float.MAX_VALUE : scaledSize(safeBase, 2.0f) * safeDensity;
+        float floorPx = 16f * safeDensity;
+        float chosen = Math.max(platformSpPx, mayaPx);
+        return Math.max(floorPx, Math.min(chosen, maxPx));
+    }
+
     static float effectiveScale(Context c, Style s) {
         if (c == null) return s.scale;
         float sys = c.getResources().getConfiguration().fontScale;
@@ -449,7 +465,10 @@ final class MayaLook {
     }
 
     private static void applyTextSize(TextView v, Context c, Style s, float baseSp) {
-        v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, scaledSize(Math.max(16f, baseSp), effectiveScale(c, s)));
+        float safeBase = Math.max(16f, baseSp);
+        android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        float platformSpPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, safeBase, dm);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_PX, chosenTextSizePx(platformSpPx, safeBase, s.scale, dm.density));
     }
 
     static TextView text(Context c, Style s, String text, float baseSp, int colour) {
@@ -1037,9 +1056,44 @@ final class MayaLook {
         }
     }
 
+    /** Exposes a view as one radio choice in a single-select group for TalkBack. */
+    static void applyRadioChoice(View view, final boolean checked, final int row, final int col) {
+        if (view == null) return;
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host,
+                                                          android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.RadioButton");
+                info.setCheckable(true);
+                info.setChecked(checked);
+                info.setCollectionItemInfo(
+                        android.view.accessibility.AccessibilityNodeInfo.CollectionItemInfo
+                                .obtain(row, 1, col, 1, false, checked));
+            }
+        });
+    }
+
+    /** Marks a container as a single-select choice group for TalkBack. */
+    static void applyChoiceGroup(View view, final int rows, final int cols) {
+        if (view == null) return;
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host,
+                                                          android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setCollectionInfo(
+                        android.view.accessibility.AccessibilityNodeInfo.CollectionInfo
+                                .obtain(rows, cols, false,
+                                        android.view.accessibility.AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE));
+            }
+        });
+    }
+
     /** A segmented choice: 48dp-tall pills that wrap to the next line when the text is large. */
     static FlowLayout segmented(Context c, Style s, String[] options, int selected, ChoiceListener listener) {
         FlowLayout flow = new FlowLayout(c, dp(c, 8));
+        applyChoiceGroup(flow, 1, options.length);
         for (int i = 0; i < options.length; i++) {
             final int index = i;
             boolean on = i == selected;
@@ -1063,6 +1117,7 @@ final class MayaLook {
             int border = on ? s.p.ink : s.p.line2;
             b.setBackground(ripple(bg, border, dp(c, on ? 2 : 1), radius, rippleColor(s)));
             b.setSelected(on);
+            applyRadioChoice(b, on, 0, i);
             b.setStateListAnimator(null);
             b.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             b.setOnClickListener(new View.OnClickListener() {
