@@ -2509,12 +2509,74 @@ final class Tools {
      */
     private static String sameButton(AccessibilityNodeInfo n) {
         if (n == null) return null;
-        String label = Guard.buttonLabel(n);
-        return str(n.getPackageName()) + "|" + (label == null ? "" : label.replaceAll("\\p{Nd}+", "#"));
+        return ScreenDecision.buttonKey(str(n.getPackageName()), Guard.buttonLabel(n));
     }
 
     /** This thread's tap put a card (or a first-use question) in front of the user: the screen may have moved on. */
     private static final ThreadLocal<Boolean> CARD_SHOWN = ThreadLocal.withInitial(() -> false);
+    /** A reviewer, countdown or other wait happened: look again before pressing, even if no card showed. */
+    private static final ThreadLocal<Boolean> WAITED = ThreadLocal.withInitial(() -> false);
+
+    private static final String SCREEN_CHANGED_TAP =
+            "Not tapped: the screen changed while Maya was asking, so this tap would land on something "
+                    + "else. Call read_screen and do the step again (Maya asks again if it needs to).";
+    private static final String SCREEN_CHANGED_ENTER =
+            "Not sent: the screen changed while Maya was asking. Call read_screen and do the step again.";
+    private static final String SCREEN_CHANGED_SWIPE =
+            "Not swiped: the screen changed while Maya was asking. Call read_screen and do the step again.";
+
+    private ScreenDecision.Judged judgedOf(AccessibilityNodeInfo n, boolean enter) {
+        if (n == null) return new ScreenDecision.Judged("", ScreenDecision.Outcome.SILENT, false, false);
+        List<String> labels = new ArrayList<>();
+        if (!enter) addLabels(labels, n);
+        else {
+            for (CharSequence cs : new CharSequence[]{n.getHintText(), n.getContentDescription()}) {
+                if (cs != null && cs.length() > 0 && cs.length() <= 60) labels.add(cs.toString());
+            }
+        }
+        String pkg = str(n.getPackageName());
+        boolean slider = !enter && isSliderControl(n);
+        boolean lookingUp = enter && Guard.searchField(n) && !inWeb(n) && !Guard.browser(svc, pkg);
+        boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+        ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp);
+        ScreenDecision.Screen scr = ScreenDecision.screen(windowTitle(), screenNodeTexts(), null, null, shop);
+        ScreenDecision.Outcome o = ScreenDecision.decide(ctl, scr);
+        return new ScreenDecision.Judged(sameButton(n), o, scr.paymentSigns, scr.checkoutPage);
+    }
+
+    /**
+     * After a card, reviewer, countdown or slow read: fetch the control and screen again, compare with what
+     * was judged, and run the payment decision on what is there now. If it changed, do not press.
+     * When the aimed-at element moved, {@code xy} is updated to its new centre.
+     */
+    private String lookAgainBeforePress(AccessibilityNodeInfo n, AccessibilityNodeInfo hit, int[] xy, boolean enter,
+                                        ScreenDecision.Judged judged, String changed) throws InterruptedException {
+        if (!CARD_SHOWN.get() && !WAITED.get()) return null;
+        if (CARD_SHOWN.get()) Thread.sleep(300);
+        AccessibilityNodeInfo now;
+        if (n != null) {
+            String was = sameButton(n);
+            if (!n.refresh() || !n.isVisibleToUser() || !java.util.Objects.equals(was, sameButton(n))) return changed;
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            if (r.isEmpty()) return changed;
+            if (xy != null && xy.length >= 2) {
+                xy[0] = r.centerX();
+                xy[1] = r.centerY();
+            }
+            if (!enter && coveredBy(n, r.centerX(), r.centerY()) != null) return changed;
+            now = n;
+        } else {
+            int x = xy[0], y = xy[1];
+            now = Guard.nodeAt(windows(), x, y);
+            if (now != null && Guard.offLimits(svc, now)) now = hit;
+            if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
+        }
+        ScreenDecision.Judged fresh = judgedOf(now != null ? now : hit, enter);
+        if (fresh.pay == ScreenDecision.Outcome.PERSON) return changed;
+        if (!ScreenDecision.stillTheSame(judged, fresh)) return changed;
+        return null;
+    }
 
     private String tap(JSONObject a, boolean longPress) throws Exception {
         AccessibilityNodeInfo n = node(a);
@@ -2525,8 +2587,13 @@ final class Tools {
             x = r.centerX();
             y = r.centerY();
             if (!n.isVisibleToUser() || r.isEmpty()) {
+                CARD_SHOWN.set(false);
+                WAITED.set(false);
+                ScreenDecision.Judged judged = judgedOf(n, false);
                 String blocked = guard(n, n);
                 if (blocked != null) return blocked;
+                String again = lookAgainBeforePress(n, n, new int[]{x, y}, false, judged, SCREEN_CHANGED_TAP);
+                if (again != null) return again;
                 used(n.getPackageName());
                 // Off-screen or stale: fall back to an accessibility click.
                 AccessibilityNodeInfo target = clickableAncestor(n, longPress);
@@ -2547,29 +2614,15 @@ final class Tools {
         }
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
         CARD_SHOWN.set(false);
+        WAITED.set(false);
+        ScreenDecision.Judged judged = judgedOf(n != null ? n : hit, false);
         String blocked = guard(n, hit);
         if (blocked != null) return blocked;
-        // the user answered a card: what was approved must still be what's under the finger. An app that
-        // moved on meanwhile would get the tap on something else
-        if (CARD_SHOWN.get()) { // (not after a reviewer's look, which shows nothing and takes its seconds every time)
-            Thread.sleep(300); // the card's panel closes first
-            String changed = "Not tapped: the screen changed while Maya was asking, so this tap would land on something "
-                    + "else. Call read_screen and do the step again (Maya asks again if it needs to).";
-            if (n != null) { // aimed at an element: it may have moved (the keyboard closed), the tap follows it
-                String was = sameButton(n);
-                Rect r = new Rect();
-                if (!n.refresh() || !n.isVisibleToUser() || !java.util.Objects.equals(was, sameButton(n))) return changed;
-                n.getBoundsInScreen(r);
-                if (r.isEmpty()) return changed;
-                x = r.centerX();
-                y = r.centerY();
-                if (coveredBy(n, x, y) != null) return changed;
-            } else {
-                AccessibilityNodeInfo now = Guard.nodeAt(windows(), x, y);
-                if (now != null && Guard.offLimits(svc, now)) now = hit; // Maya's own panel still in the way: no verdict
-                if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
-            }
-        }
+        int[] xy = {x, y};
+        String again = lookAgainBeforePress(n, hit, xy, false, judged, SCREEN_CHANGED_TAP);
+        if (again != null) return again;
+        x = xy[0];
+        y = xy[1];
         if (n != null || hit != null) used((n != null ? n : hit).getPackageName());
         String label = Guard.buttonLabel(n != null ? n : hit);
         svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
@@ -2727,6 +2780,7 @@ final class Tools {
         svc.runOnMain(() -> {
             if (svc.bubble() != null) svc.bubble().setStatus(svc.getString(R.string.tools_status_checking_tap), chat);
         });
+        WAITED.set(true); // the reviewer takes seconds even when it returns Allow with no card
         Reviewer.Decision d = Reviewer.review(svc, harness, cx == null ? null : cx[1], cx == null ? null : cx[2],
                 what + (app == null ? "" : " in " + app), Reviewer.screen(windows(), target));
         if ("allow".equals(d.decision)) return null;
@@ -2945,12 +2999,19 @@ final class Tools {
             final AccessibilityNodeInfo field = target;
             java.util.function.BooleanSupplier byRule = () -> send && !field.isPassword() && Guard.runRule(svc,
                     str(field.getPackageName()), web || Guard.browser(svc, field.getPackageName()));
+            CARD_SHOWN.set(false);
+            WAITED.set(false);
+            ScreenDecision.Judged judged = lookingUp ? null : judgedOf(target, true);
             String gate = lookingUp ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
             if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
             String blocked = search || gate != null ? null
                     : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean())
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
+            if (judged != null) {
+                String again = lookAgainBeforePress(target, target, new int[]{0, 0}, true, judged, SCREEN_CHANGED_ENTER);
+                if (again != null) return result + " " + again;
+            }
             Thread.sleep(150);
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
             if (sent) used(target.getPackageName());
@@ -3028,9 +3089,15 @@ final class Tools {
             default: throw new IllegalArgumentException("direction must be up, down, left or right");
         }
         List<AccessibilityWindowInfo> ws = windows();
+        CARD_SHOWN.set(false);
+        WAITED.set(false);
+        AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
+        ScreenDecision.Judged judged = judgedOf(at, false);
         String blocked = guardStroke(ws, n, xy);
         if (blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
         if (blocked != null) return blocked;
+        String again = lookAgainBeforePress(at, at, new int[]{xy[0], xy[1]}, false, judged, SCREEN_CHANGED_SWIPE);
+        if (again != null) return again;
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
         p.lineTo(xy[2], xy[3]);
@@ -3049,14 +3116,21 @@ final class Tools {
         int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
         List<AccessibilityWindowInfo> ws = windows();
+        CARD_SHOWN.set(false);
+        WAITED.set(false);
+        AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
+        ScreenDecision.Judged judged = judgedOf(at, false);
         String blocked;
         if (tap) {
-            blocked = guard(null, Guard.nodeAt(ws, x1, y1));
+            blocked = guard(null, at);
         } else {
             blocked = guardStroke(ws, null, x1, y1, x2, y2);
             if (blocked == null) blocked = swipeGate(ws, x1, y1, x2, y2);
         }
         if (blocked != null) return blocked;
+        String again = lookAgainBeforePress(tap ? null : at, at, new int[]{x1, y1}, false, judged,
+                tap ? SCREEN_CHANGED_TAP : SCREEN_CHANGED_SWIPE);
+        if (again != null) return again;
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);

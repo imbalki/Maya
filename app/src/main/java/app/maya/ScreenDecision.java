@@ -22,6 +22,41 @@ final class ScreenDecision {
     /** PERSON: the person pays (hands-on, no Approve). NAV: silent navigation. SILENT: ordinary. */
     enum Outcome { PERSON, NAV, SILENT }
 
+    /**
+     * What was judged before a wait, compared just before the press.
+     * {@code button} is {@link #buttonKey(String, String)} (digits in the label become #).
+     */
+    static final class Judged {
+        final String button;
+        final Outcome pay;
+        final boolean paymentSigns, checkoutPage;
+
+        Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage) {
+            this.button = button == null ? "" : button;
+            this.pay = pay == null ? Outcome.SILENT : pay;
+            this.paymentSigns = paymentSigns;
+            this.checkoutPage = checkoutPage;
+        }
+    }
+
+    /** App plus label, with digits dropped so a "Skip in 5" countdown still matches. */
+    static String buttonKey(String pkg, String label) {
+        String l = label == null ? "" : label.replaceAll("\\p{Nd}+", "#");
+        return (pkg == null ? "" : pkg) + "|" + l;
+    }
+
+    /**
+     * True when the control and screen facts are still what was judged.
+     * The press path also refuses {@link Outcome#PERSON} on the current control.
+     */
+    static boolean stillTheSame(Judged judged, Judged now) {
+        if (judged == null || now == null) return false;
+        return judged.button.equals(now.button)
+                && judged.pay == now.pay
+                && judged.paymentSigns == now.paymentSigns
+                && judged.checkoutPage == now.checkoutPage;
+    }
+
     static final class Control {
         final String words, id, type;
         final boolean slider, search, enter;

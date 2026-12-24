@@ -157,6 +157,28 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void lookAgainRefusesAChangedOrPayingControl() {
+        ScreenDecision.Judged cont = new ScreenDecision.Judged(
+                ScreenDecision.buttonKey("shop", "Continue"), ScreenDecision.Outcome.SILENT, false, false);
+        assertTrue(ScreenDecision.stillTheSame(cont, new ScreenDecision.Judged(
+                ScreenDecision.buttonKey("shop", "Continue"), ScreenDecision.Outcome.SILENT, false, false)));
+        assertEquals(ScreenDecision.buttonKey("app", "Skip in 5"), ScreenDecision.buttonKey("app", "Skip in 4"));
+        assertFalse(ScreenDecision.stillTheSame(cont, new ScreenDecision.Judged(
+                ScreenDecision.buttonKey("shop", "Pay now"), ScreenDecision.Outcome.PERSON, true, true)));
+        assertFalse(ScreenDecision.stillTheSame(cont, new ScreenDecision.Judged(
+                ScreenDecision.buttonKey("shop", "Continue"), ScreenDecision.Outcome.PERSON, true, true)));
+        ScreenDecision.Judged after = new ScreenDecision.Judged(
+                ScreenDecision.buttonKey("shop", "Continue"),
+                ScreenDecision.decide(ScreenDecision.control("Continue", "btn", "button", false, false, false),
+                        shop("Order summary", "UPI", "₹ 10")),
+                true, false);
+        assertEquals(ScreenDecision.Outcome.PERSON, after.pay);
+        assertFalse(ScreenDecision.stillTheSame(cont, after));
+        assertFalse(ScreenDecision.stillTheSame(cont, null));
+        assertFalse(ScreenDecision.stillTheSame(null, cont));
+    }
+
+    @Test
     public void screenWalkIsBounded() {
         assertEquals(80, ScreenDecision.MAX_NODES);
         assertEquals(2500, ScreenDecision.MAX_CHARS);
