@@ -366,6 +366,9 @@ public class S10ReleaseTest {
         String method = src.substring(report, end);
         assertFalse("report() must not append Result.detail", method.contains("r.detail"));
         assertTrue(method.contains("reportLine(r.check, r.outcome, r.category, r.number)"));
-        assertTrue(method.contains("ReportSanitizer.clean") || src.contains("return ReportSanitizer.clean"));
+        assertTrue(method.contains("reportText("));
+        assertTrue("reportText sanitizes the header and lines not made by reportLine",
+                src.contains("ReportSanitizer.clean(header)")
+                        && src.contains("own ? line : ReportSanitizer.clean(line)"));
     }
 }
