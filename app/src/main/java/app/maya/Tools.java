@@ -1933,6 +1933,9 @@ final class Tools {
         }
         String command = a.optString("command").trim();
         if (command.isEmpty()) return "Say which command to run.";
+        String refused = SafetyMode.computerAdbRefusal(command, BuildInfo.class.getPackage().getName());
+        if (refused != null) return refused;
+        if (SafetyMode.adbShellInner(command) != null) MayaCards.next(MayaCards.Action.COMMAND);
         String answer = svc.askConfirm(svc.getString(R.string.tools_card_computer, m.name, command), false); // every one
         if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         svc.showActivity(svc.getString(R.string.activity_computer, m.name), pictureKey());

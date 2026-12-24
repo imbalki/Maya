@@ -3,6 +3,7 @@ package app.maya;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -271,6 +272,42 @@ final class SafetyMode {
             return "BLOCKED: phone commands cannot send messages, texts or emails.";
         }
         return null;
+    }
+
+    /**
+     * {@code adb … shell} aimed at a phone, including flags ({@code -s}, {@code -P}) and a wrapping prefix
+     * ({@code timeout}, {@code ssh}, {@code bash -c}). null when this is not adb shell. Empty when the inner
+     * command cannot be told.
+     */
+    private static final Pattern ADB_SHELL = Pattern.compile(
+            "(?i)(?:^|[\\s;&|(`'\"]|&&|\\|\\|)(?:\\S*/)?adb(?:\\.exe)?(?:\\s+-\\S+(?:\\s+\\S+)?){0,12}\\s+shell\\b");
+
+    static String adbShellInner(String command) {
+        if (command == null || command.trim().isEmpty()) return null;
+        Matcher m = ADB_SHELL.matcher(command);
+        if (!m.find()) return null;
+        String rest = command.substring(m.end()).trim();
+        if (rest.isEmpty() || rest.equals("-")) return "";
+        if (rest.charAt(0) == '"' || rest.charAt(0) == '\'') {
+            char q = rest.charAt(0);
+            int end = rest.indexOf(q, 1);
+            if (end < 0) return "";
+            return rest.substring(1, end).trim();
+        }
+        return rest.split("[\\n;&|]", 2)[0].trim();
+    }
+
+    /**
+     * Refusal for a computer command that is really {@code adb shell} on a phone. Does not describe a wrapped
+     * command as if its effect were known: an inner command that cannot be read is blocked.
+     */
+    static String computerAdbRefusal(String command, String selfPkg) {
+        String inner = adbShellInner(command);
+        if (inner == null) return null;
+        if (inner.isEmpty()) {
+            return "BLOCKED: Maya cannot tell what this adb shell command would do on the phone.";
+        }
+        return shellRefusal(inner, selfPkg);
     }
 
     /** Does a command mention Maya's real app id (app.maya and its build variants), legacy name, or selfPkg? */

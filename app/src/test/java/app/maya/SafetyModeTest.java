@@ -104,6 +104,30 @@ public class SafetyModeTest {
     }
 
     @Test
+    public void s1_runOnComputerUsesShellRefusalForAdbShell() {
+        // Bad case: adb shell to this phone must use the same refusals as phone_shell
+        assertEquals("input tap 100 200", SafetyMode.adbShellInner("adb shell input tap 100 200"));
+        assertNotNull(SafetyMode.computerAdbRefusal("adb shell input tap 100 200", "app.maya"));
+        assertNotNull(SafetyMode.computerAdbRefusal("adb -s emulator-5554 shell pm uninstall app.maya", "app.maya"));
+        assertNotNull(SafetyMode.computerAdbRefusal("timeout 10 adb shell am start -a android.intent.action.CALL -d tel:12345",
+                "app.maya"));
+        assertNotNull(SafetyMode.computerAdbRefusal("bash -c 'adb shell input tap 1 2'", "app.maya"));
+        assertNotNull(SafetyMode.computerAdbRefusal("ssh pc 'adb shell input tap 1 2'", "app.maya"));
+        assertEquals("BLOCKED: Maya cannot tell what this adb shell command would do on the phone.",
+                SafetyMode.computerAdbRefusal("adb shell", "app.maya"));
+        assertEquals("BLOCKED: Maya cannot tell what this adb shell command would do on the phone.",
+                SafetyMode.computerAdbRefusal("adb shell -", "app.maya"));
+
+        // Ordinary computer command is not treated as a phone command
+        assertNull(SafetyMode.adbShellInner("ls -la /home"));
+        assertNull(SafetyMode.computerAdbRefusal("ls -la /home", "app.maya"));
+        assertNull(SafetyMode.computerAdbRefusal("git status", "app.maya"));
+        // Ordinary adb shell (list files) is not refused; the computer card still asks
+        assertEquals("ls -la /sdcard", SafetyMode.adbShellInner("adb shell ls -la /sdcard"));
+        assertNull(SafetyMode.computerAdbRefusal("adb shell ls -la /sdcard", "app.maya"));
+    }
+
+    @Test
     public void s1_hindiAndTamilSafetyWords() {
         // Pay / buy / order (native + Latin)
         for (String s : Arrays.asList(
