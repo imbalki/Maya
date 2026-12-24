@@ -1,27 +1,1607 @@
 package app.maya;
 
-/** S0 compile stub; piece E1 fills in the single link from Maya's screens to Buddy's chat. */
+import android.content.Context;
+import android.os.SystemClock;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * E1: the single link between Maya's new screens and Buddy's chat engine ({@link ChatHub}).
+ *
+ * <p>No Android views live here, and callers never touch {@link ChatHub}, {@link Sessions} or
+ * {@link Bubble} directly. This class keeps no second copy of chat state: every read builds small
+ * immutable value objects straight from Buddy.
+ *
+ * <p>Safety: this class never approves, denies or answers any card or pending reply. Waiting cards
+ * can only be counted, listed and brought forward in the bubble.
+ *
+ * <p>Threading: unless a method explicitly says "Any thread", call it on the Android main thread
+ * (matching {@link ChatHub} and {@link Bubble}).
+ */
 final class MayaChats {
     private MayaChats() {
     }
 
-    /** Null means no chat data is available from the empty base. */
-    static String read(android.content.Context context, String chatId) {
+    // ------------------------------------------------------------------ types
+
+    enum EntryKind {
+        USER, MAYA, STEP, ERROR, NOTE
+    }
+
+    enum TaskState {
+        IDLE, RUNNING, WAITING, PAUSED, PLANNED, DONE, STOPPED, FAILED, INTERRUPTED
+    }
+
+    enum ActivityKind {
+        RUNNING, WAITING, DONE, PLANNED
+    }
+
+    enum CardKind {
+        APPROVAL, QUESTION, PENDING_REPLY
+    }
+
+    /** Notified on the main thread when chats, tasks or messages change. */
+    interface Listener {
+        void onChanged();
+    }
+
+    /** Overall readiness and counts for Home and empty states. */
+    static final class Status {
+        final boolean serviceOn;
+        final boolean agentReady;
+        final boolean paused;
+        final int runningCount;
+        final int waitingCardCount;
+        final String emptyReason;
+
+        Status(boolean serviceOn, boolean agentReady, boolean paused, int runningCount,
+               int waitingCardCount, String emptyReason) {
+            this.serviceOn = serviceOn;
+            this.agentReady = agentReady;
+            this.paused = paused;
+            this.runningCount = runningCount;
+            this.waitingCardCount = waitingCardCount;
+            this.emptyReason = safe(emptyReason);
+        }
+    }
+
+    /** Result of trying to send a request, chat message, instruction or resume. */
+    static final class SendResult {
+        final boolean accepted;
+        final String chatId;
+        final String error;
+
+        SendResult(boolean accepted, String chatId, String error) {
+            this.accepted = accepted;
+            this.chatId = chatId;
+            this.error = safe(error);
+        }
+
+        static SendResult ok(String chatId) {
+            return new SendResult(true, chatId, "");
+        }
+
+        static SendResult rejected(String chatId, String error) {
+            return new SendResult(false, chatId, error);
+        }
+    }
+
+    /** Lightweight row summary for Home and chat lists. */
+    static final class ChatSummary {
+        final String id;
+        final String title;
+        final String backend;
+        final String agentName;
+        final String modelName;
+        final TaskState state;
+        final String lastPreview;
+        final boolean running;
+        final boolean waiting;
+        final boolean unread;
+        final boolean pinned;
+        final boolean archived;
+        final boolean incognito;
+        final long updatedAt;
+        final int messageCount;
+
+        ChatSummary(String id, String title, String backend, String agentName, String modelName,
+                    TaskState state, String lastPreview, boolean running, boolean waiting,
+                    boolean unread, boolean pinned, boolean archived, boolean incognito,
+                    long updatedAt, int messageCount) {
+            this.id = safe(id);
+            this.title = safe(title);
+            this.backend = safe(backend);
+            this.agentName = safe(agentName);
+            this.modelName = safe(modelName);
+            this.state = state == null ? TaskState.IDLE : state;
+            this.lastPreview = safe(lastPreview);
+            this.running = running;
+            this.waiting = waiting;
+            this.unread = unread;
+            this.pinned = pinned;
+            this.archived = archived;
+            this.incognito = incognito;
+            this.updatedAt = updatedAt;
+            this.messageCount = messageCount;
+        }
+    }
+
+    /** Snapshot for Home's running-task card and the Task screen. */
+    static final class TaskInfo {
+        final String chatId;
+        final String title;
+        final TaskState state;
+        final boolean running;
+        final boolean paused;
+        final boolean interrupted;
+        final String currentStep;
+        final List<String> stepsDone;
+        final int waitingCardCount;
+        final String agentName;
+        final String modelName;
+        final long startedAt;
+        final long elapsedMs;
+        final long updatedAt;
+        final String failedReason;
+
+        TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
+                 boolean interrupted, String currentStep, List<String> stepsDone,
+                 int waitingCardCount, String agentName, String modelName, long startedAt,
+                 long elapsedMs, long updatedAt, String failedReason) {
+            this.chatId = safe(chatId);
+            this.title = safe(title);
+            this.state = state == null ? TaskState.IDLE : state;
+            this.running = running;
+            this.paused = paused;
+            this.interrupted = interrupted;
+            this.currentStep = safe(currentStep);
+            this.stepsDone = unmodifiableCopy(stepsDone);
+            this.waitingCardCount = waitingCardCount;
+            this.agentName = safe(agentName);
+            this.modelName = safe(modelName);
+            this.startedAt = startedAt;
+            this.elapsedMs = elapsedMs;
+            this.updatedAt = updatedAt;
+            this.failedReason = safe(failedReason);
+        }
+    }
+
+    /** One step's metadata for the Details screen. */
+    static final class StepDetail {
+        final int index;
+        final String tool;
+        final String title;
+        final String plainText;
+        final String result;
+        final boolean failed;
+        final boolean running;
+        final long durationMs;
+        final String file;
+        final String picturePath;
+        final boolean hasDetails;
+
+        StepDetail(int index, String tool, String title, String plainText, String result,
+                   boolean failed, boolean running, long durationMs, String file,
+                   String picturePath, boolean hasDetails) {
+            this.index = index;
+            this.tool = safe(tool);
+            this.title = safe(title);
+            this.plainText = safe(plainText);
+            this.result = safe(result);
+            this.failed = failed;
+            this.running = running;
+            this.durationMs = durationMs;
+            this.file = safe(file);
+            this.picturePath = safe(picturePath);
+            this.hasDetails = hasDetails;
+        }
+    }
+
+    /** Full Details-screen snapshot for one task/chat. */
+    static final class TaskDetail {
+        final TaskInfo task;
+        final List<StepDetail> steps;
+        final FailureInfo failure;
+
+        TaskDetail(TaskInfo task, List<StepDetail> steps, FailureInfo failure) {
+            this.task = task;
+            this.steps = unmodifiableCopy(steps);
+            this.failure = failure;
+        }
+    }
+
+    /** One entry in a chat's transcript. */
+    static final class Message {
+        final int index;
+        final EntryKind kind;
+        final String text;
+        final String plainText;
+        final String fromName;
+        final String toName;
+        final boolean failed;
+        final boolean edited;
+        final boolean scheduled;
+        final boolean cut;
+        final boolean isThought;
+        final String thoughtText;
+        final long thoughtMs;
+        final int attachmentCount;
+        final boolean hasStepDetails;
+        final long durationMs;
+        final String ranEnd;
+
+        Message(int index, EntryKind kind, String text, String plainText, String fromName,
+                String toName, boolean failed, boolean edited, boolean scheduled, boolean cut,
+                boolean isThought, String thoughtText, long thoughtMs, int attachmentCount,
+                boolean hasStepDetails, long durationMs, String ranEnd) {
+            this.index = index;
+            this.kind = kind == null ? EntryKind.NOTE : kind;
+            this.text = safe(text);
+            this.plainText = safe(plainText);
+            this.fromName = safe(fromName);
+            this.toName = safe(toName);
+            this.failed = failed;
+            this.edited = edited;
+            this.scheduled = scheduled;
+            this.cut = cut;
+            this.isThought = isThought;
+            this.thoughtText = safe(thoughtText);
+            this.thoughtMs = thoughtMs;
+            this.attachmentCount = attachmentCount;
+            this.hasStepDetails = hasStepDetails;
+            this.durationMs = durationMs;
+            this.ranEnd = safe(ranEnd);
+        }
+    }
+
+    /** Why a task failed, stopped or was interrupted (TaskFailed screen). */
+    static final class FailureInfo {
+        final String chatId;
+        final String title;
+        final String reason;
+        final String detail;
+        final String outcome;
+        final boolean interrupted;
+        final boolean canContinue;
+        final long occurredAt;
+
+        FailureInfo(String chatId, String title, String reason, String detail, String outcome,
+                    boolean interrupted, boolean canContinue, long occurredAt) {
+            this.chatId = safe(chatId);
+            this.title = safe(title);
+            this.reason = safe(reason);
+            this.detail = safe(detail);
+            this.outcome = safe(outcome);
+            this.interrupted = interrupted;
+            this.canContinue = canContinue;
+            this.occurredAt = occurredAt;
+        }
+    }
+
+    /** Read-only view of a waiting approval card, question card or pending notification reply. */
+    static final class WaitingCard {
+        final CardKind kind;
+        final String chatId;
+        final String title;
+        final String text;
+        final String from;
+        final boolean canOpenInBubble;
+
+        WaitingCard(CardKind kind, String chatId, String title, String text, String from,
+                    boolean canOpenInBubble) {
+            this.kind = kind == null ? CardKind.APPROVAL : kind;
+            this.chatId = chatId;
+            this.title = safe(title);
+            this.text = safe(text);
+            this.from = safe(from);
+            this.canOpenInBubble = canOpenInBubble;
+        }
+    }
+
+    /** One row in the Activity screen. */
+    static final class ActivityItem {
+        final ActivityKind kind;
+        final String chatId;
+        final String title;
+        final String subtitle;
+        final TaskState state;
+        final long timestamp;
+        final boolean paused;
+        final boolean waiting;
+        final WaitingCard card;
+
+        ActivityItem(ActivityKind kind, String chatId, String title, String subtitle,
+                     TaskState state, long timestamp, boolean paused, boolean waiting,
+                     WaitingCard card) {
+            this.kind = kind == null ? ActivityKind.DONE : kind;
+            this.chatId = chatId;
+            this.title = safe(title);
+            this.subtitle = safe(subtitle);
+            this.state = state == null ? TaskState.IDLE : state;
+            this.timestamp = timestamp;
+            this.paused = paused;
+            this.waiting = waiting;
+            this.card = card;
+        }
+    }
+
+    /** Grouped and sorted snapshot for the Activity screen. */
+    static final class ActivityFeed {
+        final List<ActivityItem> running;
+        final List<ActivityItem> waiting;
+        final List<ActivityItem> done;
+        final List<ActivityItem> planned;
+
+        ActivityFeed(List<ActivityItem> running, List<ActivityItem> waiting,
+                     List<ActivityItem> done, List<ActivityItem> planned) {
+            this.running = unmodifiableCopy(running);
+            this.waiting = unmodifiableCopy(waiting);
+            this.done = unmodifiableCopy(done);
+            this.planned = unmodifiableCopy(planned);
+        }
+
+        boolean isEmpty() {
+            return running.isEmpty() && waiting.isEmpty() && done.isEmpty() && planned.isEmpty();
+        }
+    }
+
+    /** One match for the Search screen. */
+    static final class SearchHit {
+        final String chatId;
+        final String title;
+        final String snippet;
+        final boolean matchedInTitle;
+        final boolean fromUser;
+        final int matchCount;
+        final int messageIndex;
+        final boolean archived;
+        final long updatedAt;
+        final TaskState state;
+
+        SearchHit(String chatId, String title, String snippet, boolean matchedInTitle,
+                  boolean fromUser, int matchCount, int messageIndex, boolean archived,
+                  long updatedAt, TaskState state) {
+            this.chatId = safe(chatId);
+            this.title = safe(title);
+            this.snippet = safe(snippet);
+            this.matchedInTitle = matchedInTitle;
+            this.fromUser = fromUser;
+            this.matchCount = matchCount;
+            this.messageIndex = messageIndex;
+            this.archived = archived;
+            this.updatedAt = updatedAt;
+            this.state = state == null ? TaskState.IDLE : state;
+        }
+    }
+
+    /** One recorded phone action from StepLog (for Transcript/Details history). */
+    static final class StepRecord {
+        final int number;
+        final long timestamp;
+        final long offsetMs;
+        final String label;
+        final String result;
+        final String picturePath;
+
+        StepRecord(int number, long timestamp, long offsetMs, String label, String result,
+                   String picturePath) {
+            this.number = number;
+            this.timestamp = timestamp;
+            this.offsetMs = offsetMs;
+            this.label = safe(label);
+            this.result = safe(result);
+            this.picturePath = safe(picturePath);
+        }
+    }
+
+    /** One past run recorded by StepLog. */
+    static final class RunRecord {
+        final long startedAt;
+        final long endedAt;
+        final long durationMs;
+        final String outcome;
+        final String agentName;
+        final List<StepRecord> steps;
+
+        RunRecord(long startedAt, long endedAt, long durationMs, String outcome, String agentName,
+                  List<StepRecord> steps) {
+            this.startedAt = startedAt;
+            this.endedAt = endedAt;
+            this.durationMs = durationMs;
+            this.outcome = safe(outcome);
+            this.agentName = safe(agentName);
+            this.steps = unmodifiableCopy(steps);
+        }
+    }
+
+    // ------------------------------------------------------------------ pure-Java helpers (JVM tested)
+
+    /** Manages listener registration and attaches to the source only while listeners exist. */
+    static final class ListenerRegistry<L> {
+        private final List<L> items = new ArrayList<>();
+        private final Runnable onActive;
+        private final Runnable onEmpty;
+
+        ListenerRegistry(Runnable onActive, Runnable onEmpty) {
+            this.onActive = onActive;
+            this.onEmpty = onEmpty;
+        }
+
+        boolean add(L listener) {
+            if (listener == null || items.contains(listener)) return false;
+            boolean wasEmpty = items.isEmpty();
+            items.add(listener);
+            if (wasEmpty && onActive != null) onActive.run();
+            return true;
+        }
+
+        boolean remove(L listener) {
+            if (listener == null || !items.remove(listener)) return false;
+            if (items.isEmpty() && onEmpty != null) onEmpty.run();
+            return true;
+        }
+
+        int size() {
+            return items.size();
+        }
+
+        List<L> snapshot() {
+            return new ArrayList<>(items);
+        }
+
+        void clear() {
+            if (items.isEmpty()) return;
+            items.clear();
+            if (onEmpty != null) onEmpty.run();
+        }
+    }
+
+    /** Minimal message projection so state, step and failure logic can be unit-tested on the JVM. */
+    static final class MsgInput {
+        final EntryKind kind;
+        final String text;
+        final boolean cut;
+        final boolean notDone;
+        final boolean isThought;
+        final boolean isNoteLine;
+        final boolean stepRunning;
+        final String ranEnd;
+
+        MsgInput(EntryKind kind, String text, boolean cut, boolean notDone, boolean isThought,
+                 boolean isNoteLine, boolean stepRunning, String ranEnd) {
+            this.kind = kind == null ? EntryKind.NOTE : kind;
+            this.text = safe(text);
+            this.cut = cut;
+            this.notDone = notDone;
+            this.isThought = isThought;
+            this.isNoteLine = isNoteLine;
+            this.stepRunning = stepRunning;
+            this.ranEnd = safe(ranEnd);
+        }
+    }
+
+    /** Minimal chat projection so search logic can be unit-tested on the JVM. */
+    static final class SearchDoc {
+        final String id;
+        final String title;
+        final boolean archived;
+        final boolean incognito;
+        final long updatedAt;
+        final TaskState state;
+        final List<MsgInput> messages;
+
+        SearchDoc(String id, String title, boolean archived, boolean incognito, long updatedAt,
+                  TaskState state, List<MsgInput> messages) {
+            this.id = safe(id);
+            this.title = safe(title);
+            this.archived = archived;
+            this.incognito = incognito;
+            this.updatedAt = updatedAt;
+            this.state = state == null ? TaskState.IDLE : state;
+            this.messages = messages == null ? Collections.<MsgInput>emptyList() : messages;
+        }
+    }
+
+    /** Pure-Java task state precedence. Any thread. */
+    static TaskState resolveTaskState(boolean running, boolean hasWaitingCard, boolean servicePaused,
+                                      boolean interrupted, String effectiveOutcome,
+                                      boolean hasMessages, boolean hasSchedule) {
+        if (running) {
+            if (hasWaitingCard) return TaskState.WAITING;
+            if (servicePaused) return TaskState.PAUSED;
+            return TaskState.RUNNING;
+        }
+        if (hasWaitingCard) return TaskState.WAITING;
+        if (interrupted) return TaskState.INTERRUPTED;
+        if ("stopped".equals(effectiveOutcome)) return TaskState.STOPPED;
+        if ("failed".equals(effectiveOutcome)) return TaskState.FAILED;
+        if (hasMessages) return TaskState.DONE;
+        if (hasSchedule) return TaskState.PLANNED;
+        return TaskState.IDLE;
+    }
+
+    /**
+     * Resolves a chat's latest outcome from runtime state first, then from persisted markers
+     * after the last user message (ranEnd on a step, or cut=true on an error). Any thread.
+     */
+    static String effectiveOutcome(String runtimeOutcome, List<MsgInput> messages) {
+        if (runtimeOutcome != null && !runtimeOutcome.trim().isEmpty()) {
+            return runtimeOutcome.trim();
+        }
+        if (messages == null || messages.isEmpty()) return "";
+        boolean sawCutError = false;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MsgInput m = messages.get(i);
+            if (m == null) continue;
+            if (m.kind == EntryKind.USER) break;
+            if (m.kind == EntryKind.STEP && !m.ranEnd.isEmpty()) {
+                return m.ranEnd;
+            }
+            if (m.kind == EntryKind.ERROR && m.cut) {
+                sawCutError = true;
+            }
+        }
+        return sawCutError ? "failed" : "";
+    }
+
+    /**
+     * Extracts why a task failed, stopped or was interrupted, or null if it has not.
+     * Any thread.
+     */
+    static FailureInfo classifyFailure(String chatId, String title, boolean running,
+                                       String runtimeOutcome, boolean interrupted, String gaveUp,
+                                       List<MsgInput> messages, long updatedAt,
+                                       String fallbackInterrupted, String fallbackFailed,
+                                       String fallbackStopped) {
+        String cleanGaveUp = safe(gaveUp).trim();
+        if (running) {
+            if (cleanGaveUp.isEmpty()) return null;
+            return new FailureInfo(chatId, title, firstLine(cleanGaveUp), cleanGaveUp,
+                    "failed", false, false, updatedAt);
+        }
+        if (interrupted) {
+            String detail = latestStepText(messages, fallbackInterrupted);
+            String reason = detail.isEmpty() ? safe(fallbackInterrupted) : firstLine(detail);
+            return new FailureInfo(chatId, title, reason, detail,
+                    "interrupted", true, true, updatedAt);
+        }
+        String outcome = effectiveOutcome(runtimeOutcome, messages);
+        if ("failed".equals(outcome)) {
+            String detail = latestErrorSinceUser(messages);
+            if (detail.isEmpty()) detail = cleanGaveUp;
+            if (detail.isEmpty()) detail = safe(fallbackFailed);
+            String reason = firstLine(detail);
+            return new FailureInfo(chatId, title, reason, detail,
+                    "failed", false, false, updatedAt);
+        }
+        if ("stopped".equals(outcome)) {
+            String detail = latestErrorSinceUser(messages);
+            String reason = safe(fallbackStopped);
+            return new FailureInfo(chatId, title, reason, detail.isEmpty() ? reason : detail,
+                    "stopped", false, false, updatedAt);
+        }
         return null;
     }
 
-    /** False means no message was sent. */
-    static boolean send(android.content.Context context, String chatId, String text) {
-        return false;
+    /** Best current-step line for a task. Any thread. */
+    static String currentStepText(boolean running, boolean waitingCard, String status,
+                                  List<MsgInput> messages) {
+        if (waitingCard) return "Waiting for your answer";
+        String cleanStatus = safe(status).trim();
+        if (running) {
+            if (!cleanStatus.isEmpty()) return PlainWords.line(cleanStatus);
+            if (messages != null) {
+                for (int i = messages.size() - 1; i >= 0; i--) {
+                    MsgInput m = messages.get(i);
+                    if (m == null) continue;
+                    if (m.kind == EntryKind.USER) break;
+                    if (m.kind == EntryKind.STEP && !m.isThought && !m.isNoteLine && m.stepRunning) {
+                        return PlainWords.line(m.text);
+                    }
+                }
+            }
+            return "Working";
+        }
+        return "";
     }
 
-    /** False means no running task was stopped. */
-    static boolean stop(android.content.Context context, String chatId) {
-        return false;
+    /** Finished step lines for the latest turn (oldest first), skipping thoughts and note markers. Any thread. */
+    static List<String> stepsDoneText(List<MsgInput> messages) {
+        if (messages == null || messages.isEmpty()) return Collections.emptyList();
+        int start = 0;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MsgInput m = messages.get(i);
+            if (m != null && m.kind == EntryKind.USER) {
+                start = i + 1;
+                break;
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (int i = start; i < messages.size(); i++) {
+            MsgInput m = messages.get(i);
+            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning) continue;
+            String line = PlainWords.line(m.text).trim();
+            if (!line.isEmpty()) out.add(line);
+        }
+        return out;
     }
 
-    /** Null means no running-task information is available. */
-    static String runningTask(android.content.Context context) {
+    /** Sorts Activity buckets consistently. Any thread. */
+    static ActivityFeed buildActivityFeed(List<ActivityItem> running, List<ActivityItem> waiting,
+                                          List<ActivityItem> done, List<ActivityItem> planned) {
+        List<ActivityItem> r = running == null ? new ArrayList<ActivityItem>() : new ArrayList<>(running);
+        List<ActivityItem> w = waiting == null ? new ArrayList<ActivityItem>() : new ArrayList<>(waiting);
+        List<ActivityItem> d = done == null ? new ArrayList<ActivityItem>() : new ArrayList<>(done);
+        List<ActivityItem> p = planned == null ? new ArrayList<ActivityItem>() : new ArrayList<>(planned);
+
+        Collections.sort(r, new Comparator<ActivityItem>() {
+            @Override
+            public int compare(ActivityItem a, ActivityItem b) {
+                int c = Boolean.compare(b.waiting, a.waiting);
+                if (c != 0) return c;
+                c = Long.compare(b.timestamp, a.timestamp);
+                if (c != 0) return c;
+                return safe(a.chatId).compareTo(safe(b.chatId));
+            }
+        });
+        Collections.sort(d, new Comparator<ActivityItem>() {
+            @Override
+            public int compare(ActivityItem a, ActivityItem b) {
+                int c = Long.compare(b.timestamp, a.timestamp);
+                if (c != 0) return c;
+                return safe(a.chatId).compareTo(safe(b.chatId));
+            }
+        });
+        Collections.sort(p, new Comparator<ActivityItem>() {
+            @Override
+            public int compare(ActivityItem a, ActivityItem b) {
+                int c = Boolean.compare(a.paused, b.paused);
+                if (c != 0) return c;
+                boolean az = a.timestamp <= 0;
+                boolean bz = b.timestamp <= 0;
+                if (az != bz) return az ? 1 : -1;
+                c = Long.compare(a.timestamp, b.timestamp);
+                if (c != 0) return c;
+                return a.title.compareToIgnoreCase(b.title);
+            }
+        });
+        return new ActivityFeed(r, w, d, p);
+    }
+
+    /** Pure-Java search matching Buddy's SearchActivity rules (no incognito, no empty, newest first). Any thread. */
+    static List<SearchHit> searchDocs(List<SearchDoc> docs, String query, Locale locale) {
+        if (docs == null || query == null) return Collections.emptyList();
+        String trimmed = query.trim();
+        if (trimmed.isEmpty()) return Collections.emptyList();
+        Locale loc = locale == null ? Locale.getDefault() : locale;
+        String needle = trimmed.toLowerCase(loc);
+        List<SearchHit> hits = new ArrayList<>();
+        for (SearchDoc doc : docs) {
+            if (doc == null || doc.incognito || doc.messages.isEmpty()) continue;
+            boolean inTitle = doc.title.toLowerCase(loc).contains(needle);
+            int count = 0;
+            int at = -1;
+            String snippet = "";
+            boolean fromUser = false;
+            for (int i = doc.messages.size() - 1; i >= 0; i--) {
+                MsgInput m = doc.messages.get(i);
+                if (m == null || (m.kind != EntryKind.USER && m.kind != EntryKind.MAYA)) continue;
+                if (!m.text.toLowerCase(loc).contains(needle)) continue;
+                if (count++ == 0) {
+                    at = i;
+                    snippet = around(m.text.replace('\n', ' '), needle, loc);
+                    fromUser = m.kind == EntryKind.USER;
+                }
+            }
+            if (inTitle || count > 0) {
+                hits.add(new SearchHit(doc.id, doc.title, snippet, inTitle, fromUser, count, at,
+                        doc.archived, doc.updatedAt, doc.state));
+            }
+        }
+        Collections.sort(hits, new Comparator<SearchHit>() {
+            @Override
+            public int compare(SearchHit a, SearchHit b) {
+                int c = Long.compare(b.updatedAt, a.updatedAt);
+                if (c != 0) return c;
+                return a.chatId.compareTo(b.chatId);
+            }
+        });
+        return hits;
+    }
+
+    /** Extracts a readable window around the first match of needle. Any thread. */
+    static String around(String text, String needle, Locale locale) {
+        String s = safe(text);
+        if (s.isEmpty()) return "";
+        Locale loc = locale == null ? Locale.getDefault() : locale;
+        String n = safe(needle);
+        int at = n.isEmpty() ? -1 : s.toLowerCase(loc).indexOf(n);
+        if (at < 0) return s.length() > 240 ? s.substring(0, 240) + "…" : s;
+        int from = Math.max(0, at - 60);
+        int to = Math.min(s.length(), at + n.length() + 180);
+        if (from > 0) {
+            int sp = s.indexOf(' ', from);
+            if (sp > 0 && sp < at) from = sp + 1;
+        }
+        return (from > 0 ? "…" : "") + s.substring(from, to) + (to < s.length() ? "…" : "");
+    }
+
+    // ------------------------------------------------------------------ listener bridge (main thread)
+
+    private static Context bridgeApp;
+    private static final ChatHub.Listener HUB_BRIDGE = new ChatHub.Listener() {
+        @Override
+        public void onChatsChanged() {
+            notifyListeners();
+        }
+
+        @Override
+        public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+            notifyListeners();
+        }
+    };
+    private static final ListenerRegistry<Listener> LISTENERS = new ListenerRegistry<>(
+            new Runnable() {
+                @Override
+                public void run() {
+                    ChatHub h = hub(bridgeApp);
+                    if (h != null) h.addListener(HUB_BRIDGE);
+                }
+            },
+            new Runnable() {
+                @Override
+                public void run() {
+                    ChatHub h = hub(bridgeApp);
+                    if (h != null) h.removeListener(HUB_BRIDGE);
+                    bridgeApp = null;
+                }
+            }
+    );
+
+    /**
+     * Subscribes to chat, task and message changes. Call on the main thread.
+     * Always pair with {@link #removeListener(Context, Listener)} in onPause/onDestroy to avoid leaking a screen.
+     */
+    static void addListener(Context context, Listener listener) {
+        if (context == null || listener == null) return;
+        Context app = context.getApplicationContext();
+        if (app == null) return;
+        bridgeApp = app;
+        LISTENERS.add(listener);
+    }
+
+    /**
+     * Unsubscribes a listener and detaches from {@link ChatHub} when none remain.
+     * Safe to call with a null context. Main thread.
+     */
+    static void removeListener(Context context, Listener listener) {
+        if (listener == null) return;
+        if (bridgeApp == null && context != null) bridgeApp = context.getApplicationContext();
+        LISTENERS.remove(listener);
+    }
+
+    private static void notifyListeners() {
+        for (Listener l : LISTENERS.snapshot()) {
+            l.onChanged();
+        }
+    }
+
+    // ------------------------------------------------------------------ Home & status (main thread)
+
+    /** Returns service/agent readiness, pause flag, running count and waiting card count. Main thread. */
+    static Status status(Context context) {
+        if (context == null) return new Status(false, false, false, 0, 0, "No context available.");
+        Context app = context.getApplicationContext();
+        if (app == null) return new Status(false, false, false, 0, 0, "No context available.");
+        MayaService svc = MayaService.get();
+        boolean serviceOn = svc != null;
+        boolean paused = serviceOn && svc.paused();
+        boolean agentReady = readyAgent(app) != null;
+        ChatHub h = hub(app);
+        int running = h == null ? 0 : h.runningCount();
+        int waiting = waitingCardCount(app);
+        String reason = "";
+        if (!serviceOn) {
+            reason = safeString(app, SetupState.accessibilityEnabled(app)
+                    ? R.string.hub_accessibility_dead : R.string.hub_accessibility_off);
+        } else if (!agentReady) {
+            reason = safeString(app, R.string.main_new_chat_not_signed_in);
+        }
+        return new Status(serviceOn, agentReady, paused, running, waiting, reason);
+    }
+
+    /** Returns the latest running user chat as a {@link TaskInfo}, or null if none is running. Main thread. */
+    static TaskInfo runningTaskInfo(Context context) {
+        ChatHub h = hub(context);
+        if (h == null) return null;
+        Sessions.Session s = h.latestRunning();
+        return s == null ? null : toTaskInfo(context.getApplicationContext(), h, s);
+    }
+
+    /** S0-compatible shortcut: title of the running task, or null when nothing is running. Main thread. */
+    static String runningTask(Context context) {
+        TaskInfo info = runningTaskInfo(context);
+        return info == null ? null : info.title;
+    }
+
+    /**
+     * Total waiting items requiring the user's attention: open bubble cards plus pending notification replies.
+     * Read-only. Main thread.
+     */
+    static int waitingCardCount(Context context) {
+        if (context == null) return 0;
+        Context app = context.getApplicationContext();
+        if (app == null) return 0;
+        int count = 0;
+        MayaService svc = MayaService.get();
+        Bubble bubble = svc == null ? null : svc.bubble();
+        if (bubble != null) count += bubble.cardCount();
+        count += Waiting.all(app).size();
+        return count;
+    }
+
+    /**
+     * Lists waiting approval/question cards (shown first, then queued) and pending notification replies.
+     * Read-only: cards cannot be approved or answered through MayaChats. Main thread.
+     */
+    static List<WaitingCard> waitingCards(Context context) {
+        if (context == null) return Collections.emptyList();
+        Context app = context.getApplicationContext();
+        if (app == null) return Collections.emptyList();
+        ChatHub h = hub(app);
+        List<WaitingCard> out = new ArrayList<>();
+        MayaService svc = MayaService.get();
+        Bubble bubble = svc == null ? null : svc.bubble();
+        if (bubble != null) {
+            for (String[] raw : bubble.openCards()) {
+                if (raw == null || raw.length < 3) continue;
+                String chatId = raw[0];
+                Sessions.Session s = h == null || chatId == null ? null : h.sessions.find(chatId);
+                String from = raw.length > 3 ? raw[3] : null;
+                String title = s != null ? safe(s.label())
+                        : from != null ? from : safeString(app, R.string.main_card_other_session);
+                CardKind kind = "ask".equals(raw[2]) ? CardKind.QUESTION : CardKind.APPROVAL;
+                out.add(new WaitingCard(kind, chatId, title, safe(raw[1]), safe(from), true));
+            }
+        }
+        for (Waiting.Item it : Waiting.all(app)) {
+            if (it == null) continue;
+            String title = safe(it.who).isEmpty() ? safeString(app, R.string.waiting_title) : it.who;
+            out.add(new WaitingCard(CardKind.PENDING_REPLY, it.chat, title, safe(it.draft), safe(it.app), false));
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    /**
+     * Opens a waiting card in the bubble so the user can see and decide it there.
+     * Never approves, denies or sends anything. Returns false if the card is gone, is a pending reply
+     * (which has its own screen), or the service/bubble is off. Main thread.
+     */
+    static boolean openWaitingCard(Context context, WaitingCard card) {
+        if (context == null || card == null || card.kind == CardKind.PENDING_REPLY) return false;
+        MayaService svc = MayaService.get();
+        Bubble bubble = svc == null ? null : svc.bubble();
+        if (bubble == null) return false;
+        boolean found = false;
+        for (String[] open : bubble.openCards()) {
+            if (open != null && open.length >= 2
+                    && Objects.equals(open[0], card.chatId)
+                    && Objects.equals(open[1], card.text)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+        bubble.bringForward(card.chatId, card.text);
+        bubble.expand();
+        return true;
+    }
+
+    // ------------------------------------------------------------------ Chats & sending (main thread)
+
+    /** Lists user-facing chats (running first, then pinned, then recent). Main thread. */
+    static List<ChatSummary> chats(Context context) {
+        ChatHub h = hub(context);
+        if (h == null) return Collections.emptyList();
+        Context app = context.getApplicationContext();
+        Bubble bubble = bubble();
+        boolean paused = isPaused(app);
+        List<Sessions.Session> working = new ArrayList<>();
+        List<Sessions.Session> pinned = new ArrayList<>();
+        List<Sessions.Session> recent = new ArrayList<>();
+        for (Sessions.Session s : new ArrayList<>(h.sessions.all)) {
+            if (!s.parent.isEmpty()) continue;
+            if (s.running) working.add(s);
+            else if (s.messages.isEmpty() || s.archived) continue;
+            else if (s.pinned) pinned.add(s);
+            else recent.add(s);
+        }
+        Collections.sort(pinned, new Comparator<Sessions.Session>() {
+            @Override
+            public int compare(Sessions.Session a, Sessions.Session b) {
+                return Long.compare(b.updated, a.updated);
+            }
+        });
+        Collections.sort(recent, new Comparator<Sessions.Session>() {
+            @Override
+            public int compare(Sessions.Session a, Sessions.Session b) {
+                return Long.compare(b.updated, a.updated);
+            }
+        });
+        if (bubble != null) {
+            Collections.sort(working, new Comparator<Sessions.Session>() {
+                @Override
+                public int compare(Sessions.Session a, Sessions.Session b) {
+                    return Boolean.compare(bubble.waitingIn(b), bubble.waitingIn(a));
+                }
+            });
+        }
+        List<ChatSummary> out = new ArrayList<>(working.size() + pinned.size() + recent.size());
+        for (Sessions.Session s : working) out.add(toSummary(s, bubble, paused));
+        for (Sessions.Session s : pinned) out.add(toSummary(s, bubble, paused));
+        for (Sessions.Session s : recent) out.add(toSummary(s, bubble, paused));
+        return Collections.unmodifiableList(out);
+    }
+
+    /** Returns the id of Buddy's currently selected chat, or null. Main thread. */
+    static String currentChatId(Context context) {
+        ChatHub h = hub(context);
+        if (h == null || h.sessions.current == null) return null;
+        return h.sessions.current.id;
+    }
+
+    /** Returns a summary for one chat, or null if not found. Main thread. */
+    static ChatSummary chat(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null) return null;
+        return toSummary(s, bubble(), isPaused(context));
+    }
+
+    /**
+     * S0-compatible shortcut: latest assistant reply (or latest user/error line) in the chat,
+     * or null when no chat or readable message is available. Main thread.
+     */
+    static String read(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null || s.messages.isEmpty()) return null;
+        List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
+        for (int i = msgs.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = msgs.get(i);
+            if (m.kind == Bubble.Kind.MAYA && !safe(m.text).trim().isEmpty()) {
+                return m.text.trim();
+            }
+        }
+        for (int i = msgs.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = msgs.get(i);
+            if ((m.kind == Bubble.Kind.USER || m.kind == Bubble.Kind.ERROR)
+                    && !safe(m.text).trim().isEmpty()) {
+                return m.text.trim();
+            }
+        }
         return null;
+    }
+
+    /**
+     * Sends a fresh request from Home. Checks that the service and an agent are ready before creating
+     * a chat, reuses an untouched empty current chat when suitable, and returns whether ChatHub
+     * really accepted the request. Main thread.
+     */
+    static SendResult sendRequest(Context context, String text) {
+        if (context == null) return SendResult.rejected(null, "No context available.");
+        Context app = context.getApplicationContext();
+        if (app == null) return SendResult.rejected(null, "No context available.");
+        String trimmed = safe(text).trim();
+        if (trimmed.isEmpty()) return SendResult.rejected(null, "Message is empty.");
+        ChatHub h = hub(app);
+        if (h == null) return SendResult.rejected(null, "Chats are unavailable.");
+        if (MayaService.get() == null) {
+            return SendResult.rejected(null, safeString(app, SetupState.accessibilityEnabled(app)
+                    ? R.string.hub_accessibility_dead : R.string.hub_accessibility_off));
+        }
+        Sessions.Session target = reusableEmptyChat(app, h);
+        if (target == null) {
+            String agent = readyAgent(app);
+            if (agent == null) {
+                return SendResult.rejected(null, safeString(app, R.string.main_new_chat_not_signed_in));
+            }
+            if (AgentUpdates.updating(agent)) {
+                return SendResult.rejected(null, app.getString(R.string.agent_being_updated, Account.nameOf(agent)));
+            }
+            String refusal = OpenRouterSetup.refusal(app, agent, Models.agentDefault(agent));
+            if (refusal != null) return SendResult.rejected(null, refusal);
+            target = h.create(agent, true, Prefs.devMode(app));
+        }
+        h.select(target);
+        String err = h.send(target, trimmed);
+        return err == null ? SendResult.ok(target.id) : SendResult.rejected(target.id, err);
+    }
+
+    /**
+     * Sends a message into an existing chat (or queues it as an instruction if that chat is running).
+     * Returns whether ChatHub really accepted it. Main thread.
+     */
+    static SendResult sendMessage(Context context, String chatId, String text) {
+        if (context == null) return SendResult.rejected(chatId, "No context available.");
+        Context app = context.getApplicationContext();
+        if (app == null) return SendResult.rejected(chatId, "No context available.");
+        String trimmed = safe(text).trim();
+        if (trimmed.isEmpty()) return SendResult.rejected(chatId, "Message is empty.");
+        ChatHub h = hub(app);
+        Sessions.Session s = find(h, chatId);
+        if (s == null) return SendResult.rejected(chatId, "Chat not found.");
+        String err = h.send(s, trimmed);
+        return err == null ? SendResult.ok(s.id) : SendResult.rejected(s.id, err);
+    }
+
+    /** S0-compatible shortcut returning true only when the message was really accepted. Main thread. */
+    static boolean send(Context context, String chatId, String text) {
+        return sendMessage(context, chatId, text).accepted;
+    }
+
+    /** Marks whether a chat screen is currently visible so unread markers stay accurate. Main thread. */
+    static void setViewing(Context context, String chatId, boolean viewing) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s != null) h.setViewing(s, viewing);
+    }
+
+    // ------------------------------------------------------------------ Task controls (main thread)
+
+    /** Returns a Task-screen snapshot for one chat, or null if not found. Main thread. */
+    static TaskInfo task(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null) return null;
+        return toTaskInfo(context.getApplicationContext(), h, s);
+    }
+
+    /** Returns full Details-screen information for one chat, or null if not found. Main thread. */
+    static TaskDetail taskDetail(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null) return null;
+        Context app = context.getApplicationContext();
+        return new TaskDetail(toTaskInfo(app, h, s), stepDetails(app, chatId), failure(app, chatId));
+    }
+
+    /**
+     * Adds an instruction while a task is running (passed on the agent's next step), or sends it as
+     * the next message if idle. Returns whether ChatHub accepted it. Main thread.
+     */
+    static SendResult addInstruction(Context context, String chatId, String text) {
+        if (context == null) return SendResult.rejected(chatId, "No context available.");
+        Context app = context.getApplicationContext();
+        if (app == null) return SendResult.rejected(chatId, "No context available.");
+        String trimmed = safe(text).trim();
+        if (trimmed.isEmpty()) return SendResult.rejected(chatId, "Instruction is empty.");
+        ChatHub h = hub(app);
+        Sessions.Session s = find(h, chatId);
+        if (s == null) return SendResult.rejected(chatId, "Chat not found.");
+        String err = h.addNote(s, trimmed);
+        return err == null ? SendResult.ok(s.id) : SendResult.rejected(s.id, err);
+    }
+
+    /**
+     * Pauses Maya's phone actions globally while a task is running.
+     * Note: Buddy's pause applies to the whole accessibility service, not one chat id. Main thread.
+     */
+    static boolean pause(Context context) {
+        if (context == null) return false;
+        MayaService svc = MayaService.get();
+        if (svc == null) return false;
+        if (svc.paused()) return true;
+        ChatHub h = hub(context);
+        if ((h == null || h.runningCount() == 0) && !svc.controlActive()) return false;
+        svc.pause();
+        return svc.paused();
+    }
+
+    /** Resumes Maya's phone actions globally after a pause. Main thread. */
+    static boolean resume(Context context) {
+        if (context == null) return false;
+        MayaService svc = MayaService.get();
+        if (svc == null || !svc.paused()) return false;
+        svc.resume();
+        return !svc.paused();
+    }
+
+    /** Returns true when Maya's phone actions are currently paused. Main thread. */
+    static boolean isPaused(Context context) {
+        if (context == null) return false;
+        MayaService svc = MayaService.get();
+        return svc != null && svc.paused();
+    }
+
+    /**
+     * Stops a running task (and its team members/helpers if it is a top-level chat).
+     * Returns true only when a running task was stopped. Main thread.
+     */
+    static boolean stop(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null) return false;
+        boolean selfRunning = s.running;
+        boolean childRunning = hasRunningChild(h, s);
+        if (!selfRunning && !childRunning) return false;
+        h.stop(s);
+        return (selfRunning && (!s.running || "stopped".equals(s.outcome)))
+                || (childRunning && !hasRunningChild(h, s));
+    }
+
+    /** Stops every running chat; returns how many chats were running. Main thread. */
+    static int stopAll(Context context) {
+        ChatHub h = hub(context);
+        if (h == null) return 0;
+        int running = h.runningCount();
+        if (running > 0) h.stopAll();
+        return running;
+    }
+
+    /** Continues a chat that was interrupted when Android closed Maya. Main thread. */
+    static SendResult continueTask(Context context, String chatId) {
+        if (context == null) return SendResult.rejected(chatId, "No context available.");
+        Context app = context.getApplicationContext();
+        if (app == null) return SendResult.rejected(chatId, "No context available.");
+        ChatHub h = hub(app);
+        Sessions.Session s = find(h, chatId);
+        if (s == null) return SendResult.rejected(chatId, "Chat not found.");
+        if (!s.interrupted) return SendResult.rejected(s.id, "Task was not interrupted.");
+        String err = h.resume(s);
+        return err == null ? SendResult.ok(s.id) : SendResult.rejected(s.id, err);
+    }
+
+    /** Dismisses the interrupted-task prompt for a chat. Main thread. */
+    static boolean dismissInterrupted(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null || !s.interrupted) return false;
+        h.dismissInterrupted(s);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ Details, Transcript, Failed, Activity, Search
+
+    /** Ordered transcript entries for one chat (oldest first). Main thread. */
+    static List<Message> transcript(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null || s.messages.isEmpty()) return Collections.emptyList();
+        List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
+        List<Message> out = new ArrayList<>(msgs.size());
+        for (int i = 0; i < msgs.size(); i++) {
+            Sessions.Msg m = msgs.get(i);
+            EntryKind kind = entryKind(m.kind);
+            String text = safe(m.text);
+            String plain = plainMessageText(m, kind, text);
+            boolean failed = m.notDone || (m.work != null && m.work.failed);
+            int attachments = m.files.size() + m.linux.size();
+            boolean hasDetails = m.work != null && m.work.visual();
+            long duration = m.work != null && m.work.ms >= 0 ? m.work.ms : m.ranMs;
+            out.add(new Message(i, kind, text, plain, safe(m.fromName), safe(m.to),
+                    failed, m.edited, m.scheduled, m.cut, m.thought != null, safe(m.thought),
+                    m.thoughtMs, attachments, hasDetails, duration, safe(m.ranEnd)));
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    /** Ordered step details for one chat (excluding thinking blocks and note markers). Main thread. */
+    static List<StepDetail> stepDetails(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null || s.messages.isEmpty()) return Collections.emptyList();
+        List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
+        Set<Sessions.Msg> noteLines = noteLinesOf(msgs);
+        List<StepDetail> out = new ArrayList<>();
+        for (int i = 0; i < msgs.size(); i++) {
+            Sessions.Msg m = msgs.get(i);
+            if (m.kind != Bubble.Kind.STEP || m.thought != null || noteLines.contains(m)) continue;
+            Work w = m.work;
+            String title = w != null ? safe(w.title()) : PlainWords.line(safe(m.text));
+            String result = w != null ? safe(w.sub) : "";
+            String plain = w != null ? PlainWords.step(w.tool, title, result).english() : title;
+            File pic = w == null ? null : w.pictureFile();
+            out.add(new StepDetail(i, w == null ? "" : safe(w.tool), title, plain, result,
+                    m.notDone || (w != null && w.failed), w != null && w.running,
+                    w == null ? -1 : w.ms, w == null ? "" : safe(w.file),
+                    pic == null ? "" : pic.getAbsolutePath(), w != null && w.visual()));
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    /**
+     * Reads one extra detail field ("out", "cmd", "diff", "url", "query", etc.) for a step at messageIndex.
+     * Any thread (may read disk if the step's details were offloaded).
+     */
+    static String stepOutput(Context context, String chatId, int messageIndex, String key) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null || key == null || key.isEmpty()) return "";
+        if (messageIndex < 0 || messageIndex >= s.messages.size()) return "";
+        Sessions.Msg m = s.messages.get(messageIndex);
+        return m.work == null ? "" : safe(m.work.detail(key));
+    }
+
+    /**
+     * Reads past runs recorded by {@link StepLog} for a chat, newest first (up to 3 runs, 100 latest steps each).
+     * Any thread (reads disk; prefer a background thread for long runs).
+     */
+    static List<RunRecord> recentRuns(Context context, String chatId) {
+        if (context == null || chatId == null || chatId.trim().isEmpty()) return Collections.emptyList();
+        Context app = context.getApplicationContext();
+        if (app == null) return Collections.emptyList();
+        File[] dirs = StepLog.dir(app, chatId).listFiles();
+        if (dirs == null || dirs.length == 0) return Collections.emptyList();
+        Arrays.sort(dirs, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return b.getName().compareTo(a.getName());
+            }
+        });
+        List<RunRecord> out = new ArrayList<>();
+        for (File dir : dirs) {
+            long start;
+            try {
+                start = Long.parseLong(dir.getName());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            JSONObject meta = readJson(new File(dir, "run.json"));
+            long end = meta == null ? 0 : meta.optLong("end", 0);
+            String outcome = meta == null ? "running" : meta.optString("outcome", "");
+            String agent = meta == null ? "" : meta.optString("agent", "");
+            List<StepRecord> steps = readStepRecords(dir, start);
+            out.add(new RunRecord(start, end, end > start ? end - start : 0, outcome, agent, steps));
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    /** Returns why a chat failed, stopped or was interrupted, or null. Main thread. */
+    static FailureInfo failure(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null) return null;
+        Context app = context.getApplicationContext();
+        List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
+        return classifyFailure(s.id, s.label(), s.running, s.outcome, s.interrupted, s.gaveUp,
+                inputs, s.updated,
+                safeString(app, R.string.hub_interrupted),
+                "The task stopped because something went wrong.",
+                "Stopped before finishing.");
+    }
+
+    /** Returns grouped and sorted running, waiting, done and planned items. Main thread. */
+    static ActivityFeed activity(Context context) {
+        if (context == null) {
+            return new ActivityFeed(Collections.<ActivityItem>emptyList(),
+                    Collections.<ActivityItem>emptyList(),
+                    Collections.<ActivityItem>emptyList(),
+                    Collections.<ActivityItem>emptyList());
+        }
+        Context app = context.getApplicationContext();
+        ChatHub h = hub(app);
+        if (h == null) {
+            return new ActivityFeed(Collections.<ActivityItem>emptyList(),
+                    Collections.<ActivityItem>emptyList(),
+                    Collections.<ActivityItem>emptyList(),
+                    Collections.<ActivityItem>emptyList());
+        }
+        Bubble bubble = bubble();
+        boolean paused = isPaused(app);
+        long now = System.currentTimeMillis();
+
+        List<ActivityItem> running = new ArrayList<>();
+        List<ActivityItem> waiting = new ArrayList<>();
+        List<ActivityItem> done = new ArrayList<>();
+        List<ActivityItem> planned = new ArrayList<>();
+
+        for (WaitingCard card : waitingCards(app)) {
+            waiting.add(new ActivityItem(ActivityKind.WAITING, card.chatId, card.title, card.text,
+                    TaskState.WAITING, 0, false, true, card));
+        }
+
+        for (Sessions.Session s : new ArrayList<>(h.sessions.all)) {
+            if (!s.parent.isEmpty()) continue;
+            boolean isWaiting = bubble != null && bubble.waitingIn(s);
+            List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
+            String outcome = effectiveOutcome(s.outcome, inputs);
+            TaskState state = resolveTaskState(s.running, isWaiting, paused, s.interrupted,
+                    outcome, !s.messages.isEmpty(), s.schedule != null || !s.later.isEmpty());
+            if (s.running) {
+                String sub = currentStepText(true, isWaiting, s.status, inputs);
+                running.add(new ActivityItem(ActivityKind.RUNNING, s.id, s.label(), sub,
+                        state, s.updated, paused, isWaiting, null));
+            } else if (!s.messages.isEmpty() && !s.archived && !s.incognito) {
+                done.add(new ActivityItem(ActivityKind.DONE, s.id, s.label(), lastPreview(s),
+                        state, s.updated, false, false, null));
+            }
+            if (s.schedule != null) {
+                Schedules.Plan plan = s.schedule;
+                long nextAt = plan.paused ? 0 : plan.next(now);
+                String summary = safe(plan.summary(app));
+                planned.add(new ActivityItem(ActivityKind.PLANNED, s.id, s.label(), summary,
+                        TaskState.PLANNED, nextAt, plan.paused, false, null));
+            }
+            for (Schedules.Later later : new ArrayList<>(s.later)) {
+                if (later == null) continue;
+                planned.add(new ActivityItem(ActivityKind.PLANNED, s.id, s.label(), safe(later.text),
+                        TaskState.PLANNED, later.at, false, false, null));
+            }
+        }
+
+        return buildActivityFeed(running, waiting, done, planned);
+    }
+
+    /** Searches non-incognito chats by title and user/assistant messages, newest first. Main thread. */
+    static List<SearchHit> search(Context context, String query) {
+        ChatHub h = hub(context);
+        if (h == null || query == null || query.trim().isEmpty()) return Collections.emptyList();
+        Context app = context.getApplicationContext();
+        Bubble bubble = bubble();
+        boolean paused = isPaused(app);
+        List<SearchDoc> docs = new ArrayList<>();
+        for (Sessions.Session s : new ArrayList<>(h.sessions.all)) {
+            if (s.messages.isEmpty() || s.incognito) continue;
+            List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
+            String outcome = effectiveOutcome(s.outcome, inputs);
+            boolean isWaiting = bubble != null && bubble.waitingIn(s);
+            TaskState state = resolveTaskState(s.running, isWaiting, paused, s.interrupted,
+                    outcome, true, s.schedule != null || !s.later.isEmpty());
+            docs.add(new SearchDoc(s.id, s.label(), s.archived, s.incognito, s.updated, state, inputs));
+        }
+        return searchDocs(docs, query, Locale.getDefault());
+    }
+
+    // ------------------------------------------------------------------ private helpers
+
+    private static ChatHub hub(Context context) {
+        if (context == null) return null;
+        Context app = context.getApplicationContext();
+        if (app == null) return null;
+        return ChatHub.get(app);
+    }
+
+    private static Bubble bubble() {
+        MayaService svc = MayaService.get();
+        return svc == null ? null : svc.bubble();
+    }
+
+    private static Sessions.Session find(ChatHub h, String chatId) {
+        if (h == null || chatId == null || chatId.trim().isEmpty()) return null;
+        return h.sessions.find(chatId);
+    }
+
+    private static String readyAgent(Context app) {
+        String only = SetupState.onlyReady(app);
+        if (only != null) return only;
+        String def = Prefs.backend(app);
+        if (def != null && !def.isEmpty() && SetupState.signedIn(app, def)) return def;
+        for (Account a : Account.ALL) {
+            if (SetupState.signedIn(app, a.agent)) return a.agent;
+        }
+        return null;
+    }
+
+    private static Sessions.Session reusableEmptyChat(Context app, ChatHub h) {
+        Sessions.Session cur = h.sessions.current;
+        if (cur == null || !cur.parent.isEmpty() || cur.incognito || cur.archived || cur.running) return null;
+        if (!cur.messages.isEmpty()) return null;
+        if (!SetupState.signedIn(app, cur.backend)) return null;
+        if (AgentUpdates.updating(cur.backend)) return null;
+        if (OpenRouterSetup.refusal(app, cur.backend, Models.effective(cur)) != null) return null;
+        return cur;
+    }
+
+    private static boolean hasRunningChild(ChatHub h, Sessions.Session parent) {
+        if (h == null || parent == null || !parent.parent.isEmpty()) return false;
+        for (Sessions.Session s : new ArrayList<>(h.sessions.all)) {
+            if (parent.id.equals(s.parent) && s.running) return true;
+        }
+        return false;
+    }
+
+    private static ChatSummary toSummary(Sessions.Session s, Bubble bubble, boolean paused) {
+        boolean isWaiting = bubble != null && bubble.waitingIn(s);
+        List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
+        String outcome = effectiveOutcome(s.outcome, inputs);
+        TaskState state = resolveTaskState(s.running, isWaiting, paused, s.interrupted,
+                outcome, !s.messages.isEmpty(), s.schedule != null || !s.later.isEmpty());
+        return new ChatSummary(s.id, s.label(), s.backend, s.brainName(), Models.shownModel(s),
+                state, lastPreview(s), s.running, isWaiting, s.unread, s.pinned, s.archived,
+                s.incognito, s.updated, s.messages.size());
+    }
+
+    private static TaskInfo toTaskInfo(Context app, ChatHub h, Sessions.Session s) {
+        Bubble bubble = bubble();
+        boolean isWaiting = bubble != null && bubble.waitingIn(s);
+        boolean paused = isPaused(app);
+        List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
+        String outcome = effectiveOutcome(s.outcome, inputs);
+        TaskState state = resolveTaskState(s.running, isWaiting, paused, s.interrupted,
+                outcome, !s.messages.isEmpty(), s.schedule != null || !s.later.isEmpty());
+        int cardCount = 0;
+        if (bubble != null) {
+            for (String[] raw : bubble.openCards()) {
+                if (raw != null && raw.length > 0 && s.id.equals(raw[0])) cardCount++;
+            }
+        }
+        long elapsed = 0;
+        if (s.running && s.runFrom > 0) {
+            elapsed = Math.max(0, SystemClock.elapsedRealtime() - s.runFrom);
+        } else {
+            for (int i = s.messages.size() - 1; i >= 0; i--) {
+                Sessions.Msg m = s.messages.get(i);
+                if (m.kind == Bubble.Kind.USER) break;
+                if (m.kind == Bubble.Kind.STEP && m.ranMs > 0) {
+                    elapsed = m.ranMs;
+                    break;
+                }
+            }
+        }
+        FailureInfo fail = classifyFailure(s.id, s.label(), s.running, s.outcome, s.interrupted,
+                s.gaveUp, inputs, s.updated,
+                safeString(app, R.string.hub_interrupted),
+                "The task stopped because something went wrong.",
+                "Stopped before finishing.");
+        return new TaskInfo(s.id, s.label(), state, s.running, paused, s.interrupted,
+                currentStepText(s.running, isWaiting, s.status, inputs),
+                stepsDoneText(inputs), cardCount, s.brainName(), Models.shownModel(s),
+                s.runStartedAt, elapsed, s.updated, fail == null ? "" : fail.reason);
+    }
+
+    private static List<MsgInput> toMsgInputs(List<Sessions.Msg> msgs) {
+        Set<Sessions.Msg> noteLines = noteLinesOf(msgs);
+        List<MsgInput> out = new ArrayList<>(msgs.size());
+        for (Sessions.Msg m : msgs) {
+            if (m == null) continue;
+            out.add(new MsgInput(entryKind(m.kind), safe(m.text), m.cut, m.notDone,
+                    m.thought != null, noteLines.contains(m), m.work != null && m.work.running,
+                    safe(m.ranEnd)));
+        }
+        return out;
+    }
+
+    private static Set<Sessions.Msg> noteLinesOf(List<Sessions.Msg> msgs) {
+        Set<Sessions.Msg> set = Collections.newSetFromMap(new IdentityHashMap<Sessions.Msg, Boolean>());
+        for (Sessions.Msg m : msgs) {
+            if (m != null && m.noteLine != null) set.add(m.noteLine);
+        }
+        return set;
+    }
+
+    private static EntryKind entryKind(Bubble.Kind kind) {
+        if (kind == null) return EntryKind.NOTE;
+        switch (kind) {
+            case USER: return EntryKind.USER;
+            case MAYA: return EntryKind.MAYA;
+            case STEP: return EntryKind.STEP;
+            case ERROR: return EntryKind.ERROR;
+            default: return EntryKind.NOTE;
+        }
+    }
+
+    private static String plainMessageText(Sessions.Msg m, EntryKind kind, String text) {
+        if (kind == EntryKind.STEP) {
+            if (m.thought != null) return safe(m.thought);
+            if (m.work != null) return PlainWords.step(m.work.tool, m.work.title(), m.work.sub).english();
+            return PlainWords.line(text);
+        }
+        if (kind == EntryKind.ERROR) {
+            return PlainWords.line(text);
+        }
+        return text;
+    }
+
+    private static String lastPreview(Sessions.Session s) {
+        List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
+        for (int i = msgs.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = msgs.get(i);
+            if ((m.kind == Bubble.Kind.MAYA || m.kind == Bubble.Kind.USER) && !safe(m.preview()).isEmpty()) {
+                return m.preview().replace('\n', ' ').trim();
+            }
+        }
+        return "";
+    }
+
+    private static String latestErrorSinceUser(List<MsgInput> messages) {
+        if (messages == null) return "";
+        String anyError = "";
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MsgInput m = messages.get(i);
+            if (m == null) continue;
+            if (m.kind == EntryKind.USER) break;
+            if (m.kind == EntryKind.ERROR && !m.text.trim().isEmpty()) {
+                if (m.cut) return m.text.trim();
+                if (anyError.isEmpty()) anyError = m.text.trim();
+            }
+        }
+        return anyError;
+    }
+
+    private static String latestStepText(List<MsgInput> messages, String fallback) {
+        if (messages != null) {
+            for (int i = messages.size() - 1; i >= 0; i--) {
+                MsgInput m = messages.get(i);
+                if (m != null && m.kind == EntryKind.STEP && !m.isThought && !m.text.trim().isEmpty()) {
+                    return m.text.trim();
+                }
+            }
+        }
+        return safe(fallback);
+    }
+
+    private static String firstLine(String text) {
+        String clean = PlainWords.line(safe(text)).trim();
+        int nl = clean.indexOf('\n');
+        if (nl > 0) clean = clean.substring(0, nl).trim();
+        return clean.length() > 160 ? clean.substring(0, 159) + "…" : clean;
+    }
+
+    private static List<StepRecord> readStepRecords(File dir, long start) {
+        File f = new File(dir, "steps.jsonl");
+        if (!f.isFile()) return Collections.emptyList();
+        List<StepRecord> all = new ArrayList<>();
+        try {
+            String raw = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            for (String line : raw.split("\n")) {
+                if (line.trim().isEmpty()) continue;
+                try {
+                    JSONObject o = new JSONObject(line);
+                    int n = o.optInt("n");
+                    long t = o.optLong("t");
+                    File shot = new File(dir, n + ".jpg");
+                    all.add(new StepRecord(n, t, Math.max(0, t - start),
+                            PlainWords.line(o.optString("label")),
+                            o.optString("result"),
+                            shot.isFile() ? shot.getAbsolutePath() : ""));
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Exception ignored) {
+            return Collections.emptyList();
+        }
+        if (all.size() <= 100) return Collections.unmodifiableList(all);
+        return Collections.unmodifiableList(new ArrayList<>(all.subList(all.size() - 100, all.size())));
+    }
+
+    private static JSONObject readJson(File f) {
+        if (!f.isFile()) return null;
+        try {
+            return new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String safeString(Context app, int id) {
+        if (app == null) return "";
+        try {
+            return safe(app.getString(id));
+        } catch (RuntimeException ignored) {
+            return "";
+        }
+    }
+
+    private static String safe(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static <T> List<T> unmodifiableCopy(List<T> src) {
+        if (src == null || src.isEmpty()) return Collections.emptyList();
+        return Collections.unmodifiableList(new ArrayList<>(src));
     }
 }
