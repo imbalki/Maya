@@ -10,7 +10,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -74,7 +77,8 @@ public class LinuxAdbTest {
         File alpine = new File(files, "linux/alpine");
         File adb = Linux.adbHome(files);
         write(new File(alpine, "usr/bin/adb"), "adb-bin");
-        write(new File(alpine, "root/.android/adbkey"), "SECRET-KEY");
+        String key = validKey();
+        write(new File(alpine, "root/.android/adbkey"), key);
         write(new File(alpine, "root/.android/adbkey.pub"), "PUBLIC");
 
         assertEquals(null, Linux.isolateAdb(alpine, adb));
@@ -83,7 +87,7 @@ public class LinuxAdbTest {
         File privateKey = new File(new File(adb, ".android"), "adbkey");
         assertTrue(Linux.adbReady(adb));
         assertEquals("adb-bin", read(privateBin));
-        assertEquals("SECRET-KEY", read(privateKey));
+        assertEquals(key, read(privateKey));
         assertEquals("PUBLIC", read(new File(new File(adb, ".android"), "adbkey.pub")));
         assertFalse("Alpine must not keep adb", new File(alpine, "usr/bin/adb").exists());
         assertFalse("Alpine must not keep the pairing key",
@@ -97,10 +101,10 @@ public class LinuxAdbTest {
         File alpine = new File(files, "linux/alpine");
         File adb = Linux.adbHome(files);
         write(new File(new File(adb, "bin"), "adb"), "private-adb");
-        String privateKey = validKey("PRIVATE");
+        String privateKey = validKey();
         write(new File(new File(adb, ".android"), "adbkey"), privateKey);
         write(new File(alpine, "usr/bin/adb"), "old-alpine-adb");
-        write(new File(alpine, "root/.android/adbkey"), validKey("ALPINE"));
+        write(new File(alpine, "root/.android/adbkey"), validKey());
 
         assertEquals(null, Linux.isolateAdb(alpine, adb));
 
@@ -116,12 +120,13 @@ public class LinuxAdbTest {
         File alpine = new File(files, "linux/alpine");
         File adb = Linux.adbHome(files);
         File dest = new File(new File(adb, ".android"), "adbkey");
-        write(new File(alpine, "root/.android/adbkey"), "SECRET-KEY");
-        write(dest, "SEC"); // leftover from a crash mid-copy; not trusted because it exists
+        String key = validKey();
+        write(new File(alpine, "root/.android/adbkey"), key);
+        write(dest, key.substring(0, Math.min(12, key.length()))); // leftover from a crash mid-copy; not trusted because it exists
 
         assertEquals(null, Linux.isolateAdb(alpine, adb));
 
-        assertEquals("SECRET-KEY", read(dest));
+        assertEquals(key, read(dest));
         assertFalse(new File(alpine, "root/.android/adbkey").exists());
         assertFalse(new File(dest.getParent(), "adbkey.tmp").exists());
     }
@@ -132,12 +137,13 @@ public class LinuxAdbTest {
         File alpine = new File(files, "linux/alpine");
         File adb = Linux.adbHome(files);
         File dest = new File(new File(adb, ".android"), "adbkey");
-        write(new File(alpine, "root/.android/adbkey"), "SECRET-KEY");
+        String key = validKey();
+        write(new File(alpine, "root/.android/adbkey"), key);
         write(new File(dest.getParent(), "adbkey.tmp"), "SEC");
 
         assertEquals(null, Linux.isolateAdb(alpine, adb));
 
-        assertEquals("SECRET-KEY", read(dest));
+        assertEquals(key, read(dest));
         assertFalse(new File(dest.getParent(), "adbkey.tmp").exists());
         assertFalse(new File(alpine, "root/.android/adbkey").exists());
     }
@@ -148,8 +154,8 @@ public class LinuxAdbTest {
         File alpine = new File(files, "linux/alpine");
         File adb = Linux.adbHome(files);
         File dest = new File(new File(adb, ".android"), "adbkey");
-        String privateKey = validKey("PRIVATE");
-        String alpineKey = validKey("ALPINE");
+        String privateKey = validKey();
+        String alpineKey = validKey();
         write(dest, privateKey);
         write(new File(alpine, "root/.android/adbkey"), alpineKey);
 
@@ -170,7 +176,7 @@ public class LinuxAdbTest {
         File adb = Linux.adbHome(files);
         File dest = new File(new File(adb, ".android"), "adbkey");
         write(dest, "WORKING-KEY");
-        String alpineKey = validKey("ALPINE");
+        String alpineKey = validKey();
         write(new File(alpine, "root/.android/adbkey"), alpineKey);
 
         assertEquals(null, Linux.isolateAdb(alpine, adb));
@@ -211,6 +217,11 @@ public class LinuxAdbTest {
         assertEquals("Restart the phone: Maya's old pairing server is still running.", Linux.ADB_STILL_RUNNING);
         assertFalse(Linux.ADB_STILL_RUNNING.contains("\n"));
         assertEquals(-1, Linux.ADB_STILL_RUNNING.toLowerCase().indexOf("adbkey"));
+        assertEquals("Maya could not tell whether the old pairing server is still running. Open Maya again in a moment.",
+                Linux.ADB_UNREADABLE);
+        assertFalse(Linux.ADB_UNREADABLE.toLowerCase().contains("restart the phone"));
+        assertEquals(-1, Linux.ADB_UNREADABLE.toLowerCase().indexOf("adbkey"));
+        assertEquals("Pair the phone again: Maya could not find a working pairing key.", Linux.PAIR_AGAIN);
     }
 
     @Test
@@ -238,6 +249,7 @@ public class LinuxAdbTest {
         assertFalse("the leftover method was removed; afterUpdate must call stopMayaAdb",
                 src.contains("stopLeftoverAdbServer"));
         assertTrue(src.contains("stopMayaAdb()"));
+        assertTrue("afterUpdate must show the same sentence to the person", src.contains("tellAdb"));
     }
 
     @Test
@@ -278,10 +290,100 @@ public class LinuxAdbTest {
         return new String(b, StandardCharsets.UTF_8);
     }
 
-    private static String validKey(String tag) {
+    @Test
+    public void markerWordsAreNotAValidKey() throws Exception {
+        File fake = tmp.newFile("fake.pem");
         StringBuilder b = new StringBuilder("-----BEGIN PRIVATE KEY-----\n");
-        while (b.length() < 280) b.append(tag).append('\n');
+        while (b.length() < 280) b.append("PRIVATE\n");
         b.append("-----END PRIVATE KEY-----\n");
-        return b.toString();
+        write(fake, b.toString());
+        assertFalse(Linux.completeValidKey(fake));
+        File shortFile = tmp.newFile("short.bin");
+        write(shortFile, "x");
+        assertFalse(Linux.completeValidKey(shortFile));
+        File real = tmp.newFile("real.pem");
+        write(real, validKey());
+        assertTrue(Linux.completeValidKey(real));
+    }
+
+    @Test
+    public void neitherValidKeyAsksToPairAgainAndLeavesAlpineEmpty() throws Exception {
+        File files = tmp.getRoot();
+        File alpine = new File(files, "linux/alpine");
+        File adb = Linux.adbHome(files);
+        File dest = new File(new File(adb, ".android"), "adbkey");
+        write(dest, "WORKING-KEY");
+        write(new File(alpine, "root/.android/adbkey"), "ALPINE-JUNK");
+        assertEquals(Linux.PAIR_AGAIN, Linux.isolateAdb(alpine, adb));
+        assertFalse(new File(alpine, "root/.android/adbkey").exists());
+    }
+
+    @Test
+    public void retryAfterMidFailureFindsTheMovedCopy() throws Exception {
+        File files = tmp.getRoot();
+        File alpine = new File(files, "linux/alpine");
+        File adb = Linux.adbHome(files);
+        File dest = new File(new File(adb, ".android"), "adbkey");
+        dest.getParentFile().mkdirs();
+        String key = validKey();
+        write(new File(dest.getParent(), "adbkey.moved"), key);
+        write(dest, "WORKING-KEY");
+        assertEquals(null, Linux.isolateAdb(alpine, adb));
+        assertEquals(key, read(dest));
+        assertTrue(Linux.completeValidKey(dest));
+    }
+
+    @Test
+    public void lookMayaAdbHasThreeAnswers() throws Exception {
+        File empty = tmp.newFolder("empty-proc");
+        assertEquals(Linux.AdbLook.NONE, Linux.lookMayaAdb(1000, empty));
+        File notDir = tmp.newFile("not-a-proc");
+        assertEquals(Linux.AdbLook.UNKNOWN, Linux.lookMayaAdb(1000, notDir));
+        assertEquals(Linux.ADB_UNREADABLE, Linux.stopMayaAdb(1000, notDir));
+
+        File proc = tmp.newFolder("proc");
+        File other = new File(proc, "22");
+        other.mkdirs();
+        write(new File(other, "status"), "Name:\tadb\nUid:\t2000\t2000\t2000\t2000\n");
+        write(new File(other, "cmdline"), "adb");
+        assertEquals(Linux.AdbLook.NONE, Linux.lookMayaAdb(1000, proc));
+
+        File ours = new File(proc, "33");
+        ours.mkdirs();
+        write(new File(ours, "status"), "Name:\tadb\nUid:\t1000\t1000\t1000\t1000\n");
+        write(new File(ours, "cmdline"), "adb fork-server server");
+        assertEquals(Linux.AdbLook.FOUND, Linux.lookMayaAdb(1000, proc));
+
+        File unread = tmp.newFolder("unread-proc");
+        File live = new File(unread, "44");
+        live.mkdirs();
+        write(new File(live, "cmdline"), "adb");
+        assertEquals(Linux.AdbLook.UNKNOWN, Linux.lookMayaAdb(1000, unread));
+    }
+
+    @Test
+    public void vanishedProcessDuringLookIsGone() throws Exception {
+        File proc = tmp.newFolder("gone-proc");
+        File pid = new File(proc, "55");
+        pid.mkdirs();
+        write(new File(pid, "status"), "Name:\tadb\nUid:\t1000\t1000\t1000\t1000\n");
+        write(new File(pid, "cmdline"), "adb");
+        deleteTree(pid);
+        assertEquals(Linux.AdbLook.NONE, Linux.lookMayaAdb(1000, proc));
+        assertEquals(null, Linux.stopMayaAdb(1000, proc));
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        f.delete();
+    }
+
+    private static String validKey() throws Exception {
+        KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");
+        g.initialize(1024);
+        KeyPair pair = g.generateKeyPair();
+        String b64 = Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(pair.getPrivate().getEncoded());
+        return "-----BEGIN PRIVATE KEY-----\n" + b64 + "\n-----END PRIVATE KEY-----\n";
     }
 }

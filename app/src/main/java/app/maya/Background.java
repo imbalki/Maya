@@ -938,16 +938,33 @@ final class Background {
         // Move the pairing key out of Alpine before any Linux process; then stop a leftover adb server so it
         // cannot keep the key in memory or serve the AI. An older helper is replaced by handOver.
         String moved = Linux.isolateAdb(c);
-        if (moved != null) return;
+        if (moved != null) {
+            tellAdb(c, moved, true);
+            return;
+        }
         if (!setUp(c)) return;
         new Thread(() -> {
             synchronized (starting) {
-                // Only Maya's own leftover adb is stopped. If it cannot be stopped, do not start
-                // the helper (or later the AI's Linux); the person is told to restart the phone.
-                if (Linux.stopMayaAdb() != null) return;
+                // Only Maya's own leftover adb is stopped. If the look could not tell, do not start
+                // the helper (or later the AI's Linux). The same sentence reaches the person once.
+                String stop = Linux.stopMayaAdb();
+                if (stop != null) {
+                    tellAdb(c, stop, stop.equals(Linux.PAIR_AGAIN) || stop.equals(Linux.KEY_UNSAFE));
+                    return;
+                }
                 if (!alive(c)) handOver(c);
             }
         }, "helper-handover").start();
+    }
+
+    static void tellAdb(Context c, String sentence, boolean pair) {
+        if (sentence == null || sentence.isEmpty()) return;
+        Prefs.setBackgroundWhy(c, sentence, pair);
+        try {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                    android.widget.Toast.makeText(c, sentence, android.widget.Toast.LENGTH_LONG).show());
+        } catch (Exception ignored) {
+        }
     }
 
     private static String launch(Context c, List<Integer> ports) {
