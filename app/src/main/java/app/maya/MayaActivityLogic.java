@@ -115,7 +115,7 @@ final class MayaActivityLogic {
     }
 
     enum Section {
-        WAITING, RUNNING, PLANNED, DONE
+        WAITING, RUNNING, PLANNED, DONE, RECENT
     }
 
     static int sectionRes(Section section) {
@@ -124,13 +124,15 @@ final class MayaActivityLogic {
             case WAITING: return R.string.maya_activity_section_waiting;
             case RUNNING: return R.string.maya_activity_section_running;
             case PLANNED: return R.string.maya_activity_section_planned;
+            case RECENT: return R.string.maya_activity_section_recent;
             default: return R.string.maya_activity_section_done;
         }
     }
 
     /**
-     * Builds the flat row list in the required order: waiting for you, running, planned, done.
-     * Null feed or a completely empty feed return an empty list so the caller shows ActivityEmpty.
+     * Builds the flat row list: waiting for you, running, planned, done, then recent in All. Done holds
+     * only tasks whose state is genuinely DONE; other history goes to Recent. Null or empty feeds return
+     * an empty list so the caller shows ActivityEmpty.
      */
     static List<Row> rows(MayaChats.ActivityFeed feed, Filter filter, Set<String> privateChatIds) {
         if (feed == null || feed.isEmpty()) return Collections.emptyList();
@@ -138,14 +140,36 @@ final class MayaActivityLogic {
         boolean all = f == Filter.ALL;
         List<Row> out = new ArrayList<>();
 
-        // Waiting chats already have a waiting card row, so skip a duplicate running row for them.
+        List<MayaChats.ActivityItem> waitingItems = new ArrayList<>();
         Set<String> waitingChatIds = new HashSet<>();
         for (MayaChats.ActivityItem item : feed.waiting) {
-            if (item != null && item.chatId != null && !item.chatId.isEmpty()) waitingChatIds.add(item.chatId);
+            if (item == null) continue;
+            waitingItems.add(item);
+            if (item.chatId != null && !item.chatId.isEmpty()) waitingChatIds.add(item.chatId);
+        }
+
+        List<MayaChats.ActivityItem> doneItems = new ArrayList<>();
+        List<MayaChats.ActivityItem> recentItems = new ArrayList<>();
+        for (MayaChats.ActivityItem item : feed.done) {
+            if (item == null) continue;
+            MayaTaskLogic.Badge badge = badgeForItem(item, Section.RECENT);
+            if (badge == MayaTaskLogic.Badge.DONE) {
+                doneItems.add(item);
+            } else if (badge == MayaTaskLogic.Badge.WAITING) {
+                // Waiting tasks always stay under Waiting for you, never under Done or Recent.
+                boolean duplicate = item.chatId != null && !item.chatId.isEmpty()
+                        && waitingChatIds.contains(item.chatId);
+                if (!duplicate) {
+                    waitingItems.add(item);
+                    if (item.chatId != null && !item.chatId.isEmpty()) waitingChatIds.add(item.chatId);
+                }
+            } else {
+                recentItems.add(item);
+            }
         }
 
         if (all || f == Filter.WAITING) {
-            addWaiting(out, feed.waiting, privateChatIds);
+            addWaiting(out, waitingItems);
         }
         if (all) {
             addItems(out, feed.running, Section.RUNNING, privateChatIds, waitingChatIds);
@@ -154,7 +178,10 @@ final class MayaActivityLogic {
             addItems(out, feed.planned, Section.PLANNED, privateChatIds, null);
         }
         if (all || f == Filter.DONE) {
-            addItems(out, feed.done, Section.DONE, privateChatIds, null);
+            addItems(out, doneItems, Section.DONE, privateChatIds, null);
+        }
+        if (all) {
+            addItems(out, recentItems, Section.RECENT, privateChatIds, null);
         }
         if (out.isEmpty()) {
             out.add(emptyRow(f));
@@ -162,8 +189,7 @@ final class MayaActivityLogic {
         return out;
     }
 
-    private static void addWaiting(List<Row> out, List<MayaChats.ActivityItem> items,
-                                   Set<String> privateChatIds) {
+    private static void addWaiting(List<Row> out, List<MayaChats.ActivityItem> items) {
         List<MayaChats.ActivityItem> kept = new ArrayList<>();
         if (items != null) {
             for (MayaChats.ActivityItem item : items) {
@@ -193,9 +219,7 @@ final class MayaActivityLogic {
             }
         }
         if (kept.isEmpty()) return;
-        int titleRes = section == Section.DONE && !onlyDone(kept)
-                ? R.string.maya_activity_section_recent : sectionRes(section);
-        out.add(sectionRow(titleRes));
+        out.add(sectionRow(sectionRes(section)));
         for (int i = 0; i < kept.size(); i++) {
             MayaChats.ActivityItem item = kept.get(i);
             boolean priv = isPrivateId(privateChatIds, item.chatId);
@@ -203,13 +227,6 @@ final class MayaActivityLogic {
             out.add(new Row(RowKind.ITEM, item, priv, 0, 0, badge, statusLabelRes(badge),
                     iconFor(badge), tileFor(badge), i == 0, i == kept.size() - 1, false, actionFor(item)));
         }
-    }
-
-    private static boolean onlyDone(List<MayaChats.ActivityItem> items) {
-        for (MayaChats.ActivityItem item : items) {
-            if (badgeForItem(item, Section.DONE) != MayaTaskLogic.Badge.DONE) return false;
-        }
-        return !items.isEmpty();
     }
 
     private static Row sectionRow(int titleRes) {

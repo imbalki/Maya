@@ -391,7 +391,7 @@ public class MayaActivityLogicTest {
     }
 
     @Test
-    public void nonDoneStatesNeverSitUnderDoneWithADoneIcon() {
+    public void doneFilterHoldsOnlyDoneAndAllShowsOtherHistoryUnderRecent() {
         MayaChats.TaskState[] nonDone = {MayaChats.TaskState.UNKNOWN, MayaChats.TaskState.PAUSED,
                 MayaChats.TaskState.STOPPED, MayaChats.TaskState.FAILED, MayaChats.TaskState.INTERRUPTED};
         int doneIcon = MayaActivityLogic.iconFor(MayaTaskLogic.Badge.DONE);
@@ -402,53 +402,93 @@ public class MayaActivityLogicTest {
             MayaChats.ActivityFeed onlyThis = feed(Collections.<MayaChats.ActivityItem>emptyList(),
                     Collections.<MayaChats.ActivityItem>emptyList(), Collections.singletonList(it),
                     Collections.<MayaChats.ActivityItem>emptyList());
+
+            // In All, every non-DONE history state sits under Recent with its own true words and icon.
             List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(onlyThis,
-                    MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+                    MayaActivityLogic.Filter.ALL, Collections.<String>emptySet());
             assertEquals(2, rows.size());
             MayaActivityLogic.Row section = rows.get(0);
             assertEquals(MayaActivityLogic.RowKind.SECTION, section.kind);
-            assertNotEquals("Non-done state under a Done heading: " + state,
-                    R.string.maya_activity_section_done, section.titleRes);
             assertEquals(R.string.maya_activity_section_recent, section.titleRes);
             MayaActivityLogic.Row row = rows.get(1);
             assertEquals(MayaActivityLogic.RowKind.ITEM, row.kind);
             assertNotEquals("Badge must not be Done for " + state, MayaTaskLogic.Badge.DONE, row.badge);
+            assertEquals(MayaActivityLogic.statusLabelRes(row.badge), row.statusRes);
+            assertEquals(MayaActivityLogic.iconFor(row.badge), row.iconRes);
+            assertEquals(MayaActivityLogic.tileFor(row.badge), row.tile);
             assertNotEquals("Status must not be Done for " + state,
                     R.string.maya_activity_status_done, row.statusRes);
             assertNotEquals("Icon must not be the done icon for " + state, doneIcon, row.iconRes);
             assertNotEquals("Tile must not be the done tile for " + state, doneTile, row.tile);
+
+            // The Done filter no longer includes any non-DONE task; it shows its own true empty text.
+            List<MayaActivityLogic.Row> doneRows = MayaActivityLogic.rows(onlyThis,
+                    MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+            assertEquals(1, doneRows.size());
+            assertEquals(MayaActivityLogic.RowKind.EMPTY, doneRows.get(0).kind);
+            assertEquals(R.string.maya_activity_empty_done_title, doneRows.get(0).titleRes);
+            assertEquals(R.string.maya_activity_empty_done_body, doneRows.get(0).bodyRes);
         }
 
-        // Only truly done rows keep the Done heading and the done icon.
+        // Only truly done rows sit under Done and in the Done filter, with the done icon.
         MayaChats.ActivityItem doneItem = item(MayaChats.ActivityKind.DONE, "d2", "Task", "",
                 MayaChats.TaskState.DONE, 10L, false, false, null);
         MayaChats.ActivityFeed allDone = feed(Collections.<MayaChats.ActivityItem>emptyList(),
                 Collections.<MayaChats.ActivityItem>emptyList(), Collections.singletonList(doneItem),
                 Collections.<MayaChats.ActivityItem>emptyList());
+        List<MayaActivityLogic.Row> doneAllRows = MayaActivityLogic.rows(allDone,
+                MayaActivityLogic.Filter.ALL, Collections.<String>emptySet());
+        assertEquals(2, doneAllRows.size());
+        assertEquals(R.string.maya_activity_section_done, doneAllRows.get(0).titleRes);
+        assertEquals(MayaTaskLogic.Badge.DONE, doneAllRows.get(1).badge);
+        assertEquals(R.string.maya_activity_status_done, doneAllRows.get(1).statusRes);
+        assertEquals(doneIcon, doneAllRows.get(1).iconRes);
+        assertEquals(doneTile, doneAllRows.get(1).tile);
         List<MayaActivityLogic.Row> doneRows = MayaActivityLogic.rows(allDone,
                 MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+        assertEquals(2, doneRows.size());
         assertEquals(R.string.maya_activity_section_done, doneRows.get(0).titleRes);
-        assertEquals(MayaTaskLogic.Badge.DONE, doneRows.get(1).badge);
-        assertEquals(R.string.maya_activity_status_done, doneRows.get(1).statusRes);
-        assertEquals(doneIcon, doneRows.get(1).iconRes);
-        assertEquals(doneTile, doneRows.get(1).tile);
+        assertEquals("d2", doneRows.get(1).item.chatId);
 
-        // A mixed bucket is headed Recent, with each row keeping its own truthful status and icon.
+        // Mixed history: All has Done then Recent; the Done filter contains only the done row.
         MayaChats.ActivityItem failedItem = item(MayaChats.ActivityKind.DONE, "d3", "Failed", "",
                 MayaChats.TaskState.FAILED, 9L, false, false, null);
         MayaChats.ActivityFeed mixed = feed(Collections.<MayaChats.ActivityItem>emptyList(),
                 Collections.<MayaChats.ActivityItem>emptyList(), Arrays.asList(doneItem, failedItem),
                 Collections.<MayaChats.ActivityItem>emptyList());
         List<MayaActivityLogic.Row> mixedRows = MayaActivityLogic.rows(mixed,
+                MayaActivityLogic.Filter.ALL, Collections.<String>emptySet());
+        List<MayaActivityLogic.Row> mixedSections = onlySections(mixedRows);
+        assertEquals(2, mixedSections.size());
+        assertEquals(R.string.maya_activity_section_done, mixedSections.get(0).titleRes);
+        assertEquals(R.string.maya_activity_section_recent, mixedSections.get(1).titleRes);
+        List<MayaActivityLogic.Row> mixedItems = onlyItems(mixedRows);
+        assertEquals("d2", mixedItems.get(0).item.chatId);
+        assertEquals("d3", mixedItems.get(1).item.chatId);
+        List<MayaActivityLogic.Row> mixedDoneRows = MayaActivityLogic.rows(mixed,
                 MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
-        assertEquals(R.string.maya_activity_section_recent, mixedRows.get(0).titleRes);
-        for (MayaActivityLogic.Row row : mixedRows) {
-            if (row.kind != MayaActivityLogic.RowKind.ITEM) continue;
-            if (MayaChats.TaskState.FAILED == row.item.state) {
-                assertNotEquals(R.string.maya_activity_status_done, row.statusRes);
-                assertNotEquals(doneIcon, row.iconRes);
-            }
-        }
+        assertEquals(2, mixedDoneRows.size());
+        assertEquals(R.string.maya_activity_section_done, mixedDoneRows.get(0).titleRes);
+        assertEquals("d2", onlyItems(mixedDoneRows).get(0).item.chatId);
+
+        // A waiting task in history stays under Waiting for you, never under Done or Recent.
+        MayaChats.ActivityItem waitingHistory = item(MayaChats.ActivityKind.DONE, "w9", "Waiting task",
+                "", MayaChats.TaskState.WAITING, 7L, false, true, null);
+        MayaChats.ActivityFeed waitingFeed = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList(), Collections.singletonList(waitingHistory),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        List<MayaActivityLogic.Row> waitingRows = MayaActivityLogic.rows(waitingFeed,
+                MayaActivityLogic.Filter.ALL, Collections.<String>emptySet());
+        assertEquals(2, waitingRows.size());
+        assertEquals(R.string.maya_activity_section_waiting, waitingRows.get(0).titleRes);
+        assertEquals(MayaActivityLogic.RowKind.WAITING_CARD, waitingRows.get(1).kind);
+        assertEquals("w9", waitingRows.get(1).item.chatId);
+        assertEquals(MayaActivityLogic.Action.OPEN_TASK, waitingRows.get(1).action);
+        List<MayaActivityLogic.Row> noDoneRows = MayaActivityLogic.rows(waitingFeed,
+                MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+        assertEquals(1, noDoneRows.size());
+        assertEquals(MayaActivityLogic.RowKind.EMPTY, noDoneRows.get(0).kind);
+        assertEquals(R.string.maya_activity_empty_done_title, noDoneRows.get(0).titleRes);
     }
 
     @Test
