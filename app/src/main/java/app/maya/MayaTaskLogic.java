@@ -421,6 +421,131 @@ final class MayaTaskLogic {
 
     static final DraftMemory PRIVATE_DRAFTS = new DraftMemory();
 
+    /**
+     * Gates Watch picture loads off the main thread. A privacy change or a newer load invalidates
+     * older tokens, so a worker can recheck immediately before each history read and picture decode.
+     */
+    static final class WatchLoadGate {
+        private final java.util.concurrent.atomic.AtomicInteger seq =
+                new java.util.concurrent.atomic.AtomicInteger();
+        private volatile boolean privateChat = true;
+
+        /** Updates the latest known/private answer; turning private invalidates work already started. */
+        void setPrivate(boolean isPrivate) {
+            if (isPrivate && !privateChat) seq.incrementAndGet();
+            privateChat = isPrivate;
+        }
+
+        boolean isPrivateNow() {
+            return privateChat;
+        }
+
+        /** Starts a new load and invalidates every older token. */
+        int startLoad() {
+            return seq.incrementAndGet();
+        }
+
+        /** Invalidates in-flight work, such as clearing a hidden picture. */
+        void invalidate() {
+            seq.incrementAndGet();
+        }
+
+        /** Worker check: current token, confirmed non-private chat and not interrupted/cancelled. */
+        boolean canLoad(int token) {
+            return !privateChat && token == seq.get() && !Thread.currentThread().isInterrupted();
+        }
+
+        /** Result check on the main thread: current token and still confirmed non-private. */
+        boolean isCurrent(int token) {
+            return !privateChat && token == seq.get();
+        }
+    }
+
+    /**
+     * Draft lifecycle for one message box. Keeps private/unknown text in {@link #PRIVATE_DRAFTS} only
+     * while a real dialog is open, restores it before a recreated dialog reopens, and never writes
+     * private words to saved instance state.
+     */
+    static final class DialogDraft {
+        private boolean open;
+        private String text = "";
+        private String restored = null;
+
+        /** Restores the dialog-open flag and, for known non-private chats only, saved draft text. */
+        void restore(boolean wasOpen, String savedText) {
+            open = wasOpen;
+            text = "";
+            restored = savedText;
+        }
+
+        boolean isOpen() {
+            return open;
+        }
+
+        String text() {
+            return text == null ? "" : text;
+        }
+
+        /** Saved-state draft for this chat, or null when the chat must not write one there. */
+        String savedText(boolean chatKnown, boolean isPrivate) {
+            return MayaTaskLogic.draftForSavedState(chatKnown, isPrivate, text);
+        }
+
+        boolean shouldReopen(boolean chatKnown) {
+            return MayaTaskLogic.dialogShouldReopen(open, chatKnown);
+        }
+
+        /**
+         * Refreshes private memory from the latest chat privacy answer. Private or unknown drafts are
+         * written only while a real dialog is open; otherwise the memory draft is read back first so
+         * an empty recreated field cannot erase it. Public chats keep no private memory draft.
+         */
+        void sync(String key, boolean chatKnown, boolean isPrivate, boolean liveDialog) {
+            if (!open) return;
+            if (draftSavedInSavedState(chatKnown, isPrivate)) {
+                PRIVATE_DRAFTS.remove(key);
+                return;
+            }
+            if (liveDialog) {
+                PRIVATE_DRAFTS.put(key, text);
+            } else {
+                String stored = PRIVATE_DRAFTS.get(key);
+                if (stored != null) text = stored;
+            }
+        }
+
+        /** Records a real dialog opening and returns its starting text. */
+        String openDialog(String initialText, String key, boolean chatKnown, boolean isPrivate) {
+            open = true;
+            text = initialText == null ? "" : initialText;
+            if (!draftSavedInSavedState(chatKnown, isPrivate)) PRIVATE_DRAFTS.put(key, text);
+            return text;
+        }
+
+        /** Records typed text; private memory changes only while a real dialog is open. */
+        void type(String newText, String key, boolean chatKnown, boolean isPrivate, boolean liveDialog) {
+            text = newText == null ? "" : newText;
+            if (liveDialog && !draftSavedInSavedState(chatKnown, isPrivate)) PRIVATE_DRAFTS.put(key, text);
+        }
+
+        /** Text to reopen with: private/unknown from memory, public from saved state, else defaultText. */
+        String takeReopenText(String key, boolean chatKnown, boolean isPrivate, String defaultText) {
+            String initial = draftSavedInSavedState(chatKnown, isPrivate)
+                    ? restored : PRIVATE_DRAFTS.get(key);
+            restored = null;
+            if (initial == null) initial = defaultText;
+            return initial == null ? "" : initial;
+        }
+
+        /** Clears dialog state on dismissal/finish; optionally removes its private draft memory. */
+        void clear(String key, boolean removePrivateMemory) {
+            open = false;
+            text = "";
+            restored = null;
+            if (removePrivateMemory) PRIVATE_DRAFTS.remove(key);
+        }
+    }
+
     /** Max tries and wait between tries when MayaChats.readStepOutput returns null ("not ready, ask again"). */
     static final int STEP_OUTPUT_MAX_ATTEMPTS = 4;
     static final long STEP_OUTPUT_RETRY_DELAY_MS = 250L;

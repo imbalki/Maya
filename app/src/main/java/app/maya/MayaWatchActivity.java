@@ -17,6 +17,7 @@ import android.widget.TextView;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Maya's Watch screen ({@code Watch} from the approved designs; replaces {@code MonitorActivity}).
@@ -37,7 +38,8 @@ public class MayaWatchActivity extends Activity {
     private Bitmap loadedBitmap = null;
     private boolean loadFailed = false;
     private boolean diskChecked = false;
-    private int loadSeq = 0;
+    private final MayaTaskLogic.WatchLoadGate loadGate = new MayaTaskLogic.WatchLoadGate();
+    private Future<?> pendingLoad = null;
     private String feedback = "";
     private boolean feedbackError = false;
 
@@ -66,6 +68,7 @@ public class MayaWatchActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cancelPendingLoad();
         io.shutdownNow();
         if (loadedBitmap != null && !loadedBitmap.isRecycled()) {
             loadedBitmap.recycle();
@@ -83,6 +86,8 @@ public class MayaWatchActivity extends Activity {
         MayaChats.TaskInfo info = chatId.isEmpty() ? null : MayaChats.task(this, chatId);
         boolean known = summary != null && info != null;
         boolean privateChat = known && (summary.isPrivate || info.isPrivate);
+        boolean incognito = !known || privateChat;
+        loadGate.setPrivate(incognito);
         MayaLook.secureScreen(this, known, privateChat);
 
         LinearLayout content = MayaLook.column(this, 16);
@@ -102,7 +107,6 @@ public class MayaWatchActivity extends Activity {
             return;
         }
 
-        boolean incognito = !known || privateChat;
         MayaTaskLogic.Badge badge = MayaTaskLogic.badgeFor(
                 info.state, info.pauseKind, info.waitingCardCount > 0, info.paused, info.running);
 
@@ -207,31 +211,43 @@ public class MayaWatchActivity extends Activity {
         if (!livePath.isEmpty() && livePath.equals(loadedPath)) return;
         if (livePath.isEmpty() && diskChecked) return;
         if (livePath.isEmpty()) diskChecked = true;
-        final int seq = ++loadSeq;
+        cancelPendingLoad();
+        final int seq = loadGate.startLoad();
         final Context app = getApplicationContext();
         final String currentChat = chatId;
         final int targetMaxPx = Math.max(480, getResources().getDisplayMetrics().widthPixels);
-        io.execute(() -> {
+        pendingLoad = io.submit(() -> {
+            Thread.interrupted(); // discard a cancel signal left by an earlier task on this worker
+            if (!loadGate.canLoad(seq)) return;
             String path = livePath;
             if (path.isEmpty()) {
+                if (!loadGate.canLoad(seq)) return;
                 List<MayaChats.RunRecord> runs = MayaChats.recentRuns(app, currentChat);
+                if (!loadGate.canLoad(seq)) return;
                 path = MayaTaskLogic.latestRunPicture(false, runs);
+                if (!loadGate.canLoad(seq)) return;
             }
             if (path.isEmpty()) {
                 final int doneSeq = seq;
                 main.post(() -> {
-                    if (isDestroyed() || doneSeq != loadSeq) return;
+                    if (isDestroyed() || !loadGate.isCurrent(doneSeq)) return;
                     Bitmap old = detachBitmap();
                     render();
                     recycleLater(old);
                 });
                 return;
             }
+            if (!loadGate.canLoad(seq)) return;
             if (path.equals(loadedPath) && loadedBitmap != null && !loadedBitmap.isRecycled()) return;
+            if (!loadGate.canLoad(seq)) return;
             Bitmap bmp = decodeSampled(path, targetMaxPx);
+            if (!loadGate.canLoad(seq)) {
+                recycleLater(bmp);
+                return;
+            }
             final String finalPath = path;
             main.post(() -> {
-                if (isDestroyed() || seq != loadSeq) {
+                if (isDestroyed() || !loadGate.isCurrent(seq)) {
                     recycleLater(bmp);
                     return;
                 }
@@ -249,6 +265,12 @@ public class MayaWatchActivity extends Activity {
         });
     }
 
+    private void cancelPendingLoad() {
+        Future<?> pending = pendingLoad;
+        pendingLoad = null;
+        if (pending != null) pending.cancel(true);
+    }
+
     private Bitmap detachBitmap() {
         Bitmap old = loadedBitmap;
         loadedBitmap = null;
@@ -258,8 +280,9 @@ public class MayaWatchActivity extends Activity {
     }
 
     private void clearBitmap() {
-        loadSeq++;
+        loadGate.invalidate();
         diskChecked = false;
+        cancelPendingLoad();
         recycleLater(detachBitmap());
     }
 

@@ -50,9 +50,7 @@ public class MayaTranscriptActivity extends Activity {
     private boolean built = false;
     private boolean chatKnown = false;
     private boolean knownPrivate = true;
-    private boolean dialogOpen = false;
-    private String draftText = "";
-    private String restoredDraft = null;
+    private final MayaTaskLogic.DialogDraft draft = new MayaTaskLogic.DialogDraft();
     private AlertDialog activeDialog = null;
 
     @Override
@@ -62,8 +60,8 @@ public class MayaTranscriptActivity extends Activity {
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_CHAT_ID),
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.LEGACY_EXTRA_ID));
         if (savedInstanceState != null) {
-            dialogOpen = savedInstanceState.getBoolean(KEY_DIALOG_OPEN, false);
-            restoredDraft = savedInstanceState.getString(KEY_DRAFT, null);
+            draft.restore(savedInstanceState.getBoolean(KEY_DIALOG_OPEN, false),
+                    savedInstanceState.getString(KEY_DRAFT, null));
         }
         MayaLook.secureScreen(this, false, false);
         buildUi();
@@ -73,11 +71,9 @@ public class MayaTranscriptActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putBoolean(KEY_DIALOG_OPEN, dialogOpen);
-        if (MayaTaskLogic.draftSavedInSavedState(chatKnown, knownPrivate)) {
-            outState.putString(KEY_DRAFT,
-                    MayaTaskLogic.draftForSavedState(chatKnown, knownPrivate, draftText));
-        }
+        outState.putBoolean(KEY_DIALOG_OPEN, draft.isOpen());
+        String savedDraft = draft.savedText(chatKnown, knownPrivate);
+        if (savedDraft != null) outState.putString(KEY_DRAFT, savedDraft);
     }
 
     @Override
@@ -190,6 +186,7 @@ public class MayaTranscriptActivity extends Activity {
         chatKnown = info != null;
         knownPrivate = !chatKnown || info.isPrivate;
         MayaLook.secureScreen(this, chatKnown, knownPrivate);
+        MayaLook.secureDialog(activeDialog, chatKnown, knownPrivate);
         if (info == null) {
             closeDialogIfOpen();
             titleView.setText(getString(R.string.maya_task_missing_title));
@@ -228,19 +225,12 @@ public class MayaTranscriptActivity extends Activity {
         maybeReopenReplyDialog();
     }
 
-    private boolean isPrivateNow() {
-        return !chatKnown || knownPrivate;
-    }
-
     private String draftKey() {
         return MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TRANSCRIPT, chatId);
     }
 
     private void clearDialogState(boolean removePrivateMemory) {
-        dialogOpen = false;
-        draftText = "";
-        restoredDraft = null;
-        if (removePrivateMemory) MayaTaskLogic.PRIVATE_DRAFTS.remove(draftKey());
+        draft.clear(draftKey(), removePrivateMemory);
     }
 
     private void closeDialogIfOpen() {
@@ -251,18 +241,12 @@ public class MayaTranscriptActivity extends Activity {
     }
 
     private void updatePrivateDraftForCurrentState() {
-        if (!dialogOpen) return;
-        String key = draftKey();
-        if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
-        else MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+        draft.sync(draftKey(), chatKnown, knownPrivate, activeDialog != null);
     }
 
     private void maybeReopenReplyDialog() {
-        if (activeDialog != null || !MayaTaskLogic.dialogShouldReopen(dialogOpen, chatKnown)) return;
-        String initial = isPrivateNow()
-                ? MayaTaskLogic.PRIVATE_DRAFTS.get(draftKey()) : restoredDraft;
-        restoredDraft = null;
-        showReplyDialog(initial == null ? "" : initial);
+        if (activeDialog != null || !draft.shouldReopen(chatKnown)) return;
+        showReplyDialog(draft.takeReopenText(draftKey(), chatKnown, knownPrivate, ""));
     }
 
     private void showReplyDialog(String initialText) {
@@ -280,28 +264,7 @@ public class MayaTranscriptActivity extends Activity {
         input.setTextSize(17f);
         int pad = MayaLook.dp(this, 16);
         input.setPadding(pad, pad, pad, pad);
-        draftText = initialText == null ? "" : initialText;
-        input.setText(draftText);
-        if (input.getText() != null) input.setSelection(input.getText().length());
-        dialogOpen = true;
         final String key = draftKey();
-        if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
-        input.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-                draftText = s == null ? "" : s.toString();
-                if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-            }
-        });
-
         final AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.maya_transcript_continue))
                 .setView(input)
@@ -309,6 +272,23 @@ public class MayaTranscriptActivity extends Activity {
                 .setPositiveButton(getString(R.string.maya_task_add_send), null)
                 .create();
         activeDialog = dialog;
+        input.setText(draft.openDialog(initialText, key, chatKnown, knownPrivate));
+        if (input.getText() != null) input.setSelection(input.getText().length());
+        input.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                draft.type(s == null ? "" : s.toString(), key, chatKnown, knownPrivate,
+                        activeDialog == dialog);
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
         dialog.setOnShowListener(d -> {
             Button send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             send.setOnClickListener(v -> {
@@ -342,8 +322,8 @@ public class MayaTranscriptActivity extends Activity {
             if (isChangingConfigurations()) return;
             clearDialogState(true);
         });
+        MayaLook.secureDialog(dialog, chatKnown, knownPrivate);
         dialog.show();
-        MayaLook.secureWindow(dialog.getWindow(), chatKnown, knownPrivate);
     }
 
     private String statusLabel(MayaTaskLogic.Badge badge) {

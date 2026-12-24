@@ -1,6 +1,7 @@
 package app.maya;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -356,6 +357,11 @@ final class MayaLook {
     static void secureScreen(Activity activity, boolean chatKnown, boolean isPrivate) {
         if (activity == null) return;
         secureWindow(activity.getWindow(), chatKnown, isPrivate);
+    }
+
+    /** Sets or clears FLAG_SECURE on a dialog's own window, using the screen's known/private answer. */
+    static void secureDialog(AlertDialog dialog, boolean chatKnown, boolean isPrivate) {
+        if (dialog != null) secureWindow(dialog.getWindow(), chatKnown, isPrivate);
     }
 
     // ------------------------------------------------------------------ measurements and shared drawables
