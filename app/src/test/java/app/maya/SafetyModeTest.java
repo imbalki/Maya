@@ -157,6 +157,14 @@ public class SafetyModeTest {
                 SafetyMode.sliderNode(false, "androidx.recyclerview.widget.RecyclerView", "pkg:id/list"));
         assertFalse(SafetyMode.sliderNode(false, "android.widget.ScrollView", null));
 
+        // Neighbour Buy now / Delete must not be treated as the control under the finger
+        assertNull(SafetyMode.keptTap(Arrays.asList(), "in.amazon.mShop.android.shopping"));
+        assertEquals(SafetyMode.Kept.PAY, SafetyMode.keptTap(Arrays.asList("Buy now"), "in.amazon.mShop.android.shopping"));
+        assertEquals(SafetyMode.Kept.DELETE, SafetyMode.keptTap(Arrays.asList("Delete"), "com.example.app"));
+        // The control itself (or its slider track) still asks
+        assertEquals(SafetyMode.Kept.PAY, SafetyMode.keptTap(Arrays.asList("Slide to pay"), "com.phonepe.app"));
+        assertFalse(SafetyMode.slideAction(Arrays.asList("Swipe to refresh")));
+
         int[][] pts = SafetyMode.sampleLine(100, 1800, 900, 1800);
         assertTrue("Expected intermediate sample points", pts.length >= 4);
         assertEquals(100, pts[0][0]);

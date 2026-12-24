@@ -3183,29 +3183,26 @@ final class Tools {
     }
 
     /**
-     * Collects labels from a control and its tight non-scrollable container (e.g. a slider track whose text sibling
-     * says "Slide to pay" next to the thumb). Never walks into a ScrollView/RecyclerView/ListView.
+     * Labels of the control under the finger and, if it is a thumb, of its slider track. Neighbour widgets (a Buy now
+     * or Delete in the same row) are ignored, so scrolling past them does not ask.
      */
     private static void collectControlLabels(List<String> out, AccessibilityNodeInfo n) {
-        addLabels(out, n);
+        addOwnLabels(out, n);
         AccessibilityNodeInfo p = n == null ? null : n.getParent();
         for (int up = 0; p != null && up < 2; up++, p = p.getParent()) {
-            if (p.isScrollable()) break;
-            for (CharSequence cs : new CharSequence[]{p.getText(), p.getContentDescription()}) {
-                if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) {
-                    out.add(cs.toString());
-                }
+            if (sliderNode(p)) {
+                addOwnLabels(out, p);
+                break;
             }
-            int count = p.getChildCount();
-            if (count > 8) break; // wide list/page container, not a single slider control
-            for (int c = 0; c < count; c++) {
-                AccessibilityNodeInfo k = p.getChild(c);
-                if (k == null || k.isScrollable()) continue;
-                for (CharSequence cs : new CharSequence[]{k.getText(), k.getContentDescription()}) {
-                    if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) {
-                        out.add(cs.toString());
-                    }
-                }
+            if (p.isScrollable()) break;
+        }
+    }
+
+    private static void addOwnLabels(List<String> out, AccessibilityNodeInfo n) {
+        if (n == null) return;
+        for (CharSequence cs : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) {
+                out.add(cs.toString());
             }
         }
     }
