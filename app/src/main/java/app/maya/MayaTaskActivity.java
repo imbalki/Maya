@@ -101,6 +101,7 @@ public class MayaTaskActivity extends Activity {
         chatKnown = info != null;
         knownPrivate = !chatKnown || info.isPrivate;
         MayaLook.secureScreen(this, chatKnown, knownPrivate);
+        MayaLook.secureDialog(activeDialog, chatKnown, knownPrivate);
         if (info == null) {
             closeDialogIfOpen();
             renderMissing(s);
@@ -463,8 +464,8 @@ public class MayaTaskActivity extends Activity {
             if (isChangingConfigurations()) return;
             clearDialogState(true);
         });
+        MayaLook.secureDialog(dialog, chatKnown, knownPrivate);
         dialog.show();
-        MayaLook.secureWindow(dialog.getWindow(), chatKnown, knownPrivate);
     }
 
     private void openScreen(Class<? extends Activity> cls) {

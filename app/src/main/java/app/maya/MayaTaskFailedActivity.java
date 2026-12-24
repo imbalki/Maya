@@ -95,6 +95,7 @@ public class MayaTaskFailedActivity extends Activity {
         chatKnown = info != null;
         knownPrivate = !chatKnown || info.isPrivate;
         MayaLook.secureScreen(this, chatKnown, knownPrivate);
+        MayaLook.secureDialog(activeDialog, chatKnown, knownPrivate);
         if (info == null) {
             closeDialogIfOpen();
             LinearLayout content = MayaLook.column(this, 16);
@@ -369,7 +370,7 @@ public class MayaTaskFailedActivity extends Activity {
             if (isChangingConfigurations()) return;
             clearDialogState(true);
         });
+        MayaLook.secureDialog(dialog, chatKnown, knownPrivate);
         dialog.show();
-        MayaLook.secureWindow(dialog.getWindow(), chatKnown, knownPrivate);
     }
 }
