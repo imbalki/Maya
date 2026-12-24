@@ -2697,22 +2697,7 @@ final class ChatHub {
                 break;
             case "maya_done":
                 foldThought(ses);
-                if (ses.pendingFreeCheck) {
-            boolean hasFilesNow = files != null && !files.isEmpty();
-            if (text.isEmpty() && !hasFilesNow && sendingLinux == null) return null;
-            if (!text.isEmpty()) {
-                ses.pendingFreeCheckText = ses.pendingFreeCheckText.isEmpty()
-                        ? text : ses.pendingFreeCheckText + "\n" + text;
-            }
-            if (hasFilesNow) ses.pendingFreeCheckFiles.addAll(files);
-            sessions.add(ses, Bubble.Kind.USER, text, hasFilesNow ? new ArrayList<>(files) : null);
-            ses.said++;
-            Sessions.Msg queued = ses.messages.get(ses.messages.size() - 1);
-            for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, queued);
-            changed();
-            return null;
-        }
-        if (ses.running) {
+                if (ses.running) {
                     ses.running = false;
                     ses.status = "";
                     List<String> left0 = savedFiles.remove(ses.id); // saved, but no reply came to show them under
