@@ -625,6 +625,169 @@ public class E2FlowTest {
     }
 
     @Test
+    public void teamEditorPickChangeAgentLeaderEditAndAddedMemberPreserveMark() {
+        // 1. Pick in team editor and save through mergeEditedMember.
+        Team was = new Team();
+        Team.Member wasM = was.add("Builder", "opencode", "", "Build", false, true);
+        Team out = new Team();
+        Team.Member outM = out.add("Builder", "opencode", "", "Build", false, true);
+        outM.id = wasM.id;
+        Team edited = new Team();
+        Team.Member edM = edited.add("Builder", "opencode", "", "Build", false, true);
+        edM.id = wasM.id;
+        Team.setMemberModel(edM, "opencode/custom-paid");
+        assertTrue(edM.userPickedModel);
+        assertTrue(edM.userPickedModelKnown);
+        Team.mergeEditedMember(out, was, edM);
+        assertEquals("opencode/custom-paid", outM.model);
+        assertTrue(outM.userPickedModel);
+        assertTrue(outM.userPickedModelKnown);
+
+        // 2. Pick then change agent clears model and mark (explicitly false, known=true).
+        Team.Member wasPicked = new Team().add("Builder", "opencode", "opencode/custom-paid", "Build", true, true);
+        Team was2 = new Team();
+        was2.members.add(wasPicked);
+        Team out2 = new Team();
+        Team.Member outPicked = out2.add("Builder", "opencode", "opencode/custom-paid", "Build", true, true);
+        outPicked.id = wasPicked.id;
+        Team.Member edPicked = new Team().add("Builder", "opencode", "opencode/custom-paid", "Build", true, true);
+        edPicked.id = wasPicked.id;
+        Team.setMemberModel(edPicked, "opencode/other-paid");
+        Team.setMemberAgent(edPicked, "claude");
+        assertEquals("", edPicked.model);
+        assertFalse(edPicked.userPickedModel);
+        assertTrue(edPicked.userPickedModelKnown);
+        Team.mergeEditedMember(out2, was2, edPicked);
+        assertEquals("claude", outPicked.agent);
+        assertEquals("", outPicked.model);
+        assertFalse(outPicked.userPickedModel);
+        assertTrue(outPicked.userPickedModelKnown);
+
+        // 3. Leader's edit after a person's pick leaves member unmarked (false, known=true),
+        //    and renaming without touching the model keeps the leader's model and mark.
+        Team was3 = new Team();
+        Team.Member was3M = was3.add("Checker", "opencode", DEEPSEEK, "Check", true, true);
+        Team out3 = new Team();
+        Team.Member out3M = out3.add("Checker", "opencode", HY4, "Check", false, true); // leader changed while sheet open
+        out3M.id = was3M.id;
+        Team.Member ed3M = new Team().add("Reviewer", "opencode", DEEPSEEK, "Check", true, true); // user renamed only
+        ed3M.id = was3M.id;
+        Team.mergeEditedMember(out3, was3, ed3M);
+        assertEquals("Reviewer", out3M.name);
+        assertEquals(HY4, out3M.model);
+        assertFalse(out3M.userPickedModel);
+        assertTrue(out3M.userPickedModelKnown);
+
+        // 4. Re-picking the exact same model string that the leader set marks it as user-picked.
+        Team was4 = new Team();
+        Team.Member was4M = was4.add("Helper", "opencode", DEEPSEEK, "Help", false, true);
+        Team out4 = new Team();
+        Team.Member out4M = out4.add("Helper", "opencode", DEEPSEEK, "Help", false, true);
+        out4M.id = was4M.id;
+        Team.Member ed4M = new Team().add("Helper", "opencode", DEEPSEEK, "Help", false, true);
+        ed4M.id = was4M.id;
+        Team.setMemberModel(ed4M, DEEPSEEK);
+        Team.mergeEditedMember(out4, was4, ed4M);
+        assertTrue(out4M.userPickedModel);
+        assertTrue(out4M.userPickedModelKnown);
+
+        // 5. Member added by the person carries its hand-pick mark through mergeEditedMember.
+        Team.Member added = new Team().add("Scout", "opencode", "anthropic/claude-sonnet-4-5", "Find", false, false);
+        added.id = "new1";
+        Team.setMemberModel(added, "anthropic/claude-sonnet-4-5");
+        Team.mergeEditedMember(out, was, added);
+        Team.Member mergedAdded = out.members.get(out.members.size() - 1);
+        assertEquals("Scout", mergedAdded.name);
+        assertEquals("anthropic/claude-sonnet-4-5", mergedAdded.model);
+        assertTrue(mergedAdded.userPickedModel);
+        assertTrue(mergedAdded.userPickedModelKnown);
+    }
+
+    @Test
+    public void legacyUnmarkedModelsAndOneTimeSwapNotice() {
+        long now = 5_000_000L;
+        List<String> ids = Arrays.asList(DEEPSEEK, HY4);
+        FreeModels.CatalogSnapshot fresh = new FreeModels.CatalogSnapshot(
+                FreeModels.CatalogState.VERIFIED_FRESH, catalogue(), now - 1000L);
+        FreeModels.CatalogSnapshot missing = new FreeModels.CatalogSnapshot(
+                FreeModels.CatalogState.MISSING_OR_UNREADABLE,
+                Collections.<FreeModels.CatalogEntry>emptyList(), 0L);
+
+        // Old chat without mark, NOT on Auto, own-account model (not opencode/) -> treated as user's pick.
+        Sessions.Session legacyOwn = new Sessions.Session("old1", "opencode");
+        legacyOwn.model = "@openrouter/anthropic/claude-sonnet-4";
+        legacyOwn.userPickedModelKnown = false;
+        legacyOwn.userPickedModel = false;
+        assertTrue(FreeModels.isLegacyUserAccountModel(false, false, false, legacyOwn.model));
+        assertEquals(legacyOwn.model, FreeModels.effectiveUserModelForRun(legacyOwn));
+        assertFalse(FreeModels.isAutoAssigned(legacyOwn));
+        FreeModels.Selection ownSel = FreeModels.resolveForOpenCode(
+                FreeModels.effectiveUserModelForRun(legacyOwn), "", missing, Collections.<String>emptyList(),
+                Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false);
+        assertTrue(ownSel.allowed());
+        assertTrue(ownSel.isUserChoice);
+        assertEquals(legacyOwn.model, ownSel.model);
+        assertNull(FreeModels.takeModelSwapNotice(legacyOwn, ownSel));
+
+        // Same model, BUT mark explicitly saved as false -> NOT legacy, goes through free check!
+        Sessions.Session markedFalse = new Sessions.Session("mf1", "opencode");
+        markedFalse.model = "@openrouter/anthropic/claude-sonnet-4";
+        markedFalse.userPickedModelKnown = true;
+        markedFalse.userPickedModel = false;
+        assertFalse(FreeModels.isLegacyUserAccountModel(false, false, true, markedFalse.model));
+        assertEquals("", FreeModels.effectiveUserModelForRun(markedFalse));
+        assertTrue(FreeModels.isAutoAssigned(markedFalse));
+        FreeModels.Selection mfSel = FreeModels.resolveForOpenCode(
+                FreeModels.effectiveUserModelForRun(markedFalse), "", fresh, ids,
+                Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false);
+        assertTrue(mfSel.allowed());
+        assertEquals(DEEPSEEK, mfSel.model);
+        String mfNote = FreeModels.takeModelSwapNotice(markedFalse, mfSel);
+        assertNotNull(mfNote);
+        assertTrue(mfNote.contains("wasn't picked by you"));
+        assertNull("Repeated swap must post only one note", FreeModels.takeModelSwapNotice(markedFalse, mfSel));
+
+        // Old chat without mark with an opencode/ free model that IS still approved -> no swap, no note.
+        Sessions.Session legacyApproved = new Sessions.Session("old2", "opencode");
+        legacyApproved.model = DEEPSEEK;
+        legacyApproved.userPickedModelKnown = false;
+        legacyApproved.userPickedModel = false;
+        assertEquals("", FreeModels.effectiveUserModelForRun(legacyApproved));
+        FreeModels.Selection appSel = FreeModels.resolveForOpenCode(
+                FreeModels.effectiveUserModelForRun(legacyApproved), "", fresh, ids,
+                Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false);
+        assertEquals(DEEPSEEK, appSel.model);
+        assertNull(FreeModels.takeModelSwapNotice(legacyApproved, appSel));
+
+        // Old chat without mark with an opencode/ model that is NOT approved -> swapped with ONE plain note.
+        Sessions.Session legacyRemoved = new Sessions.Session("old3", "opencode");
+        legacyRemoved.model = "opencode/retired-free-model";
+        legacyRemoved.userPickedModelKnown = false;
+        legacyRemoved.userPickedModel = false;
+        FreeModels.Selection swapSel = FreeModels.resolveForOpenCode(
+                FreeModels.effectiveUserModelForRun(legacyRemoved), "", fresh, ids,
+                Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false);
+        assertEquals(DEEPSEEK, swapSel.model);
+        String firstNote = FreeModels.takeModelSwapNotice(legacyRemoved, swapSel);
+        assertNotNull(firstNote);
+        assertTrue(firstNote.contains("Using "));
+        assertTrue(firstNote.contains("instead of "));
+        assertTrue(firstNote.contains("approved free model"));
+        assertNull("Second message with same swap must NOT repeat the note",
+                FreeModels.takeModelSwapNotice(legacyRemoved, swapSel));
+
+        // If the swap target changes later, a new single note is emitted.
+        FreeModels.Selection nextSwapSel = new FreeModels.Selection(HY4, false, true, false,
+                FreeModels.StopKind.NONE, "");
+        assertNotNull(FreeModels.takeModelSwapNotice(legacyRemoved, nextSwapSel));
+        assertNull(FreeModels.takeModelSwapNotice(legacyRemoved, nextSwapSel));
+    }
+
+    @Test
     public void proactiveRefreshTriggersBeforeDayOldAndParserSkipsOtherProviders() {
         long now = 100_000_000L;
         List<String> ids = Arrays.asList(DEEPSEEK, HY4);

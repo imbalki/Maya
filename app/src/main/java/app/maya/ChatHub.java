@@ -813,6 +813,7 @@ final class ChatHub {
                 if (!m.agent.equals(h.backend)) switchAgent(h, m.agent); // (the new agent gets the chat so far)
                 h.model = m.model;
                 h.userPickedModel = m.userPickedModel && !h.model.isEmpty();
+                h.userPickedModelKnown = m.userPickedModelKnown;
             }
             sessions.save(h);
         }
@@ -1042,6 +1043,8 @@ final class ChatHub {
             ses.clearPendingFreeCheck();
         }
         if ("opencode".equals(ses.backend) && ocSel != null) {
+            String swapNote = FreeModels.takeModelSwapNotice(ses, ocSel);
+            if (swapNote != null) add(ses, Bubble.Kind.NOTE, swapNote);
             java.util.Set<String> tried = new java.util.HashSet<>();
             tried.add(runModel);
             FreeModels.recordRun(ses.id, new FreeModels.RunState(runModel, ocSel.isUserChoice,
@@ -1240,6 +1243,8 @@ final class ChatHub {
         leaveAuto(ses); // (a model picked by hand: the chat isn't on Auto any more)
         ses.model = model == null ? "" : model.trim();
         ses.userPickedModel = !ses.model.isEmpty();
+        ses.userPickedModelKnown = true;
+        ses.lastModelSwapKey = "";
         // (no line in the chat: it showed up as "1 tool call", and the chip in the message box says the model and effort)
         sessions.save(ses);
         changed();
@@ -1259,6 +1264,8 @@ final class ChatHub {
             ses.backend = backend; // its own conversation is still there, with its steps and files
             ses.model = ses.handoverModel;
             ses.userPickedModel = ses.handoverUserPickedModel && !ses.model.isEmpty();
+            ses.userPickedModelKnown = ses.handoverUserPickedModelKnown;
+            ses.lastModelSwapKey = "";
             ses.effort = ses.handoverEffort;
             ses.actualModel = ses.handoverActual;
             ses.ctxUsed = ses.handoverCtxUsed;
@@ -1279,6 +1286,7 @@ final class ChatHub {
             ses.handover = ses.backend;
             ses.handoverModel = ses.model;
             ses.handoverUserPickedModel = ses.userPickedModel;
+            ses.handoverUserPickedModelKnown = ses.userPickedModelKnown;
             ses.handoverEffort = ses.effort;
             ses.handoverActual = ses.actualModel;
             ses.handoverCtxUsed = ses.ctxUsed;
@@ -1288,6 +1296,8 @@ final class ChatHub {
         ses.backend = backend;
         ses.model = "";
         ses.userPickedModel = false;
+        ses.userPickedModelKnown = true;
+        ses.lastModelSwapKey = "";
         ses.effort = "";
         ses.actualModel = "";
         ses.ctxUsed = 0;
@@ -1415,13 +1425,16 @@ final class ChatHub {
     private static Object[] autoSnapshot(Sessions.Session s) {
         return new Object[]{s.backend, s.model, s.effort, s.actualModel, s.ctxUsed, s.ctxWindow, s.cut, s.handover,
                 s.handoverModel, s.handoverEffort, s.handoverActual, s.handoverCtxUsed, s.handoverCtxWindow,
-                s.handoverCut, s.autoRoute, s.userPickedModel, s.handoverUserPickedModel};
+                s.handoverCut, s.autoRoute, s.userPickedModel, s.handoverUserPickedModel,
+                s.userPickedModelKnown, s.handoverUserPickedModelKnown, s.lastModelSwapKey};
     }
 
     /** Puts back what autoMove changed (a message refused after the move). */
     private void autoRestore(Sessions.Session s, Object[] v) {
         if (v[0].equals(s.backend) && v[1].equals(s.model) && v[14].equals(s.autoRoute)
-                && v[15].equals(s.userPickedModel) && v[16].equals(s.handoverUserPickedModel)) return; // (no move)
+                && v[15].equals(s.userPickedModel) && v[16].equals(s.handoverUserPickedModel)
+                && v[17].equals(s.userPickedModelKnown) && v[18].equals(s.handoverUserPickedModelKnown)
+                && v[19].equals(s.lastModelSwapKey)) return; // (no move)
         s.backend = (String) v[0];
         s.model = (String) v[1];
         s.effort = (String) v[2];
@@ -1439,6 +1452,9 @@ final class ChatHub {
         s.autoRoute = (String) v[14];
         s.userPickedModel = (Boolean) v[15];
         s.handoverUserPickedModel = (Boolean) v[16];
+        s.userPickedModelKnown = (Boolean) v[17];
+        s.handoverUserPickedModelKnown = (Boolean) v[18];
+        s.lastModelSwapKey = (String) v[19];
         sessions.save(s);
     }
 
@@ -1449,6 +1465,7 @@ final class ChatHub {
                 ses.handover = ses.backend;
                 ses.handoverModel = ses.model;
                 ses.handoverUserPickedModel = ses.userPickedModel;
+                ses.handoverUserPickedModelKnown = ses.userPickedModelKnown;
                 ses.handoverEffort = ses.effort;
                 ses.handoverActual = ses.actualModel;
                 ses.handoverCtxUsed = ses.ctxUsed;
@@ -1466,6 +1483,8 @@ final class ChatHub {
         ses.model = r.model;
         // Auto's chosen model is NEVER a user-picked model (Finding 2).
         ses.userPickedModel = false;
+        ses.userPickedModelKnown = true;
+        ses.lastModelSwapKey = "";
         ses.autoRoute = r.key;
         sessions.save(ses);
     }
@@ -3347,6 +3366,8 @@ final class ChatHub {
         }
         if (noteCont != null) ses.clearPendingContinuation();
         if ("opencode".equals(ses.backend) && noteSel != null) {
+            String swapNote = FreeModels.takeModelSwapNotice(ses, noteSel);
+            if (swapNote != null) add(ses, Bubble.Kind.NOTE, swapNote);
             java.util.Set<String> tried = new java.util.HashSet<>();
             tried.add(noteModel);
             FreeModels.recordRun(ses.id, new FreeModels.RunState(noteModel, noteSel.isUserChoice,

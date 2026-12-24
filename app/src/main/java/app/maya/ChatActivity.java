@@ -1863,16 +1863,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 }
             }
             for (Team.Member m : team.members) {
-                Team.Member old = was.byId(m.id), cur = out.byId(m.id);
-                if (old == null) { // added by the user: an id after the team's own (the leader may have used the sheet's)
-                    out.add(m.name, m.agent, m.model, m.goal);
-                    continue;
-                }
-                if (cur == null) continue; // the leader removed it meanwhile
-                if (!m.name.equals(old.name)) cur.name = m.name;
-                if (!m.agent.equals(old.agent)) cur.agent = m.agent;
-                if (!m.model.equals(old.model)) cur.model = m.model;
-                if (!m.goal.equals(old.goal)) cur.goal = m.goal;
+                Team.mergeEditedMember(out, was, m);
             }
             final Team team2 = out;
             boolean busy = Team.working(hub, ses);

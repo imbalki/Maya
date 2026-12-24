@@ -762,10 +762,50 @@ final class FreeModels {
         return liveIdSet(liveIds).contains(id) && isVerifiedFree(snapshot.entries, id);
     }
 
-    /** True when the session's model was NOT explicitly picked by hand (fails safe to true). */
+    /**
+     * True for an old saved chat/member (no mark saved, not on Auto) whose saved model is NOT from
+     * OpenCode's own free service ({@code opencode/}): it runs on an account the person set up, so
+     * keep it as their pick rather than swapping it.
+     */
+    static boolean isLegacyUserAccountModel(boolean auto, boolean userPickedModel,
+                                            boolean userPickedModelKnown, String model) {
+        if (auto || userPickedModelKnown || userPickedModel) return false;
+        String m = trimToNull(model);
+        return m != null && !m.startsWith("opencode/");
+    }
+
+    /** Exact model string treated as the person's own pick for {@code ses}, or "" to run the free gate. */
+    static String effectiveUserModelForRun(Sessions.Session ses) {
+        if (ses == null) return "";
+        if (ses.userPickedModel) return safe(ses.model);
+        if (isLegacyUserAccountModel(ses.auto, ses.userPickedModel, ses.userPickedModelKnown, ses.model)) {
+            return safe(ses.model);
+        }
+        return "";
+    }
+
+    /** True when the session's model is NOT treated as the person's own pick (must pass the free gate). */
     static boolean isAutoAssigned(Sessions.Session ses) {
         if (ses == null) return false;
-        return !ses.userPickedModel;
+        return trimToNull(effectiveUserModelForRun(ses)) == null;
+    }
+
+    /**
+     * Returns one plain line when a non-Auto run swaps the model shown in the chat for another,
+     * deduplicated per {@code shown->chosen} change via {@link Sessions.Session#lastModelSwapKey}.
+     */
+    static String takeModelSwapNotice(Sessions.Session ses, Selection sel) {
+        if (ses == null || sel == null || !sel.allowed() || sel.isUserChoice || ses.auto) return null;
+        String shown = trimToNull(ses.model);
+        String chosen = trimToNull(sel.model);
+        if (shown == null || chosen == null || shown.equals(chosen)) return null;
+        String key = shown + "->" + chosen;
+        if (key.equals(ses.lastModelSwapKey)) return null;
+        ses.lastModelSwapKey = key;
+        String why = ses.userPickedModelKnown
+                ? "it wasn't picked by you and isn't available as an approved free model right now"
+                : "it isn't available as an approved free model right now";
+        return "Using " + displayName(chosen) + " instead of " + displayName(shown) + " because " + why + ".";
     }
 
     /** True when the catalogue is approaching expiry or missing/stale and should be refreshed early. */
@@ -1893,9 +1933,9 @@ final class FreeModels {
         if (!"opencode".equals(ses.backend)) {
             return new Selection(Models.effective(ses), true, false, false, StopKind.NONE, "");
         }
-        // Fail safe: ONLY a model explicitly picked by hand counts as the user's own choice,
-        // and an Auto chat never falls back to a non-Auto OpenCode agent default.
-        String effectiveUserModel = ses.userPickedModel ? ses.model : "";
+        // Treat explicit hand picks AND legacy unmarked non-opencode/ account models as the user's pick;
+        // Auto chats never fall back to a non-Auto OpenCode agent default.
+        String effectiveUserModel = effectiveUserModelForRun(ses);
         String effectiveDefault = ses.auto ? "" : Models.agentDefault("opencode");
         CatalogSnapshot snap = catalogSnapshot(c);
         List<String> ids = liveIds(c);

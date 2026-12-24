@@ -42,13 +42,15 @@ final class Team {
         int color;
         /** Added by the leader for a task (the team tool's add): it ends it again without asking the user. */
         boolean helper;
-        /** True only when a person picked this member's model by hand (fails safe to false). */
+        /** True only when a person picked this member's model by hand. */
         boolean userPickedModel;
+        /** True when {@link #userPickedModel} was explicitly set/saved (distinguishes false from legacy unmarked). */
+        boolean userPickedModelKnown;
 
         JSONObject json() throws Exception {
             JSONObject o = new JSONObject().put("id", id).put("name", name).put("agent", agent).put("model", model)
                     .put("goal", goal).put("color", color).put("helper", helper);
-            if (userPickedModel) o.put("upm", true);
+            if (userPickedModelKnown) o.put("upm", userPickedModel);
             return o;
         }
 
@@ -61,6 +63,7 @@ final class Team {
             m.goal = o.optString("goal").trim();
             m.color = o.optInt("color");
             m.helper = o.optBoolean("helper");
+            m.userPickedModelKnown = o.has("upm");
             m.userPickedModel = o.optBoolean("upm");
             return m;
         }
@@ -136,6 +139,11 @@ final class Team {
     }
 
     Member add(String name, String agent, String model, String goal) {
+        return add(name, agent, model, goal, false, false);
+    }
+
+    Member add(String name, String agent, String model, String goal,
+               boolean userPickedModel, boolean userPickedModelKnown) {
         Member m = new Member();
         m.id = "m" + (++next);
         m.color = (next - 1) % DARK.length;
@@ -143,8 +151,51 @@ final class Team {
         m.agent = agent;
         m.model = model == null ? "" : model;
         m.goal = goal == null ? "" : goal;
+        m.userPickedModel = userPickedModel && !m.model.isEmpty();
+        m.userPickedModelKnown = userPickedModelKnown;
         members.add(m);
         return m;
+    }
+
+    /** Called when a person changes a team member's agent in the team editor: clears model and mark. */
+    static void setMemberAgent(Member m, String agent) {
+        m.agent = agent;
+        m.model = "";
+        m.userPickedModel = false;
+        m.userPickedModelKnown = true;
+    }
+
+    /** Called when a person picks a team member's model by hand in the team editor. */
+    static void setMemberModel(Member m, String model) {
+        m.model = model == null ? "" : model;
+        m.userPickedModel = !m.model.isEmpty();
+        m.userPickedModelKnown = true;
+    }
+
+    /**
+     * Applies one edited member onto {@code out}, measuring changes from {@code was} so leader
+     * changes made while the editor was open are kept and hand-pick marks travel accurately.
+     */
+    static void mergeEditedMember(Team out, Team was, Member edited) {
+        Member old = was.byId(edited.id), cur = out.byId(edited.id);
+        if (old == null) {
+            out.add(edited.name, edited.agent, edited.model, edited.goal,
+                    edited.userPickedModel, edited.userPickedModelKnown);
+            return;
+        }
+        if (cur == null) return; // the leader removed it meanwhile
+        if (!edited.name.equals(old.name)) cur.name = edited.name;
+        boolean agentChanged = !edited.agent.equals(old.agent);
+        boolean modelChanged = !edited.model.equals(old.model);
+        boolean markChanged = edited.userPickedModel != old.userPickedModel
+                || edited.userPickedModelKnown != old.userPickedModelKnown;
+        if (agentChanged) cur.agent = edited.agent;
+        if (modelChanged) cur.model = edited.model;
+        if (agentChanged || modelChanged || markChanged) {
+            cur.userPickedModel = edited.userPickedModel && !cur.model.isEmpty();
+            cur.userPickedModelKnown = edited.userPickedModelKnown;
+        }
+        if (!edited.goal.equals(old.goal)) cur.goal = edited.goal;
     }
 
     /** Made by the agent for a task (team with add, in a chat without a team): only helpers, none the user set up. */
@@ -428,6 +479,7 @@ final class Team {
             h.member = m.id;
             h.model = m.model;
             h.userPickedModel = m.userPickedModel && !h.model.isEmpty();
+            h.userPickedModelKnown = m.userPickedModelKnown;
             h.effort = m.agent.equals(parent.backend) && m.model.equals(parent.model == null ? "" : parent.model) ? parent.effort : "";
             h.incognito = parent.incognito;
             h.archived = true; // out of the chat list and the bubble: the parent's chat shows it
@@ -439,6 +491,7 @@ final class Team {
             if (!m.agent.equals(h.backend)) hub.switchAgent(h, m.agent);
             h.model = m.model;
             h.userPickedModel = m.userPickedModel && !h.model.isEmpty();
+            h.userPickedModelKnown = m.userPickedModelKnown;
         }
         h.works = !LOOK.equals(t.workspace);
         String folder = LOOK.equals(t.workspace) ? "" : SEP.equals(t.workspace) ? folder(hub, parent, m, h) : parent.folder;
@@ -620,6 +673,7 @@ final class Team {
                         if (m.agent.equals(parent.backend) && o.optString("model").trim().isEmpty()) {
                             m.model = parent.model == null ? "" : parent.model;
                             m.userPickedModel = parent.userPickedModel && !m.model.isEmpty();
+                            m.userPickedModelKnown = parent.userPickedModelKnown;
                         }
                         to.put(name);
                     }
@@ -1199,6 +1253,7 @@ final class Team {
             if (!agent.equals(m.agent)) {
                 m.model = "";
                 m.userPickedModel = false;
+                m.userPickedModelKnown = true;
             }
             m.agent = agent;
         } else if (m.agent == null || m.agent.isEmpty()) {
@@ -1214,8 +1269,9 @@ final class Team {
             }
             if (found == null) return "The agent " + m.agent + " has no model \"" + modelSaid + "\". Leave model out for its default.";
             m.model = found;
-            // Leader AI tool setting a model is NOT a hand pick by the user (fails safe).
+            // Leader AI tool setting a model is NOT a hand pick by the user (explicitly marked false).
             m.userPickedModel = false;
+            m.userPickedModelKnown = true;
         }
         return null;
     }

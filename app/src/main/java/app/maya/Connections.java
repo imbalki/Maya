@@ -196,6 +196,8 @@ final class Connections {
             if (!id.equals(Providers.idOf(s.model))) continue;
             if (s.auto) { // (a chat on Auto stays on it: its next message goes to a route still there)
                 s.model = "";
+                s.userPickedModel = false;
+                s.userPickedModelKnown = true;
                 hub.sessions.save(s);
             } else hub.setModel(s, "");
         }

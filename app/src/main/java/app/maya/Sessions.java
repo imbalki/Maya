@@ -353,12 +353,16 @@ final class Sessions {
         boolean auto;
         /**
          * Positive fail-safe marker (E2 finding 2): true ONLY when a person explicitly picked
-         * {@link #model} by hand. Missing/forgotten marks and old chats without this field default
-         * to {@code false} (fail safe) so Auto's choices never leak as the user's own model.
+         * {@link #model} by hand. {@link #userPickedModelKnown} distinguishes "no mark saved"
+         * (legacy chat/member before this field) from "mark saved as false" (Auto/leader/cleared).
          */
         boolean userPickedModel;
-        /** Saved {@link #userPickedModel} for {@link #handover} so switching straight back restores it. */
+        boolean userPickedModelKnown;
+        /** Saved {@link #userPickedModel} and mark presence for {@link #handover}. */
         boolean handoverUserPickedModel;
+        boolean handoverUserPickedModelKnown;
+        /** Dedupe key ("shown->chosen") so a free-AI model swap posts one plain note per change. */
+        String lastModelSwapKey = "";
         final java.util.Set<String> autoOff = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
         String autoRoute = "";
         /**
@@ -527,7 +531,7 @@ final class Sessions {
                     "pending_cont_model", "pending_cont_done", "pending_cont_prompt",
                     "pending_check_text", "pending_check_files", "pending_check_linux",
                     "pending_check_failed", "pending_check_resuming",
-                    "pending_check_error"}) o.remove(k);
+                    "pending_check_error", "last_model_swap_key"}) o.remove(k);
             o.remove("lite_ask");
             o.remove("lite_earlier");
             // nor a team: its members' memory stays with this chat (the copy's messages keep who said what)
@@ -804,8 +808,9 @@ final class Sessions {
             o.put("later", l);
         }
         if (s.auto) o.put("auto", true);
-        if (s.userPickedModel) o.put("user_picked_model", true);
-        if (s.handoverUserPickedModel) o.put("handover_user_picked_model", true);
+        if (s.userPickedModelKnown) o.put("user_picked_model", s.userPickedModel);
+        if (s.handoverUserPickedModelKnown) o.put("handover_user_picked_model", s.handoverUserPickedModel);
+        if (s.lastModelSwapKey != null && !s.lastModelSwapKey.isEmpty()) o.put("last_model_swap_key", s.lastModelSwapKey);
         synchronized (s.autoOff) {
             if (!s.autoOff.isEmpty()) o.put("auto_off", new JSONArray(s.autoOff));
         }
@@ -900,9 +905,12 @@ final class Sessions {
             if (m != null) s.later.add(m);
         }
         s.auto = o.optBoolean("auto");
-        // Fail safe: old chats without user_picked_model default to false so Auto models never leak.
+        // Distinguish "no mark saved" (legacy) from "mark saved as false" (Auto/leader/cleared).
+        s.userPickedModelKnown = o.has("user_picked_model");
         s.userPickedModel = o.optBoolean("user_picked_model");
+        s.handoverUserPickedModelKnown = o.has("handover_user_picked_model");
         s.handoverUserPickedModel = o.optBoolean("handover_user_picked_model");
+        s.lastModelSwapKey = o.optString("last_model_swap_key", "");
         JSONArray ao = o.optJSONArray("auto_off");
         for (int j = 0; ao != null && j < ao.length(); j++) s.autoOff.add(ao.optString(j));
         s.autoRoute = o.optString("auto_route", "");
