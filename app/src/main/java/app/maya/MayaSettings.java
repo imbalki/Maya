@@ -86,4 +86,134 @@ final class MayaSettings {
     static boolean showAppLevels(boolean advanced) {
         return advanced;
     }
+
+    // ------------------------------------------------------------------ the shared look (N1): Look, LookDark, LookAdvanced
+
+    /** Saved keys for the three choices on the Look and Colours screens. All in the same "maya" prefs file. */
+    static final String KEY_COLOUR = "maya_look_colour", KEY_MODE = "maya_look_mode", KEY_TEXT = "maya_look_text";
+
+    /** Starting colour (the approved default is Butter, the light version of marigold). */
+    static final String COLOUR_DEFAULT = "Butter";
+
+    /** Every light colour, in the order the Colours screen shows them. Dark mode keeps its own colours. */
+    static final String[] COLOURS = {"Butter", "Marigold", "Peach", "Mint", "Sky", "Lavender"};
+
+    /** Mode values: follow the phone (default), always light, always dark. */
+    static final String MODE_PHONE = "phone", MODE_LIGHT = "light", MODE_DARK = "dark";
+    static final String[] MODES = {MODE_PHONE, MODE_LIGHT, MODE_DARK};
+
+    /** Text size values: Standard (100%), Large (130%), Largest (200%). */
+    static final String TEXT_STANDARD = "standard", TEXT_LARGE = "large", TEXT_LARGEST = "largest";
+    static final String[] TEXT_SIZES = {TEXT_STANDARD, TEXT_LARGE, TEXT_LARGEST};
+
+    /** A tiny key/value store so the choices can be tested on the JVM without Android's SharedPreferences. */
+    interface Store {
+        String get(String key, String fallback);
+
+        void put(String key, String value);
+    }
+
+    /** In-memory store for tests (the same logic the screens use, backed by a map). */
+    static final class MemoryStore implements Store {
+        final java.util.Map<String, String> values = new java.util.HashMap<>();
+
+        @Override
+        public String get(String key, String fallback) {
+            String v = values.get(key);
+            return v == null ? fallback : v;
+        }
+
+        @Override
+        public void put(String key, String value) {
+            values.put(key, value);
+        }
+    }
+
+    private static Store store(final Context c) {
+        final android.content.SharedPreferences sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return new Store() {
+            @Override
+            public String get(String key, String fallback) {
+                return sp.getString(key, fallback);
+            }
+
+            @Override
+            public void put(String key, String value) {
+                sp.edit().putString(key, value).apply();
+            }
+        };
+    }
+
+    /** Any unknown or missing colour falls back to Butter; only the six names are accepted. */
+    static String colourName(String saved) {
+        if (saved != null) {
+            for (String c : COLOURS) if (c.equals(saved)) return c;
+        }
+        return COLOUR_DEFAULT;
+    }
+
+    static String modeName(String saved) {
+        if (saved != null) {
+            for (String m : MODES) if (m.equals(saved)) return m;
+        }
+        return MODE_PHONE;
+    }
+
+    static String textSizeName(String saved) {
+        if (saved != null) {
+            for (String t : TEXT_SIZES) if (t.equals(saved)) return t;
+        }
+        return TEXT_STANDARD;
+    }
+
+    /** Look screen: the colour chosen (always one of {@link #COLOURS}). */
+    static String colour(Store store) {
+        return colourName(store.get(KEY_COLOUR, COLOUR_DEFAULT));
+    }
+
+    static void setColour(Store store, String colour) {
+        store.put(KEY_COLOUR, colourName(colour));
+    }
+
+    /** Look screen: Follow phone, Light or Dark. */
+    static String mode(Store store) {
+        return modeName(store.get(KEY_MODE, MODE_PHONE));
+    }
+
+    static void setMode(Store store, String mode) {
+        store.put(KEY_MODE, modeName(mode));
+    }
+
+    /** Look screen: Standard, Large or Largest. */
+    static String textSize(Store store) {
+        return textSizeName(store.get(KEY_TEXT, TEXT_STANDARD));
+    }
+
+    static void setTextSize(Store store, String size) {
+        store.put(KEY_TEXT, textSizeName(size));
+    }
+
+    static String colour(Context c) {
+        return colour(store(c));
+    }
+
+    static void setColour(Context c, String colour) {
+        setColour(store(c), colour);
+    }
+
+    static String mode(Context c) {
+        return mode(store(c));
+    }
+
+    static void setMode(Context c, String mode) {
+        setMode(store(c), mode);
+    }
+
+    static String textSize(Context c) {
+        return textSize(store(c));
+    }
+
+    static void setTextSize(Context c, String size) {
+        setTextSize(store(c), size);
+    }
 }
