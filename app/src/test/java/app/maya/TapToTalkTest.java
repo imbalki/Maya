@@ -99,8 +99,8 @@ public class TapToTalkTest {
         assertEquals(TapToTalk.TapCommand.STOP, m.tap(1000 + TapToTalk.DOUBLE_TAP_MS));
         assertTrue(m.requestFinish(id));
         assertEquals(TapToTalk.State.WORKING, m.state());
-        // Additional tap while WORKING is also ignored.
-        assertEquals(TapToTalk.TapCommand.IGNORE_DOUBLE_TAP, m.tap(2000));
+        // Second tap while WORKING cancels immediately and keeps words heard so far (Finding 7).
+        assertEquals(TapToTalk.TapCommand.CANCEL, m.tap(2000));
     }
 
     @Test
@@ -243,8 +243,9 @@ public class TapToTalkTest {
         assertEquals(Collections.singletonList("hi-IN"), TapToTalk.mixedLanguages("hi-IN", false));
         assertEquals(Collections.singletonList("ta-IN"), TapToTalk.mixedLanguages("ta-IN", false));
 
+        // Per Android docs, both detection and switching extras were added in API 34 (Finding 5).
         assertEquals(TapToTalk.MixedSpeechLevel.NONE, TapToTalk.mixedSpeechLevel(32));
-        assertEquals(TapToTalk.MixedSpeechLevel.DETECT, TapToTalk.mixedSpeechLevel(33));
+        assertEquals(TapToTalk.MixedSpeechLevel.NONE, TapToTalk.mixedSpeechLevel(33));
         assertEquals(TapToTalk.MixedSpeechLevel.SWITCH, TapToTalk.mixedSpeechLevel(34));
         assertEquals(TapToTalk.MixedSpeechLevel.SWITCH, TapToTalk.mixedSpeechLevel(36));
     }
@@ -311,12 +312,13 @@ public class TapToTalkTest {
     }
 
     @Test
-    public void detectsIncomingCallsWhileRespectingExistingVoipSession() {
+    public void detectsAllCallModesIncludingVoipAlreadyActive() {
         assertFalse(TapToTalk.isCallAudioMode(TapToTalk.AUDIO_MODE_NORMAL, false));
         assertTrue(TapToTalk.isCallAudioMode(TapToTalk.AUDIO_MODE_RINGTONE, false));
         assertTrue(TapToTalk.isCallAudioMode(TapToTalk.AUDIO_MODE_IN_CALL, false));
         assertTrue(TapToTalk.isCallAudioMode(TapToTalk.AUDIO_MODE_IN_COMMUNICATION, false));
-        assertFalse(TapToTalk.isCallAudioMode(TapToTalk.AUDIO_MODE_IN_COMMUNICATION, true));
+        assertTrue(TapToTalk.isCallAudioMode(TapToTalk.AUDIO_MODE_IN_COMMUNICATION, true));
+        assertTrue(TapToTalk.isCallAudioMode(TapToTalk.AUDIO_MODE_CALL_SCREENING));
     }
 
     @Test
