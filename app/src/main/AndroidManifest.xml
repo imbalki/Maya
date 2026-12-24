@@ -194,6 +194,16 @@
             android:exported="false" />
 
         <activity
+            android:name=".MayaActivityActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaActivityEmptyActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaSearchActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MonitorActivity"
             android:exported="false" />
 
