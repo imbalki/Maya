@@ -20,6 +20,9 @@
     <string name="maya_voice_state_busy_live">Live voice is using the microphone right now.</string>
     <string name="maya_voice_state_busy_call">Stopped because a call started.</string>
     <string name="maya_voice_state_busy_other_app">Stopped because another app is using the microphone.</string>
+    <string name="maya_voice_state_busy_already_recording">Another app is using the microphone right now. Stop it and try again.</string>
+    <string name="maya_voice_state_cut_short">May be cut short. Check the words or tap to continue.</string>
+    <string name="maya_voice_state_timeout_empty">Didn\'t finish in time. Try again.</string>
     <string name="maya_voice_state_lang_downloading">%1$s is still downloading. Try again in a moment.</string>
     <string name="maya_voice_state_lang_not_downloaded">%1$s isn\'t downloaded on your phone yet. Open language settings to download it.</string>
     <string name="maya_voice_state_lang_missing">%1$s isn\'t ready on your phone yet. Open language settings to download it.</string>

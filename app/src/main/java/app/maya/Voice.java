@@ -802,21 +802,6 @@ final class Voice {
         }
     }
 
-    /** Returns the UID of Android's configured default speech recognition service, or -1 if unknown. */
-    static int defaultRecognizerUid(Context c) {
-        if (c == null) return -1;
-        try {
-            String comp = android.provider.Settings.Secure.getString(
-                    c.getContentResolver(), "voice_recognition_service");
-            if (comp == null || comp.isEmpty()) return -1;
-            android.content.ComponentName cn = android.content.ComponentName.unflattenFromString(comp);
-            if (cn == null) return -1;
-            return c.getPackageManager().getApplicationInfo(cn.getPackageName(), 0).uid;
-        } catch (Exception ignored) {
-            return -1;
-        }
-    }
-
     private static String best(Bundle b) {
         ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         return r == null || r.isEmpty() ? null : r.get(0);
