@@ -254,6 +254,7 @@ final class TapToTalk {
         private boolean permGrantedPendingResume;
         private long permWaitStartMs;
         private long permGeneration;
+        private long cancelledWaitGen = -1L;
 
         OwnerState(boolean resumed, boolean locked) {
             this.resumed = resumed;
@@ -295,6 +296,7 @@ final class TapToTalk {
             permDialogOpen = true;
             permGrantedPendingResume = false;
             permWaitStartMs = nowMs;
+            cancelledWaitGen = -1L;
             return permGeneration;
         }
 
@@ -377,6 +379,10 @@ final class TapToTalk {
                                            boolean finishingNow, boolean lockedNow) {
             this.finishing = finishingNow;
             this.locked = lockedNow;
+            if (expectedGen == cancelledWaitGen && expectedGen > 0) {
+                cancelledWaitGen = -1L;
+                return PermWaitOutcome.EXPIRED_OR_LEFT;
+            }
             if (expectedGen != permGeneration || (!permDialogOpen && !permGrantedPendingResume)) {
                 return PermWaitOutcome.NONE; // stale or duplicate callback
             }
@@ -398,6 +404,9 @@ final class TapToTalk {
         }
 
         void cancelPermissionWait() {
+            if (permDialogOpen || permGrantedPendingResume) {
+                cancelledWaitGen = permGeneration;
+            }
             permGeneration++;
             permDialogOpen = false;
             permGrantedPendingResume = false;
