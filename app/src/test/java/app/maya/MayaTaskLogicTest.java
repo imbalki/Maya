@@ -420,6 +420,204 @@ public class MayaTaskLogicTest {
     }
 
     @Test
+    public void publicDraftSurvivesRotationInTrueEventOrder() {
+        String key = MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TASK, "public-rotate");
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+
+        // Open then type in the first activity.
+        MayaTaskLogic.DialogDraft first = new MayaTaskLogic.DialogDraft();
+        first.restore(false, null);
+        assertFalse(first.shouldReopen(true));
+        first.openDialog("", key, true, false);
+        first.type("email the plumber", key, true, false, true);
+        assertFalse("public draft never uses private memory", MayaTaskLogic.PRIVATE_DRAFTS.has(key));
+
+        // Recreate: saved state carries the draft for a known non-private chat.
+        boolean savedOpen = first.isOpen();
+        String savedDraft = first.savedText(true, false);
+        assertTrue(savedOpen);
+        assertEquals("email the plumber", savedDraft);
+        MayaTaskLogic.DialogDraft second = new MayaTaskLogic.DialogDraft();
+        second.restore(savedOpen, savedDraft);
+
+        // Refresh before reopening must keep the saved draft.
+        second.sync(key, true, false, false);
+        assertTrue(second.shouldReopen(true));
+
+        // Reopen.
+        String reopened = second.takeReopenText(key, true, false, "");
+        assertEquals("email the plumber", reopened);
+        second.openDialog(reopened, key, true, false);
+        assertEquals("email the plumber", second.text());
+    }
+
+    @Test
+    public void privateDraftSurvivesRotationInTrueEventOrder() {
+        String key = MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TRANSCRIPT, "private-rotate");
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+
+        // Open then type in the first activity.
+        MayaTaskLogic.DialogDraft first = new MayaTaskLogic.DialogDraft();
+        first.restore(false, null);
+        first.openDialog("", key, true, true);
+        first.type("private words", key, true, true, true);
+        assertEquals("private words", MayaTaskLogic.PRIVATE_DRAFTS.get(key));
+
+        // Recreate: no private text goes into saved state.
+        boolean savedOpen = first.isOpen();
+        String savedDraft = first.savedText(true, true);
+        assertNull(savedDraft);
+        MayaTaskLogic.DialogDraft second = new MayaTaskLogic.DialogDraft();
+        second.restore(savedOpen, null);
+        assertEquals("", second.text());
+
+        // Refresh before reopening restores from private memory instead of writing the empty field.
+        second.sync(key, true, true, false);
+        assertEquals("private words", second.text());
+        assertEquals("private words", MayaTaskLogic.PRIVATE_DRAFTS.get(key));
+        assertTrue(second.shouldReopen(true));
+
+        // Reopen keeps the person's words.
+        String reopened = second.takeReopenText(key, true, true, "");
+        assertEquals("private words", reopened);
+        second.openDialog(reopened, key, true, true);
+        assertEquals("private words", second.text());
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+    }
+
+    @Test
+    public void unknownChatDraftNeverGoesToSavedStateAndClosesOnRefresh() {
+        String key = MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TASK, "unknown-rotate");
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+
+        // Open then type while the chat is unknown (treated as private).
+        MayaTaskLogic.DialogDraft first = new MayaTaskLogic.DialogDraft();
+        first.restore(false, null);
+        first.openDialog("", key, false, true);
+        first.type("words for unknown chat", key, false, true, true);
+        assertEquals("words for unknown chat", MayaTaskLogic.PRIVATE_DRAFTS.get(key));
+
+        // Recreate: no draft in saved state.
+        boolean savedOpen = first.isOpen();
+        String savedDraft = first.savedText(false, true);
+        assertNull(savedDraft);
+        MayaTaskLogic.DialogDraft second = new MayaTaskLogic.DialogDraft();
+        second.restore(savedOpen, null);
+
+        // A non-live refresh with an unknown chat reads memory and never overwrites it.
+        second.sync(key, false, true, false);
+        assertEquals("words for unknown chat", second.text());
+        assertEquals("words for unknown chat", MayaTaskLogic.PRIVATE_DRAFTS.get(key));
+
+        // A refreshed missing chat closes the dialog, clears memory and does not reopen.
+        second.clear(key, true);
+        assertFalse(second.shouldReopen(false));
+        assertEquals("", second.text());
+        assertFalse(MayaTaskLogic.PRIVATE_DRAFTS.has(key));
+    }
+
+    @Test
+    public void privateMemoryIsWrittenOnlyWhileARealDialogIsOpen() {
+        String key = MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_FAILED, "live-only");
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+
+        MayaTaskLogic.DialogDraft draft = new MayaTaskLogic.DialogDraft();
+        draft.restore(true, null);
+        draft.sync(key, true, true, false);
+        assertFalse("non-live refresh must not write empty draft", MayaTaskLogic.PRIVATE_DRAFTS.has(key));
+
+        MayaTaskLogic.PRIVATE_DRAFTS.put(key, "saved words");
+        draft.sync(key, true, true, false);
+        assertEquals("saved words", draft.text());
+        draft.type("not from a real dialog", key, true, true, false);
+        assertEquals("saved words", MayaTaskLogic.PRIVATE_DRAFTS.get(key));
+
+        draft.type("typed in a real dialog", key, true, true, true);
+        assertEquals("typed in a real dialog", MayaTaskLogic.PRIVATE_DRAFTS.get(key));
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+    }
+
+    @Test
+    public void liveDialogRefreshKeepsDraftWhenChatTurnsPrivate() {
+        String key = MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TASK, "turns-private");
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+
+        MayaTaskLogic.DialogDraft draft = new MayaTaskLogic.DialogDraft();
+        draft.restore(false, null);
+        draft.openDialog("", key, true, false);
+        draft.type("typed while public", key, true, false, true);
+        assertFalse(MayaTaskLogic.PRIVATE_DRAFTS.has(key));
+
+        // The real dialog is still open when a refresh reports the chat is now private.
+        draft.sync(key, true, true, true);
+        assertEquals("typed while public", MayaTaskLogic.PRIVATE_DRAFTS.get(key));
+
+        boolean savedOpen = draft.isOpen();
+        String savedDraft = draft.savedText(true, true);
+        assertNull(savedDraft);
+        MayaTaskLogic.DialogDraft recreated = new MayaTaskLogic.DialogDraft();
+        recreated.restore(savedOpen, savedDraft);
+        recreated.sync(key, true, true, false);
+        assertEquals("typed while public", recreated.takeReopenText(key, true, true, ""));
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+    }
+
+    @Test
+    public void editedTryAgainDoesNotFallBackToOldRequest() {
+        String privateKey = MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_FAILED, "failed-private-edit");
+        String publicKey = MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_FAILED, "failed-public-edit");
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(privateKey);
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(publicKey);
+        String oldRequest = "old request";
+
+        // Private chat: the person edits the request, rotates, and reopens.
+        MayaTaskLogic.DialogDraft first = new MayaTaskLogic.DialogDraft();
+        first.restore(false, null);
+        first.openDialog(oldRequest, privateKey, true, true);
+        first.type("edited private request", privateKey, true, true, true);
+        boolean savedOpen = first.isOpen();
+        String savedDraft = first.savedText(true, true);
+        assertNull(savedDraft);
+        MayaTaskLogic.DialogDraft second = new MayaTaskLogic.DialogDraft();
+        second.restore(savedOpen, savedDraft);
+        second.sync(privateKey, true, true, false);
+        String reopened = second.takeReopenText(privateKey, true, true, "");
+        assertEquals("edited private request", reopened);
+        assertTrue(!oldRequest.equals(reopened));
+
+        // Erasing the private box also must not bring back the old request after rotation.
+        second.openDialog(reopened, privateKey, true, true);
+        second.type("", privateKey, true, true, true);
+        boolean emptySavedOpen = second.isOpen();
+        String emptySavedDraft = second.savedText(true, true);
+        assertNull(emptySavedDraft);
+        MayaTaskLogic.DialogDraft third = new MayaTaskLogic.DialogDraft();
+        third.restore(emptySavedOpen, emptySavedDraft);
+        third.sync(privateKey, true, true, false);
+        String reopenedEmpty = third.takeReopenText(privateKey, true, true, "");
+        assertEquals("", reopenedEmpty);
+        assertTrue(!oldRequest.equals(reopenedEmpty));
+
+        // Public chat: saved state also keeps the edited request, not the old one.
+        MayaTaskLogic.DialogDraft pubFirst = new MayaTaskLogic.DialogDraft();
+        pubFirst.restore(false, null);
+        pubFirst.openDialog(oldRequest, publicKey, true, false);
+        pubFirst.type("edited public request", publicKey, true, false, true);
+        boolean pubOpen = pubFirst.isOpen();
+        String pubDraft = pubFirst.savedText(true, false);
+        assertEquals("edited public request", pubDraft);
+        MayaTaskLogic.DialogDraft pubSecond = new MayaTaskLogic.DialogDraft();
+        pubSecond.restore(pubOpen, pubDraft);
+        pubSecond.sync(publicKey, true, false, false);
+        String pubReopened = pubSecond.takeReopenText(publicKey, true, false, oldRequest);
+        assertEquals("edited public request", pubReopened);
+        assertTrue(!oldRequest.equals(pubReopened));
+
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(privateKey);
+        MayaTaskLogic.PRIVATE_DRAFTS.remove(publicKey);
+    }
+
+    @Test
     public void privateWaitingCardHidesTitleAndTextWhileStayingOpenable() {
         MayaChats.WaitingCard card = MayaChats.makeWaitingCard(
                 MayaChats.CardKind.APPROVAL, "priv1", "Secret chat", "Send bank PIN?", "BankApp", true, true);
