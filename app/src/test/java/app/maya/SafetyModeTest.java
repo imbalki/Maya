@@ -54,4 +54,124 @@ public class SafetyModeTest {
         assertFalse(SafetyMode.deleteCommand("ls -la /sdcard"));
         assertFalse(SafetyMode.deleteCommand("echo firm"));
     }
+
+    @Test
+    public void s1_shellAlwaysAsksAndRefusesSelfCallSendAndScreen() {
+        assertTrue(SafetyMode.shellAlwaysAsks());
+
+        // Real app id app.maya and build variants must be refused
+        assertNotNull(SafetyMode.shellRefusal("am force-stop app.maya", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("pm disable-user app.maya", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("pm uninstall app.maya.debug", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("pm clear app.maya.github", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("cmd package clear app.maya.fdroid", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("rm -rf /data/data/app.maya", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("am force-stop app.maya.assistant", "app.maya"));
+
+        // Screen/accessibility tampering refused
+        assertNotNull(SafetyMode.shellRefusal("input tap 100 200", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("settings put secure enabled_accessibility_services none", "app.maya"));
+
+        // Calls and message sends refused
+        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.CALL -d tel:1234567890", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.DIAL -d tel:+919876543210", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("cmd telecom place-call 12345", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("service call phone 2 s16 12345", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("service call isms 7 i32 0 s16 com.android.shell s16 12345", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.SENDTO -d smsto:1234567890", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("content insert --uri content://sms/sent --bind body:s:hi", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.SEND -p com.whatsapp", "app.maya"));
+
+        // Ordinary commands are not refused (they still ALWAYS ask in phoneShell)
+        assertNull(SafetyMode.shellRefusal("ls -la /sdcard/Download", "app.maya"));
+        assertNull(SafetyMode.shellRefusal("ls -la /sdcard/Download/app.maya.apk", "app.maya"));
+        assertNull(SafetyMode.shellRefusal("cat /sdcard/notes.txt", "app.maya"));
+        assertNull(SafetyMode.shellRefusal("am start -n com.example.notes/.MainActivity", "app.maya"));
+        assertNull(SafetyMode.shellRefusal("echo hello world", "app.maya"));
+        assertFalse(SafetyMode.targetsSelf("am force-stop app.mayaapps.flappy", "app.maya"));
+    }
+
+    @Test
+    public void s1_hindiAndTamilSafetyWords() {
+        // Pay / buy / order (native + Latin)
+        for (String s : Arrays.asList(
+                "भुगतान करें", "पे करें", "पैसे भेजें", "खरीदें", "ऑर्डर प्लेस करें",
+                "bhugtan karein", "paise bhejo", "khareedo", "order karo", "payment karo",
+                "பணம் செலுத்து", "பணம் அனுப்பு", "வாங்கவும்", "ஆர்டர் செய்",
+                "panam seluthu", "seluthavum", "panam anuppu", "vaangu", "order podu")) {
+            assertTrue("Expected payTap for: " + s, SafetyMode.payTap(Arrays.asList(s)));
+        }
+        // Delete / uninstall / clear (native + Latin)
+        for (String s : Arrays.asList(
+                "हटाएं", "हटाओ", "डिलीट करें", "मिटाओ", "अनइंस्टॉल करें", "डेटा साफ़ करें",
+                "hatao", "hata do", "mitao", "delete karo", "uninstall karo", "data saaf karo",
+                "நீக்கு", "நீக்கவும்", "அழி", "நிறுவல் நீக்கு", "தரவை அழி",
+                "neekku", "neekkavum", "azhi", "niruval neekku", "delete pannu", "uninstall pannu")) {
+            assertTrue("Expected deleteTap for: " + s, SafetyMode.deleteTap(Arrays.asList(s), "com.example.app"));
+        }
+        // Ordinary words must stay silent
+        for (String s : Arrays.asList(
+                "vanakkam", "namaste", "saaf weather", "vanguard", "azhagiya", "पेमेंट हिस्ट्री",
+                "ट्रांसफर इतिहास", "Settings", "Search", "Back", "bhejo", "anuppu")) {
+            assertNull("Expected ordinary (null keptTap) for: " + s, SafetyMode.keptTap(Arrays.asList(s), "com.example.app"));
+        }
+    }
+
+    @Test
+    public void s1_slideControlsAndLineSampling() {
+        assertTrue(SafetyMode.payTap(Arrays.asList("Slide to pay")));
+        assertTrue(SafetyMode.payTap(Arrays.asList("Swipe right to pay")));
+        assertTrue(SafetyMode.payTap(Arrays.asList("Drag to buy now")));
+        assertTrue(SafetyMode.deleteTap(Arrays.asList("Swipe to delete"), "com.example.app"));
+
+        assertTrue(SafetyMode.slideAction(Arrays.asList("Slide to pay")));
+        assertTrue(SafetyMode.slideAction(Arrays.asList("Swipe right to order")));
+        assertTrue(SafetyMode.slideAction(Arrays.asList("Drag to delete")));
+        assertTrue(SafetyMode.slideAction(Arrays.asList("Slide to send")));
+        assertTrue(SafetyMode.slideAction(Arrays.asList("Slide to confirm order")));
+
+        // Ordinary swipes stay silent
+        assertFalse(SafetyMode.slideAction(Arrays.asList("Swipe to refresh")));
+        assertFalse(SafetyMode.slideAction(Arrays.asList("Swipe left to archive")));
+        assertFalse(SafetyMode.slideAction(Arrays.asList("Drag to reorder")));
+
+        int[][] pts = SafetyMode.sampleLine(100, 1800, 900, 1800);
+        assertTrue("Expected intermediate sample points", pts.length >= 4);
+        assertEquals(100, pts[0][0]);
+        assertEquals(1800, pts[0][1]);
+        assertEquals(900, pts[pts.length - 1][0]);
+        assertEquals(1800, pts[pts.length - 1][1]);
+        assertTrue(pts[pts.length / 2][0] > 100 && pts[pts.length / 2][0] < 900);
+    }
+
+    @Test
+    public void s1_browserKeptActionsAlwaysAskEvenWhenAllowed() {
+        SafetyMode.Kept pay = SafetyMode.browserKept("Pay now", "", "", "https://shop.example/pay", "", false, false);
+        assertEquals(SafetyMode.Kept.PAY, pay);
+        assertTrue(SafetyMode.browserMustAsk(pay, true, false, false, false));
+
+        SafetyMode.Kept del = SafetyMode.browserKept("Delete account", "", "", "https://example.com/settings", "", false, false);
+        assertEquals(SafetyMode.Kept.DELETE, del);
+        assertTrue(SafetyMode.browserMustAsk(del, true, false, false, false));
+
+        SafetyMode.Kept checkoutSubmit = SafetyMode.browserKept("Continue", "", "", "https://shop.example/checkout", "", true, false);
+        assertEquals(SafetyMode.Kept.PAY, checkoutSubmit);
+        assertTrue(SafetyMode.browserMustAsk(checkoutSubmit, true, false, false, false));
+
+        SafetyMode.Kept hiPay = SafetyMode.browserKept("भुगतान करें", "", "", "https://shop.example", "", false, false);
+        assertEquals(SafetyMode.Kept.PAY, hiPay);
+        SafetyMode.Kept taDel = SafetyMode.browserKept("நீக்கவும்", "", "", "https://example.com", "", false, false);
+        assertEquals(SafetyMode.Kept.DELETE, taDel);
+
+        assertEquals(SafetyMode.Kept.PAY, SafetyMode.browserKeptSubmit("Place order", "", "https://shop.example", false));
+        assertEquals(SafetyMode.Kept.PAY, SafetyMode.keptDialog("Confirm payment of ₹ 500?"));
+        assertEquals(SafetyMode.Kept.DELETE, SafetyMode.keptDialog("இந்த கோப்பை நீக்கவும்?"));
+        assertNull(SafetyMode.keptDialog("Welcome back to your notes."));
+
+        // Ordinary allow-listed button stays silent
+        SafetyMode.Kept ordinary = SafetyMode.browserKept("Next page", "", "next-btn", "https://news.example/article", "", false, false);
+        assertNull(ordinary);
+        assertFalse(SafetyMode.browserMustAsk(ordinary, true, true, false, false));
+        assertFalse(SafetyMode.browserMustAsk(ordinary, false, true, false, false));
+    }
 }

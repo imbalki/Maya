@@ -922,30 +922,6 @@ final class Tools {
                 + "updates itself), or get Maya from F-Droid.";
     }
 
-    /**
-     * Commands that touch the screen or Maya itself: the phone tools do the first with Maya's checks (a raw touch
-     * could tap an approval card), and the second is the user's alone. A tripwire for the plain cases, not a wall:
-     * a command line can hide what it does, which is why each one goes to the user first unless they turned that off.
-     */
-    private static final java.util.regex.Pattern SHELL_NO = java.util.regex.Pattern.compile(
-            "(?:^|[\\s;&|(`])(?:/system/bin/)?(?:input|sendevent|monkey|uiautomator)(?:\\s|$)|cmd\\s+input"
-                    + "|app\\.maya\\.assistant|enabled_accessibility_services|accessibility_enabled");
-
-    /**
-     * Does a phone command of this chat ask first: the chat's own choice (its options, issue #101; a team member goes
-     * by its team's chat), else Settings → Background mode's switch.
-     */
-    private boolean shellAsk(String chat) {
-        Sessions.Session s = chat == null ? null : ChatHub.get(svc).sessions.find(chat);
-        if (s != null && !s.parent.isEmpty()) {
-            Sessions.Session p = ChatHub.get(svc).sessions.find(s.parent);
-            if (p != null) s = p;
-        }
-        if (s != null && "ask".equals(s.shellAsk)) return true;
-        if (s != null && "never".equals(s.shellAsk)) return false;
-        return Prefs.phoneShellAsk(svc);
-    }
-
     /** phone_shell (issue #22): a command line on the phone itself, through background mode's helper. */
     private String phoneShell(JSONObject a) throws Exception {
         String chat = McpServer.CALLER_CHAT.get();
@@ -962,16 +938,12 @@ final class Tools {
         String cmd = a.getString("command").trim();
         if (cmd.isEmpty()) return "Give the command.";
         if (cmd.length() > 4000) return "That command is too long (4,000 characters at most). Put a script in a file under /sdcard and run that.";
-        if (SHELL_NO.matcher(cmd).find()) {
-            return "BLOCKED: phone commands don't touch the screen or Maya itself. For taps, typing and swipes use the "
-                    + "phone tools, which ask the user where they should; Maya's own settings are the user's.";
-        }
+        String refused = SafetyMode.shellRefusal(cmd, BuildInfo.class.getPackage().getName());
+        if (refused != null) return refused;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
-        // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
-        boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        // Maya: a command that deletes code, files or an app always asks; with fewer checks on, only those (and remote)
-        boolean ask = SafetyMode.deleteCommand(cmd) || remote || (!SafetyMode.fewerChecks() && shellAsk(chat));
-        if (ask && !Guard.takeApproval(false, cmd)) {
+        // S1: every phone command not refused above asks on its own card (no Always answer, never skipped by
+        // Fewer checks, per-chat/settings switches, or a prior confirm approval).
+        if (SafetyMode.shellAlwaysAsks()) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }

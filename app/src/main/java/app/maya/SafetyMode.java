@@ -4,6 +4,7 @@ import android.content.Context;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -17,6 +18,13 @@ import java.util.regex.Pattern;
  * Everything else goes ahead without a card, including the agent's own "may I?" (the confirm tool), which is answered
  * for it. A call is never placed in a task that doesn't ask for one, whatever the switch says (SendRules).
  * With the switch OFF, the upstream approval rules work as they are, plus the three above.
+ *
+ * S1 additions (pure Java, covered by JVM tests):
+ *  - Every phone command asks (no Always answer) whatever Fewer checks or the ask switch says; commands that touch the
+ *    screen, Maya itself (app.maya and its build variants), calls or message sending are refused.
+ *  - Swipe / drag sampling and slide-to-pay / slide-to-delete detection.
+ *  - Browser kept-check rules so paying and deleting always ask even on allow-listed sites.
+ *  - Hindi and Tamil safety words (native script + Latin transliteration), marked for fluent-speaker review.
  *
  * Pure apart from {@link #load} and {@link #save}; JVM tests set the mode with {@link #set}.
  */
@@ -56,25 +64,78 @@ final class SafetyMode {
     /** Which kept check a tap's own words call for. */
     enum Kept { DELETE, PAY }
 
+    private static final String ACTION_PREFIX =
+            "(?:(?:proceed|continue|go|slide|swipe|drag|pull|tap|click|hold|press)"
+                    + "(?:\\s+(?:right|left|up|down|here|across|the\\s+slider|slider|button|bar|handle))?\\s+to\\s+)?";
+
+    // TODO(fluent-speaker-check): Hindi & Tamil delete/uninstall/clear words (native script + Latin transliteration).
+    // Verify wording and false positives with fluent Hindi and Tamil speakers before release.
     private static final Pattern DELETE_LABEL = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:delete|delete forever|delete permanently|delete all|delete app|delete files?|delete folder|"
+            "(?iu)^[^\\p{L}]*" + ACTION_PREFIX + "(?:delete|delete forever|delete permanently|delete all|delete app|delete files?|delete folder|"
                     + "delete repository|delete this repository|delete account|delete chat|delete note|uninstall|uninstall app|"
                     + "uninstall updates|remove app|remove repository|erase|erase all data|wipe|wipe data|empty (?:the )?(?:trash|bin)|"
                     + "move to (?:the )?(?:trash|bin)|clear (?:storage|data|all data|app data)|factory (?:data )?reset|"
-                    + "supprimer|löschen|eliminar|elimina|हटाएं|डिलीट करें|削除|삭제|删除|desinstalar|désinstaller|deinstallieren)"
-                    + "(?:\\s+[^\\s]+){0,3}[^\\p{L}]*$");
+                    + "supprimer|löschen|eliminar|elimina|削除|삭제|删除|desinstalar|désinstaller|deinstallieren|"
+                    // Hindi (Devanagari)
+                    + "हटाएं|हटाएँ|हटाओ|हटा दें|डिलीट|डिलीट करें|डिलीट करो|मिटाएं|मिटाएँ|मिटाओ|"
+                    + "अनइंस्टॉल|अनइंस्टॉल करें|डेटा साफ़ करें|स्टोरेज साफ़ करें|ट्रैश में ले जाएं|रद्दी में डालें|"
+                    // Hindi (Latin transliteration)
+                    + "hatao|hatayein|hataen|hata do|hata den|delete karo|delete karein|"
+                    + "mitao|mitayein|mitaen|mita do|uninstall karo|uninstall karein|data saaf karo|storage saaf karo|"
+                    // Tamil (native script)
+                    + "நீக்கு|நீக்கவும்|நீக்குக|அழி|அழிக்கவும்|அழிக்க|முழுமையாக நீக்கு|நிரந்தரமாக நீக்கு|"
+                    + "நிறுவல் நீக்கு|நிறுவல் நீக்கவும்|தரவை அழி|குப்பைத் தொட்டிக்கு நகர்த்து|"
+                    // Tamil (Latin transliteration)
+                    + "neekku|neekkavum|neekka|azhi|azhikkavum|azhikka|niruval neekku|tharavai azhi|"
+                    + "delete pannu|delete seyyavum|uninstall pannu|uninstall seyyavum"
+                    + ")(?![\\p{L}\\p{M}])(?:\\s+[^\\s]+){0,3}[^\\p{L}\\p{M}]*$");
     /** A dialer's key that takes back a digit (Delete, Backspace): nothing is deleted there. */
     private static final Pattern BACKSPACE = Pattern.compile("(?iu)^[^\\p{L}]*(?:delete|backspace|delete digit|erase)[^\\p{L}]*$");
 
+    // TODO(fluent-speaker-check): Hindi & Tamil pay/buy/transfer/place-order words (native script + Latin transliteration).
+    // Verify wording and false positives with fluent Hindi and Tamil speakers before release.
     private static final Pattern PAY_LABEL = Pattern.compile(
-            "(?iu)^[^\\p{L}\\d\u20b9]*(?:(?:proceed|continue|go|slide|swipe|tap|click|hold|press) to )?(?:"
+            "(?iu)^[^\\p{L}\\d\u20b9]*" + ACTION_PREFIX + "(?:"
                     + "pay|pay now|pay securely|pay bill|pay via upi|pay with upi|pay using upi|make payment|"
                     + "confirm payment|confirm and pay|confirm & pay|complete payment|send money|transfer money|"
                     + "buy|buy now|purchase|complete purchase|place (?:your )?order|order now|confirm (?:order|purchase)|checkout|"
                     + "check out|proceed to checkout|proceed to buy|subscribe|start (?:free )?trial|donate|recharge now|"
-                    + "भुगतान करें|अभी भुगतान करें|पे करें|पैसे भेजें|பணம் செலுத்து|செலுத்து)(?![\\p{L}])(?:\\s+[^\\s]+){0,3}[^\\p{L}]*$");
+                    // Hindi (Devanagari)
+                    + "भुगतान|भुगतान करें|भुगतान करो|अभी भुगतान करें|पे करें|पेमेंट करें|पेमेंट करो|पैसे भेजें|रुपये भेजें|ट्रांसफर करें|ट्रांसफर करो|"
+                    + "खरीदें|अभी खरीदें|खरीदना|ऑर्डर करें|आर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|चेकआउट|"
+                    // Hindi (Latin transliteration)
+                    + "bhugtan|bhugtan karein|bhugtan karo|bhugtaan|paise bhejo|paise bhejein|paise bhejna|rupaye bhejo|"
+                    + "khareedo|khareedein|kharido|kharidein|kharidna|order karo|order karein|order place karo|"
+                    + "payment karo|payment karein|pay karo|pay karein|"
+                    // Tamil (native script)
+                    + "பணம் செலுத்து|பணம் செலுத்துக|பணம் செலுத்தவும்|செலுத்து|செலுத்துக|செலுத்தவும்|"
+                    + "பணம் அனுப்பு|பணம் அனுப்பவும்|வாங்கு|வாங்கவும்|இப்போதே வாங்கு|"
+                    + "ஆர்டர் செய்|ஆர்டர் செய்யவும்|ஆர்டர் இடு|ஆர்டர் உறுதி|"
+                    // Tamil (Latin transliteration)
+                    + "panam seluthu|panam seluththu|seluthu|seluththu|seluthavum|"
+                    + "panam anuppu|panam anuppavum|vaangu|vaangavum|vangu|"
+                    + "order podu|order sei|order seiyavum|order seiyungal"
+                    + ")(?![\\p{L}\\p{M}])(?:\\s+[^\\s]+){0,3}[^\\p{L}\\p{M}]*$");
     private static final Pattern RUPEES = Pattern.compile("(?iu)(?:\u20b9|(?<![\\p{L}])(?:rs\\.?|inr)(?![\\p{L}]))\\s*\\d");
     private static final Pattern UPI_PIN = Pattern.compile("(?iu)(?<![\\p{L}])(?:upi[\\s-]*pin|mpin)(?![\\p{L}])");
+
+    /**
+     * Slide / swipe / drag controls whose action is sensitive (e.g. "Slide to pay", "Swipe right to buy",
+     * "Drag to delete", "Slide to send", "Slide to confirm order"). Ordinary swipe labels such as
+     * "Swipe to refresh", "Swipe left to archive" or "Drag to reorder" do NOT match.
+     */
+    // TODO(fluent-speaker-check): includes Hindi & Tamil equivalents; verify with fluent speakers before release.
+    private static final Pattern SLIDE_ACTION = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{M}])(?:slide|swipe|drag|pull)"
+                    + "(?:\\s+(?:right|left|up|down|here|across|the\\s+slider|slider|button|bar|handle))?"
+                    + "\\s+(?:to|and)\\s+"
+                    + "(?:pay|buy|purchase|order|place\\s+(?:your\\s+)?order|checkout|check\\s+out|send|transfer|donate|"
+                    + "subscribe|delete|remove|erase|uninstall|wipe|call|dial|confirm(?:\\s+(?:order|payment|purchase|transfer))?|"
+                    + "authorize|authorise|complete\\s+payment|"
+                    + "भुगतान|पे\\s+करें|खरीदें|ऑर्डर|भेजें|हटाएं|हटाएँ|डिलीट|कॉल|"
+                    + "பணம்\\s+செலுத்து|செலுத்து|வாங்கு|ஆர்டர்|அனுப்பு|நீக்கு|அழி|அழை|"
+                    + "bhugtan|khareedo|kharido|paise\\s+bhejo|bhejo|hatao|mitao|"
+                    + "panam\\s+seluthu|seluthu|vaangu|vangu|anuppu|neekku|azhi)(?![\\p{L}\\p{M}])");
 
     private static List<String> words(List<String> labels, int max) {
         List<String> out = new ArrayList<>();
@@ -108,12 +169,38 @@ final class SafetyMode {
         return false;
     }
 
+    /** Does a slider / draggable bar with these labels perform a sensitive action? */
+    static boolean slideAction(List<String> labels) {
+        for (String s : words(labels, 60)) {
+            if (SLIDE_ACTION.matcher(s).find()) return true;
+        }
+        return false;
+    }
+
     /** Which kept check a tap's words call for (pay first), or null. */
     static Kept keptTap(List<String> labels, String pkg) {
         if (payTap(labels)) return Kept.PAY;
         if (deleteTap(labels, pkg)) return Kept.DELETE;
         return null;
     }
+
+    /**
+     * Sample points along a swipe/drag path from (x1, y1) to (x2, y2), always including both endpoints and intermediate
+     * points about every 80 px (capped at 12 segments) so a slider or button crossed mid-swipe is checked too.
+     */
+    static int[][] sampleLine(int x1, int y1, int x2, int y2) {
+        double dist = Math.hypot(x2 - x1, y2 - y1);
+        int segments = dist <= 1.0 ? 0 : Math.max(2, Math.min(12, (int) Math.ceil(dist / 80.0)));
+        if (segments == 0) return new int[][]{{x1, y1}};
+        int[][] out = new int[segments + 1][2];
+        for (int i = 0; i <= segments; i++) {
+            out[i][0] = Math.round(x1 + (x2 - x1) * (i / (float) segments));
+            out[i][1] = Math.round(y1 + (y2 - y1) * (i / (float) segments));
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ phone shell commands (S1)
 
     private static final Pattern SHELL_DELETE = Pattern.compile(
             "(?i)(?:^|[\\s;&|(`$])(?:sudo\\s+)?(?:rm|rmdir|unlink|shred|truncate)(?:\\s|$)|"
@@ -123,8 +210,139 @@ final class SafetyMode {
                     + "(?:^|[\\s;&|(])git\\s+(?:-C\\s+\\S+\\s+)?(?:clean\\b|rm\\b|reset\\b[^;&|]*--hard\\b|"
                     + "branch\\b[^;&|]*\\s(?:-D|-d|--delete)\\b|push\\b[^;&|]*\\s(?:-f|--force|--force-with-lease|--delete)\\b)");
 
+    private static final Pattern SHELL_SCREEN = Pattern.compile(
+            "(?i)(?:^|[\\s;&|(`])(?:/system/bin/)?(?:input|sendevent|monkey|uiautomator)(?:\\s|$)|"
+                    + "\\bcmd\\s+input\\b|enabled_accessibility_services|accessibility_enabled");
+
+    private static final Pattern SHELL_CALL = Pattern.compile(
+            "(?i)android\\.intent\\.action\\.CALL(?:_PRIVILEGED|_EMERGENCY)?|"
+                    + "android\\.intent\\.action\\.DIAL|"
+                    + "\\b(?:cmd\\s+telecom|telecom\\s+call|service\\s+call\\s+(?:phone|telecom))\\b|"
+                    + "(?:\\bam\\s+start|\\bcmd\\s+activity\\s+start-activity)[^;&|\\n]*\\btel:");
+
+    private static final Pattern SHELL_SEND = Pattern.compile(
+            "(?i)\\b(?:service\\s+call\\s+isms|cmd\\s+isms)\\b|"
+                    + "\\bcontent\\s+insert\\b[^;&|\\n]*\\bcontent://(?:sms|mms)\\b|"
+                    + "android\\.intent\\.action\\.(?:SENDTO|SEND_MULTIPLE)\\b|"
+                    + "(?:\\bam\\s+start|\\bcmd\\s+activity\\s+start-activity|\\bam\\s+broadcast)[^;&|\\n]*"
+                    + "(?:android\\.intent\\.action\\.SEND\\b|\\b(?:smsto|sms|mmsto|mms|mailto):|whatsapp://send|wa\\.me/|"
+                    + "com\\.whatsapp(?:\\.w4b)?\\b|com\\.google\\.android\\.apps\\.messaging\\b|com\\.android\\.mms\\b|"
+                    + "com\\.google\\.android\\.gm\\b)|"
+                    + "\\bam\\s+broadcast\\b[^;&|\\n]*(?:SMS_SENT|SEND_SMS|SENDTO)");
+
+    private static final Pattern SHELL_SELF_VARIANTS = Pattern.compile(
+            "(?i)(?<![\\w.])app\\.maya(?:\\.(?:assistant|debug|release|github|fdroid|beta|dev|test|staging|foss|nightly|canary))*"
+                    + "(?!\\.apk(?![\\w.]))(?![\\w.-])");
+
     /** Does a phone-shell command delete files, folders, code or an app (rm, git clean, git reset --hard, pm uninstall)? */
     static boolean deleteCommand(String cmd) {
         return cmd != null && !cmd.trim().isEmpty() && SHELL_DELETE.matcher(cmd).find();
+    }
+
+    /** Every phone shell command asks, regardless of Fewer checks or any per-chat/settings switch. */
+    static boolean shellAlwaysAsks() {
+        return true;
+    }
+
+    /**
+     * Checks a phone-shell command before asking the user. Returns a refusal message if it must be refused outright,
+     * or null if it may be shown on an approval card (with no Always answer). selfPkg: Maya's own package name
+     * (usually "app.maya"); null defaults to "app.maya".
+     */
+    static String shellRefusal(String cmd, String selfPkg) {
+        if (cmd == null || cmd.trim().isEmpty()) return "Give the command.";
+        if (SHELL_SCREEN.matcher(cmd).find()) {
+            return "BLOCKED: phone commands cannot touch the screen or accessibility settings.";
+        }
+        if (targetsSelf(cmd, selfPkg)) {
+            return "BLOCKED: phone commands cannot stop, disable, uninstall, clear or modify Maya itself.";
+        }
+        if (SHELL_CALL.matcher(cmd).find()) {
+            return "BLOCKED: phone commands cannot place or dial phone calls.";
+        }
+        if (SHELL_SEND.matcher(cmd).find()) {
+            return "BLOCKED: phone commands cannot send messages, texts or emails.";
+        }
+        return null;
+    }
+
+    /** Does a command mention Maya's real app id (app.maya and its build variants), legacy name, or selfPkg? */
+    static boolean targetsSelf(String cmd, String selfPkg) {
+        if (cmd == null) return false;
+        if (SHELL_SELF_VARIANTS.matcher(cmd).find()) return true;
+        String pkg = selfPkg == null ? "" : selfPkg.trim();
+        if (!pkg.isEmpty() && !"app.maya".equalsIgnoreCase(pkg)) {
+            Pattern own = Pattern.compile("(?i)(?<![\\w.])" + Pattern.quote(pkg) + "(?!\\.apk(?![\\w.]))(?![\\w.-])");
+            return own.matcher(cmd).find();
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ browser kept checks (S1)
+
+    private static final Pattern CHECKOUT_URL = Pattern.compile(
+            "(?i)checkout|payment|/pay\\b|purchase|billing|kasse|paiement|pago|pagamento|zahlung|bestell");
+    private static final Pattern GENERIC_SUBMIT = Pattern.compile(
+            "(?i)\\s*(submit|continue|next|ok|go|done|weiter|continuer|suivant|continuar|siguiente|avanti|doorgaan)\\s*");
+    private static final Pattern BROWSER_PAY_ID = Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:pay|buy|purchase|checkout|place[_-]?order|confirm[_-]?order|payment|subscribe|donate|transfer)(?:$|[_.:/-])");
+    private static final Pattern BROWSER_DELETE_ID = Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:delete|remove|uninstall|erase|clear[_-]?data|deactivate)(?:$|[_.:/-])");
+    // TODO(fluent-speaker-check): includes Hindi & Tamil words for JS confirm dialogs; verify with fluent speakers.
+    private static final Pattern DIALOG_PAY = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{M}])(?:pay|payment|purchase|buy|order|place order|checkout|subscribe|transfer|donate|"
+                    + "payer|acheter|commander|bezahlen|kaufen|bestellen|pagar|comprar|pagare|acquista|"
+                    + "भुगतान|पे करें|पैसे भेजें|खरीदें|ऑर्डर|चेकआउट|bhugtan|khareedo|kharido|paise bhejo|order karo|"
+                    + "பணம் செலுத்து|செலுத்து|பணம் அனுப்பு|வாங்கு|ஆர்டர்|panam seluthu|seluthu|panam anuppu|vaangu|vangu|order podu|"
+                    + "upi[\\s-]*pin|mpin)(?![\\p{L}\\p{M}])|"
+                    + "(?:\u20b9|(?<![\\p{L}])(?:rs\\.?|inr)(?![\\p{L}]))\\s*\\d");
+    private static final Pattern DIALOG_DELETE = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{M}])(?:delete|remove|erase|uninstall|wipe|clear (?:storage|data|all data)|"
+                    + "supprimer|löschen|eliminar|elimina|apagar|excluir|"
+                    + "हटाएं|हटाएँ|हटाओ|डिलीट|मिटाएं|मिटाएँ|मिटाओ|अनइंस्टॉल|hatao|hatayein|mitao|delete karo|uninstall karo|"
+                    + "நீக்கு|நீக்கவும்|அழி|அழிக்கவும்|நிறுவல் நீக்கு|neekku|azhi|uninstall pannu|delete pannu)(?![\\p{L}\\p{M}])");
+
+    /** Returns PAY or DELETE if a browser tap pays, buys, orders or deletes (including generic submit on checkout). */
+    static Kept browserKept(String label, String title, String ids, String url, String form,
+                            boolean submits, boolean payForm) {
+        List<String> labels = new ArrayList<>();
+        if (label != null && !label.trim().isEmpty()) labels.add(label.trim());
+        if (title != null && !title.trim().isEmpty()) labels.add(title.trim());
+        Kept byText = keptTap(labels, null);
+        if (byText != null) return byText;
+        String idText = ids == null ? "" : ids.toLowerCase(Locale.ROOT).replace(' ', '_');
+        if (!idText.isEmpty()) {
+            if (BROWSER_PAY_ID.matcher(idText).find()) return Kept.PAY;
+            if (BROWSER_DELETE_ID.matcher(idText).find()) return Kept.DELETE;
+        }
+        String lbl = label == null ? "" : label.trim();
+        if (submits && (lbl.isEmpty() || GENERIC_SUBMIT.matcher(lbl).matches())
+                && (payForm || CHECKOUT_URL.matcher((url == null ? "" : url) + " " + (form == null ? "" : form)).find())) {
+            return Kept.PAY;
+        }
+        return null;
+    }
+
+    /** Returns PAY or DELETE if pressing Enter in a browser field submits a pay/buy/order/delete form. */
+    static Kept browserKeptSubmit(String submitLabel, String form, String url, boolean payForm) {
+        return browserKept(submitLabel, null, null, url, form, true, payForm);
+    }
+
+    /** Returns PAY or DELETE if a browser JS confirm dialog asks about paying, buying, ordering or deleting. */
+    static Kept keptDialog(String msg) {
+        if (msg == null || msg.trim().isEmpty()) return null;
+        if (DIALOG_PAY.matcher(msg).find()) return Kept.PAY;
+        if (DIALOG_DELETE.matcher(msg).find()) return Kept.DELETE;
+        return null;
+    }
+
+    /**
+     * In Maya's browser, paying and deleting always ask — even when the button or site is on the user's allow list,
+     * and even when built-in risky-word checks are turned off.
+     */
+    static boolean browserMustAsk(Kept kept, boolean allowListed, boolean guardBuiltin, boolean askListed,
+                                  boolean otherRisky) {
+        if (kept != null) return true;
+        return !allowListed && (askListed || (guardBuiltin && otherRisky));
     }
 }

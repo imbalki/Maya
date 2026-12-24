@@ -47,8 +47,24 @@ final class Guard {
             + "додати до кошика|видалити|підтвердити|переказати|підписатися|заблокувати|поскаржитися|вийти|зателефонувати|"
             + "gönder|paylaş|yayınla|öde|şimdi öde|satın al|hemen al|sipariş ver|siparişi tamamla|sepete ekle|sil|"
             + "kaldır|onayla|abone ol|engelle|şikayet et|çıkış yap|"
-            + "भेजें|पोस्ट करें|भुगतान करें|खरीदें|अभी खरीदें|ऑर्डर करें|कार्ट में जोड़ें|हटाएं|हटाएँ|मिटाएं|"
-            + "पुष्टि करें|कॉल करें|"
+            // TODO(fluent-speaker-check): Hindi & Tamil safety words (native + Latin transliteration); verify before release.
+            + "भेजें|भेजो|भेजना|सेंड|सेंड करें|मैसेज भेजें|संदेश भेजें|ईमेल भेजें|जवाब दें|पोस्ट करें|"
+            + "भुगतान|भुगतान करें|भुगतान करो|अभी भुगतान करें|पे करें|पेमेंट करें|पेमेंट करो|पैसे भेजें|रुपये भेजें|ट्रांसफर करें|ट्रांसफर करो|"
+            + "खरीदें|अभी खरीदें|खरीदना|ऑर्डर करें|आर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|चेकआउट|कार्ट में जोड़ें|"
+            + "हटाएं|हटाएँ|हटाओ|हटा दें|डिलीट|डिलीट करें|डिलीट करो|मिटाएं|मिटाएँ|मिटाओ|अनइंस्टॉल|अनइंस्टॉल करें|"
+            + "डेटा साफ़ करें|स्टोरेज साफ़ करें|पुष्टि करें|कॉल करें|"
+            + "bhejo|bhejein|bhejna|bhej do|bhej den|send karo|send karein|message bhejo|msg bhejo|sandesh bhejo|email bhejo|mail bhejo|"
+            + "bhugtan|bhugtan karein|bhugtan karo|bhugtaan|paise bhejo|paise bhejein|paise bhejna|rupaye bhejo|"
+            + "khareedo|khareedein|kharido|kharidein|kharidna|order karo|order karein|order place karo|payment karo|payment karein|pay karo|pay karein|"
+            + "hatao|hatayein|hataen|hata do|hata den|delete karo|delete karein|mitao|mitayein|mitaen|mita do|uninstall karo|uninstall karein|data saaf karo|storage saaf karo|"
+            + "அனுப்பு|அனுப்புக|அனுப்பவும்|அனுப்புங்கள்|செய்தி அனுப்பு|மின்னஞ்சல் அனுப்பு|பதில் அனுப்பு|"
+            + "பணம் செலுத்து|பணம் செலுத்துக|பணம் செலுத்தவும்|செலுத்து|செலுத்துக|செலுத்தவும்|பணம் அனுப்பு|பணம் அனுப்பவும்|"
+            + "வாங்கு|வாங்கவும்|இப்போதே வாங்கு|ஆர்டர் செய்|ஆர்டர் செய்யவும்|ஆர்டர் இடு|ஆர்டர் உறுதி|கார்ட்டில் சேர்|கூடையில் சேர்|"
+            + "நீக்கு|நீக்கவும்|நீக்குக|அழி|அழிக்கவும்|அழிக்க|முழுமையாக நீக்கு|நிரந்தரமாக நீக்கு|நிறுவல் நீக்கு|நிறுவல் நீக்கவும்|தரவை அழி|"
+            + "anuppu|anuppavum|anuppungal|anupunga|send pannu|send seyyavum|msg anuppu|message anuppu|seithi anuppu|mail anuppu|email anuppu|"
+            + "panam seluthu|panam seluththu|seluthu|seluththu|seluthavum|panam anuppu|panam anuppavum|vaangu|vaangavum|vangu|"
+            + "order podu|order sei|order seiyavum|order seiyungal|cartil ser|koodaiyil ser|"
+            + "neekku|neekkavum|neekka|azhi|azhikkavum|azhikka|niruval neekku|tharavai azhi|delete pannu|delete seyyavum|uninstall pannu|uninstall seyyavum|"
             + "kirim|bayar|bayar sekarang|beli|beli sekarang|pesan sekarang|buat pesanan|tambah ke keranjang|"
             + "masukkan keranjang|hapus|konfirmasi|berlangganan|blokir|laporkan|telepon|"
             + "送信|送信する|投稿|投稿する|支払う|支払い|購入|購入する|今すぐ購入|注文|注文する|注文を確定する|"
@@ -63,7 +79,7 @@ final class Guard {
             + "gửi|gửi đi|đăng(?! nhập| ký| xuất)|đăng bài|chia sẻ ngay|thanh toán|thanh toán ngay|mua|mua ngay|mua hàng|đặt hàng|đặt mua|"
             + "thêm vào giỏ|thêm vào giỏ hàng|xóa|xoá|gỡ|gỡ bỏ|gỡ cài đặt|xác nhận|chuyển tiền|chuyển khoản|đăng ký|"
             + "hủy đăng ký|huỷ đăng ký|chặn|báo cáo|đăng xuất|gọi|gọi điện"
-            + ")(?![\\p{L}])");
+            + ")(?![\\p{L}\\p{M}])");
     /** Of those, the ones that send or post a message, in each of Maya's languages: a notification rule's countdown
      * may approve these (see Triggers), never paying, buying, deleting and the rest. */
     private static final Pattern SEND = Pattern.compile("(?iu)^[^\\p{L}]*("
@@ -71,9 +87,15 @@ final class Guard {
             + "envoyer|envoi|publier|partager maintenant|répondre|répondre à tous|senden|absenden|posten|veröffentlichen|antworten|"
             + "enviar|publicar|responder|inviare|invia|pubblica|rispondi|verzenden|versturen|verstuur|plaatsen|publiceren|"
             + "beantwoorden|wyślij|opublikuj|odpowiedz|отправить|опубликовать|ответить|надіслати|відправити|опублікувати|"
-            + "відповісти|gönder|paylaş|yayınla|yanıtla|भेजें|पोस्ट करें|जवाब दें|kirim|balas|送信|送信する|投稿|投稿する|返信|"
+            + "відповісти|gönder|paylaş|yayınla|yanıtla|"
+            // TODO(fluent-speaker-check): Hindi & Tamil send words (native + Latin transliteration); verify before release.
+            + "भेजें|भेजो|भेजना|सेंड|सेंड करें|मैसेज भेजें|संदेश भेजें|ईमेल भेजें|पोस्ट करें|जवाब दें|"
+            + "bhejo|bhejein|bhejna|bhej do|bhej den|send karo|send karein|message bhejo|msg bhejo|sandesh bhejo|email bhejo|mail bhejo|"
+            + "அனுப்பு|அனுப்புக|அனுப்பவும்|அனுப்புங்கள்|செய்தி அனுப்பு|மின்னஞ்சல் அனுப்பு|பதில் அனுப்பு|"
+            + "anuppu|anuppavum|anuppungal|anupunga|send pannu|send seyyavum|msg anuppu|message anuppu|seithi anuppu|mail anuppu|email anuppu|"
+            + "kirim|balas|送信|送信する|投稿|投稿する|返信|"
             + "보내기|전송|게시|답장|发送|发布|回复|إرسال|ارسال|أرسل|رد|gửi|gửi đi|đăng(?! nhập| ký| xuất)|đăng bài|trả lời"
-            + ")(?![\\p{L}])");
+            + ")(?![\\p{L}\\p{M}])");
     /** A send button known only by its id (see RISKY_ID), as riskyLabel words it ("send", "btn send", "send button"). */
     private static final Pattern SEND_ID = Pattern.compile("(?i)(^|\\s)(send|sendbutton|post|reply)(\\s|$)");
     /** Resource ids of send buttons that only have an icon (e.g. WhatsApp's "send"). */
@@ -109,7 +131,7 @@ final class Guard {
             "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.oneplus.dialer",
             "com.android.vending"));
     private static final Pattern HARD_NAME = Pattern.compile(
-            "(?i)(bank|banking|pay|wallet|finance|credit|crypto|trading|broker)");
+            "(?i)(bank|banking|pay|wallet|finance|credit|crypto|trading|broker|phonepe|paytm|bhim|(?<![a-z])upi(?:app|[^a-z]|$))");
 
     // ------------------------------------------------------------------ the user's button lists
 
@@ -498,6 +520,13 @@ final class Guard {
         return l != null && !SEND.matcher(l.trim()).find() && !SEND_ID.matcher(l.trim()).find();
     }
 
+    /** Pure-Java check for payment, banking, wallet or crypto apps by package name or label. */
+    static boolean moneyAppName(String pkg, CharSequence label) {
+        if (pkg == null) return true;
+        if (HARD_NAME.matcher(pkg).find()) return true;
+        return label != null && HARD_NAME.matcher(label).find();
+    }
+
     /** A payment, banking or crypto app by its name (or one Maya can't tell). */
     static boolean moneyApp(android.content.Context c, CharSequence pkg) {
         if (pkg == null) return true;
@@ -506,7 +535,7 @@ final class Guard {
         try {
             android.content.pm.PackageManager pm = c.getPackageManager();
             CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(p, 0));
-            return label != null && HARD_NAME.matcher(label).find();
+            return moneyAppName(p, label);
         } catch (Exception e) {
             return false;
         }
