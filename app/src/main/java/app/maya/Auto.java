@@ -55,14 +55,22 @@ final class Auto {
     /** Every route, in the user's order of the rows, ticked as this chat has them (ses null: all ticked). */
     static List<AutoPlan.Route> routes(Context c, Sessions.Session ses) {
         List<AutoPlan.Route> out = new ArrayList<>();
-        // OpenCode's free models: one route each, Big Pickle first (it answers fastest), then as OpenCode lists them
+        // OpenCode's approved free models in priority order (DeepSeek V4.1 Flash Free, Hy4 Flash Free);
+        // retention-fallback free models only appear when the user explicitly agreed to them.
         boolean oc = SetupState.signedIn(c, "opencode");
         List<String[]> free = new ArrayList<>();
-        if (oc) for (String[] m : Models.forBackend("opencode")) if (freeOpenCode(c, m[0])) free.add(m);
-        for (int i = 0; i < free.size(); i++) {
-            if (!"opencode/big-pickle".equals(free.get(i)[0])) continue;
-            free.add(0, free.remove(i));
-            break;
+        if (oc) {
+            List<String> approved = FreeModels.approvedIds(c);
+            for (String id : approved) {
+                free.add(new String[]{id, FreeModels.displayName(id)});
+            }
+            if (FreeModels.allowDataRetention(c)) {
+                List<String> retention = FreeModels.retentionFallbackModels(
+                        FreeModels.liveEntries(c), FreeModels.liveIds(c));
+                for (String id : retention) {
+                    if (!approved.contains(id)) free.add(new String[]{id, FreeModels.displayName(id)});
+                }
+            }
         }
         for (String[] m : free) {
             String id = m[0].substring(m[0].indexOf('/') + 1);
@@ -105,9 +113,9 @@ final class Auto {
      */
     static boolean freeOpenCode(Context c, String id) {
         if (id == null || !id.startsWith("opencode/")) return false;
-        if (Prefs.opencodeFreeOnly(c)) return true;
-        Models.zenPrices(c);
-        return Models.freeZen(id);
+        // Require verified cost=0 from OpenCode's live catalogue whenever available; never guess free by name
+        // if an OpenCode Console account may be signed in.
+        return FreeModels.isVerifiedFree(c, id);
     }
 
     /** The service's free model Auto uses: its own pick when that is free, else the first free one offered. */

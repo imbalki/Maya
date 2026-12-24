@@ -48,12 +48,26 @@ final class Linux {
         return !java.nio.file.Files.notExists(new File(root(c), "etc/alpine-release").toPath());
     }
 
+    /** Optional progress callback for resumable downloads (EarlyDownload). */
+    interface Progress {
+        void onProgress(long readBytes, long totalBytes);
+    }
+
     /** Downloads, verifies and unpacks Alpine. Safe to call again; it starts over if a previous try didn't finish. */
     static synchronized void install(Context c) throws IOException {
+        installResumable(c, null);
+    }
+
+    /**
+     * Same as {@link #install(Context)} but downloads to a {@code .part} file using HTTP Range
+     * so an interrupted download carries on where it stopped, and reports progress if provided.
+     */
+    static synchronized void installResumable(Context c, Progress progress) throws IOException {
         if (installed(c)) return;
         File root = root(c); // (what is there stays until the new one is unpacked: a failed download loses nothing)
         File tgz = new File(c.getCacheDir(), "alpine.tar.gz");
-        download(Mirrors.alpine(c) + ALPINE_PATH, tgz);
+        File part = new File(c.getCacheDir(), "alpine.tar.gz.part");
+        downloadResumable(Mirrors.alpine(c) + ALPINE_PATH, part, tgz, progress);
         String sum = sha256(tgz);
         if (!ALPINE_SHA256.equals(sum)) {
             tgz.delete();
@@ -232,28 +246,46 @@ final class Linux {
 
     // ------------------------------------------------------------------ helpers
 
-    private static void download(String url, File to) throws IOException {
+    private static void downloadResumable(String url, File part, File to, Progress progress) throws IOException {
+        long existing = part.isFile() ? part.length() : 0;
         HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
         con.setConnectTimeout(20000);
         con.setReadTimeout(60000);
-        try (InputStream in = openOk(con); OutputStream out = new FileOutputStream(to)) {
-            byte[] buf = new byte[64 * 1024];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        String range = EarlyDownload.resumeHeader(existing);
+        if (range != null) con.setRequestProperty("Range", range);
+        try {
+            int code = con.getResponseCode();
+            if (code == 416) {
+                con.disconnect();
+                part.delete();
+                downloadResumable(url, part, to, progress);
+                return;
+            }
+            if (code != 200 && code != 206) {
+                throw new IOException(MayaApp.str(R.string.linux_download_failed_http, code));
+            }
+            boolean append = code == 206 && existing > 0;
+            if (EarlyDownload.shouldResetPartial(code)) existing = 0;
+            long contentLen = con.getContentLengthLong();
+            long total = contentLen > 0 ? existing + contentLen : -1;
+            long read = existing;
+            try (InputStream in = con.getInputStream();
+                 OutputStream out = new FileOutputStream(part, append)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    read += n;
+                    if (progress != null) progress.onProgress(read, total);
+                }
+            }
         } finally {
             con.disconnect();
         }
-    }
-
-    private static InputStream openOk(HttpURLConnection con) throws IOException {
-        try {
-            if (con.getResponseCode() != 200) {
-                throw new IOException(MayaApp.str(R.string.linux_download_failed_http, con.getResponseCode()));
-            }
-            return con.getInputStream();
-        } catch (IOException e) {
-            con.disconnect();
-            throw e;
+        if (to.exists()) to.delete();
+        if (!part.renameTo(to)) {
+            copy(part, to);
+            part.delete();
         }
     }
 

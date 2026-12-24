@@ -253,7 +253,7 @@ ln -sf "$OC/bin/opencode" "$H/.local/bin/opencode"
 for t in sort dirname readlink; do p=$(command -v "$t") && ln -sf "$p" "$H/bin/$t"; done
 oc_run() { # oc_run <chat> [lite]: one message; prints the stand-in's log line for it
   : > "$H/oc-log"
-  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$1" opencode 0 hi "" "" "" "" "${2:-}" >/dev/null 2>&1
+  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$1" opencode 0 hi "opencode/test-model" "" "" "" "${2:-}" >/dev/null 2>&1
   cat "$H/oc-log"
 }
 oc_check() { # oc_check <case> <got> <want>
@@ -275,7 +275,11 @@ oc_check opencode-full-ids "$(cat "$H/.maya/sessions/runfull/opencode-session") 
 oc_run runlite lite >/dev/null
 oc_check opencode-lite-failed-once "$(OC_FAIL=1 oc_run runlite lite | wc -l | tr -d ' ')" 1
 oc_check opencode-full-failed-retried "$(OC_FAIL=1 oc_run runfull | jq -r .resumed | paste -sd, -)" "ses_new3,ses_new$(( $(cat "$H/oc-calls") ))"
-rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull"
+# E2: refusing to start OpenCode with an empty model name (never lets OpenCode choose a billed model by itself)
+: > "$H/oc-log"; : > "$H/events-oc"
+HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask runempty opencode 0 hi "" "" "" "" "" >/dev/null 2>&1
+oc_check opencode-no-model-refused "$(wc -l < "$H/oc-log" | tr -d ' '):$(grep -c 'model was not specified' "$H/events-oc" || true)" "0:1"
+rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull" "$H/.maya/sessions/runempty"
 
 # OpenCode's database for backups, without its sign-ins (linux/opencode-db.js)
 n=$((n + 1))

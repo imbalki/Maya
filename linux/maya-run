@@ -1278,7 +1278,12 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
   # lite: a new conversation at every message, and OpenCode would first have the (on-phone) model write it a title
   [ "${LITE:-0}" = 1 ] && [ "$v23" = 1 ] && [ ! -s "$S/opencode-session" ] && args+=(--title Maya)
   [ -n "$SVC" ] && MODEL="maya-$SVC/$SVCM"
-  [ -n "${MODEL:-}" ] && args+=(-m "$MODEL")
+  # E2: Never start OpenCode without an explicit model name (prevents picking a billed model silently).
+  if [ -z "${MODEL:-}" ]; then
+    event maya_error "OpenCode model was not specified. Refusing to start so an unexpected or paid model cannot run."
+    return 1
+  fi
+  args+=(-m "$MODEL")
   local f
   for f in "${ATT[@]}"; do args+=(-f "$f"); done
   cd "$CWD" && OPENCODE_CONFIG_CONTENT=$cfg opencode "${args[@]}" -- "$MSG" </dev/null 2>"$S/last-error.log"

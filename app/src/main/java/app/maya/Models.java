@@ -35,6 +35,7 @@ final class Models {
      * of its own, again whenever the file changed; until it is read, freeZen goes by the names.
      */
     static void zenPrices(android.content.Context c) {
+        FreeModels.refreshCatalogue(c);
         java.io.File f = new java.io.File(Linux.root(c), "root/.cache/opencode/models.json");
         long stamp = f.lastModified() ^ f.length();
         if (stamp == zenStamp || !f.isFile() || !zenReading.compareAndSet(false, true)) return;

@@ -849,9 +849,19 @@ final class ChatHub {
         }
         Providers.P service = Providers.of(ses.model); // the chat's own pick: said, not quietly swapped for another model
         if (!auto && service != null && service.off) return app.getString(R.string.hub_service_off, service.name);
-        // Maya: OpenCode runs on the user's own OpenRouter model, never quietly on another one (OpenRouterSetup)
-        String noModel = auto ? null : OpenRouterSetup.refusal(app, ses.backend, Models.effective(ses));
-        if (noModel != null) return noModel;
+        // E2: OpenCode defaults to approved free models with no account required, and ALWAYS names the model.
+        FreeModels.Selection ocSel = "opencode".equals(ses.backend) && !auto
+                ? FreeModels.resolveForRun(app, ses) : null;
+        if (ocSel != null && !ocSel.allowed()) {
+            autoRestore(ses, before);
+            return ocSel.reason;
+        }
+        String runModel = ocSel != null ? ocSel.model : model(app, ses);
+        String noModel = OpenRouterSetup.refusal(app, ses.backend, runModel);
+        if (noModel != null) {
+            autoRestore(ses, before);
+            return noModel;
+        }
         String forAgent = prompt != null ? prompt : text.isEmpty() && hasFiles ? "Have a look at what I attached." : text;
         if (auto) { // what Auto hands on if this route hits its limit (before the hand-over and the chat so far)
             endWait(ses); // (a new message ends a wait: it goes now, or waits anew)
@@ -911,16 +921,26 @@ final class ChatHub {
         if (svc != null && prompt == null) svc.allowControl();
         if (!sendingOwn) ses.carriedOn = 0; // (the user's word: the leader may carry on by itself again)
         final int[] run = {-1}; // this run's id, once it has started
+        final String filesArg = hasFiles ? android.text.TextUtils.join(",", files) : "";
+        final String dev = rule ? "rule" : devArg(ses);
         try {
             // a rule's run works for someone else's message: no shell, files or web, even with Linux tools on
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
-                    "ask", ses.id, ses.backend, rule ? "rule" : devArg(ses), forAgent,
-                    model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
+                    "ask", ses.id, ses.backend, dev, forAgent,
+                    runModel, filesArg, ses.effort, fresh ? "fresh" : "",
                     lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
         } catch (Exception e) {
             heardNow.clear();
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
             return e.getMessage();
+        }
+        if ("opencode".equals(ses.backend) && !auto && ocSel != null) {
+            java.util.Set<String> tried = new java.util.HashSet<>();
+            tried.add(runModel);
+            FreeModels.recordRun(ses.id, new FreeModels.RunState(runModel, ocSel.isUserChoice,
+                    forAgent, filesArg, dev, ses.effort, lite, ses.folder, ses.incognito, tried, 0));
+        } else {
+            FreeModels.clearChat(ses.id);
         }
         if (!lite) {
             ses.liteAsk = "";
@@ -1063,6 +1083,9 @@ final class ChatHub {
         }
         if (ses.outcome == null) ses.outcome = "failed";
         boolean handed = autoEnd(ses);
+        if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend)) {
+            handed = handleFreeFailure(ses);
+        }
         runEnded(ses, handed);
         settleNotes(ses, handed);
         if (!ses.member.isEmpty()) Team.reported(this, ses);
@@ -1508,10 +1531,13 @@ final class ChatHub {
     /** Starts the chat's agent on Auto's text, as a message does, without a bubble of the user's. Null when it went. */
     private String autoLaunch(final Sessions.Session ses, String forAgent, boolean fresh, boolean hold) {
         if (AgentUpdates.updating(ses.backend)) return app.getString(R.string.agent_being_updated, Account.nameOf(ses.backend));
+        String runModel = model(app, ses);
+        String noModel = OpenRouterSetup.refusal(app, ses.backend, runModel);
+        if (noModel != null) return noModel;
         final int[] run = {-1};
         try {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
-                    "ask", ses.id, ses.backend, devArg(ses), forAgent, model(ses),
+                    "ask", ses.id, ses.backend, devArg(ses), forAgent, runModel,
                     android.text.TextUtils.join(",", ses.autoFiles), ses.effort, fresh ? "fresh" : "",
                     Lite.on(ses) ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
         } catch (Exception e) {
@@ -2582,6 +2608,9 @@ final class ChatHub {
                     List<String> left0 = savedFiles.remove(ses.id); // saved, but no reply came to show them under
                     if (left0 != null && !left0.isEmpty()) add(ses, Bubble.Kind.MAYA, "", left0);
                     boolean handed = autoEnd(ses);
+                    if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend)) {
+                        handed = handleFreeFailure(ses);
+                    }
                     runEnded(ses, handed);
                     if (!ses.member.isEmpty()) Team.reported(this, ses); // a team's member: its answer, in the team's chat
                     if (!ses.lastReply.isEmpty()) {
@@ -2725,15 +2754,59 @@ final class ChatHub {
         return ses.dev ? "1" : "0";
     }
 
-    private static String model(Sessions.Session ses) {
-        String eff = Models.effective(ses); // the chat's pick, or a service the agent uses by default
-        if (!eff.isEmpty() || !"opencode".equals(ses.backend)) return eff;
-        String plan = Account.OPENCODE.plan;
-        // the quick free model (OpenCode's own free default took 36 s for a "Hi"), while OpenCode still lists it. An
-        // OpenCode account or Go key isn't in plan, on purpose: it changes nothing here (OpenCode's own default could
-        // then be a Zen model billed to the account), and the user picks Go's or Zen's models in the model menu
-        return (plan.isEmpty() || plan.equals("free models")) && Models.has("opencode", "opencode/big-pickle")
-                ? "opencode/big-pickle" : "";
+    private static String model(Context app, Sessions.Session ses) {
+        if (!"opencode".equals(ses.backend)) return Models.effective(ses);
+        FreeModels.Selection sel = FreeModels.resolveForRun(app, ses);
+        return sel.allowed() ? sel.model : "";
+    }
+
+    /** Handles a failed non-Auto OpenCode run according to FreeModels' failure table. Main thread. */
+    private boolean handleFreeFailure(Sessions.Session ses) {
+        FreeModels.RunState state = FreeModels.runState(ses.id);
+        if (state == null) return false;
+        StringBuilder errs = new StringBuilder();
+        for (String e : ses.runErrors) {
+            if (e == null || e.trim().isEmpty()) continue;
+            if (errs.length() > 0) errs.append('\n');
+            errs.append(e.trim());
+        }
+        if (errs.length() == 0) errs.append(lastError(ses));
+        FreeModels.FailureDecision d = FreeModels.handleRunFailure(app, ses.id, errs.toString());
+        if (d == null) return false;
+        switch (d.action) {
+            case SHOW_NO_INTERNET:
+            case ASK_DATA_RETENTION:
+            case OFFER_LATER_OR_ACCOUNT:
+                add(ses, Bubble.Kind.NOTE, d.message);
+                return false;
+            case SWITCH_FREE: {
+                if (d.nextModel == null || d.nextModel.isEmpty()) return false;
+                add(ses, Bubble.Kind.NOTE, d.message);
+                java.util.Set<String> tried = new java.util.HashSet<>(state.tried);
+                tried.add(d.nextModel);
+                FreeModels.recordRun(ses.id, new FreeModels.RunState(d.nextModel, false,
+                        state.prompt, state.filesArg, state.devArg, state.effort, state.lite,
+                        state.folder, state.incognito, tried, state.switchesDone + 1));
+                final int[] run = {-1};
+                try {
+                    Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
+                            "ask", ses.id, ses.backend, state.devArg, state.prompt, d.nextModel,
+                            state.filesArg, state.effort, "", state.lite ? "lite" : "",
+                            state.folder, state.incognito ? "incognito" : "");
+                } catch (Exception e) {
+                    add(ses, Bubble.Kind.ERROR, e.getMessage());
+                    return false;
+                }
+                startRun(ses);
+                run[0] = ses.runId;
+                ses.status = app.getString(R.string.hub_thinking);
+                sessions.save(ses);
+                watch(ses);
+                return true;
+            }
+            default:
+                return false;
+        }
     }
 
     /**
@@ -2779,16 +2852,38 @@ final class ChatHub {
             }
             earlier = liteHistory(ses, msgs.size(), notes);
         }
+        FreeModels.Selection noteSel = "opencode".equals(ses.backend)
+                ? FreeModels.resolveForRun(app, ses) : null;
+        if (noteSel != null && !noteSel.allowed()) {
+            heardNow.clear();
+            add(ses, Bubble.Kind.ERROR, noteSel.reason);
+            return;
+        }
+        String noteModel = noteSel != null ? noteSel.model : model(app, ses);
+        String noteNoModel = OpenRouterSetup.refusal(app, ses.backend, noteModel);
+        if (noteNoModel != null) {
+            heardNow.clear();
+            add(ses, Bubble.Kind.ERROR, noteNoModel);
+            return;
+        }
+        String notePrompt = (team ? Team.brief(ses.team, ses) + earlier + Team.digest(ses, heardNow) : earlier)
+                + "(Added while you were working; if it asks something, answer it:) " + text;
+        String noteDev = devArg(ses);
+        boolean noteLite = Lite.on(ses);
         try {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
-                    "ask", ses.id, ses.backend, devArg(ses),
-                    (team ? Team.brief(ses.team, ses) + earlier + Team.digest(ses, heardNow) : earlier)
-                            + "(Added while you were working; if it asks something, answer it:) " + text, model(ses), "", ses.effort,
-                    "", Lite.on(ses) ? "lite" : "", ses.folder, ses.incognito ? "incognito" : ""); // (in its project folder, as its other runs)
+                    "ask", ses.id, ses.backend, noteDev, notePrompt, noteModel, "", ses.effort,
+                    "", noteLite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : ""); // (in its project folder, as its other runs)
         } catch (Exception e) {
             heardNow.clear();
             add(ses, Bubble.Kind.ERROR, e.getMessage());
             return;
+        }
+        if ("opencode".equals(ses.backend) && noteSel != null) {
+            java.util.Set<String> tried = new java.util.HashSet<>();
+            tried.add(noteModel);
+            FreeModels.recordRun(ses.id, new FreeModels.RunState(noteModel, noteSel.isUserChoice,
+                    notePrompt, "", noteDev, ses.effort, noteLite, ses.folder, ses.incognito, tried, 0));
         }
         for (Sessions.Msg m : heardNow) m.heard = true;
         heardNow.clear();
@@ -3464,9 +3559,9 @@ final class ChatHub {
 
     private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files) {
         if (text == null) return;
-        if (kind == Bubble.Kind.ERROR && ses.autoRun) {
-            ses.runErrors.add(text); // (what Auto reads for a limit when the run is over)
-            if (ses.autoHold) { // a try while Auto waits: shown only once it is known not to be the limit again
+        if (kind == Bubble.Kind.ERROR && (ses.autoRun || "opencode".equals(ses.backend))) {
+            ses.runErrors.add(text); // (what Auto or FreeModels reads for a limit/busy/gone error)
+            if (ses.autoRun && ses.autoHold) { // a try while Auto waits: shown only once it is known not to be the limit again
                 ses.heldErrors.add(text);
                 return;
             }

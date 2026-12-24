@@ -4,15 +4,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * Maya's default way to run (AG-2, FR-key): OpenCode as the harness, on the user's own OpenRouter key and the
- * OpenRouter model they chose (DeepSeek V4.1 Flash on the test phone today). The first-run guide offers it first
- * ("OpenCode + OpenRouter") and asks for the key there (paste, or sign in with OpenRouter); the model is picked on the
- * OpenRouter service's own screen and becomes what OpenCode's chats on Default use.
+ * E2: Maya no longer requires OpenRouter on first run. OpenCode starts on an approved free model
+ * chosen by {@link FreeModels} with no account or key.
  *
- * Never a silent fall back: with this set-up on, an OpenCode chat on Default that has no OpenRouter model to run
- * (no key yet, the service removed or switched off) does not quietly run on OpenCode's own free model or another
- * service. The message is refused with a line that says what to do ({@link #refusal}). A model the user picked for the
- * chat by hand runs as picked: that is their choice, not a fall back.
+ * <p>The rule that replaced "no OpenRouter model, no chat" is: OpenCode must ALWAYS be given an
+ * explicit model name (never empty), so it can never pick an unexpected or paid model by itself.
  */
 final class OpenRouterSetup {
     private static final String FILE = "maya_extras", KEY = "openrouter_setup";
@@ -24,9 +20,9 @@ final class OpenRouterSetup {
         return c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
-    /** Is OpenCode + the user's OpenRouter model the set-up? On for a new install, until another first-run choice. */
+    /** Optional OpenRouter-first onboarding flag. Off by default in v1 (free AI is the default). */
     static boolean on(Context c) {
-        return sp(c).getBoolean(KEY, true);
+        return sp(c).getBoolean(KEY, false);
     }
 
     static void set(Context c, boolean on) {
@@ -39,14 +35,14 @@ final class OpenRouterSetup {
         return null;
     }
 
-    /** Has the first-run step what it needs: the OpenRouter key saved (its model is the service's default)? */
+    /** First run no longer blocks on an OpenRouter key. */
     static boolean ready(Context c) {
-        return !on(c) || service() != null;
+        return true;
     }
 
     /**
-     * A service was saved (Connections.saved): an OpenRouter key becomes OpenCode's default while this set-up is on
-     * and OpenCode has no default of the user's own yet.
+     * A service was saved (Connections.saved): only makes OpenRouter OpenCode's default if the
+     * user explicitly opted into the OpenRouter-first flow ({@link #on(Context)}).
      */
     static void saved(Context c, Providers.P q) {
         if (!on(c) || q == null || !Connections.isOpenRouter(q) || !q.fits("opencode")) return;
@@ -56,20 +52,18 @@ final class OpenRouterSetup {
     }
 
     /**
-     * Why an OpenCode chat may not run now, or null. effective: the chat's model as it would run (Models.effective);
-     * empty means OpenCode's own default, which is a fall back under this set-up.
+     * Why an OpenCode run may not start now, or null. Any OpenCode run with an empty model name
+     * is refused so OpenCode can never choose a billed model on its own.
      */
     static String refusal(Context c, String backend, String effective) {
-        return refusalFor(on(c), backend, effective) ? c.getString(R.string.maya_openrouter_needed) : null;
+        return refusalFor(on(c), backend, effective) ? c.getString(R.string.maya_model_needed) : null;
     }
 
     /**
-     * Pure part of {@link #refusal}: true when the run must be refused (AG-2: no silent fall back). An empty model is
-     * OpenCode's own default (its free model), which is what a missing, removed or switched-off OpenRouter service
-     * leaves (Models.agentDefault). A service model ("@service/model") or one of OpenCode's own models picked for the
-     * chat runs as chosen.
+     * Pure part of {@link #refusal}: true whenever OpenCode would start without a named model,
+     * regardless of whether OpenRouter setup is on. Other agents are unchanged.
      */
     static boolean refusalFor(boolean setupOn, String backend, String effective) {
-        return setupOn && "opencode".equals(backend) && (effective == null || effective.trim().isEmpty());
+        return "opencode".equals(backend) && (effective == null || effective.trim().isEmpty());
     }
 }

@@ -543,6 +543,7 @@ final class Account {
                         if (a.length() > 0) {
                             Prefs.setOpencodeModels(app, a.toString());
                             Models.set("opencode", a.toString());
+                            FreeModels.refreshCatalogue(app);
                         }
                     }
                 } else if (agy()) {
@@ -1022,12 +1023,12 @@ final class Account {
      * deletes the old links, the new binary goes with them ("opencode: not found"). A fresh install is fine.
      * Twice: the first rm can leave the binary behind as a hidden .l2s file (~200 MB).
      */
-    private static final String OC_REMOVE = " for i in 1 2; do rm -rf /usr/local/lib/node_modules/@opencode/cli"
+    static final String OC_REMOVE = " for i in 1 2; do rm -rf /usr/local/lib/node_modules/@opencode/cli"
             + " /usr/local/lib/node_modules/@opencode/.cli-* /usr/local/lib/node_modules/opencode-ai"
             + " /usr/local/bin/opencode /usr/local/bin/opencode2 2>/dev/null; done;";
 
     /** npm also fetches OpenCode's glibc build; Maya's Alpine only runs the musl one, so drop the other (~200 MB). */
-    private static final String OC_GLIBC = " rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules/@opencode/cli-linux-arm64;";
+    static final String OC_GLIBC = " rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules/@opencode/cli-linux-arm64;";
 
     private static final String AGY_BIN = "/root/.local/bin/agy";
     private static volatile boolean agyModelsBusy;
