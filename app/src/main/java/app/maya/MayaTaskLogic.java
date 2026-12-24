@@ -118,6 +118,20 @@ final class MayaTaskLogic {
         return badge == Badge.DONE;
     }
 
+    /** True only for the states the TaskFailed screen may explain; any other live state goes to Task. */
+    static boolean showsFailureScreen(Badge badge) {
+        return badge == Badge.FAILED || badge == Badge.STOPPED || badge == Badge.INTERRUPTED;
+    }
+
+    /** What the Try again button does: Continue only for INTERRUPTED; failed and stopped open a message box. */
+    enum TryAgainAction {
+        CONTINUE, EDIT_MESSAGE
+    }
+
+    static TryAgainAction tryAgainAction(Badge badge) {
+        return badge == Badge.INTERRUPTED ? TryAgainAction.CONTINUE : TryAgainAction.EDIT_MESSAGE;
+    }
+
     /** Computes which controls may safely show on the Task screen. */
     static TaskButtons buttonsFor(MayaChats.TaskInfo info) {
         if (info == null) {
@@ -271,7 +285,7 @@ final class MayaTaskLogic {
         if ("stopped".equals(outcome)) {
             return new PlainFailure(
                     "You stopped this task",
-                    "Nothing else was changed. Tap Try again if you want Maya to do it.",
+                    "Tap Try again to check the request and send it again.",
                     false, true);
         }
         String joined = ((info.reason == null ? "" : info.reason) + " "

@@ -136,6 +136,7 @@ public class MayaTaskLogicTest {
                 "c1", "Task", "Stopped", "", "stopped", false, false, 1L));
         assertTrue(stopped.stoppedByUser);
         assertTrue(stopped.headline.toLowerCase().contains("stopped"));
+        assertFalse(stopped.explanation.contains("Nothing else was changed"));
 
         MayaTaskLogic.PlainFailure interrupted = MayaTaskLogic.plainFailure(new MayaChats.FailureInfo(
                 "c1", "Task", "Killed", "", "interrupted", true, true, 1L));
@@ -330,6 +331,42 @@ public class MayaTaskLogicTest {
         assertFalse(unknown.showSeeConversation);
         assertTrue(unknown.showDetails);
         assertFalse(unknown.showOpenWaitingCard);
+    }
+
+    @Test
+    public void failureScreenAppliesOnlyToFailedStoppedAndInterrupted() {
+        MayaTaskLogic.Badge[] all = MayaTaskLogic.Badge.values();
+        for (MayaTaskLogic.Badge badge : all) {
+            boolean expected = badge == MayaTaskLogic.Badge.FAILED
+                    || badge == MayaTaskLogic.Badge.STOPPED
+                    || badge == MayaTaskLogic.Badge.INTERRUPTED;
+            assertEquals("Failure screen for " + badge, expected, MayaTaskLogic.showsFailureScreen(badge));
+        }
+        // Every TaskState is covered: only genuinely failed, stopped or interrupted goes to TaskFailed.
+        MayaChats.TaskState[] states = {
+                MayaChats.TaskState.IDLE, MayaChats.TaskState.RUNNING, MayaChats.TaskState.WAITING,
+                MayaChats.TaskState.PAUSED, MayaChats.TaskState.PLANNED, MayaChats.TaskState.DONE,
+                MayaChats.TaskState.STOPPED, MayaChats.TaskState.FAILED,
+                MayaChats.TaskState.INTERRUPTED, MayaChats.TaskState.UNKNOWN
+        };
+        for (MayaChats.TaskState state : states) {
+            boolean running = state == MayaChats.TaskState.RUNNING || state == MayaChats.TaskState.WAITING
+                    || state == MayaChats.TaskState.PAUSED;
+            MayaTaskLogic.Badge badge = MayaTaskLogic.badgeFor(state, MayaChats.PauseKind.NONE,
+                    state == MayaChats.TaskState.WAITING, state == MayaChats.TaskState.PAUSED, running);
+            boolean expected = state == MayaChats.TaskState.FAILED || state == MayaChats.TaskState.STOPPED
+                    || state == MayaChats.TaskState.INTERRUPTED;
+            assertEquals("State " + state, expected, MayaTaskLogic.showsFailureScreen(badge));
+        }
+    }
+
+    @Test
+    public void tryAgainContinuesOnlyInterruptedAndEditsMessageOtherwise() {
+        for (MayaTaskLogic.Badge badge : MayaTaskLogic.Badge.values()) {
+            MayaTaskLogic.TryAgainAction expected = badge == MayaTaskLogic.Badge.INTERRUPTED
+                    ? MayaTaskLogic.TryAgainAction.CONTINUE : MayaTaskLogic.TryAgainAction.EDIT_MESSAGE;
+            assertEquals("Try again for " + badge, expected, MayaTaskLogic.tryAgainAction(badge));
+        }
     }
 
     @Test

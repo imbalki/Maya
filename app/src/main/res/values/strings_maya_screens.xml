@@ -115,6 +115,8 @@
     <string name="maya_failed_interrupted_title">Maya was closed</string>
     <string name="maya_failed_try_again">Try again</string>
     <string name="maya_failed_try_again_refused">Could not start this task again right now.</string>
+    <string name="maya_failed_retry_hint">Some steps may already be done. Check before you send.</string>
+    <string name="maya_failed_retry_empty">Type a request first.</string>
     <string name="maya_failed_stopped_step">Stopped here</string>
     <string name="maya_failed_no_steps">No steps were finished before it stopped.</string>
     <string name="maya_failed_done">Done</string>
