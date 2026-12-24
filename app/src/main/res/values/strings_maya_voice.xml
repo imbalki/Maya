@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maya E4: tap-to-talk strings for the phone's own speech service (English, Hindi, Tamil). Plain words; Hindi/Tamil added later. -->
+<resources>
+    <!-- Languages -->
+    <string name="maya_voice_lang_en_in">English (India)</string>
+    <string name="maya_voice_lang_hi_in">हिन्दी</string>
+    <string name="maya_voice_lang_ta_in">தமிழ்</string>
+
+    <!-- Privacy note -->
+    <string name="maya_voice_privacy_google">On most phones, what you say is sent to Google to turn it into text. Maya does not log or save your audio.</string>
+
+    <!-- State sentences (one plain sentence per state) -->
+    <string name="maya_voice_state_ready">Tap the mic and speak.</string>
+    <string name="maya_voice_state_listening">Listening… tap again when you are done.</string>
+    <string name="maya_voice_state_heard">Hearing you… tap again when you are done.</string>
+    <string name="maya_voice_state_working">Turning your words into text…</string>
+    <string name="maya_voice_state_nothing_heard">Didn\'t hear anything. Try speaking closer to the mic.</string>
+    <string name="maya_voice_state_no_internet">No internet connection for speech right now.</string>
+    <string name="maya_voice_state_busy">The phone\'s speech service is busy. Wait a moment and try again.</string>
+    <string name="maya_voice_state_busy_live">Live voice is using the microphone right now.</string>
+    <string name="maya_voice_state_busy_call">Stopped because a call started.</string>
+    <string name="maya_voice_state_busy_other_app">Stopped because another app is using the microphone.</string>
+    <string name="maya_voice_state_lang_missing">%1$s isn\'t ready on your phone yet. Open language settings to download it.</string>
+    <string name="maya_voice_state_lang_not_supported">%1$s isn\'t supported by this phone\'s speech service.</string>
+    <string name="maya_voice_state_lang_fallback">Using %1$s because %2$s isn\'t ready on this phone.</string>
+    <string name="maya_voice_state_mic_denied">Maya needs the microphone to hear you. Tap the mic to allow it.</string>
+    <string name="maya_voice_state_mic_denied_forever">Microphone access is turned off. Open app settings to allow it.</string>
+    <string name="maya_voice_state_no_service">This phone doesn\'t have a speech service installed.</string>
+    <string name="maya_voice_state_audio_error">Couldn\'t use the microphone. Close any other app using it and try again.</string>
+    <string name="maya_voice_state_server_error">The phone\'s speech service stopped responding. Try again.</string>
+    <string name="maya_voice_state_error">Couldn\'t hear you (speech error %1$d). Try again.</string>
+
+    <!-- One clear action per state -->
+    <string name="maya_voice_action_start">Tap to talk</string>
+    <string name="maya_voice_action_stop">Stop</string>
+    <string name="maya_voice_action_retry">Try again</string>
+    <string name="maya_voice_action_allow_mic">Allow microphone</string>
+    <string name="maya_voice_action_app_settings">Open settings</string>
+    <string name="maya_voice_action_lang_settings">Language settings</string>
+</resources>

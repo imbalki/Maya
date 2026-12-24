@@ -103,7 +103,8 @@ final class Voice {
 
     /** Languages offered for voice: {BCP-47 tag, name}. */
     static final String[][] LANGUAGES = {
-            {"en-US", "English"}, {"fr-FR", "Français"}, {"de-DE", "Deutsch"}, {"ar-TN", "العربية · تونس"},
+            {"en-US", "English"}, {"en-IN", "English (India)"}, {"hi-IN", "हिन्दी"}, {"ta-IN", "தமிழ்"},
+            {"fr-FR", "Français"}, {"de-DE", "Deutsch"}, {"ar-TN", "العربية · تونس"},
             {"ar-SA", "العربية"}, {"es-ES", "Español"}, {"it-IT", "Italiano"}, {"pt-PT", "Português"},
             {"nl-NL", "Nederlands"}, {"tr-TR", "Türkçe"}, {"ru-RU", "Русский"}, {"ja-JP", "日本語"},
     };
@@ -165,6 +166,167 @@ final class Voice {
         // recognizer's own microphone
         startPhone(c, l, lang, held && ownAudio(c));
         return null;
+    }
+
+    /** Callback for {@link #startTapToTalk} carrying raw SpeechRecognizer error codes. Main thread. */
+    interface TapListener {
+        void onReady();
+
+        void onPartial(String text);
+
+        void onFinal(String text);
+
+        void onError(int errorCode);
+
+        void onEndOfSpeech();
+
+        void onLevel(float level);
+
+        /** Cancelled externally (for example by CodexLive starting or Voice.stopListening()). */
+        void onCancelled();
+    }
+
+    /** Gentle pause hints for tap-to-talk (recognizers may ignore them, per Android docs). */
+    static final long TAP_MIN_LENGTH_MS = 5_000L;
+    static final long TAP_POSSIBLY_COMPLETE_MS = 2_500L;
+    static final long TAP_COMPLETE_SILENCE_MS = 3_500L;
+
+    /** Adds language, mixed-speech (API 33/34+) and optional gentle pause extras to a speech intent. */
+    static Intent buildSpeechIntent(String lang, ArrayList<String> langs, boolean gentlePauses) {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
+        if (langs != null && langs.size() > 1 && android.os.Build.VERSION.SDK_INT >= 33) {
+            // detect which of the user's languages is being spoken
+            i.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, langs);
+        }
+        if (langs != null && langs.size() > 1 && android.os.Build.VERSION.SDK_INT >= 34) {
+            // and follow a switch of language mid-sentence (requires downloaded packs on supported engines)
+            i.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, langs);
+        }
+        if (gentlePauses) {
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, TAP_MIN_LENGTH_MS)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, TAP_POSSIBLY_COMPLETE_MS)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, TAP_COMPLETE_SILENCE_MS);
+        }
+        return i;
+    }
+
+    /**
+     * Starts the phone's own speech recognizer for Maya's tap-to-talk API, sharing {@link #current} so
+     * {@link #listening()}, KeepAwake, SpeechPause and CodexLive never hold the mic at the same time.
+     * Returns an opaque run token when started, or null if it could not start. Main thread.
+     */
+    static Object startTapToTalk(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
+        if (c == null || tap == null || CodexLive.on() || !micAllowed(c)) return null;
+        if (!SpeechRecognizer.isRecognitionAvailable(c)) return null;
+        stopListening();
+        stopSpeaking();
+        final Context app = c.getApplicationContext();
+        final Object run = new Object();
+        phoneRun = run;
+        final Listener bridge = new Listener() {
+            @Override public void onPartial(String text) {}
+            @Override public void onFinal(String text) {}
+            @Override
+            public void onEnd(String message) {
+                tap.onCancelled();
+                screenHold();
+            }
+        };
+        current = bridge;
+        screenHold();
+        SpeechPause.listen(app);
+        try {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(app);
+        } catch (Exception e) {
+            finish();
+            screenHold();
+            return null;
+        }
+        recognizer.setRecognitionListener(new RecognitionListener() {
+            @Override
+            public void onReadyForSpeech(Bundle b) {
+                if (phoneRun != run || current != bridge) return;
+                tap.onReady();
+            }
+
+            @Override
+            public void onPartialResults(Bundle b) {
+                if (phoneRun != run || current != bridge) return;
+                String t = best(b);
+                if (t != null) tap.onPartial(t);
+            }
+
+            @Override
+            public void onResults(Bundle b) {
+                if (phoneRun != run || current != bridge) return;
+                String t = best(b);
+                finish();
+                screenHold();
+                tap.onFinal(t == null ? "" : t.trim());
+            }
+
+            @Override
+            public void onError(int error) {
+                if (phoneRun != run || current != bridge) return;
+                finish();
+                screenHold();
+                tap.onError(error);
+            }
+
+            @Override
+            public void onRmsChanged(float rms) {
+                if (phoneRun != run || current != bridge) return;
+                tap.onLevel(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
+            }
+
+            @Override public void onBeginningOfSpeech() {}
+            @Override public void onBufferReceived(byte[] buf) {}
+            @Override
+            public void onEndOfSpeech() {
+                if (phoneRun != run || current != bridge) return;
+                tap.onEndOfSpeech();
+            }
+            @Override public void onEvent(int type, Bundle b) {}
+        });
+        try {
+            recognizer.startListening(buildSpeechIntent(lang, langs, true));
+            return run;
+        } catch (Exception e) {
+            finish();
+            screenHold();
+            return null;
+        }
+    }
+
+    /** Stops the specified tap-to-talk recognizer run gracefully so it can deliver its final result. Main thread. */
+    static void finishTapToTalk(Object run) {
+        if (run != null && phoneRun == run && recognizer != null) {
+            try {
+                recognizer.stopListening();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Cancels the specified tap-to-talk recognizer run immediately and releases the mic. Main thread. */
+    static void cancelTapToTalk(Object run) {
+        if (run == null || phoneRun != run) return;
+        phoneRun = null;
+        if (recognizer != null) {
+            try {
+                recognizer.cancel();
+            } catch (Exception ignored) {
+            }
+        }
+        finish();
+        screenHold();
     }
 
     /** Which recognizer run is the current one (an abandoned one's callbacks are dropped). */
@@ -280,23 +442,8 @@ final class Voice {
             }
             @Override public void onEvent(int type, Bundle b) {}
         });
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
         ArrayList<String> langs = new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(",")));
-        if (langs.size() > 1 && android.os.Build.VERSION.SDK_INT >= 33) {
-            // detect which of the user's languages is being spoken
-            i.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, langs);
-        }
-        if (langs.size() > 1 && android.os.Build.VERSION.SDK_INT >= 34) {
-            // and follow a switch of language mid-sentence
-            i.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, langs);
-        }
+        Intent i = buildSpeechIntent(lang, langs, false);
         if (phoneIn != null) {
             i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, phoneIn)
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)

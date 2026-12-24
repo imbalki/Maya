@@ -1228,6 +1228,29 @@ final class Prefs {
         sp(c).edit().putString("voice_lang", tag).apply();
     }
 
+    /** Whether the user has explicitly chosen a voice language (false on a fresh install). */
+    static boolean hasVoiceLang(Context c) {
+        return sp(c).contains("voice_lang");
+    }
+
+    /** Best-effort mixed speech (Hindi/Tamil with English words) on Android 13/14+ when supported. */
+    static boolean voiceMixed(Context c) {
+        return sp(c).getBoolean("voice_mixed", true);
+    }
+
+    static void setVoiceMixed(Context c, boolean on) {
+        sp(c).edit().putBoolean("voice_mixed", on).apply();
+    }
+
+    /** Whether Maya has already asked for the microphone permission once (to detect permanent refusal). */
+    static boolean micAsked(Context c) {
+        return sp(c).getBoolean("mic_asked", false);
+    }
+
+    static void setMicAsked(Context c, boolean on) {
+        sp(c).edit().putBoolean("mic_asked", on).apply();
+    }
+
     static void saveBubblePos(Context c, int x, int y) {
         sp(c).edit().putInt("bx", x).putInt("by", y).apply();
     }
