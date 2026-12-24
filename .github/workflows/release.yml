@@ -29,21 +29,6 @@ jobs:
     env:
       NDK_VERSION: 27.2.12479018
     steps:
-      - name: Check signing secrets are present
-        env:
-          HAS_KS: ${{ secrets.MAYA_KEYSTORE_BASE64 != '' }}
-          HAS_KS_PW: ${{ secrets.MAYA_KEYSTORE_PASSWORD != '' }}
-          HAS_ALIAS: ${{ secrets.MAYA_KEY_ALIAS != '' }}
-        run: |
-          missing=""
-          if [ "$HAS_KS" != "true" ]; then missing="$missing MAYA_KEYSTORE_BASE64"; fi
-          if [ "$HAS_KS_PW" != "true" ]; then missing="$missing MAYA_KEYSTORE_PASSWORD"; fi
-          if [ "$HAS_ALIAS" != "true" ]; then missing="$missing MAYA_KEY_ALIAS"; fi
-          if [ -n "$missing" ]; then
-            echo "::error::Missing required GitHub secret(s):$missing. See docs/SIGNING.md. Stopping without building a debug APK."
-            exit 1
-          fi
-
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +77,21 @@ jobs:
             exit 1
           fi
           echo "value=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check signing secrets are present
+        env:
+          HAS_KS: ${{ secrets.MAYA_KEYSTORE_BASE64 != '' }}
+          HAS_KS_PW: ${{ secrets.MAYA_KEYSTORE_PASSWORD != '' }}
+          HAS_ALIAS: ${{ secrets.MAYA_KEY_ALIAS != '' }}
+        run: |
+          missing=""
+          if [ "$HAS_KS" != "true" ]; then missing="$missing MAYA_KEYSTORE_BASE64"; fi
+          if [ "$HAS_KS_PW" != "true" ]; then missing="$missing MAYA_KEYSTORE_PASSWORD"; fi
+          if [ "$HAS_ALIAS" != "true" ]; then missing="$missing MAYA_KEY_ALIAS"; fi
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required GitHub secret(s):$missing. See docs/SIGNING.md. Stopping without building a debug APK."
+            exit 1
+          fi
 
       - name: Set up Java 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

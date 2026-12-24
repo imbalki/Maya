@@ -144,8 +144,10 @@ public class S10ReleaseTest {
         assertTrue("Must fail before the signing key is used", yml.contains("Stopping before using the signing key."));
         assertTrue("Existing tag must already point at GITHUB_SHA", yml.contains("git ls-remote --tags origin"));
         int tagStep = yml.indexOf("Require tag equals v plus BuildInfo version");
-        int keyStep = yml.indexOf("MAYA_KEYSTORE_BASE64: ${{ secrets.MAYA_KEYSTORE_BASE64 }}");
-        assertTrue(tagStep > 0 && keyStep > tagStep);
+        int firstSecret = yml.indexOf("secrets.MAYA_");
+        assertTrue("The tag check must run before any signing secret is read", tagStep > 0 && firstSecret > tagStep);
+        assertTrue("Secrets presence is checked after the tag check",
+                yml.indexOf("Check signing secrets are present") > tagStep);
 
         Matcher uses = Pattern.compile("uses:\\s*([^\\s#]+)").matcher(yml);
         int count = 0;
