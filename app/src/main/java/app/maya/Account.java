@@ -933,14 +933,14 @@ final class Account {
                     Linux.install(app);
                     Helper.sync(app); // (also points apk and npm at the chosen download server, see Mirrors)
                     set(Step.INSTALLING, app.getString(R.string.account_installing_tools));
-                    String o = Linux.exec(app, Linux.apk(240) + "update -q && " + Linux.apk(240) + "add -q bash curl jq libgcc libstdc++ ripgrep git "
+                    String toolsOut = Linux.exec(app, Linux.apk(240) + "update -q && " + Linux.apk(240) + "add -q bash curl jq libgcc libstdc++ ripgrep git "
                             + "ca-certificates procps coreutils findutils"
                             + (claude() || agy() || grok() || vibe() || muse() || hermes() ? "" : " nodejs npm")
                             + (agy() ? " util-linux-misc" : "") // script: Antigravity's sign-in needs a terminal
                             + (vibe() ? " python3 zstd" : "") // Vibe's Python side, and zstd for the glibc it runs on
                             + (hermes() ? " python3" : "")
                             + " && echo TOOLS_OK", 1200);
-                    if (!o.contains("TOOLS_OK")) throw new IOException(Linux.lockNote(app, tail(o)));
+                    if (!toolsOut.contains("TOOLS_OK")) throw new IOException(Linux.lockNote(app, tail(toolsOut)));
                     if (claude()) {
                     set(Step.INSTALLING, app.getString(R.string.account_downloading_claude));
                     String o = Linux.exec(app, "curl -fsSL https://claude.ai/install.sh -o /tmp/install.sh && bash /tmp/install.sh"
