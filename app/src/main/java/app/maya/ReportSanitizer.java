@@ -102,15 +102,7 @@ final class ReportSanitizer {
     private static final Pattern LONG_OPAQUE_TOKEN = Pattern.compile(
             "\\b(?=[A-Za-z0-9_\\-]{32,}\\b)(?=.*[A-Za-z])(?=.*\\d)[A-Za-z0-9_\\-]+\\b");
 
-    // One allowlisted report row from CheckActivity.reportLine: known check, short result, optional known category,
-    // optional bounded number or whole MB/GB. Its own number must not be taken for a phone number.
-    private static final Pattern REPORT_ROW = Pattern.compile(
-            "^(?:accessibility|notifications|battery|linux|helper|background|server|agent|network|space): "
-                    + "(?:works|failed|not set up|unknown)"
-                    + "(?: \\((?:missing|start|permission|version|kept|reach|space)\\))?"
-                    + "(?: (?:0|[1-9][0-9]{0,14})(?: (?:MB|GB))?)?$");
-
-    /** Cleans a full report or single field. Safe on null/empty input. Works line by line so known rows keep their numbers. */
+    /** Cleans a full report or single field. Safe on null/empty input. Works line by line; every line is cleaned. */
     static String clean(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         StringBuilder out = new StringBuilder(raw.length());
@@ -119,11 +111,7 @@ final class ReportSanitizer {
             String line = lines[i];
             boolean cr = line.endsWith("\r");
             String body = cr ? line.substring(0, line.length() - 1) : line;
-            if (REPORT_ROW.matcher(body).matches()) {
-                out.append(body);
-            } else {
-                out.append(cleanText(body));
-            }
+            out.append(cleanText(body));
             if (cr) out.append('\r');
             if (i < lines.length - 1) out.append('\n');
         }

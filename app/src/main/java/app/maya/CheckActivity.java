@@ -525,6 +525,18 @@ public class CheckActivity extends Screen {
                 + ", update_notices=" + (Prefs.updateNotices(this) ? "on" : "off");
     }
 
+    /** Row text created by {@link #reportLine}; identity-matched so only our own rows skip ReportSanitizer. */
+    private static final java.util.IdentityHashMap<String, Boolean> OWN_ROWS =
+            new java.util.IdentityHashMap<>();
+
+    private static String rememberOwnRow(String row) {
+        synchronized (OWN_ROWS) {
+            if (OWN_ROWS.size() >= 512) OWN_ROWS.clear();
+            OWN_ROWS.put(row, Boolean.TRUE);
+        }
+        return row;
+    }
+
     /**
      * One report row: known check, short result, optional known category, optional bounded number.
      * Unknown tokens become {@link #REPORT_UNKNOWN}; raw names, paths and helper text are dropped.
@@ -541,7 +553,7 @@ public class CheckActivity extends Screen {
             if ("space".equals(c)) line.append(' ').append(freeSpace(n));
             else line.append(' ').append(n);
         }
-        return line.toString();
+        return rememberOwnRow(line.toString());
     }
 
     /** Free bytes as whole megabytes or gigabytes with the unit, from a bounded number. */
@@ -552,14 +564,19 @@ public class CheckActivity extends Screen {
     }
 
     static String reportText(String header, List<String> lines) {
-        StringBuilder b = new StringBuilder(header == null ? "" : header);
-        if (b.length() > 0 && b.charAt(b.length() - 1) != '\n') b.append('\n');
+        StringBuilder b = new StringBuilder(ReportSanitizer.clean(header));
         if (lines != null) {
             for (String line : lines) {
-                if (line != null) b.append(line).append('\n');
+                if (line == null) continue;
+                boolean own;
+                synchronized (OWN_ROWS) {
+                    own = OWN_ROWS.containsKey(line);
+                }
+                if (b.length() > 0) b.append('\n');
+                b.append(own ? line : ReportSanitizer.clean(line));
             }
         }
-        return ReportSanitizer.clean(b.toString());
+        return b.toString().trim();
     }
 
     private static boolean listed(String[] all, String v) {

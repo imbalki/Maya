@@ -33,7 +33,7 @@ Do this on your own Windows PC. Do **not** create the key inside the Maya projec
    ```powershell
    Set-Location $env:USERPROFILE\Documents\Maya-key
    ```
-3. Run this command in that folder. It asks for your password as you type, so the password is **not** saved in your command history:
+3. Run this command in that folder. It asks for your password as you type, so the password is **not** saved in your command history. This guide uses **one password** for both the keystore and the key inside it:
 
 ```text
 keytool -genkeypair -v -keystore maya-release.jks -alias maya -keyalg RSA -keysize 4096 -validity 10000
@@ -45,7 +45,7 @@ What to enter when it asks:
 2. **Re-enter new password:** type the same password again.
 3. **What is your first and last name / organization / etc.:** enter Maya's publisher name (or your company name). You can press Enter on fields you want to leave blank.
 4. **Is this correct?** type `yes` and press Enter.
-5. **Enter key password for `<maya>`:** press Enter to use the same password as the keystore.
+5. **Enter key password for `<maya>`:** press Enter to reuse the same password as the keystore. This guide uses one password for the keystore and the key.
 
 You now have a file named `maya-release.jks` in that private folder, not in the Maya project.
 
@@ -77,9 +77,8 @@ A `.jks` file cannot be checked by double-clicking it or by only looking at a pa
    ```powershell
    keytool -list -v -keystore maya-release.jks -alias maya
    ```
-   At **Enter keystore password:** type your keystore password (typing is hidden) and press Enter. If your private-key password is different from the keystore password and keytool asks for it, type that password too. Never add a password to the command itself.
+   At **Enter keystore password:** type your one keystore password (typing is hidden) and press Enter. This guide uses one password for the keystore and the key. Never add a password to the command itself.
 7. What you should see:
-   - `Your keystore contains 1 entry`
    - `Alias name: maya`
    - `Entry type: PrivateKeyEntry`
    - `Certificate chain length: 1`
@@ -115,7 +114,7 @@ Then on GitHub in your browser:
    - `MAYA_KEYSTORE_BASE64`: paste from your clipboard.
    - `MAYA_KEYSTORE_PASSWORD`: your keystore password.
    - `MAYA_KEY_ALIAS`: `maya`
-   - `MAYA_KEY_PASSWORD`: your key password (optional if you pressed Enter to reuse the keystore password).
+   - `MAYA_KEY_PASSWORD`: your key password. This guide uses one password, so use the same password as `MAYA_KEYSTORE_PASSWORD` (if left empty, the workflow uses the keystore password).
 
 As soon as the paste is done, **clear the clipboard** so the key text is not sitting there. On Windows, copy a single space, or in PowerShell run `Set-Clipboard " "`. Windows also keeps **clipboard history** (Windows key + V) and it can sync to other devices: open that history and clear it, or turn clipboard history off after you paste, so the key is not stored there.
 

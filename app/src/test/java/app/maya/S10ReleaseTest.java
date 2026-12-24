@@ -24,6 +24,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /** Pure JVM checks for S10 release workflow rules, Updates verification, manifest entries and empty support email. */
 public class S10ReleaseTest {
@@ -178,6 +179,12 @@ public class S10ReleaseTest {
         assertTrue("Restore each backup into a private folder",
                 guide.contains("backup1") && guide.contains("backup2") && guide.contains("original"));
         assertFalse("No password in the keytool command", guide.contains("-storepass") || guide.contains("-keypass"));
+        assertFalse("keytool -list with -alias does not print the keystore entry count",
+                guide.contains("Your keystore contains 1 entry"));
+        assertTrue("Guide says it uses one password for the keystore and the key",
+                guide.contains("one password for the keystore and the key"));
+        assertFalse("Guide must not describe a separate private-key password path",
+                guide.contains("private-key password"));
         assertTrue("Key change later is not supported yet",
                 guide.contains("Changing the signing key later is not supported yet, so the backups matter."));
     }
@@ -239,6 +246,80 @@ public class S10ReleaseTest {
             if (left != null) for (File f : left) f.delete();
             dir.delete();
             cache.delete();
+        }
+    }
+
+    @Test
+    public void updateLockRefusesSecondRunAndFreesAfterError() {
+        Updates.UpdateLock lock = new Updates.UpdateLock();
+        final int[] runs = {0};
+        String first = lock.run(() -> {
+            runs[0]++;
+            String second = lock.run(() -> {
+                runs[0]++;
+                return "second ran";
+            }, "An update is already running.");
+            assertEquals("An update is already running.", second);
+            return "opened";
+        }, "busy");
+        assertEquals("opened", first);
+        assertEquals("A second update must not run while one is running", 1, runs[0]);
+        try {
+            lock.run(() -> {
+                throw new IllegalStateException("simulated update error");
+            }, "busy");
+            fail("Update errors must reach the caller");
+        } catch (IllegalStateException expected) {
+            // expected
+        }
+        assertEquals("Lock must be free again after an error", "free again",
+                lock.run(() -> "free again", "busy"));
+    }
+
+    @Test
+    public void handedOverFileSurvivesRealCleanupThenGoesAfterADay() throws Exception {
+        File dir = Files.createTempDirectory("maya-s10-handover").toFile();
+        try {
+            long now = System.currentTimeMillis();
+            File handedFile = new File(dir, FilesProvider.newUpdateId() + ".apk");
+            assertTrue(handedFile.createNewFile());
+            assertTrue(handedFile.setLastModified(now - 3 * FilesProvider.HANDOVER_KEEP_MS));
+            File nextFile = new File(dir, FilesProvider.newUpdateId() + ".apk");
+            assertTrue(nextFile.createNewFile());
+            FakeHandoverStore store = new FakeHandoverStore();
+            Updates.markHandedOver(store, handedFile.getName(), "2.9.2", now - 60_000L);
+            Updates.cleanupOldUpdates(dir, store, Collections.singleton(nextFile.getName()), nextFile,
+                    "2.9.2", now);
+            assertTrue("A file handed over for this version must survive the next cleanup",
+                    handedFile.exists());
+            assertEquals("Pending handover entry stays while its file stays", 1, store.all().size());
+            Updates.cleanupOldUpdates(dir, store, Collections.<String>emptySet(), null, "2.9.2",
+                    now - 60_000L + FilesProvider.HANDOVER_KEEP_MS);
+            assertFalse("Handover file is cleaned after a day", handedFile.exists());
+            assertTrue("Handover entry is forgotten with the file", store.all().isEmpty());
+        } finally {
+            File[] left = dir.listFiles();
+            if (left != null) for (File f : left) f.delete();
+            dir.delete();
+        }
+    }
+
+    private static final class FakeHandoverStore implements Updates.HandoverStore {
+        private final Map<String, String> values = new HashMap<>();
+
+        @Override
+        public Map<String, ?> all() {
+            return new HashMap<String, String>(values);
+        }
+
+        @Override
+        public void put(String key, String value) {
+            values.put(key, value);
+        }
+
+        @Override
+        public void remove(String key) {
+            values.remove(key);
         }
     }
 

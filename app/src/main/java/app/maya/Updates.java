@@ -9,6 +9,7 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -179,15 +180,62 @@ public final class Updates extends BroadcastReceiver {
     /** What Android's pm said when installing through the helper didn't work (the installer opens then): for the sheet. */
     private static volatile String quietSaid;
 
-    /** One update at a time, from the sheet or from update_maya. */
-    private static final java.util.concurrent.atomic.AtomicBoolean running =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
+    /** One update at a time, from the sheet or from update_maya. Plain Java so it is JVM-tested. */
+    static final class UpdateLock {
+        interface Work {
+            String run();
+        }
+
+        private final java.util.concurrent.atomic.AtomicBoolean running =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        /** Runs work unless an update is running; always frees the lock when work ends or throws. */
+        String run(Work work, String busy) {
+            if (!running.compareAndSet(false, true)) return busy;
+            try {
+                return work.run();
+            } finally {
+                running.set(false);
+            }
+        }
+    }
+
+    private static final UpdateLock UPDATE_LOCK = new UpdateLock();
 
     /** Update files being downloaded or used right now (never cleaned). */
     private static final Set<String> inUse = java.util.Collections.synchronizedSet(new HashSet<String>());
 
     private static final String HANDOVER_PREFS = "maya_update_handovers";
     private static final String HANDOVER_KEY = "handed.";
+
+    /** The small part of Android's preferences handover bookkeeping needs, so cleanup runs on the JVM. */
+    interface HandoverStore {
+        Map<String, ?> all();
+
+        void put(String key, String value);
+
+        void remove(String key);
+    }
+
+    private static HandoverStore handoverStore(final Context c) {
+        final SharedPreferences sp = c.getSharedPreferences(HANDOVER_PREFS, Context.MODE_PRIVATE);
+        return new HandoverStore() {
+            @Override
+            public Map<String, ?> all() {
+                return sp.getAll();
+            }
+
+            @Override
+            public void put(String key, String value) {
+                sp.edit().putString(key, value).apply();
+            }
+
+            @Override
+            public void remove(String key) {
+                sp.edit().remove(key).apply();
+            }
+        };
+    }
 
     /** {@link #install(Context, Release)}; with user, what went wrong is in the user's language (for the sheet). */
     private static String install(Context c, Release r, boolean user) {
@@ -202,15 +250,9 @@ public final class Updates extends BroadcastReceiver {
             return user ? c.getString(R.string.maya_update_error_not_stable)
                     : "This release is a draft or test build and won't be offered as an update.";
         }
-        if (!running.compareAndSet(false, true)) {
-            return user ? c.getString(R.string.maya_update_error_busy)
-                    : "An update is already running. Wait for it to finish, then try again.";
-        }
-        try {
-            return installRunning(c, r, user);
-        } finally {
-            running.set(false);
-        }
+        String busy = user ? c.getString(R.string.maya_update_error_busy)
+                : "An update is already running. Wait for it to finish, then try again.";
+        return UPDATE_LOCK.run(() -> installRunning(c, r, user), busy);
     }
 
     private static String installRunning(Context c, Release r, boolean user) {
@@ -293,42 +335,52 @@ public final class Updates extends BroadcastReceiver {
 
     /** Cleans older, unused or failed update files at the start of an update, never one in use or still pending. */
     private static void cleanupOldUpdates(Context c, File keep) {
-        File dir = FilesProvider.updateDir(c.getCacheDir());
+        Set<String> busy;
+        synchronized (inUse) {
+            busy = new HashSet<>(inUse);
+        }
+        cleanupOldUpdates(FilesProvider.updateDir(c.getCacheDir()), handoverStore(c), busy, keep,
+                BuildInfo.VERSION, System.currentTimeMillis());
+    }
+
+    /** Plain-Java cleanup, also called directly by JVM tests. Never deletes a file in use, kept, or still handed over. */
+    static void cleanupOldUpdates(File dir, HandoverStore store, Set<String> inUseNow, File keep,
+                                  String currentVersion, long now) {
         File[] files = dir.listFiles();
         if (files == null) return;
-        long now = System.currentTimeMillis();
         List<String> names = new ArrayList<>();
         Map<String, Long> ages = new HashMap<>();
         for (File f : files) {
             names.add(f.getName());
             ages.put(f.getName(), Math.max(0L, now - f.lastModified()));
         }
-        Map<String, FilesProvider.HandedOver> handed = readHandedOver(c);
-        Set<String> busy;
-        synchronized (inUse) {
-            busy = new HashSet<>(inUse);
-        }
+        Map<String, FilesProvider.HandedOver> handed = readHandedOver(store);
+        Set<String> busy = new HashSet<>();
+        if (inUseNow != null) busy.addAll(inUseNow);
         if (keep != null) busy.add(keep.getName());
-        for (String name : FilesProvider.updateFilesToDelete(names, ages, busy, handed, BuildInfo.VERSION, now)) {
+        for (String name : FilesProvider.updateFilesToDelete(names, ages, busy, handed, currentVersion, now)) {
             //noinspection ResultOfMethodCallIgnored
             new File(dir, name).delete();
-            forgetHandedOver(c, name);
+            forgetHandedOver(store, name);
         }
         for (String name : handed.keySet()) {
-            if (!new File(dir, name).exists()) forgetHandedOver(c, name);
+            if (!new File(dir, name).exists()) forgetHandedOver(store, name);
         }
     }
 
     /** Remembers that this file was handed to Android's installer or the helper while running this version. */
     private static void markHandedOver(Context c, String name) {
-        c.getSharedPreferences(HANDOVER_PREFS, Context.MODE_PRIVATE).edit()
-                .putString(HANDOVER_KEY + name, BuildInfo.VERSION + "\n" + System.currentTimeMillis())
-                .apply();
+        markHandedOver(handoverStore(c), name, BuildInfo.VERSION, System.currentTimeMillis());
     }
 
-    private static Map<String, FilesProvider.HandedOver> readHandedOver(Context c) {
+    /** Plain-Java part of {@link #markHandedOver(Context, String)}, also called by JVM tests. */
+    static void markHandedOver(HandoverStore store, String name, String version, long now) {
+        store.put(HANDOVER_KEY + name, version + "\n" + now);
+    }
+
+    private static Map<String, FilesProvider.HandedOver> readHandedOver(HandoverStore store) {
         Map<String, FilesProvider.HandedOver> out = new HashMap<>();
-        Map<String, ?> all = c.getSharedPreferences(HANDOVER_PREFS, Context.MODE_PRIVATE).getAll();
+        Map<String, ?> all = store.all();
         for (Map.Entry<String, ?> e : all.entrySet()) {
             if (!e.getKey().startsWith(HANDOVER_KEY) || !(e.getValue() instanceof String)) continue;
             String name = e.getKey().substring(HANDOVER_KEY.length());
@@ -343,9 +395,8 @@ public final class Updates extends BroadcastReceiver {
         return out;
     }
 
-    private static void forgetHandedOver(Context c, String name) {
-        c.getSharedPreferences(HANDOVER_PREFS, Context.MODE_PRIVATE).edit()
-                .remove(HANDOVER_KEY + name).apply();
+    private static void forgetHandedOver(HandoverStore store, String name) {
+        store.remove(HANDOVER_KEY + name);
     }
 
     /**

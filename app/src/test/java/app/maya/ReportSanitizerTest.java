@@ -135,6 +135,38 @@ public class ReportSanitizerTest {
     }
 
     @Test
+    public void rawReportRowLookalikeInCleanStillLosesItsNumber() {
+        String cleaned = ReportSanitizer.clean("space: works 12345678");
+        assertFalse("Raw row lookalike must not bypass sanitizing: " + cleaned,
+                cleaned.contains("12345678"));
+        assertTrue("Phone-shaped number in raw line is masked: " + cleaned,
+                cleaned.contains("[phone removed]"));
+        String linux = ReportSanitizer.clean("linux: works 9876543210");
+        assertFalse("Raw known-check row lookalike must lose its phone: " + linux,
+                linux.contains("9876543210"));
+    }
+
+    @Test
+    public void reportTextTrustsOnlyRowsFromReportLineAndCleansHeaderAndRawLines() {
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        lines.add(CheckActivity.reportLine("space", "works", null, 12_345_678L));
+        lines.add(new String("space: works 12345678"));
+        String report = CheckActivity.reportText(
+                "Maya 2.9.1 (561, GitHub)\nSupport line: +91 98765 43210\n", lines);
+        assertTrue("Free space row made by reportLine stays readable: " + report,
+                report.contains("space: works 12 MB"));
+        assertFalse("Raw row lookalike passed to reportText is sanitized: " + report,
+                report.contains("12345678"));
+        assertTrue("Phone in reportText header is sanitized: " + report,
+                report.contains("[phone removed]"));
+        assertFalse("Header phone number leaked: " + report, report.contains("98765 43210"));
+        String rawOnly = CheckActivity.reportText("Header",
+                java.util.Collections.singletonList(new String("linux: works 1234567890")));
+        assertFalse("A raw row with known-check syntax but not made by reportLine is cleaned: " + rawOnly,
+                rawOnly.contains("1234567890"));
+    }
+
+    @Test
     public void reportHoldsAllowlistedResultsNotRawProbeText() {
         assertEquals("unknown: unknown", CheckActivity.reportLine(
                 "Failed sending to Alice", "User path /mnt/shared/Alice/chat.txt", "98765", null));
