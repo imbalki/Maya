@@ -907,7 +907,7 @@ final class ScreenDecision {
                 boolean message = "message".equals(e.kind) || "body".equals(e.kind);
                 if (message && !hasAmount) hasBox = true;
                 if (c != null && isSendLike(c) && onSameRow(ctlT, ctlB, e.t, e.b) && message
-                        && !justAmount(e.text) && !hasAmount) {
+                        && !hasAmount) {
                     composer = true;
                 }
             }
