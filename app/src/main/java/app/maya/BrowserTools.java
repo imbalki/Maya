@@ -352,7 +352,8 @@ final class BrowserTools {
         String pageUrl = before == null ? "" : before[0];
         String sendLabel = f.optString("submitLabel", "");
         SafetyMode.Kept kept = f.optBoolean("search") ? null
-                : SafetyMode.browserKeptSubmit(sendLabel, f.optString("form", ""), pageUrl, f.optBoolean("payForm"));
+                : SafetyMode.browserKeptSubmit(sendLabel, f.optString("form", ""), pageUrl,
+                        f.optBoolean("payForm"), f.optBoolean("deleteForm"));
         boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;

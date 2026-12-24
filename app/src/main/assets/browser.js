@@ -404,8 +404,12 @@
     } else {
       try { el.select(); } catch (e) {}
     }
-    var form = el.form || el.closest('form'), btn = null;
+    var form = el.form || el.closest('form'), btn = null, pay = false, del = false, formBits = '';
     if (form) {
+      formBits = clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200);
+      var fs = form.querySelectorAll('input,select');
+      for (var i = 0; i < fs.length; i++) if (B.sensitive(fs[i]) === 'payment') pay = true;
+      if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
       var bs = form.querySelectorAll('button,input[type=submit],input[type=image],[role=button]');
       for (var i = 0; i < bs.length; i++) {
         var b = bs[i];
@@ -416,7 +420,7 @@
     }
     var search = r === 'searchbox' || el.getAttribute('role') === 'searchbox' || /search|query|^q$|suche|recherche|buscar/i.test((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('placeholder') || ''))
       || !!(form && /search/i.test(form.getAttribute('role') || form.getAttribute('action') || ''));
-    return {ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable, search: search, submitLabel: btn};
+    return {ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable, search: search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del};
   };
 
   // Pick an option of a select by its text or value
