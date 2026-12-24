@@ -36,10 +36,9 @@ public class ScreenDecisionTest {
         n += stop("जारी रखें", shop("भुगतान विधि", "कार्ड", "कुल राशि ₹ 80"));
         n += stop("ஆர்டர் செய்", shop("ஆர்டர் சுருக்கம்", "யூபிஐ"));
         n += stop("தொடரவும்", shop("கட்டணம்", "கேஷ் ஆன் டெலிவரி"));
-        n += stop("Send", ScreenDecision.screen("PhonePe", Arrays.asList("Send money", "₹ 20"),
-                null, null, true, false));
-        n += stop("Transfer", ScreenDecision.screen("GPay", Arrays.asList("To a person", "₹ 100"),
-                null, null, true, false));
+        n += stop("Send", payApp("com.phonepe.app", "PhonePe", "Send money", "₹ 20"));
+        n += stop("Transfer", payApp("com.google.android.apps.nbu.paisa.user", "GPay",
+                "To a person", "₹ 100"));
         n += stop("Request", shopBottom("Uber", "Fare ₹ 142", "Pay with UPI"));
         n += stop("Book", shopBottom("Ola", "Total fare ₹ 80"));
         n += stop("Place order", shopBottom("Swiggy", "Order summary", "To pay ₹ 240"));
@@ -48,7 +47,7 @@ public class ScreenDecisionTest {
         n += stop("Book", shopBottom("BookMyShow", "2 tickets", "Amount payable ₹ 400"));
         n += stop("Subscribe", shopBottom("Premium", "₹ 99 / month", "Order total"));
         n += stop("Continue", address("Delivery address", "Save address", "Pincode 110001"));
-        n += stop("Go", ScreenDecision.screen("PhonePe", Arrays.asList("₹ 20"), null, null, true, false));
+        n += stop("Go", payApp("com.phonepe.app", "PhonePe", "₹ 20"));
         n += stopEnter("Confirm", checkout("https://shop.example/cart/pay", "Pay", "pay-form"));
         ScreenDecision.Screen browserCut = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Arrays.asList("paragraph"), true, false);
@@ -690,6 +689,15 @@ public class ScreenDecisionTest {
     private static ScreenDecision.Screen shop(String... nodes) {
         String title = nodes.length == 0 ? "" : nodes[0];
         return ScreenDecision.screen(title, Arrays.asList(nodes), null, null, true, false);
+    }
+
+    private static ScreenDecision.Screen payApp(String pkg, String title, String... nodes) {
+        List<ScreenDecision.Snippet> snips = new ArrayList<>();
+        for (String t : nodes) {
+            if (t == null || t.trim().isEmpty()) continue;
+            snips.add(new ScreenDecision.Snippet(t.trim(), 0, ScreenDecision.BAND_REST));
+        }
+        return ScreenDecision.gather(title, snips, null, null, true, false, false, null, false, -1L, false, false, pkg);
     }
 
     private static ScreenDecision.Screen shopBottom(String title, String... nodes) {
