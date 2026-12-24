@@ -762,11 +762,10 @@ final class FreeModels {
         return liveIdSet(liveIds).contains(id) && isVerifiedFree(snapshot.entries, id);
     }
 
-    /** True when the session's model was internally assigned by Auto rather than picked by the user. */
+    /** True when the session's model was NOT explicitly picked by hand (fails safe to true). */
     static boolean isAutoAssigned(Sessions.Session ses) {
         if (ses == null) return false;
-        if (ses.autoAssignedModel) return true;
-        return ses.auto && ses.autoRoute != null && ses.autoRoute.startsWith("opencode:");
+        return !ses.userPickedModel;
     }
 
     /** True when the catalogue is approaching expiry or missing/stale and should be refreshed early. */
@@ -1141,75 +1140,160 @@ final class FreeModels {
 
     static final String MSG_CHECKING = "Checking today's free AI…";
     static final String MSG_CHECK_FAILED = "Maya couldn't check today's free AI models right now. Try again.";
+    static final String MSG_CHECK_TIMEOUT = "Checking today's free AI took too long. Try again.";
     static final String MSG_CHECK_STOPPED = "Stopped checking today's free AI.";
     static final String MSG_CHECK_RESTARTED = "Maya restarted while checking today's free AI. Tap Try again.";
 
     /**
-     * Pure-Java state machine for Finding 1 ("the first message just works").
-     * Drives the entire pending-check flow using injectable fakes so JVM tests can exercise:
-     * fresh vs stale vs missing list, own model fast path, two messages while checking, Stop,
-     * deleted chat, restart, failure + Try again, and exactly-once submission.
+     * Longest time a single pending free-AI check may wait (45 s).
+     * {@code maya-run ping} gives {@code opencode models} 30 s and {@code models.dev} fetch has a
+     * 25 s total deadline; 45 s accommodates cold start + slow mobile network without ever hanging.
      */
-    static final class PendingCheckFlow {
+    static final long CHECK_TIMEOUT_MS = 45_000L;
+
+    /**
+     * Plain-Java gate in front of {@link ChatHub#send} (E2 review-3 Findings 1, 3, 4, 5, 6, 8).
+     *
+     * <p>Used directly in production by {@link ChatHub} and driven directly in JVM tests.
+     * Checking is its own state (never {@code ses.running}). Every waiting send keeps its exact
+     * sender kind, text, prompt, files, Linux files, and flags. Only consecutive {@code USER}
+     * messages merge together; Maya's own sends (rules, rechecks, schedules, helpers, members,
+     * carry-on, late notes) are never merged with each other or counted/shown as the person's.
+     * When the check finishes (or the chat switches away from OpenCode), items drain in order
+     * through the ordinary {@code send} path so every guard, {@code dev="rule"}, Auto route,
+     * team brief, lite history, handover, and continuation apply identically.
+     */
+    static final class SendGate {
+        enum SenderKind {
+            USER,
+            RULE,
+            RECHECK,
+            SCHEDULED,
+            HELPER,
+            MEMBER,
+            CARRY_ON,
+            CONTINUE,
+            LATE_NOTE
+        }
+
+        static final class QueuedSend {
+            final SenderKind kind;
+            final String text;
+            final String prompt;
+            final List<String> files;
+            final List<String> linux;
+            final boolean scheduled;
+            final boolean rule;
+            final boolean sendingOwn;
+            final boolean resuming;
+            final boolean quiet;
+            final String sendingTo;
+            final String sendingAlso;
+            final boolean sendingToLeader;
+            final boolean bubbleAlreadyShown;
+
+            QueuedSend(SenderKind kind, String text, String prompt,
+                       List<String> files, List<String> linux,
+                       boolean scheduled, boolean rule, boolean sendingOwn,
+                       boolean resuming, boolean quiet,
+                       String sendingTo, String sendingAlso, boolean sendingToLeader,
+                       boolean bubbleAlreadyShown) {
+                this.kind = kind == null ? SenderKind.USER : kind;
+                this.text = safe(text);
+                this.prompt = prompt;
+                this.files = files == null ? new ArrayList<String>() : new ArrayList<>(files);
+                this.linux = linux == null ? new ArrayList<String>() : new ArrayList<>(linux);
+                this.scheduled = scheduled;
+                this.rule = rule || this.kind == SenderKind.RULE || this.kind == SenderKind.RECHECK;
+                this.sendingOwn = sendingOwn || this.kind == SenderKind.CARRY_ON;
+                this.resuming = resuming || this.kind == SenderKind.CONTINUE;
+                this.quiet = quiet;
+                this.sendingTo = sendingTo;
+                this.sendingAlso = sendingAlso;
+                this.sendingToLeader = sendingToLeader;
+                this.bubbleAlreadyShown = bubbleAlreadyShown;
+            }
+
+            boolean canMergeWithUser() {
+                return kind == SenderKind.USER;
+            }
+
+            boolean isUserRetryable() {
+                return kind == SenderKind.USER || kind == SenderKind.CONTINUE;
+            }
+
+            boolean isUserSend() {
+                return kind == SenderKind.USER || kind == SenderKind.CONTINUE;
+            }
+
+            QueuedSend mergedWith(QueuedSend next) {
+                String mergedText = text.isEmpty() ? next.text
+                        : next.text.isEmpty() ? text : text + "\n" + next.text;
+                List<String> mergedFiles = new ArrayList<>(files);
+                mergedFiles.addAll(next.files);
+                List<String> mergedLinux = new ArrayList<>(linux);
+                mergedLinux.addAll(next.linux);
+                return new QueuedSend(SenderKind.USER, mergedText, null,
+                        mergedFiles, mergedLinux, false, false, false, false, false,
+                        sendingTo != null ? sendingTo : next.sendingTo,
+                        sendingAlso != null ? sendingAlso : next.sendingAlso,
+                        sendingToLeader && next.sendingToLeader,
+                        bubbleAlreadyShown || next.bubbleAlreadyShown);
+            }
+        }
+
         interface Store {
             boolean chatExists(String chatId);
-            void savePending(String chatId, String text, List<String> files, boolean checking,
-                             boolean failed, String error);
-            void clearPending(String chatId);
+            String backendOf(String chatId);
+            void saveUserPending(String chatId, String text, List<String> files, List<String> linux,
+                                 boolean resuming, boolean failed, String error);
+            void clearUserPending(String chatId);
         }
 
         interface Network {
             void startRefresh(String chatId, int token, Runnable onDone);
         }
 
-        interface Clock {
-            long nowMs();
+        interface Scheduler {
+            Object schedule(long delayMs, Runnable task);
+            void cancel(Object handle);
         }
 
-        interface Launcher {
-            Selection resolveNow(String chatId, String userModel, String agentDefault, long nowMs);
-            boolean launchOnce(String chatId, Selection sel, String text, List<String> files);
-            void onNote(String chatId, String text);
-            void onError(String chatId, String error, boolean offerRetry);
+        interface Replay {
+            Selection resolveNow(String chatId);
+            void onCheckStateChanged(String chatId, boolean checking, String status);
+            void onQueuedUserBubble(String chatId, String text, List<String> files, List<String> linux);
+            /** Replays through the ordinary send path. Returns null on success, else plain error text. */
+            String replayOne(String chatId, QueuedSend item);
+            void onUserFailed(String chatId, QueuedSend item, String error, boolean offerRetry);
+            void onNonUserFailed(String chatId, QueuedSend item, String error);
         }
 
         private static final class Entry {
             final int token;
-            String text;
-            final List<String> files;
+            final List<QueuedSend> queue = new ArrayList<>();
+            Object timeoutHandle;
             boolean checking;
-            boolean failed;
-            String error;
 
-            Entry(int token, String text, List<String> files, boolean checking, boolean failed, String error) {
+            Entry(int token, QueuedSend first) {
                 this.token = token;
-                this.text = safe(text);
-                this.files = files == null ? new ArrayList<String>() : new ArrayList<>(files);
-                this.checking = checking;
-                this.failed = failed;
-                this.error = safe(error);
+                this.checking = true;
+                this.queue.add(first);
             }
         }
 
         private final Store store;
         private final Network network;
-        private final Clock clock;
-        private final Launcher launcher;
+        private final Scheduler scheduler;
+        private final Replay replay;
         private final Map<String, Entry> entries = new HashMap<>();
         private int nextToken = 1;
 
-        PendingCheckFlow(Store store, Network network, Clock clock, Launcher launcher) {
+        SendGate(Store store, Network network, Scheduler scheduler, Replay replay) {
             this.store = store;
             this.network = network;
-            this.clock = clock;
-            this.launcher = launcher;
-        }
-
-        enum SubmitOutcome {
-            SENT_NOW,
-            CHECKING,
-            QUEUED_INTO_CHECK,
-            REFUSED
+            this.scheduler = scheduler;
+            this.replay = replay;
         }
 
         synchronized boolean isChecking(String chatId) {
@@ -1217,128 +1301,177 @@ final class FreeModels {
             return e != null && e.checking;
         }
 
-        synchronized boolean hasFailed(String chatId) {
+        synchronized int queuedCount(String chatId) {
             Entry e = entries.get(chatId);
-            return e != null && e.failed;
+            return e == null ? 0 : e.queue.size();
         }
 
-        synchronized String pendingText(String chatId) {
+        /** Queues an incoming send into an already-running check for {@code chatId}. */
+        synchronized void enqueue(String chatId, QueuedSend incoming) {
+            if (chatId == null || incoming == null || !store.chatExists(chatId)) return;
             Entry e = entries.get(chatId);
-            return e == null ? "" : e.text;
+            if (e == null || !e.checking) {
+                beginCheck(chatId, incoming);
+                return;
+            }
+            QueuedSend last = e.queue.isEmpty() ? null : e.queue.get(e.queue.size() - 1);
+            if (incoming.canMergeWithUser() && last != null && last.canMergeWithUser()) {
+                QueuedSend merged = last.mergedWith(incoming);
+                e.queue.set(e.queue.size() - 1, merged);
+                if (!incoming.bubbleAlreadyShown) {
+                    replay.onQueuedUserBubble(chatId, incoming.text, incoming.files, incoming.linux);
+                }
+                store.saveUserPending(chatId, merged.text, merged.files, merged.linux, false, false, "");
+                return;
+            }
+            e.queue.add(incoming);
+            if (incoming.isUserRetryable()) {
+                if (!incoming.bubbleAlreadyShown) {
+                    replay.onQueuedUserBubble(chatId, incoming.text, incoming.files, incoming.linux);
+                }
+                store.saveUserPending(chatId, incoming.text, incoming.files, incoming.linux,
+                        incoming.resuming, false, "");
+            }
         }
 
-        synchronized SubmitOutcome submit(String chatId, String userModel, String agentDefault,
-                                          String text, List<String> files) {
-            if (chatId == null || !store.chatExists(chatId)) return SubmitOutcome.REFUSED;
-            Entry existing = entries.get(chatId);
-            if (existing != null && existing.checking) {
-                if (text != null && !text.trim().isEmpty()) {
-                    existing.text = existing.text.isEmpty() ? text.trim() : existing.text + "\n" + text.trim();
-                }
-                if (files != null && !files.isEmpty()) existing.files.addAll(files);
-                store.savePending(chatId, existing.text, existing.files, true, false, "");
-                return SubmitOutcome.QUEUED_INTO_CHECK;
+        /** Starts a fresh unthrottled check for {@code chatId} holding {@code first} at the head. */
+        synchronized int beginCheck(final String chatId, QueuedSend first) {
+            if (chatId == null || first == null || !store.chatExists(chatId)) return -1;
+            Entry prev = entries.remove(chatId);
+            if (prev != null && prev.timeoutHandle != null && scheduler != null) {
+                scheduler.cancel(prev.timeoutHandle);
             }
-
-            Selection sel = launcher.resolveNow(chatId, userModel, agentDefault, clock.nowMs());
-            if (sel.allowed()) {
-                boolean sent = launcher.launchOnce(chatId, sel, text, files);
-                if (sent) {
-                    entries.remove(chatId);
-                    store.clearPending(chatId);
-                    return SubmitOutcome.SENT_NOW;
-                }
-                return SubmitOutcome.REFUSED;
-            }
-            // Only stale/missing list triggers the auto-refresh wait; own model never waits here.
-            if (sel.isUserChoice || sel.stopKind != StopKind.LIST_UNAVAILABLE) {
-                launcher.onError(chatId, sel.reason, false);
-                return SubmitOutcome.REFUSED;
-            }
-            int token = nextToken++;
-            Entry e = new Entry(token, text, files, true, false, "");
+            final int token = nextToken++;
+            Entry e = new Entry(token, first);
             entries.put(chatId, e);
-            store.savePending(chatId, e.text, e.files, true, false, "");
-            launcher.onNote(chatId, MSG_CHECKING);
-            network.startRefresh(chatId, token, null);
-            return SubmitOutcome.CHECKING;
-        }
-
-        /** Called when the unthrottled background refresh completes for {@code (chatId, token)}. */
-        synchronized boolean onRefreshComplete(String chatId, int token, String userModel, String agentDefault) {
-            if (chatId == null || !store.chatExists(chatId)) {
-                entries.remove(chatId);
-                return false;
-            }
-            Entry e = entries.get(chatId);
-            if (e == null || !e.checking || e.token != token) {
-                return false; // stale, stopped, or already sent
-            }
-            Selection sel = launcher.resolveNow(chatId, userModel, agentDefault, clock.nowMs());
-            if (sel.allowed()) {
-                boolean sent = launcher.launchOnce(chatId, sel, e.text, e.files);
-                if (sent) {
-                    entries.remove(chatId);
-                    store.clearPending(chatId);
-                    return true;
+            if (first.isUserRetryable()) {
+                if (!first.bubbleAlreadyShown) {
+                    replay.onQueuedUserBubble(chatId, first.text, first.files, first.linux);
                 }
-                e.checking = false;
-                e.failed = true;
-                e.error = MSG_CHECK_FAILED;
-                store.savePending(chatId, e.text, e.files, false, true, e.error);
-                launcher.onError(chatId, e.error, true);
-                return false;
+                store.saveUserPending(chatId, first.text, first.files, first.linux,
+                        first.resuming, false, "");
             }
-            e.checking = false;
-            e.failed = true;
-            e.error = sel.reason.isEmpty() ? MSG_CHECK_FAILED : sel.reason;
-            boolean retryable = sel.stopKind == StopKind.LIST_UNAVAILABLE;
-            store.savePending(chatId, e.text, e.files, false, true, e.error);
-            launcher.onError(chatId, e.error, retryable);
-            return false;
+            replay.onCheckStateChanged(chatId, true, MSG_CHECKING);
+            if (scheduler != null) {
+                e.timeoutHandle = scheduler.schedule(CHECK_TIMEOUT_MS,
+                        () -> onTimeout(chatId, token));
+            }
+            network.startRefresh(chatId, token, () -> onRefreshComplete(chatId, token));
+            return token;
         }
 
-        /** Repeats the unthrottled check using the exact same pending message (no duplicate bubble). */
-        synchronized SubmitOutcome retry(String chatId, String userModel, String agentDefault) {
-            if (chatId == null || !store.chatExists(chatId)) return SubmitOutcome.REFUSED;
-            Entry e = entries.get(chatId);
-            if (e == null || e.checking) return SubmitOutcome.REFUSED;
-            int token = nextToken++;
-            Entry next = new Entry(token, e.text, e.files, true, false, "");
-            entries.put(chatId, next);
-            store.savePending(chatId, next.text, next.files, true, false, "");
-            launcher.onNote(chatId, MSG_CHECKING);
-            network.startRefresh(chatId, token, null);
-            return SubmitOutcome.CHECKING;
+        /** Repeats the unthrottled check for the same saved user message without adding a second bubble. */
+        synchronized int retry(String chatId, QueuedSend item) {
+            if (chatId == null || item == null || !store.chatExists(chatId)) return -1;
+            if (isChecking(chatId)) return -1;
+            QueuedSend alreadyShown = new QueuedSend(item.kind, item.text, item.prompt,
+                    item.files, item.linux, item.scheduled, item.rule, item.sendingOwn,
+                    item.resuming, item.quiet, item.sendingTo, item.sendingAlso,
+                    item.sendingToLeader, true);
+            return beginCheck(chatId, alreadyShown);
         }
 
-        /** User tapped Stop during a check: invalidates the in-flight token and offers Try again. */
-        synchronized boolean stop(String chatId) {
-            Entry e = entries.get(chatId);
-            if (e == null || !e.checking) return false;
-            Entry stopped = new Entry(nextToken++, e.text, e.files, false, true, MSG_CHECK_STOPPED);
-            entries.put(chatId, stopped);
-            store.savePending(chatId, stopped.text, stopped.files, false, true, stopped.error);
-            launcher.onNote(chatId, MSG_CHECK_STOPPED);
+        /** Called when both live list and catalogue refresh have completed (or failed). */
+        boolean onRefreshComplete(String chatId, int token) {
+            List<QueuedSend> drained;
+            String backend;
+            synchronized (this) {
+                if (chatId == null || !store.chatExists(chatId)) {
+                    dropEntryLocked(chatId);
+                    return false;
+                }
+                Entry e = entries.get(chatId);
+                if (e == null || !e.checking || e.token != token) return false;
+                if (e.timeoutHandle != null && scheduler != null) scheduler.cancel(e.timeoutHandle);
+                entries.remove(chatId);
+                drained = new ArrayList<>(e.queue);
+                backend = store.backendOf(chatId);
+            }
+            replay.onCheckStateChanged(chatId, false, "");
+            // Finding 4: if backend changed away from opencode, send on the new backend instead of dropping.
+            if ("opencode".equals(backend)) {
+                Selection sel = replay.resolveNow(chatId);
+                if (sel == null || !sel.allowed()) {
+                    String reason = sel == null || sel.reason.isEmpty() ? MSG_CHECK_FAILED : sel.reason;
+                    boolean retryable = sel == null || sel.stopKind == StopKind.LIST_UNAVAILABLE;
+                    failQueue(chatId, drained, reason, retryable);
+                    return false;
+                }
+            }
+            store.clearUserPending(chatId);
+            boolean anyStarted = false;
+            for (QueuedSend item : drained) {
+                if (!store.chatExists(chatId)) break;
+                String err = replay.replayOne(chatId, item);
+                if (err == null) {
+                    anyStarted = true;
+                } else if (item.isUserRetryable()) {
+                    store.saveUserPending(chatId, item.text, item.files, item.linux,
+                            item.resuming, true, err);
+                    replay.onUserFailed(chatId, item, err, true);
+                } else {
+                    replay.onNonUserFailed(chatId, item, err);
+                }
+            }
+            return anyStarted;
+        }
+
+        /** Watchdog fired: always ends checking cleanly so nothing ever sticks. */
+        boolean onTimeout(String chatId, int token) {
+            return abortWithReason(chatId, token, MSG_CHECK_TIMEOUT, true);
+        }
+
+        /** User tapped Stop while checking. */
+        boolean stop(String chatId) {
+            int token;
+            synchronized (this) {
+                Entry e = entries.get(chatId);
+                if (e == null || !e.checking) return false;
+                token = e.token;
+            }
+            return abortWithReason(chatId, token, MSG_CHECK_STOPPED, true);
+        }
+
+        /** Chat deleted while checking: drop queued sends and ignore late callbacks. */
+        synchronized void deleted(String chatId) {
+            dropEntryLocked(chatId);
+        }
+
+        private void dropEntryLocked(String chatId) {
+            Entry e = entries.remove(chatId);
+            if (e != null && e.timeoutHandle != null && scheduler != null) {
+                scheduler.cancel(e.timeoutHandle);
+            }
+        }
+
+        private boolean abortWithReason(String chatId, int token, String reason, boolean offerRetry) {
+            List<QueuedSend> drained;
+            synchronized (this) {
+                Entry e = entries.get(chatId);
+                if (e == null || !e.checking || e.token != token) return false;
+                if (e.timeoutHandle != null && scheduler != null) scheduler.cancel(e.timeoutHandle);
+                entries.remove(chatId);
+                drained = new ArrayList<>(e.queue);
+            }
+            replay.onCheckStateChanged(chatId, false, "");
+            failQueue(chatId, drained, reason, offerRetry);
             return true;
         }
 
-        /** Chat was deleted during a check: drop state so late callbacks do nothing. */
-        synchronized void deleted(String chatId) {
-            entries.remove(chatId);
-        }
-
-        /** App restarted while a check was saved on disk: restore as failed with Try again. */
-        synchronized void restoreAfterRestart(String chatId, String text, List<String> files) {
-            if (chatId == null || !store.chatExists(chatId)) return;
-            Entry e = new Entry(nextToken++, text, files, false, true, MSG_CHECK_RESTARTED);
-            entries.put(chatId, e);
-            store.savePending(chatId, e.text, e.files, false, true, e.error);
-        }
-
-        synchronized void dismiss(String chatId) {
-            entries.remove(chatId);
-            store.clearPending(chatId);
+        private void failQueue(String chatId, List<QueuedSend> drained, String reason, boolean offerRetry) {
+            QueuedSend savedUser = null;
+            for (QueuedSend item : drained) {
+                if (item.isUserRetryable()) {
+                    savedUser = savedUser == null ? item : savedUser.mergedWith(item);
+                } else {
+                    replay.onNonUserFailed(chatId, item, reason);
+                }
+            }
+            if (savedUser != null) {
+                store.saveUserPending(chatId, savedUser.text, savedUser.files, savedUser.linux,
+                        savedUser.resuming, true, reason);
+                replay.onUserFailed(chatId, savedUser, reason, offerRetry);
+            }
         }
     }
 
@@ -1355,6 +1488,8 @@ final class FreeModels {
     });
     private static final AtomicBoolean WARMING = new AtomicBoolean();
     private static final AtomicBoolean FETCHING_CAT = new AtomicBoolean();
+    private static final Object CAT_FETCH_LOCK = new Object();
+    private static volatile boolean lastCatFetchOk;
     private static final Map<String, Long> LIMITED_UNTIL = new ConcurrentHashMap<>();
     private static final Set<String> UNAVAILABLE = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
     private static final Map<String, RunState> RUN_STATES = new ConcurrentHashMap<>();
@@ -1492,11 +1627,30 @@ final class FreeModels {
     /**
      * Fetches the public models.dev catalogue directly off the main thread (bounded connect/read/total
      * timeout and size cap), verifies it parses to non-empty OpenCode models, and writes it atomically
-     * to {@code root/.cache/opencode/models.json}. Returns true only on a verified fresh save.
+     * to {@code root/.cache/opencode/models.json}. If another chat's fetch is already in flight, waits
+     * for it (up to {@link #CATALOGUE_FETCH_TIMEOUT_MS}) instead of returning early.
      */
     static boolean fetchAndSaveCatalogue(Context c) {
         if (c == null) return false;
-        if (!FETCHING_CAT.compareAndSet(false, true)) return false;
+        synchronized (CAT_FETCH_LOCK) {
+            if (FETCHING_CAT.get()) {
+                long waitUntil = System.currentTimeMillis() + CATALOGUE_FETCH_TIMEOUT_MS;
+                while (FETCHING_CAT.get()) {
+                    long rem = waitUntil - System.currentTimeMillis();
+                    if (rem <= 0) return false;
+                    try {
+                        CAT_FETCH_LOCK.wait(Math.min(rem, 500L));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }
+                return lastCatFetchOk;
+            }
+            FETCHING_CAT.set(true);
+            lastCatFetchOk = false;
+        }
+        boolean ok = false;
         HttpURLConnection con = null;
         try {
             long deadline = System.currentTimeMillis() + CATALOGUE_FETCH_TIMEOUT_MS;
@@ -1537,12 +1691,17 @@ final class FreeModels {
             cachedStamp = now ^ target.length();
             cachedState = classifyCatalog(true, true, true, parsed.size(), now,
                     System.currentTimeMillis(), CATALOGUE_MAX_AGE_MS);
+            ok = true;
             return true;
         } catch (Exception | OutOfMemoryError ignored) {
             return false;
         } finally {
             if (con != null) con.disconnect();
-            FETCHING_CAT.set(false);
+            synchronized (CAT_FETCH_LOCK) {
+                lastCatFetchOk = ok;
+                FETCHING_CAT.set(false);
+                CAT_FETCH_LOCK.notifyAll();
+            }
         }
     }
 
@@ -1579,9 +1738,9 @@ final class FreeModels {
                 onDone.run();
             }
         };
-        // 1. Live model IDs via unthrottled ping (bypasses Models.refresh 10-minute picker throttle).
-        Models.refreshNow(app, stepDone);
-        // 2. Catalogue prices off the main thread (reads disk; fetches models.dev/api.json if missing/old).
+        // 1. Live model IDs via unthrottled ping (waits for maya_pong, not just helper exit).
+        Models.refreshNow(app, ok -> stepDone.run());
+        // 2. Catalogue prices off the main thread (waits for any in-flight fetch from another chat).
         CAT_EXEC.execute(() -> {
             try {
                 refreshCatalogueBlocking(app);
@@ -1703,8 +1862,8 @@ final class FreeModels {
         if (!"opencode".equals(ses.backend)) {
             return new Selection(Models.effective(ses), true, false, false, StopKind.NONE, "");
         }
-        // A model internally assigned by Auto is NEVER treated as the user's own explicit choice.
-        String effectiveUserModel = isAutoAssigned(ses) ? "" : ses.model;
+        // Fail safe: ONLY a model explicitly picked by hand counts as the user's own choice.
+        String effectiveUserModel = ses.userPickedModel ? ses.model : "";
         CatalogSnapshot snap = catalogSnapshot(c);
         List<String> ids = liveIds(c);
         return resolveForOpenCode(effectiveUserModel, Models.agentDefault("opencode"),

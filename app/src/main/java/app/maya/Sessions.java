@@ -351,8 +351,14 @@ final class Sessions {
          * backend and model are the route in use (autoRoute). autoOff: the rows of Auto's agents the user unticked here.
          */
         boolean auto;
-        /** True when {@link #model} was assigned internally by Auto (never treated as the user's own choice). */
-        boolean autoAssignedModel;
+        /**
+         * Positive fail-safe marker (E2 finding 2): true ONLY when a person explicitly picked
+         * {@link #model} by hand. Missing/forgotten marks and old chats without this field default
+         * to {@code false} (fail safe) so Auto's choices never leak as the user's own model.
+         */
+        boolean userPickedModel;
+        /** Saved {@link #userPickedModel} for {@link #handover} so switching straight back restores it. */
+        boolean handoverUserPickedModel;
         final java.util.Set<String> autoOff = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
         String autoRoute = "";
         /**
@@ -362,12 +368,14 @@ final class Sessions {
         String pendingContModel = "", pendingContDone = "", pendingContPrompt = "";
         /**
          * E2: pending first-message free-AI check state (persisted only for non-incognito chats).
-         * {@link #pendingFreeCheck} is runtime-only (in flight right now).
+         * {@link #pendingFreeCheck} is runtime-only (in flight right now; NOT {@link #running}).
          */
         transient boolean pendingFreeCheck;
         boolean pendingFreeCheckFailed;
+        boolean pendingFreeCheckResuming;
         String pendingFreeCheckText = "", pendingFreeCheckError = "";
         final List<String> pendingFreeCheckFiles = new ArrayList<>();
+        final List<String> pendingFreeCheckLinux = new ArrayList<>();
 
         boolean hasPendingContinuation() {
             return !pendingContDone.trim().isEmpty() || !pendingContPrompt.trim().isEmpty();
@@ -380,15 +388,19 @@ final class Sessions {
         }
 
         boolean hasPendingFreeCheck() {
-            return !pendingFreeCheckText.trim().isEmpty() || !pendingFreeCheckFiles.isEmpty();
+            return !pendingFreeCheckText.trim().isEmpty()
+                    || !pendingFreeCheckFiles.isEmpty()
+                    || !pendingFreeCheckLinux.isEmpty();
         }
 
         void clearPendingFreeCheck() {
             pendingFreeCheck = false;
             pendingFreeCheckFailed = false;
+            pendingFreeCheckResuming = false;
             pendingFreeCheckText = "";
             pendingFreeCheckError = "";
             pendingFreeCheckFiles.clear();
+            pendingFreeCheckLinux.clear();
         }
         /**
          * The user's message Auto carries (saved, for a wait across a restart): what its agent got (before any
@@ -508,11 +520,13 @@ final class Sessions {
             o.remove("allowed");
             o.remove("later");
             o.remove("lite_groups"); // its agent starts fresh: it loads what it needs again
-            // (Auto stays on, as the chat had it; the message it carried and a wait are the first chat's)
+            // (Auto stays on, as the chat had it; user_picked_model stays with the model so a copy
+            // never turns an Auto-assigned choice into the user's own model.)
             for (String k : new String[]{"auto_prompt", "auto_steps", "auto_msg_at", "auto_files", "auto_tried",
                     "auto_wait_at", "auto_tried_at", "auto_assigned_model",
                     "pending_cont_model", "pending_cont_done", "pending_cont_prompt",
-                    "pending_check_text", "pending_check_files", "pending_check_failed",
+                    "pending_check_text", "pending_check_files", "pending_check_linux",
+                    "pending_check_failed", "pending_check_resuming",
                     "pending_check_error"}) o.remove(k);
             o.remove("lite_ask");
             o.remove("lite_earlier");
@@ -790,7 +804,8 @@ final class Sessions {
             o.put("later", l);
         }
         if (s.auto) o.put("auto", true);
-        if (s.autoAssignedModel) o.put("auto_assigned_model", true);
+        if (s.userPickedModel) o.put("user_picked_model", true);
+        if (s.handoverUserPickedModel) o.put("handover_user_picked_model", true);
         synchronized (s.autoOff) {
             if (!s.autoOff.isEmpty()) o.put("auto_off", new JSONArray(s.autoOff));
         }
@@ -804,7 +819,9 @@ final class Sessions {
         if (!s.incognito && s.hasPendingFreeCheck()) {
             o.put("pending_check_text", s.pendingFreeCheckText)
                     .put("pending_check_files", new JSONArray(s.pendingFreeCheckFiles))
+                    .put("pending_check_linux", new JSONArray(s.pendingFreeCheckLinux))
                     .put("pending_check_failed", s.pendingFreeCheckFailed)
+                    .put("pending_check_resuming", s.pendingFreeCheckResuming)
                     .put("pending_check_error", s.pendingFreeCheckError);
         }
         if (!s.autoPrompt.isEmpty()) {
@@ -883,7 +900,9 @@ final class Sessions {
             if (m != null) s.later.add(m);
         }
         s.auto = o.optBoolean("auto");
-        s.autoAssignedModel = o.optBoolean("auto_assigned_model");
+        // Fail safe: old chats without user_picked_model default to false so Auto models never leak.
+        s.userPickedModel = o.optBoolean("user_picked_model");
+        s.handoverUserPickedModel = o.optBoolean("handover_user_picked_model");
         JSONArray ao = o.optJSONArray("auto_off");
         for (int j = 0; ao != null && j < ao.length(); j++) s.autoOff.add(ao.optString(j));
         s.autoRoute = o.optString("auto_route", "");
@@ -892,9 +911,12 @@ final class Sessions {
         s.pendingContPrompt = o.optString("pending_cont_prompt", "");
         s.pendingFreeCheckText = o.optString("pending_check_text", "");
         s.pendingFreeCheckFailed = o.optBoolean("pending_check_failed");
+        s.pendingFreeCheckResuming = o.optBoolean("pending_check_resuming");
         s.pendingFreeCheckError = o.optString("pending_check_error", "");
         JSONArray pcf = o.optJSONArray("pending_check_files");
         for (int j = 0; pcf != null && j < pcf.length(); j++) s.pendingFreeCheckFiles.add(pcf.optString(j));
+        JSONArray pcl = o.optJSONArray("pending_check_linux");
+        for (int j = 0; pcl != null && j < pcl.length(); j++) s.pendingFreeCheckLinux.add(pcl.optString(j));
         if (s.hasPendingFreeCheck() && !s.pendingFreeCheckFailed) {
             // App restarted while checking today's free AI: offer Try again with the same message.
             s.pendingFreeCheckFailed = true;

@@ -42,10 +42,14 @@ final class Team {
         int color;
         /** Added by the leader for a task (the team tool's add): it ends it again without asking the user. */
         boolean helper;
+        /** True only when a person picked this member's model by hand (fails safe to false). */
+        boolean userPickedModel;
 
         JSONObject json() throws Exception {
-            return new JSONObject().put("id", id).put("name", name).put("agent", agent).put("model", model)
+            JSONObject o = new JSONObject().put("id", id).put("name", name).put("agent", agent).put("model", model)
                     .put("goal", goal).put("color", color).put("helper", helper);
+            if (userPickedModel) o.put("upm", true);
+            return o;
         }
 
         static Member of(JSONObject o) {
@@ -57,6 +61,7 @@ final class Team {
             m.goal = o.optString("goal").trim();
             m.color = o.optInt("color");
             m.helper = o.optBoolean("helper");
+            m.userPickedModel = o.optBoolean("upm");
             return m;
         }
 
@@ -422,6 +427,7 @@ final class Team {
             h.parent = parent.id;
             h.member = m.id;
             h.model = m.model;
+            h.userPickedModel = m.userPickedModel && !h.model.isEmpty();
             h.effort = m.agent.equals(parent.backend) && m.model.equals(parent.model == null ? "" : parent.model) ? parent.effort : "";
             h.incognito = parent.incognito;
             h.archived = true; // out of the chat list and the bubble: the parent's chat shows it
@@ -432,6 +438,7 @@ final class Team {
         if (!h.running) { // moved to another agent or model while it worked: now it takes effect
             if (!m.agent.equals(h.backend)) hub.switchAgent(h, m.agent);
             h.model = m.model;
+            h.userPickedModel = m.userPickedModel && !h.model.isEmpty();
         }
         h.works = !LOOK.equals(t.workspace);
         String folder = LOOK.equals(t.workspace) ? "" : SEP.equals(t.workspace) ? folder(hub, parent, m, h) : parent.folder;
@@ -609,8 +616,11 @@ final class Team {
                             err[0] = e;
                             return;
                         }
-                        // (on the chat's own agent, unless another model was asked for: the chat's model, as sub-agents had)
-                        if (m.agent.equals(parent.backend) && o.optString("model").trim().isEmpty()) m.model = parent.model == null ? "" : parent.model;
+                        // (on the chat's own agent, unless another model was asked for: the chat's model, keeping its user-picked mark)
+                        if (m.agent.equals(parent.backend) && o.optString("model").trim().isEmpty()) {
+                            m.model = parent.model == null ? "" : parent.model;
+                            m.userPickedModel = parent.userPickedModel && !m.model.isEmpty();
+                        }
                         to.put(name);
                     }
                     hub.setTeam(parent, n, null);
@@ -1186,7 +1196,10 @@ final class Team {
         if (!agentSaid.isEmpty()) {
             String agent = Helpers.agentOf(svc, agentSaid);
             if (agent == null) return "No agent \"" + agentSaid + "\" is signed in on this phone. Signed in: " + Helpers.agents(svc) + ".";
-            if (!agent.equals(m.agent)) m.model = "";
+            if (!agent.equals(m.agent)) {
+                m.model = "";
+                m.userPickedModel = false;
+            }
             m.agent = agent;
         } else if (m.agent == null || m.agent.isEmpty()) {
             m.agent = fallback;
@@ -1201,6 +1214,8 @@ final class Team {
             }
             if (found == null) return "The agent " + m.agent + " has no model \"" + modelSaid + "\". Leave model out for its default.";
             m.model = found;
+            // Leader AI tool setting a model is NOT a hand pick by the user (fails safe).
+            m.userPickedModel = false;
         }
         return null;
     }
