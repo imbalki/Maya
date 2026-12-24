@@ -1,0 +1,542 @@
+package app.maya;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TimeZone;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
+
+/** Pure JVM tests for N6 Activity and Search: order, labels, empty states, privacy and actions. */
+public class MayaActivityLogicTest {
+
+    private static MayaChats.ActivityItem item(MayaChats.ActivityKind kind, String chatId, String title,
+                                               String subtitle, MayaChats.TaskState state, long timestamp,
+                                               boolean paused, boolean waiting,
+                                               MayaChats.WaitingCard card) {
+        return new MayaChats.ActivityItem(kind, chatId, title, subtitle, state, timestamp, paused, waiting, card);
+    }
+
+    private static MayaChats.WaitingCard card(String chatId, String title, String text, boolean canOpen) {
+        return new MayaChats.WaitingCard(MayaChats.CardKind.APPROVAL, chatId, title, text, "", canOpen);
+    }
+
+    private static MayaChats.ActivityFeed feed(List<MayaChats.ActivityItem> running,
+                                               List<MayaChats.ActivityItem> waiting,
+                                               List<MayaChats.ActivityItem> done,
+                                               List<MayaChats.ActivityItem> planned) {
+        return new MayaChats.ActivityFeed(running, waiting, done, planned);
+    }
+
+    private static List<MayaActivityLogic.Row> onlyItems(List<MayaActivityLogic.Row> rows) {
+        List<MayaActivityLogic.Row> out = new ArrayList<>();
+        for (MayaActivityLogic.Row row : rows) {
+            if (row.kind == MayaActivityLogic.RowKind.ITEM) out.add(row);
+        }
+        return out;
+    }
+
+    private static List<MayaActivityLogic.Row> onlySections(List<MayaActivityLogic.Row> rows) {
+        List<MayaActivityLogic.Row> out = new ArrayList<>();
+        for (MayaActivityLogic.Row row : rows) {
+            if (row.kind == MayaActivityLogic.RowKind.SECTION) out.add(row);
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ Activity ordering
+
+    @Test
+    public void rowsAreOrderedWaitingRunningPlannedDone() {
+        MayaChats.ActivityItem w = item(MayaChats.ActivityKind.WAITING, "w1", "Reply to Ravi?",
+                "Waiting for your OK", MayaChats.TaskState.WAITING, 0L, false, true,
+                card("w1", "Reply to Ravi?", "Waiting for your OK", true));
+        MayaChats.ActivityItem r = item(MayaChats.ActivityKind.RUNNING, "r1", "Send photos",
+                "Opening WhatsApp", MayaChats.TaskState.RUNNING, 300L, false, false, null);
+        MayaChats.ActivityItem p = item(MayaChats.ActivityKind.PLANNED, "p1", "Good morning",
+                "Every day", MayaChats.TaskState.PLANNED, 500L, false, false, null);
+        MayaChats.ActivityItem d = item(MayaChats.ActivityKind.DONE, "d1", "Played old songs",
+                "YouTube", MayaChats.TaskState.DONE, 400L, false, false, null);
+
+        MayaChats.ActivityFeed feed = feed(Collections.singletonList(r),
+                Collections.singletonList(w), Collections.singletonList(d), Collections.singletonList(p));
+        List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(feed, MayaActivityLogic.Filter.ALL,
+                Collections.<String>emptySet());
+
+        List<MayaActivityLogic.Row> sections = onlySections(rows);
+        assertEquals(4, sections.size());
+        assertEquals(R.string.maya_activity_section_waiting, sections.get(0).titleRes);
+        assertEquals(R.string.maya_activity_section_running, sections.get(1).titleRes);
+        assertEquals(R.string.maya_activity_section_planned, sections.get(2).titleRes);
+        assertEquals(R.string.maya_activity_section_done, sections.get(3).titleRes);
+
+        assertEquals(1, MayaActivityLogic.waitingCount(feed));
+        assertEquals(MayaActivityLogic.RowKind.WAITING_CARD, rows.get(1).kind);
+        assertEquals("w1", rows.get(1).item.chatId);
+
+        List<MayaActivityLogic.Row> items = onlyItems(rows);
+        assertEquals(3, items.size());
+        assertEquals("r1", items.get(0).item.chatId);
+        assertEquals("p1", items.get(1).item.chatId);
+        assertEquals("d1", items.get(2).item.chatId);
+        // Waiting comes before running.
+        assertTrue(rows.get(1).kind == MayaActivityLogic.RowKind.WAITING_CARD);
+        assertEquals("r1", onlyItems(rows).get(0).item.chatId);
+    }
+
+    @Test
+    public void aTaskWaitingOnACardIsNotShownTwice() {
+        MayaChats.ActivityItem w = item(MayaChats.ActivityKind.WAITING, "c1", "Reply to Ravi?",
+                "Send it?", MayaChats.TaskState.WAITING, 0L, false, true,
+                card("c1", "Reply to Ravi?", "Send it?", true));
+        MayaChats.ActivityItem runningWaiting = item(MayaChats.ActivityKind.RUNNING, "c1", "Reply to Ravi?",
+                "Waiting for your answer", MayaChats.TaskState.WAITING, 100L, false, true, null);
+        MayaChats.ActivityItem runningOther = item(MayaChats.ActivityKind.RUNNING, "c2", "Send photos",
+                "Opening WhatsApp", MayaChats.TaskState.RUNNING, 200L, false, false, null);
+        MayaChats.ActivityFeed feed = feed(Arrays.asList(runningWaiting, runningOther),
+                Collections.singletonList(w), Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList());
+
+        List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(feed, MayaActivityLogic.Filter.ALL,
+                Collections.<String>emptySet());
+        List<MayaActivityLogic.Row> items = onlyItems(rows);
+        assertEquals(1, items.size());
+        assertEquals("c2", items.get(0).item.chatId);
+    }
+
+    @Test
+    public void filtersShowOnlyTheirOwnSection() {
+        MayaChats.ActivityItem w = item(MayaChats.ActivityKind.WAITING, "w1", "Reply", "text",
+                MayaChats.TaskState.WAITING, 0L, false, true, card("w1", "Reply", "text", true));
+        MayaChats.ActivityItem r = item(MayaChats.ActivityKind.RUNNING, "r1", "Running",
+                "step", MayaChats.TaskState.RUNNING, 10L, false, false, null);
+        MayaChats.ActivityItem p = item(MayaChats.ActivityKind.PLANNED, "p1", "Planned",
+                "Every day", MayaChats.TaskState.PLANNED, 20L, false, false, null);
+        MayaChats.ActivityItem d = item(MayaChats.ActivityKind.DONE, "d1", "Done thing",
+                "", MayaChats.TaskState.DONE, 30L, false, false, null);
+        MayaChats.ActivityFeed feed = feed(Collections.singletonList(r), Collections.singletonList(w),
+                Collections.singletonList(d), Collections.singletonList(p));
+
+        List<MayaActivityLogic.Row> wRows = MayaActivityLogic.rows(feed, MayaActivityLogic.Filter.WAITING,
+                Collections.<String>emptySet());
+        assertEquals(2, wRows.size());
+        assertEquals(MayaActivityLogic.RowKind.WAITING_CARD, wRows.get(1).kind);
+
+        List<MayaActivityLogic.Row> pRows = MayaActivityLogic.rows(feed, MayaActivityLogic.Filter.PLANNED,
+                Collections.<String>emptySet());
+        assertEquals(2, pRows.size());
+        assertEquals("p1", onlyItems(pRows).get(0).item.chatId);
+
+        List<MayaActivityLogic.Row> dRows = MayaActivityLogic.rows(feed, MayaActivityLogic.Filter.DONE,
+                Collections.<String>emptySet());
+        assertEquals(2, dRows.size());
+        assertEquals("d1", onlyItems(dRows).get(0).item.chatId);
+
+        assertEquals(0, MayaActivityLogic.indexOf(MayaActivityLogic.Filter.ALL));
+        assertEquals(1, MayaActivityLogic.indexOf(MayaActivityLogic.Filter.WAITING));
+        assertEquals(2, MayaActivityLogic.indexOf(MayaActivityLogic.Filter.PLANNED));
+        assertEquals(3, MayaActivityLogic.indexOf(MayaActivityLogic.Filter.DONE));
+        assertEquals(MayaActivityLogic.Filter.PLANNED,
+                MayaActivityLogic.filterAt(MayaActivityLogic.indexOf(MayaActivityLogic.Filter.PLANNED)));
+        assertEquals(MayaActivityLogic.Filter.ALL, MayaActivityLogic.filterAt(99));
+        assertEquals(MayaActivityLogic.Filter.WAITING,
+                MayaActivityLogic.parseFilter("WAITING", MayaActivityLogic.Filter.ALL));
+        assertEquals(MayaActivityLogic.Filter.ALL,
+                MayaActivityLogic.parseFilter("nope", MayaActivityLogic.Filter.ALL));
+        assertEquals(R.string.maya_activity_filter_all, MayaActivityLogic.filterLabelRes(MayaActivityLogic.Filter.ALL));
+        assertEquals(R.string.maya_activity_filter_waiting_count,
+                MayaActivityLogic.filterLabelRes(MayaActivityLogic.Filter.WAITING));
+        assertEquals(R.string.maya_activity_filter_planned,
+                MayaActivityLogic.filterLabelRes(MayaActivityLogic.Filter.PLANNED));
+        assertEquals(R.string.maya_activity_filter_done,
+                MayaActivityLogic.filterLabelRes(MayaActivityLogic.Filter.DONE));
+    }
+
+    @Test
+    public void emptyFeedShowsActivityEmptyAndEmptyFiltersSayWhy() {
+        MayaChats.ActivityFeed empty = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        assertTrue(empty.isEmpty());
+        assertTrue(MayaActivityLogic.rows(empty, MayaActivityLogic.Filter.ALL,
+                Collections.<String>emptySet()).isEmpty());
+        assertTrue(MayaActivityLogic.rows(null, MayaActivityLogic.Filter.ALL,
+                Collections.<String>emptySet()).isEmpty());
+
+        MayaChats.ActivityItem done = item(MayaChats.ActivityKind.DONE, "d1", "Done",
+                "", MayaChats.TaskState.DONE, 1L, false, false, null);
+        MayaChats.ActivityFeed onlyDone = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList(), Collections.singletonList(done),
+                Collections.<MayaChats.ActivityItem>emptyList());
+
+        List<MayaActivityLogic.Row> waitingEmpty = MayaActivityLogic.rows(onlyDone,
+                MayaActivityLogic.Filter.WAITING, Collections.<String>emptySet());
+        assertEquals(1, waitingEmpty.size());
+        assertEquals(MayaActivityLogic.RowKind.EMPTY, waitingEmpty.get(0).kind);
+        assertEquals(R.string.maya_activity_empty_waiting_title, waitingEmpty.get(0).titleRes);
+        assertEquals(R.string.maya_activity_empty_waiting_body, waitingEmpty.get(0).bodyRes);
+
+        List<MayaActivityLogic.Row> plannedEmpty = MayaActivityLogic.rows(onlyDone,
+                MayaActivityLogic.Filter.PLANNED, Collections.<String>emptySet());
+        assertEquals(1, plannedEmpty.size());
+        assertEquals(MayaActivityLogic.RowKind.EMPTY, plannedEmpty.get(0).kind);
+        assertEquals(R.string.maya_activity_empty_planned_title, plannedEmpty.get(0).titleRes);
+        assertEquals(R.string.maya_activity_empty_planned_body, plannedEmpty.get(0).bodyRes);
+
+        MayaChats.ActivityItem waiting = item(MayaChats.ActivityKind.WAITING, "w1", "Reply",
+                "text", MayaChats.TaskState.WAITING, 0L, false, true, card("w1", "Reply", "text", true));
+        MayaChats.ActivityFeed onlyWaiting = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.singletonList(waiting), Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        List<MayaActivityLogic.Row> doneEmpty = MayaActivityLogic.rows(onlyWaiting,
+                MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+        assertEquals(1, doneEmpty.size());
+        assertEquals(MayaActivityLogic.RowKind.EMPTY, doneEmpty.get(0).kind);
+        assertEquals(R.string.maya_activity_empty_done_title, doneEmpty.get(0).titleRes);
+        assertEquals(R.string.maya_activity_empty_done_body, doneEmpty.get(0).bodyRes);
+    }
+
+    // ------------------------------------------------------------------ Truthful labels
+
+    @Test
+    public void neverShowsDoneForTasksThatAreNotDone() {
+        MayaTaskLogic.Badge[] notDone = {MayaTaskLogic.Badge.WORKING, MayaTaskLogic.Badge.WAITING,
+                MayaTaskLogic.Badge.PAUSED_OWN, MayaTaskLogic.Badge.PAUSED_OTHER,
+                MayaTaskLogic.Badge.STOPPED, MayaTaskLogic.Badge.FAILED,
+                MayaTaskLogic.Badge.INTERRUPTED, MayaTaskLogic.Badge.PLANNED,
+                MayaTaskLogic.Badge.IDLE, MayaTaskLogic.Badge.UNKNOWN};
+        for (MayaTaskLogic.Badge badge : notDone) {
+            int label = MayaActivityLogic.statusLabelRes(badge);
+            assertTrue("Must never show Done for " + badge, R.string.maya_activity_status_done != label);
+            assertTrue(label != 0);
+        }
+        assertEquals(R.string.maya_activity_status_done,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.DONE));
+        assertEquals(R.string.maya_activity_status_working,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.WORKING));
+        assertEquals(R.string.maya_activity_status_waiting,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.WAITING));
+        assertEquals(R.string.maya_activity_status_paused,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.PAUSED_OTHER));
+        assertEquals(R.string.maya_activity_status_paused_own,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.PAUSED_OWN));
+        assertEquals(R.string.maya_activity_status_stopped,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.STOPPED));
+        assertEquals(R.string.maya_activity_status_failed,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.FAILED));
+        assertEquals(R.string.maya_activity_status_interrupted,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.INTERRUPTED));
+        assertEquals(R.string.maya_activity_status_planned,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.PLANNED));
+        assertEquals(R.string.maya_activity_status_idle,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.IDLE));
+        assertEquals(R.string.maya_activity_status_unknown,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.UNKNOWN));
+
+        // Same rule through the row builder for every non-done state in the done bucket.
+        MayaChats.TaskState[] states = {MayaChats.TaskState.WAITING, MayaChats.TaskState.PAUSED,
+                MayaChats.TaskState.STOPPED, MayaChats.TaskState.FAILED, MayaChats.TaskState.INTERRUPTED,
+                MayaChats.TaskState.UNKNOWN, MayaChats.TaskState.IDLE, MayaChats.TaskState.PLANNED};
+        for (MayaChats.TaskState state : states) {
+            MayaChats.ActivityItem it = item(MayaChats.ActivityKind.DONE, "d1", "Task", "",
+                    state, 5L, state == MayaChats.TaskState.PAUSED, state == MayaChats.TaskState.WAITING, null);
+            MayaActivityLogic.Row row = new MayaActivityLogic.Row(MayaActivityLogic.RowKind.ITEM, it, false,
+                    0, 0, MayaActivityLogic.badgeForItem(it, MayaActivityLogic.Section.DONE),
+                    MayaActivityLogic.statusLabelRes(MayaActivityLogic.badgeForItem(it, MayaActivityLogic.Section.DONE)),
+                    0, MayaActivityLogic.Tile.NONE, true, true, false, MayaActivityLogic.Action.OPEN_TASK);
+            assertTrue("Never Done for " + state, R.string.maya_activity_status_done != row.statusRes);
+        }
+
+        MayaChats.ActivityItem done = item(MayaChats.ActivityKind.DONE, "d2", "Task", "",
+                MayaChats.TaskState.DONE, 5L, false, false, null);
+        assertEquals(MayaTaskLogic.Badge.DONE,
+                MayaActivityLogic.badgeForItem(done, MayaActivityLogic.Section.DONE));
+        assertEquals(R.string.maya_activity_status_done,
+                MayaActivityLogic.statusLabelRes(MayaActivityLogic.badgeForItem(done, MayaActivityLogic.Section.DONE)));
+
+        MayaChats.ActivityItem plannedPaused = item(MayaChats.ActivityKind.PLANNED, "p1", "Task", "",
+                MayaChats.TaskState.PLANNED, 0L, true, false, null);
+        assertNotEquals(MayaTaskLogic.Badge.DONE,
+                MayaActivityLogic.badgeForItem(plannedPaused, MayaActivityLogic.Section.PLANNED));
+
+        MayaChats.ActivityItem waiting = item(MayaChats.ActivityKind.WAITING, "w1", "Reply",
+                "", MayaChats.TaskState.WAITING, 0L, false, true, card("w1", "Reply", "", true));
+        List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(
+                feed(Collections.<MayaChats.ActivityItem>emptyList(), Collections.singletonList(waiting),
+                        Collections.<MayaChats.ActivityItem>emptyList(),
+                        Collections.<MayaChats.ActivityItem>emptyList()),
+                MayaActivityLogic.Filter.WAITING, Collections.<String>emptySet());
+        MayaActivityLogic.Row waitingRow = rows.get(1);
+        assertNotEquals(R.string.maya_activity_status_done, waitingRow.statusRes);
+        assertEquals(R.string.maya_activity_waiting_ok, waitingRow.statusRes);
+    }
+
+    @Test
+    public void tileColoursStayReadableInEveryColourAndDark() {
+        MayaLook.Palette[] palettes = {MayaLook.light("Butter"), MayaLook.light("Marigold"),
+                MayaLook.light("Peach"), MayaLook.light("Mint"), MayaLook.light("Sky"),
+                MayaLook.light("Lavender"), MayaLook.dark()};
+        for (MayaLook.Palette p : palettes) {
+            for (MayaTaskLogic.Badge badge : MayaTaskLogic.Badge.values()) {
+                MayaActivityLogic.Tile tile = MayaActivityLogic.tileFor(badge);
+                int fg = MayaActivityLogic.tileFg(tile, p);
+                int bg = MayaActivityLogic.tileBg(tile, p);
+                assertTrue("Low contrast for " + badge + ": " + MayaLook.contrast(fg, bg),
+                        MayaLook.contrast(fg, bg) >= 4.5);
+                assertTrue(MayaActivityLogic.iconFor(badge) != 0);
+            }
+        }
+    }
+
+    @Test
+    public void rowLabelsJoinStatusOnce() {
+        assertEquals("Done · Today · 11:20 am",
+                MayaActivityLogic.joinLabel("Done", "Today · 11:20 am", " · "));
+        assertEquals("Waiting for your answer",
+                MayaActivityLogic.joinLabel("Waiting for your answer", "Waiting for your answer", " · "));
+        assertEquals("Opening WhatsApp",
+                MayaActivityLogic.joinLabel("", "Opening WhatsApp", " · "));
+        assertEquals("Paused", MayaActivityLogic.joinLabel("Paused", "", " · "));
+        assertEquals("", MayaActivityLogic.joinLabel(null, null, " · "));
+    }
+
+    // ------------------------------------------------------------------ Privacy and actions
+
+    @Test
+    public void privateRowsShowNoTitleOrText() {
+        assertTrue(MayaActivityLogic.isPrivateChat(new MayaChats.ChatSummary("c1", "Secret", "opencode",
+                "OpenCode", "model", MayaChats.TaskState.DONE, "preview", false, false, false, false,
+                false, true, 1L, 2)));
+        assertFalse(MayaActivityLogic.isPrivateChat(new MayaChats.ChatSummary("c1", "Normal", "opencode",
+                "OpenCode", "model", MayaChats.TaskState.DONE, "preview", false, false, false, false,
+                false, false, 1L, 2)));
+        assertFalse(MayaActivityLogic.isPrivateChat(null));
+
+        assertEquals("Private chat", MayaActivityLogic.maskTitle("Messaged Priya", true, "Private chat"));
+        assertEquals("Messaged Priya", MayaActivityLogic.maskTitle("Messaged Priya", false, "Private chat"));
+        assertEquals("", MayaActivityLogic.maskText("Sent photos to Priya", true));
+        assertEquals("Sent photos to Priya", MayaActivityLogic.maskText("Sent photos to Priya", false));
+
+        MayaChats.ActivityItem w = item(MayaChats.ActivityKind.WAITING, "w1", "Reply to Priya",
+                "Send hello?", MayaChats.TaskState.WAITING, 0L, false, true,
+                card("w1", "Reply to Priya", "Send hello?", true));
+        MayaChats.ActivityItem d = item(MayaChats.ActivityKind.DONE, "d1", "Messaged Priya",
+                "Sent photos", MayaChats.TaskState.DONE, 1L, false, false, null);
+        MayaChats.ActivityFeed f = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.singletonList(w), Collections.singletonList(d),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        Set<String> privateIds = new HashSet<>(Arrays.asList("w1", "d1"));
+        List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(f,
+                MayaActivityLogic.Filter.ALL, privateIds);
+        boolean sawWaiting = false;
+        boolean sawDone = false;
+        for (MayaActivityLogic.Row row : rows) {
+            if (row.kind == MayaActivityLogic.RowKind.WAITING_CARD) {
+                sawWaiting = true;
+                assertTrue(row.privateChat);
+                assertEquals("Private chat",
+                        MayaActivityLogic.maskTitle(row.item.title, row.privateChat, "Private chat"));
+                assertEquals("", MayaActivityLogic.maskText(row.item.subtitle, row.privateChat));
+            }
+            if (row.kind == MayaActivityLogic.RowKind.ITEM) {
+                sawDone = true;
+                assertTrue(row.privateChat);
+                assertEquals("Private chat",
+                        MayaActivityLogic.maskTitle(row.item.title, row.privateChat, "Private chat"));
+                assertEquals("", MayaActivityLogic.maskText(row.item.subtitle, row.privateChat));
+            }
+        }
+        assertTrue(sawWaiting);
+        assertTrue(sawDone);
+    }
+
+    @Test
+    public void waitingRowOpensMayaCardAndOtherRowsOpenTask() {
+        MayaChats.WaitingCard openable = card("w1", "Reply to Ravi?", "Send?", true);
+        MayaChats.ActivityItem waitingCard = item(MayaChats.ActivityKind.WAITING, "w1", "Reply",
+                "Send?", MayaChats.TaskState.WAITING, 0L, false, true, openable);
+        assertEquals(MayaActivityLogic.Action.OPEN_CARD, MayaActivityLogic.actionFor(waitingCard));
+
+        MayaChats.WaitingCard pendingReply = new MayaChats.WaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "w2", "Ravi", "Draft", "SMS", false);
+        MayaChats.ActivityItem pending = item(MayaChats.ActivityKind.WAITING, "w2", "Ravi",
+                "Draft", MayaChats.TaskState.WAITING, 0L, false, true, pendingReply);
+        assertEquals(MayaActivityLogic.Action.OPEN_TASK, MayaActivityLogic.actionFor(pending));
+
+        MayaChats.ActivityItem autoWaiting = item(MayaChats.ActivityKind.WAITING, "w3", "Task",
+                "waiting for you", MayaChats.TaskState.WAITING, 0L, false, true, null);
+        assertEquals(MayaActivityLogic.Action.OPEN_TASK, MayaActivityLogic.actionFor(autoWaiting));
+
+        MayaChats.ActivityItem noChatWaiting = item(MayaChats.ActivityKind.WAITING, "", "Reply",
+                "text", MayaChats.TaskState.WAITING, 0L, false, true, null);
+        assertEquals(MayaActivityLogic.Action.NONE, MayaActivityLogic.actionFor(noChatWaiting));
+
+        MayaChats.ActivityItem running = item(MayaChats.ActivityKind.RUNNING, "r1", "Send",
+                "step", MayaChats.TaskState.RUNNING, 1L, false, false, null);
+        MayaChats.ActivityItem planned = item(MayaChats.ActivityKind.PLANNED, "p1", "Plan",
+                "Every day", MayaChats.TaskState.PLANNED, 1L, false, false, null);
+        MayaChats.ActivityItem done = item(MayaChats.ActivityKind.DONE, "d1", "Done",
+                "", MayaChats.TaskState.DONE, 1L, false, false, null);
+        assertEquals(MayaActivityLogic.Action.OPEN_TASK, MayaActivityLogic.actionFor(running));
+        assertEquals(MayaActivityLogic.Action.OPEN_TASK, MayaActivityLogic.actionFor(planned));
+        assertEquals(MayaActivityLogic.Action.OPEN_TASK, MayaActivityLogic.actionFor(done));
+        assertEquals(MayaActivityLogic.Action.NONE, MayaActivityLogic.actionFor(null));
+
+        List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(
+                feed(Collections.singletonList(running), Collections.singletonList(waitingCard),
+                        Collections.singletonList(done), Collections.singletonList(planned)),
+                MayaActivityLogic.Filter.ALL, Collections.<String>emptySet());
+        boolean checkedWaiting = false;
+        for (MayaActivityLogic.Row row : rows) {
+            if (row.kind == MayaActivityLogic.RowKind.WAITING_CARD) {
+                checkedWaiting = true;
+                assertEquals(MayaActivityLogic.Action.OPEN_CARD, row.action);
+            } else if (row.kind == MayaActivityLogic.RowKind.ITEM) {
+                assertEquals(MayaActivityLogic.Action.OPEN_TASK, row.action);
+            }
+        }
+        assertTrue(checkedWaiting);
+    }
+
+    // ------------------------------------------------------------------ Search
+
+    @Test
+    public void searchEmptyStatesAndLabels() {
+        assertEquals(MayaActivityLogic.SearchEmpty.START,
+                MayaActivityLogic.searchEmpty("", "", 0));
+        assertEquals(MayaActivityLogic.SearchEmpty.START,
+                MayaActivityLogic.searchEmpty("   ", "milk", 3));
+        assertEquals(MayaActivityLogic.SearchEmpty.TYPING,
+                MayaActivityLogic.searchEmpty("Pri", "Priya", 2));
+        assertEquals(MayaActivityLogic.SearchEmpty.RESULTS,
+                MayaActivityLogic.searchEmpty("Priya", "Priya", 2));
+        assertEquals(MayaActivityLogic.SearchEmpty.NOTHING,
+                MayaActivityLogic.searchEmpty("Priya", "Priya", 0));
+        assertEquals(MayaActivityLogic.SearchEmpty.TYPING,
+                MayaActivityLogic.searchEmpty(" priya ", "other", 1));
+
+        assertEquals(R.string.maya_search_empty_start_title,
+                MayaActivityLogic.searchEmptyTitleRes(MayaActivityLogic.SearchEmpty.START));
+        assertEquals(R.string.maya_search_empty_start_body,
+                MayaActivityLogic.searchEmptyBodyRes(MayaActivityLogic.SearchEmpty.START));
+        assertEquals(0, MayaActivityLogic.searchEmptyTitleRes(MayaActivityLogic.SearchEmpty.TYPING));
+        assertEquals(R.string.maya_search_searching,
+                MayaActivityLogic.searchEmptyBodyRes(MayaActivityLogic.SearchEmpty.TYPING));
+        assertEquals(R.string.maya_search_empty_nothing_title,
+                MayaActivityLogic.searchEmptyTitleRes(MayaActivityLogic.SearchEmpty.NOTHING));
+        assertEquals(R.string.maya_search_empty_nothing_body,
+                MayaActivityLogic.searchEmptyBodyRes(MayaActivityLogic.SearchEmpty.NOTHING));
+        assertEquals(0, MayaActivityLogic.searchEmptyTitleRes(MayaActivityLogic.SearchEmpty.RESULTS));
+
+        assertFalse(MayaActivityLogic.showSearchCount("", ""));
+        assertFalse(MayaActivityLogic.showSearchCount("Pri", "Priya"));
+        assertTrue(MayaActivityLogic.showSearchCount("Priya", "Priya"));
+        assertTrue(MayaActivityLogic.showSearchCount(" Priya ", "Priya"));
+
+        assertEquals("milk", MayaActivityLogic.normalizeQuery("  milk "));
+        assertEquals("", MayaActivityLogic.normalizeQuery(null));
+        assertEquals(250L, MayaActivityLogic.SEARCH_WAIT_MS);
+    }
+
+    @Test
+    public void searchResultsAreNewestFirstAndSkipHiddenChats() {
+        MayaChats.MsgInput userMilk = new MayaChats.MsgInput(MayaChats.EntryKind.USER, "Buy milk",
+                false, false, false, false, false, "");
+        MayaChats.MsgInput mayaMilk = new MayaChats.MsgInput(MayaChats.EntryKind.MAYA, "Added milk",
+                false, false, false, false, false, "");
+        MayaChats.SearchDoc older = new MayaChats.SearchDoc("c1", "Groceries", false, false, 100L,
+                MayaChats.TaskState.DONE, Arrays.asList(userMilk, mayaMilk));
+        MayaChats.SearchDoc newer = new MayaChats.SearchDoc("c2", "Milk reminder", true, false, 200L,
+                MayaChats.TaskState.DONE, Collections.singletonList(userMilk));
+        MayaChats.SearchDoc incognito = new MayaChats.SearchDoc("c3", "Milk secret", false, true, 999L,
+                MayaChats.TaskState.DONE, Collections.singletonList(userMilk));
+        MayaChats.SearchDoc child = new MayaChats.SearchDoc("c4", "Milk child", true, false, false, 1000L,
+                MayaChats.TaskState.DONE, Collections.singletonList(userMilk));
+        MayaChats.SearchDoc empty = new MayaChats.SearchDoc("c5", "Milk empty", false, false, 1001L,
+                MayaChats.TaskState.IDLE, Collections.<MayaChats.MsgInput>emptyList());
+
+        List<MayaChats.SearchHit> hits = MayaChats.searchDocs(
+                Arrays.asList(older, newer, incognito, child, empty), "  milk ", Locale.ENGLISH);
+        assertEquals(2, hits.size());
+        assertEquals("c2", hits.get(0).chatId);
+        assertEquals("c1", hits.get(1).chatId);
+
+        List<MayaChats.SearchHit> sorted = MayaActivityLogic.newestFirst(hits);
+        assertEquals("c2", sorted.get(0).chatId);
+        assertEquals("c1", sorted.get(1).chatId);
+
+        // An intentionally unordered list still comes back newest first, with a stable tie-break.
+        MayaChats.SearchHit a = new MayaChats.SearchHit("a", "A", "s", false, false, 1, 1, false, 5L,
+                MayaChats.TaskState.DONE);
+        MayaChats.SearchHit b = new MayaChats.SearchHit("b", "B", "s", false, false, 1, 1, false, 50L,
+                MayaChats.TaskState.FAILED);
+        MayaChats.SearchHit c = new MayaChats.SearchHit("c", "C", "s", false, false, 1, 1, false, 50L,
+                MayaChats.TaskState.STOPPED);
+        List<MayaChats.SearchHit> ordered = MayaActivityLogic.newestFirst(Arrays.asList(a, b, c));
+        assertEquals("b", ordered.get(0).chatId);
+        assertEquals("c", ordered.get(1).chatId);
+        assertEquals("a", ordered.get(2).chatId);
+        assertTrue(MayaActivityLogic.newestFirst(Collections.<MayaChats.SearchHit>emptyList()).isEmpty());
+
+        List<MayaActivityLogic.SearchRow> rows = MayaActivityLogic.searchRows(
+                ordered, Collections.<String>emptySet());
+        assertEquals(3, rows.size());
+        assertEquals(MayaTaskLogic.Badge.DONE, rows.get(0).badge);
+        assertEquals(MayaTaskLogic.Badge.FAILED, rows.get(1).badge);
+        assertNotEquals(R.string.maya_activity_status_done, rows.get(1).statusRes);
+        assertEquals(R.string.maya_activity_status_failed, rows.get(1).statusRes);
+        assertEquals(MayaTaskLogic.Badge.STOPPED, rows.get(2).badge);
+        assertNotEquals(R.string.maya_activity_status_done, rows.get(2).statusRes);
+
+        // A private hit (should never come from MayaChats.search) is masked too.
+        List<MayaActivityLogic.SearchRow> masked = MayaActivityLogic.searchRows(
+                Collections.singletonList(a), Collections.singleton("a"));
+        assertTrue(masked.get(0).privateChat);
+        assertEquals("Private chat", MayaActivityLogic.maskTitle(masked.get(0).hit.title,
+                masked.get(0).privateChat, "Private chat"));
+        assertEquals("", MayaActivityLogic.maskText(masked.get(0).hit.snippet,
+                masked.get(0).privateChat));
+
+        MayaChats.SearchHit withSnippet = new MayaChats.SearchHit("a", "A", "Buy milk", true, false, 1, 1,
+                false, 5L, MayaChats.TaskState.DONE);
+        assertEquals("Buy milk", MayaActivityLogic.searchSubtitle(withSnippet, false, "Today · 10:05 am"));
+        MayaChats.SearchHit titleOnly = new MayaChats.SearchHit("a", "Milk", "", true, false, 0, -1, false,
+                5L, MayaChats.TaskState.DONE);
+        assertEquals("Today · 10:05 am", MayaActivityLogic.searchSubtitle(titleOnly, false, "Today · 10:05 am"));
+        assertEquals("", MayaActivityLogic.searchSubtitle(withSnippet, true, "Today · 10:05 am"));
+    }
+
+    @Test
+    public void dayKindLabelsTodayYesterdayThisWeekAndEarlier() {
+        TimeZone utc = TimeZone.getTimeZone("UTC");
+        long now = utcMillis(utc, 2026, Calendar.DECEMBER, 24, 12, 0);
+        assertEquals(MayaActivityLogic.DayKind.TODAY,
+                MayaActivityLogic.dayKind(utcMillis(utc, 2026, Calendar.DECEMBER, 24, 0, 5), now, utc));
+        assertEquals(MayaActivityLogic.DayKind.YESTERDAY,
+                MayaActivityLogic.dayKind(utcMillis(utc, 2026, Calendar.DECEMBER, 23, 23, 55), now, utc));
+        assertEquals(MayaActivityLogic.DayKind.THIS_WEEK,
+                MayaActivityLogic.dayKind(utcMillis(utc, 2026, Calendar.DECEMBER, 21, 10, 0), now, utc));
+        assertEquals(MayaActivityLogic.DayKind.EARLIER,
+                MayaActivityLogic.dayKind(utcMillis(utc, 2026, Calendar.DECEMBER, 1, 10, 0), now, utc));
+        assertEquals(MayaActivityLogic.DayKind.EARLIER, MayaActivityLogic.dayKind(0L, now, utc));
+        assertEquals("Thursday", MayaActivityLogic.weekdayName(now, utc, Locale.ENGLISH));
+    }
+
+    private static long utcMillis(TimeZone tz, int year, int month, int day, int hour, int minute) {
+        Calendar c = Calendar.getInstance(tz);
+        c.clear();
+        c.set(year, month, day, hour, minute, 0);
+        return c.getTimeInMillis();
+    }
+}

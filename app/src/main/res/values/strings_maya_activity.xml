@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English text for Maya's Activity and Search screens (N6). Not translated yet. -->
+<resources>
+    <!-- Activity screen (N6: Activity, ActivityEmpty) -->
+    <string name="maya_activity_title">Activity</string>
+    <string name="maya_activity_search">Search activity</string>
+    <string name="maya_activity_filter_all">All</string>
+    <string name="maya_activity_filter_waiting_count">Waiting %1$d</string>
+    <string name="maya_activity_filter_planned">Planned</string>
+    <string name="maya_activity_filter_done">Done</string>
+    <string name="maya_activity_section_waiting">Waiting for you</string>
+    <string name="maya_activity_section_running">Running</string>
+    <string name="maya_activity_section_planned">Planned</string>
+    <string name="maya_activity_section_done">Done</string>
+    <string name="maya_activity_status_working">Working on it</string>
+    <string name="maya_activity_status_waiting">Waiting for your answer</string>
+    <string name="maya_activity_status_paused_own">Paused by you</string>
+    <string name="maya_activity_status_paused">Paused</string>
+    <string name="maya_activity_status_done">Done</string>
+    <string name="maya_activity_status_stopped">Stopped</string>
+    <string name="maya_activity_status_failed">Couldn\'t finish</string>
+    <string name="maya_activity_status_interrupted">Interrupted</string>
+    <string name="maya_activity_status_planned">Planned</string>
+    <string name="maya_activity_status_idle">Ready</string>
+    <string name="maya_activity_status_unknown">Status unknown</string>
+    <string name="maya_activity_waiting_ok">Waiting for your OK</string>
+    <string name="maya_activity_waiting_answer">Answer</string>
+    <string name="maya_activity_waiting_open">Open</string>
+    <string name="maya_activity_waiting_unavailable">Could not open the waiting card right now.</string>
+    <string name="maya_activity_private_title">Private chat</string>
+    <string name="maya_activity_empty_title">Nothing yet</string>
+    <string name="maya_activity_empty_body">What Maya does for you will show here.</string>
+    <string name="maya_activity_ask_maya">Ask Maya</string>
+    <string name="maya_activity_empty_waiting_title">Nothing waiting for you</string>
+    <string name="maya_activity_empty_waiting_body">When Maya needs your OK, it will show here.</string>
+    <string name="maya_activity_empty_planned_title">Nothing planned</string>
+    <string name="maya_activity_empty_planned_body">Tasks you schedule will show here.</string>
+    <string name="maya_activity_empty_done_title">Nothing done yet</string>
+    <string name="maya_activity_empty_done_body">What Maya finishes will show here.</string>
+
+    <!-- Shared day and time labels -->
+    <string name="maya_time_today">Today</string>
+    <string name="maya_time_yesterday">Yesterday</string>
+    <string name="maya_time_join">%1$s · %2$s</string>
+    <string name="maya_time_separator">" · "</string>
+
+    <!-- Search screen (N6: Search) -->
+    <string name="maya_search_title">Search</string>
+    <string name="maya_search_field">Search activity</string>
+    <string name="maya_search_count_found">%1$d found</string>
+    <string name="maya_search_searching">Searching…</string>
+    <string name="maya_search_empty_start_title">Search your activity</string>
+    <string name="maya_search_empty_start_body">Find a past chat by its title or words.</string>
+    <string name="maya_search_empty_nothing_title">Nothing found</string>
+    <string name="maya_search_empty_nothing_body">No matches for “%1$s”.</string>
+    <string name="maya_search_untitled">Untitled chat</string>
+</resources>

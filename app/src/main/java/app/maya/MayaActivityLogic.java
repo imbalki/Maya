@@ -1,0 +1,506 @@
+package app.maya;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TimeZone;
+import java.util.Calendar;
+
+/**
+ * Pure-Java rules for the Activity and Search screens (N6): filter order, section order
+ * (waiting, running, planned, done), truthful status labels that never say Done for a task that is
+ * not done, waiting-card actions that only open Maya's card, private-row masking, search empty
+ * states and newest-first order. No Android views or live chat state live here.
+ */
+final class MayaActivityLogic {
+    private MayaActivityLogic() {
+    }
+
+    // ------------------------------------------------------------------ Activity filters and counts
+
+    enum Filter {
+        ALL, WAITING, PLANNED, DONE
+    }
+
+    static final Filter[] FILTERS = {Filter.ALL, Filter.WAITING, Filter.PLANNED, Filter.DONE};
+
+    static Filter filterAt(int index) {
+        if (index < 0 || index >= FILTERS.length) return Filter.ALL;
+        return FILTERS[index];
+    }
+
+    static int indexOf(Filter filter) {
+        for (int i = 0; i < FILTERS.length; i++) {
+            if (FILTERS[i] == filter) return i;
+        }
+        return 0;
+    }
+
+    static Filter parseFilter(String name, Filter fallback) {
+        if (name == null) return fallback;
+        for (Filter f : FILTERS) {
+            if (f.name().equals(name)) return f;
+        }
+        return fallback;
+    }
+
+    /** Label for a filter pill. The Waiting label takes the waiting count as its one format argument. */
+    static int filterLabelRes(Filter filter) {
+        if (filter == null) return R.string.maya_activity_filter_all;
+        switch (filter) {
+            case WAITING: return R.string.maya_activity_filter_waiting_count;
+            case PLANNED: return R.string.maya_activity_filter_planned;
+            case DONE: return R.string.maya_activity_filter_done;
+            default: return R.string.maya_activity_filter_all;
+        }
+    }
+
+    /** Number shown on the Waiting chip: one per waiting card or auto-waiting chat. */
+    static int waitingCount(MayaChats.ActivityFeed feed) {
+        return feed == null ? 0 : feed.waiting.size();
+    }
+
+    // ------------------------------------------------------------------ Activity row model
+
+    enum RowKind {
+        WAITING_CARD, SECTION, ITEM, EMPTY
+    }
+
+    /** Palette role for a row's 44dp icon tile. */
+    enum Tile {
+        NONE, GOLD, BLUE, GREEN, RED, ORANGE, PURPLE, TEAL
+    }
+
+    enum Action {
+        NONE, OPEN_CARD, OPEN_TASK
+    }
+
+    /** One flat list row for the recycled Activity list. */
+    static final class Row {
+        final RowKind kind;
+        final MayaChats.ActivityItem item;
+        final boolean privateChat;
+        final int titleRes;
+        final int bodyRes;
+        final MayaTaskLogic.Badge badge;
+        final int statusRes;
+        final int iconRes;
+        final Tile tile;
+        final boolean firstInSection;
+        final boolean lastInSection;
+        final boolean canOpenCard;
+        final Action action;
+
+        Row(RowKind kind, MayaChats.ActivityItem item, boolean privateChat, int titleRes, int bodyRes,
+            MayaTaskLogic.Badge badge, int statusRes, int iconRes, Tile tile,
+            boolean firstInSection, boolean lastInSection, boolean canOpenCard, Action action) {
+            this.kind = kind == null ? RowKind.ITEM : kind;
+            this.item = item;
+            this.privateChat = privateChat;
+            this.titleRes = titleRes;
+            this.bodyRes = bodyRes;
+            this.badge = badge;
+            this.statusRes = statusRes;
+            this.iconRes = iconRes;
+            this.tile = tile == null ? Tile.NONE : tile;
+            this.firstInSection = firstInSection;
+            this.lastInSection = lastInSection;
+            this.canOpenCard = canOpenCard;
+            this.action = action == null ? Action.NONE : action;
+        }
+    }
+
+    enum Section {
+        WAITING, RUNNING, PLANNED, DONE
+    }
+
+    static int sectionRes(Section section) {
+        if (section == null) return R.string.maya_activity_section_done;
+        switch (section) {
+            case WAITING: return R.string.maya_activity_section_waiting;
+            case RUNNING: return R.string.maya_activity_section_running;
+            case PLANNED: return R.string.maya_activity_section_planned;
+            default: return R.string.maya_activity_section_done;
+        }
+    }
+
+    /**
+     * Builds the flat row list in the required order: waiting for you, running, planned, done.
+     * Null feed or a completely empty feed return an empty list so the caller shows ActivityEmpty.
+     */
+    static List<Row> rows(MayaChats.ActivityFeed feed, Filter filter, Set<String> privateChatIds) {
+        if (feed == null || feed.isEmpty()) return Collections.emptyList();
+        Filter f = filter == null ? Filter.ALL : filter;
+        boolean all = f == Filter.ALL;
+        List<Row> out = new ArrayList<>();
+
+        // Waiting chats already have a waiting card row, so skip a duplicate running row for them.
+        Set<String> waitingChatIds = new HashSet<>();
+        for (MayaChats.ActivityItem item : feed.waiting) {
+            if (item != null && item.chatId != null && !item.chatId.isEmpty()) waitingChatIds.add(item.chatId);
+        }
+
+        if (all || f == Filter.WAITING) {
+            addWaiting(out, feed.waiting, privateChatIds);
+        }
+        if (all) {
+            addItems(out, feed.running, Section.RUNNING, privateChatIds, waitingChatIds);
+        }
+        if (all || f == Filter.PLANNED) {
+            addItems(out, feed.planned, Section.PLANNED, privateChatIds, null);
+        }
+        if (all || f == Filter.DONE) {
+            addItems(out, feed.done, Section.DONE, privateChatIds, null);
+        }
+        if (out.isEmpty()) {
+            out.add(emptyRow(f));
+        }
+        return out;
+    }
+
+    private static void addWaiting(List<Row> out, List<MayaChats.ActivityItem> items,
+                                   Set<String> privateChatIds) {
+        List<MayaChats.ActivityItem> kept = new ArrayList<>();
+        if (items != null) {
+            for (MayaChats.ActivityItem item : items) {
+                if (item != null) kept.add(item);
+            }
+        }
+        if (kept.isEmpty()) return;
+        out.add(sectionRow(Section.WAITING));
+        for (int i = 0; i < kept.size(); i++) {
+            MayaChats.ActivityItem item = kept.get(i);
+            boolean priv = isPrivateId(privateChatIds, item.chatId);
+            boolean canOpenCard = item.card != null && item.card.canOpenInBubble;
+            out.add(new Row(RowKind.WAITING_CARD, item, priv, 0, 0, MayaTaskLogic.Badge.WAITING,
+                    R.string.maya_activity_waiting_ok, R.drawable.maya_ic_bell, Tile.GOLD,
+                    i == 0, i == kept.size() - 1, canOpenCard, actionFor(item)));
+        }
+    }
+
+    private static void addItems(List<Row> out, List<MayaChats.ActivityItem> items, Section section,
+                                 Set<String> privateChatIds, Set<String> skipChatIds) {
+        List<MayaChats.ActivityItem> kept = new ArrayList<>();
+        if (items != null) {
+            for (MayaChats.ActivityItem item : items) {
+                if (item == null) continue;
+                if (skipChatIds != null && item.chatId != null && skipChatIds.contains(item.chatId)) continue;
+                kept.add(item);
+            }
+        }
+        if (kept.isEmpty()) return;
+        out.add(sectionRow(section));
+        for (int i = 0; i < kept.size(); i++) {
+            MayaChats.ActivityItem item = kept.get(i);
+            boolean priv = isPrivateId(privateChatIds, item.chatId);
+            MayaTaskLogic.Badge badge = badgeForItem(item, section);
+            out.add(new Row(RowKind.ITEM, item, priv, 0, 0, badge, statusLabelRes(badge),
+                    iconFor(badge), tileFor(badge), i == 0, i == kept.size() - 1, false, actionFor(item)));
+        }
+    }
+
+    private static Row sectionRow(Section section) {
+        return new Row(RowKind.SECTION, null, false, sectionRes(section), 0, null, 0, 0, Tile.NONE,
+                false, false, false, Action.NONE);
+    }
+
+    private static Row emptyRow(Filter filter) {
+        int title;
+        int body;
+        if (filter == Filter.WAITING) {
+            title = R.string.maya_activity_empty_waiting_title;
+            body = R.string.maya_activity_empty_waiting_body;
+        } else if (filter == Filter.PLANNED) {
+            title = R.string.maya_activity_empty_planned_title;
+            body = R.string.maya_activity_empty_planned_body;
+        } else {
+            title = R.string.maya_activity_empty_done_title;
+            body = R.string.maya_activity_empty_done_body;
+        }
+        return new Row(RowKind.EMPTY, null, false, title, body, null, 0, 0, Tile.NONE,
+                false, false, false, Action.NONE);
+    }
+
+    // ------------------------------------------------------------------ State and labels
+
+    /**
+     * Truthful badge for an Activity row. Uses {@link MayaTaskLogic#badgeFor}, so Done can only
+     * appear for a task whose state is genuinely DONE.
+     */
+    static MayaTaskLogic.Badge badgeForItem(MayaChats.ActivityItem item, Section section) {
+        if (item == null) return MayaTaskLogic.Badge.UNKNOWN;
+        if (section == Section.PLANNED && item.paused) return MayaTaskLogic.Badge.PAUSED_OTHER;
+        boolean running = section == Section.RUNNING && item.kind == MayaChats.ActivityKind.RUNNING;
+        boolean waiting = item.waiting || item.kind == MayaChats.ActivityKind.WAITING;
+        return MayaTaskLogic.badgeFor(item.state, MayaChats.PauseKind.NONE, waiting, item.paused, running);
+    }
+
+    static int statusLabelRes(MayaTaskLogic.Badge badge) {
+        if (badge == null) return R.string.maya_activity_status_unknown;
+        switch (badge) {
+            case WORKING: return R.string.maya_activity_status_working;
+            case WAITING: return R.string.maya_activity_status_waiting;
+            case PAUSED_OWN: return R.string.maya_activity_status_paused_own;
+            case PAUSED_OTHER: return R.string.maya_activity_status_paused;
+            case DONE: return R.string.maya_activity_status_done;
+            case STOPPED: return R.string.maya_activity_status_stopped;
+            case FAILED: return R.string.maya_activity_status_failed;
+            case INTERRUPTED: return R.string.maya_activity_status_interrupted;
+            case PLANNED: return R.string.maya_activity_status_planned;
+            case IDLE: return R.string.maya_activity_status_idle;
+            default: return R.string.maya_activity_status_unknown;
+        }
+    }
+
+    static int iconFor(MayaTaskLogic.Badge badge) {
+        if (badge == null) return R.drawable.maya_ic_info;
+        switch (badge) {
+            case WORKING: return R.drawable.maya_ic_route;
+            case WAITING: return R.drawable.maya_ic_bell;
+            case PAUSED_OWN:
+            case PAUSED_OTHER: return R.drawable.maya_ic_pause;
+            case DONE: return R.drawable.maya_ic_check;
+            case STOPPED: return R.drawable.maya_ic_stop;
+            case FAILED: return R.drawable.maya_ic_warn;
+            case INTERRUPTED: return R.drawable.maya_ic_refresh;
+            case PLANNED: return R.drawable.maya_ic_clock;
+            case IDLE: return R.drawable.maya_ic_chat;
+            default: return R.drawable.maya_ic_info;
+        }
+    }
+
+    static Tile tileFor(MayaTaskLogic.Badge badge) {
+        if (badge == null) return Tile.PURPLE;
+        switch (badge) {
+            case WORKING:
+            case IDLE: return Tile.BLUE;
+            case WAITING: return Tile.GOLD;
+            case PAUSED_OWN:
+            case PAUSED_OTHER: return Tile.PURPLE;
+            case DONE: return Tile.GREEN;
+            case STOPPED:
+            case FAILED: return Tile.RED;
+            case INTERRUPTED: return Tile.ORANGE;
+            case PLANNED: return Tile.TEAL;
+            default: return Tile.PURPLE;
+        }
+    }
+
+    static int tileBg(Tile tile, MayaLook.Palette p) {
+        if (tile == null || p == null) return 0;
+        switch (tile) {
+            case GOLD: return p.goldBg;
+            case BLUE: return p.blueBg;
+            case GREEN: return p.greenBg;
+            case RED: return p.redBg;
+            case ORANGE: return p.orangeBg;
+            case PURPLE: return p.purpleBg;
+            case TEAL: return p.tealBg;
+            default: return p.chip;
+        }
+    }
+
+    static int tileFg(Tile tile, MayaLook.Palette p) {
+        if (tile == null || p == null) return 0;
+        switch (tile) {
+            case GOLD: return p.ink;
+            case BLUE: return p.blue;
+            case GREEN: return p.green;
+            case RED: return p.red;
+            case ORANGE: return p.orange;
+            case PURPLE: return p.purple;
+            case TEAL: return p.teal;
+            default: return p.sub;
+        }
+    }
+
+    // ------------------------------------------------------------------ Rows, masking and actions
+
+    static boolean isPrivateChat(MayaChats.ChatSummary summary) {
+        return summary != null && summary.incognito;
+    }
+
+    static boolean isPrivateId(Set<String> privateChatIds, String chatId) {
+        return privateChatIds != null && chatId != null && !chatId.isEmpty()
+                && privateChatIds.contains(chatId);
+    }
+
+    /** Private rows show no title: only the neutral label, never the chat's own words. */
+    static String maskTitle(String title, boolean privateChat, String privateLabel) {
+        if (privateChat) return privateLabel == null ? "" : privateLabel;
+        return title == null ? "" : title;
+    }
+
+    /** Private rows show no text at all. */
+    static String maskText(String text, boolean privateChat) {
+        if (privateChat) return "";
+        return text == null ? "" : text;
+    }
+
+    /** Joins a status label and a second detail, keeping one copy when they are the same words. */
+    static String joinLabel(String first, String second, String separator) {
+        String a = first == null ? "" : first.trim();
+        String b = second == null ? "" : second.trim();
+        if (a.isEmpty()) return b;
+        if (b.isEmpty() || b.equalsIgnoreCase(a)) return a;
+        String sep = separator == null ? " · " : separator;
+        return a + sep + b;
+    }
+
+    /**
+     * Waiting rows open Maya's card (never answer it); every other row opens its task screen.
+     * A pending reply card has no bubble card to open, so it falls back to the task screen.
+     */
+    static Action actionFor(MayaChats.ActivityItem item) {
+        if (item == null) return Action.NONE;
+        if (item.kind == MayaChats.ActivityKind.WAITING) {
+            if (item.card != null && item.card.canOpenInBubble) return Action.OPEN_CARD;
+            if (!safe(item.chatId).isEmpty()) return Action.OPEN_TASK;
+            return Action.NONE;
+        }
+        return safe(item.chatId).isEmpty() ? Action.NONE : Action.OPEN_TASK;
+    }
+
+    // ------------------------------------------------------------------ Search logic
+
+    /** Short wait after typing stops before searching, so typing never waits on a search. */
+    static final long SEARCH_WAIT_MS = 250L;
+
+    enum SearchEmpty {
+        START, TYPING, NOTHING, RESULTS
+    }
+
+    static String normalizeQuery(String query) {
+        return query == null ? "" : query.trim();
+    }
+
+    /** Which state the Search list is in for the current text and last finished query. */
+    static SearchEmpty searchEmpty(String rawQuery, String lastRanQuery, int hitCount) {
+        String q = normalizeQuery(rawQuery);
+        if (q.isEmpty()) return SearchEmpty.START;
+        if (!q.equals(normalizeQuery(lastRanQuery))) return SearchEmpty.TYPING;
+        return hitCount > 0 ? SearchEmpty.RESULTS : SearchEmpty.NOTHING;
+    }
+
+    static int searchEmptyTitleRes(SearchEmpty state) {
+        if (state == SearchEmpty.START) return R.string.maya_search_empty_start_title;
+        if (state == SearchEmpty.NOTHING) return R.string.maya_search_empty_nothing_title;
+        return 0;
+    }
+
+    static int searchEmptyBodyRes(SearchEmpty state) {
+        if (state == SearchEmpty.START) return R.string.maya_search_empty_start_body;
+        if (state == SearchEmpty.TYPING) return R.string.maya_search_searching;
+        if (state == SearchEmpty.NOTHING) return R.string.maya_search_empty_nothing_body;
+        return 0;
+    }
+
+    static boolean showSearchCount(String rawQuery, String lastRanQuery) {
+        String q = normalizeQuery(rawQuery);
+        return !q.isEmpty() && q.equals(normalizeQuery(lastRanQuery));
+    }
+
+    static final class SearchRow {
+        final MayaChats.SearchHit hit;
+        final boolean privateChat;
+        final MayaTaskLogic.Badge badge;
+        final int statusRes;
+        final int iconRes;
+        final Tile tile;
+
+        SearchRow(MayaChats.SearchHit hit, boolean privateChat, MayaTaskLogic.Badge badge,
+                  int statusRes, int iconRes, Tile tile) {
+            this.hit = hit;
+            this.privateChat = privateChat;
+            this.badge = badge;
+            this.statusRes = statusRes;
+            this.iconRes = iconRes;
+            this.tile = tile == null ? Tile.NONE : tile;
+        }
+    }
+
+    static MayaTaskLogic.Badge badgeForSearchHit(MayaChats.SearchHit hit) {
+        if (hit == null) return MayaTaskLogic.Badge.UNKNOWN;
+        boolean waiting = hit.state == MayaChats.TaskState.WAITING;
+        boolean running = hit.state == MayaChats.TaskState.RUNNING;
+        return MayaTaskLogic.badgeFor(hit.state, MayaChats.PauseKind.NONE, waiting, false, running);
+    }
+
+    static List<SearchRow> searchRows(List<MayaChats.SearchHit> hits, Set<String> privateChatIds) {
+        if (hits == null || hits.isEmpty()) return Collections.emptyList();
+        List<SearchRow> out = new ArrayList<>();
+        for (MayaChats.SearchHit hit : hits) {
+            if (hit == null) continue;
+            boolean priv = isPrivateId(privateChatIds, hit.chatId);
+            MayaTaskLogic.Badge badge = badgeForSearchHit(hit);
+            out.add(new SearchRow(hit, priv, badge, statusLabelRes(badge), iconFor(badge), tileFor(badge)));
+        }
+        return out;
+    }
+
+    /** Guarantees newest-first results (same order as {@link MayaChats#searchDocs}). */
+    static List<MayaChats.SearchHit> newestFirst(List<MayaChats.SearchHit> hits) {
+        if (hits == null || hits.isEmpty()) return Collections.emptyList();
+        List<MayaChats.SearchHit> out = new ArrayList<>(hits);
+        Collections.sort(out, new Comparator<MayaChats.SearchHit>() {
+            @Override
+            public int compare(MayaChats.SearchHit a, MayaChats.SearchHit b) {
+                if (a == null && b == null) return 0;
+                if (a == null) return 1;
+                if (b == null) return -1;
+                int c = Long.compare(b.updatedAt, a.updatedAt);
+                if (c != 0) return c;
+                return safe(a.chatId).compareTo(safe(b.chatId));
+            }
+        });
+        return out;
+    }
+
+    /** Search row second line: the matched snippet when present, else the day and time. */
+    static String searchSubtitle(MayaChats.SearchHit hit, boolean privateChat, String timeLabel) {
+        if (hit == null || privateChat) return "";
+        String snippet = safe(hit.snippet).trim();
+        if (!snippet.isEmpty()) return snippet;
+        return safe(timeLabel);
+    }
+
+    // ------------------------------------------------------------------ Day and time helpers
+
+    enum DayKind {
+        TODAY, YESTERDAY, THIS_WEEK, EARLIER
+    }
+
+    /** Classifies a timestamp against now as today, yesterday, earlier this week, or older. */
+    static DayKind dayKind(long timestamp, long now, TimeZone tz) {
+        if (timestamp <= 0) return DayKind.EARLIER;
+        TimeZone zone = tz == null ? TimeZone.getDefault() : tz;
+        Calendar then = Calendar.getInstance(zone);
+        Calendar current = Calendar.getInstance(zone);
+        then.setTimeInMillis(timestamp);
+        current.setTimeInMillis(now);
+        int diff = dayNumber(current) - dayNumber(then);
+        if (diff <= 0) return DayKind.TODAY;
+        if (diff == 1) return DayKind.YESTERDAY;
+        if (diff < 7) return DayKind.THIS_WEEK;
+        return DayKind.EARLIER;
+    }
+
+    private static int dayNumber(Calendar c) {
+        return c.get(Calendar.YEAR) * 367 + c.get(Calendar.DAY_OF_YEAR);
+    }
+
+    static String weekdayName(long timestamp, TimeZone tz, Locale locale) {
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("EEEE",
+                locale == null ? Locale.getDefault() : locale);
+        if (tz != null) fmt.setTimeZone(tz);
+        return fmt.format(new java.util.Date(timestamp));
+    }
+
+    static String safe(String s) {
+        return s == null ? "" : s;
+    }
+}
