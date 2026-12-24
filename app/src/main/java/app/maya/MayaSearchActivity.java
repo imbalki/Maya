@@ -64,9 +64,15 @@ public class MayaSearchActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        MayaLook.secureScreen(this, false, true);
         if (savedInstanceState != null) {
-            query = MayaActivityLogic.safe(savedInstanceState.getString(KEY_QUERY));
+            // Typed words survive rotation in process memory only; saved state never carries them.
+            query = MayaActivityLogic.SEARCH_MEMORY.get();
+        } else {
+            MayaActivityLogic.SEARCH_MEMORY.clear();
+            query = "";
         }
+        MayaActivityLogic.SEARCH_MEMORY.set(query);
         buildUi();
         refresh();
     }
@@ -74,6 +80,7 @@ public class MayaSearchActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        MayaLook.secureScreen(this, false, true);
         MayaChats.addListener(this, listener);
         if (!MayaActivityLogic.normalizeQuery(query).isEmpty()) {
             runSearch();
@@ -92,18 +99,21 @@ public class MayaSearchActivity extends Activity {
     @Override
     protected void onDestroy() {
         mainHandler.removeCallbacks(searchRunnable);
+        if (isFinishing()) MayaActivityLogic.SEARCH_MEMORY.clear();
         super.onDestroy();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putString(KEY_QUERY, query);
+        String savedQuery = MayaActivityLogic.queryForSavedState(query);
+        if (savedQuery != null) outState.putString(KEY_QUERY, savedQuery);
     }
 
     // ------------------------------------------------------------------ UI
 
     private void buildUi() {
+        MayaLook.secureScreen(this, false, true);
         style = MayaLook.style(this);
         MayaLook.apply(this);
 
@@ -135,6 +145,7 @@ public class MayaSearchActivity extends Activity {
         listView = new ListView(this);
         listView.setDivider(null);
         listView.setDividerHeight(0);
+        listView.setSaveEnabled(false);
         listView.setSelector(new ColorDrawable(0x00000000));
         listView.setItemsCanFocus(true);
         listView.setClipToPadding(false);
@@ -150,6 +161,8 @@ public class MayaSearchActivity extends Activity {
 
     private EditText buildField() {
         EditText input = new EditText(this);
+        input.setSaveEnabled(false);
+        input.setFreezesText(false);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -190,6 +203,7 @@ public class MayaSearchActivity extends Activity {
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 query = s == null ? "" : s.toString();
+                MayaActivityLogic.SEARCH_MEMORY.set(query);
                 String normalized = MayaActivityLogic.normalizeQuery(query);
                 if (normalized.isEmpty()) {
                     mainHandler.removeCallbacks(searchRunnable);

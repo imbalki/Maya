@@ -401,6 +401,33 @@ final class MayaActivityLogic {
     /** Short wait after typing stops before searching, so typing never waits on a search. */
     static final long SEARCH_WAIT_MS = 250L;
 
+    /**
+     * Search typed words live in memory only across rotation; they are never written to saved
+     * instance state (a sensitive phrase, including an incognito chat's title, must not persist there).
+     */
+    static final class SearchMemory {
+        private String query = "";
+
+        String get() {
+            return query;
+        }
+
+        void set(String q) {
+            query = q == null ? "" : q;
+        }
+
+        void clear() {
+            query = "";
+        }
+    }
+
+    static final SearchMemory SEARCH_MEMORY = new SearchMemory();
+
+    /** Search queries are never saved; null always means "memory only, not in saved state". */
+    static String queryForSavedState(String query) {
+        return null;
+    }
+
     enum SearchEmpty {
         START, TYPING, NOTHING, RESULTS
     }

@@ -15,6 +15,7 @@ import java.util.TimeZone;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** Pure JVM tests for N6 Activity and Search: order, labels, empty states, privacy and actions. */
@@ -660,6 +661,29 @@ public class MayaActivityLogicTest {
                 5L, MayaChats.TaskState.DONE);
         assertEquals("Today · 10:05 am", MayaActivityLogic.searchSubtitle(titleOnly, false, "Today · 10:05 am"));
         assertEquals("", MayaActivityLogic.searchSubtitle(withSnippet, true, "Today · 10:05 am"));
+    }
+
+    @Test
+    public void searchQueryIsMemoryOnlyAndNeverSaved() {
+        // Typed words are never written to saved instance state.
+        assertNull(MayaActivityLogic.queryForSavedState("secret phrase"));
+        assertNull(MayaActivityLogic.queryForSavedState(""));
+        assertNull(MayaActivityLogic.queryForSavedState(null));
+
+        MayaActivityLogic.SearchMemory memory = new MayaActivityLogic.SearchMemory();
+        assertEquals("", memory.get());
+        memory.set("secret phrase");
+        // After rotation a new Activity instance reads the same in-memory store.
+        assertEquals("secret phrase", memory.get());
+        memory.set(null);
+        assertEquals("", memory.get());
+        memory.set("again");
+        memory.clear();
+        assertEquals("", memory.get());
+
+        // Search always asks MayaLook to keep FLAG_SECURE (unknown/private path).
+        assertTrue(MayaLook.needsSecure(false, true));
+        assertTrue(MayaLook.needsSecure(true, true));
     }
 
     @Test
