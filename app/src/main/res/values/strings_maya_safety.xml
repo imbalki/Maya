@@ -7,4 +7,5 @@
     <string name="maya_pay_yourself">This payment is ready. You pay in the store app — Maya never pays. Press it yourself, then tap Done.\n\n%1$s</string>
     <string name="maya_pay_done">Done</string>
     <string name="maya_pay_not">That\'s not paying</string>
+    <string name="rules_not_yet">Notification rules are not available yet.</string>
 </resources>

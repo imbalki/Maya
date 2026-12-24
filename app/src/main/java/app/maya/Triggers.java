@@ -284,6 +284,7 @@ final class Triggers implements ChatHub.Listener {
     }
 
     void fire(Rules.Rule rule, Note note) {
+        if (!Rules.ready()) return;
         final String key = rule.id + "|" + note.pkg + "|" + note.who();
         if (note.sig().equals(lastSig.get(key))) return; // the same notification again (updated, or re-posted)
         lastSig.put(key, note.sig());
@@ -404,6 +405,7 @@ final class Triggers implements ChatHub.Listener {
     }
 
     private void start(Job j) {
+        if (!Rules.ready()) return;
         Rules.Rule r = Rules.find(app, j.rule.id); // it may have changed, or been switched off, meanwhile
         if (r == null || !r.on || !Prefs.rulesOn(app)) return;
         j.rule = r;
@@ -727,7 +729,7 @@ final class Triggers implements ChatHub.Listener {
 
     /** Can this chat "Check again"? It's a notification rule's chat, its rule still exists and rules are on. */
     static boolean canRecheck(Context c, Sessions.Session ses) {
-        return ses != null && !ses.running && Prefs.rulesOn(c) && conversation(c, ses.id) != null;
+        return Rules.ready() && ses != null && !ses.running && Prefs.rulesOn(c) && conversation(c, ses.id) != null;
     }
 
     /**
@@ -824,12 +826,14 @@ final class Triggers implements ChatHub.Listener {
 
     /** The countdown (seconds) for approval cards in this chat's rule run, or 0 for a card that waits for the user. */
     static int countdown(String chat) {
+        if (!Rules.ready()) return 0;
         Job j = chat == null ? null : active.get(chat);
         return j != null && j.rule.countdown() ? Math.max(5, j.rule.seconds) : 0;
     }
 
     /** Does this chat's rule run send messages without a card (the rule's "Don't ask")? */
     static boolean instant(String chat) {
+        if (!Rules.ready()) return false;
         Job j = chat == null ? null : active.get(chat);
         return j != null && j.rule.now();
     }

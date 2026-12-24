@@ -55,7 +55,7 @@ public class NotificationWatcher extends NotificationListenerService {
         AutoPause.onNotification(sbn, true);
         try {
             String pkg = sbn.getPackageName();
-            if (pkg == null || pkg.equals(getPackageName()) || !Prefs.rulesOn(this) || !Rules.watches(this, pkg)) return;
+            if (pkg == null || pkg.equals(getPackageName()) || !Rules.ready() || !Prefs.rulesOn(this) || !Rules.watches(this, pkg)) return;
             Notification n = sbn.getNotification();
             // progress, music and other ongoing ones aren't news; a group's summary repeats its children
             if ((n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_FOREGROUND_SERVICE

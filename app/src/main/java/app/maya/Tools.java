@@ -3120,7 +3120,6 @@ final class Tools {
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
-            if (ruleRun()) continue; // a rule's run still cannot pay; other steps keep the upstream rules
             // 1. calls via swipe/slide
             if (SendRules.callButton(pkg, labels, viewId)) {
                 String task = taskWords();
@@ -3324,6 +3323,7 @@ final class Tools {
      * switch on in Notification rules.
      */
     private String addRule(JSONObject a) throws Exception {
+        if (!Rules.ready()) return Rules.NOT_YET;
         String chat = McpServer.CALLER_CHAT.get();
         if (chat == null) return "Only in Maya's own chats: the rule brings its notifications into the chat it was added from.";
         if (ruleRun()) return "Not available in a notification rule's run.";
@@ -3902,7 +3902,6 @@ final class Tools {
                     in -> tapCard(l, in), null, false, false, true);
             return r == null ? "" : r;
         }
-        if (ruleRun()) return null; // a notification rule's run keeps the upstream rules (it may run with no one there)
         // 1. calls: never in a task that doesn't ask for one; else the contact's card
         if (!enter && (SendRules.callButton(pkg, labels, viewId) || SendRules.dialerTapMayCall(pkg, labels, target.isEditable()))) {
             String task = taskWords();
