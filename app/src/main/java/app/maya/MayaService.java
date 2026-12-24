@@ -882,16 +882,6 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return paused ? pauseToken : 0;
     }
 
-    /** True when a phone or VoIP call is active right now (no extra permission; mirrors AutoPause's audio check). */
-    boolean inCallNow() {
-        try {
-            android.media.AudioManager am = getSystemService(android.media.AudioManager.class);
-            return am != null && am.getMode() > android.media.AudioManager.MODE_NORMAL;
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
     /** An agent is using the phone's own screen (the control chip shows). */
     boolean controlActive() {
         return control != null && control.active();

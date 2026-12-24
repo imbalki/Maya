@@ -677,9 +677,48 @@ final class MayaChats {
      * Chooses a step detail value: uses the live in-memory value when the step is in memory (even if disk has not
      * been written yet or holds an older copy), and falls back to the file only when details were moved to disk.
      */
-    static String resolveStepOutput(boolean inMemory, String memoryValue, boolean fileReadable, String fileValue) {
-        if (inMemory) return safe(memoryValue);
+    enum LiveOutputState {
+        IN_MEMORY, NOT_IN_MEMORY, TIMED_OUT
+    }
+
+    private static final class LiveOutput {
+        final LiveOutputState state;
+        final String value;
+
+        LiveOutput(LiveOutputState state, String value) {
+            this.state = state;
+            this.value = safe(value);
+        }
+
+        static LiveOutput inMemory(String value) {
+            return new LiveOutput(LiveOutputState.IN_MEMORY, value);
+        }
+
+        static LiveOutput notInMemory() {
+            return new LiveOutput(LiveOutputState.NOT_IN_MEMORY, "");
+        }
+
+        static LiveOutput timedOut() {
+            return new LiveOutput(LiveOutputState.TIMED_OUT, "");
+        }
+    }
+
+    /**
+     * Resolves step output across the three live-lookup states:
+     * IN_MEMORY returns the live value; NOT_IN_MEMORY reads the disk copy ("" if missing);
+     * TIMED_OUT returns null meaning "not ready, ask again" without touching a possibly stale file.
+     * Any thread.
+     */
+    static String resolveStepOutput(LiveOutputState liveState, String memoryValue,
+                                      boolean fileReadable, String fileValue) {
+        if (liveState == LiveOutputState.TIMED_OUT) return null;
+        if (liveState == LiveOutputState.IN_MEMORY) return safe(memoryValue);
         return fileReadable ? safe(fileValue) : "";
+    }
+
+    static String resolveStepOutput(boolean inMemory, String memoryValue, boolean fileReadable, String fileValue) {
+        return resolveStepOutput(inMemory ? LiveOutputState.IN_MEMORY : LiveOutputState.NOT_IN_MEMORY,
+                memoryValue, fileReadable, fileValue);
     }
 
     /** Pure-Java task state precedence (backwards-compatible overload). Any thread. */
@@ -1360,8 +1399,7 @@ final class MayaChats {
 
     /**
      * Resumes Maya's phone actions ONLY from a person's own tap (like Buddy's Continue), and ONLY if the active
-     * pause was started by {@link #pause(Context)} on this same service instance. Returns false while a phone or
-     * VoIP call is active right now (keeping ownership until the call ends). Touches during our own pause do not
+     * pause was started by {@link #pause(Context)} on this same service instance. Touches during our own pause do not
      * clear ownership so the person's Resume tap still works. Main thread.
      */
     static boolean resume(Context context) {
@@ -1371,7 +1409,6 @@ final class MayaChats {
             PAUSE_OWNER.clear();
             return false;
         }
-        if (svc.inCallNow()) return false;
         if (!PAUSE_OWNER.canResume(svc, svc.paused(), svc.pauseToken())) return false;
         svc.resume();
         boolean resumed = !svc.paused();
@@ -1503,7 +1540,11 @@ final class MayaChats {
     /**
      * Reads one extra detail field for a step identified by {@link StepDetail#ref}. Prefers the live in-memory
      * value on the main thread (even when StepLog has not written the file yet or disk holds an older copy), and
-     * falls back to the JSON file on disk only when the details are no longer in memory. Any thread.
+     * falls back to the JSON file on disk ONLY when the main thread answered that the details are not in memory.
+     *
+     * <p>Returns {@code null} meaning "not ready, ask again" when the main thread did not answer within 200 ms
+     * (the disk file is skipped because it may be stale). Returns {@code ""} when there really is no output.
+     * Any thread.
      */
     static String readStepOutput(Context context, String stepRef, String key) {
         if (context == null || stepRef == null || stepRef.trim().isEmpty() || key == null || key.isEmpty()) {
@@ -1513,8 +1554,13 @@ final class MayaChats {
         if (app == null) return "";
         String chatId = stepRefChatId(stepRef);
         if (chatId == null) return "";
-        String live = queryLiveStepOutput(app, chatId, stepRef, key);
-        if (live != null) return resolveStepOutput(true, live, false, "");
+        LiveOutput live = queryLiveStepOutput(app, chatId, stepRef, key);
+        if (live.state == LiveOutputState.TIMED_OUT) {
+            return resolveStepOutput(LiveOutputState.TIMED_OUT, "", false, "");
+        }
+        if (live.state == LiveOutputState.IN_MEMORY) {
+            return resolveStepOutput(LiveOutputState.IN_MEMORY, live.value, false, "");
+        }
         File root = new File(app.getFilesDir(), "steps");
         File target = new File(root, stepRef);
         try {
@@ -1524,14 +1570,14 @@ final class MayaChats {
             return "";
         }
         JSONObject o = readJson(target);
-        return resolveStepOutput(false, "", o != null, o == null ? "" : o.optString(key, ""));
+        return resolveStepOutput(LiveOutputState.NOT_IN_MEMORY, "", o != null, o == null ? "" : o.optString(key, ""));
     }
 
-    private static String queryLiveStepOutput(Context app, String chatId, String stepRef, String key) {
+    private static LiveOutput queryLiveStepOutput(Context app, String chatId, String stepRef, String key) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return liveStepOutputOnMain(app, chatId, stepRef, key);
         }
-        AtomicReference<String> ref = new AtomicReference<>(null);
+        AtomicReference<LiveOutput> ref = new AtomicReference<>(LiveOutput.timedOut());
         CountDownLatch done = new CountDownLatch(1);
         new Handler(Looper.getMainLooper()).post(() -> {
             try {
@@ -1541,24 +1587,28 @@ final class MayaChats {
             }
         });
         try {
-            done.await(200, TimeUnit.MILLISECONDS);
+            if (!done.await(200, TimeUnit.MILLISECONDS)) {
+                return LiveOutput.timedOut();
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return LiveOutput.timedOut();
         }
-        return ref.get();
+        LiveOutput result = ref.get();
+        return result == null ? LiveOutput.timedOut() : result;
     }
 
-    private static String liveStepOutputOnMain(Context app, String chatId, String stepRef, String key) {
+    private static LiveOutput liveStepOutputOnMain(Context app, String chatId, String stepRef, String key) {
         ChatHub h = hub(app);
         Sessions.Session s = find(h, chatId);
-        if (s == null || s.messages.isEmpty()) return null;
+        if (s == null || s.messages.isEmpty()) return LiveOutput.notInMemory();
         for (int i = s.messages.size() - 1; i >= 0; i--) {
             Sessions.Msg m = s.messages.get(i);
             if (m != null && m.work != null && stepRef.equals(m.work.ref)) {
-                return safe(m.work.detail(key));
+                return LiveOutput.inMemory(m.work.detail(key));
             }
         }
-        return null;
+        return LiveOutput.notInMemory();
     }
 
     /**

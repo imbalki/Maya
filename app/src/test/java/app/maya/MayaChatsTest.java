@@ -509,6 +509,20 @@ public class MayaChatsTest {
         // File used only when not in memory.
         assertEquals("disk output", MayaChats.resolveStepOutput(false, "", true, "disk output"));
         assertEquals("", MayaChats.resolveStepOutput(false, "", false, ""));
+
+        // Three-state contract: IN_MEMORY, NOT_IN_MEMORY, TIMED_OUT (null = not ready, ask again; "" = no output).
+        assertEquals("live output", MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.IN_MEMORY, "live output", true, "stale disk"));
+        assertEquals("", MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.IN_MEMORY, "", true, "stale disk"));
+        assertEquals("disk output", MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.NOT_IN_MEMORY, "", true, "disk output"));
+        assertEquals("", MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.NOT_IN_MEMORY, "", false, ""));
+        assertNull(MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.TIMED_OUT, "", true, "stale disk"));
+        assertNull(MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.TIMED_OUT, "", false, ""));
     }
 
     @Test
