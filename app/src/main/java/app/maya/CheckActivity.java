@@ -538,9 +538,17 @@ public class CheckActivity extends Screen {
             long n = number;
             if (n < 0) n = 0;
             if (n > REPORT_NUMBER_MAX) n = REPORT_NUMBER_MAX;
-            line.append(' ').append(n);
+            if ("space".equals(c)) line.append(' ').append(freeSpace(n));
+            else line.append(' ').append(n);
         }
         return line.toString();
+    }
+
+    /** Free bytes as whole megabytes or gigabytes with the unit, from a bounded number. */
+    static String freeSpace(long bytes) {
+        long n = Math.max(0L, Math.min(REPORT_NUMBER_MAX, bytes));
+        if (n >= 1_000_000_000L) return Math.round(n / 1_000_000_000.0) + " GB";
+        return Math.round(n / 1_000_000.0) + " MB";
     }
 
     static String reportText(String header, List<String> lines) {

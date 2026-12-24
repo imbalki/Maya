@@ -139,8 +139,13 @@ public class ReportSanitizerTest {
         assertEquals("unknown: unknown", CheckActivity.reportLine(
                 "Failed sending to Alice", "User path /mnt/shared/Alice/chat.txt", "98765", null));
         assertEquals("background: failed (start)", CheckActivity.reportLine("background", "failed", "start", null));
-        assertEquals("space: works " + CheckActivity.REPORT_NUMBER_MAX,
+        assertEquals("linux: works " + CheckActivity.REPORT_NUMBER_MAX,
+                CheckActivity.reportLine("linux", "works", null, CheckActivity.REPORT_NUMBER_MAX + 9));
+        assertEquals("space: works 1000000 GB",
                 CheckActivity.reportLine("space", "works", null, CheckActivity.REPORT_NUMBER_MAX + 9));
+        assertEquals("space: works 4 GB", CheckActivity.reportLine("space", "works", null, 4_200_000_000L));
+        assertEquals("space: failed (space) 12 MB",
+                CheckActivity.reportLine("space", "failed", "space", 12_345_678L));
         assertEquals("linux: works 0", CheckActivity.reportLine("linux", "works", null, -3L));
 
         java.util.List<String> lines = new java.util.ArrayList<>();
@@ -161,5 +166,27 @@ public class ReportSanitizerTest {
         assertFalse("Tamil in report: " + report, report.contains("நாளை"));
         assertFalse(report.contains("FAIL"));
         assertFalse(report.contains("stderr"));
+    }
+
+    @Test
+    public void reportTextKeepsWholeSpaceNumbersAndStillRemovesPhoneNumbers() {
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        lines.add(CheckActivity.reportLine("space", "works", null, 4_200_000_000L));
+        lines.add(CheckActivity.reportLine("space", "failed", "space", 12_345_678L));
+        lines.add(CheckActivity.reportLine("linux", "works", null, 1234567890L));
+        String report = CheckActivity.reportText(
+                "Maya 2.9.1 (561, GitHub)\n"
+                        + "ExamplePhone X1, Android 14 (API 34)\n"
+                        + "Support line: +91 98765 43210\n",
+                lines);
+        assertTrue("4_200_000_000 bytes should read as whole GB: " + report,
+                report.contains("space: works 4 GB"));
+        assertTrue("12_345_678 bytes should read as whole MB: " + report,
+                report.contains("space: failed (space) 12 MB"));
+        assertTrue("A known check's own number must survive: " + report,
+                report.contains("linux: works 1234567890"));
+        assertFalse("Fake phone number outside a known check must be removed: " + report,
+                report.contains("98765 43210"));
+        assertTrue(report.contains("[phone removed]"));
     }
 }

@@ -102,9 +102,35 @@ final class ReportSanitizer {
     private static final Pattern LONG_OPAQUE_TOKEN = Pattern.compile(
             "\\b(?=[A-Za-z0-9_\\-]{32,}\\b)(?=.*[A-Za-z])(?=.*\\d)[A-Za-z0-9_\\-]+\\b");
 
-    /** Cleans a full report or single field. Safe on null/empty input. */
+    // One allowlisted report row from CheckActivity.reportLine: known check, short result, optional known category,
+    // optional bounded number or whole MB/GB. Its own number must not be taken for a phone number.
+    private static final Pattern REPORT_ROW = Pattern.compile(
+            "^(?:accessibility|notifications|battery|linux|helper|background|server|agent|network|space): "
+                    + "(?:works|failed|not set up|unknown)"
+                    + "(?: \\((?:missing|start|permission|version|kept|reach|space)\\))?"
+                    + "(?: (?:0|[1-9][0-9]{0,14})(?: (?:MB|GB))?)?$");
+
+    /** Cleans a full report or single field. Safe on null/empty input. Works line by line so known rows keep their numbers. */
     static String clean(String raw) {
         if (raw == null || raw.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(raw.length());
+        String[] lines = raw.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            boolean cr = line.endsWith("\r");
+            String body = cr ? line.substring(0, line.length() - 1) : line;
+            if (REPORT_ROW.matcher(body).matches()) {
+                out.append(body);
+            } else {
+                out.append(cleanText(body));
+            }
+            if (cr) out.append('\r');
+            if (i < lines.length - 1) out.append('\n');
+        }
+        return out.toString().replaceAll("\\n{3,}", "\n\n").trim();
+    }
+
+    private static String cleanText(String raw) {
         String s = raw;
         s = SENSITIVE_LINES.matcher(s).replaceAll("");
         s = redactUrls(s);
@@ -121,7 +147,6 @@ final class ReportSanitizer {
         s = DEVANAGARI.matcher(s).replaceAll(TEXT_MASK);
         s = TAMIL.matcher(s).replaceAll(TEXT_MASK);
         s = LONG_OPAQUE_TOKEN.matcher(s).replaceAll(TOKEN_MASK);
-        s = s.replaceAll("\\n{3,}", "\n\n").trim();
         return s;
     }
 
