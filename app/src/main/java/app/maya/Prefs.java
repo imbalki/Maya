@@ -1233,7 +1233,29 @@ final class Prefs {
         return sp(c).contains("voice_lang");
     }
 
-    /** Best-effort mixed speech (Hindi/Tamil with English words) on Android 13/14+ when supported. */
+    /** Tap-to-talk's own language key (kept separate from Buddy's voice_lang/voice_langs). */
+    static boolean hasTapVoiceLang(Context c) {
+        return sp(c).contains("tap_voice_lang");
+    }
+
+    static String tapVoiceLang(Context c) {
+        return sp(c).getString("tap_voice_lang", "");
+    }
+
+    static void setTapVoiceLang(Context c, String tag) {
+        sp(c).edit().putString("tap_voice_lang", tag).apply();
+    }
+
+    /** Tap-to-talk's own mixed-speech flag (best effort on Android 14+ when supported). */
+    static boolean tapVoiceMixed(Context c) {
+        return sp(c).getBoolean("tap_voice_mixed", sp(c).getBoolean("voice_mixed", true));
+    }
+
+    static void setTapVoiceMixed(Context c, boolean on) {
+        sp(c).edit().putBoolean("tap_voice_mixed", on).apply();
+    }
+
+    /** Best-effort mixed speech (Hindi/Tamil with English words) on Android 14+ when supported. */
     static boolean voiceMixed(Context c) {
         return sp(c).getBoolean("voice_mixed", true);
     }

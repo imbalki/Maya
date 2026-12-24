@@ -191,7 +191,33 @@ final class Voice {
     static final long TAP_POSSIBLY_COMPLETE_MS = 2_500L;
     static final long TAP_COMPLETE_SILENCE_MS = 3_500L;
 
-    /** Adds language, mixed-speech (API 33/34+) and optional gentle pause extras to a speech intent. */
+    /** Typed result of trying to start the phone's speech recognizer for tap-to-talk. */
+    enum StartStatus {
+        STARTED,
+        NO_SERVICE,
+        BUSY,
+        ERROR,
+        MIC_DENIED,
+        LIVE_VOICE_BUSY
+    }
+
+    static final class StartResult {
+        final Object token;
+        final StartStatus status;
+        final String detail;
+
+        StartResult(Object token, StartStatus status, String detail) {
+            this.token = token;
+            this.status = status == null ? StartStatus.ERROR : status;
+            this.detail = detail == null ? "" : detail;
+        }
+
+        boolean started() {
+            return status == StartStatus.STARTED && token != null;
+        }
+    }
+
+    /** Adds language, mixed-speech (API 34+) and optional gentle pause extras to a speech intent. */
     static Intent buildSpeechIntent(String lang, ArrayList<String> langs, boolean gentlePauses) {
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -199,14 +225,12 @@ final class Voice {
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
-        if (langs != null && langs.size() > 1 && android.os.Build.VERSION.SDK_INT >= 33) {
-            // detect which of the user's languages is being spoken
-            i.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, langs);
-        }
+        // Per Android docs, both EXTRA_ENABLE_LANGUAGE_DETECTION and EXTRA_ENABLE_LANGUAGE_SWITCH
+        // (and their allowed-language extras) were introduced in API 34 (Android 14).
         if (langs != null && langs.size() > 1 && android.os.Build.VERSION.SDK_INT >= 34) {
-            // and follow a switch of language mid-sentence (requires downloaded packs on supported engines)
-            i.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+            i.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, langs)
+                    .putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, langs);
         }
         if (gentlePauses) {
@@ -217,14 +241,26 @@ final class Voice {
         return i;
     }
 
+    /** Classifies an exception thrown while creating or starting SpeechRecognizer. */
+    static StartStatus classifyStartException(Throwable e) {
+        if (e instanceof SecurityException) return StartStatus.MIC_DENIED;
+        String msg = e == null || e.getMessage() == null ? "" : e.getMessage().toLowerCase(java.util.Locale.ROOT);
+        if (msg.contains("busy") || msg.contains("in use")) return StartStatus.BUSY;
+        return StartStatus.ERROR;
+    }
+
     /**
      * Starts the phone's own speech recognizer for Maya's tap-to-talk API, sharing {@link #current} so
      * {@link #listening()}, KeepAwake, SpeechPause and CodexLive never hold the mic at the same time.
-     * Returns an opaque run token when started, or null if it could not start. Main thread.
+     * Returns a typed {@link StartResult} distinguishing missing service from busy/error/denied. Main thread.
      */
-    static Object startTapToTalk(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
-        if (c == null || tap == null || CodexLive.on() || !micAllowed(c)) return null;
-        if (!SpeechRecognizer.isRecognitionAvailable(c)) return null;
+    static StartResult startTapToTalkDetailed(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
+        if (c == null || tap == null) return new StartResult(null, StartStatus.ERROR, "no context");
+        if (CodexLive.on()) return new StartResult(null, StartStatus.LIVE_VOICE_BUSY, "live voice active");
+        if (!micAllowed(c)) return new StartResult(null, StartStatus.MIC_DENIED, "no permission");
+        if (!SpeechRecognizer.isRecognitionAvailable(c)) {
+            return new StartResult(null, StartStatus.NO_SERVICE, "not available");
+        }
         stopListening();
         stopSpeaking();
         final Context app = c.getApplicationContext();
@@ -247,7 +283,12 @@ final class Voice {
         } catch (Exception e) {
             finish();
             screenHold();
-            return null;
+            return new StartResult(null, classifyStartException(e), e.getMessage());
+        }
+        if (recognizer == null) {
+            finish();
+            screenHold();
+            return new StartResult(null, StartStatus.ERROR, "null recognizer");
         }
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override
@@ -297,12 +338,18 @@ final class Voice {
         });
         try {
             recognizer.startListening(buildSpeechIntent(lang, langs, true));
-            return run;
+            return new StartResult(run, StartStatus.STARTED, "");
         } catch (Exception e) {
             finish();
             screenHold();
-            return null;
+            return new StartResult(null, classifyStartException(e), e.getMessage());
         }
+    }
+
+    /** Backwards-compatible wrapper returning the run token or null. Main thread. */
+    static Object startTapToTalk(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
+        StartResult res = startTapToTalkDetailed(c, lang, langs, tap);
+        return res.started() ? res.token : null;
     }
 
     /** Stops the specified tap-to-talk recognizer run gracefully so it can deliver its final result. Main thread. */
@@ -317,16 +364,17 @@ final class Voice {
 
     /** Cancels the specified tap-to-talk recognizer run immediately and releases the mic. Main thread. */
     static void cancelTapToTalk(Object run) {
-        if (run == null || phoneRun != run) return;
-        phoneRun = null;
-        if (recognizer != null) {
-            try {
-                recognizer.cancel();
-            } catch (Exception ignored) {
+        if (run != null && phoneRun == run) {
+            phoneRun = null;
+            if (recognizer != null) {
+                try {
+                    recognizer.cancel();
+                } catch (Exception ignored) {
+                }
             }
+            finish();
+            screenHold();
         }
-        finish();
-        screenHold();
     }
 
     /** Which recognizer run is the current one (an abandoned one's callbacks are dropped). */
@@ -721,7 +769,12 @@ final class Voice {
             return;
         }
         Listener l = current;
-        if (recognizer != null) recognizer.cancel();
+        if (recognizer != null) {
+            try {
+                recognizer.cancel();
+            } catch (Exception ignored) {
+            }
+        }
         finish();
         if (l != null) l.onEnd(null);
     }
@@ -740,8 +793,27 @@ final class Voice {
             phoneIn = null;
         }
         if (recognizer != null) {
-            recognizer.destroy();
+            SpeechRecognizer r = recognizer;
             recognizer = null;
+            try {
+                r.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Returns the UID of Android's configured default speech recognition service, or -1 if unknown. */
+    static int defaultRecognizerUid(Context c) {
+        if (c == null) return -1;
+        try {
+            String comp = android.provider.Settings.Secure.getString(
+                    c.getContentResolver(), "voice_recognition_service");
+            if (comp == null || comp.isEmpty()) return -1;
+            android.content.ComponentName cn = android.content.ComponentName.unflattenFromString(comp);
+            if (cn == null) return -1;
+            return c.getPackageManager().getApplicationInfo(cn.getPackageName(), 0).uid;
+        } catch (Exception ignored) {
+            return -1;
         }
     }
 
