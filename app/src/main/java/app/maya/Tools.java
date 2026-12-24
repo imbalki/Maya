@@ -3205,7 +3205,8 @@ final class Tools {
             if (ScreenDecision.needsScreen(ctl, shop, browser)) {
                 if (walk == null) walk = collectWalk(n);
                 scr = ScreenDecision.gather(title, walk.snippets, null, null, shop, false, false, ctl,
-                        walk.partMissing || walk.overtime, ScreenDecision.WALK_BUDGET_NS, browser);
+                        walk.partMissing || walk.overtime, ScreenDecision.WALK_BUDGET_NS, browser,
+                        SendRules.messaging(pkg));
             } else {
                 scr = ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
             }
@@ -4125,7 +4126,7 @@ final class Tools {
         long left = w.overtime ? -1L
                 : (w.deadlineNs > 0 ? Math.max(1L, w.deadlineNs - System.nanoTime()) : ScreenDecision.WALK_BUDGET_NS);
         return ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
-                w.partMissing || w.overtime, left, browser);
+                w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg));
     }
 
     private static final class Walk {
@@ -4223,7 +4224,8 @@ final class Tools {
         }
         w.visits++;
         if (!node.isVisibleToUser()) return;
-        CharSequence t = node.getText(), d = node.getContentDescription(), h = node.getHintText();
+        CharSequence t = node.isEditable() ? null : node.getText();
+        CharSequence d = node.getContentDescription(), h = node.getHintText();
         String words = ScreenDecision.nodeText(t == null ? null : t.toString(), d == null ? null : d.toString(),
                 h == null ? null : h.toString(), node.getViewIdResourceName());
         if (!words.isEmpty()) {

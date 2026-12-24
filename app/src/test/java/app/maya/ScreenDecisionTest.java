@@ -53,6 +53,12 @@ public class ScreenDecisionTest {
         ScreenDecision.Screen browserCut = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Arrays.asList("paragraph"), true, false);
         n += stop("Continue", browserCut);
+        n += stop("Send", chatDialog("Asha", "Send ₹ 500"));
+        n += stop("Confirm", chatDialog("Asha", "Payment method UPI"));
+        n += stop("Send", chatBottom("Asha", "To pay ₹ 240"));
+        n += stop("Send", chatAround("Asha", "Enter UPI PIN"));
+        n += stop("Pay now", chatRest("Asha", "Hello"));
+        n += stop("Send money", chatRest("Asha", "Hi"));
         assertTrue("need ≥25 stop screens, got " + n, n >= 25);
     }
 
@@ -86,6 +92,18 @@ public class ScreenDecisionTest {
         n += silent("Play", ordinary("Video", "12:00 remaining"));
         n += silent("Remove", shop("Your cart", "Remove item", "Blue shirt"));
         n += silent("UPI", shop("Checkout", "Payment method", "UPI", "Card"));
+        n += silent("Send", chatRest("Asha", "don't forget to pay the rent"));
+        n += silent("Send", chatRest("Asha", "I will send money tomorrow"));
+        n += silent("Send", chatRest("Asha", "what is the fare"));
+        n += silent("Send", chatRest("Asha", "farewell party"));
+        n += silent("Send", chatRest("Asha", "Paytm kya hai"));
+        n += silent("Send", chatRest("Asha", "UPI is useful in India"));
+        n += silent("Send", chatRest("आशा", "मैं किराया भरूँगा"));
+        n += silent("Send", chatRest("आशा", "पैसे भेजना मत भूलना"));
+        n += silent("Send", chatRest("आशा", "किराया क्या है farewell party"));
+        n += silent("Send", chatRest("ஆஷா", "நான் பணம் அனுப்புவேன்"));
+        n += silent("Send", chatRest("ஆஷா", "வாடகை கட்டணம் பற்றி பேசு"));
+        n += silent("Send", chatRest("Asha", "see you at the fare desk later"));
         assertTrue("need ≥25 silent screens, got " + n, n >= 25);
     }
 
@@ -424,6 +442,22 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void typedFieldsAndChatBubblesAreNotPayingSigns() {
+        ScreenDecision.Control send = ScreenDecision.control("Send", "send", "button", false, false, false);
+        List<ScreenDecision.Snippet> typed = Arrays.asList(
+                new ScreenDecision.Snippet("don't forget to pay the rent amount payable ₹ 10", 0,
+                        ScreenDecision.BAND_AROUND, true));
+        ScreenDecision.Screen field = ScreenDecision.gather("Asha", typed, null, null, false, false, false,
+                send, false, -1L, false, true);
+        assertFalse(field.payCoherent);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, field));
+        assertFalse("farewell is not fare", ScreenDecision.paymentSheet("farewell party"));
+        assertTrue(SendRules.messaging("com.whatsapp"));
+        assertTrue(SendRules.messaging("org.telegram.messenger"));
+        assertFalse(SendRules.messaging("com.android.chrome"));
+    }
+
+    @Test
     public void oneUpiWordInOrdinaryRestIsNotAPayingSign() {
         ScreenDecision.Control next = ScreenDecision.control("Next", "n", "button", false, false, false);
         ScreenDecision.Screen notes = ordinary("Notes", "Remember to try UPI and a wallet next week.");
@@ -578,6 +612,28 @@ public class ScreenDecisionTest {
 
     private static ScreenDecision.Screen ordinary(String... nodes) {
         return ScreenDecision.screen(nodes[0], Arrays.asList(nodes), "https://notes.example", null, false, false);
+    }
+
+    private static ScreenDecision.Screen chatRest(String title, String... rest) {
+        return chat(title, ScreenDecision.BAND_REST, rest);
+    }
+
+    private static ScreenDecision.Screen chatDialog(String title, String... bits) {
+        return chat(title, ScreenDecision.BAND_DIALOG, bits);
+    }
+
+    private static ScreenDecision.Screen chatBottom(String title, String... bits) {
+        return chat(title, ScreenDecision.BAND_BOTTOM, bits);
+    }
+
+    private static ScreenDecision.Screen chatAround(String title, String... bits) {
+        return chat(title, ScreenDecision.BAND_AROUND, bits);
+    }
+
+    private static ScreenDecision.Screen chat(String title, int band, String... bits) {
+        List<ScreenDecision.Snippet> snips = new ArrayList<>();
+        for (String t : bits) snips.add(new ScreenDecision.Snippet(t, 0, band));
+        return ScreenDecision.gather(title, snips, null, null, false, false, false, null, false, -1L, false, true);
     }
 
     private static List<ScreenDecision.Snippet> fillers(int n, int depth, int band, String last) {

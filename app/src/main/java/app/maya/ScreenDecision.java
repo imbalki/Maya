@@ -361,11 +361,18 @@ final class ScreenDecision {
         final String words;
         final int depth;
         final int band;
+        /** Typed text in an editable field: never a paying or delete sign. */
+        final boolean written;
 
         Snippet(String words, int depth, int band) {
+            this(words, depth, band, false);
+        }
+
+        Snippet(String words, int depth, int band, boolean written) {
             this.words = words == null ? "" : words.trim();
             this.depth = depth;
             this.band = band;
+            this.written = written;
         }
     }
 
@@ -451,26 +458,42 @@ final class ScreenDecision {
                          boolean payForm, boolean deleteForm, Control control, boolean partMissing,
                          long budgetNanos) {
         return gather(title, snippets, url, form, shopOrPayApp, payForm, deleteForm, control, partMissing,
-                budgetNanos, false);
+                budgetNanos, false, false);
     }
 
     static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
                          boolean payForm, boolean deleteForm, Control control, boolean partMissing,
                          long budgetNanos, boolean browserPage) {
+        return gather(title, snippets, url, form, shopOrPayApp, payForm, deleteForm, control, partMissing,
+                budgetNanos, browserPage, false);
+    }
+
+    static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
+                         boolean payForm, boolean deleteForm, Control control, boolean partMissing,
+                         long budgetNanos, boolean browserPage, boolean messaging) {
         long started = System.nanoTime();
         boolean cutShort = partMissing;
         StringBuilder text = new StringBuilder();
         int n = 0;
         String prefix = (title == null ? "" : title) + "\n" + (url == null ? "" : url) + "\n"
                 + (form == null ? "" : form);
-        boolean pay = payForm || paymentSigns(prefix);
-        boolean addr = addressSigns(prefix);
-        boolean del = deleteForm || deleteSigns(prefix);
-        boolean accountDel = deleteForm || accountDeleteSigns(prefix);
-        boolean checkout = checkoutPage(url, title, prefix);
+        boolean pay = payForm;
+        boolean addr = false;
+        boolean del = deleteForm;
+        boolean accountDel = deleteForm;
+        boolean checkout = false;
         boolean dialog = false;
-        boolean payCoherent = payForm || coherentPay(prefix);
-        boolean priceNear = priceAmount(prefix);
+        boolean payCoherent = payForm;
+        boolean priceNear = false;
+        if (!messaging) {
+            pay = payForm || paymentSigns(prefix);
+            addr = addressSigns(prefix);
+            del = deleteForm || deleteSigns(prefix);
+            accountDel = deleteForm || accountDeleteSigns(prefix);
+            checkout = checkoutPage(url, title, prefix);
+            payCoherent = payForm || coherentPay(prefix);
+            priceNear = priceAmount(prefix);
+        }
         boolean payDialog = false, payAround = false, payBottom = false;
         boolean priceAround = false, priceBottom = false;
         boolean commit = control != null && (canCommit(control) || paysBuysPlaces(control));
@@ -503,14 +526,17 @@ final class ScreenDecision {
             }
             text.append(s.words.length() <= room ? s.words : s.words.substring(0, room));
             if (s.words.length() > room) cutShort = true;
-            boolean thisPay = paymentSigns(s.words);
-            boolean thisCoherent = coherentPay(s.words);
-            boolean thisPrice = priceAmount(s.words);
-            pay = pay || thisPay;
-            addr = addr || addressSigns(s.words);
-            del = del || deleteSigns(s.words);
-            accountDel = accountDel || accountDeleteSigns(s.words);
-            checkout = checkout || checkoutPage(url, title, prefix + "\n" + text);
+            boolean useSigns = signsFromSnippet(s, messaging);
+            boolean thisPay = useSigns && paymentSigns(s.words);
+            boolean thisCoherent = useSigns && coherentPay(s.words);
+            boolean thisPrice = useSigns && priceAmount(s.words);
+            if (useSigns) {
+                pay = pay || thisPay;
+                addr = addr || addressSigns(s.words);
+                del = del || deleteSigns(s.words);
+                accountDel = accountDel || accountDeleteSigns(s.words);
+                checkout = checkout || checkoutPage(url, title, prefix + "\n" + text);
+            }
             if (s.band == BAND_DIALOG) {
                 payDialog = payDialog || thisCoherent || thisPay;
                 priceAround = priceAround || thisPrice;
@@ -535,14 +561,35 @@ final class ScreenDecision {
         }
         String body = text.toString();
         boolean readable = (title != null && !title.trim().isEmpty()) || body.length() > 0;
-        Place place = placeOf(title, url, form, shopOrPayApp, payForm, payCoherent, checkout, browserPage);
+        Place place = placeOf(title, url, form, shopOrPayApp, payForm, payCoherent, checkout, browserPage, messaging);
         if (cutShort && (place == Place.PAYING || place == Place.SHOP || browserPage)) readable = false;
         return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
                 place, payCoherent, priceNear, browserPage, accountDel);
     }
 
+    /**
+     * Typed field text is never a sign. In a messaging app, chat bubbles (rest) are not signs either.
+     * A payment there is a dialog, a bottom sheet, or an amount / UPI PIN / payment method beside the control.
+     */
+    static boolean signsFromSnippet(Snippet s, boolean messaging) {
+        if (s == null || s.written) return false;
+        if (!messaging) return true;
+        if (s.band == BAND_DIALOG || s.band == BAND_BOTTOM) return true;
+        return s.band == BAND_AROUND && paymentSheet(s.words);
+    }
+
+    static boolean paymentSheet(String words) {
+        return words != null && PAYMENT_SHEET.matcher(words).find();
+    }
+
     static Place placeOf(String title, String url, String form, boolean shopOrPayHint, boolean payForm,
                          boolean payCoherent, boolean checkout, boolean browserPage) {
+        return placeOf(title, url, form, shopOrPayHint, payForm, payCoherent, checkout, browserPage, false);
+    }
+
+    static Place placeOf(String title, String url, String form, boolean shopOrPayHint, boolean payForm,
+                         boolean payCoherent, boolean checkout, boolean browserPage, boolean messaging) {
+        if (messaging && !payForm && !payCoherent) return Place.ORDINARY;
         if (payForm || checkout || payPkg(url) || payPkg(title) || payNamed(title) || payCoherent
                 || billPage(url, title) || bookingPage(url, title)) {
             return Place.PAYING;
@@ -918,11 +965,12 @@ final class ScreenDecision {
 
     /** Coherent paying sign: payable/due/total/fare, a payment method, an order or booking summary. */
     private static final Pattern COHERENT_PAY = Pattern.compile(
-            "(?iu)(?:amount\\s+(?:payable|due|to\\s+pay)|total\\s+(?:due|payable|amount|fare)|"
-                    + "grand\\s+total|to\\s+pay|fare(?:\\s+amount)?|payable|"
+            "(?iu)(?:amount\\s+(?:payable|due|to\\s+pay)|(?<![\\p{L}])total\\s+(?:due|payable|amount|fare)(?![\\p{L}])|"
+                    + "grand\\s+total|(?<![\\p{L}])to\\s+pay(?![\\p{L}])|(?<![\\p{L}])fare(?:\\s+amount)?(?![\\p{L}])|"
+                    + "(?<![\\p{L}])payable(?![\\p{L}])|"
                     + "payment\\s+method|pay\\s+with|order\\s+(?:summary|review|total)|"
-                    + "booking\\s+summary|cash\\s+on\\s+delivery|\\bcod\\b|"
-                    + "card\\s+number|card\\s+details|\\bcvv\\b|upi\\s+pin|enter\\s+upi|"
+                    + "booking\\s+summary|cash\\s+on\\s+delivery|(?<![\\p{L}])cod(?![\\p{L}])|"
+                    + "card\\s+number|card\\s+details|(?<![\\p{L}])cvv(?![\\p{L}])|(?<![\\p{L}])upi\\s+pin(?![\\p{L}])|enter\\s+upi|"
                     + "send\\s+money|place\\s+order|"
                     + "भुगतान(?:\\s*विधि)?|कुल\\s*राशि|ऑर्डर\\s*सारांश|यूपीआई\\s*पिन|"
                     + "கட்டணம்|ஆர்டர்\\s*சுருக்கம்|கேஷ்\\s*ஆன்\\s*டெலிவரி)");
@@ -930,15 +978,22 @@ final class ScreenDecision {
     /** A price or total near the control or at the bottom (shop committing controls). */
     private static final Pattern PRICE = Pattern.compile(
             "(?iu)(?:\\u20b9\\s*\\d|[\\$€£]\\s*\\d|(?<![\\p{L}])(?:rs\\.?|inr)\\s*\\d|"
-                    + "total\\s*[:\\u20b9$]|fare\\s*[:\\u20b9$]|\\bfare\\b.{0,12}\\d)");
+                    + "(?<![\\p{L}])total\\s*[:\\u20b9$]|(?<![\\p{L}])fare\\s*[:\\u20b9$]|(?<![\\p{L}])fare(?![\\p{L}]).{0,12}\\d)");
 
     private static final Pattern PAY_SIGNS = Pattern.compile(
             "(?iu)(?:payment method|pay with|amount payable|order (?:summary|review|total)|"
-                    + "cash on delivery|\\bcod\\b|upi|card number|card details|cvv|expir|"
-                    + "visa|mastercard|rupay|google pay|gpay|phonepe|paytm|net banking|wallet|"
+                    + "cash on delivery|(?<![\\p{L}])cod(?![\\p{L}])|(?<![\\p{L}])upi(?![\\p{L}])|card number|card details|"
+                    + "(?<![\\p{L}])cvv(?![\\p{L}])|expir|"
+                    + "(?<![\\p{L}])visa(?![\\p{L}])|mastercard|rupay|google pay|(?<![\\p{L}])gpay(?![\\p{L}])|phonepe|paytm|"
+                    + "net banking|(?<![\\p{L}])wallet(?![\\p{L}])|"
                     + "send money|place order|"
                     + "भुगतान(?: विधि)?|यूपीआई|कार्ड|कैश ऑन डिलीवरी|ऑर्डर सारांश|कुल राशि|"
                     + "கட்டணம்|யூபிஐ|அட்டை|கேஷ் ஆன் டெலிவரி|ஆர்டர் சுருக்கம்)");
+
+    /** A real payment sheet inside a chat: amount, UPI PIN, method, card — not "send money" in a bubble. */
+    private static final Pattern PAYMENT_SHEET = Pattern.compile(
+            "(?iu)(?:(?<![\\p{L}])upi\\s+pin(?![\\p{L}])|enter\\s+upi|payment\\s+method|amount\\s+(?:payable|due)|"
+                    + "\\u20b9\\s*\\d|[\\$€£]\\s*\\d|card\\s+number|(?<![\\p{L}])cvv(?![\\p{L}])|pay\\s+with)");
 
     private static final Pattern ADDRESS_SIGNS = Pattern.compile(
             "(?iu)(?:delivery address|shipping address|deliver to|choose address|save address|"
