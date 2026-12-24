@@ -2541,7 +2541,8 @@ final class Tools {
         ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp);
         ScreenDecision.Screen scr = ScreenDecision.screen(windowTitle(), screenNodeTexts(), null, null, shop);
         ScreenDecision.Outcome o = ScreenDecision.decide(ctl, scr);
-        return new ScreenDecision.Judged(sameButton(n), o, scr.paymentSigns, scr.checkoutPage);
+        return new ScreenDecision.Judged(sameButton(n), o, scr.paymentSigns, scr.checkoutPage, scr.deleteSigns,
+                ScreenDecision.deleteAsk(ctl, scr));
     }
 
     /**
@@ -2573,7 +2574,7 @@ final class Tools {
             if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
         }
         ScreenDecision.Judged fresh = judgedOf(now != null ? now : hit, enter);
-        if (fresh.pay == ScreenDecision.Outcome.PERSON) return changed;
+        if (fresh.pay == ScreenDecision.Outcome.PERSON || fresh.deleteAsk) return changed;
         if (!ScreenDecision.stillTheSame(judged, fresh)) return changed;
         return null;
     }
@@ -3197,6 +3198,14 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.PAYMENT);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            if (ScreenDecision.deleteAsk(ctl, scr)) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.DELETE);
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
@@ -3986,6 +3995,15 @@ final class Tools {
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.Action.PAYMENT);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    in -> tapCard(l, in), null, false, false, true);
+            return r == null ? "" : r;
+        }
+        if (ScreenDecision.deleteAsk(ctl, scr)) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            MayaCards.next(MayaCards.Action.DELETE);
             String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     in -> tapCard(l, in), null, false, false, true);
             return r == null ? "" : r;

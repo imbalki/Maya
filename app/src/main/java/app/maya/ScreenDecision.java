@@ -29,13 +29,20 @@ final class ScreenDecision {
     static final class Judged {
         final String button;
         final Outcome pay;
-        final boolean paymentSigns, checkoutPage;
+        final boolean paymentSigns, checkoutPage, deleteSigns, deleteAsk;
 
         Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage) {
+            this(button, pay, paymentSigns, checkoutPage, false, false);
+        }
+
+        Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage, boolean deleteSigns,
+               boolean deleteAsk) {
             this.button = button == null ? "" : button;
             this.pay = pay == null ? Outcome.SILENT : pay;
             this.paymentSigns = paymentSigns;
             this.checkoutPage = checkoutPage;
+            this.deleteSigns = deleteSigns;
+            this.deleteAsk = deleteAsk;
         }
     }
 
@@ -54,7 +61,9 @@ final class ScreenDecision {
         return judged.button.equals(now.button)
                 && judged.pay == now.pay
                 && judged.paymentSigns == now.paymentSigns
-                && judged.checkoutPage == now.checkoutPage;
+                && judged.checkoutPage == now.checkoutPage
+                && judged.deleteSigns == now.deleteSigns
+                && judged.deleteAsk == now.deleteAsk;
     }
 
     static final class Control {
@@ -77,10 +86,10 @@ final class ScreenDecision {
 
     static final class Screen {
         final String title, text, url, form;
-        final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns;
+        final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns, deleteSigns;
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
-               boolean checkoutPage, boolean paymentSigns, boolean addressSigns) {
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
@@ -90,6 +99,7 @@ final class ScreenDecision {
             this.checkoutPage = checkoutPage;
             this.paymentSigns = paymentSigns;
             this.addressSigns = addressSigns;
+            this.deleteSigns = deleteSigns;
         }
     }
 
@@ -138,11 +148,20 @@ final class ScreenDecision {
         boolean checkout = checkoutPage(url, title, all);
         boolean pay = payForm || paymentSigns(all);
         boolean addr = addressSigns(all);
-        return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr);
+        boolean del = deleteSigns(all);
+        return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del);
     }
 
     static Screen screen(String title, List<String> nodes, String url, String form, boolean shopOrPayApp) {
         return screen(title, nodes, url, form, shopOrPayApp, false);
+    }
+
+    static Screen screen(String title, List<String> nodes, String url, String form, boolean shopOrPayApp,
+                         boolean payForm, boolean deleteForm) {
+        Screen s = screen(title, nodes, url, form, shopOrPayApp, payForm);
+        if (!deleteForm || s.deleteSigns) return s;
+        return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, s.readable, s.checkoutPage, s.paymentSigns,
+                s.addressSigns, true);
     }
 
     /**
@@ -150,12 +169,16 @@ final class ScreenDecision {
      * A shop host with no title or form is unreadable, so a committing control does not go silently.
      */
     static Screen browserPage(String pageTitle, String url, String form, boolean payForm) {
+        return browserPage(pageTitle, url, form, payForm, false);
+    }
+
+    static Screen browserPage(String pageTitle, String url, String form, boolean payForm, boolean deleteForm) {
         List<String> nodes = new java.util.ArrayList<>();
         if (pageTitle != null && !pageTitle.trim().isEmpty()) nodes.add(pageTitle.trim());
         if (form != null && !form.trim().isEmpty()) nodes.add(form.trim());
         boolean shop = payForm || shopOrPayPkg(url) || checkoutPage(url, pageTitle,
                 (url == null ? "" : url) + " " + (form == null ? "" : form));
-        return screen(pageTitle, nodes, url, form, shop, payForm);
+        return screen(pageTitle, nodes, url, form, shop, payForm, deleteForm);
     }
 
     /**
@@ -169,7 +192,7 @@ final class ScreenDecision {
         if (viewId != null && !viewId.isEmpty()) {
             String last = viewId.substring(viewId.lastIndexOf('/') + 1).replace('_', ' ').replace('-', ' ');
             if (!last.isEmpty() && (CHECKOUT_WHERE.matcher(last).find() || PAY_SIGNS.matcher(last).find()
-                    || ADDRESS_SIGNS.matcher(last).find())) {
+                    || ADDRESS_SIGNS.matcher(last).find() || DELETE_SIGNS.matcher(last).find())) {
                 addPart(b, last);
             }
         }
@@ -219,6 +242,18 @@ final class ScreenDecision {
         if (approvedKept == null || paymentDialog(msg, page)) return false;
         SafetyMode.Kept d = SafetyMode.keptDialog(msg);
         return d != null && d == approvedKept;
+    }
+
+    /**
+     * A generic Confirm, OK or Yes on a dialog or page about deleting, removing, erasing, resetting or
+     * closing an account. Back and Cancel stay silent. A dialog about something else stays silent.
+     */
+    static boolean deleteAsk(Control c, Screen s) {
+        if (c == null || s == null || !s.deleteSigns) return false;
+        if (isNav(c)) return false;
+        if (c.search) return false;
+        if (c.noLabel() || c.enter || c.slider) return true;
+        return DELETE_CONFIRM.matcher(c.words).matches();
     }
 
     static boolean shopOrPayPkg(String pkg) {
@@ -288,6 +323,20 @@ final class ScreenDecision {
                     + "डिलीवरी पता|पता सहेजें|पिनकोड|डिलीवरी स्लॉट|"
                     + "முகவரி|பின்கோடு|டெலிவரி ஸ்லாட்)");
 
+    private static final Pattern DELETE_SIGNS = Pattern.compile(
+            "(?iu)(?:\\bdelete\\b|\\bremove\\b|\\berase\\b|\\buninstall\\b|\\bwipe\\b|"
+                    + "close[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|"
+                    + "deactivate[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|factory[-_ ]?reset|"
+                    + "clear[-_ ]?(?:all[-_ ]?)?(?:storage|data)|reset[-_ ]?(?:phone|device|app|settings|account)|"
+                    + "हटाएं|हटाएँ|हटाओ|डिलीट|मिटाएं|मिटाएँ|मिटाओ|अनइंस्टॉल|"
+                    + "நீக்கு|நீக்கவும்|அழி|அழிக்கவும்|நிறுவல் நீக்கு)");
+
+    /** Generic confirms that can finish a delete; Continue/Next/Proceed stay with payment/nav. */
+    private static final Pattern DELETE_CONFIRM = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:confirm|ok|okay|yes|done|submit|"
+                    + "पुष्टि करें|ठीक है|हाँ|"
+                    + "உறுதி|சரி|ஆம்)[^\\p{L}]*$");
+
     static boolean checkoutPage(String url, String title, String all) {
         if (url != null && CHECKOUT_WHERE.matcher(url).find()) return true;
         if (title != null && CHECKOUT_WHERE.matcher(title).find()) return true;
@@ -300,5 +349,9 @@ final class ScreenDecision {
 
     static boolean addressSigns(String all) {
         return all != null && ADDRESS_SIGNS.matcher(all).find();
+    }
+
+    static boolean deleteSigns(String all) {
+        return all != null && DELETE_SIGNS.matcher(all).find();
     }
 }

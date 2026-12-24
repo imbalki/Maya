@@ -401,10 +401,11 @@ final class SafetyMode {
         }
         String lbl = label == null ? "" : label.trim();
         String where = (url == null ? "" : url) + " " + (form == null ? "" : form);
-        ScreenDecision.Screen page = ScreenDecision.browserPage(screenTitle, url, form, payForm);
+        ScreenDecision.Screen page = ScreenDecision.browserPage(screenTitle, url, form, payForm, deleteForm);
         ScreenDecision.Control ctl = ScreenDecision.control(lbl, ids, "button", false, false, false);
         if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) return Kept.PAY;
         if (!idText.isEmpty() && BROWSER_PAY_ID.matcher(idText).find() && page.shopOrPayApp) return Kept.PAY;
+        if (ScreenDecision.deleteAsk(ctl, page)) return Kept.DELETE;
         boolean generic = lbl.isEmpty() || GENERIC_SUBMIT.matcher(lbl).matches();
         if (generic && (deleteForm || DELETE_URL.matcher(where).find())) {
             return Kept.DELETE;

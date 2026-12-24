@@ -255,7 +255,7 @@ final class BrowserTools {
                 pageUrl, t.optString("form", ""), t.optBoolean("submits"), t.optBoolean("payForm"),
                 t.optBoolean("deleteForm"), pageTitle);
         ScreenDecision.Screen page = ScreenDecision.browserPage(pageTitle, pageUrl, t.optString("form", ""),
-                t.optBoolean("payForm"));
+                t.optBoolean("payForm"), t.optBoolean("deleteForm"));
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
         if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),

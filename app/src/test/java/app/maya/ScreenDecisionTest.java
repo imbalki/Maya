@@ -157,6 +157,40 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void genericConfirmOnDeleteScreenAsksAndOtherDialogsStaySilent() {
+        ScreenDecision.Screen del = ScreenDecision.screen("Delete this account?",
+                Arrays.asList("This cannot be undone", "Delete this account?"), null, null, false);
+        assertTrue(del.deleteSigns);
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("Confirm", "ok", "button", false, false, false), del));
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("OK", "x", "button", false, false, false), del));
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("Yes", "y", "button", false, false, false), del));
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("", "opaque", "button", false, false, false), del));
+        assertFalse(ScreenDecision.deleteAsk(ScreenDecision.control("Cancel", "c", "button", false, false, false), del));
+        assertFalse(ScreenDecision.deleteAsk(ScreenDecision.control("Back", "b", "button", false, false, false), del));
+        ScreenDecision.Screen erase = ScreenDecision.screen("Erase all data",
+                Arrays.asList("Factory reset"), null, null, false);
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("OK", "ok", "button", false, false, false), erase));
+        ScreenDecision.Screen close = ScreenDecision.screen("Close your account",
+                Arrays.asList("Close account"), null, null, false);
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("Confirm", "ok", "button", false, false, false), close));
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("पुष्टि करें", "ok", "button", false, false, false),
+                ScreenDecision.screen("हटाएं?", Arrays.asList("यह खाता हटाएं"), null, null, false)));
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("சரி", "ok", "button", false, false, false),
+                ScreenDecision.screen("நீக்கு", Arrays.asList("இந்தக் கணக்கை நீக்கு"), null, null, false)));
+        ScreenDecision.Screen alarm = ordinary("Alarm", "7:00", "Dismiss");
+        assertFalse(alarm.deleteSigns);
+        assertFalse(ScreenDecision.deleteAsk(ScreenDecision.control("OK", "ok", "button", false, false, false), alarm));
+        ScreenDecision.Screen note = ordinary("Notes", "Save this note?");
+        assertFalse(ScreenDecision.deleteAsk(ScreenDecision.control("Confirm", "ok", "button", false, false, false), note));
+        // A Remove on a cart must not make Continue a delete.
+        ScreenDecision.Screen cart = shop("Your cart", "Remove", "Blue shirt");
+        assertFalse(ScreenDecision.deleteAsk(ScreenDecision.control("Continue", "c", "button", false, false, false), cart));
+        assertEquals(SafetyMode.Kept.DELETE, SafetyMode.browserKept("OK", "", "opaque",
+                "https://example.com/settings", "", false, false, false, "Delete this account?"));
+        assertNull(SafetyMode.browserKept("OK", "", "ok", "https://notes.example", "", false, false, false, "Alarm"));
+    }
+
+    @Test
     public void lookAgainRefusesAChangedOrPayingControl() {
         ScreenDecision.Judged cont = new ScreenDecision.Judged(
                 ScreenDecision.buttonKey("shop", "Continue"), ScreenDecision.Outcome.SILENT, false, false);
