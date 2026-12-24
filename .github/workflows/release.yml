@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Version tag for the draft release (leave empty to use v<BuildInfo.VERSION>)"
+        description: "Must equal v plus the version in BuildInfo (leave empty to use that)"
         required: false
         type: string
   push:
@@ -50,32 +50,54 @@ jobs:
           submodules: true
           persist-credentials: false
 
-      - name: Set up Java 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Determine release tag
+      - name: Require tag equals v plus BuildInfo version
         id: tag
         env:
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
+          COMMIT: ${{ github.sha }}
         run: |
+          set -euo pipefail
+          ver=$(grep -oE 'VERSION = "[^"]+"' app/src/main/java/app/maya/BuildInfo.java | head -1 | cut -d'"' -f2)
+          if [ -z "$ver" ]; then
+            echo "::error::Could not read VERSION from BuildInfo.java. Stopping before using the signing key."
+            exit 1
+          fi
+          expected="v$ver"
           if [ "$REF_TYPE" = "tag" ]; then
             tag="$REF_NAME"
-          elif [ -n "$INPUT_TAG" ]; then
+          elif [ -n "${INPUT_TAG:-}" ]; then
             tag="$INPUT_TAG"
           else
-            ver=$(grep -oE 'VERSION = "[^"]+"' app/src/main/java/app/maya/BuildInfo.java | head -1 | cut -d'"' -f2)
-            tag="v$ver"
+            tag="$expected"
+          fi
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Release tag must be $expected (v plus the version in BuildInfo). Got: $tag. Stopping before using the signing key."
+            exit 1
           fi
           if ! printf '%s' "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::Release tag must look like v1.2.3 (got: $tag)."
+            echo "::error::Release tag must look like v1.2.3 (got: $tag). Stopping before using the signing key."
+            exit 1
+          fi
+          peeled=$(git ls-remote --tags origin "refs/tags/${tag}^{}" | awk '{print $1}')
+          existing=$(git ls-remote --tags origin "refs/tags/${tag}" | awk '{print $1}')
+          if [ -n "$peeled" ]; then
+            tag_commit="$peeled"
+          else
+            tag_commit="$existing"
+          fi
+          if [ -n "$tag_commit" ] && [ "$tag_commit" != "$COMMIT" ]; then
+            echo "::error::Tag $tag already exists but points at $tag_commit, not this commit $COMMIT. Stopping before using the signing key."
             exit 1
           fi
           echo "value=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
 
       - name: Build native libraries
         run: |
@@ -143,6 +165,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.value }}
+          TARGET: ${{ github.sha }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::Release $TAG already exists. Choose a new version tag."
@@ -151,4 +174,5 @@ jobs:
           gh release create "$TAG" dist/maya.apk dist/maya.apk.sha256 \
             --draft \
             --title "Maya $TAG" \
-            --generate-notes
+            --generate-notes \
+            --target "$TARGET"
