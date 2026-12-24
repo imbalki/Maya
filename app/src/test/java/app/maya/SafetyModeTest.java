@@ -147,6 +147,16 @@ public class SafetyModeTest {
         assertFalse(SafetyMode.slideAction(Arrays.asList("Swipe left to archive")));
         assertFalse(SafetyMode.slideAction(Arrays.asList("Drag to reorder")));
 
+        // Real slider vs ordinary list
+        assertTrue(SafetyMode.sliderNode(true, "android.widget.FrameLayout", null));
+        assertTrue(SafetyMode.sliderNode(false, "android.widget.SeekBar", null));
+        assertTrue(SafetyMode.sliderNode(false, "android.view.View", "pkg:id/slide_to_pay"));
+        assertTrue("a SeekBar still counts if it is also marked scrollable",
+                SafetyMode.sliderNode(true, "android.widget.SeekBar", "pkg:id/seek"));
+        assertFalse("an ordinary list is not a slider",
+                SafetyMode.sliderNode(false, "androidx.recyclerview.widget.RecyclerView", "pkg:id/list"));
+        assertFalse(SafetyMode.sliderNode(false, "android.widget.ScrollView", null));
+
         int[][] pts = SafetyMode.sampleLine(100, 1800, 900, 1800);
         assertTrue("Expected intermediate sample points", pts.length >= 4);
         assertEquals(100, pts[0][0]);

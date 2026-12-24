@@ -170,6 +170,19 @@ final class SafetyMode {
         return false;
     }
 
+    /**
+     * A real slider / SeekBar, not an ordinary scrollable list. Range, class or id counts even when the control is
+     * also marked scrollable; a list has no range and no slider class/id.
+     */
+    static boolean sliderNode(boolean hasRange, String className, String viewId) {
+        if (hasRange) return true;
+        String cls = className == null ? "" : className.toLowerCase(Locale.ROOT);
+        if (cls.contains("seekbar") || cls.contains("slider") || cls.contains("swipebutton")) return true;
+        if (viewId == null) return false;
+        String id = viewId.substring(viewId.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        return id.matches(".*(?:slider|slide_to|swipe_to|seekbar|drag_thumb).*");
+    }
+
     /** Which kept check a tap's words call for (pay first), or null. */
     static Kept keptTap(List<String> labels, String pkg) {
         if (payTap(labels)) return Kept.PAY;

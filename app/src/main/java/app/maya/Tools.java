@@ -3018,15 +3018,10 @@ final class Tools {
             case "left": xy = new int[]{cx - dx, cy, cx + dx, cy}; break;
             default: throw new IllegalArgumentException("direction must be up, down, left or right");
         }
-        String blocked = guardStroke(n, xy);
+        List<AccessibilityWindowInfo> ws = windows();
+        String blocked = guardStroke(ws, n, xy);
+        if (blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
         if (blocked != null) return blocked;
-        // S1: if scroll starts directly on a slide-to-pay / slide-to-delete bar (not a normal scrollable container),
-        // enforce the same check as a swipe.
-        AccessibilityNodeInfo startNode = Guard.nodeAt(windows(), xy[0], xy[1]);
-        if (startNode != null && !startNode.isScrollable()) {
-            String startBlocked = swipeStartGate(startNode);
-            if (startBlocked != null) return startBlocked;
-        }
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
         p.lineTo(xy[2], xy[3]);
@@ -3049,7 +3044,7 @@ final class Tools {
         if (tap) {
             blocked = guard(null, Guard.nodeAt(ws, x1, y1));
         } else {
-            blocked = guardStroke(null, x1, y1, x2, y2);
+            blocked = guardStroke(ws, null, x1, y1, x2, y2);
             if (blocked == null) blocked = swipeGate(ws, x1, y1, x2, y2);
         }
         if (blocked != null) return blocked;
@@ -3068,11 +3063,14 @@ final class Tools {
      * path, not only the endpoints). null when it may go.
      */
     private String guardStroke(AccessibilityNodeInfo element, int... xy) {
+        return guardStroke(windows(), element, xy);
+    }
+
+    private String guardStroke(List<AccessibilityWindowInfo> windows, AccessibilityNodeInfo element, int... xy) {
         if (svc.bubble() != null && svc.bubble().confirming()) {
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't touch the screen.";
         }
         boolean off = element != null && Guard.offLimits(svc, element);
-        List<AccessibilityWindowInfo> windows = windows();
         for (int i = 0; !off && i + 1 < xy.length; i += 2) {
             if (i + 3 < xy.length) {
                 for (int[] pt : SafetyMode.sampleLine(xy[i], xy[i + 1], xy[i + 2], xy[i + 3])) {
@@ -3086,25 +3084,6 @@ final class Tools {
             }
         }
         return off ? ownScreen("touches") : null;
-    }
-
-    /** S1: checks the node under the start of a scroll in case it targets a slide-to-pay/delete control directly. */
-    private String swipeStartGate(AccessibilityNodeInfo start) throws InterruptedException {
-        if (ruleRun()) return null;
-        String pkg = str(start.getPackageName());
-        List<String> labels = new ArrayList<>();
-        collectControlLabels(labels, start);
-        SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
-        boolean slide = SafetyMode.slideAction(labels);
-        if (kept == null && !slide) return null;
-        MayaCards.next(kept == null ? MayaCards.Action.UNCLEAR : MayaCards.ofKept(kept));
-        String label = Guard.buttonLabel(start);
-        if (label == null && !labels.isEmpty()) label = labels.get(0);
-        final String l = label;
-        String draft = kept == SafetyMode.Kept.PUBLIC_POST ? focusedDraft() : null;
-        return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d",
-                kept == SafetyMode.Kept.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in), draft,
-                false, false, true);
     }
 
     /**
@@ -3188,20 +3167,19 @@ final class Tools {
         return null;
     }
 
-    /** True if the node or its immediate parent is a slider/SeekBar/range control. */
+    /** True if the node or its immediate parent is a slider/SeekBar/range control, not an ordinary list. */
     private static boolean isSliderControl(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo cur = n;
         for (int i = 0; cur != null && i < 3; i++, cur = cur.getParent()) {
+            if (sliderNode(cur)) return true;
             if (cur.isScrollable()) return false;
-            if (cur.getRangeInfo() != null) return true;
-            String cls = String.valueOf(cur.getClassName()).toLowerCase(Locale.ROOT);
-            if (cls.contains("seekbar") || cls.contains("slider") || cls.contains("swipebutton")) return true;
-            String id = cur.getViewIdResourceName();
-            if (id != null && id.toLowerCase(Locale.ROOT).matches(".*(?:slider|slide_to|swipe_to|seekbar|drag_thumb).*")) {
-                return true;
-            }
         }
         return false;
+    }
+
+    private static boolean sliderNode(AccessibilityNodeInfo n) {
+        return n != null && SafetyMode.sliderNode(n.getRangeInfo() != null, String.valueOf(n.getClassName()),
+                n.getViewIdResourceName());
     }
 
     /**
