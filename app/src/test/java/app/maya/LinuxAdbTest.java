@@ -94,13 +94,14 @@ public class LinuxAdbTest {
         File alpine = new File(files, "linux/alpine");
         File adb = Linux.adbHome(files);
         write(new File(new File(adb, "bin"), "adb"), "private-adb");
-        write(new File(new File(adb, ".android"), "adbkey"), "PRIVATE-KEY");
+        String privateKey = validKey("PRIVATE");
+        write(new File(new File(adb, ".android"), "adbkey"), privateKey);
         write(new File(alpine, "usr/bin/adb"), "old-alpine-adb");
-        write(new File(alpine, "root/.android/adbkey"), "OLD-ALPINE-KEY");
+        write(new File(alpine, "root/.android/adbkey"), validKey("ALPINE"));
 
         assertEquals(null, Linux.isolateAdb(alpine, adb));
 
-        assertEquals("PRIVATE-KEY", read(new File(new File(adb, ".android"), "adbkey")));
+        assertEquals(privateKey, read(new File(new File(adb, ".android"), "adbkey")));
         assertEquals("private-adb", read(new File(new File(adb, "bin"), "adb")));
         assertFalse(new File(alpine, "usr/bin/adb").exists());
         assertFalse(new File(alpine, "root/.android/adbkey").exists());
@@ -139,18 +140,43 @@ public class LinuxAdbTest {
     }
 
     @Test
-    public void bothPresentKeepsTheWorkingKeyAndRemovesAlpine() throws Exception {
+    public void bothPresentMovesAlpineAsideAndKeepsAValidPrivateKey() throws Exception {
+        File files = tmp.getRoot();
+        File alpine = new File(files, "linux/alpine");
+        File adb = Linux.adbHome(files);
+        File dest = new File(new File(adb, ".android"), "adbkey");
+        String privateKey = validKey("PRIVATE");
+        String alpineKey = validKey("ALPINE");
+        write(dest, privateKey);
+        write(new File(alpine, "root/.android/adbkey"), alpineKey);
+
+        assertEquals(null, Linux.isolateAdb(alpine, adb));
+
+        assertEquals(privateKey, read(dest));
+        assertFalse("Alpine must not keep the pairing key",
+                new File(alpine, "root/.android/adbkey").exists());
+        File aside = new File(dest.getParent(), "adbkey.moved");
+        assertTrue("the Alpine key must be kept aside, not thrown away", aside.isFile());
+        assertEquals(alpineKey, read(aside));
+    }
+
+    @Test
+    public void bothPresentInvalidPrivateUsesTheMovedAlpineKey() throws Exception {
         File files = tmp.getRoot();
         File alpine = new File(files, "linux/alpine");
         File adb = Linux.adbHome(files);
         File dest = new File(new File(adb, ".android"), "adbkey");
         write(dest, "WORKING-KEY");
-        write(new File(alpine, "root/.android/adbkey"), "OLD-ALPINE-KEY");
+        String alpineKey = validKey("ALPINE");
+        write(new File(alpine, "root/.android/adbkey"), alpineKey);
 
         assertEquals(null, Linux.isolateAdb(alpine, adb));
 
-        assertEquals("WORKING-KEY", read(dest));
+        assertEquals(alpineKey, read(dest));
         assertFalse(new File(alpine, "root/.android/adbkey").exists());
+        File stale = new File(dest.getParent(), "adbkey.stale");
+        assertTrue("the invalid private file must be kept, not thrown away", stale.isFile());
+        assertEquals("WORKING-KEY", read(stale));
     }
 
     @Test
@@ -179,6 +205,26 @@ public class LinuxAdbTest {
         assertFalse(Linux.KEY_UNSAFE.contains("\n"));
         assertEquals(-1, Linux.KEY_UNSAFE.indexOf("BEGIN"));
         assertEquals(-1, Linux.KEY_UNSAFE.toLowerCase().indexOf("adbkey"));
+        assertEquals("Restart the phone: Maya's old pairing server is still running.", Linux.ADB_STILL_RUNNING);
+        assertFalse(Linux.ADB_STILL_RUNNING.contains("\n"));
+        assertEquals(-1, Linux.ADB_STILL_RUNNING.toLowerCase().indexOf("adbkey"));
+    }
+
+    @Test
+    public void onlyMayaUserAdbIsOurs() {
+        assertTrue(Linux.isMayaAdbProcess(1000, 1000, "adb"));
+        assertTrue(Linux.isMayaAdbProcess(1000, 1000, "/maya-adb/bin/adb"));
+        assertTrue(Linux.isMayaAdbProcess(1000, 1000, "adb fork-server server"));
+        assertFalse("another app's adb is not ours", Linux.isMayaAdbProcess(1000, 2000, "adb"));
+        assertFalse(Linux.isMayaAdbProcess(1000, 1000, "chrome"));
+        assertFalse(Linux.isMayaAdbProcess(1000, 1000, ""));
+    }
+
+    @Test
+    public void missingProcMeansNoMayaAdbToStop() throws Exception {
+        File proc = tmp.newFolder("empty-proc");
+        assertTrue(Linux.findMayaAdb(1000, proc).isEmpty());
+        assertEquals(null, Linux.stopMayaAdb(1000, proc));
     }
 
     @Test
@@ -217,5 +263,12 @@ public class LinuxAdbTest {
     private static String read(File f) throws Exception {
         byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
         return new String(b, StandardCharsets.UTF_8);
+    }
+
+    private static String validKey(String tag) {
+        StringBuilder b = new StringBuilder("-----BEGIN PRIVATE KEY-----\n");
+        while (b.length() < 280) b.append(tag).append('\n');
+        b.append("-----END PRIVATE KEY-----\n");
+        return b.toString();
     }
 }

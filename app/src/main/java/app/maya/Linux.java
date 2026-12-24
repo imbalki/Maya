@@ -18,7 +18,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 
@@ -166,17 +165,56 @@ final class Linux {
     }
 
     /**
-     * Copy {@code src} to {@code dest} through a flushed temp file, or keep an already-complete dest. Then delete
-     * {@code src} and check it is gone. Null on success; {@link #KEY_UNSAFE} on any error (the working copy is kept).
+     * Copy {@code src} to {@code dest} through a flushed temp file, or keep an already-complete dest. When dest
+     * already holds a different file, the Alpine source is moved aside under another name in the same private
+     * folder (checked the same way) and only then deleted there. Nothing is thrown away. The private dest is
+     * used when it is a complete valid key; otherwise the moved copy is used. Null on success.
      */
     static String moveChecked(File src, File dest, int mode) {
         if (src == null || !src.isFile()) return null;
         try {
             if (dest.isFile() && sameBytes(src, dest)) return deleteSource(src);
             if (dest.isFile() && dest.length() > 0 && !prefixOf(dest, src)) {
-                // dest is already a different working key (an earlier finished move). Do not overwrite it.
-                return deleteSource(src);
+                return moveAsideDifferent(src, dest, mode);
             }
+            String err = copyChecked(src, dest, mode);
+            if (err != null) return err;
+            return deleteSource(src);
+        } catch (Exception e) {
+            return KEY_UNSAFE;
+        }
+    }
+
+    /**
+     * Dest already holds a different file. Copy Alpine {@code src} to a sibling {@code .moved} name, then
+     * delete {@code src}. Keep dest when it is a complete valid key (or not a key file); otherwise dest
+     * becomes the moved copy and the old dest is kept as {@code .stale}.
+     */
+    private static String moveAsideDifferent(File src, File dest, int mode) throws IOException {
+        File parent = dest.getParentFile();
+        File aside = uniqueSibling(parent, dest.getName() + ".moved");
+        String err = copyChecked(src, aside, mode);
+        if (err != null) return err;
+        err = deleteSource(src);
+        if (err != null) return err;
+        boolean keyFile = dest.getName().equals("adbkey");
+        if (!keyFile || completeValidKey(dest)) return null;
+        File stale = uniqueSibling(parent, dest.getName() + ".stale");
+        if (dest.exists() && !dest.renameTo(stale) && dest.exists()) return KEY_UNSAFE;
+        if (!aside.renameTo(dest) || !dest.isFile()) return KEY_UNSAFE;
+        chmod(dest, mode);
+        return null;
+    }
+
+    private static File uniqueSibling(File parent, String name) {
+        File f = new File(parent, name);
+        if (!f.exists()) return f;
+        return new File(parent, name + "-" + System.nanoTime());
+    }
+
+    /** Copy {@code src} onto {@code dest} through a flushed temp file. Does not delete {@code src}. */
+    static String copyChecked(File src, File dest, int mode) {
+        try {
             File tmp = new File(dest.getParentFile(), dest.getName() + ".tmp");
             if (tmp.exists() && !tmp.delete() && tmp.exists()) return KEY_UNSAFE;
             copyFlushed(src, tmp);
@@ -195,9 +233,22 @@ final class Linux {
             }
             if (!dest.isFile() || !sameBytes(src, dest)) return KEY_UNSAFE;
             chmod(dest, mode);
-            return deleteSource(src);
+            return null;
         } catch (Exception e) {
             return KEY_UNSAFE;
+        }
+    }
+
+    /** A complete adb private key, not a leftover stub or truncated copy. */
+    static boolean completeValidKey(File f) {
+        if (f == null || !f.isFile() || f.length() < 256) return false;
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+            String s = new String(b, StandardCharsets.UTF_8);
+            if (s.contains("BEGIN") && s.contains("PRIVATE") && s.contains("END")) return true;
+            return f.length() >= 1024;
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -233,17 +284,80 @@ final class Linux {
         return true;
     }
 
-    private static final AtomicBoolean leftoverAdbStopped = new AtomicBoolean();
+    /** One plain sentence when Maya's own leftover adb cannot be stopped. Never includes a key. */
+    static final String ADB_STILL_RUNNING = "Restart the phone: Maya's old pairing server is still running.";
 
     /**
-     * Stop an adb server that may still hold the pairing key in memory after the files have left Alpine. Uses the
-     * private adb (not the AI's Linux). Best-effort: a missing server is not an error.
+     * Stop adb processes that belong to Maya's own user, then confirm they are gone. adb of another app
+     * is not ours and is not stopped. Null when none remain; {@link #ADB_STILL_RUNNING} when ours cannot
+     * be stopped.
      */
-    static void stopLeftoverAdbServer(Context c) {
-        if (!adbReady(c)) return;
+    static String stopMayaAdb() {
+        return stopMayaAdb(android.os.Process.myUid(), new File("/proc"));
+    }
+
+    static String stopMayaAdb(int uid, File proc) {
+        List<Integer> pids = findMayaAdb(uid, proc);
+        for (int pid : pids) {
+            try {
+                android.os.Process.killProcess(pid);
+            } catch (Exception ignored) {
+            }
+            try {
+                Os.kill(pid, 9);
+            } catch (Exception ignored) {
+            }
+        }
+        if (!findMayaAdb(uid, proc).isEmpty()) return ADB_STILL_RUNNING;
+        return null;
+    }
+
+    static List<Integer> findMayaAdb(int uid, File proc) {
+        List<Integer> out = new ArrayList<>();
+        File[] dirs = proc == null ? null : proc.listFiles();
+        if (dirs == null) return out;
+        for (File d : dirs) {
+            if (!d.getName().matches("\\d+")) continue;
+            int pid;
+            try {
+                pid = Integer.parseInt(d.getName());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            int procUid = uidOf(new File(d, "status"));
+            String cmd = cmdlineOf(new File(d, "cmdline"));
+            if (isMayaAdbProcess(uid, procUid, cmd)) out.add(pid);
+        }
+        return out;
+    }
+
+    static boolean isMayaAdbProcess(int ourUid, int procUid, String cmdline) {
+        if (procUid != ourUid) return false;
+        if (cmdline == null || cmdline.isEmpty()) return false;
+        String c = cmdline.replace('\0', ' ').trim();
+        if (c.equals("adb") || c.endsWith("/adb") || c.endsWith("\\adb")) return true;
+        return c.contains("adb fork-server") || c.contains("fork-server server");
+    }
+
+    private static int uidOf(File status) {
         try {
-            exec(c, true, "adb kill-server >/dev/null 2>&1", 10);
+            String s = new String(java.nio.file.Files.readAllBytes(status.toPath()), StandardCharsets.UTF_8);
+            for (String line : s.split("\n")) {
+                if (line.startsWith("Uid:")) {
+                    String[] p = line.substring(4).trim().split("\\s+");
+                    return Integer.parseInt(p[0]);
+                }
+            }
         } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    private static String cmdlineOf(File cmdline) {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(cmdline.toPath()), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
         }
     }
 
@@ -283,7 +397,10 @@ final class Linux {
     static List<String> command(Context c, boolean adbPrivate, String... cmd) {
         String err = isolateAdb(c);
         if (err != null) throw new IllegalStateException(err);
-        if (!adbPrivate && leftoverAdbStopped.compareAndSet(false, true)) stopLeftoverAdbServer(c);
+        if (!adbPrivate) {
+            String stop = stopMayaAdb();
+            if (stop != null) throw new IllegalStateException(stop);
+        }
         String lib = c.getApplicationInfo().nativeLibraryDir;
         File alpine = root(c);
         List<String> a = new ArrayList<>(Arrays.asList(lib + "/libproot.so",
