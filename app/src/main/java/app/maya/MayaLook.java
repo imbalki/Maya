@@ -1,6 +1,7 @@
 package app.maya;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -23,6 +24,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.Checkable;
 import android.widget.FrameLayout;
@@ -334,6 +336,32 @@ final class MayaLook {
         if (s.dark) flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         w.getDecorView().setSystemUiVisibility(flags);
+    }
+
+    /**
+     * True when the screen must keep FLAG_SECURE: an unknown or deleted chat counts as private, and the
+     * flag is cleared only for a chat known to be non-private.
+     */
+    static boolean needsSecure(boolean chatKnown, boolean isPrivate) {
+        return !chatKnown || isPrivate;
+    }
+
+    /** Sets or clears FLAG_SECURE (no screenshots or recent-apps preview) using {@link #needsSecure}. */
+    static void secureWindow(Window w, boolean chatKnown, boolean isPrivate) {
+        if (w == null) return;
+        if (needsSecure(chatKnown, isPrivate)) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    /** Sets or clears FLAG_SECURE on an activity, using {@link #needsSecure}. */
+    static void secureScreen(Activity activity, boolean chatKnown, boolean isPrivate) {
+        if (activity == null) return;
+        secureWindow(activity.getWindow(), chatKnown, isPrivate);
+    }
+
+    /** Sets or clears FLAG_SECURE on a dialog's own window, using the screen's known/private answer. */
+    static void secureDialog(AlertDialog dialog, boolean chatKnown, boolean isPrivate) {
+        if (dialog != null) secureWindow(dialog.getWindow(), chatKnown, isPrivate);
     }
 
     // ------------------------------------------------------------------ measurements and shared drawables
@@ -1146,6 +1174,82 @@ final class MayaLook {
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         int w = dp(c, widthDp);
         v.setLayoutParams(new LinearLayout.LayoutParams(w, Math.round(w * 1.05f)));
+        return v;
+    }
+
+    /** Birdie's face inside a gold circle (Maya's small mark beside chat bubbles, kit.bird). */
+    static FrameLayout birdAvatar(Context c, Style s, int sizeDp, String spokenLabel) {
+        int px = dp(c, sizeDp);
+        FrameLayout f = new FrameLayout(c);
+        f.setBackground(oval(s.p.gold));
+        f.setClipToOutline(true);
+        ImageView iv = new ImageView(c);
+        iv.setImageResource(R.drawable.maya_birdie_stand);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int pad = Math.max(0, Math.round(px * 0.08f));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px + pad * 2, px + pad * 2, Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        lp.topMargin = -Math.round(px * 0.02f);
+        f.addView(iv, lp);
+        f.setLayoutParams(new LinearLayout.LayoutParams(px, px));
+        if (spokenLabel != null && !spokenLabel.trim().isEmpty()) {
+            f.setContentDescription(spokenLabel);
+        } else {
+            f.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        return f;
+    }
+
+    /** Step status circle used on Task and TaskFailed (0 = done check, 1 = active route, 2 = failed x). */
+    static FrameLayout stepCircle(Context c, Style s, int kind) {
+        int bg = kind == 0 ? s.p.greenBg : kind == 1 ? s.p.gold : s.p.redBg;
+        int fg = kind == 0 ? s.p.green : kind == 1 ? ON_GOLD : s.p.red;
+        String icon = kind == 0 ? "check" : kind == 1 ? "route" : "x";
+        int size = dp(c, 34);
+        FrameLayout f = new FrameLayout(c);
+        f.setBackground(oval(bg));
+        ImageView iv = new ImageView(c);
+        iv.setImageResource(iconRes(c, icon));
+        iv.setImageTintList(ColorStateList.valueOf(fg));
+        iv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int iconPx = dp(c, kind == 1 ? 19 : 20);
+        f.addView(iv, new FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER));
+        f.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        f.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return f;
+    }
+
+    /** Square action tile used on the Task screen (Watch, Add, Details). */
+    static LinearLayout actionTile(Context c, Style s, String icon, String label, View.OnClickListener l) {
+        LinearLayout tile = column(c, 6);
+        tile.setGravity(Gravity.CENTER);
+        tile.setMinimumHeight(dp(c, 84));
+        tile.setPadding(dp(c, 6), dp(c, 10), dp(c, 6), dp(c, 10));
+        tile.setBackground(ripple(s.p.card, s.p.line, Math.max(1, dp(c, 1)), dp(c, 20), rippleColor(s)));
+        tile.addView(iconView(c, icon, 28, s.p.blue),
+                new LinearLayout.LayoutParams(dp(c, 28), dp(c, 28)));
+        TextView tv = text(c, s, label, 17f, 600, s.p.ink);
+        tv.setGravity(Gravity.CENTER);
+        tile.addView(tv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        tile.setClickable(true);
+        tile.setFocusable(true);
+        if (l != null) tile.setOnClickListener(l);
+        return tile;
+    }
+
+    /** Subtle monospace notes card for developer details (Advanced only). */
+    static LinearLayout codeCard(Context c, Style s, String content) {
+        LinearLayout v = column(c, 4);
+        v.setPadding(dp(c, 16), dp(c, 14), dp(c, 16), dp(c, 14));
+        v.setBackground(rounded(s.p.chip, s.p.chip, 0, dp(c, 22)));
+        TextView tv = new TextView(c);
+        tv.setText(content);
+        applyTextSize(tv, c, s, 16f);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextColor(s.p.ink);
+        tv.setLineSpacing(0f, 1.35f);
+        v.addView(tv, matchWrap());
         return v;
     }
 

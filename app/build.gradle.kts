@@ -28,7 +28,7 @@ android {
 
     // Release signing comes from environment variables (set as GitHub Actions secrets).
     // Without them, assembleRelease produces an unsigned APK.
-    val keystorePath = System.getenv("MAYA_KEYSTORE")
+    val keystorePath = System.getenv("MAYA_KEYSTORE")?.takeIf { it.isNotBlank() }
     signingConfigs {
         // Test builds: one fixed debug key kept in the repo (app/maya-debug.keystore, standard Android debug values),
         // so every CI debug APK installs over the last one with `adb install -r`. Public: never use it for releases.

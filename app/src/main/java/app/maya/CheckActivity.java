@@ -32,27 +32,44 @@ import static app.maya.Ui.*;
 
 /**
  * Settings → Check Maya: tests each part live (off the main thread, each with a short timeout) and says what's wrong
- * in a sentence, with a button that fixes it or opens the right settings. The report (to copy, or to start a GitHub
- * bug report with) holds versions and results only: never chats, screen text or notifications.
+ * in a sentence, with a button that fixes it or opens the right settings. The screen may show the raw sentence. The
+ * report (to copy or email) lists only known checks, a short fixed result, a known error category, and plain numbers
+ * with limits — never chats, screen text, helper output, contact names, phone numbers, email addresses, keys, tokens,
+ * file paths, or the signed-in account. ReportSanitizer.clean is a second net on that text.
  */
 public class CheckActivity extends Screen {
-    private static final String ISSUES = "https://github.com/imbalki/maya/issues/new?template=bug_report.yml";
     /** About what an agent, node and Alpine's packages need to install or update. */
     static final long SPACE_NEEDED = 1024L * 1024 * 1024;
 
-    /** One check's result: ok, a sentence, and the fix (null: none). */
+    static final String REPORT_WORKS = "works", REPORT_FAILED = "failed",
+            REPORT_NOT_SET_UP = "not set up", REPORT_UNKNOWN = "unknown";
+    static final long REPORT_NUMBER_MAX = 1_000_000_000_000_000L;
+
+    private static final String[] REPORT_CHECKS = {
+            "accessibility", "notifications", "battery", "linux", "helper", "background", "server", "agent", "network", "space"};
+    private static final String[] REPORT_RESULTS = {REPORT_WORKS, REPORT_FAILED, REPORT_NOT_SET_UP, REPORT_UNKNOWN};
+    private static final String[] REPORT_CATEGORIES = {"missing", "start", "permission", "version", "kept", "reach", "space"};
+
+    /** One check's result: ok, a sentence for the screen, the fix (null: none), and allowlisted report fields. */
     private static final class Result {
         final String name, detail;
         final boolean ok;
         final String fixLabel;
         final Runnable fix;
+        final String check, outcome, category;
+        final Long number;
 
-        Result(String name, boolean ok, String detail, String fixLabel, Runnable fix) {
+        Result(String name, boolean ok, String detail, String fixLabel, Runnable fix,
+               String check, String outcome, String category, Long number) {
             this.name = name;
             this.ok = ok;
             this.detail = detail;
             this.fixLabel = fixLabel;
             this.fix = fix;
+            this.check = check;
+            this.outcome = outcome;
+            this.category = category;
+            this.number = number;
         }
     }
 
@@ -265,25 +282,29 @@ public class CheckActivity extends Screen {
                 }
             }
         }
-        String notBack = MayaService.notRestored(); // (why Maya didn't put it back itself: for the report)
+        String notBack = MayaService.notRestored(); // (why Maya didn't put it back itself: for the screen only)
         r.add(new Result(getString(R.string.check_a11y), svc != null, svc != null ? null : getString(R.string.check_a11y_bad)
                 + (notBack == null ? "" : "\n(" + notBack + ")"),
-                getString(R.string.check_open_settings), () -> Ui.openAccessibilitySettings(this)));
+                getString(R.string.check_open_settings), () -> Ui.openAccessibilitySettings(this),
+                "accessibility", svc != null ? REPORT_WORKS : REPORT_FAILED, svc != null ? null : "permission", null));
 
         if (SetupState.rulesWanted(this)) {
             boolean granted = SetupState.granted(this, SetupState.LISTENER);
             r.add(new Result(getString(R.string.check_notifications), granted, granted ? null : getString(R.string.check_notifications_bad),
-                    getString(R.string.check_open_settings), () -> open(SetupState.LISTENER)));
+                    getString(R.string.check_open_settings), () -> open(SetupState.LISTENER),
+                    "notifications", granted ? REPORT_WORKS : REPORT_NOT_SET_UP, null, null));
         }
 
         boolean battery = SetupState.granted(this, SetupState.BATTERY);
         r.add(new Result(getString(R.string.check_battery), battery, battery ? null : getString(R.string.check_battery_bad),
-                getString(R.string.check_fix), () -> open(SetupState.BATTERY)));
+                getString(R.string.check_fix), () -> open(SetupState.BATTERY),
+                "battery", battery ? REPORT_WORKS : REPORT_FAILED, battery ? null : "permission", null));
 
         Runnable openSettings = () -> startActivity(new Intent(this, SetupActivity.class));
         if (!Linux.installed(this)) {
             r.add(new Result(getString(R.string.check_linux), false, getString(R.string.check_linux_missing),
-                    getString(R.string.check_open_settings), openSettings));
+                    getString(R.string.check_open_settings), openSettings,
+                    "linux", REPORT_NOT_SET_UP, "missing", null));
         } else {
             long t0 = System.currentTimeMillis();
             String out;
@@ -293,9 +314,11 @@ public class CheckActivity extends Screen {
                 out = String.valueOf(e.getMessage());
             }
             boolean ok = out.trim().endsWith("[exit 0]");
+            long secs = (System.currentTimeMillis() - t0) / 1000L;
             r.add(new Result(getString(R.string.check_linux), ok, ok ? getString(R.string.check_linux_ok,
                     (System.currentTimeMillis() - t0) / 1000.0) : getString(R.string.check_linux_bad, clip(out.trim(), 200)),
-                    null, null));
+                    null, null,
+                    "linux", ok ? REPORT_WORKS : REPORT_FAILED, ok ? null : "start", ok ? Long.valueOf(secs) : null));
             boolean current = helperCurrent(this);
             r.add(new Result(getString(R.string.check_helper), current, current ? null : getString(R.string.check_helper_bad),
                     getString(R.string.check_fix), () -> new Thread(() -> {
@@ -304,33 +327,39 @@ public class CheckActivity extends Screen {
                 } catch (Exception ignored) {
                 }
                 runOnUiThread(this::run);
-            }).start()));
+            }).start(),
+                    "helper", current ? REPORT_WORKS : REPORT_FAILED, current ? null : "version", null));
         }
 
         if (Background.setUp(this)) { // (reports said "All checks OK" with background mode not starting: issue #105)
             boolean alive = Background.alive(this);
             String problem = alive ? Background.problem(this) : null, why = alive ? null : Background.keptWhy(this);
-            // (the row is in the report and in a bug report's text, which hold versions and results only: the phone's
-            // addresses on its networks and the apps Maya saw in front stay on the Background mode screen)
+            // Extra helper/kept text stays on this screen. The report uses a known category only.
             if (why != null) why = why.replaceAll("(?m)^\\(Maya saw [^\\n]*\\n?", "")
                     .replaceAll("\\b(?!127\\.0\\.0\\.1\\b)\\d{1,3}(?:\\.\\d{1,3}){3}\\b", "(address)").trim();
             boolean ok = problem == null && why == null;
+            String category = ok ? null : !alive ? "start" : why != null ? "kept" : "start";
             r.add(new Result(getString(R.string.background_title), ok, problem != null ? clip(problem, 600)
                     : why != null ? clip(why, 600) : getString(alive ? R.string.background_ready : R.string.background_paired),
-                    getString(R.string.check_fix), () -> startActivity(new Intent(this, BackgroundActivity.class))));
+                    getString(R.string.check_fix), () -> startActivity(new Intent(this, BackgroundActivity.class)),
+                    "background", ok ? REPORT_WORKS : REPORT_FAILED, category, null));
         }
 
         boolean server = svc != null && health(this);
         r.add(new Result(getString(R.string.check_server), server, server ? null : getString(R.string.check_server_bad, McpServer.PORT),
-                getString(R.string.check_open_settings), () -> Ui.openAccessibilitySettings(this)));
+                getString(R.string.check_open_settings), () -> Ui.openAccessibilitySettings(this),
+                "server", server ? REPORT_WORKS : REPORT_FAILED, null, null));
 
         String agent = Prefs.backend(this);
         Account acc = Account.of(agent);
         boolean installed = SetupState.installed(this, agent), signed = SetupState.signedIn(this, agent);
+        String agentOutcome = !installed || !signed ? REPORT_NOT_SET_UP : REPORT_WORKS;
+        String agentCategory = !installed ? "missing" : null;
         r.add(new Result(acc.name(), signed, !installed ? getString(R.string.setup_agent_not_installed)
                 : !signed ? getString(R.string.setup_agent_not_signed_in)
                 : acc.version.isEmpty() ? null : getString(R.string.check_agent_version, acc.version),
-                getString(R.string.check_fix), () -> startActivity(new Intent(this, SignInActivity.class).putExtra("agent", agent))));
+                getString(R.string.check_fix), () -> startActivity(new Intent(this, SignInActivity.class).putExtra("agent", agent)),
+                "agent", agentOutcome, agentCategory, null));
 
         String host = null;
         for (String h : new String[]{"github.com", agentHost(agent)}) {
@@ -342,13 +371,16 @@ public class CheckActivity extends Screen {
             }
         }
         r.add(new Result(getString(R.string.check_network), host == null, host == null ? null : getString(R.string.check_network_bad, host),
-                null, null));
+                null, null,
+                "network", host == null ? REPORT_WORKS : REPORT_FAILED, host == null ? null : "reach", null));
 
         long free = new StatFs(getFilesDir().getPath()).getAvailableBytes();
         String size = Formatter.formatShortFileSize(this, free);
         r.add(new Result(getString(R.string.check_space), free >= SPACE_NEEDED, getString(free >= SPACE_NEEDED
                 ? R.string.check_space_ok : R.string.check_space_bad, size), getString(R.string.storage_title),
-                () -> startActivity(new Intent(this, StorageActivity.class))));
+                () -> startActivity(new Intent(this, StorageActivity.class)),
+                "space", free >= SPACE_NEEDED ? REPORT_WORKS : REPORT_FAILED, free >= SPACE_NEEDED ? null : "space",
+                Long.valueOf(free)));
         return r;
     }
 
@@ -425,15 +457,25 @@ public class CheckActivity extends Screen {
             card.addView(resultRow(r), full());
         }
         body.addView(card, full());
+        TextView apart = text(this, getString(R.string.maya_check_report_apart), 13, MUTED);
+        apart.setPaddingRelative(0, dp(this, 12), 0, 0);
+        body.addView(apart, full());
         Button copy = button(this, getString(R.string.check_copy), false);
         copy.setOnClickListener(v -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Maya", report()));
-            Toast.makeText(this, R.string.check_copied, Toast.LENGTH_SHORT).show();
+            String cleaned = report();
+            confirmSheet(this, getString(R.string.maya_check_copy_title), cleaned,
+                    getString(R.string.check_copy), false, () -> {
+                        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Maya", cleaned));
+                        Toast.makeText(this, R.string.check_copied, Toast.LENGTH_SHORT).show();
+                    });
         });
         body.addView(copy, topGap(16));
-        Button bug = button(this, getString(R.string.check_report), false);
-        bug.setOnClickListener(v -> reportBug());
-        body.addView(bug, topGap(8));
+        String supportEmail = getString(R.string.maya_report_support_email).trim();
+        if (!supportEmail.isEmpty()) {
+            Button email = button(this, getString(R.string.maya_check_report_email), false);
+            email.setOnClickListener(v -> reportByEmail(supportEmail));
+            body.addView(email, topGap(8));
+        }
     }
 
     private LinearLayout resultRow(Result r) {
@@ -454,62 +496,119 @@ public class CheckActivity extends Screen {
     }
 
     private static String phone() {
-        return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE;
+        return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
     }
 
     private static String maya() {
-        return BuildInfo.VERSION + " (" + (Flavor.FDROID ? "F-Droid" : "GitHub") + ")";
+        return BuildInfo.VERSION + " (" + BuildInfo.VERSION_CODE + ", " + (Flavor.FDROID ? "F-Droid" : "GitHub") + ")";
     }
 
-    /** Agents that are installed, with their versions. */
+    /** Agents that are installed, with their versions only (never account names or emails). */
     private String agents() {
         StringBuilder b = new StringBuilder();
         for (Account a : Account.ALL) {
             if (!SetupState.installed(this, a.agent)) continue;
             if (b.length() > 0) b.append(", ");
             b.append(a.name()).append(a.version.isEmpty() ? "" : " " + a.version)
-                    .append(SetupState.signedIn(this, a.agent) ? "" : " (signed out)");
+                    .append(SetupState.signedIn(this, a.agent) ? " (signed in)" : " (signed out)");
         }
         return b.length() == 0 ? "none" : b.toString();
     }
 
-    /** The checks that failed, one per line ("all OK" when none). */
-    private String failures() {
-        StringBuilder b = new StringBuilder();
-        for (Result r : results) {
-            if (r.ok) continue;
-            b.append("- ").append(r.name).append(": ").append(r.detail == null ? "failed" : r.detail).append('\n');
-        }
-        return b.length() == 0 ? "All checks OK\n" : b.toString();
+    /** Relevant boolean/enum settings only (never keys, tokens, accounts, or user text). */
+    private String settingsSummary() {
+        return "Settings: "
+                + "background=" + (Background.setUp(this) ? "on" : "off")
+                + ", phone_commands=" + (Prefs.phoneShell(this) ? "on" : "off")
+                + ", browser=" + (Prefs.browser(this) ? "on" : "off")
+                + ", voice_engine=" + Prefs.voiceEngine(this)
+                + ", update_notices=" + (Prefs.updateNotices(this) ? "on" : "off");
     }
 
-    /** Plain text, no personal content: versions, the phone, the default agent and the results. */
-    private String report() {
-        StringBuilder b = new StringBuilder("Maya " + maya() + "\n" + phone() + "\nDefault agent: "
-                + Account.nameOf(Prefs.backend(this)) + "\nAgents: " + agents() + "\n\n");
-        for (Result r : results) {
-            b.append(r.ok ? "OK    " : "FAIL  ").append(r.name).append(r.detail == null ? "" : ": " + r.detail).append('\n');
+    /** Row text created by {@link #reportLine}; identity-matched so only our own rows skip ReportSanitizer. */
+    private static final java.util.IdentityHashMap<String, Boolean> OWN_ROWS =
+            new java.util.IdentityHashMap<>();
+
+    private static String rememberOwnRow(String row) {
+        synchronized (OWN_ROWS) {
+            if (OWN_ROWS.size() >= 512) OWN_ROWS.clear();
+            OWN_ROWS.put(row, Boolean.TRUE);
         }
-        return b.toString();
+        return row;
     }
 
-    /** A new GitHub issue with the form's fields filled in, after showing exactly what goes in them. */
-    private void reportBug() {
-        String extra = "Default agent: " + Account.nameOf(Prefs.backend(this)) + "\nAgents: " + agents()
-                + "\n\nCheck Maya:\n" + failures();
-        String shown = getString(R.string.check_report_text) + "\n\n" + phone() + "\nMaya " + maya() + "\n" + extra;
-        confirmSheet(this, getString(R.string.check_report_title), shown, getString(R.string.check_report_open), false, () -> {
-            Uri u = Uri.parse(ISSUES).buildUpon()
-                    .appendQueryParameter("phone", phone())
-                    .appendQueryParameter("maya", maya())
-                    .appendQueryParameter("agent", Account.nameOf(Prefs.backend(this))) // a dropdown may not take it: in extra too
-                    .appendQueryParameter("extra", extra)
-                    .build();
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, u));
-            } catch (Exception ignored) {
+    /**
+     * One report row: known check, short result, optional known category, optional bounded number.
+     * Unknown tokens become {@link #REPORT_UNKNOWN}; raw names, paths and helper text are dropped.
+     */
+    static String reportLine(String check, String result, String category, Long number) {
+        String c = listed(REPORT_CHECKS, check) ? check : REPORT_UNKNOWN;
+        String r = listed(REPORT_RESULTS, result) ? result : REPORT_UNKNOWN;
+        StringBuilder line = new StringBuilder(c).append(": ").append(r);
+        if (listed(REPORT_CATEGORIES, category)) line.append(" (").append(category).append(")");
+        if (number != null) {
+            long n = number;
+            if (n < 0) n = 0;
+            if (n > REPORT_NUMBER_MAX) n = REPORT_NUMBER_MAX;
+            if ("space".equals(c)) line.append(' ').append(freeSpace(n));
+            else line.append(' ').append(n);
+        }
+        return rememberOwnRow(line.toString());
+    }
+
+    /** Free bytes as whole megabytes or gigabytes with the unit, from a bounded number. */
+    static String freeSpace(long bytes) {
+        long n = Math.max(0L, Math.min(REPORT_NUMBER_MAX, bytes));
+        if (n >= 1_000_000_000L) return Math.round(n / 1_000_000_000.0) + " GB";
+        return Math.round(n / 1_000_000.0) + " MB";
+    }
+
+    static String reportText(String header, List<String> lines) {
+        StringBuilder b = new StringBuilder(ReportSanitizer.clean(header));
+        if (lines != null) {
+            for (String line : lines) {
+                if (line == null) continue;
+                boolean own;
+                synchronized (OWN_ROWS) {
+                    own = OWN_ROWS.containsKey(line);
+                }
+                if (b.length() > 0) b.append('\n');
+                b.append(own ? line : ReportSanitizer.clean(line));
             }
-        });
+        }
+        return b.toString().trim();
+    }
+
+    private static boolean listed(String[] all, String v) {
+        if (v == null) return false;
+        for (String s : all) if (s.equals(v)) return true;
+        return false;
+    }
+
+    /** Versions, phone model, settings, then allowlisted check results only (never r.detail). */
+    private String report() {
+        List<String> lines = new ArrayList<>();
+        for (Result r : results) lines.add(reportLine(r.check, r.outcome, r.category, r.number));
+        return reportText("Maya " + maya() + "\n" + phone() + "\nDefault agent: "
+                + Account.nameOf(Prefs.backend(this)) + "\nAgents: " + agents() + "\n"
+                + settingsSummary() + "\n", lines);
+    }
+
+    /** Opens the user's own email app with the full sanitized report after showing every word first. */
+    private void reportByEmail(String supportEmail) {
+        String cleaned = report();
+        String shown = getString(R.string.maya_check_report_email_intro) + "\n\n" + cleaned;
+        confirmSheet(this, getString(R.string.maya_check_report_email_title), shown,
+                getString(R.string.maya_check_report_email_open), false, () -> {
+                    Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(supportEmail)));
+                    intent.putExtra(Intent.EXTRA_SUBJECT, getString(R.string.maya_check_report_email_subject, BuildInfo.VERSION));
+                    intent.putExtra(Intent.EXTRA_TEXT, cleaned);
+                    try {
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        Toast.makeText(this, R.string.maya_check_report_no_email_app, Toast.LENGTH_LONG).show();
+                    }
+                });
     }
 
     private android.view.View divider() {
