@@ -299,6 +299,35 @@ public class MayaChatsTest {
     }
 
     @Test
+    public void failedAndNotDoneStepsNeverCountAsDone() {
+        MayaChats.MsgInput done = step("Opening WhatsApp", false, false, false, "");
+        MayaChats.MsgInput notDone = new MayaChats.MsgInput(MayaChats.EntryKind.STEP, "Tap the send button",
+                false, true, false, false, false, "");
+        MayaChats.MsgInput workFailed = new MayaChats.MsgInput(MayaChats.EntryKind.STEP, "Send the message",
+                false, false, false, false, false, "", true);
+        MayaChats.MsgInput running = step("Typing a message", false, false, true, "");
+        MayaChats.MsgInput thought = step("thinking text", true, false, false, "");
+        MayaChats.MsgInput oldTurn = step("Old step", false, false, false, "");
+        List<MayaChats.MsgInput> msgs = Arrays.asList(
+                msg(MayaChats.EntryKind.USER, "send it"),
+                done, notDone, workFailed, running, thought);
+
+        // A tick means done: only the genuinely finished step is in stepsDone.
+        assertEquals(Collections.singletonList("Opening WhatsApp"), MayaChats.stepsDoneText(msgs));
+        // Failed or not-done steps have their own list for the screens to mark with their own words.
+        assertEquals(Arrays.asList("Tap the send button", "Send the message"),
+                MayaChats.stepsFailedText(msgs));
+
+        List<MayaChats.MsgInput> withOld = Arrays.asList(
+                msg(MayaChats.EntryKind.USER, "first"),
+                oldTurn,
+                msg(MayaChats.EntryKind.USER, "second"),
+                done, notDone);
+        assertEquals(Collections.singletonList("Opening WhatsApp"), MayaChats.stepsDoneText(withOld));
+        assertEquals(Collections.singletonList("Tap the send button"), MayaChats.stepsFailedText(withOld));
+    }
+
+    @Test
     public void activityFeedOrdersRunningDoneAndPlannedProperly() {
         MayaChats.ActivityItem r1 = new MayaChats.ActivityItem(
                 MayaChats.ActivityKind.RUNNING, "r1", "Later", "", MayaChats.TaskState.RUNNING, 200L, false, false, null);
@@ -470,11 +499,15 @@ public class MayaChatsTest {
 
         assertTrue(MayaChats.isPrivateChain("priv", incog, parent));
         assertTrue(MayaChats.isPrivateChain("member", incog, parent));
+        // A helper two levels below the private chat is still private.
         assertTrue(MayaChats.isPrivateChain("helper", incog, parent));
         assertFalse(MayaChats.isPrivateChain("normal", incog, parent));
         assertFalse(MayaChats.isPrivateChain("normalChild", incog, parent));
         assertFalse(MayaChats.isPrivateChain("cycA", incog, parent));
         assertFalse(MayaChats.isPrivateChain(null, incog, parent));
+        // Unknown chat ids are not private in the chain check (screens treat unknown as secure themselves).
+        assertFalse(MayaChats.isPrivateChain("missing", incog, parent));
+        assertFalse(MayaChats.isPrivateChain("", incog, parent));
 
         MayaChats.WaitingCard privCard = MayaChats.makeWaitingCard(
                 MayaChats.CardKind.APPROVAL, "member", "Secret Alice", "Send password 123", "Laptop", true, true);

@@ -178,6 +178,22 @@
             android:targetActivity=".MayaCheckActivity" />
 
         <activity
+            android:name=".MayaTaskActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaDetailsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaWatchActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaTaskFailedActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaTranscriptActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MonitorActivity"
             android:exported="false" />
 

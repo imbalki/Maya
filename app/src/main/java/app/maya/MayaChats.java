@@ -129,11 +129,21 @@ final class MayaChats {
         final boolean incognito;
         final long updatedAt;
         final int messageCount;
+        /** True for an incognito chat or any helper/member descending from one (private chain). */
+        final boolean isPrivate;
 
         ChatSummary(String id, String title, String backend, String agentName, String modelName,
                     TaskState state, String lastPreview, boolean running, boolean waiting,
                     boolean unread, boolean pinned, boolean archived, boolean incognito,
                     long updatedAt, int messageCount) {
+            this(id, title, backend, agentName, modelName, state, lastPreview, running, waiting,
+                    unread, pinned, archived, incognito, updatedAt, messageCount, incognito);
+        }
+
+        ChatSummary(String id, String title, String backend, String agentName, String modelName,
+                    TaskState state, String lastPreview, boolean running, boolean waiting,
+                    boolean unread, boolean pinned, boolean archived, boolean incognito,
+                    long updatedAt, int messageCount, boolean isPrivate) {
             this.id = safe(id);
             this.title = safe(title);
             this.backend = safe(backend);
@@ -149,6 +159,7 @@ final class MayaChats {
             this.incognito = incognito;
             this.updatedAt = updatedAt;
             this.messageCount = messageCount;
+            this.isPrivate = isPrivate;
         }
     }
 
@@ -163,6 +174,8 @@ final class MayaChats {
         final boolean interrupted;
         final String currentStep;
         final List<String> stepsDone;
+        /** Failed or not-done recorded steps of the latest turn (never in stepsDone). */
+        final List<String> stepsFailed;
         final int waitingCardCount;
         final String agentName;
         final String modelName;
@@ -170,11 +183,32 @@ final class MayaChats {
         final long elapsedMs;
         final long updatedAt;
         final String failedReason;
+        /** True for an incognito chat or any helper/member descending from one (private chain). */
+        final boolean isPrivate;
 
         TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
                  PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
                  int waitingCardCount, String agentName, String modelName, long startedAt,
                  long elapsedMs, long updatedAt, String failedReason) {
+            this(chatId, title, state, running, paused, pauseKind, interrupted, currentStep, stepsDone,
+                    waitingCardCount, agentName, modelName, startedAt, elapsedMs, updatedAt, failedReason,
+                    false, Collections.<String>emptyList());
+        }
+
+        TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
+                 PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
+                 int waitingCardCount, String agentName, String modelName, long startedAt,
+                 long elapsedMs, long updatedAt, String failedReason, boolean isPrivate) {
+            this(chatId, title, state, running, paused, pauseKind, interrupted, currentStep, stepsDone,
+                    waitingCardCount, agentName, modelName, startedAt, elapsedMs, updatedAt, failedReason,
+                    isPrivate, Collections.<String>emptyList());
+        }
+
+        TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
+                 PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
+                 int waitingCardCount, String agentName, String modelName, long startedAt,
+                 long elapsedMs, long updatedAt, String failedReason, boolean isPrivate,
+                 List<String> stepsFailed) {
             this.chatId = safe(chatId);
             this.title = safe(title);
             this.state = state == null ? TaskState.IDLE : state;
@@ -184,6 +218,7 @@ final class MayaChats {
             this.interrupted = interrupted;
             this.currentStep = safe(currentStep);
             this.stepsDone = unmodifiableCopy(stepsDone);
+            this.stepsFailed = unmodifiableCopy(stepsFailed);
             this.waitingCardCount = waitingCardCount;
             this.agentName = safe(agentName);
             this.modelName = safe(modelName);
@@ -191,6 +226,7 @@ final class MayaChats {
             this.elapsedMs = elapsedMs;
             this.updatedAt = updatedAt;
             this.failedReason = safe(failedReason);
+            this.isPrivate = isPrivate;
         }
     }
 
@@ -509,6 +545,8 @@ final class MayaChats {
         final String text;
         final boolean cut;
         final boolean notDone;
+        /** True for a failed or not-done step (m.notDone or work.failed). */
+        final boolean failed;
         final boolean isThought;
         final boolean isNoteLine;
         final boolean stepRunning;
@@ -516,10 +554,16 @@ final class MayaChats {
 
         MsgInput(EntryKind kind, String text, boolean cut, boolean notDone, boolean isThought,
                  boolean isNoteLine, boolean stepRunning, String ranEnd) {
+            this(kind, text, cut, notDone, isThought, isNoteLine, stepRunning, ranEnd, notDone);
+        }
+
+        MsgInput(EntryKind kind, String text, boolean cut, boolean notDone, boolean isThought,
+                 boolean isNoteLine, boolean stepRunning, String ranEnd, boolean failed) {
             this.kind = kind == null ? EntryKind.NOTE : kind;
             this.text = safe(text);
             this.cut = cut;
             this.notDone = notDone;
+            this.failed = failed || notDone;
             this.isThought = isThought;
             this.isNoteLine = isNoteLine;
             this.stepRunning = stepRunning;
@@ -847,7 +891,7 @@ final class MayaChats {
         return "";
     }
 
-    /** Finished step lines for the latest turn (oldest first), skipping thoughts and note markers. Any thread. */
+    /** Finished step lines for the latest turn (oldest first), skipping thoughts, notes, running and failed steps. Any thread. */
     static List<String> stepsDoneText(List<MsgInput> messages) {
         if (messages == null || messages.isEmpty()) return Collections.emptyList();
         int start = 0;
@@ -861,7 +905,30 @@ final class MayaChats {
         List<String> out = new ArrayList<>();
         for (int i = start; i < messages.size(); i++) {
             MsgInput m = messages.get(i);
-            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning) continue;
+            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning
+                    || m.failed) continue;
+            String line = PlainWords.line(m.text).trim();
+            if (!line.isEmpty()) out.add(line);
+        }
+        return out;
+    }
+
+    /** Failed or not-done step lines for the latest turn (oldest first), skipping thoughts, notes and running steps. Any thread. */
+    static List<String> stepsFailedText(List<MsgInput> messages) {
+        if (messages == null || messages.isEmpty()) return Collections.emptyList();
+        int start = 0;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MsgInput m = messages.get(i);
+            if (m != null && m.kind == EntryKind.USER) {
+                start = i + 1;
+                break;
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (int i = start; i < messages.size(); i++) {
+            MsgInput m = messages.get(i);
+            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning
+                    || !m.failed) continue;
             String line = PlainWords.line(m.text).trim();
             if (!line.isEmpty()) out.add(line);
         }
@@ -1215,9 +1282,9 @@ final class MayaChats {
             });
         }
         List<ChatSummary> out = new ArrayList<>(working.size() + pinned.size() + recent.size());
-        for (Sessions.Session s : working) out.add(toSummary(s, bubble, paused));
-        for (Sessions.Session s : pinned) out.add(toSummary(s, bubble, paused));
-        for (Sessions.Session s : recent) out.add(toSummary(s, bubble, paused));
+        for (Sessions.Session s : working) out.add(toSummary(h, s, bubble, paused));
+        for (Sessions.Session s : pinned) out.add(toSummary(h, s, bubble, paused));
+        for (Sessions.Session s : recent) out.add(toSummary(h, s, bubble, paused));
         return Collections.unmodifiableList(out);
     }
 
@@ -1233,7 +1300,7 @@ final class MayaChats {
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
         if (s == null) return null;
-        return toSummary(s, bubble(), isPaused(context));
+        return toSummary(h, s, bubble(), isPaused(context));
     }
 
     /**
@@ -1510,6 +1577,7 @@ final class MayaChats {
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
         if (s == null || s.messages.isEmpty()) return Collections.emptyList();
+        boolean privateChain = isPrivateChat(h, chatId);
         List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
         Set<Sessions.Msg> noteLines = noteLinesOf(msgs);
         List<StepDetail> out = new ArrayList<>();
@@ -1520,7 +1588,8 @@ final class MayaChats {
             String title = w != null ? safe(w.title()) : PlainWords.line(safe(m.text));
             String result = w != null ? safe(w.sub) : "";
             String plain = w != null ? PlainWords.step(w.tool, title, result).english() : title;
-            File pic = w == null ? null : w.pictureFile();
+            // Never look up a step picture for an incognito chat or a private descendant chain.
+            File pic = w == null || privateChain ? null : w.pictureFile();
             out.add(new StepDetail(i, w == null ? "" : safe(w.tool), title, plain, result,
                     m.notDone || (w != null && w.failed), w != null && w.running,
                     w == null ? -1 : w.ms, w == null ? "" : safe(w.file),
@@ -1808,7 +1877,7 @@ final class MayaChats {
         return out;
     }
 
-    private static ChatSummary toSummary(Sessions.Session s, Bubble bubble, boolean paused) {
+    private static ChatSummary toSummary(ChatHub h, Sessions.Session s, Bubble bubble, boolean paused) {
         boolean autoWaiting = !s.running && s.autoWaitAt > 0;
         boolean isWaiting = (bubble != null && bubble.waitingIn(s)) || autoWaiting;
         String outcome = effectiveOutcomeTail(s.outcome, s.messages);
@@ -1817,7 +1886,7 @@ final class MayaChats {
                 s.schedule != null || !s.later.isEmpty());
         return new ChatSummary(s.id, s.label(), s.backend, s.brainName(), Models.shownModel(s),
                 state, lastPreview(s), s.running, isWaiting, s.unread, s.pinned, s.archived,
-                s.incognito, s.updated, s.messages.size());
+                s.incognito, s.updated, s.messages.size(), isPrivateChat(h, s.id));
     }
 
     private static TaskInfo toTaskInfo(Context app, ChatHub h, Sessions.Session s) {
@@ -1858,7 +1927,8 @@ final class MayaChats {
                 : currentStepText(s.running, hasCard, s.status, inputs);
         return new TaskInfo(s.id, s.label(), state, s.running, paused, pk, s.interrupted,
                 stepText, stepsDoneText(inputs), cardCount, s.brainName(), Models.shownModel(s),
-                s.runStartedAt, elapsed, s.updated, fail == null ? "" : fail.reason);
+                s.runStartedAt, elapsed, s.updated, fail == null ? "" : fail.reason,
+                isPrivateChat(h, s.id), stepsFailedText(inputs));
     }
 
     /** Scans only back to the last USER message (or ranEnd) with no list copy. Main thread. */
@@ -1907,7 +1977,8 @@ final class MayaChats {
             if (m == null) continue;
             out.add(new MsgInput(entryKind(m.kind), safe(m.text), m.cut, m.notDone,
                     m.thought != null, noteLines != null && noteLines.contains(m),
-                    m.work != null && m.work.running, safe(m.ranEnd)));
+                    m.work != null && m.work.running, safe(m.ranEnd),
+                    m.notDone || (m.work != null && m.work.failed)));
         }
         return out;
     }
@@ -1919,7 +1990,7 @@ final class MayaChats {
             if (m == null) continue;
             out.add(new MsgInput(entryKind(m.kind), safe(m.text), m.cut, m.notDone,
                     m.thought != null, noteLines.contains(m), m.work != null && m.work.running,
-                    safe(m.ranEnd)));
+                    safe(m.ranEnd), m.notDone || (m.work != null && m.work.failed)));
         }
         return out;
     }
