@@ -28,6 +28,7 @@
     <string name="maya_activity_waiting_answer">Answer</string>
     <string name="maya_activity_waiting_open">Open</string>
     <string name="maya_activity_waiting_unavailable">Could not open the waiting card right now.</string>
+    <string name="maya_activity_waiting_reply_unavailable">Could not open the waiting reply right now.</string>
     <string name="maya_activity_private_title">Private chat</string>
     <string name="maya_activity_empty_title">Nothing yet</string>
     <string name="maya_activity_empty_body">What Maya does for you will show here.</string>

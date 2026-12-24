@@ -502,7 +502,21 @@ public class MayaActivityLogicTest {
                 "w2", "Ravi", "Draft", "SMS", false);
         MayaChats.ActivityItem pending = item(MayaChats.ActivityKind.WAITING, "w2", "Ravi",
                 "Draft", MayaChats.TaskState.WAITING, 0L, false, true, pendingReply);
-        assertEquals(MayaActivityLogic.Action.OPEN_TASK, MayaActivityLogic.actionFor(pending));
+        assertEquals(MayaActivityLogic.Action.OPEN_WAITING_REPLY, MayaActivityLogic.actionFor(pending));
+
+        MayaChats.WaitingCard question = new MayaChats.WaitingCard(MayaChats.CardKind.QUESTION,
+                "w4", "Ravi", "Which one?", "SMS", true);
+        MayaChats.ActivityItem questionItem = item(MayaChats.ActivityKind.WAITING, "w4", "Ravi",
+                "Which one?", MayaChats.TaskState.WAITING, 0L, false, true, question);
+        assertEquals("Question cards stay on the bubble-card path",
+                MayaActivityLogic.Action.OPEN_CARD, MayaActivityLogic.actionFor(questionItem));
+
+        MayaChats.WaitingCard staleCard = new MayaChats.WaitingCard(MayaChats.CardKind.APPROVAL,
+                "w5", "Ravi", "Send?", "SMS", false);
+        MayaChats.ActivityItem staleItem = item(MayaChats.ActivityKind.WAITING, "w5", "Ravi",
+                "Send?", MayaChats.TaskState.WAITING, 0L, false, true, staleCard);
+        assertEquals("A stale approval card falls back to the task screen",
+                MayaActivityLogic.Action.OPEN_TASK, MayaActivityLogic.actionFor(staleItem));
 
         MayaChats.ActivityItem autoWaiting = item(MayaChats.ActivityKind.WAITING, "w3", "Task",
                 "waiting for you", MayaChats.TaskState.WAITING, 0L, false, true, null);

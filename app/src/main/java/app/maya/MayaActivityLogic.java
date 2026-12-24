@@ -76,7 +76,7 @@ final class MayaActivityLogic {
     }
 
     enum Action {
-        NONE, OPEN_CARD, OPEN_TASK
+        NONE, OPEN_CARD, OPEN_TASK, OPEN_WAITING_REPLY
     }
 
     /** One flat list row for the recycled Activity list. */
@@ -378,12 +378,17 @@ final class MayaActivityLogic {
     }
 
     /**
-     * Waiting rows open Maya's card (never answer it); every other row opens its task screen.
-     * A pending reply card has no bubble card to open, so it falls back to the task screen.
+     * Waiting rows open Maya's card (never answer it); pending notification replies open Buddy's
+     * WaitingActivity screen where they can be answered; every other row opens its task screen.
+     * Approval and question cards keep the existing bubble-card path, with a stale card falling
+     * back to the task screen.
      */
     static Action actionFor(MayaChats.ActivityItem item) {
         if (item == null) return Action.NONE;
         if (item.kind == MayaChats.ActivityKind.WAITING) {
+            if (item.card != null && item.card.kind == MayaChats.CardKind.PENDING_REPLY) {
+                return Action.OPEN_WAITING_REPLY;
+            }
             if (item.card != null && item.card.canOpenInBubble) return Action.OPEN_CARD;
             if (!safe(item.chatId).isEmpty()) return Action.OPEN_TASK;
             return Action.NONE;

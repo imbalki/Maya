@@ -285,6 +285,13 @@ public class MayaActivityActivity extends Activity {
             updateFeedback();
             return;
         }
+        if (row.action == MayaActivityLogic.Action.OPEN_WAITING_REPLY) {
+            // Buddy's own WaitingActivity screen shows the reply; this only opens it and never sends.
+            boolean opened = row.item.card != null && MayaChats.openWaitingReply(this, row.item.card);
+            feedback = opened ? "" : getString(R.string.maya_activity_waiting_reply_unavailable);
+            updateFeedback();
+            return;
+        }
         if (row.action == MayaActivityLogic.Action.OPEN_TASK
                 && !MayaActivityLogic.safe(row.item.chatId).isEmpty()) {
             openTask(row.item.chatId);

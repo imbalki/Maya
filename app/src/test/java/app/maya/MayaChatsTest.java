@@ -178,6 +178,12 @@ public class MayaChatsTest {
         MayaChats.WaitingCard reply = new MayaChats.WaitingCard(
                 MayaChats.CardKind.PENDING_REPLY, "chat1", "Sender", "Draft text", "SMS", false);
         assertFalse(MayaChats.openWaitingCard(null, reply));
+        assertFalse(MayaChats.openWaitingReply(null, reply));
+        assertFalse(MayaChats.openWaitingReply(null, null));
+        MayaChats.WaitingCard approval = new MayaChats.WaitingCard(
+                MayaChats.CardKind.APPROVAL, "chat1", "Sender", "Send?", "SMS", true);
+        assertFalse("Only pending replies go to the waiting-replies screen",
+                MayaChats.openWaitingReply(null, approval));
     }
 
     @Test

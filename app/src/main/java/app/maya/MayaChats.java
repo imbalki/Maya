@@ -1,6 +1,8 @@
 package app.maya;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -1238,6 +1240,24 @@ final class MayaChats {
         bubble.bringForward(card.chatId, targetText);
         bubble.expand();
         return true;
+    }
+
+    /**
+     * Opens Buddy's own WaitingActivity screen for pending notification replies (see {@link Waiting}).
+     * That screen lets the person edit, skip or send each reply themselves; this call only opens it and
+     * never sends, approves or changes anything. Returns false for any other card kind or if the screen
+     * cannot be opened. Main thread.
+     */
+    static boolean openWaitingReply(Context context, WaitingCard card) {
+        if (context == null || card == null || card.kind != CardKind.PENDING_REPLY) return false;
+        try {
+            Intent intent = new Intent(context, WaitingActivity.class);
+            if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ Chats & sending (main thread)
