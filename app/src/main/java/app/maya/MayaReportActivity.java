@@ -153,9 +153,16 @@ public class MayaReportActivity extends Activity {
 
     private void copyReport() {
         if (status != MayaYouLogic.ReportStatus.READY || !MayaYouLogic.canCopy(report)) return;
-        MayaYouUi.copy(this, getString(R.string.maya_report_clip_label), report);
-        copied = true;
-        render();
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.maya_check_copy_title)
+                .setMessage(report)
+                .setPositiveButton(R.string.check_copy, (d, w) -> {
+                    MayaYouUi.copy(this, getString(R.string.maya_report_clip_label), report);
+                    copied = true;
+                    render();
+                })
+                .setNegativeButton(R.string.maya_report_cancel, null)
+                .show();
     }
 
     private void confirmEmail() {
