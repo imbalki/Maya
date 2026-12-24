@@ -251,7 +251,8 @@ final class BrowserTools {
         SafetyMode.Kept approvedKept = null;
         String risky = riskyTap(t, pageUrl);
         SafetyMode.Kept kept = SafetyMode.browserKept(label, t.optString("title", ""), t.optString("ids", ""),
-                pageUrl, t.optString("form", ""), t.optBoolean("submits"), t.optBoolean("payForm"));
+                pageUrl, t.optString("form", ""), t.optBoolean("submits"), t.optBoolean("payForm"),
+                t.optBoolean("deleteForm"));
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
         if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),

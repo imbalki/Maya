@@ -316,16 +316,18 @@
     var form = el.form || el.closest('form');
     var submits = el.tagName === 'BUTTON' ? (el.type || 'submit').toLowerCase() === 'submit' && !!form
       : el.tagName === 'INPUT' && /^(submit|image)$/i.test(el.type);
-    var pay = false;
+    var pay = false, del = false, formBits = '';
     if (form) {
+      formBits = clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200);
       var fs = form.querySelectorAll('input,select');
       for (var i = 0; i < fs.length; i++) if (B.sensitive(fs[i]) === 'payment') pay = true;
+      if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
     }
     return {
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
-      submits: submits, payForm: pay, form: form ? clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200) : '',
+      submits: submits, payForm: pay, deleteForm: del, form: formBits,
       href: el.getAttribute('href') || '',
       disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-busy') === 'true'),
       // what's typed in the field that has the focus (a comment about to be posted), for the approval card

@@ -276,8 +276,14 @@ final class SafetyMode {
 
     private static final Pattern CHECKOUT_URL = Pattern.compile(
             "(?i)checkout|payment|/pay\\b|purchase|billing|kasse|paiement|pago|pagamento|zahlung|bestell");
+    private static final Pattern DELETE_URL = Pattern.compile(
+            "(?i)(?:delete[-_]?account|close[-_]?account|deactivate(?:[-_]?account)?|erase[-_]?account|unregister|"
+                    + "account[-_/.]+(?:delete|deactivat(?:e|ion)?|close|eras(?:e|ure)?|remov(?:e|al)?)|"
+                    + "(?:delete|deactivat(?:e|ion)?|close|erase)[-_/.]+account|"
+                    + "supprimer[-_]?compte|konto[-_]?l(?:oe|\u00f6)?sch|eliminar[-_]?cuenta)");
     private static final Pattern GENERIC_SUBMIT = Pattern.compile(
-            "(?i)\\s*(submit|continue|next|ok|go|done|weiter|continuer|suivant|continuar|siguiente|avanti|doorgaan)\\s*");
+            "(?i)\\s*(submit|continue|next|ok|go|done|confirm|weiter|continuer|suivant|continuar|siguiente|avanti|doorgaan|"
+                    + "bestätigen|confirmer|confirmar)\\s*");
     private static final Pattern BROWSER_PAY_ID = Pattern.compile(
             "(?i)(?:^|[_.:/-])(?:pay|buy|purchase|checkout|place[_-]?order|confirm[_-]?order|payment|subscribe|donate|transfer)(?:$|[_.:/-])");
     private static final Pattern BROWSER_DELETE_ID = Pattern.compile(
@@ -307,6 +313,11 @@ final class SafetyMode {
     /** Returns PAY or DELETE if a browser tap pays, buys, orders or deletes (including generic submit on checkout). */
     static Kept browserKept(String label, String title, String ids, String url, String form,
                             boolean submits, boolean payForm) {
+        return browserKept(label, title, ids, url, form, submits, payForm, false);
+    }
+
+    static Kept browserKept(String label, String title, String ids, String url, String form,
+                            boolean submits, boolean payForm, boolean deleteForm) {
         List<String> labels = new ArrayList<>();
         if (label != null && !label.trim().isEmpty()) labels.add(label.trim());
         if (title != null && !title.trim().isEmpty()) labels.add(title.trim());
@@ -319,16 +330,24 @@ final class SafetyMode {
             if (BROWSER_POST_ID.matcher(idText).find()) return Kept.PUBLIC_POST;
         }
         String lbl = label == null ? "" : label.trim();
-        if (submits && (lbl.isEmpty() || GENERIC_SUBMIT.matcher(lbl).matches())
-                && (payForm || CHECKOUT_URL.matcher((url == null ? "" : url) + " " + (form == null ? "" : form)).find())) {
+        boolean generic = submits && (lbl.isEmpty() || GENERIC_SUBMIT.matcher(lbl).matches());
+        String where = (url == null ? "" : url) + " " + (form == null ? "" : form);
+        if (generic && (payForm || CHECKOUT_URL.matcher(where).find())) {
             return Kept.PAY;
+        }
+        if (generic && (deleteForm || DELETE_URL.matcher(where).find())) {
+            return Kept.DELETE;
         }
         return null;
     }
 
     /** Returns PAY or DELETE if pressing Enter in a browser field submits a pay/buy/order/delete form. */
     static Kept browserKeptSubmit(String submitLabel, String form, String url, boolean payForm) {
-        return browserKept(submitLabel, null, null, url, form, true, payForm);
+        return browserKeptSubmit(submitLabel, form, url, payForm, false);
+    }
+
+    static Kept browserKeptSubmit(String submitLabel, String form, String url, boolean payForm, boolean deleteForm) {
+        return browserKept(submitLabel, null, null, url, form, true, payForm, deleteForm);
     }
 
     /** Returns PAY, DELETE or PUBLIC_POST if a browser JS confirm dialog asks about those. */

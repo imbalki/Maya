@@ -192,4 +192,31 @@ public class SafetyModeTest {
         assertFalse(SafetyMode.browserMustAsk(ordinary, true, true, false, false));
         assertFalse(SafetyMode.browserMustAsk(ordinary, false, true, false, false));
     }
+
+    @Test
+    public void s1_genericSubmitOnDeleteAccountFormAsks() {
+        // Bad case: Confirm/Submit with an opaque id on a delete-account page must still be DELETE
+        SafetyMode.Kept byUrl = SafetyMode.browserKept("Confirm", "", "btn-ok",
+                "https://example.com/account/delete", "", true, false);
+        assertEquals(SafetyMode.Kept.DELETE, byUrl);
+        assertTrue(SafetyMode.browserMustAsk(byUrl, true, false, false, false));
+
+        SafetyMode.Kept byForm = SafetyMode.browserKept("Submit", "", "x1",
+                "https://example.com/settings", "https://example.com/close-account", true, false);
+        assertEquals(SafetyMode.Kept.DELETE, byForm);
+
+        SafetyMode.Kept byFlag = SafetyMode.browserKept("Confirm", "", "opaque",
+                "https://example.com/settings", "/api/v1/user/9", true, false, true);
+        assertEquals(SafetyMode.Kept.DELETE, byFlag);
+
+        SafetyMode.Kept enter = SafetyMode.browserKeptSubmit("Confirm", "delete-account-form",
+                "https://example.com/settings", false, true);
+        assertEquals(SafetyMode.Kept.DELETE, enter);
+
+        // Ordinary Confirm on a news form stays silent (checks off / allow-listed)
+        SafetyMode.Kept ordinary = SafetyMode.browserKept("Confirm", "", "ok-btn",
+                "https://news.example/subscribe-newsletter", "newsletter", true, false);
+        assertNull(ordinary);
+        assertFalse(SafetyMode.browserMustAsk(ordinary, true, false, false, false));
+    }
 }
