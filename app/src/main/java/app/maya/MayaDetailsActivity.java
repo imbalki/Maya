@@ -50,6 +50,7 @@ public class MayaDetailsActivity extends Activity {
         chatId = MayaTaskLogic.resolveChatId(
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_CHAT_ID),
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.LEGACY_EXTRA_ID));
+        MayaLook.secureScreen(this, false, false);
         buildUi();
         refresh();
     }
@@ -130,13 +131,16 @@ public class MayaDetailsActivity extends Activity {
 
     private void refresh() {
         if (!built) return;
+        MayaLook.secureScreen(this, false, false);
         MayaLook.Style current = MayaLook.style(this);
         if (current.dark != style.dark || !current.colour.equals(style.colour)
                 || current.scale != style.scale) {
             buildUi();
         }
         MayaChats.TaskDetail detail = chatId.isEmpty() ? null : MayaChats.taskDetail(this, chatId);
-        if (detail == null || detail.task == null) {
+        boolean known = detail != null && detail.task != null;
+        MayaLook.secureScreen(this, known, known && detail.task.isPrivate);
+        if (!known) {
             kickerView.setText(getString(R.string.maya_task_missing_body));
             adapter.setSteps(new ArrayList<>(), false);
             notesHeadingView.setVisibility(View.GONE);

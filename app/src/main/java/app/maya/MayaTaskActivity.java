@@ -38,6 +38,7 @@ public class MayaTaskActivity extends Activity {
         chatId = MayaTaskLogic.resolveChatId(
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_CHAT_ID),
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.LEGACY_EXTRA_ID));
+        MayaLook.secureScreen(this, false, false);
         render();
     }
 
@@ -56,10 +57,12 @@ public class MayaTaskActivity extends Activity {
 
     private void render() {
         captureScroll();
+        MayaLook.secureScreen(this, false, false);
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 
         MayaChats.TaskInfo info = chatId.isEmpty() ? null : MayaChats.task(this, chatId);
+        MayaLook.secureScreen(this, info != null, info != null && info.isPrivate);
         if (info == null) {
             renderMissing(s);
             return;

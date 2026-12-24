@@ -48,6 +48,7 @@ public class MayaTranscriptActivity extends Activity {
         chatId = MayaTaskLogic.resolveChatId(
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_CHAT_ID),
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.LEGACY_EXTRA_ID));
+        MayaLook.secureScreen(this, false, false);
         buildUi();
         refresh();
     }
@@ -140,12 +141,14 @@ public class MayaTranscriptActivity extends Activity {
 
     private void refresh() {
         if (!built) return;
+        MayaLook.secureScreen(this, false, false);
         MayaLook.Style current = MayaLook.style(this);
         if (current.dark != style.dark || !current.colour.equals(style.colour)
                 || current.scale != style.scale) {
             buildUi();
         }
         MayaChats.TaskInfo info = chatId.isEmpty() ? null : MayaChats.task(this, chatId);
+        MayaLook.secureScreen(this, info != null, info != null && info.isPrivate);
         if (info == null) {
             titleView.setText(getString(R.string.maya_task_missing_title));
             statusView.setText(getString(R.string.maya_task_missing_body));

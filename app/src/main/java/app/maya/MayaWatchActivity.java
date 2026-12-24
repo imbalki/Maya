@@ -47,6 +47,7 @@ public class MayaWatchActivity extends Activity {
         chatId = MayaTaskLogic.resolveChatId(
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_CHAT_ID),
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.LEGACY_EXTRA_ID));
+        MayaLook.secureScreen(this, false, false);
         render();
     }
 
@@ -74,11 +75,15 @@ public class MayaWatchActivity extends Activity {
     }
 
     private void render() {
+        MayaLook.secureScreen(this, false, false);
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 
         MayaChats.ChatSummary summary = chatId.isEmpty() ? null : MayaChats.chat(this, chatId);
         MayaChats.TaskInfo info = chatId.isEmpty() ? null : MayaChats.task(this, chatId);
+        boolean known = summary != null && info != null;
+        boolean privateChat = known && (summary.isPrivate || info.isPrivate);
+        MayaLook.secureScreen(this, known, privateChat);
 
         LinearLayout content = MayaLook.column(this, 16);
         int padH = MayaLook.dp(this, 20);
@@ -97,7 +102,7 @@ public class MayaWatchActivity extends Activity {
             return;
         }
 
-        boolean incognito = summary.incognito;
+        boolean incognito = !known || privateChat;
         MayaTaskLogic.Badge badge = MayaTaskLogic.badgeFor(
                 info.state, info.pauseKind, info.waitingCardCount > 0, info.paused, info.running);
 
@@ -253,6 +258,7 @@ public class MayaWatchActivity extends Activity {
     }
 
     private void clearBitmap() {
+        loadSeq++;
         diskChecked = false;
         recycleLater(detachBitmap());
     }

@@ -23,6 +23,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.Checkable;
 import android.widget.FrameLayout;
@@ -334,6 +335,27 @@ final class MayaLook {
         if (s.dark) flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         w.getDecorView().setSystemUiVisibility(flags);
+    }
+
+    /**
+     * True when the screen must keep FLAG_SECURE: an unknown or deleted chat counts as private, and the
+     * flag is cleared only for a chat known to be non-private.
+     */
+    static boolean needsSecure(boolean chatKnown, boolean isPrivate) {
+        return !chatKnown || isPrivate;
+    }
+
+    /** Sets or clears FLAG_SECURE (no screenshots or recent-apps preview) using {@link #needsSecure}. */
+    static void secureWindow(Window w, boolean chatKnown, boolean isPrivate) {
+        if (w == null) return;
+        if (needsSecure(chatKnown, isPrivate)) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    /** Sets or clears FLAG_SECURE on an activity, using {@link #needsSecure}. */
+    static void secureScreen(Activity activity, boolean chatKnown, boolean isPrivate) {
+        if (activity == null) return;
+        secureWindow(activity.getWindow(), chatKnown, isPrivate);
     }
 
     // ------------------------------------------------------------------ measurements and shared drawables

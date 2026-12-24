@@ -470,11 +470,15 @@ public class MayaChatsTest {
 
         assertTrue(MayaChats.isPrivateChain("priv", incog, parent));
         assertTrue(MayaChats.isPrivateChain("member", incog, parent));
+        // A helper two levels below the private chat is still private.
         assertTrue(MayaChats.isPrivateChain("helper", incog, parent));
         assertFalse(MayaChats.isPrivateChain("normal", incog, parent));
         assertFalse(MayaChats.isPrivateChain("normalChild", incog, parent));
         assertFalse(MayaChats.isPrivateChain("cycA", incog, parent));
         assertFalse(MayaChats.isPrivateChain(null, incog, parent));
+        // Unknown chat ids are not private in the chain check (screens treat unknown as secure themselves).
+        assertFalse(MayaChats.isPrivateChain("missing", incog, parent));
+        assertFalse(MayaChats.isPrivateChain("", incog, parent));
 
         MayaChats.WaitingCard privCard = MayaChats.makeWaitingCard(
                 MayaChats.CardKind.APPROVAL, "member", "Secret Alice", "Send password 123", "Laptop", true, true);

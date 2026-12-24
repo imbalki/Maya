@@ -334,6 +334,14 @@ public class MayaTaskLogicTest {
     }
 
     @Test
+    public void secureShieldClearsOnlyForKnownNonPrivateChats() {
+        assertTrue("unknown chat must stay secure", MayaLook.needsSecure(false, false));
+        assertTrue("unknown private must stay secure", MayaLook.needsSecure(false, true));
+        assertTrue("private chat must stay secure", MayaLook.needsSecure(true, true));
+        assertFalse("known non-private chat may clear the shield", MayaLook.needsSecure(true, false));
+    }
+
+    @Test
     public void failureScreenAppliesOnlyToFailedStoppedAndInterrupted() {
         MayaTaskLogic.Badge[] all = MayaTaskLogic.Badge.values();
         for (MayaTaskLogic.Badge badge : all) {
