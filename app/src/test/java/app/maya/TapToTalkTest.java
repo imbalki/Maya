@@ -180,15 +180,29 @@ public class TapToTalkTest {
         TapToTalk.Machine withWords = new TapToTalk.Machine();
         long id1 = withWords.beginSession(TapToTalk.LANG_HI_IN, 1000);
         withWords.onPartial(id1, "weather batao");
+        // Terminal delivery through the same Voice.TapGate condition Voice's real listener uses:
+        // the recognizer reports end of speech, so the run is FINISHING and still accepted.
+        Voice.TapGate gate = new Voice.TapGate();
+        Object run = gate.start();
+        assertTrue(gate.onEndOfSpeech(run));
+        assertTrue(withWords.onEndOfSpeech(id1));
+        assertEquals(TapToTalk.State.WORKING, withWords.state());
+        assertEquals(Voice.TapGate.State.FINISHING, gate.state());
+        assertTrue(gate.acceptsTerminalCallback(run));
+        gate.closeAll();
         assertTrue(withWords.onError(id1, TapToTalk.ERR_NO_MATCH));
         assertEquals(TapToTalk.State.READY, withWords.state());
         assertEquals("weather batao", withWords.words());
+        assertTrue("no-match error from WORKING with words marks possiblyCutShort",
+                withWords.snapshot("").possiblyCutShort);
 
         TapToTalk.Machine empty = new TapToTalk.Machine();
         long id2 = empty.beginSession(TapToTalk.LANG_HI_IN, 1000);
         assertTrue(empty.onError(id2, TapToTalk.ERR_SPEECH_TIMEOUT));
         assertEquals(TapToTalk.State.NOTHING_HEARD, empty.state());
         assertEquals(TapToTalk.Action.RETRY, empty.snapshot("").action);
+        assertFalse("error with no words heard does not mark possiblyCutShort",
+                empty.snapshot("").possiblyCutShort);
     }
 
     @Test
@@ -228,9 +242,69 @@ public class TapToTalkTest {
         long id = m.beginSession(TapToTalk.LANG_EN_IN, 1000);
         m.onPartial(id, "hello");
         m.requestFinish(id);
+        assertEquals(TapToTalk.State.WORKING, m.state());
+        // Terminal delivery through the same Voice.TapGate condition Voice's real listener uses.
+        Voice.TapGate gate = new Voice.TapGate();
+        Object run = gate.start();
+        assertTrue(gate.onFinishRequested(run));
+        assertEquals(Voice.TapGate.State.FINISHING, gate.state());
+        assertTrue("error during the final wait passes the gate", gate.acceptsTerminalCallback(run));
+        gate.closeAll();
         assertTrue(m.onError(id, TapToTalk.ERR_CLIENT));
         assertEquals(TapToTalk.State.READY, m.state());
         assertEquals("hello", m.words());
+        assertTrue("unfinished words before the error must be marked possiblyCutShort",
+                m.snapshot("").possiblyCutShort);
+    }
+
+    @Test
+    public void workingErrorMarksWordsPossiblyCutShortButFinalInTimeAndNextSessionDoNot() {
+        // Error from WORKING with no words heard -> NOTHING_HEARD, not possiblyCutShort.
+        TapToTalk.Machine noWords = new TapToTalk.Machine();
+        long idNoWords = noWords.beginSession(TapToTalk.LANG_EN_IN, 1000);
+        noWords.requestFinish(idNoWords);
+        Voice.TapGate noWordsGate = new Voice.TapGate();
+        Object noWordsRun = noWordsGate.start();
+        assertTrue(noWordsGate.onFinishRequested(noWordsRun));
+        assertTrue(noWordsGate.acceptsTerminalCallback(noWordsRun));
+        noWordsGate.closeAll();
+        assertTrue(noWords.onError(idNoWords, TapToTalk.ERR_NO_MATCH));
+        assertEquals(TapToTalk.State.NOTHING_HEARD, noWords.state());
+        assertFalse("error with no words heard does not mark possiblyCutShort",
+                noWords.snapshot("").possiblyCutShort);
+
+        // Final arriving in time during the WORKING wait -> ordinary completed dictation.
+        TapToTalk.Machine inTime = new TapToTalk.Machine();
+        long idInTime = inTime.beginSession(TapToTalk.LANG_EN_IN, 1000);
+        inTime.onPartial(idInTime, "open maps");
+        inTime.requestFinish(idInTime);
+        Voice.TapGate inTimeGate = new Voice.TapGate();
+        Object inTimeRun = inTimeGate.start();
+        assertTrue(inTimeGate.onFinishRequested(inTimeRun));
+        assertTrue(inTimeGate.acceptsTerminalCallback(inTimeRun));
+        inTimeGate.closeAll();
+        assertTrue(inTime.onFinal(idInTime, "open maps now"));
+        assertEquals(TapToTalk.State.READY, inTime.state());
+        assertFalse("final in time does not mark possiblyCutShort",
+                inTime.snapshot("").possiblyCutShort);
+
+        // Error from WORKING with words heard marks it; the next session starts with it cleared.
+        TapToTalk.Machine withWords = new TapToTalk.Machine();
+        long idWithWords = withWords.beginSession(TapToTalk.LANG_EN_IN, 1000);
+        withWords.onPartial(idWithWords, "call home");
+        withWords.requestFinish(idWithWords);
+        Voice.TapGate withWordsGate = new Voice.TapGate();
+        Object withWordsRun = withWordsGate.start();
+        assertTrue(withWordsGate.onFinishRequested(withWordsRun));
+        assertTrue(withWordsGate.acceptsTerminalCallback(withWordsRun));
+        withWordsGate.closeAll();
+        assertTrue(withWords.onError(idWithWords, TapToTalk.ERR_CLIENT));
+        assertEquals(TapToTalk.State.READY, withWords.state());
+        assertTrue(withWords.snapshot("").possiblyCutShort);
+        long idNext = withWords.beginSession(TapToTalk.LANG_EN_IN, 2000);
+        assertEquals(idNext, withWords.sessionId());
+        assertFalse("next session starts with possiblyCutShort cleared",
+                withWords.snapshot("").possiblyCutShort);
     }
 
     // ------------------------------------------------------------------ error mapping

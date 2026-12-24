@@ -853,6 +853,114 @@ public class TapToTalkFlowTest {
     }
 
     @Test
+    public void recorderConflictKindChangesDoNotRestartTheGraceClock() {
+        // OTHER_RECORDER_ACTIVE for 1.4 s, then SILENCED: one continuous conflict with no clear
+        // break, so the session ends 1.5 s after the FIRST conflict began.
+        TestRig rig = new TestRig();
+        assertTrue(rig.controller.start(rig.owner));
+        rig.lastCb().onPartial("open maps");
+        long sid = rig.activeCaptureSession;
+        rig.recordings = Arrays.asList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false),
+                new TapToTalk.PublicRecording(77, TapToTalk.AUDIO_SOURCE_MIC, false));
+        rig.captureCallbacks.get(sid).run();
+        rig.scheduler.advanceBy(TapToTalk.RECORDER_CONFLICT_GRACE_MS - 100);
+        assertTrue("conflict shorter than 1.5 s must not stop", rig.controller.isListening());
+
+        // Kind change: two recordings -> the only one silenced. Same conflict, clock keeps running.
+        rig.recordings = Collections.singletonList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, true));
+        rig.captureCallbacks.get(sid).run();
+        assertTrue("kind change alone must not stop", rig.controller.isListening());
+        rig.scheduler.advanceBy(100);
+        rig.assertMicFullyReleased();
+        assertEquals(TapToTalk.StopReason.OTHER_APP_RECORDING, rig.lastSnap().stopReason);
+        assertEquals("open maps", rig.lastSnap().words);
+
+        // Reverse direction: SILENCED for 1.4 s, then OTHER_RECORDER_ACTIVE. Same rule.
+        TestRig rev = new TestRig();
+        assertTrue(rev.controller.start(rev.owner));
+        rev.lastCb().onPartial("call home");
+        long revSid = rev.activeCaptureSession;
+        rev.recordings = Collections.singletonList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, true));
+        rev.captureCallbacks.get(revSid).run();
+        rev.scheduler.advanceBy(TapToTalk.RECORDER_CONFLICT_GRACE_MS - 100);
+        assertTrue("conflict shorter than 1.5 s must not stop", rev.controller.isListening());
+        rev.recordings = Arrays.asList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false),
+                new TapToTalk.PublicRecording(77, TapToTalk.AUDIO_SOURCE_MIC, false));
+        rev.captureCallbacks.get(revSid).run();
+        assertTrue("kind change alone must not stop", rev.controller.isListening());
+        rev.scheduler.advanceBy(100);
+        rev.assertMicFullyReleased();
+        assertEquals(TapToTalk.StopReason.OTHER_APP_RECORDING, rev.lastSnap().stopReason);
+        assertEquals("call home", rev.lastSnap().words);
+
+        // Repeated alternation stays one conflict: ends 1.5 s after the first conflict began.
+        TestRig alt = new TestRig();
+        assertTrue(alt.controller.start(alt.owner));
+        alt.lastCb().onPartial("remind me");
+        long altSid = alt.activeCaptureSession;
+        List<TapToTalk.PublicRecording> two = Arrays.asList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false),
+                new TapToTalk.PublicRecording(77, TapToTalk.AUDIO_SOURCE_MIC, false));
+        List<TapToTalk.PublicRecording> silenced = Collections.singletonList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, true));
+        alt.recordings = two;
+        alt.captureCallbacks.get(altSid).run();
+        alt.scheduler.advanceBy(400);
+        alt.recordings = silenced;
+        alt.captureCallbacks.get(altSid).run();
+        alt.scheduler.advanceBy(400);
+        alt.recordings = two;
+        alt.captureCallbacks.get(altSid).run();
+        alt.scheduler.advanceBy(400);
+        alt.recordings = silenced;
+        alt.captureCallbacks.get(altSid).run();
+        assertTrue("repeated kind changes must not stop before 1.5 s", alt.controller.isListening());
+        alt.scheduler.advanceBy(300);
+        alt.assertMicFullyReleased();
+        assertEquals(TapToTalk.StopReason.OTHER_APP_RECORDING, alt.lastSnap().stopReason);
+        assertEquals("remind me", alt.lastSnap().words);
+    }
+
+    @Test
+    public void clearBreakBetweenRecorderConflictsRestartsTheGraceClock() {
+        TestRig rig = new TestRig();
+        assertTrue(rig.controller.start(rig.owner));
+        rig.lastCb().onPartial("open maps");
+        long sid = rig.activeCaptureSession;
+
+        // Conflict for 1 s...
+        rig.recordings = Arrays.asList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false),
+                new TapToTalk.PublicRecording(77, TapToTalk.AUDIO_SOURCE_MIC, false));
+        rig.captureCallbacks.get(sid).run();
+        rig.scheduler.advanceBy(1000);
+        assertTrue("conflict shorter than 1.5 s must not stop", rig.controller.isListening());
+
+        // ...then a real clear break resets the clock...
+        rig.recordings = Collections.singletonList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false));
+        rig.captureCallbacks.get(sid).run();
+        rig.scheduler.advanceBy(1000);
+        assertTrue("clear break must reset the 1.5 s clock", rig.controller.isListening());
+
+        // ...and a new conflict starts the clock over.
+        rig.recordings = Arrays.asList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false),
+                new TapToTalk.PublicRecording(88, TapToTalk.AUDIO_SOURCE_MIC, false));
+        rig.captureCallbacks.get(sid).run();
+        rig.scheduler.advanceBy(TapToTalk.RECORDER_CONFLICT_GRACE_MS - 1);
+        assertTrue("new conflict shorter than 1.5 s must not stop", rig.controller.isListening());
+        rig.scheduler.advanceBy(1);
+        rig.assertMicFullyReleased();
+        assertEquals(TapToTalk.StopReason.OTHER_APP_RECORDING, rig.lastSnap().stopReason);
+        assertEquals("open maps", rig.lastSnap().words);
+    }
+
+    @Test
     public void onlyReadySupportResultIsCachedAndNonReadyIsRechecked() {
         TestRig rig = new TestRig();
         rig.preflightSupport = true;

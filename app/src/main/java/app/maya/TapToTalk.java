@@ -979,6 +979,11 @@ final class TapToTalk {
             sessionId++;
             boolean wasStopRequested = stopRequested;
             stopRequested = false;
+            // An error while WORKING with words heard means the dictation may be unfinished;
+            // mark it before the state branches so every error outcome keeps the mark.
+            if (state == State.WORKING && !words.isEmpty()) {
+                possiblyCutShort = true;
+            }
             if (code == ERR_CLIENT && wasStopRequested) {
                 state = State.READY;
                 action = Action.START;
@@ -1190,7 +1195,7 @@ final class TapToTalk {
         private boolean precheckAlreadyRecording;
         private boolean skipBusyRefusalThisStart;
         private long lastBusyRefusalMs = -1L;
-        private CaptureStatus pendingConflict;
+        private boolean pendingConflict;
         private long conflictSinceMs = -1L;
         private Object conflictTimer;
         private Object finishTimer;
@@ -1489,7 +1494,7 @@ final class TapToTalk {
             final long id = machine.beginSession(lang, clock.nowMs(), supportUnknown);
             activeSessionId = id;
             sawAnyCallback = false;
-            pendingConflict = null;
+            pendingConflict = false;
             conflictSinceMs = -1L;
             cancelConflictTimer();
 
@@ -1637,33 +1642,31 @@ final class TapToTalk {
 
         /**
          * Other-recorder rule: a late first recording is normal; a changed session id proves nothing;
-         * two recordings or the only one being silenced end the session only after that same conflict
-         * has stayed without a break for {@link #RECORDER_CONFLICT_GRACE_MS} (1.5 s).
+         * two recordings or the only one being silenced are the same continuous conflict, so kind
+         * changes do not restart the clock; only a clear break (CLEAR/EXPECTED_ACTIVE) resets it, and
+         * the session ends once the conflict has held without a break for
+         * {@link #RECORDER_CONFLICT_GRACE_MS} (1.5 s).
          */
         private void checkCaptureDuringSession(long id) {
             if (activeSessionId != id || !machine.isCurrent(id)) return;
             CaptureDecision decision = evaluateRecordings(env.activeRecordings(), true);
-            CaptureStatus conflict = null;
-            if (decision.status == CaptureStatus.OTHER_RECORDER_ACTIVE
-                    || decision.status == CaptureStatus.SILENCED) {
-                conflict = decision.status;
-            }
+            boolean conflict = decision.status == CaptureStatus.OTHER_RECORDER_ACTIVE
+                    || decision.status == CaptureStatus.SILENCED;
             long now = clock.nowMs();
-            if (conflict == null) {
-                pendingConflict = null;
+            if (!conflict) {
+                pendingConflict = false;
                 conflictSinceMs = -1L;
                 cancelConflictTimer();
                 return;
             }
-            if (pendingConflict != conflict) {
-                pendingConflict = conflict;
+            if (!pendingConflict) {
+                pendingConflict = true;
                 conflictSinceMs = now;
                 cancelConflictTimer();
                 final long conflictSession = id;
-                final CaptureStatus expectedConflict = conflict;
                 conflictTimer = scheduler.postDelayed(() -> {
                     if (activeSessionId != conflictSession || !machine.isCurrent(conflictSession)) return;
-                    verifyConflictDuration(conflictSession, expectedConflict);
+                    verifyConflictDuration(conflictSession);
                 }, RECORDER_CONFLICT_GRACE_MS);
                 return;
             }
@@ -1672,19 +1675,21 @@ final class TapToTalk {
             }
         }
 
-        private void verifyConflictDuration(long id, CaptureStatus conflict) {
+        private void verifyConflictDuration(long id) {
             if (activeSessionId != id || !machine.isCurrent(id)) return;
-            if (pendingConflict != conflict) return;
+            if (!pendingConflict) return;
             long elapsed = clock.nowMs() - conflictSinceMs;
             if (elapsed < RECORDER_CONFLICT_GRACE_MS) {
                 conflictTimer = scheduler.postDelayed(() -> {
                     if (activeSessionId != id || !machine.isCurrent(id)) return;
-                    verifyConflictDuration(id, conflict);
+                    verifyConflictDuration(id);
                 }, RECORDER_CONFLICT_GRACE_MS - elapsed);
                 return;
             }
             CaptureDecision now = evaluateRecordings(env.activeRecordings(), true);
-            if (now.status == conflict) {
+            boolean stillConflict = now.status == CaptureStatus.OTHER_RECORDER_ACTIVE
+                    || now.status == CaptureStatus.SILENCED;
+            if (stillConflict) {
                 cancel(StopReason.OTHER_APP_RECORDING);
             }
         }
@@ -1799,7 +1804,7 @@ final class TapToTalk {
             long id = activeSessionId;
             cancelSilentTimer();
             cancelConflictTimer();
-            pendingConflict = null;
+            pendingConflict = false;
             conflictSinceMs = -1L;
             if (finishTimer != null) {
                 scheduler.cancel(finishTimer);
