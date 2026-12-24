@@ -58,14 +58,119 @@ public class MayaChatsTest {
         assertTrue(MayaChats.search(null, "query").isEmpty());
         assertTrue(MayaChats.activity(null).isEmpty());
         assertEquals("", MayaChats.stepOutput(null, "chat", 0, "out"));
+        assertEquals("", MayaChats.readStepOutput(null, "chat/run/w1.json", "out"));
+        assertEquals(MayaChats.PauseKind.NONE, MayaChats.pauseKind(null));
 
         MayaChats.Status status = MayaChats.status(null);
         assertFalse(status.serviceOn);
         assertFalse(status.agentReady);
         assertFalse(status.paused);
+        assertEquals(MayaChats.PauseKind.NONE, status.pauseKind);
         assertEquals(0, status.runningCount);
         assertEquals(0, status.waitingCardCount);
         assertFalse(status.emptyReason.isEmpty());
+    }
+
+    @Test
+    public void pauseOwnershipOnlyResumesOurOwnUninterruptedPause() {
+        MayaChats.PauseOwnership owner = new MayaChats.PauseOwnership();
+        assertEquals(MayaChats.PauseKind.NONE, owner.kind(false, 0));
+        assertFalse(owner.canResume(false, 0));
+
+        // External pause (touch, call, browser or bubble): never ours to resume.
+        assertEquals(MayaChats.PauseKind.OTHER, owner.kind(true, 1));
+        assertFalse(owner.canResume(true, 1));
+
+        // Our pause: we may resume while token matches.
+        owner.markOwned(2);
+        assertEquals(MayaChats.PauseKind.OWN, owner.kind(true, 2));
+        assertTrue(owner.canResume(true, 2));
+
+        // Resumed elsewhere, then paused again for safety: ownership must be gone.
+        assertEquals(MayaChats.PauseKind.NONE, owner.kind(false, 0));
+        assertEquals(MayaChats.PauseKind.OTHER, owner.kind(true, 3));
+        assertFalse(owner.canResume(true, 3));
+
+        // Even if the same numeric token were ever observed after clearing, it is not ours.
+        assertEquals(MayaChats.PauseKind.OTHER, owner.kind(true, 2));
+        assertFalse(owner.canResume(true, 2));
+
+        // Pure helper sanity checks.
+        assertEquals(MayaChats.PauseKind.OWN, MayaChats.resolvePauseKind(true, 7, 7));
+        assertEquals(MayaChats.PauseKind.OTHER, MayaChats.resolvePauseKind(true, 7, 8));
+        assertEquals(MayaChats.PauseKind.NONE, MayaChats.resolvePauseKind(false, 7, 7));
+        assertFalse(MayaChats.canResumePause(true, 0, 1));
+        assertTrue(MayaChats.canResumePause(true, 4, 4));
+    }
+
+    @Test
+    public void autoWaitingIsWaitingAndUnknownOutcomeNeverReadsAsDone() {
+        assertEquals(MayaChats.TaskState.WAITING,
+                MayaChats.resolveTaskState(false, false, true, false, false, "", true, false));
+        assertEquals(MayaChats.TaskState.UNKNOWN,
+                MayaChats.resolveTaskState(false, false, false, false, false, "unexpected", true, false));
+        assertEquals(MayaChats.TaskState.UNKNOWN,
+                MayaChats.resolveTaskState(false, false, false, false, false, "cancelled", true, false));
+        assertEquals(MayaChats.TaskState.DONE,
+                MayaChats.resolveTaskState(false, false, false, false, false, "done", true, false));
+        assertEquals(MayaChats.TaskState.DONE,
+                MayaChats.resolveTaskState(false, false, false, false, false, "success", true, false));
+        assertEquals(MayaChats.TaskState.DONE,
+                MayaChats.resolveTaskState(false, false, false, false, false, "", true, false));
+    }
+
+    @Test
+    public void visibilityRulesHideIncognitoAndChildChatsEverywhere() {
+        // Incognito is hidden even when running, auto-waiting, or planned.
+        assertFalse(MayaChats.isVisibleInLists(false, true, false, true, false, true, false));
+        assertFalse(MayaChats.isVisibleInLists(false, true, false, false, true, true, false));
+        assertFalse(MayaChats.isVisibleInLists(false, true, false, false, false, false, true));
+        assertFalse(MayaChats.isVisibleInLists(false, true, false, false, false, true, false));
+        assertFalse(MayaChats.isSearchable(false, true, true));
+
+        // Child chats are hidden from lists, Activity, and Search.
+        assertFalse(MayaChats.isVisibleInLists(true, false, false, true, false, true, false));
+        assertFalse(MayaChats.isVisibleInLists(true, false, false, false, false, false, true));
+        assertFalse(MayaChats.isVisibleInLists(true, false, false, false, false, true, false));
+        assertFalse(MayaChats.isSearchable(true, false, true));
+
+        // Normal top-level chats follow expected rules.
+        assertTrue(MayaChats.isVisibleInLists(false, false, false, true, false, false, false));
+        assertTrue(MayaChats.isVisibleInLists(false, false, true, false, true, true, false));
+        assertTrue(MayaChats.isVisibleInLists(false, false, true, false, false, false, true));
+        assertFalse(MayaChats.isVisibleInLists(false, false, true, false, false, true, false));
+        assertTrue(MayaChats.isSearchable(false, false, true));
+        assertFalse(MayaChats.isSearchable(false, false, false));
+
+        // Search excludes hidden child chats even if title and message match.
+        MayaChats.SearchDoc child = new MayaChats.SearchDoc("child1", "Milk child", true, false, false,
+                900L, MayaChats.TaskState.DONE, Collections.singletonList(
+                msg(MayaChats.EntryKind.USER, "milk task")));
+        MayaChats.SearchDoc visible = new MayaChats.SearchDoc("top1", "Milk list", false, false, false,
+                100L, MayaChats.TaskState.DONE, Collections.singletonList(
+                msg(MayaChats.EntryKind.USER, "buy milk")));
+        List<MayaChats.SearchHit> hits = MayaChats.searchDocs(
+                Arrays.asList(child, visible), "milk", Locale.ENGLISH);
+        assertEquals(1, hits.size());
+        assertEquals("top1", hits.get(0).chatId);
+    }
+
+    @Test
+    public void waitingExtraListenersDoNotReplaceBuddyListener() {
+        Runnable buddy = () -> {
+        };
+        Runnable maya = () -> {
+        };
+        Runnable previous = Waiting.listener;
+        try {
+            Waiting.listener = buddy;
+            Waiting.addListener(maya);
+            assertSame(buddy, Waiting.listener);
+            Waiting.removeListener(maya);
+            assertSame(buddy, Waiting.listener);
+        } finally {
+            Waiting.listener = previous;
+        }
     }
 
     @Test

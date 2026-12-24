@@ -70,6 +70,16 @@ final class Waiting {
     private static final Map<String, Notification.Action> replies = new ConcurrentHashMap<>();
     /** The list or the chats screen, while open: told when the list changes (main thread). */
     static Runnable listener;
+    /** Extra listeners notified alongside {@link #listener} without replacing it (main thread). */
+    private static final List<Runnable> extraListeners = new ArrayList<>();
+
+    static synchronized void addListener(Runnable r) {
+        if (r != null && !extraListeners.contains(r)) extraListeners.add(r);
+    }
+
+    static synchronized void removeListener(Runnable r) {
+        if (r != null) extraListeners.remove(r);
+    }
 
     private Waiting() {
     }
@@ -121,8 +131,17 @@ final class Waiting {
         }
         Prefs.setWaiting(c, a.toString());
         notifyWaiting(c, items);
+        List<Runnable> notify = new ArrayList<>();
         Runnable l = listener;
-        if (l != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(l);
+        if (l != null) notify.add(l);
+        synchronized (Waiting.class) {
+            notify.addAll(extraListeners);
+        }
+        if (!notify.isEmpty()) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                for (Runnable r : notify) r.run();
+            });
+        }
     }
 
     /** Has the conversation moved on since the reply was written? Read from its notification as it is now. */

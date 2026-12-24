@@ -42,7 +42,11 @@ final class MayaChats {
     }
 
     enum TaskState {
-        IDLE, RUNNING, WAITING, PAUSED, PLANNED, DONE, STOPPED, FAILED, INTERRUPTED
+        IDLE, RUNNING, WAITING, PAUSED, PLANNED, DONE, STOPPED, FAILED, INTERRUPTED, UNKNOWN
+    }
+
+    enum PauseKind {
+        NONE, OWN, OTHER
     }
 
     enum ActivityKind {
@@ -63,15 +67,17 @@ final class MayaChats {
         final boolean serviceOn;
         final boolean agentReady;
         final boolean paused;
+        final PauseKind pauseKind;
         final int runningCount;
         final int waitingCardCount;
         final String emptyReason;
 
-        Status(boolean serviceOn, boolean agentReady, boolean paused, int runningCount,
-               int waitingCardCount, String emptyReason) {
+        Status(boolean serviceOn, boolean agentReady, boolean paused, PauseKind pauseKind,
+               int runningCount, int waitingCardCount, String emptyReason) {
             this.serviceOn = serviceOn;
             this.agentReady = agentReady;
             this.paused = paused;
+            this.pauseKind = pauseKind == null ? (paused ? PauseKind.OTHER : PauseKind.NONE) : pauseKind;
             this.runningCount = runningCount;
             this.waitingCardCount = waitingCardCount;
             this.emptyReason = safe(emptyReason);
@@ -146,6 +152,7 @@ final class MayaChats {
         final TaskState state;
         final boolean running;
         final boolean paused;
+        final PauseKind pauseKind;
         final boolean interrupted;
         final String currentStep;
         final List<String> stepsDone;
@@ -158,7 +165,7 @@ final class MayaChats {
         final String failedReason;
 
         TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
-                 boolean interrupted, String currentStep, List<String> stepsDone,
+                 PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
                  int waitingCardCount, String agentName, String modelName, long startedAt,
                  long elapsedMs, long updatedAt, String failedReason) {
             this.chatId = safe(chatId);
@@ -166,6 +173,7 @@ final class MayaChats {
             this.state = state == null ? TaskState.IDLE : state;
             this.running = running;
             this.paused = paused;
+            this.pauseKind = pauseKind == null ? (paused ? PauseKind.OTHER : PauseKind.NONE) : pauseKind;
             this.interrupted = interrupted;
             this.currentStep = safe(currentStep);
             this.stepsDone = unmodifiableCopy(stepsDone);
@@ -191,11 +199,12 @@ final class MayaChats {
         final long durationMs;
         final String file;
         final String picturePath;
+        final String ref;
         final boolean hasDetails;
 
         StepDetail(int index, String tool, String title, String plainText, String result,
                    boolean failed, boolean running, long durationMs, String file,
-                   String picturePath, boolean hasDetails) {
+                   String picturePath, String ref, boolean hasDetails) {
             this.index = index;
             this.tool = safe(tool);
             this.title = safe(title);
@@ -206,6 +215,7 @@ final class MayaChats {
             this.durationMs = durationMs;
             this.file = safe(file);
             this.picturePath = safe(picturePath);
+            this.ref = safe(ref);
             this.hasDetails = hasDetails;
         }
     }
@@ -497,6 +507,7 @@ final class MayaChats {
     static final class SearchDoc {
         final String id;
         final String title;
+        final boolean hasParent;
         final boolean archived;
         final boolean incognito;
         final long updatedAt;
@@ -505,8 +516,14 @@ final class MayaChats {
 
         SearchDoc(String id, String title, boolean archived, boolean incognito, long updatedAt,
                   TaskState state, List<MsgInput> messages) {
+            this(id, title, false, archived, incognito, updatedAt, state, messages);
+        }
+
+        SearchDoc(String id, String title, boolean hasParent, boolean archived, boolean incognito,
+                  long updatedAt, TaskState state, List<MsgInput> messages) {
             this.id = safe(id);
             this.title = safe(title);
+            this.hasParent = hasParent;
             this.archived = archived;
             this.incognito = incognito;
             this.updatedAt = updatedAt;
@@ -515,19 +532,82 @@ final class MayaChats {
         }
     }
 
-    /** Pure-Java task state precedence. Any thread. */
+    /** Shared visibility rule for lists and Activity: never incognito or hidden child chats. Any thread. */
+    static boolean isVisibleInLists(boolean hasParent, boolean incognito, boolean archived,
+                                    boolean running, boolean autoWaiting, boolean hasMessages,
+                                    boolean hasPlan) {
+        if (hasParent || incognito) return false;
+        return running || autoWaiting || hasPlan || (!archived && hasMessages);
+    }
+
+    /** Shared visibility rule for Search: never incognito, hidden child chats or empty chats. Any thread. */
+    static boolean isSearchable(boolean hasParent, boolean incognito, boolean hasMessages) {
+        return !hasParent && !incognito && hasMessages;
+    }
+
+    /** Pure-Java pause ownership check using MayaService's monotonic pause token. Any thread. */
+    static PauseKind resolvePauseKind(boolean paused, long ownedToken, long currentToken) {
+        if (!paused || currentToken <= 0) return PauseKind.NONE;
+        return ownedToken > 0 && ownedToken == currentToken ? PauseKind.OWN : PauseKind.OTHER;
+    }
+
+    /** True only when the active pause was started by MayaChats itself. Any thread. */
+    static boolean canResumePause(boolean paused, long ownedToken, long currentToken) {
+        return resolvePauseKind(paused, ownedToken, currentToken) == PauseKind.OWN;
+    }
+
+    /** Stateful tracker ensuring a pause cleared elsewhere never grants ownership of a later safety pause. */
+    static final class PauseOwnership {
+        private long ownedToken;
+
+        void markOwned(long token) {
+            ownedToken = token > 0 ? token : 0;
+        }
+
+        PauseKind kind(boolean paused, long currentToken) {
+            PauseKind k = resolvePauseKind(paused, ownedToken, currentToken);
+            if (k != PauseKind.OWN) ownedToken = 0;
+            return k;
+        }
+
+        boolean canResume(boolean paused, long currentToken) {
+            return kind(paused, currentToken) == PauseKind.OWN;
+        }
+
+        void clear() {
+            ownedToken = 0;
+        }
+    }
+
+    /** Pure-Java task state precedence (backwards-compatible overload). Any thread. */
     static TaskState resolveTaskState(boolean running, boolean hasWaitingCard, boolean servicePaused,
                                       boolean interrupted, String effectiveOutcome,
                                       boolean hasMessages, boolean hasSchedule) {
+        return resolveTaskState(running, hasWaitingCard, false, servicePaused, interrupted,
+                effectiveOutcome, hasMessages, hasSchedule);
+    }
+
+    /**
+     * Pure-Java task state precedence. Auto-waiting chats show as WAITING, and unrecognised
+     * non-empty outcomes become UNKNOWN rather than DONE. Any thread.
+     */
+    static TaskState resolveTaskState(boolean running, boolean hasWaitingCard, boolean autoWaiting,
+                                      boolean servicePaused, boolean interrupted,
+                                      String effectiveOutcome, boolean hasMessages,
+                                      boolean hasSchedule) {
         if (running) {
             if (hasWaitingCard) return TaskState.WAITING;
             if (servicePaused) return TaskState.PAUSED;
             return TaskState.RUNNING;
         }
-        if (hasWaitingCard) return TaskState.WAITING;
+        if (hasWaitingCard || autoWaiting) return TaskState.WAITING;
         if (interrupted) return TaskState.INTERRUPTED;
-        if ("stopped".equals(effectiveOutcome)) return TaskState.STOPPED;
-        if ("failed".equals(effectiveOutcome)) return TaskState.FAILED;
+        String outcome = safe(effectiveOutcome).trim();
+        if ("stopped".equals(outcome)) return TaskState.STOPPED;
+        if ("failed".equals(outcome)) return TaskState.FAILED;
+        if (!outcome.isEmpty() && !"done".equals(outcome) && !"success".equals(outcome)) {
+            return TaskState.UNKNOWN;
+        }
         if (hasMessages) return TaskState.DONE;
         if (hasSchedule) return TaskState.PLANNED;
         return TaskState.IDLE;
@@ -690,7 +770,7 @@ final class MayaChats {
         String needle = trimmed.toLowerCase(loc);
         List<SearchHit> hits = new ArrayList<>();
         for (SearchDoc doc : docs) {
-            if (doc == null || doc.incognito || doc.messages.isEmpty()) continue;
+            if (doc == null || !isSearchable(doc.hasParent, doc.incognito, !doc.messages.isEmpty())) continue;
             boolean inTitle = doc.title.toLowerCase(loc).contains(needle);
             int count = 0;
             int at = -1;
@@ -741,7 +821,14 @@ final class MayaChats {
 
     // ------------------------------------------------------------------ listener bridge (main thread)
 
+    private static final PauseOwnership PAUSE_OWNER = new PauseOwnership();
     private static Context bridgeApp;
+    private static final Runnable WAITING_BRIDGE = new Runnable() {
+        @Override
+        public void run() {
+            notifyListeners();
+        }
+    };
     private static final ChatHub.Listener HUB_BRIDGE = new ChatHub.Listener() {
         @Override
         public void onChatsChanged() {
@@ -759,6 +846,7 @@ final class MayaChats {
                 public void run() {
                     ChatHub h = hub(bridgeApp);
                     if (h != null) h.addListener(HUB_BRIDGE);
+                    Waiting.addListener(WAITING_BRIDGE);
                 }
             },
             new Runnable() {
@@ -766,6 +854,7 @@ final class MayaChats {
                 public void run() {
                     ChatHub h = hub(bridgeApp);
                     if (h != null) h.removeListener(HUB_BRIDGE);
+                    Waiting.removeListener(WAITING_BRIDGE);
                     bridgeApp = null;
                 }
             }
@@ -801,17 +890,23 @@ final class MayaChats {
 
     // ------------------------------------------------------------------ Home & status (main thread)
 
-    /** Returns service/agent readiness, pause flag, running count and waiting card count. Main thread. */
+    /** Returns service/agent readiness, pause flag/kind, running count and waiting card count. Main thread. */
     static Status status(Context context) {
-        if (context == null) return new Status(false, false, false, 0, 0, "No context available.");
+        if (context == null) return new Status(false, false, false, PauseKind.NONE, 0, 0, "No context available.");
         Context app = context.getApplicationContext();
-        if (app == null) return new Status(false, false, false, 0, 0, "No context available.");
+        if (app == null) return new Status(false, false, false, PauseKind.NONE, 0, 0, "No context available.");
         MayaService svc = MayaService.get();
         boolean serviceOn = svc != null;
         boolean paused = serviceOn && svc.paused();
+        PauseKind pk = pauseKind(app);
         boolean agentReady = readyAgent(app) != null;
         ChatHub h = hub(app);
-        int running = h == null ? 0 : h.runningCount();
+        int running = 0;
+        if (h != null) {
+            for (Sessions.Session s : h.sessions.all) {
+                if (s.running && s.parent.isEmpty() && !s.incognito) running++;
+            }
+        }
         int waiting = waitingCardCount(app);
         String reason = "";
         if (!serviceOn) {
@@ -820,15 +915,19 @@ final class MayaChats {
         } else if (!agentReady) {
             reason = safeString(app, R.string.main_new_chat_not_signed_in);
         }
-        return new Status(serviceOn, agentReady, paused, running, waiting, reason);
+        return new Status(serviceOn, agentReady, paused, pk, running, waiting, reason);
     }
 
-    /** Returns the latest running user chat as a {@link TaskInfo}, or null if none is running. Main thread. */
+    /** Returns the latest visible running user chat as a {@link TaskInfo}, or null if none is running. Main thread. */
     static TaskInfo runningTaskInfo(Context context) {
         ChatHub h = hub(context);
         if (h == null) return null;
-        Sessions.Session s = h.latestRunning();
-        return s == null ? null : toTaskInfo(context.getApplicationContext(), h, s);
+        Sessions.Session latest = null;
+        for (Sessions.Session s : h.sessions.all) {
+            if (!s.running || !s.parent.isEmpty() || s.incognito) continue;
+            if (latest == null || s.lastEventAt > latest.lastEventAt) latest = s;
+        }
+        return latest == null ? null : toTaskInfo(context.getApplicationContext(), h, latest);
     }
 
     /** S0-compatible shortcut: title of the running task, or null when nothing is running. Main thread. */
@@ -922,10 +1021,12 @@ final class MayaChats {
         List<Sessions.Session> working = new ArrayList<>();
         List<Sessions.Session> pinned = new ArrayList<>();
         List<Sessions.Session> recent = new ArrayList<>();
-        for (Sessions.Session s : new ArrayList<>(h.sessions.all)) {
-            if (!s.parent.isEmpty()) continue;
+        for (Sessions.Session s : h.sessions.all) {
+            boolean autoWaiting = !s.running && s.autoWaitAt > 0;
+            if (!isVisibleInLists(!s.parent.isEmpty(), s.incognito, s.archived, s.running,
+                    autoWaiting, !s.messages.isEmpty(), false)) continue;
             if (s.running) working.add(s);
-            else if (s.messages.isEmpty() || s.archived) continue;
+            else if (autoWaiting) working.add(s);
             else if (s.pinned) pinned.add(s);
             else recent.add(s);
         }
@@ -1027,13 +1128,13 @@ final class MayaChats {
             target = h.create(agent, true, Prefs.devMode(app));
         }
         h.select(target);
-        String err = h.send(target, trimmed);
+        String err = h.sendFromUser(target, trimmed, null, null, null);
         return err == null ? SendResult.ok(target.id) : SendResult.rejected(target.id, err);
     }
 
     /**
-     * Sends a message into an existing chat (or queues it as an instruction if that chat is running).
-     * Returns whether ChatHub really accepted it. Main thread.
+     * Sends a message into an existing chat via Buddy's user route ({@link ChatHub#sendFromUser}),
+     * which handles normal, team, and team-member chats without sending twice. Main thread.
      */
     static SendResult sendMessage(Context context, String chatId, String text) {
         if (context == null) return SendResult.rejected(chatId, "No context available.");
@@ -1044,7 +1145,7 @@ final class MayaChats {
         ChatHub h = hub(app);
         Sessions.Session s = find(h, chatId);
         if (s == null) return SendResult.rejected(chatId, "Chat not found.");
-        String err = h.send(s, trimmed);
+        String err = h.sendFromUser(s, trimmed, null, null, null);
         return err == null ? SendResult.ok(s.id) : SendResult.rejected(s.id, err);
     }
 
@@ -1081,7 +1182,8 @@ final class MayaChats {
 
     /**
      * Adds an instruction while a task is running (passed on the agent's next step), or sends it as
-     * the next message if idle. Returns whether ChatHub accepted it. Main thread.
+     * the next message if idle. Uses {@link ChatHub#sendFromUser} so team and member chats follow
+     * Buddy's own user route without sending twice. Main thread.
      */
     static SendResult addInstruction(Context context, String chatId, String text) {
         if (context == null) return SendResult.rejected(chatId, "No context available.");
@@ -1092,35 +1194,72 @@ final class MayaChats {
         ChatHub h = hub(app);
         Sessions.Session s = find(h, chatId);
         if (s == null) return SendResult.rejected(chatId, "Chat not found.");
-        String err = h.addNote(s, trimmed);
+        String err = h.sendFromUser(s, trimmed, null, null, null);
         return err == null ? SendResult.ok(s.id) : SendResult.rejected(s.id, err);
     }
 
     /**
-     * Pauses Maya's phone actions globally while a task is running.
-     * Note: Buddy's pause applies to the whole accessibility service, not one chat id. Main thread.
+     * Reports whether Maya is not paused ({@link PauseKind#NONE}), paused by MayaChats
+     * ({@link PauseKind#OWN}), or paused by Buddy/user takeover/safety ({@link PauseKind#OTHER}).
+     * Main thread.
+     */
+    static PauseKind pauseKind(Context context) {
+        if (context == null) return PauseKind.NONE;
+        MayaService svc = MayaService.get();
+        if (svc == null) {
+            PAUSE_OWNER.clear();
+            return PauseKind.NONE;
+        }
+        return PAUSE_OWNER.kind(svc.paused(), svc.pauseToken());
+    }
+
+    /**
+     * Pauses Maya's phone actions globally while a task is running and records ownership so
+     * {@link #resume(Context)} can only undo a pause this class started.
+     * Returns false if the service is off, no task is running, or Maya is already paused for
+     * another reason (user takeover, call, browser, or bubble). Main thread.
      */
     static boolean pause(Context context) {
         if (context == null) return false;
         MayaService svc = MayaService.get();
-        if (svc == null) return false;
-        if (svc.paused()) return true;
+        if (svc == null) {
+            PAUSE_OWNER.clear();
+            return false;
+        }
+        if (svc.paused()) {
+            return PAUSE_OWNER.kind(true, svc.pauseToken()) == PauseKind.OWN;
+        }
         ChatHub h = hub(context);
         if ((h == null || h.runningCount() == 0) && !svc.controlActive()) return false;
         svc.pause();
-        return svc.paused();
+        if (!svc.paused()) {
+            PAUSE_OWNER.clear();
+            return false;
+        }
+        PAUSE_OWNER.markOwned(svc.pauseToken());
+        return true;
     }
 
-    /** Resumes Maya's phone actions globally after a pause. Main thread. */
+    /**
+     * Resumes Maya's phone actions ONLY if the active pause was started by {@link #pause(Context)}.
+     * Safety, call, touch, browser, and bubble pauses are left untouched (returns false).
+     * Main thread.
+     */
     static boolean resume(Context context) {
         if (context == null) return false;
         MayaService svc = MayaService.get();
-        if (svc == null || !svc.paused()) return false;
+        if (svc == null) {
+            PAUSE_OWNER.clear();
+            return false;
+        }
+        if (!PAUSE_OWNER.canResume(svc.paused(), svc.pauseToken())) return false;
         svc.resume();
-        return !svc.paused();
+        boolean resumed = !svc.paused();
+        if (resumed) PAUSE_OWNER.clear();
+        return resumed;
     }
 
-    /** Returns true when Maya's phone actions are currently paused. Main thread. */
+    /** Returns true when Maya's phone actions are currently paused for any reason. Main thread. */
     static boolean isPaused(Context context) {
         if (context == null) return false;
         MayaService svc = MayaService.get();
@@ -1129,18 +1268,21 @@ final class MayaChats {
 
     /**
      * Stops a running task (and its team members/helpers if it is a top-level chat).
-     * Returns true only when a running task was stopped. Main thread.
+     * Returns true when stop was accepted for the chat or any running child. Main thread.
      */
     static boolean stop(Context context, String chatId) {
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
         if (s == null) return false;
         boolean selfRunning = s.running;
-        boolean childRunning = hasRunningChild(h, s);
-        if (!selfRunning && !childRunning) return false;
+        List<Sessions.Session> kids = runningChildren(h, s);
+        if (!selfRunning && kids.isEmpty()) return false;
         h.stop(s);
-        return (selfRunning && (!s.running || "stopped".equals(s.outcome)))
-                || (childRunning && !hasRunningChild(h, s));
+        if (selfRunning && (!s.running || "stopped".equals(s.outcome))) return true;
+        for (Sessions.Session kid : kids) {
+            if (!kid.running || "stopped".equals(kid.outcome)) return true;
+        }
+        return false;
     }
 
     /** Stops every running chat; returns how many chats were running. Main thread. */
@@ -1218,14 +1360,16 @@ final class MayaChats {
             out.add(new StepDetail(i, w == null ? "" : safe(w.tool), title, plain, result,
                     m.notDone || (w != null && w.failed), w != null && w.running,
                     w == null ? -1 : w.ms, w == null ? "" : safe(w.file),
-                    pic == null ? "" : pic.getAbsolutePath(), w != null && w.visual()));
+                    pic == null ? "" : pic.getAbsolutePath(), w == null ? "" : safe(w.ref),
+                    w != null && w.visual()));
         }
         return Collections.unmodifiableList(out);
     }
 
     /**
-     * Reads one extra detail field ("out", "cmd", "diff", "url", "query", etc.) for a step at messageIndex.
-     * Any thread (may read disk if the step's details were offloaded).
+     * Reads one extra detail field ("out", "cmd", "diff", "url", "query", etc.) for a step at
+     * messageIndex. Must be called on the main thread (it reads live chat state); for background
+     * reads use {@link StepDetail#ref} with {@link #readStepOutput(Context, String, String)}.
      */
     static String stepOutput(Context context, String chatId, int messageIndex, String key) {
         ChatHub h = hub(context);
@@ -1237,11 +1381,35 @@ final class MayaChats {
     }
 
     /**
+     * Reads one extra detail field straight from a previously snapshotted {@link StepDetail#ref}
+     * JSON file on disk. Touches no live chat state. Any thread (reads disk).
+     */
+    static String readStepOutput(Context context, String stepRef, String key) {
+        if (context == null || stepRef == null || stepRef.trim().isEmpty() || key == null || key.isEmpty()) {
+            return "";
+        }
+        Context app = context.getApplicationContext();
+        if (app == null) return "";
+        if (stepRef.contains("..") || stepRef.startsWith("/") || stepRef.contains("\\")) return "";
+        File root = new File(app.getFilesDir(), "steps");
+        File target = new File(root, stepRef);
+        try {
+            String rootPath = root.getCanonicalPath() + File.separator;
+            if (!target.getCanonicalPath().startsWith(rootPath)) return "";
+        } catch (Exception e) {
+            return "";
+        }
+        JSONObject o = readJson(target);
+        return o == null ? "" : safe(o.optString(key, ""));
+    }
+
+    /**
      * Reads past runs recorded by {@link StepLog} for a chat, newest first (up to 3 runs, 100 latest steps each).
-     * Any thread (reads disk; prefer a background thread for long runs).
+     * Touches no live chat state. Any thread (reads disk; prefer a background thread for long runs).
      */
     static List<RunRecord> recentRuns(Context context, String chatId) {
         if (context == null || chatId == null || chatId.trim().isEmpty()) return Collections.emptyList();
+        if (chatId.contains("..") || chatId.contains("/") || chatId.contains("\\")) return Collections.emptyList();
         Context app = context.getApplicationContext();
         if (app == null) return Collections.emptyList();
         File[] dirs = StepLog.dir(app, chatId).listFiles();
@@ -1276,7 +1444,7 @@ final class MayaChats {
         Sessions.Session s = find(h, chatId);
         if (s == null) return null;
         Context app = context.getApplicationContext();
-        List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
+        List<MsgInput> inputs = tailMsgInputs(s.messages);
         return classifyFailure(s.id, s.label(), s.running, s.outcome, s.interrupted, s.gaveUp,
                 inputs, s.updated,
                 safeString(app, R.string.hub_interrupted),
@@ -1314,18 +1482,24 @@ final class MayaChats {
                     TaskState.WAITING, 0, false, true, card));
         }
 
-        for (Sessions.Session s : new ArrayList<>(h.sessions.all)) {
-            if (!s.parent.isEmpty()) continue;
+        for (Sessions.Session s : h.sessions.all) {
+            boolean hasPlan = s.schedule != null || !s.later.isEmpty();
+            boolean autoWaiting = !s.running && s.autoWaitAt > 0;
+            if (!isVisibleInLists(!s.parent.isEmpty(), s.incognito, s.archived, s.running,
+                    autoWaiting, !s.messages.isEmpty(), hasPlan)) continue;
             boolean isWaiting = bubble != null && bubble.waitingIn(s);
-            List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
-            String outcome = effectiveOutcome(s.outcome, inputs);
-            TaskState state = resolveTaskState(s.running, isWaiting, paused, s.interrupted,
-                    outcome, !s.messages.isEmpty(), s.schedule != null || !s.later.isEmpty());
+            String outcome = effectiveOutcomeTail(s.outcome, s.messages);
+            TaskState state = resolveTaskState(s.running, isWaiting, autoWaiting, paused,
+                    s.interrupted, outcome, !s.messages.isEmpty(), hasPlan);
             if (s.running) {
-                String sub = currentStepText(true, isWaiting, s.status, inputs);
+                String sub = currentStepText(true, isWaiting, s.status, tailMsgInputs(s.messages));
                 running.add(new ActivityItem(ActivityKind.RUNNING, s.id, s.label(), sub,
                         state, s.updated, paused, isWaiting, null));
-            } else if (!s.messages.isEmpty() && !s.archived && !s.incognito) {
+            } else if (autoWaiting) {
+                waiting.add(new ActivityItem(ActivityKind.WAITING, s.id, s.label(),
+                        safeString(app, R.string.main_chat_waiting),
+                        TaskState.WAITING, s.autoWaitAt, false, true, null));
+            } else if (!s.messages.isEmpty() && !s.archived) {
                 done.add(new ActivityItem(ActivityKind.DONE, s.id, s.label(), lastPreview(s),
                         state, s.updated, false, false, null));
             }
@@ -1336,7 +1510,7 @@ final class MayaChats {
                 planned.add(new ActivityItem(ActivityKind.PLANNED, s.id, s.label(), summary,
                         TaskState.PLANNED, nextAt, plan.paused, false, null));
             }
-            for (Schedules.Later later : new ArrayList<>(s.later)) {
+            for (Schedules.Later later : s.later) {
                 if (later == null) continue;
                 planned.add(new ActivityItem(ActivityKind.PLANNED, s.id, s.label(), safe(later.text),
                         TaskState.PLANNED, later.at, false, false, null));
@@ -1346,7 +1520,7 @@ final class MayaChats {
         return buildActivityFeed(running, waiting, done, planned);
     }
 
-    /** Searches non-incognito chats by title and user/assistant messages, newest first. Main thread. */
+    /** Searches non-incognito top-level chats by title and user/assistant messages, newest first. Main thread. */
     static List<SearchHit> search(Context context, String query) {
         ChatHub h = hub(context);
         if (h == null || query == null || query.trim().isEmpty()) return Collections.emptyList();
@@ -1354,14 +1528,16 @@ final class MayaChats {
         Bubble bubble = bubble();
         boolean paused = isPaused(app);
         List<SearchDoc> docs = new ArrayList<>();
-        for (Sessions.Session s : new ArrayList<>(h.sessions.all)) {
-            if (s.messages.isEmpty() || s.incognito) continue;
-            List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
+        for (Sessions.Session s : h.sessions.all) {
+            if (!isSearchable(!s.parent.isEmpty(), s.incognito, !s.messages.isEmpty())) continue;
+            List<MsgInput> inputs = toMsgInputs(s.messages);
             String outcome = effectiveOutcome(s.outcome, inputs);
             boolean isWaiting = bubble != null && bubble.waitingIn(s);
-            TaskState state = resolveTaskState(s.running, isWaiting, paused, s.interrupted,
-                    outcome, true, s.schedule != null || !s.later.isEmpty());
-            docs.add(new SearchDoc(s.id, s.label(), s.archived, s.incognito, s.updated, state, inputs));
+            boolean autoWaiting = !s.running && s.autoWaitAt > 0;
+            TaskState state = resolveTaskState(s.running, isWaiting, autoWaiting, paused,
+                    s.interrupted, outcome, true, s.schedule != null || !s.later.isEmpty());
+            docs.add(new SearchDoc(s.id, s.label(), !s.parent.isEmpty(), s.archived, s.incognito,
+                    s.updated, state, inputs));
         }
         return searchDocs(docs, query, Locale.getDefault());
     }
@@ -1406,20 +1582,22 @@ final class MayaChats {
         return cur;
     }
 
-    private static boolean hasRunningChild(ChatHub h, Sessions.Session parent) {
-        if (h == null || parent == null || !parent.parent.isEmpty()) return false;
-        for (Sessions.Session s : new ArrayList<>(h.sessions.all)) {
-            if (parent.id.equals(s.parent) && s.running) return true;
+    private static List<Sessions.Session> runningChildren(ChatHub h, Sessions.Session parent) {
+        List<Sessions.Session> out = new ArrayList<>();
+        if (h == null || parent == null || !parent.parent.isEmpty()) return out;
+        for (Sessions.Session s : h.sessions.all) {
+            if (parent.id.equals(s.parent) && s.running) out.add(s);
         }
-        return false;
+        return out;
     }
 
     private static ChatSummary toSummary(Sessions.Session s, Bubble bubble, boolean paused) {
-        boolean isWaiting = bubble != null && bubble.waitingIn(s);
-        List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
-        String outcome = effectiveOutcome(s.outcome, inputs);
-        TaskState state = resolveTaskState(s.running, isWaiting, paused, s.interrupted,
-                outcome, !s.messages.isEmpty(), s.schedule != null || !s.later.isEmpty());
+        boolean autoWaiting = !s.running && s.autoWaitAt > 0;
+        boolean isWaiting = (bubble != null && bubble.waitingIn(s)) || autoWaiting;
+        String outcome = effectiveOutcomeTail(s.outcome, s.messages);
+        TaskState state = resolveTaskState(s.running, bubble != null && bubble.waitingIn(s),
+                autoWaiting, paused, s.interrupted, outcome, !s.messages.isEmpty(),
+                s.schedule != null || !s.later.isEmpty());
         return new ChatSummary(s.id, s.label(), s.backend, s.brainName(), Models.shownModel(s),
                 state, lastPreview(s), s.running, isWaiting, s.unread, s.pinned, s.archived,
                 s.incognito, s.updated, s.messages.size());
@@ -1427,11 +1605,13 @@ final class MayaChats {
 
     private static TaskInfo toTaskInfo(Context app, ChatHub h, Sessions.Session s) {
         Bubble bubble = bubble();
-        boolean isWaiting = bubble != null && bubble.waitingIn(s);
+        boolean hasCard = bubble != null && bubble.waitingIn(s);
+        boolean autoWaiting = !s.running && s.autoWaitAt > 0;
         boolean paused = isPaused(app);
-        List<MsgInput> inputs = toMsgInputs(new ArrayList<>(s.messages));
+        PauseKind pk = pauseKind(app);
+        List<MsgInput> inputs = tailMsgInputs(s.messages);
         String outcome = effectiveOutcome(s.outcome, inputs);
-        TaskState state = resolveTaskState(s.running, isWaiting, paused, s.interrupted,
+        TaskState state = resolveTaskState(s.running, hasCard, autoWaiting, paused, s.interrupted,
                 outcome, !s.messages.isEmpty(), s.schedule != null || !s.later.isEmpty());
         int cardCount = 0;
         if (bubble != null) {
@@ -1457,10 +1637,62 @@ final class MayaChats {
                 safeString(app, R.string.hub_interrupted),
                 "The task stopped because something went wrong.",
                 "Stopped before finishing.");
-        return new TaskInfo(s.id, s.label(), state, s.running, paused, s.interrupted,
-                currentStepText(s.running, isWaiting, s.status, inputs),
-                stepsDoneText(inputs), cardCount, s.brainName(), Models.shownModel(s),
+        String stepText = autoWaiting && !hasCard ? safeString(app, R.string.main_chat_waiting)
+                : currentStepText(s.running, hasCard, s.status, inputs);
+        return new TaskInfo(s.id, s.label(), state, s.running, paused, pk, s.interrupted,
+                stepText, stepsDoneText(inputs), cardCount, s.brainName(), Models.shownModel(s),
                 s.runStartedAt, elapsed, s.updated, fail == null ? "" : fail.reason);
+    }
+
+    /** Scans only back to the last USER message (or ranEnd) with no list copy. Main thread. */
+    private static String effectiveOutcomeTail(String runtimeOutcome, List<Sessions.Msg> msgs) {
+        if (runtimeOutcome != null && !runtimeOutcome.trim().isEmpty()) {
+            return runtimeOutcome.trim();
+        }
+        if (msgs == null || msgs.isEmpty()) return "";
+        boolean sawCutError = false;
+        for (int i = msgs.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = msgs.get(i);
+            if (m == null) continue;
+            if (m.kind == Bubble.Kind.USER) break;
+            if (m.kind == Bubble.Kind.STEP && !safe(m.ranEnd).isEmpty()) {
+                return m.ranEnd;
+            }
+            if (m.kind == Bubble.Kind.ERROR && m.cut) {
+                sawCutError = true;
+            }
+        }
+        return sawCutError ? "failed" : "";
+    }
+
+    /** Reads only the current turn's tail (messages after the last USER message), oldest first. Main thread. */
+    private static List<MsgInput> tailMsgInputs(List<Sessions.Msg> msgs) {
+        int n = msgs == null ? 0 : msgs.size();
+        if (n == 0) return Collections.emptyList();
+        int start = 0;
+        Set<Sessions.Msg> noteLines = null;
+        for (int i = n - 1; i >= 0; i--) {
+            Sessions.Msg m = msgs.get(i);
+            if (m != null && m.kind == Bubble.Kind.USER) {
+                if (m.noteLine != null) {
+                    noteLines = Collections.newSetFromMap(new IdentityHashMap<Sessions.Msg, Boolean>());
+                    noteLines.add(m.noteLine);
+                }
+                start = i + 1;
+                break;
+            }
+        }
+        int count = n - start;
+        if (count <= 0) return Collections.emptyList();
+        List<MsgInput> out = new ArrayList<>(count);
+        for (int i = start; i < n; i++) {
+            Sessions.Msg m = msgs.get(i);
+            if (m == null) continue;
+            out.add(new MsgInput(entryKind(m.kind), safe(m.text), m.cut, m.notDone,
+                    m.thought != null, noteLines != null && noteLines.contains(m),
+                    m.work != null && m.work.running, safe(m.ranEnd)));
+        }
+        return out;
     }
 
     private static List<MsgInput> toMsgInputs(List<Sessions.Msg> msgs) {
@@ -1507,10 +1739,11 @@ final class MayaChats {
     }
 
     private static String lastPreview(Sessions.Session s) {
-        List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
+        List<Sessions.Msg> msgs = s.messages;
         for (int i = msgs.size() - 1; i >= 0; i--) {
             Sessions.Msg m = msgs.get(i);
-            if ((m.kind == Bubble.Kind.MAYA || m.kind == Bubble.Kind.USER) && !safe(m.preview()).isEmpty()) {
+            if (m != null && (m.kind == Bubble.Kind.MAYA || m.kind == Bubble.Kind.USER)
+                    && !safe(m.preview()).isEmpty()) {
                 return m.preview().replace('\n', ' ').trim();
             }
         }
