@@ -7,6 +7,9 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.List;
 
@@ -225,6 +228,16 @@ public class LinuxAdbTest {
         File proc = tmp.newFolder("empty-proc");
         assertTrue(Linux.findMayaAdb(1000, proc).isEmpty());
         assertEquals(null, Linux.stopMayaAdb(1000, proc));
+    }
+
+    @Test
+    public void afterUpdateStopsMayaAdbNotARemovedLeftoverMethod() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/Background.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/Background.java");
+        String src = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+        assertFalse("the leftover method was removed; afterUpdate must call stopMayaAdb",
+                src.contains("stopLeftoverAdbServer"));
+        assertTrue(src.contains("stopMayaAdb()"));
     }
 
     @Test

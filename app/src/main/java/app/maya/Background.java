@@ -942,7 +942,9 @@ final class Background {
         if (!setUp(c)) return;
         new Thread(() -> {
             synchronized (starting) {
-                Linux.stopLeftoverAdbServer(c);
+                // Only Maya's own leftover adb is stopped. If it cannot be stopped, do not start
+                // the helper (or later the AI's Linux); the person is told to restart the phone.
+                if (Linux.stopMayaAdb() != null) return;
                 if (!alive(c)) handOver(c);
             }
         }, "helper-handover").start();
