@@ -1,6 +1,5 @@
 package app.maya;
 
-import org.json.JSONObject;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -36,37 +35,37 @@ public class BrowserEnterTest {
 
     @Test
     public void appendBindsTheWholeFieldValueFromTheRead() throws Exception {
-        JSONObject first = read("hello world extra", "a@example", "msg", "body", "Send");
+        BrowserTools.FieldRead first = read("hello world extra", "a@example", "msg", "body", "Send");
         ScreenDecision.Screen page = ScreenDecision.browserPage("Mail", "https://mail.example/compose",
                 "compose", false);
         ScreenDecision.Bound bound = BrowserTools.boundFromFieldRead(first, page, "https://mail.example/compose",
                 "Send");
         assertEquals("hello world extra", bound.draft);
         assertEquals("a@example", bound.people);
-        JSONObject again = read("hello world extra", "a@example", "msg", "body", "Send");
+        BrowserTools.FieldRead again = read("hello world extra", "a@example", "msg", "body", "Send");
         assertNull(BrowserTools.refuseEnterRead(first, again, false, page, "https://mail.example/compose", bound));
     }
 
     @Test
     public void missingReplacedTouchedOrChangedDraftStopsEnter() throws Exception {
-        JSONObject first = read("hello", "", "msg", "body", "Send");
+        BrowserTools.FieldRead first = read("hello", "", "msg", "body", "Send");
         ScreenDecision.Screen page = ScreenDecision.browserPage("Notes", "https://notes.example", "", false);
         ScreenDecision.Bound bound = BrowserTools.boundFromFieldRead(first, page, "https://notes.example", "Send");
-        JSONObject missing = new JSONObject().put("missing", true);
         assertEquals(BrowserTools.PAGE_CHANGED,
-                BrowserTools.refuseEnterRead(first, missing, false, page, "https://notes.example", bound));
-        JSONObject replaced = new JSONObject().put("replaced", true).put("missing", true);
+                BrowserTools.refuseEnterRead(first, BrowserTools.FieldRead.missing(), false, page,
+                        "https://notes.example", bound));
         assertEquals(BrowserTools.PAGE_CHANGED,
-                BrowserTools.refuseEnterRead(first, replaced, false, page, "https://notes.example", bound));
+                BrowserTools.refuseEnterRead(first, BrowserTools.FieldRead.replaced(), false, page,
+                        "https://notes.example", bound));
         assertEquals(BrowserTools.PAGE_CHANGED,
                 BrowserTools.refuseEnterRead(first, first, true, page, "https://notes.example", bound));
-        JSONObject edited = read("hello there", "", "msg", "body", "Send");
+        BrowserTools.FieldRead edited = read("hello there", "", "msg", "body", "Send");
         assertEquals(BrowserTools.PAGE_CHANGED,
                 BrowserTools.refuseEnterRead(first, edited, false, page, "https://notes.example", bound));
-        JSONObject otherTo = read("hello", "b@example", "msg", "body", "Send");
+        BrowserTools.FieldRead otherTo = read("hello", "b@example", "msg", "body", "Send");
         assertEquals(BrowserTools.PAGE_CHANGED,
                 BrowserTools.refuseEnterRead(first, otherTo, false, page, "https://notes.example", bound));
-        JSONObject otherSubmit = read("hello", "", "msg", "body", "Place order");
+        BrowserTools.FieldRead otherSubmit = read("hello", "", "msg", "body", "Place order");
         assertEquals(BrowserTools.PAGE_CHANGED,
                 BrowserTools.refuseEnterRead(first, otherSubmit, false, page, "https://notes.example", bound));
     }
@@ -122,15 +121,9 @@ public class BrowserEnterTest {
         assertFalse(a.ok);
     }
 
-    private static JSONObject read(String value, String to, String ids, String form, String submit) throws Exception {
-        return new JSONObject()
-                .put("ok", true)
-                .put("value", value)
-                .put("to", to)
-                .put("ids", ids)
-                .put("label", "body")
-                .put("form", form)
-                .put("submitLabel", submit);
+    private static BrowserTools.FieldRead read(String value, String to, String ids, String form, String submit) {
+        return new BrowserTools.FieldRead(false, false, false, false, false, false, false, false,
+                value, to, ids, "body", form, submit);
     }
 
     private static Path browserJs() {

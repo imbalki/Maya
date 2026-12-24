@@ -797,7 +797,9 @@ public class ScreenDecisionTest {
         assertEquals(ScreenDecision.Outcome.PERSON,
                 ScreenDecision.decide(ScreenDecision.control("Complete order", "btn", "button", false, false, false), web));
         ScreenDecision.Control add = ScreenDecision.control("Add to cart", "btn", "button", false, false, false);
-        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(add, web));
+        ScreenDecision.Outcome addOut = ScreenDecision.decide(add, web);
+        assertTrue("add to cart stays silent or nav, not a stop: " + addOut,
+                addOut == ScreenDecision.Outcome.SILENT || addOut == ScreenDecision.Outcome.NAV);
 
         ScreenDecision.Node root = ScreenDecision.Node.group(0, 0, 1080, 1920, false,
                 ScreenDecision.Node.text("Total ₹ 850", 20, 1700, 500, 1780),

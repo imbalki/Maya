@@ -358,27 +358,27 @@ final class BrowserTools {
                 + (f.optString("label").isEmpty() ? "" : " “" + f.optString("label") + "”") + ".";
         if (!submit) return result;
         // Enter in a search box only searches; in a message box or a form sent by a risky button it sends
-        JSONObject read0 = fieldRead(key, ref);
-        if (read0.optBoolean("missing") || read0.optBoolean("replaced")) {
+        FieldRead read0 = fieldRead(key, ref);
+        if (read0.missing || read0.replaced) {
             return result + " " + PAGE_CHANGED;
         }
         String[] before = Browser.page(key);
         String pageUrl = before == null ? "" : before[0];
         String pageTitle = before == null ? "" : before[1];
-        String sendLabel = read0.optString("submitLabel", f.optString("submitLabel", ""));
-        String formBits = read0.optString("form", f.optString("form", ""));
-        boolean payForm = read0.has("payForm") ? read0.optBoolean("payForm") : f.optBoolean("payForm");
-        boolean deleteForm = read0.has("deleteForm") ? read0.optBoolean("deleteForm") : f.optBoolean("deleteForm");
-        String whole = read0.optString("value", "");
+        String sendLabel = !read0.submitLabel.isEmpty() ? read0.submitLabel : f.optString("submitLabel", "");
+        String formBits = !read0.form.isEmpty() ? read0.form : f.optString("form", "");
+        boolean payForm = read0.hasPayForm ? read0.payForm : f.optBoolean("payForm");
+        boolean deleteForm = read0.hasDeleteForm ? read0.deleteForm : f.optBoolean("deleteForm");
+        String whole = read0.value;
         if (whole.isEmpty()) whole = text;
         ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, formBits, payForm, deleteForm);
-        SafetyMode.Kept kept = (read0.optBoolean("search") || f.optBoolean("search")) ? null
+        SafetyMode.Kept kept = (read0.search || f.optBoolean("search")) ? null
                 : SafetyMode.browserKeptSubmit(sendLabel, formBits, pageUrl, payForm, deleteForm);
-        if (kept != null || !(read0.optBoolean("search") || f.optBoolean("search"))) {
-            kept = keepWithPage(kept, sendLabel, read0.optString("ids", f.optString("ids", "")), page);
+        if (kept != null || !(read0.search || f.optBoolean("search"))) {
+            kept = keepWithPage(kept, sendLabel, !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""), page);
         }
-        boolean risky = !(read0.optBoolean("search") || f.optBoolean("search"))
-                && (read0.optBoolean("multiline") || f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
+        boolean risky = !(read0.search || f.optBoolean("search"))
+                && (read0.multiline || f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
         ScreenDecision.Bound bound = boundFromFieldRead(read0, page, pageUrl, sendLabel);
@@ -839,33 +839,80 @@ final class BrowserTools {
                 pageUrl == null ? "" : pageUrl, people, d, pageUrl == null ? "" : pageUrl, shop, true);
     }
 
-    static ScreenDecision.Bound boundFromFieldRead(JSONObject read, ScreenDecision.Screen page, String pageUrl,
-                                                   String sendLabel) {
-        JSONObject t = new JSONObject();
-        try {
-            t.put("label", sendLabel == null || sendLabel.isEmpty()
-                    ? (read == null ? "" : read.optString("submitLabel", "")) : sendLabel);
-            t.put("ids", read == null ? "" : read.optString("ids", ""));
-            t.put("submits", true);
-            t.put("to", read == null ? "" : read.optString("to", ""));
-        } catch (JSONException ignored) {
+    /**
+     * Plain snapshot of a field. Production fills it from {@code __maya.fieldRead}; tests construct
+     * it without {@code org.json.JSONObject}, whose Android stubs return null from {@code put}.
+     */
+    static final class FieldRead {
+        final boolean missing, replaced, search, payForm, deleteForm, hasPayForm, hasDeleteForm, multiline;
+        final String value, to, ids, label, form, submitLabel;
+
+        FieldRead(boolean missing, boolean replaced, boolean search, boolean payForm, boolean deleteForm,
+                  boolean hasPayForm, boolean hasDeleteForm, boolean multiline,
+                  String value, String to, String ids, String label, String form, String submitLabel) {
+            this.missing = missing;
+            this.replaced = replaced;
+            this.search = search;
+            this.payForm = payForm;
+            this.deleteForm = deleteForm;
+            this.hasPayForm = hasPayForm;
+            this.hasDeleteForm = hasDeleteForm;
+            this.multiline = multiline;
+            this.value = value == null ? "" : value;
+            this.to = to == null ? "" : to;
+            this.ids = ids == null ? "" : ids;
+            this.label = label == null ? "" : label;
+            this.form = form == null ? "" : form;
+            this.submitLabel = submitLabel == null ? "" : submitLabel;
         }
-        String value = read == null ? "" : read.optString("value", "");
-        return boundOf(t, page, pageUrl, value);
+
+        static FieldRead missing() {
+            return new FieldRead(true, false, false, false, false, false, false, false,
+                    "", "", "", "", "", "");
+        }
+
+        static FieldRead replaced() {
+            return new FieldRead(true, true, false, false, false, false, false, false,
+                    "", "", "", "", "", "");
+        }
+
+        static FieldRead of(JSONObject o) {
+            if (o == null) return missing();
+            boolean miss = o.optBoolean("missing");
+            boolean repl = o.optBoolean("replaced");
+            if (miss || repl) {
+                return new FieldRead(miss, repl, false, false, false, false, false, false,
+                        "", "", "", "", "", "");
+            }
+            return new FieldRead(false, false, o.optBoolean("search"), o.optBoolean("payForm"),
+                    o.optBoolean("deleteForm"), o.has("payForm"), o.has("deleteForm"),
+                    o.optBoolean("multiline"), o.optString("value", ""), o.optString("to", ""),
+                    o.optString("ids", ""), o.optString("label", ""), o.optString("form", ""),
+                    o.optString("submitLabel", ""));
+        }
     }
 
-    private static JSONObject fieldRead(String key, int ref) {
+    static ScreenDecision.Bound boundFromFieldRead(FieldRead read, ScreenDecision.Screen page, String pageUrl,
+                                                   String sendLabel) {
+        String label = sendLabel == null || sendLabel.isEmpty()
+                ? (read == null ? "" : read.submitLabel) : sendLabel;
+        String ids = read == null ? "" : read.ids;
+        String people = read == null ? "" : read.to;
+        String value = read == null ? "" : read.value;
+        ScreenDecision.Control ctl = ScreenDecision.control(label, ids, "enter", false, false, true);
+        boolean shop = page != null && (page.place == ScreenDecision.Place.SHOP
+                || page.place == ScreenDecision.Place.PAYING);
+        return ScreenDecision.boundWithText(ctl, page, ScreenDecision.buttonKey(pageUrl, label),
+                pageUrl == null ? "" : pageUrl, people, value, pageUrl == null ? "" : pageUrl, shop, true);
+    }
+
+    private static FieldRead fieldRead(String key, int ref) {
         try {
             Object o = Browser.eval(key, "__maya.fieldRead(" + ref + ")");
-            if (o instanceof JSONObject) return (JSONObject) o;
+            if (o instanceof JSONObject) return FieldRead.of((JSONObject) o);
         } catch (Exception ignored) {
         }
-        JSONObject missing = new JSONObject();
-        try {
-            missing.put("missing", true);
-        } catch (JSONException ignored) {
-        }
-        return missing;
+        return FieldRead.missing();
     }
 
     private String lookAgainBrowser(String key, int ref, ScreenDecision.Bound bound) throws Exception {
@@ -883,17 +930,17 @@ final class BrowserTools {
         return ScreenDecision.refuseIfChanged(bound, fresh, PAGE_CHANGED);
     }
 
-    private String lookAgainEnter(String key, int ref, JSONObject first, ScreenDecision.Bound bound) throws Exception {
+    private String lookAgainEnter(String key, int ref, FieldRead first, ScreenDecision.Bound bound) throws Exception {
         if (bound == null) return null;
         boolean touched = Browser.takeTouched(key);
-        JSONObject again = fieldRead(key, ref);
+        FieldRead again = fieldRead(key, ref);
         String[] now = Browser.page(key);
         String pageUrl = now == null ? "" : now[0];
         String pageTitle = now == null ? "" : now[1];
-        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl,
-                again.optString("form", first.optString("form", "")),
-                again.optBoolean("payForm", first.optBoolean("payForm")),
-                again.optBoolean("deleteForm", first.optBoolean("deleteForm")));
+        String form = !again.form.isEmpty() ? again.form : (first == null ? "" : first.form);
+        boolean payForm = again.hasPayForm ? again.payForm : first != null && first.payForm;
+        boolean deleteForm = again.hasDeleteForm ? again.deleteForm : first != null && first.deleteForm;
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, form, payForm, deleteForm);
         return refuseEnterRead(first, again, touched, page, pageUrl, bound);
     }
 
@@ -901,22 +948,20 @@ final class BrowserTools {
      * Both sides of the Enter comparison come from non-mutating field reads. A missing or replaced
      * field, a live-view touch, or a change of value/recipients/submit/form means Maya does not press.
      */
-    static String refuseEnterRead(JSONObject first, JSONObject again, boolean touched,
+    static String refuseEnterRead(FieldRead first, FieldRead again, boolean touched,
                                   ScreenDecision.Screen page, String pageUrl, ScreenDecision.Bound judged) {
         if (touched) return PAGE_CHANGED;
-        if (again == null || again.optBoolean("missing") || again.optBoolean("replaced")) return PAGE_CHANGED;
+        if (again == null || again.missing || again.replaced) return PAGE_CHANGED;
         if (first != null && !sameFieldRead(first, again)) return PAGE_CHANGED;
-        ScreenDecision.Bound fresh = boundFromFieldRead(again, page, pageUrl, again.optString("submitLabel", ""));
+        ScreenDecision.Bound fresh = boundFromFieldRead(again, page, pageUrl, again.submitLabel);
         return ScreenDecision.refuseIfChanged(judged, fresh, PAGE_CHANGED);
     }
 
-    static boolean sameFieldRead(JSONObject a, JSONObject b) {
+    static boolean sameFieldRead(FieldRead a, FieldRead b) {
         if (a == null || b == null) return false;
-        if (b.optBoolean("missing") || b.optBoolean("replaced")) return false;
-        return a.optString("ids", "").equals(b.optString("ids", ""))
-                && a.optString("label", "").equals(b.optString("label", ""))
-                && a.optString("form", "").equals(b.optString("form", ""))
-                && a.optString("submitLabel", "").equals(b.optString("submitLabel", ""));
+        if (b.missing || b.replaced) return false;
+        return a.ids.equals(b.ids) && a.label.equals(b.label) && a.form.equals(b.form)
+                && a.submitLabel.equals(b.submitLabel);
     }
 
     private ScreenDecision.Screen pageOf(String key) {

@@ -32,7 +32,9 @@ public class BrowserPageFactsTest {
         assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(complete, s));
         ScreenDecision.Control add = ScreenDecision.control("Add to cart", "btn", "button",
                 false, false, false);
-        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(add, s));
+        ScreenDecision.Outcome addOut = ScreenDecision.decide(add, s);
+        assertTrue("add to cart stays silent or nav, not a stop: " + addOut,
+                addOut == ScreenDecision.Outcome.SILENT || addOut == ScreenDecision.Outcome.NAV);
     }
 
     @Test

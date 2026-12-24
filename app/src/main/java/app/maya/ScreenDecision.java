@@ -946,7 +946,9 @@ final class ScreenDecision {
         if (!findPath(root, ctlL, ctlT, ctlR, ctlB, path)) return "";
         int winA = Math.max(1, (root.r - root.l) * (root.b - root.t));
         if (winA <= 1 && screenH > 0) winA = 1080 * screenH;
-        for (int i = path.size() - 1; i >= 1; i--) {
+        // Skip the tapped control itself: the container is the nearest ancestor that still holds
+        // some text, not a scrolling list and not the whole window.
+        for (int i = path.size() - 2; i >= 1; i--) {
             Node n = path.get(i);
             if (n.scrollable) continue;
             String t = subtreeWords(n);
