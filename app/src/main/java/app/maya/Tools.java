@@ -2575,16 +2575,15 @@ final class Tools {
         ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp);
         ScreenDecision.Screen scr = screenFor(n, ctl, shop);
         String people = "", draft = "", posted = "";
-        if (shop || browser || ScreenDecision.canCommit(ctl) || ScreenDecision.paysBuysPlaces(ctl)) {
-            String who = titleOnScreen();
-            String mail = singleMailTo();
-            people = mail != null && !mail.isEmpty() ? mail : (who == null ? "" : who);
-            String d = focusedDraft();
-            draft = d == null ? "" : d;
-            String title = windowTitle();
-            posted = title == null ? "" : title;
-        }
-        return ScreenDecision.Bound.of(ctl, scr, sameButton(n), pkg == null ? "" : pkg, people, draft, posted);
+        String who = titleOnScreen();
+        String mail = singleMailTo();
+        people = mail != null && !mail.isEmpty() ? mail : (who == null ? "" : who);
+        String d = focusedDraft();
+        draft = d == null ? "" : d;
+        String title = windowTitle();
+        posted = title == null ? "" : title;
+        return ScreenDecision.boundWithText(ctl, scr, sameButton(n), pkg == null ? "" : pkg,
+                people, draft, posted, shop, browser);
     }
 
     /**
@@ -4166,14 +4165,28 @@ final class Tools {
         Walk w = collectWalk(target);
         long left = w.overtime ? -1L
                 : (w.deadlineNs > 0 ? Math.max(1L, w.deadlineNs - System.nanoTime()) : ScreenDecision.WALK_BUDGET_NS);
+        Rect control = new Rect();
+        if (target != null) target.getBoundsInScreen(control);
+        int screenH = 0, screenW = 0;
+        try {
+            screenH = svc.getResources().getDisplayMetrics().heightPixels;
+            screenW = svc.getResources().getDisplayMetrics().widthPixels;
+        } catch (Exception ignored) {
+        }
+        String container = inlineContainerText(target, screenW, screenH);
+        boolean containerOk = container != null && !container.isEmpty();
+        boolean mail = ScreenDecision.hasMailFields(w.edits);
+        ScreenDecision.Scene scene = ScreenDecision.sceneOf(ctl, control.left, control.top, control.right,
+                control.bottom, w.edits, containerOk ? container : "", containerOk, mail);
         ScreenDecision.Screen scr = ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
-                w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg), pkg);
+                w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg), pkg, scene);
         WALK_REUSE.set(new WalkReuse(target, ctl, shop, scr));
         return scr;
     }
 
     private static final class Walk {
         final List<ScreenDecision.Snippet> snippets = new ArrayList<>();
+        final List<ScreenDecision.EditBox> edits = new ArrayList<>();
         boolean partMissing;
         boolean overtime;
         int visits;
@@ -4273,19 +4286,18 @@ final class Tools {
         CharSequence d = node.getContentDescription(), h = node.getHintText();
         String words = ScreenDecision.nodeText(t == null ? null : t.toString(), d == null ? null : d.toString(),
                 h == null ? null : h.toString(), node.getViewIdResourceName());
+        if (node.isEditable()) {
+            CharSequence et = node.getText();
+            String kind = ScreenDecision.editKind(et == null ? "" : et.toString(), node.getViewIdResourceName(),
+                    h == null ? "" : h.toString());
+            w.edits.add(new ScreenDecision.EditBox(et == null ? "" : et.toString(), kind,
+                    r.left, r.top, r.right, r.bottom, true));
+        }
         if (!words.isEmpty()) {
-            int band = forceBand >= 0 ? forceBand : ScreenDecision.bandOf(r.left, r.top, r.right, r.bottom,
-                    control.left, control.top, control.right, control.bottom, screenH);
-            boolean take = forceBand >= 0
-                    || forceBand == -1
-                    || (forceBand == -2 && (band == ScreenDecision.BAND_AROUND || band == ScreenDecision.BAND_BOTTOM))
-                    || (forceBand == -3 && band == ScreenDecision.BAND_REST);
-            if (take) {
-                boolean sheet = forceBand == ScreenDecision.BAND_DIALOG
-                        || ScreenDecision.sheetNode(words, node.getViewIdResourceName(), node.isClickable(),
-                        node.isEditable(), r.left, r.top, r.right, r.bottom, screenH, sheetHere);
-                w.snippets.add(new ScreenDecision.Snippet(words, depth, band, false, sheet));
-            }
+            ScreenDecision.Snippet snip = ScreenDecision.snippetFromBounds(words, node.getViewIdResourceName(),
+                    node.isClickable(), node.isEditable(), false, r.left, r.top, r.right, r.bottom, depth,
+                    forceBand, control.left, control.top, control.right, control.bottom, screenH, sheetHere);
+            if (snip != null) w.snippets.add(snip);
         }
         if (depth > ScreenDecision.MAX_DEPTH) return;
         for (int i = 0; i < node.getChildCount(); i++) {
@@ -4295,6 +4307,46 @@ final class Tools {
             }
             collectSnippets(node.getChild(i), w, depth + 1, forceBand, control, screenH, sheetHere);
         }
+    }
+
+    /**
+     * Nearest ancestor that holds the control and some text, but not a scrolling list or the whole window.
+     */
+    private String inlineContainerText(AccessibilityNodeInfo target, int screenW, int screenH) {
+        if (target == null) return "";
+        Rect win = new Rect(0, 0, screenW > 0 ? screenW : 1080, screenH > 0 ? screenH : 1920);
+        int winA = Math.max(1, win.width() * win.height());
+        AccessibilityNodeInfo p = target.getParent();
+        while (p != null) {
+            Rect pr = new Rect();
+            p.getBoundsInScreen(pr);
+            int a = Math.max(0, pr.width()) * Math.max(0, pr.height());
+            boolean whole = a >= (winA * 9) / 10;
+            boolean scroll = p.isScrollable();
+            String text = subtreeNodeText(p, 0);
+            if (ScreenDecision.isConfirmContainer(scroll, whole, text.length() > 0)) return text;
+            AccessibilityNodeInfo next = p.getParent();
+            p = next;
+        }
+        return "";
+    }
+
+    private static String subtreeNodeText(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 8) return "";
+        StringBuilder b = new StringBuilder();
+        CharSequence t = n.isEditable() ? null : n.getText();
+        CharSequence d = n.getContentDescription();
+        String words = ScreenDecision.nodeText(t == null ? null : t.toString(), d == null ? null : d.toString(),
+                null, n.getViewIdResourceName());
+        if (!words.isEmpty()) b.append(words);
+        int cap = Math.min(n.getChildCount(), 12);
+        for (int i = 0; i < cap; i++) {
+            String c = subtreeNodeText(n.getChild(i), depth + 1);
+            if (c.isEmpty()) continue;
+            if (b.length() > 0) b.append('\n');
+            b.append(c);
+        }
+        return b.toString();
     }
 
     /** The front application's window title, else the conversation title on screen. */

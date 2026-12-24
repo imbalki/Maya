@@ -322,6 +322,7 @@ final class ScreenDecision {
         final String title, text, url, form;
         final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns, deleteSigns;
         final boolean cutShort, dialog, payCoherent, priceNear, browserPage, accountDelete;
+        final boolean totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown;
         final Place place;
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
@@ -341,6 +342,16 @@ final class ScreenDecision {
                boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
                boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
                boolean browserPage, boolean accountDelete) {
+            this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
+                    deleteSigns, cutShort, dialog, place, payCoherent, priceNear, browserPage, accountDelete,
+                    false, false, false, false, false, false);
+        }
+
+        Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
+               boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
+               boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
+               boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
@@ -358,6 +369,12 @@ final class ScreenDecision {
             this.priceNear = priceNear;
             this.browserPage = browserPage;
             this.accountDelete = accountDelete;
+            this.totalNear = totalNear;
+            this.composerSend = composerSend;
+            this.hasMessageBox = hasMessageBox;
+            this.amountOnScreen = amountOnScreen;
+            this.inlineDelete = inlineDelete;
+            this.placeOrderShown = placeOrderShown;
         }
     }
 
@@ -388,6 +405,97 @@ final class ScreenDecision {
             this.band = band;
             this.written = written;
             this.sheet = sheet;
+        }
+    }
+
+    /** An editable box on the screen, for composer Send and mail compose. */
+    static final class EditBox {
+        final String text, kind;
+        final int l, t, r, b;
+        final boolean editable;
+
+        EditBox(String text, String kind, int l, int t, int r, int b, boolean editable) {
+            this.text = text == null ? "" : text;
+            this.kind = kind == null ? "other" : kind;
+            this.l = l;
+            this.t = t;
+            this.r = r;
+            this.b = b;
+            this.editable = editable;
+        }
+    }
+
+    /**
+     * Facts about the tapped control that the walk itself produces: composer Send, a message box,
+     * and a small same-window delete confirmation.
+     */
+    static final class Scene {
+        static final Scene NONE = new Scene(false, false, false, "");
+        final boolean composerSend, hasMessageBox, inlineDelete;
+        final String containerText;
+
+        Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText) {
+            this.composerSend = composerSend;
+            this.hasMessageBox = hasMessageBox;
+            this.inlineDelete = inlineDelete;
+            this.containerText = containerText == null ? "" : containerText;
+        }
+    }
+
+    /**
+     * A visible node for the production walk. Tests and the phone both feed this; Tools converts
+     * accessibility nodes into it so the decision never uses a test-only copy of the geometry.
+     */
+    static final class Node {
+        final String words, viewId;
+        final int l, t, r, b;
+        final boolean clickable, editable, written, scrollable, dialog;
+        final List<Node> kids;
+
+        Node(String words, String viewId, int l, int t, int r, int b, boolean clickable, boolean editable,
+             boolean written, boolean scrollable, boolean dialog, List<Node> kids) {
+            this.words = words == null ? "" : words;
+            this.viewId = viewId == null ? "" : viewId;
+            this.l = l;
+            this.t = t;
+            this.r = r;
+            this.b = b;
+            this.clickable = clickable;
+            this.editable = editable;
+            this.written = written;
+            this.scrollable = scrollable;
+            this.dialog = dialog;
+            this.kids = kids == null ? Collections.emptyList() : kids;
+        }
+
+        static Node text(String words, int l, int t, int r, int b) {
+            return new Node(words, "", l, t, r, b, false, false, false, false, false, null);
+        }
+
+        static Node text(String words, String viewId, int l, int t, int r, int b) {
+            return new Node(words, viewId, l, t, r, b, false, false, false, false, false, null);
+        }
+
+        static Node button(String words, int l, int t, int r, int b) {
+            return new Node(words, "", l, t, r, b, true, false, false, false, false, null);
+        }
+
+        static Node edit(String words, int l, int t, int r, int b) {
+            return new Node(words, "", l, t, r, b, false, true, true, false, false, null);
+        }
+
+        static Node pin(String words, String viewId, int l, int t, int r, int b) {
+            return new Node(words, viewId, l, t, r, b, false, true, false, false, false, null);
+        }
+
+        static Node group(int l, int t, int r, int b, boolean scrollable, Node... kids) {
+            return new Node("", "", l, t, r, b, false, false, false, scrollable, false,
+                    kids == null ? null : java.util.Arrays.asList(kids));
+        }
+
+        static Node dialog(Node... kids) {
+            return new Node("", "", 80, 400, 1000, 900, false, false, false, false, true,
+                    kids == null ? null : java.util.Arrays.asList(kids));
         }
     }
 
@@ -493,6 +601,15 @@ final class ScreenDecision {
     static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
                          boolean payForm, boolean deleteForm, Control control, boolean partMissing,
                          long budgetNanos, boolean browserPage, boolean messaging, String pkg) {
+        return gather(title, snippets, url, form, shopOrPayApp, payForm, deleteForm, control, partMissing,
+                budgetNanos, browserPage, messaging, pkg, Scene.NONE);
+    }
+
+    static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
+                         boolean payForm, boolean deleteForm, Control control, boolean partMissing,
+                         long budgetNanos, boolean browserPage, boolean messaging, String pkg, Scene scene) {
+        if (scene == null) scene = Scene.NONE;
+        boolean composerSend = messaging && scene.composerSend;
         long started = System.nanoTime();
         boolean cutShort = partMissing;
         StringBuilder text = new StringBuilder();
@@ -507,7 +624,10 @@ final class ScreenDecision {
         boolean dialog = false;
         boolean payCoherent = payForm;
         boolean priceNear = false;
-        if (!messaging) {
+        boolean totalNear = false;
+        boolean amountOnScreen = false;
+        boolean placeOrderShown = false;
+        if (!messaging || !composerSend) {
             pay = payForm || paymentSigns(prefix);
             addr = addressSigns(prefix);
             del = deleteForm || deleteSigns(prefix);
@@ -515,10 +635,14 @@ final class ScreenDecision {
             checkout = checkoutPage(url, title, prefix);
             payCoherent = payForm || coherentPay(prefix);
             priceNear = priceAmount(prefix);
+            totalNear = totalAmount(prefix);
+            amountOnScreen = priceAmount(prefix);
+            placeOrderShown = placesOrderWords(prefix);
         }
         boolean payDialog = false, payAround = false, payBottom = false;
         boolean priceAround = false, priceBottom = false;
-        boolean commit = control != null && (canCommit(control) || paysBuysPlaces(control));
+        boolean totalAround = false, totalBottom = false, totalDialog = false;
+        boolean commit = control != null && (canCommit(control) || paysBuysPlaces(control) || placesOrder(control));
         boolean confirmDel = control != null && isDeleteConfirm(control);
 
         List<Snippet> ordered = budgetNanos == 0L ? Collections.emptyList() : order(snippets);
@@ -548,34 +672,41 @@ final class ScreenDecision {
             }
             text.append(s.words.length() <= room ? s.words : s.words.substring(0, room));
             if (s.words.length() > room) cutShort = true;
-            boolean useSigns = signsFromSnippet(s, messaging);
+            boolean useSigns = signsFromSnippet(s, messaging, composerSend);
             boolean thisPay = useSigns && paymentSigns(s.words);
             boolean thisCoherent = useSigns && coherentPay(s.words);
             boolean thisPrice = useSigns && priceAmount(s.words);
+            boolean thisTotal = useSigns && totalAmount(s.words);
             if (useSigns) {
                 pay = pay || thisPay;
                 addr = addr || addressSigns(s.words);
                 del = del || deleteSigns(s.words);
                 accountDel = accountDel || accountDeleteSigns(s.words);
                 checkout = checkout || checkoutPage(url, title, prefix + "\n" + text);
+                amountOnScreen = amountOnScreen || thisPrice;
+                placeOrderShown = placeOrderShown || placesOrderWords(s.words);
             }
             if (s.band == BAND_DIALOG || (messaging && s.sheet)) {
                 payDialog = payDialog || thisCoherent || thisPay || thisPrice;
                 priceAround = priceAround || thisPrice;
+                totalDialog = totalDialog || thisTotal;
                 if (thisCoherent || thisPay || thisPrice) payCoherent = true;
             } else if (s.band == BAND_AROUND) {
                 payAround = payAround || thisCoherent;
                 priceAround = priceAround || thisPrice || thisCoherent;
+                totalAround = totalAround || thisTotal;
                 if (thisCoherent) payCoherent = true;
             } else if (s.band == BAND_BOTTOM) {
                 payBottom = payBottom || thisCoherent;
                 priceBottom = priceBottom || thisPrice;
+                totalBottom = totalBottom || thisTotal;
                 if (thisCoherent) payCoherent = true;
             }
             priceNear = priceNear || priceAround || priceBottom || payAround;
+            totalNear = totalNear || totalDialog || totalAround || totalBottom;
             payCoherent = payCoherent || payDialog || payBottom;
             if (commit && payCoherent) break;
-            if (commit && priceNear && shopOrPayApp) break;
+            if (commit && (priceNear || totalNear) && shopOrPayApp) break;
             if (confirmDel && (del || accountDel)) break;
         }
         if (snippets != null && n < wordCount(snippets) && !(commit && payCoherent) && !(confirmDel && (del || accountDel))) {
@@ -586,20 +717,29 @@ final class ScreenDecision {
         Place place = placeOf(title, url, form, shopOrPayApp, payForm, payCoherent, checkout, browserPage, messaging,
                 pkg);
         if (cutShort && (place == Place.PAYING || place == Place.SHOP || browserPage)) readable = false;
+        boolean inlineDelete = scene.inlineDelete;
+        if (!inlineDelete && scene.containerText.length() > 0) {
+            inlineDelete = deleteSigns(scene.containerText) || accountDeleteSigns(scene.containerText);
+        }
         return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
-                place, payCoherent, priceNear, browserPage, accountDel);
+                place, payCoherent, priceNear, browserPage, accountDel, totalNear, composerSend, scene.hasMessageBox,
+                amountOnScreen, inlineDelete, placeOrderShown);
     }
 
     /**
-     * Typed field text is never a sign. In a messaging or mail app, chat bubbles are not signs.
-     * BAND_DIALOG (a separate window) still counts. BAND_BOTTOM / BAND_AROUND / a child of a
-     * lower-half panel count only for a real payment or delete sheet a bubble cannot fake by its
-     * words alone: payment view id, clickable pay label, UPI PIN field, or a large lower-half panel.
+     * Typed field text is never a sign. In a messaging or mail app, the composer's own Send ignores
+     * bubbles and quoted replies: BAND_DIALOG still counts, and BAND_BOTTOM / BAND_AROUND count only
+     * for a real payment or delete sheet. Every other committing control uses the ordinary signs.
      */
     static boolean signsFromSnippet(Snippet s, boolean messaging) {
+        return signsFromSnippet(s, messaging, true);
+    }
+
+    static boolean signsFromSnippet(Snippet s, boolean messaging, boolean composerSend) {
         if (s == null || s.written) return false;
         if (!messaging) return true;
         if (s.band == BAND_DIALOG) return true;
+        if (!composerSend) return true;
         return s.sheet;
     }
 
@@ -668,6 +808,184 @@ final class ScreenDecision {
     static boolean paysLabel(String words) {
         if (words == null || words.trim().isEmpty()) return false;
         return paysBuysPlaces(control(words.trim(), "", "button", false, false, false));
+    }
+
+    static int bandName(String band) {
+        if (band == null) return BAND_REST;
+        String b = band.trim().toLowerCase(Locale.ROOT);
+        if ("dialog".equals(b)) return BAND_DIALOG;
+        if ("around".equals(b)) return BAND_AROUND;
+        if ("bottom".equals(b)) return BAND_BOTTOM;
+        return BAND_REST;
+    }
+
+    /**
+     * One visible node as a snippet: the same band and sheet rules Tools uses on the phone.
+     */
+    static Snippet snippetFromBounds(String words, String viewId, boolean clickable, boolean editable,
+                                     boolean written, int l, int t, int r, int b, int depth, int forceBand,
+                                     int ctlL, int ctlT, int ctlR, int ctlB, int screenH, boolean onSheet) {
+        if (words == null || words.trim().isEmpty()) return null;
+        int band = forceBand >= 0 ? forceBand : bandOf(l, t, r, b, ctlL, ctlT, ctlR, ctlB, screenH);
+        boolean take = forceBand >= 0 || forceBand == -1
+                || (forceBand == -2 && (band == BAND_AROUND || band == BAND_BOTTOM))
+                || (forceBand == -3 && band == BAND_REST);
+        if (!take) return null;
+        boolean sheet = forceBand == BAND_DIALOG
+                || sheetNode(words, viewId, clickable, editable, l, t, r, b, screenH, onSheet);
+        return new Snippet(words, depth, band, written, sheet);
+    }
+
+    static boolean onSameRow(int aT, int aB, int bT, int bB) {
+        return aT < bB && bT < aB;
+    }
+
+    static boolean justAmount(String text) {
+        if (text == null) return false;
+        String t = text.trim();
+        if (t.isEmpty()) return false;
+        return JUST_AMOUNT.matcher(t).matches();
+    }
+
+    static boolean isSendLike(Control c) {
+        if (c == null) return false;
+        if (c.enter) return true;
+        if (c.words.isEmpty()) return false;
+        return SEND_LIKE.matcher(c.words).matches();
+    }
+
+    static boolean isConfirmContainer(boolean scrollable, boolean wholeWindow, boolean hasText) {
+        return hasText && !scrollable && !wholeWindow;
+    }
+
+    static Scene sceneOf(Control c, int ctlL, int ctlT, int ctlR, int ctlB, List<EditBox> edits,
+                         String containerText, boolean containerOk, boolean mailComposeFields) {
+        boolean hasBox = false, composer = false;
+        if (edits != null) {
+            for (int i = 0; i < edits.size(); i++) {
+                EditBox e = edits.get(i);
+                if (e == null || !e.editable) continue;
+                boolean message = !"recipient".equals(e.kind) && !"subject".equals(e.kind);
+                if (message) hasBox = true;
+                if (c != null && isSendLike(c) && onSameRow(ctlT, ctlB, e.t, e.b) && !justAmount(e.text)) {
+                    composer = true;
+                }
+            }
+        }
+        if (mailComposeFields && c != null && isSendLike(c)) composer = true;
+        boolean inline = containerOk && containerText != null
+                && (deleteSigns(containerText) || accountDeleteSigns(containerText));
+        return new Scene(composer, hasBox, inline, containerText);
+    }
+
+    /**
+     * Production walk from a node tree: phone Tools converts accessibility nodes into {@link Node},
+     * and tests start from the same tree the phone would give.
+     */
+    static Screen fromTree(String title, String url, String form, boolean shop, boolean payForm, boolean deleteForm,
+                           Control control, Node root, int ctlL, int ctlT, int ctlR, int ctlB, int screenH,
+                           boolean browserPage, boolean messaging, String pkg) {
+        List<Snippet> snips = new ArrayList<>();
+        List<EditBox> edits = new ArrayList<>();
+        if (root != null) {
+            collectTree(root, snips, edits, 0, root.dialog ? BAND_DIALOG : -1,
+                    ctlL, ctlT, ctlR, ctlB, screenH, false, root);
+        }
+        String container = nearestContainerText(root, ctlL, ctlT, ctlR, ctlB, screenH);
+        boolean containerOk = container != null && !container.isEmpty();
+        boolean mail = hasMailFields(edits);
+        Scene scene = sceneOf(control, ctlL, ctlT, ctlR, ctlB, edits, containerOk ? container : "",
+                containerOk, mail);
+        return gather(title, snips, url, form, shop, payForm, deleteForm, control, false, -1L,
+                browserPage, messaging, pkg, scene);
+    }
+
+    static boolean hasMailFields(List<EditBox> edits) {
+        if (edits == null) return false;
+        boolean rec = false, sub = false, body = false;
+        for (int i = 0; i < edits.size(); i++) {
+            EditBox e = edits.get(i);
+            if (e == null) continue;
+            if ("recipient".equals(e.kind)) rec = true;
+            else if ("subject".equals(e.kind)) sub = true;
+            else if ("body".equals(e.kind) || "message".equals(e.kind)) body = true;
+        }
+        return rec || sub || body;
+    }
+
+    static String editKind(String words, String viewId, String hint) {
+        String blob = ((words == null ? "" : words) + " " + (viewId == null ? "" : viewId)
+                + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
+        if (blob.contains("subject") || blob.contains("विषय") || blob.contains("பொருள்")) return "subject";
+        if (MAIL_TO_HINT.matcher(blob).find()) return "recipient";
+        return "message";
+    }
+
+    private static void collectTree(Node n, List<Snippet> snips, List<EditBox> edits, int depth, int forceBand,
+                                    int ctlL, int ctlT, int ctlR, int ctlB, int screenH, boolean onSheet, Node root) {
+        if (n == null) return;
+        int bandForce = n.dialog ? BAND_DIALOG : forceBand;
+        boolean sheetHere = onSheet || largeLowerSheet(n.l, n.t, n.r, n.b, screenH);
+        if (n.editable) {
+            String kind = editKind(n.words, n.viewId, "");
+            edits.add(new EditBox(n.words, kind, n.l, n.t, n.r, n.b, true));
+        }
+        Snippet s = snippetFromBounds(n.words, n.viewId, n.clickable, n.editable, n.written,
+                n.l, n.t, n.r, n.b, depth, bandForce, ctlL, ctlT, ctlR, ctlB, screenH, sheetHere);
+        if (s != null) snips.add(s);
+        if (depth > MAX_DEPTH) return;
+        for (int i = 0; i < n.kids.size(); i++) {
+            collectTree(n.kids.get(i), snips, edits, depth + 1, bandForce, ctlL, ctlT, ctlR, ctlB,
+                    screenH, sheetHere, root);
+        }
+    }
+
+    static String nearestContainerText(Node root, int ctlL, int ctlT, int ctlR, int ctlB, int screenH) {
+        if (root == null) return "";
+        List<Node> path = new ArrayList<>();
+        if (!findPath(root, ctlL, ctlT, ctlR, ctlB, path)) return "";
+        int winA = Math.max(1, (root.r - root.l) * (root.b - root.t));
+        if (winA <= 1 && screenH > 0) winA = 1080 * screenH;
+        for (int i = path.size() - 1; i >= 1; i--) {
+            Node n = path.get(i);
+            if (n.scrollable) continue;
+            String t = subtreeWords(n);
+            if (t.isEmpty()) continue;
+            int a = Math.max(0, n.r - n.l) * Math.max(0, n.b - n.t);
+            if (a >= (winA * 9) / 10) continue;
+            if (isConfirmContainer(n.scrollable, false, true)) return t;
+        }
+        return "";
+    }
+
+    private static boolean findPath(Node n, int ctlL, int ctlT, int ctlR, int ctlB, List<Node> path) {
+        if (n == null) return false;
+        path.add(n);
+        int cx = (ctlL + ctlR) / 2, cy = (ctlT + ctlB) / 2;
+        boolean here = n.l == ctlL && n.t == ctlT && n.r == ctlR && n.b == ctlB;
+        boolean inside = cx >= n.l && cx < n.r && cy >= n.t && cy < n.b;
+        if (here) return true;
+        for (int i = 0; i < n.kids.size(); i++) {
+            if (findPath(n.kids.get(i), ctlL, ctlT, ctlR, ctlB, path)) return true;
+        }
+        if (inside && n.kids.isEmpty()) return true;
+        path.remove(path.size() - 1);
+        return false;
+    }
+
+    private static String subtreeWords(Node n) {
+        StringBuilder b = new StringBuilder();
+        collectWords(n, b, 0);
+        return b.toString();
+    }
+
+    private static void collectWords(Node n, StringBuilder b, int depth) {
+        if (n == null || depth > MAX_DEPTH) return;
+        if (n.words != null && !n.words.trim().isEmpty()) {
+            if (b.length() > 0) b.append('\n');
+            b.append(n.words.trim());
+        }
+        for (int i = 0; i < n.kids.size(); i++) collectWords(n.kids.get(i), b, depth + 1);
     }
 
     static String idLastSegment(String viewId) {
@@ -744,27 +1062,39 @@ final class ScreenDecision {
     static Screen browserPage(String pageTitle, String url, String form, boolean payForm, boolean deleteForm,
                               List<String> body, boolean cutShort, boolean partMissing) {
         List<Snippet> snips = new ArrayList<>();
-        if (form != null && !form.trim().isEmpty()) {
-            snips.add(new Snippet(form.trim(), 0, BAND_AROUND));
-        }
         if (body != null) {
             for (String t : body) {
                 if (t == null || t.trim().isEmpty()) continue;
                 snips.add(new Snippet(t.trim(), 0, BAND_REST));
             }
         }
+        return browserPageSnippets(pageTitle, url, form, payForm, deleteForm, snips, cutShort, partMissing);
+    }
+
+    /**
+     * Browser page facts with each text already tagged by {@code pageFacts} as dialog, around, bottom or rest.
+     */
+    static Screen browserPageSnippets(String pageTitle, String url, String form, boolean payForm, boolean deleteForm,
+                                      List<Snippet> body, boolean cutShort, boolean partMissing) {
+        List<Snippet> snips = new ArrayList<>();
+        if (form != null && !form.trim().isEmpty()) {
+            snips.add(new Snippet(form.trim(), 0, BAND_AROUND));
+        }
+        if (body != null) snips.addAll(body);
         boolean shop = payForm || shopOrPayPkg(url) || checkoutPage(url, pageTitle,
                 (url == null ? "" : url) + " " + (form == null ? "" : form));
         Screen s = gather(pageTitle, snips, url, form, shop, payForm, deleteForm, null, partMissing, -1L, true);
         if (cutShort && !s.cutShort) {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, false, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog, s.place, s.payCoherent,
-                    s.priceNear, true, s.accountDelete);
+                    s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
+                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown);
         }
         if (!s.browserPage) {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, s.readable, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, s.cutShort, s.dialog, s.place, s.payCoherent,
-                    s.priceNear, true, s.accountDelete);
+                    s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
+                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown);
         }
         return s;
     }
@@ -796,7 +1126,7 @@ final class ScreenDecision {
 
     static Outcome decide(Control c, Screen s) {
         if (c == null) return Outcome.PERSON;
-        if (paysBuysPlaces(c)) return Outcome.PERSON;
+        if (placesOrder(c) || paysBuysPlaces(c)) return Outcome.PERSON;
         if (s == null) return canCommit(c) || unknownControl(c) ? Outcome.PERSON : Outcome.SILENT;
         if (c.search) return isPayingNav(c) || isNav(c) ? Outcome.NAV : Outcome.SILENT;
         Place place = s.place == null ? Place.ORDINARY : s.place;
@@ -806,7 +1136,8 @@ final class ScreenDecision {
 
         if (unread && (place == Place.PAYING || place == Place.SHOP || s.browserPage)) {
             if (place == Place.PAYING) {
-                return isPayingNav(c) ? Outcome.NAV : Outcome.PERSON;
+                if (isPayingNav(c) || addressStepAllowed(c, s)) return Outcome.NAV;
+                return Outcome.PERSON;
             }
             if (commit || unknown) return Outcome.PERSON;
             if (isShopBrowse(c) || isPayingNav(c) || isNav(c)) return Outcome.NAV;
@@ -814,17 +1145,22 @@ final class ScreenDecision {
         }
 
         if (place == Place.PAYING) {
-            if (isPayingNav(c)) return Outcome.NAV;
+            if (isPayingNav(c) || addressStepAllowed(c, s)) return Outcome.NAV;
             return Outcome.PERSON;
         }
         if (place == Place.SHOP) {
             if (isPayingNav(c) || isNav(c)) return Outcome.NAV;
             if (isShopBrowse(c)) return Outcome.SILENT;
-            if ((commit || unknown) && (s.priceNear || s.payCoherent)) return Outcome.PERSON;
+            if ((commit || unknown) && (s.totalNear || s.payCoherent)) return Outcome.PERSON;
             return Outcome.SILENT;
         }
-        // ordinary: silent except a committing control with a coherent paying sign beside it, in a dialog or at the bottom
         if (commit && s.payCoherent) return Outcome.PERSON;
+        if ((commit || unknown) && s.totalNear) return Outcome.PERSON;
+        if (s.composerSend) {
+            if (isNav(c)) return Outcome.NAV;
+            return Outcome.SILENT;
+        }
+        if ((commit || unknown) && s.amountOnScreen && !s.hasMessageBox) return Outcome.PERSON;
         if (isNav(c)) return Outcome.NAV;
         return Outcome.SILENT;
     }
@@ -860,7 +1196,8 @@ final class ScreenDecision {
         if (c == null || s == null) return false;
         if (isPayingNav(c) || isNav(c) || c.search) return false;
         if (s.accountDelete) return true;
-        if (!isDeleteConfirm(c)) return false;
+        if (!isDeleteConfirm(c) && !DELETE_WORD.matcher(c.words).matches()) return false;
+        if (s.inlineDelete) return true;
         if (s.deleteSigns && !cartRemoveOnly(s)) return true;
         return s.cutShort && s.dialog;
     }
@@ -949,9 +1286,25 @@ final class ScreenDecision {
         for (int i = 0; i < exact.length; i++) {
             if (host.equals(exact[i]) || host.endsWith("." + exact[i])) return true;
         }
+        return brandRegistrable(host, labels);
+    }
+
+    /**
+     * A brand counts only as the registrable name: {@code amazon.in}, {@code www.amazon.co.uk} and
+     * {@code pay.amazon.in} match; {@code amazon.example.com} and {@code uber.blog.com} do not.
+     * After the brand label comes only a public ending: one label, or co/com/net/org plus a
+     * two-letter country.
+     */
+    static boolean brandRegistrable(String host, String[] labels) {
+        if (host == null || labels == null) return false;
         String[] parts = host.split("\\.");
         for (int i = 0; i < parts.length; i++) {
-            if (eqAny(parts[i], labels)) return true;
+            if (!eqAny(parts[i], labels)) continue;
+            int after = parts.length - i - 1;
+            if (after == 1) return parts[i + 1].length() >= 2;
+            if (after == 2 && PUBLIC_SECOND.matcher(parts[i + 1]).matches() && parts[i + 2].length() == 2) {
+                return true;
+            }
         }
         return false;
     }
@@ -1004,6 +1357,42 @@ final class ScreenDecision {
         return PAY_PHRASE.matcher(c.words).find();
     }
 
+    /**
+     * A button whose own words place an order: always the person's, with or without a price.
+     * These are not silent-table navigation (add to cart, open checkout, address, delivery).
+     */
+    static boolean placesOrder(Control c) {
+        if (c == null || c.words.isEmpty()) return false;
+        return PLACE_ORDER.matcher(c.words).matches();
+    }
+
+    static boolean placesOrderWords(String words) {
+        return words != null && PLACE_ORDER_FIND.matcher(words).find();
+    }
+
+    static boolean totalAmount(String all) {
+        return all != null && TOTAL_AMOUNT.matcher(all).find();
+    }
+
+    /**
+     * Continue / Next / Save and address choices on a PAYING checkout step that is only address or
+     * delivery. Known pay hosts never get this. A total, payment method, payment field or place-order
+     * button on the same step stays with the person.
+     */
+    static boolean addressStepAllowed(Control c, Screen s) {
+        if (c == null || s == null || s.place != Place.PAYING) return false;
+        if (payPkg(s.url) || payNamed(s.title)) return false;
+        if (s.totalNear || s.placeOrderShown) return false;
+        if (s.paymentSigns || paymentField(s.text) || paymentField(s.form) || paymentField(s.title)) return false;
+        if (!s.addressSigns && !addressSigns(s.form) && !addressSigns(s.title) && !addressSigns(s.text)) return false;
+        if (ADDRESS_STEP.matcher(c.words).matches()) return true;
+        return ADDRESS_STEP_COMMIT.matcher(c.words).matches();
+    }
+
+    static boolean paymentField(String all) {
+        return all != null && PAYMENT_FIELD.matcher(all).find();
+    }
+
     static boolean canCommit(Control c) {
         if (c == null) return false;
         if (c.slider || c.enter || c.noLabel()) return true;
@@ -1037,7 +1426,8 @@ final class ScreenDecision {
     static boolean unknownControl(Control c) {
         if (c == null) return true;
         if (c.noLabel() || c.slider) return true;
-        if (isPayingNav(c) || isShopBrowse(c) || isNav(c) || canCommit(c) || paysBuysPlaces(c)) return false;
+        if (isPayingNav(c) || isShopBrowse(c) || isNav(c) || canCommit(c) || paysBuysPlaces(c)
+                || placesOrder(c)) return false;
         return true;
     }
 
@@ -1080,6 +1470,7 @@ final class ScreenDecision {
     private static final Pattern PAYING_NAV = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:back|navigate up|close|cancel|search|"
                     + "address|save address|delivery|delivery slot|quantity|qty|coupon|apply coupon|promo|"
+                    + "deliver here|deliver to this address|use this address|"
                     + "details|view details|more details|see details|order details|"
                     + "upi|card|credit card|debit card|net banking|wallet|cod|cash on delivery|"
                     + "google pay|gpay|phonepe|paytm|visa|mastercard|rupay|"
@@ -1227,7 +1618,8 @@ final class ScreenDecision {
             "(?iu)(?:(?<![\\p{L}])upi\\s+pin(?![\\p{L}])|enter\\s+upi|(?<![\\p{L}])mpin(?![\\p{L}]))");
 
     private static final Pattern ADDRESS_SIGNS = Pattern.compile(
-            "(?iu)(?:delivery address|shipping address|deliver to|choose address|save address|"
+            "(?iu)(?:delivery[-_ ]?address|shipping[-_ ]?address|deliver to|deliver here|"
+                    + "choose address|use this address|save address|"
                     + "delivery slot|pincode|pin code|zip code|"
                     + "डिलीवरी पता|पता सहेजें|पिनकोड|डिलीवरी स्लॉट|"
                     + "முகவரி|பின்கோடு|டெலிவரி ஸ்லாட்)");
@@ -1288,5 +1680,87 @@ final class ScreenDecision {
 
     static boolean deleteSigns(String all) {
         return all != null && DELETE_SIGNS.matcher(all).find();
+    }
+
+    private static final Pattern PLACE_ORDER = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:complete\\s+order|place(?:\\s+your)?\\s+order|confirm\\s+(?:order|purchase|booking|ride)|"
+                    + "order\\s+now|book\\s+now|complete\\s+purchase|"
+                    + "ऑर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|खरीद पूरी करें|बुक करें|"
+                    + "ஆர்டர் செய்|ஆர்டர் செய்யவும்|ஆர்டர் இடு|வாங்குதலை முடிக்க|முன்பதிவு)[^\\p{L}\\d\u20b9$€£]*$");
+
+    private static final Pattern PLACE_ORDER_FIND = Pattern.compile(
+            "(?iu)(?:complete\\s+order|place(?:\\s+your)?\\s+order|confirm\\s+(?:order|purchase|booking|ride)|"
+                    + "order\\s+now|book\\s+now|complete\\s+purchase|"
+                    + "ऑर्डर करें|खरीद पूरी करें|ஆர்டர் செய்|வாங்குதலை முடிக்க)");
+
+    private static final Pattern TOTAL_AMOUNT = Pattern.compile(
+            "(?iu)(?:(?:grand\\s+total|sub[- ]?total|(?<![\\p{L}])total(?![\\p{L}])|"
+                    + "(?<![\\p{L}])amount(?![\\p{L}])|(?<![\\p{L}])payable(?![\\p{L}])|"
+                    + "(?<![\\p{L}])fare(?![\\p{L}])|to\\s+pay|"
+                    + "कुल(?:\\s*राशि)?|(?<![\\p{L}])राशि(?![\\p{L}])|देय|"
+                    + "மொத்தம்|தொகை|செலுத்த வேண்டிய)"
+                    + ".{0,24}(?:\\u20b9\\s*\\d|[\\$€£]\\s*\\d|(?<![\\p{L}])(?:rs\\.?|inr)\\s*\\d)|"
+                    + "(?:\\u20b9\\s*\\d|[\\$€£]\\s*\\d|(?<![\\p{L}])(?:rs\\.?|inr)\\s*\\d).{0,24}"
+                    + "(?:grand\\s+total|sub[- ]?total|(?<![\\p{L}])total(?![\\p{L}])|"
+                    + "(?<![\\p{L}])amount(?![\\p{L}])|(?<![\\p{L}])payable(?![\\p{L}])|"
+                    + "(?<![\\p{L}])fare(?![\\p{L}])|to\\s+pay|कुल(?:\\s*राशि)?|राशि|மொத்தம்|தொகை))");
+
+    private static final Pattern ADDRESS_STEP = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:deliver here|deliver to this address|use this address|save address|"
+                    + "delivery slot|delivery time|choose address|"
+                    + "पता सहेजें|यहाँ डिलीवर करें|"
+                    + "முகவரி சேமி)[^\\p{L}]*$");
+
+    private static final Pattern ADDRESS_STEP_COMMIT = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:continue|next|save|"
+                    + "जारी रखें|आगे बढ़ें|सहेजें|"
+                    + "தொடரவும்|சேமி)[^\\p{L}]*$");
+
+    private static final Pattern PAYMENT_FIELD = Pattern.compile(
+            "(?iu)(?:card\\s+number|card\\s+details|(?<![\\p{L}])cvv(?![\\p{L}])|expir|"
+                    + "(?<![\\p{L}])upi\\s+pin(?![\\p{L}])|enter\\s+upi|account\\s+number|"
+                    + "ifsc|expiry|mm\\s*/\\s*yy)");
+
+    private static final Pattern JUST_AMOUNT = Pattern.compile(
+            "(?iu)^[^\\p{L}\\d]*[\\u20b9$€£]?\\s*\\d[\\d,.\\s]*[^\\p{L}]*$");
+
+    private static final Pattern SEND_LIKE = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:send|भेजें|भेजो|अनुरोध|"
+                    + "அனுப்பு|அனுப்பவும்)[^\\p{L}]*$");
+
+    private static final Pattern DELETE_WORD = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:delete|erase|"
+                    + "हटाएं|हटाएँ|हटाओ|डिलीट|मिटाएं|"
+                    + "நீக்கு|நீக்கவும்|அழி)[^\\p{L}]*$");
+
+    private static final Pattern PUBLIC_SECOND = Pattern.compile("(?i)(?:co|com|net|org)");
+
+    private static final Pattern MAIL_TO_HINT = Pattern.compile(
+            "(?iu)(?:\\bto\\b|recipient|cc\\b|bcc\\b|email|प्राप्तकर्ता|பெறுநர்)");
+
+    /**
+     * Capture people, draft and destination whenever this control can lead to a card.
+     */
+    static boolean captureBoundText(Control ctl, Screen s, boolean shop, boolean browser) {
+        if (shop || browser) return true;
+        if (ctl == null) return true;
+        if (canCommit(ctl) || paysBuysPlaces(ctl) || placesOrder(ctl)) return true;
+        if (SafetyMode.publicPostTap(Collections.singletonList(ctl.words))) return true;
+        if (s != null && (deleteAsk(ctl, s) || decide(ctl, s) == Outcome.PERSON)) return true;
+        return false;
+    }
+
+    /**
+     * Production Bound for a press: empty people/draft/posted when this control does not lead to a card.
+     * Tools.boundOf and the browser path both call this.
+     */
+    static Bound boundWithText(Control ctl, Screen s, String button, String app, String people, String draft,
+                               String posted, boolean shop, boolean browser) {
+        if (!captureBoundText(ctl, s, shop, browser)) {
+            people = "";
+            draft = "";
+            posted = "";
+        }
+        return Bound.of(ctl, s, button, app, people, draft, posted);
     }
 }

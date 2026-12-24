@@ -50,9 +50,17 @@ jobs:
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleGithubDebug
 
+      # Real browser.js pageFacts over small HTML pages, then the JVM tests read that JSON.
+      - name: Capture pageFacts with Chrome
+        run: bash scripts/pagefacts-chrome.sh
+        env:
+          MAYA_PAGEFACTS_DIR: ${{ github.workspace }}/app/build/pagefacts
+
       # JVM unit tests (app/src/test): pure logic such as the per-contact send approvals
       - name: Unit tests
         run: ./gradlew --no-daemon testGithubDebugUnitTest
+        env:
+          MAYA_PAGEFACTS_DIR: ${{ github.workspace }}/app/build/pagefacts
 
       - name: Upload unit test report
         if: failure()

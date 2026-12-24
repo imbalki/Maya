@@ -46,7 +46,7 @@ public class ScreenDecisionTest {
         n += stop("Complete", unlistedShop("Complete order", "Total ₹ 850"));
         n += stop("Book", shopBottom("BookMyShow", "2 tickets", "Amount payable ₹ 400"));
         n += stop("Subscribe", shopBottom("Premium", "₹ 99 / month", "Order total"));
-        n += stop("Continue", address("Delivery address", "Save address", "Pincode 110001"));
+        n += stop("Place order", address("Delivery address", "Place order", "Pincode 110001", "Total ₹ 850"));
         n += stop("Go", payApp("com.phonepe.app", "PhonePe", "₹ 20"));
         n += stopEnter("Confirm", checkout("https://shop.example/cart/pay", "Pay", "pay-form"));
         ScreenDecision.Screen browserCut = ScreenDecision.browserPage("Notes", "https://notes.example", "",
@@ -77,6 +77,7 @@ public class ScreenDecisionTest {
         n += silent("Checkout", shop("Your cart", "Blue shirt", "Qty 1"));
         n += silent("Proceed to checkout", shop("Cart", "2 items"));
         n += silent("Save address", address("Deliver to", "Home", "Pin code"));
+        n += silent("Continue", address("Delivery address", "Save address", "Pincode 110001"));
         n += silent("Quantity", shop("Blue shirt", "Qty"));
         n += silent("Apply coupon", shop("Cart", "Coupon"));
         n += silent("Back", shop("Order summary", "₹ 499"));
@@ -222,11 +223,13 @@ public class ScreenDecisionTest {
                 "https://shop.example/cart", "", false, false));
         assertNull(SafetyMode.browserKept("Proceed to checkout", "", "",
                 "https://shop.example/cart", "", true, false));
-        // Address step Continue on a checkout URL is a paying place, so Continue goes to the person.
-        // Save address itself stays navigation.
-        assertEquals(SafetyMode.Kept.PAY, SafetyMode.browserKept("Continue", "", "next",
+        // Address step Continue on a checkout URL is ordinary navigation when there is no total or pay field.
+        // Save address itself stays navigation. A place-order control on that URL stays with the person.
+        assertNull(SafetyMode.browserKept("Continue", "", "next",
                 "https://shop.example/checkout", "delivery-address", true, false, false, "Delivery address"));
         assertNull(SafetyMode.browserKept("Save address", "", "next",
+                "https://shop.example/checkout", "delivery-address", true, false, false, "Delivery address"));
+        assertEquals(SafetyMode.Kept.PAY, SafetyMode.browserKept("Place order", "", "next",
                 "https://shop.example/checkout", "delivery-address", true, false, false, "Delivery address"));
         // Dialog wiring BrowserTools.pendingDialog uses.
         ScreenDecision.Screen on = BrowserTools.pageOf("https://shop.example/checkout", "Checkout");
@@ -682,6 +685,19 @@ public class ScreenDecisionTest {
                 "PhonePe", "https://unknown.example/", null, false, false, false, false, true));
         assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
                 "Amazon", "https://unknown.example/", null, false, false, false, false, true));
+
+        assertTrue(ScreenDecision.shopPkg("https://amazon.in/"));
+        assertTrue(ScreenDecision.shopPkg("https://www.amazon.co.uk/"));
+        assertTrue(ScreenDecision.shopPkg("https://pay.amazon.in/"));
+        assertFalse("amazon.example.com is not Amazon",
+                ScreenDecision.shopPkg("https://amazon.example.com/"));
+        assertFalse("uber.blog.com is not Uber",
+                ScreenDecision.shopPkg("https://uber.blog.com/ride"));
+        assertTrue(ScreenDecision.brandRegistrable("amazon.in", new String[]{"amazon"}));
+        assertTrue(ScreenDecision.brandRegistrable("amazon.co.uk", new String[]{"amazon"}));
+        assertTrue(ScreenDecision.brandRegistrable("pay.amazon.in", new String[]{"amazon"}));
+        assertFalse(ScreenDecision.brandRegistrable("amazon.example.com", new String[]{"amazon"}));
+        assertFalse(ScreenDecision.brandRegistrable("uber.blog.com", new String[]{"uber"}));
     }
 
     @Test
@@ -771,6 +787,121 @@ public class ScreenDecisionTest {
         }
     }
 
+    @Test
+    public void unlistedShopUsesPageFactsBandsAndPlacesOrderAlwaysStops() {
+        ScreenDecision.Screen web = unlistedShop("Complete order", "Total ₹ 850");
+        assertTrue(web.totalNear);
+        assertEquals(ScreenDecision.Place.SHOP, web.place);
+        assertEquals(ScreenDecision.Outcome.PERSON,
+                ScreenDecision.decide(ScreenDecision.control("Complete", "btn", "button", false, false, false), web));
+        assertEquals(ScreenDecision.Outcome.PERSON,
+                ScreenDecision.decide(ScreenDecision.control("Complete order", "btn", "button", false, false, false), web));
+        ScreenDecision.Control add = ScreenDecision.control("Add to cart", "btn", "button", false, false, false);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(add, web));
+
+        ScreenDecision.Node root = ScreenDecision.Node.group(0, 0, 1080, 1920, false,
+                ScreenDecision.Node.text("Total ₹ 850", 20, 1700, 500, 1780),
+                ScreenDecision.Node.button("Complete order", 20, 1800, 500, 1900));
+        ScreenDecision.Control place = ScreenDecision.control("Complete order", "btn", "button", false, false, false);
+        ScreenDecision.Screen nativeShop = ScreenDecision.fromTree("Store", null, null, false, false, false,
+                place, root, 20, 1800, 500, 1900, 1920, false, false, "com.unknown.shop");
+        assertEquals(ScreenDecision.Place.ORDINARY, nativeShop.place);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(place, nativeShop));
+
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
+        ScreenDecision.Node bare = ScreenDecision.Node.group(0, 0, 1080, 1920, false,
+                ScreenDecision.Node.text("₹ 499", 20, 1700, 200, 1760),
+                ScreenDecision.Node.button("Continue", 20, 1800, 400, 1900));
+        ScreenDecision.Screen barePrice = ScreenDecision.fromTree("Notes", null, null, false, false, false,
+                cont, bare, 20, 1800, 400, 1900, 1920, false, false, "com.unknown.shop");
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(cont, barePrice));
+    }
+
+    @Test
+    public void composerSendStaysSilentAndFullScreenAmountOrInlineDeleteDoNot() {
+        ScreenDecision.Control send = sendCtl();
+        ScreenDecision.Screen composer = chatLow("Asha", "can you send money tomorrow?");
+        assertTrue(composer.composerSend);
+        assertTrue(composer.hasMessageBox);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, composer));
+
+        ScreenDecision.Node full = ScreenDecision.Node.group(0, 0, 1080, 1920, false,
+                ScreenDecision.Node.text("₹500", 200, 800, 880, 900),
+                ScreenDecision.Node.button("Send", 400, 1100, 680, 1200));
+        ScreenDecision.Screen paySend = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                send, full, 400, 1100, 680, 1200, CHAT_H, false, true, "com.whatsapp");
+        assertFalse(paySend.composerSend);
+        assertFalse(paySend.hasMessageBox);
+        assertTrue(paySend.amountOnScreen);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, paySend));
+
+        ScreenDecision.Control ok = ScreenDecision.control("OK", "ok", "button", false, false, false);
+        ScreenDecision.Node panel = ScreenDecision.Node.group(80, 700, 1000, 1100, false,
+                ScreenDecision.Node.text("Delete this message?", 100, 720, 980, 800),
+                ScreenDecision.Node.button("OK", 400, 900, 680, 1000));
+        ScreenDecision.Node tree = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false, panel, composerRow());
+        ScreenDecision.Screen inline = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                ok, tree, 400, 900, 680, 1000, CHAT_H, false, true, "com.whatsapp");
+        assertTrue(inline.inlineDelete);
+        assertTrue(ScreenDecision.deleteAsk(ok, inline));
+    }
+
+    @Test
+    public void addressStepOnCheckoutIsSilentAndPayHostsStayHandsOn() {
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "next", "button", false, false, false);
+        ScreenDecision.Screen addr = address("Delivery address", "Save address", "Pincode 110001");
+        assertEquals(ScreenDecision.Place.PAYING, addr.place);
+        assertEquals(ScreenDecision.Outcome.NAV, ScreenDecision.decide(cont, addr));
+        assertEquals(ScreenDecision.Outcome.NAV,
+                ScreenDecision.decide(ScreenDecision.control("Deliver here", "a", "button", false, false, false), addr));
+
+        ScreenDecision.Screen payHost = ScreenDecision.browserPage("Delivery address",
+                "https://www.phonepe.in/checkout", "delivery-address", false, false,
+                Arrays.asList("Delivery address", "Pincode 110001"), false, false);
+        assertEquals(ScreenDecision.Place.PAYING, payHost.place);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, payHost));
+
+        ScreenDecision.Screen withTotal = address("Delivery address", "Place order", "Pincode 110001", "Total ₹ 850");
+        assertEquals(ScreenDecision.Outcome.PERSON,
+                ScreenDecision.decide(ScreenDecision.control("Place order", "btn", "button", false, false, false),
+                        withTotal));
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, withTotal));
+    }
+
+    @Test
+    public void publicPostBoundCapturesPeopleDraftAndDestination() {
+        ScreenDecision.Control post = ScreenDecision.control("Post", "post", "button", false, false, false);
+        ScreenDecision.Screen feed = ordinary("Feed", "What's happening?");
+        assertTrue(ScreenDecision.captureBoundText(post, feed, false, false));
+        ScreenDecision.Bound judged = ScreenDecision.boundWithText(post, feed, "app|Post", "com.twitter.android",
+                "Everyone", "hello world", "Feed", false, false);
+        assertEquals("Everyone", judged.people);
+        assertEquals("hello world", judged.draft);
+        assertEquals("Feed", judged.posted);
+        ScreenDecision.Bound edited = ScreenDecision.boundWithText(post, feed, "app|Post", "com.twitter.android",
+                "Everyone", "edited later", "Feed", false, false);
+        assertEquals("changed", ScreenDecision.refuseIfChanged(judged, edited, "changed"));
+        ScreenDecision.Bound audience = ScreenDecision.boundWithText(post, feed, "app|Post", "com.twitter.android",
+                "Friends", "hello world", "Feed", false, false);
+        assertEquals("changed", ScreenDecision.refuseIfChanged(judged, audience, "changed"));
+        ScreenDecision.Control like = ScreenDecision.control("Like", "like", "button", false, false, false);
+        ScreenDecision.Bound empty = ScreenDecision.boundWithText(like, feed, "app|Like", "com.twitter.android",
+                "Everyone", "hello world", "Feed", false, false);
+        assertEquals("", empty.people);
+        assertEquals("", empty.draft);
+        assertEquals("", empty.posted);
+        try {
+            java.nio.file.Path p = java.nio.file.Paths.get("app/src/main/java/app/maya/Tools.java");
+            if (!java.nio.file.Files.isRegularFile(p)) {
+                p = java.nio.file.Paths.get("src/main/java/app/maya/Tools.java");
+            }
+            String src = new String(java.nio.file.Files.readAllBytes(p), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue("phone boundOf must call boundWithText", src.contains("boundWithText"));
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
     private static int stop(String words, ScreenDecision.Screen s) {
         ScreenDecision.Control c = ScreenDecision.control(words, "btn", "button", false, false, false);
         assertEquals("stop: " + words + " / " + s.title, ScreenDecision.Outcome.PERSON, ScreenDecision.decide(c, s));
@@ -817,8 +948,18 @@ public class ScreenDecisionTest {
     }
 
     private static ScreenDecision.Screen unlistedShop(String... nodes) {
-        return ScreenDecision.screenBottom("Store", Arrays.asList(nodes),
-                "https://unknown-shop.example/cart", "", false, false);
+        StringBuilder b = new StringBuilder("{\"title\":\"Store\",\"truncated\":false,\"missing\":false,\"texts\":[");
+        for (int i = 0; i < nodes.length; i++) {
+            if (i > 0) b.append(',');
+            b.append("{\"text\":").append(jsonQuote(nodes[i])).append(",\"band\":\"bottom\"}");
+        }
+        b.append("]}");
+        return BrowserTools.pageFactsToScreen("Store", "https://unknown-shop.example/cart",
+                "", false, false, b.toString());
+    }
+
+    private static String jsonQuote(String s) {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     private static ScreenDecision.Screen browserBill() {
@@ -843,46 +984,85 @@ public class ScreenDecisionTest {
     private static final int CHAT_H = 1920;
     private static final int SEND_L = 900, SEND_T = 1800, SEND_R = 1080, SEND_B = 1920;
 
+    private static ScreenDecision.Control sendCtl() {
+        return ScreenDecision.control("Send", "btn", "button", false, false, false);
+    }
+
+    private static ScreenDecision.Node composerRow() {
+        return ScreenDecision.Node.group(0, 1780, 1080, 1920, false,
+                ScreenDecision.Node.edit("hello", 20, 1800, 880, 1920),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+    }
+
+    /** Production walk: same-row message box plus Send, plus the extra nodes the phone would show. */
+    private static ScreenDecision.Screen chatFrom(String title, ScreenDecision.Node... extras) {
+        List<ScreenDecision.Node> kids = new ArrayList<>();
+        if (extras != null) kids.addAll(Arrays.asList(extras));
+        kids.add(composerRow());
+        ScreenDecision.Node root = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                kids.toArray(new ScreenDecision.Node[0]));
+        return ScreenDecision.fromTree(title, null, null, false, false, false, sendCtl(),
+                root, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "com.whatsapp");
+    }
+
     private static ScreenDecision.Screen chatRest(String title, String... rest) {
-        return chat(title, ScreenDecision.BAND_REST, rest);
+        ScreenDecision.Node[] n = new ScreenDecision.Node[rest.length];
+        for (int i = 0; i < rest.length; i++) {
+            n[i] = ScreenDecision.Node.text(rest[i], 24, 80 + i * 70, 900, 140 + i * 70);
+        }
+        return chatFrom(title, n);
     }
 
     private static ScreenDecision.Screen chatDialog(String title, String... bits) {
-        return chat(title, ScreenDecision.BAND_DIALOG, bits);
+        ScreenDecision.Node[] n = new ScreenDecision.Node[bits.length];
+        for (int i = 0; i < bits.length; i++) {
+            n[i] = ScreenDecision.Node.text(bits[i], 100, 430 + i * 50, 980, 470 + i * 50);
+        }
+        return chatFrom(title, ScreenDecision.Node.dialog(n));
     }
 
     /** In-chat payment sheet covering the lower half; band comes from bounds. */
     private static ScreenDecision.Screen chatBottom(String title, String... bits) {
-        return chatNodes(title, lowerHalf(bits));
+        return chatFrom(title, lowerHalfNode(bits));
     }
 
     /** UPI PIN field beside the composer; band comes from bounds. */
     private static ScreenDecision.Screen chatAround(String title, String... bits) {
-        List<ScreenDecision.Snippet> snips = new ArrayList<>();
-        for (String t : bits) {
-            snips.add(nodeAt(t, 750, 1700, 890, 1790, false, true, false, "com.whatsapp:id/upi_pin", false));
+        ScreenDecision.Node[] n = new ScreenDecision.Node[bits.length];
+        for (int i = 0; i < bits.length; i++) {
+            n[i] = ScreenDecision.Node.pin(bits[i], "com.whatsapp:id/upi_pin", 750, 1700, 890, 1790);
         }
-        return chatNodes(title, snips);
+        return chatFrom(title, n);
     }
 
     private static ScreenDecision.Screen chatLowerHalf(String title, String... bits) {
-        return chatNodes(title, lowerHalf(bits));
+        return chatFrom(title, lowerHalfNode(bits));
     }
 
     private static ScreenDecision.Screen chatPayButton(String title) {
-        return chatNodes(title, Arrays.asList(
-                nodeAt("Pay", 40, 1500, 220, 1600, true, false, false, null, false),
-                lowBubble("please pay")));
+        return chatFrom(title,
+                ScreenDecision.Node.button("Pay", 40, 1500, 220, 1600),
+                ScreenDecision.Node.text("please pay", 24, 1480, 640, 1610));
     }
 
     private static ScreenDecision.Screen chatLow(String title, String... bubbles) {
-        List<ScreenDecision.Snippet> snips = new ArrayList<>();
-        for (String t : bubbles) snips.add(lowBubble(t));
-        return chatNodes(title, snips);
+        ScreenDecision.Node[] n = new ScreenDecision.Node[bubbles.length];
+        for (int i = 0; i < bubbles.length; i++) {
+            n[i] = ScreenDecision.Node.text(bubbles[i], 24, 1480, 640, 1610);
+        }
+        return chatFrom(title, n);
     }
 
     private static ScreenDecision.Screen chatQuoted(String title, String quote) {
-        return chatNodes(title, Arrays.asList(quotedAboveComposer(quote)));
+        return chatFrom(title, ScreenDecision.Node.text(quote, 0, 1680, 1080, 1780));
+    }
+
+    private static ScreenDecision.Node lowerHalfNode(String... bits) {
+        ScreenDecision.Node[] n = new ScreenDecision.Node[bits.length];
+        for (int i = 0; i < bits.length; i++) {
+            n[i] = ScreenDecision.Node.text(bits[i], 40, 1000 + i * 60, 1040, 1050 + i * 60);
+        }
+        return ScreenDecision.Node.group(0, 900, 1080, 1920, false, n);
     }
 
     private static List<ScreenDecision.Snippet> lowerHalf(String... bits) {
@@ -910,13 +1090,17 @@ public class ScreenDecisionTest {
     }
 
     private static ScreenDecision.Screen chatNodes(String title, List<ScreenDecision.Snippet> snips) {
-        return ScreenDecision.gather(title, snips, null, null, false, false, false, null, false, -1L, false, true);
+        ScreenDecision.Scene scene = ScreenDecision.sceneOf(sendCtl(), SEND_L, SEND_T, SEND_R, SEND_B,
+                Arrays.asList(new ScreenDecision.EditBox("hello", "message", 20, 1800, 880, 1920, true)),
+                "", false, false);
+        return ScreenDecision.gather(title, snips, null, null, false, false, false, sendCtl(), false, -1L,
+                false, true, "com.whatsapp", scene);
     }
 
     private static ScreenDecision.Screen chat(String title, int band, String... bits) {
         List<ScreenDecision.Snippet> snips = new ArrayList<>();
         for (String t : bits) snips.add(new ScreenDecision.Snippet(t, 0, band));
-        return ScreenDecision.gather(title, snips, null, null, false, false, false, null, false, -1L, false, true);
+        return chatNodes(title, snips);
     }
 
     private static List<ScreenDecision.Snippet> fillers(int n, int depth, int band, String last) {

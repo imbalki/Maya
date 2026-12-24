@@ -272,16 +272,15 @@
   B.pageFacts = function (ref) {
     var MAX_NODES = 350, MAX_CHARS = 20000, MAX_DEPTH = 40, MAX_HEADS = 24, MAX_BOTTOM = 40;
     var texts = [], chars = 0, truncated = false, missing = false;
-    function add(s, depth) {
+    function add(s, band) {
       s = (s || '').replace(/\s+/g, ' ').trim();
       if (!s) return;
-      if (depth > MAX_DEPTH) { truncated = true; return; }
       if (texts.length >= MAX_NODES || chars >= MAX_CHARS) { truncated = true; return; }
       if (chars + s.length > MAX_CHARS) {
         s = s.slice(0, MAX_CHARS - chars);
         truncated = true;
       }
-      texts.push(s);
+      texts.push({text: s, band: band || 'rest'});
       chars += s.length;
     }
     var el = null;
@@ -294,17 +293,17 @@
     for (var i = 0; i < dialogs.length; i++) {
       if (!shown(dialogs[i])) continue;
       dialogN++;
-      add(dialogs[i].innerText, 1);
+      add(dialogs[i].innerText, 'dialog');
     }
     if (dialogs.length && !dialogN) missing = true;
     if (el) {
       var box = el.closest('form,section,article,[role=main]') || el.parentElement || el;
-      add(box.innerText, 1);
+      add(box.innerText, 'around');
     }
     var heads = document.querySelectorAll('h1,h2,h3,[role=heading]');
     for (var h = 0; h < heads.length; h++) {
       if (h >= MAX_HEADS) { truncated = true; break; }
-      add(heads[h].innerText, 2);
+      add(heads[h].innerText, 'rest');
     }
     var vh = window.innerHeight || 0;
     if (vh && document.body) {
@@ -318,11 +317,11 @@
         if (w.length > 80) { truncated = true; w = w.slice(0, 80); }
         if (w) bits.push(w);
       }
-      add(bits.join(' '), 2);
+      add(bits.join(' '), 'bottom');
     }
     var raw = document.body ? (document.body.innerText || '') : '';
     if (raw.replace(/\s+/g, ' ').trim().length > MAX_CHARS) truncated = true;
-    add(raw, 3);
+    add(raw, 'rest');
     if (!document.body) missing = true;
     return {texts: texts, truncated: truncated, missing: missing, title: document.title || ''};
   };
@@ -464,10 +463,30 @@
     } else {
       try { el.select(); } catch (e) {}
     }
+    var bits = fieldBits(el, r);
+    var formBits = bits.form, pay = bits.payForm, del = bits.deleteForm;
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: formBits, payForm: pay, deleteForm: del, value: bits.value, to: bits.to};
+  };
+
+  // Same facts as focus, without focusing, selecting, or scrolling.
+  B.fieldRead = function (ref) {
+    var el = B.find(ref);
+    if (!el) return {missing: true};
+    var r = role(el);
+    var editable = el.tagName === 'TEXTAREA' || el.isContentEditable
+      || (el.tagName === 'INPUT' && !/^(checkbox|radio|submit|button|file|range|image|reset|hidden)$/i.test(el.type));
+    if (r !== 'textbox' && r !== 'searchbox' && !editable) {
+      return {missing: true, replaced: true, label: label(el), role: r || el.tagName.toLowerCase()};
+    }
+    var bits = fieldBits(el, r);
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to};
+  };
+
+  function fieldBits(el, r) {
     var form = el.form || el.closest('form'), btn = null, pay = false, del = false, formBits = '';
     if (form) {
       formBits = clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200);
-      var fs = form.querySelectorAll('input,select');
+      var fs = form.querySelectorAll('input,select,textarea');
       for (var i = 0; i < fs.length; i++) if (B.sensitive(fs[i]) === 'payment') pay = true;
       if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
       var bs = form.querySelectorAll('button,input[type=submit],input[type=image],[role=button]');
@@ -480,8 +499,25 @@
     }
     var search = r === 'searchbox' || el.getAttribute('role') === 'searchbox' || /search|query|^q$|suche|recherche|buscar/i.test((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('placeholder') || ''))
       || !!(form && /search/i.test(form.getAttribute('role') || form.getAttribute('action') || ''));
-    return {ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable, search: search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del};
-  };
+    var value = el.isContentEditable ? (el.innerText || '') : (el.value || '');
+    var to = '';
+    if (form) {
+      var rec = form.querySelectorAll('input,textarea,[contenteditable=true]');
+      var parts = [];
+      for (var j = 0; j < rec.length; j++) {
+        var n = rec[j];
+        var blob = ((n.name || '') + ' ' + (n.id || '') + ' ' + (n.getAttribute('autocomplete') || '') + ' ' + (n.getAttribute('aria-label') || '') + ' ' + (n.type || '')).toLowerCase();
+        if (n === el) continue;
+        if (/^(to|cc|bcc|recipient|email)$/i.test((n.name || n.id || '').trim()) || /(?:^|[_:.-])(?:to|cc|bcc|recipient|email)(?:$|[_:.-])/i.test(blob) || (n.type || '').toLowerCase() === 'email') {
+          var v = n.isContentEditable ? (n.innerText || '') : (n.value || '');
+          if (v) parts.push(v.replace(/\s+/g, ' ').trim());
+        }
+      }
+      to = parts.join(',');
+    }
+    var ids = clean((el.id || '') + ' ' + (el.getAttribute('name') || '') + ' ' + (el.className || ''), 120);
+    return {label: label(el), ids: ids, multiline: el.tagName === 'TEXTAREA' || el.isContentEditable, search: search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del, value: value, to: to};
+  }
 
   // Pick an option of a select by its text or value
   B.choose = function (ref, want) {
