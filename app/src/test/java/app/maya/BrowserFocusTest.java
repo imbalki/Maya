@@ -62,8 +62,12 @@ public class BrowserFocusTest {
         // Ordinary case: Enter in a search box stays silent even on a shop host
         assertNull(typeSubmitKept(true, "Search", "/search", "https://shop.example/", false, false));
 
-        // Ordinary article comment with no payForm/form stays silent
-        assertNull(typeSubmitKept(false, "Confirm", "", "https://news.example/article", false, false));
+        // Ordinary article comment on a readable page stays silent
+        assertNull(SafetyMode.browserKept("Confirm", "", "", "https://news.example/article", "comment",
+                true, false, false, "Article"));
+        // No title and no body: the browser page was not fully read, so Confirm goes to the person
+        assertEquals(SafetyMode.Kept.PAY, typeSubmitKept(false, "Confirm", "", "https://news.example/article",
+                false, false));
 
         // Click handler (submits=false) on a checkout page is PAY, the same as a submit.
         assertEquals(SafetyMode.Kept.PAY, clickKept("Continue", "", "opaque",

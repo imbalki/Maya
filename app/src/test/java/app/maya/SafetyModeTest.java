@@ -247,11 +247,15 @@ public class SafetyModeTest {
         assertEquals(SafetyMode.Kept.DELETE, SafetyMode.keptDialog("இந்த கோப்பை நீக்கவும்?"));
         assertNull(SafetyMode.keptDialog("Welcome back to your notes."));
 
-        // Ordinary allow-listed button stays silent
-        SafetyMode.Kept ordinary = SafetyMode.browserKept("Next page", "", "next-btn", "https://news.example/article", "", false, false);
+        // Ordinary allow-listed button on a readable news page stays silent
+        SafetyMode.Kept ordinary = SafetyMode.browserKept("Next page", "", "next-btn", "https://news.example/article",
+                "", false, false, false, "News");
         assertNull(ordinary);
         assertFalse(SafetyMode.browserMustAsk(ordinary, true, true, false, false));
         assertFalse(SafetyMode.browserMustAsk(ordinary, false, true, false, false));
+        // An unread browser page (no title, no body) fails closed for a committing control
+        assertEquals(SafetyMode.Kept.PAY, SafetyMode.browserKept("Confirm", "", "ok",
+                "https://news.example/article", "", true, false));
     }
 
     @Test
@@ -274,9 +278,9 @@ public class SafetyModeTest {
                 "https://example.com/settings", false, true);
         assertEquals(SafetyMode.Kept.DELETE, enter);
 
-        // Ordinary Confirm on a news form stays silent (checks off / allow-listed)
+        // Ordinary Confirm on a readable news form stays silent (checks off / allow-listed)
         SafetyMode.Kept ordinary = SafetyMode.browserKept("Confirm", "", "ok-btn",
-                "https://news.example/subscribe-newsletter", "newsletter", true, false);
+                "https://news.example/subscribe-newsletter", "newsletter", true, false, false, "Newsletter");
         assertNull(ordinary);
         assertFalse(SafetyMode.browserMustAsk(ordinary, true, false, false, false));
     }

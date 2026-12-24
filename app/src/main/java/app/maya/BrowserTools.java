@@ -640,8 +640,8 @@ final class BrowserTools {
     static SafetyMode.Kept keepWithPage(SafetyMode.Kept kept, String label, String ids, ScreenDecision.Screen page) {
         if (kept == SafetyMode.Kept.PUBLIC_POST) return kept;
         ScreenDecision.Control ctl = ScreenDecision.control(label == null ? "" : label, ids, "button", false, false, false);
-        if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) return SafetyMode.Kept.PAY;
         if (ScreenDecision.deleteAsk(ctl, page)) return SafetyMode.Kept.DELETE;
+        if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) return SafetyMode.Kept.PAY;
         return kept;
     }
 

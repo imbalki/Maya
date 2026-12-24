@@ -880,6 +880,7 @@ final class ScreenDecision {
             "(?iu)(?:close[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|"
                     + "deactivate[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|"
                     + "delete[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|"
+                    + "account[-_/.]+(?:delete|deactivat|close|erase|remov)|"
                     + "factory[-_ ]?reset|erase\\s+all|wipe\\s+(?:phone|device|data)|"
                     + "खाता\\s*(?:बंद|हटा)|अकाउंट\\s*(?:बंद|हटा)|फैक्टरी\\s*रीसेट|"
                     + "கணக்கை\\s*(?:மூடு|நீக்கு)|தொழிற்சாலை\\s*மீட்டமை)");
