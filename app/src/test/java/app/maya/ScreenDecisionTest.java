@@ -12,42 +12,56 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Whole-screen payment decision (review findings 2, 3, 8). At least 15 screens that must stop and 15 that
- * stay silent, in English, Hindi and Tamil where words matter.
+ * Place-first payment decision. At least 25 whole screens that must stop and 25 that stay silent,
+ * covering Amazon, Flipkart, Swiggy, a taxi, UPI Send/Transfer, an electricity bill in the browser,
+ * an unlisted shop, a ticket booking, a subscription, and everyday screens.
  */
 public class ScreenDecisionTest {
 
     @Test
-    public void atLeastFifteenScreensStop() {
+    public void atLeastTwentyFiveScreensStop() {
         int n = 0;
         n += stop("Pay now", shop("Order summary", "₹ 499", "UPI"));
-        n += stop("Place order", shop("Order review", "Amount payable ₹ 1,299"));
-        n += stop("Buy now", shop("Blue shirt", "Add to cart"));
+        n += stop("Place order", shop("Amazon", "Order review", "Amount payable ₹ 1,299"));
+        n += stop("Buy now", shop("Flipkart", "Blue shirt", "Add to cart"));
         n += stop("Continue", shop("Order summary", "Payment method", "Visa", "₹ 200"));
         n += stop("Next", shop("Amount payable", "Cash on delivery"));
         n += stop("Confirm", checkout("https://shop.example/checkout", "Checkout", "Pay with UPI"));
         n += stop("OK", checkout("https://shop.example/pay", "Payment", "Card number"));
         n += stop("Done", shop("Enter UPI PIN"));
-        n += stop("Submit", checkout("https://shop.example/checkout", "", "")); // unreadable checkout
-        n += stop("", shop("Order summary", "₹ 50")); // no label on a paying screen
+        n += stop("Submit", checkout("https://shop.example/checkout", "", ""));
+        n += stop("", shop("Order summary", "₹ 50"));
         n += stop("Proceed", shop("Order total", "Google Pay"));
         n += stop("भुगतान करें", shop("ऑर्डर सारांश", "यूपीआई", "₹ 100"));
         n += stop("जारी रखें", shop("भुगतान विधि", "कार्ड", "कुल राशि ₹ 80"));
         n += stop("ஆர்டர் செய்", shop("ஆர்டர் சுருக்கம்", "யூபிஐ"));
         n += stop("தொடரவும்", shop("கட்டணம்", "கேஷ் ஆன் டெலிவரி"));
-        n += stop("Continue", ScreenDecision.screen("PhonePe", Arrays.asList("Send money", "₹ 20"),
+        n += stop("Send", ScreenDecision.screen("PhonePe", Arrays.asList("Send money", "₹ 20"),
                 null, null, true, false));
+        n += stop("Transfer", ScreenDecision.screen("GPay", Arrays.asList("To a person", "₹ 100"),
+                null, null, true, false));
+        n += stop("Request", shopBottom("Uber", "Fare ₹ 142", "Pay with UPI"));
+        n += stop("Book", shopBottom("Ola", "Total fare ₹ 80"));
+        n += stop("Place order", shopBottom("Swiggy", "Order summary", "To pay ₹ 240"));
+        n += stop("Proceed", browserBill());
+        n += stop("Complete", unlistedShop("Complete order", "Total ₹ 850"));
+        n += stop("Book", shopBottom("BookMyShow", "2 tickets", "Amount payable ₹ 400"));
+        n += stop("Subscribe", shopBottom("Premium", "₹ 99 / month", "Order total"));
+        n += stop("Continue", address("Delivery address", "Save address", "Pincode 110001"));
+        n += stop("Go", ScreenDecision.screen("PhonePe", Arrays.asList("₹ 20"), null, null, true, false));
         n += stopEnter("Confirm", checkout("https://shop.example/cart/pay", "Pay", "pay-form"));
-        assertTrue("need ≥15 stop screens, got " + n, n >= 15);
+        ScreenDecision.Screen browserCut = ScreenDecision.browserPage("Notes", "https://notes.example", "",
+                false, false, Arrays.asList("paragraph"), true, false);
+        n += stop("Continue", browserCut);
+        assertTrue("need ≥25 stop screens, got " + n, n >= 25);
     }
 
     @Test
-    public void atLeastFifteenScreensStaySilent() {
+    public void atLeastTwentyFiveScreensStaySilent() {
         int n = 0;
         n += silent("Add to cart", shop("Blue shirt", "₹ 499", "Size M"));
         n += silent("Checkout", shop("Your cart", "Blue shirt", "Qty 1"));
         n += silent("Proceed to checkout", shop("Cart", "2 items"));
-        n += silent("Continue", address("Delivery address", "Save address", "Pincode 110001"));
         n += silent("Save address", address("Deliver to", "Home", "Pin code"));
         n += silent("Quantity", shop("Blue shirt", "Qty"));
         n += silent("Apply coupon", shop("Cart", "Coupon"));
@@ -62,7 +76,17 @@ public class ScreenDecisionTest {
         n += silent("பின்", shop("கார்ட்"));
         n += silent("தேடல்", ordinary("குறிப்புகள்", "தேடல்"));
         n += silentSearch("Search", shop("PhonePe", "History"));
-        assertTrue("need ≥15 silent screens, got " + n, n >= 15);
+        n += silent("Filter", shop("Amazon", "Blue shirt", "₹ 499"));
+        n += silent("Log in", shop("Flipkart", "Welcome"));
+        n += silent("OK", shop("Swiggy", "Login successful"));
+        n += silent("Continue", ordinary("Notes", "I paid with UPI and a wallet yesterday."));
+        n += silent("Next", ordinary("News", "Banks raise rates. Google Pay and PhonePe grow."));
+        n += silent("Save", ordinary("Form", "Name", "Email", "Submit later"));
+        n += silent("Send", ordinary("Chat", "Hello"));
+        n += silent("Play", ordinary("Video", "12:00 remaining"));
+        n += silent("Remove", shop("Your cart", "Remove item", "Blue shirt"));
+        n += silent("UPI", shop("Checkout", "Payment method", "UPI", "Card"));
+        assertTrue("need ≥25 silent screens, got " + n, n >= 25);
     }
 
     @Test
@@ -148,8 +172,11 @@ public class ScreenDecisionTest {
                 "https://shop.example/cart", "", false, false));
         assertNull(SafetyMode.browserKept("Proceed to checkout", "", "",
                 "https://shop.example/cart", "", true, false));
-        // Address step Continue on a checkout URL is navigation, not PAY.
-        assertNull(SafetyMode.browserKept("Continue", "", "next",
+        // Address step Continue on a checkout URL is a paying place, so Continue goes to the person.
+        // Save address itself stays navigation.
+        assertEquals(SafetyMode.Kept.PAY, SafetyMode.browserKept("Continue", "", "next",
+                "https://shop.example/checkout", "delivery-address", true, false, false, "Delivery address"));
+        assertNull(SafetyMode.browserKept("Save address", "", "next",
                 "https://shop.example/checkout", "delivery-address", true, false, false, "Delivery address"));
         // Dialog wiring BrowserTools.pendingDialog uses.
         ScreenDecision.Screen on = BrowserTools.pageOf("https://shop.example/checkout", "Checkout");
@@ -174,6 +201,9 @@ public class ScreenDecisionTest {
         ScreenDecision.Screen close = ScreenDecision.screen("Close your account",
                 Arrays.asList("Close account"), null, null, false);
         assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("Confirm", "ok", "button", false, false, false), close));
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("Continue", "c", "button", false, false, false), close));
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("Got it", "g", "button", false, false, false), close));
+        assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("I understand", "i", "button", false, false, false), close));
         assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("पुष्टि करें", "ok", "button", false, false, false),
                 ScreenDecision.screen("हटाएं?", Arrays.asList("यह खाता हटाएं"), null, null, false)));
         assertTrue(ScreenDecision.deleteAsk(ScreenDecision.control("சரி", "ok", "button", false, false, false),
@@ -240,14 +270,14 @@ public class ScreenDecisionTest {
     public void paymentSignsBeyondTheOldLimitsAreSeen() {
         ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
         List<ScreenDecision.Snippet> deep = Arrays.asList(
-                new ScreenDecision.Snippet("Amount payable UPI", 30, ScreenDecision.BAND_REST));
+                new ScreenDecision.Snippet("Amount payable UPI", 30, ScreenDecision.BAND_BOTTOM));
         ScreenDecision.Screen atDepth = ScreenDecision.gather("Shop", deep, null, null, true, false, false,
                 cont, false, -1L);
         assertTrue(atDepth.paymentSigns);
         assertFalse(atDepth.cutShort);
         assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, atDepth));
 
-        List<ScreenDecision.Snippet> late = fillers(299, 0, ScreenDecision.BAND_REST, "Amount payable ₹ 10");
+        List<ScreenDecision.Snippet> late = fillers(299, 0, ScreenDecision.BAND_BOTTOM, "Amount payable ₹ 10");
         ScreenDecision.Screen atNode = ScreenDecision.gather("Shop", late, null, null, true, false, false,
                 cont, false, -1L);
         assertTrue("payment at node 300 must be seen", atNode.paymentSigns);
@@ -313,12 +343,18 @@ public class ScreenDecisionTest {
         assertTrue(feed.cutShort);
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(cont, feed));
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(ok, feed));
+    }
 
+    @Test
+    public void cutShortReadInABrowserGoesToThePerson() {
+        // Corrects the earlier test that treated a cut-short browser page like an ordinary app.
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
         ScreenDecision.Screen notes = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Arrays.asList("paragraph"), true, false);
         assertTrue(notes.cutShort);
-        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(cont, notes));
-        assertNull(BrowserTools.keepWithPage(null, "Continue", "", notes));
+        assertTrue(notes.browserPage);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, notes));
+        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Continue", "", notes));
     }
 
     @Test
@@ -381,6 +417,46 @@ public class ScreenDecisionTest {
         assertFalse(ScreenDecision.needsScreen(ScreenDecision.control("Pay now", "p", "button", false, false, false)));
         assertTrue(ScreenDecision.needsScreen(ScreenDecision.control("Continue", "n", "button", false, false, false)));
         assertTrue(ScreenDecision.needsScreen(ScreenDecision.control("OK", "ok", "button", false, false, false)));
+        assertTrue(ScreenDecision.needsScreen(play, true, false));
+        assertTrue(ScreenDecision.needsScreen(play, false, true));
+        assertTrue(ScreenDecision.needsScreen(
+                ScreenDecision.control("Add to cart", "c", "button", false, false, false), true, false));
+    }
+
+    @Test
+    public void oneUpiWordInOrdinaryRestIsNotAPayingSign() {
+        ScreenDecision.Control next = ScreenDecision.control("Next", "n", "button", false, false, false);
+        ScreenDecision.Screen notes = ordinary("Notes", "Remember to try UPI and a wallet next week.");
+        assertEquals(ScreenDecision.Place.ORDINARY, notes.place);
+        assertFalse(notes.payCoherent);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(next, notes));
+        assertFalse(ScreenDecision.paymentDialog("Are you sure?", notes));
+    }
+
+    @Test
+    public void boundOmitsDraftFromToStringAndRefusesAChangedPersonOrPlace() {
+        ScreenDecision.Bound a = new ScreenDecision.Bound("shop|Send", "whatsapp", "Asha", "hello draft",
+                "chat:Asha", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        assertTrue(a.toString().contains("Asha"));
+        assertFalse(a.toString().contains("hello draft"));
+        ScreenDecision.Bound personChanged = new ScreenDecision.Bound("shop|Send", "whatsapp", "Ravi", "hello draft",
+                "chat:Asha", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        ScreenDecision.Bound draftChanged = new ScreenDecision.Bound("shop|Send", "whatsapp", "Asha", "other draft",
+                "chat:Asha", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        ScreenDecision.Bound placeChanged = new ScreenDecision.Bound("shop|Send", "whatsapp", "Asha", "hello draft",
+                "chat:Asha", ScreenDecision.Place.PAYING, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        ScreenDecision.Bound controlChanged = new ScreenDecision.Bound("shop|Pay", "whatsapp", "Asha", "hello draft",
+                "chat:Asha", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        assertTrue(ScreenDecision.stillTheSame(a, a));
+        assertFalse(ScreenDecision.stillTheSame(a, personChanged));
+        assertFalse(ScreenDecision.stillTheSame(a, draftChanged));
+        assertFalse(ScreenDecision.stillTheSame(a, placeChanged));
+        assertFalse(ScreenDecision.stillTheSame(a, controlChanged));
     }
 
     private static int stop(String words, ScreenDecision.Screen s) {
@@ -413,6 +489,20 @@ public class ScreenDecisionTest {
     private static ScreenDecision.Screen shop(String... nodes) {
         String title = nodes.length == 0 ? "" : nodes[0];
         return ScreenDecision.screen(title, Arrays.asList(nodes), null, null, true, false);
+    }
+
+    private static ScreenDecision.Screen shopBottom(String title, String... nodes) {
+        return ScreenDecision.screenBottom(title, Arrays.asList(nodes), null, null, true, false);
+    }
+
+    private static ScreenDecision.Screen unlistedShop(String... nodes) {
+        return ScreenDecision.screenBottom("Store", Arrays.asList(nodes),
+                "https://unknown-shop.example/cart", "", false, false);
+    }
+
+    private static ScreenDecision.Screen browserBill() {
+        return ScreenDecision.browserPage("Electricity bill", "https://bill.example/bbps",
+                "Amount due ₹850", false, false, Arrays.asList("Biller BESCOM"), false, false);
     }
 
     private static ScreenDecision.Screen address(String... nodes) {

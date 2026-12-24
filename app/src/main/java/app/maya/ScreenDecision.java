@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /**
  * One payment (and later delete) decision for phone taps, swipes, Enter, the browser and its dialogs.
- * Input is the control's words, id and type plus facts from the whole visible screen or page, not only ancestors.
+ * First the place, then the control: a paying place, a shop place, or an ordinary place.
  *
  * Walk limits, chosen to match real shop trees and {@code read_screen}:
  * {@link #MAX_DEPTH} is 40, the same cap Tools already uses for id and address walks, covering the 20–40
@@ -16,17 +16,13 @@ import java.util.regex.Pattern;
  * {@link #MAX_CHARS} is 20_000, enough for those labels plus headings. Empty layout nodes do not count
  * toward {@link #MAX_NODES}. {@link #MAX_VISIT} stops the accessibility walk itself.
  *
- * Cost: an ordinary tap that cannot commit, pay or delete does not walk (0 extra getter calls). A commit,
- * pay or delete tap visits at most {@link #MAX_VISIT} nodes. Each visit is about {@link #CALLS_PER_NODE}
- * AccessibilityNodeInfo getters (visibility, text, description, hint, id, childCount, child); ranking
- * around the control and the bottom adds {@link #CALLS_BOUNDS}. Worst case about
- * {@code MAX_VISIT * CALLS_PER_NODE} binder calls (14_000). A typical checkout is hundreds of visits.
- * The walk stops early once a payment sign is found and the control can commit, or a delete sign is found
- * and the control is a generic confirm. Budget {@link #WALK_BUDGET_NS}; overtime is a cut-short read.
+ * Cost: an ordinary tap that cannot commit does not walk (0 extra getter calls). Every tap in a payment
+ * app, a shop place or the browser walks, as does a committing control elsewhere. Each visit is about
+ * {@link #CALLS_PER_NODE} AccessibilityNodeInfo getters. Ranking around the control and the bottom adds
+ * {@link #CALLS_BOUNDS}. Budget {@link #WALK_BUDGET_NS}; overtime is a cut-short read and a wait.
  *
- * A cut-short read (a limit, time, or a part that returned nothing) is not a screen without money signs.
- * In a shop, payment app, browser or checkout it is unreadable, so a committing control goes to the person.
- * A cut-short delete dialog asks. An ordinary app with no money signs stays silent.
+ * A cut-short read is not a screen without money signs. In a paying place, a shop place or any browser
+ * page, a committing or unknown control goes to the person. An ordinary app stays silent.
  */
 final class ScreenDecision {
     private ScreenDecision() {
@@ -53,6 +49,9 @@ final class ScreenDecision {
     /** PERSON: the person pays (hands-on, no Approve). NAV: silent navigation. SILENT: ordinary. */
     enum Outcome { PERSON, NAV, SILENT }
 
+    /** Paying step, shop before paying, or everything else. */
+    enum Place { PAYING, SHOP, ORDINARY }
+
     /**
      * What was judged before a wait, compared just before the press.
      * {@code button} is {@link #buttonKey(String, String)} (digits in the label become #).
@@ -61,18 +60,24 @@ final class ScreenDecision {
         final String button;
         final Outcome pay;
         final boolean paymentSigns, checkoutPage, deleteSigns, deleteAsk, cutShort;
+        final Place place;
 
         Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage) {
-            this(button, pay, paymentSigns, checkoutPage, false, false, false);
+            this(button, pay, paymentSigns, checkoutPage, false, false, false, Place.ORDINARY);
         }
 
         Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage, boolean deleteSigns,
                boolean deleteAsk) {
-            this(button, pay, paymentSigns, checkoutPage, deleteSigns, deleteAsk, false);
+            this(button, pay, paymentSigns, checkoutPage, deleteSigns, deleteAsk, false, Place.ORDINARY);
         }
 
         Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage, boolean deleteSigns,
                boolean deleteAsk, boolean cutShort) {
+            this(button, pay, paymentSigns, checkoutPage, deleteSigns, deleteAsk, cutShort, Place.ORDINARY);
+        }
+
+        Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage, boolean deleteSigns,
+               boolean deleteAsk, boolean cutShort, Place place) {
             this.button = button == null ? "" : button;
             this.pay = pay == null ? Outcome.SILENT : pay;
             this.paymentSigns = paymentSigns;
@@ -80,6 +85,58 @@ final class ScreenDecision {
             this.deleteSigns = deleteSigns;
             this.deleteAsk = deleteAsk;
             this.cutShort = cutShort;
+            this.place = place == null ? Place.ORDINARY : place;
+        }
+    }
+
+    /**
+     * One approval, made when the card is shown: the control, the app, who it goes to, the draft
+     * (held in memory, never logged), where it is posted, and the safety facts. Compared again
+     * immediately before every press.
+     */
+    static final class Bound {
+        final String control, app, people, posted;
+        final String draft;
+        final Place place;
+        final Outcome pay;
+        final boolean paymentSigns, checkoutPage, deleteSigns, deleteAsk, cutShort, payCoherent, priceNear;
+
+        Bound(String control, String app, String people, String draft, String posted, Place place, Outcome pay,
+              boolean paymentSigns, boolean checkoutPage, boolean deleteSigns, boolean deleteAsk, boolean cutShort,
+              boolean payCoherent, boolean priceNear) {
+            this.control = control == null ? "" : control;
+            this.app = app == null ? "" : app;
+            this.people = people == null ? "" : people;
+            this.draft = draft == null ? "" : draft;
+            this.posted = posted == null ? "" : posted;
+            this.place = place == null ? Place.ORDINARY : place;
+            this.pay = pay == null ? Outcome.SILENT : pay;
+            this.paymentSigns = paymentSigns;
+            this.checkoutPage = checkoutPage;
+            this.deleteSigns = deleteSigns;
+            this.deleteAsk = deleteAsk;
+            this.cutShort = cutShort;
+            this.payCoherent = payCoherent;
+            this.priceNear = priceNear;
+        }
+
+        static Bound from(Judged j, String app, String people, String draft, String posted, Screen s) {
+            Place place = s != null ? s.place : (j == null ? Place.ORDINARY : j.place);
+            boolean payCoherent = s != null && s.payCoherent;
+            boolean priceNear = s != null && s.priceNear;
+            if (j == null) {
+                return new Bound("", app, people, draft, posted, place, Outcome.SILENT, false, false, false, false,
+                        false, payCoherent, priceNear);
+            }
+            return new Bound(j.button, app, people, draft, posted, place, j.pay, j.paymentSigns, j.checkoutPage,
+                    j.deleteSigns, j.deleteAsk, j.cutShort, payCoherent, priceNear);
+        }
+
+        /** Draft is compared in memory and never appears here. */
+        @Override
+        public String toString() {
+            return "Bound{control=" + control + ", app=" + app + ", people=" + people + ", posted=" + posted
+                    + ", place=" + place + ", pay=" + pay + "}";
         }
     }
 
@@ -101,7 +158,30 @@ final class ScreenDecision {
                 && judged.checkoutPage == now.checkoutPage
                 && judged.deleteSigns == now.deleteSigns
                 && judged.deleteAsk == now.deleteAsk
-                && judged.cutShort == now.cutShort;
+                && judged.cutShort == now.cutShort
+                && judged.place == now.place;
+    }
+
+    /**
+     * True when the bound approval still names this exact control, app, people, draft, place and facts.
+     * The draft is compared in memory and is never logged.
+     */
+    static boolean stillTheSame(Bound judged, Bound now) {
+        if (judged == null || now == null) return false;
+        return judged.control.equals(now.control)
+                && judged.app.equals(now.app)
+                && judged.people.equals(now.people)
+                && judged.draft.equals(now.draft)
+                && judged.posted.equals(now.posted)
+                && judged.place == now.place
+                && judged.pay == now.pay
+                && judged.paymentSigns == now.paymentSigns
+                && judged.checkoutPage == now.checkoutPage
+                && judged.deleteSigns == now.deleteSigns
+                && judged.deleteAsk == now.deleteAsk
+                && judged.cutShort == now.cutShort
+                && judged.payCoherent == now.payCoherent
+                && judged.priceNear == now.priceNear;
     }
 
     static final class Control {
@@ -125,7 +205,8 @@ final class ScreenDecision {
     static final class Screen {
         final String title, text, url, form;
         final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns, deleteSigns;
-        final boolean cutShort, dialog;
+        final boolean cutShort, dialog, payCoherent, priceNear, browserPage, accountDelete;
+        final Place place;
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
                boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns) {
@@ -136,11 +217,20 @@ final class ScreenDecision {
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
                boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
                boolean cutShort, boolean dialog) {
+            this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
+                    deleteSigns, cutShort, dialog, Place.ORDINARY, false, false, false, false);
+        }
+
+        Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
+               boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
+               boolean browserPage, boolean accountDelete) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
             this.form = form == null ? "" : form;
-            this.shopOrPayApp = shopOrPayApp;
+            this.place = place == null ? Place.ORDINARY : place;
+            this.shopOrPayApp = shopOrPayApp || this.place == Place.PAYING || this.place == Place.SHOP;
             this.readable = readable;
             this.checkoutPage = checkoutPage;
             this.paymentSigns = paymentSigns;
@@ -148,6 +238,10 @@ final class ScreenDecision {
             this.deleteSigns = deleteSigns;
             this.cutShort = cutShort;
             this.dialog = dialog;
+            this.payCoherent = payCoherent;
+            this.priceNear = priceNear;
+            this.browserPage = browserPage;
+            this.accountDelete = accountDelete;
         }
     }
 
@@ -182,10 +276,16 @@ final class ScreenDecision {
     }
 
     /**
-     * True when this tap must walk the screen. Pay/buy/place-order labels are already PERSON from the
-     * control. Ordinary Play, Settings, Add to cart do not pay for the walk.
+     * True when this tap must walk the screen. Every tap in a payment app, a shop place or the
+     * browser walks. Elsewhere only a committing control walks. Pay/buy/place-order labels are
+     * already PERSON from the control in an ordinary app.
      */
     static boolean needsScreen(Control c) {
+        return needsScreen(c, false, false);
+    }
+
+    static boolean needsScreen(Control c, boolean shopOrPay, boolean browser) {
+        if (shopOrPay || browser) return true;
         if (c == null) return true;
         if (paysBuysPlaces(c)) return false;
         return canCommit(c);
@@ -217,12 +317,35 @@ final class ScreenDecision {
     }
 
     /**
+     * Title plus bottom-band nodes: a short shop or pay sheet where the visible lines sit at the
+     * bottom of the screen.
+     */
+    static Screen screenBottom(String title, List<String> nodes, String url, String form, boolean shopOrPayApp,
+                               boolean payForm) {
+        List<Snippet> snips = new ArrayList<>();
+        if (nodes != null) {
+            for (String t : nodes) {
+                if (t == null || t.trim().isEmpty()) continue;
+                snips.add(new Snippet(t.trim(), 0, BAND_BOTTOM));
+            }
+        }
+        return gather(title, snips, url, form, shopOrPayApp, payForm, false, null, false, -1L);
+    }
+
+    /**
      * Prioritized walk: dialogs, around the control, the bottom, then the rest. Stops early when the
      * answer cannot change. {@code budgetNanos} 0 is an immediate time cut (tests); negative is no time cap.
      */
     static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
                          boolean payForm, boolean deleteForm, Control control, boolean partMissing,
                          long budgetNanos) {
+        return gather(title, snippets, url, form, shopOrPayApp, payForm, deleteForm, control, partMissing,
+                budgetNanos, false);
+    }
+
+    static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
+                         boolean payForm, boolean deleteForm, Control control, boolean partMissing,
+                         long budgetNanos, boolean browserPage) {
         long started = System.nanoTime();
         boolean cutShort = partMissing;
         StringBuilder text = new StringBuilder();
@@ -232,8 +355,13 @@ final class ScreenDecision {
         boolean pay = payForm || paymentSigns(prefix);
         boolean addr = addressSigns(prefix);
         boolean del = deleteForm || deleteSigns(prefix);
+        boolean accountDel = deleteForm || accountDeleteSigns(prefix);
         boolean checkout = checkoutPage(url, title, prefix);
         boolean dialog = false;
+        boolean payCoherent = payForm || coherentPay(prefix);
+        boolean priceNear = priceAmount(prefix);
+        boolean payDialog = false, payAround = false, payBottom = false;
+        boolean priceAround = false, priceBottom = false;
         boolean commit = control != null && (canCommit(control) || paysBuysPlaces(control));
         boolean confirmDel = control != null && isDeleteConfirm(control);
 
@@ -264,21 +392,54 @@ final class ScreenDecision {
             }
             text.append(s.words.length() <= room ? s.words : s.words.substring(0, room));
             if (s.words.length() > room) cutShort = true;
-            pay = pay || paymentSigns(s.words);
+            boolean thisPay = paymentSigns(s.words);
+            boolean thisCoherent = coherentPay(s.words);
+            boolean thisPrice = priceAmount(s.words);
+            pay = pay || thisPay;
             addr = addr || addressSigns(s.words);
             del = del || deleteSigns(s.words);
+            accountDel = accountDel || accountDeleteSigns(s.words);
             checkout = checkout || checkoutPage(url, title, prefix + "\n" + text);
-            if (commit && pay) break;
-            if (confirmDel && del) break;
+            if (s.band == BAND_DIALOG) {
+                payDialog = payDialog || thisCoherent || thisPay;
+                priceAround = priceAround || thisPrice;
+                if (thisCoherent || thisPay) payCoherent = true;
+            } else if (s.band == BAND_AROUND) {
+                payAround = payAround || thisCoherent;
+                priceAround = priceAround || thisPrice || thisCoherent;
+                if (thisCoherent) payCoherent = true;
+            } else if (s.band == BAND_BOTTOM) {
+                payBottom = payBottom || thisCoherent;
+                priceBottom = priceBottom || thisPrice;
+                if (thisCoherent) payCoherent = true;
+            }
+            priceNear = priceNear || priceAround || priceBottom || payAround;
+            payCoherent = payCoherent || payDialog || payBottom;
+            if (commit && payCoherent) break;
+            if (commit && priceNear && shopOrPayApp) break;
+            if (confirmDel && (del || accountDel)) break;
         }
-        if (snippets != null && n < wordCount(snippets) && !(commit && pay) && !(confirmDel && del)) {
-            // leftover word-nodes we never reached because of a limit, depth skip, or time
+        if (snippets != null && n < wordCount(snippets) && !(commit && payCoherent) && !(confirmDel && (del || accountDel))) {
             if (cutShort || n >= MAX_NODES || text.length() >= MAX_CHARS) cutShort = true;
         }
         String body = text.toString();
         boolean readable = (title != null && !title.trim().isEmpty()) || body.length() > 0;
-        if (cutShort && (shopOrPayApp || checkout)) readable = false;
-        return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog);
+        Place place = placeOf(title, url, form, shopOrPayApp, payForm, payCoherent, checkout, browserPage);
+        if (cutShort && (place == Place.PAYING || place == Place.SHOP || browserPage)) readable = false;
+        return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
+                place, payCoherent, priceNear, browserPage, accountDel);
+    }
+
+    static Place placeOf(String title, String url, String form, boolean shopOrPayHint, boolean payForm,
+                         boolean payCoherent, boolean checkout, boolean browserPage) {
+        if (payForm || checkout || payPkg(url) || payPkg(title) || payNamed(title) || payCoherent
+                || billPage(url, title) || bookingPage(url, title)) {
+            return Place.PAYING;
+        }
+        if (shopOrPayHint || shopPkg(url) || shopPkg(title) || shopNamed(title) || sellingPage(url, title)) {
+            return Place.SHOP;
+        }
+        return Place.ORDINARY;
     }
 
     private static int wordCount(List<Snippet> snippets) {
@@ -306,6 +467,7 @@ final class ScreenDecision {
     /**
      * Browser page facts: title, address and form, plus whether the page itself marked a payment form.
      * A shop host with no title or form is unreadable, so a committing control does not go silently.
+     * Every browser page is marked {@code browserPage}, so a cut-short read fails closed.
      */
     static Screen browserPage(String pageTitle, String url, String form, boolean payForm) {
         return browserPage(pageTitle, url, form, payForm, false);
@@ -332,12 +494,16 @@ final class ScreenDecision {
         }
         boolean shop = payForm || shopOrPayPkg(url) || checkoutPage(url, pageTitle,
                 (url == null ? "" : url) + " " + (form == null ? "" : form));
-        Screen s = gather(pageTitle, snips, url, form, shop, payForm, deleteForm, null, partMissing, -1L);
+        Screen s = gather(pageTitle, snips, url, form, shop, payForm, deleteForm, null, partMissing, -1L, true);
         if (cutShort && !s.cutShort) {
-            boolean readable = s.readable;
-            if (shop || s.checkoutPage) readable = false;
-            return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, readable, s.checkoutPage,
-                    s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog);
+            return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, false, s.checkoutPage,
+                    s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog, s.place, s.payCoherent,
+                    s.priceNear, true, s.accountDelete);
+        }
+        if (!s.browserPage) {
+            return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, s.readable, s.checkoutPage,
+                    s.paymentSigns, s.addressSigns, s.deleteSigns, s.cutShort, s.dialog, s.place, s.payCoherent,
+                    s.priceNear, true, s.accountDelete);
         }
         return s;
     }
@@ -353,7 +519,8 @@ final class ScreenDecision {
         if (viewId != null && !viewId.isEmpty()) {
             String last = viewId.substring(viewId.lastIndexOf('/') + 1).replace('_', ' ').replace('-', ' ');
             if (!last.isEmpty() && (CHECKOUT_WHERE.matcher(last).find() || PAY_SIGNS.matcher(last).find()
-                    || ADDRESS_SIGNS.matcher(last).find() || DELETE_SIGNS.matcher(last).find())) {
+                    || ADDRESS_SIGNS.matcher(last).find() || DELETE_SIGNS.matcher(last).find()
+                    || ACCOUNT_DELETE.matcher(last).find())) {
                 addPart(b, last);
             }
         }
@@ -371,25 +538,45 @@ final class ScreenDecision {
     static Outcome decide(Control c, Screen s) {
         if (c == null) return Outcome.PERSON;
         if (paysBuysPlaces(c)) return Outcome.PERSON;
-        if (s == null) return canCommit(c) ? Outcome.PERSON : Outcome.SILENT;
-        if (c.search) return isNav(c) ? Outcome.NAV : Outcome.SILENT;
+        if (s == null) return canCommit(c) || unknownControl(c) ? Outcome.PERSON : Outcome.SILENT;
+        if (c.search) return isPayingNav(c) || isNav(c) ? Outcome.NAV : Outcome.SILENT;
+        Place place = s.place == null ? Place.ORDINARY : s.place;
+        boolean unread = s.cutShort || !s.readable;
         boolean commit = canCommit(c);
-        if (commit && !s.readable && (s.shopOrPayApp || s.checkoutPage)) return Outcome.PERSON;
-        if (commit && s.paymentSigns) return Outcome.PERSON;
-        if (commit && s.checkoutPage && s.addressSigns && s.paymentSigns) return Outcome.PERSON;
-        if (commit && s.checkoutPage && s.addressSigns) return Outcome.NAV;
-        if (commit && s.checkoutPage) return Outcome.PERSON;
+        boolean unknown = unknownControl(c);
+
+        if (unread && (place == Place.PAYING || place == Place.SHOP || s.browserPage)) {
+            if (place == Place.PAYING) {
+                return isPayingNav(c) ? Outcome.NAV : Outcome.PERSON;
+            }
+            if (commit || unknown) return Outcome.PERSON;
+            if (isShopBrowse(c) || isPayingNav(c) || isNav(c)) return Outcome.NAV;
+            return Outcome.PERSON;
+        }
+
+        if (place == Place.PAYING) {
+            if (isPayingNav(c)) return Outcome.NAV;
+            return Outcome.PERSON;
+        }
+        if (place == Place.SHOP) {
+            if (isPayingNav(c) || isNav(c)) return Outcome.NAV;
+            if (isShopBrowse(c)) return Outcome.SILENT;
+            if ((commit || unknown) && (s.priceNear || s.payCoherent)) return Outcome.PERSON;
+            return Outcome.SILENT;
+        }
+        // ordinary: silent except a committing control with a coherent paying sign beside it, in a dialog or at the bottom
+        if (commit && s.payCoherent) return Outcome.PERSON;
         if (isNav(c)) return Outcome.NAV;
-        if (commit && s.addressSigns && !s.paymentSigns) return Outcome.NAV;
         return Outcome.SILENT;
     }
 
     /**
      * A confirm dialog on a checkout or payment page, or whose own words pay: cancel it and hand it to the person.
-     * An earlier approval of something else must not answer it.
+     * An earlier approval of something else must not answer it. One UPI word in the rest of an ordinary page is not a sign.
      */
     static boolean paymentDialog(String msg, Screen page) {
-        if (page != null && (page.paymentSigns || page.checkoutPage || (page.shopOrPayApp && !page.readable))) {
+        if (page != null && (page.place == Place.PAYING || page.payCoherent
+                || ((page.place == Place.SHOP || page.browserPage) && !page.readable))) {
             return true;
         }
         return msg != null && SafetyMode.keptDialog(msg) == SafetyMode.Kept.PAY;
@@ -406,16 +593,23 @@ final class ScreenDecision {
     }
 
     /**
-     * A generic Confirm, OK or Yes on a dialog or page about deleting, removing, erasing, resetting or
-     * closing an account. Back and Cancel stay silent. A dialog about something else stays silent.
-     * A cut-short delete dialog asks.
+     * On a screen or dialog about deleting, erasing, resetting or closing an account, every control
+     * asks except known navigation and cancel. A cart's Remove item is not such a screen. A generic
+     * Confirm, OK or Yes on a delete dialog still asks. A cut-short delete dialog asks.
      */
     static boolean deleteAsk(Control c, Screen s) {
         if (c == null || s == null) return false;
-        if (isNav(c) || c.search) return false;
+        if (isPayingNav(c) || isNav(c) || c.search) return false;
+        if (s.accountDelete) return true;
         if (!isDeleteConfirm(c)) return false;
-        if (s.deleteSigns) return true;
+        if (s.deleteSigns && !cartRemoveOnly(s)) return true;
         return s.cutShort && s.dialog;
+    }
+
+    private static boolean cartRemoveOnly(Screen s) {
+        String all = ((s.title == null ? "" : s.title) + "\n" + (s.text == null ? "" : s.text)).toLowerCase(Locale.ROOT);
+        if (ACCOUNT_DELETE.matcher(all).find()) return false;
+        return CART_REMOVE.matcher(all).find() && !DELETE_SIGNS.matcher(all).find();
     }
 
     private static boolean isDeleteConfirm(Control c) {
@@ -424,15 +618,61 @@ final class ScreenDecision {
     }
 
     static boolean shopOrPayPkg(String pkg) {
+        return payPkg(pkg) || shopPkg(pkg);
+    }
+
+    static boolean payPkg(String pkg) {
         if (pkg == null || pkg.trim().isEmpty()) return false;
         String p = pkg.trim().toLowerCase(Locale.ROOT);
-        return p.contains("amazon") || p.contains("flipkart") || p.contains("myntra") || p.contains("meesho")
-                || p.contains("snapdeal") || p.contains("shopify") || p.contains("ebay") || p.contains("walmart")
-                || p.contains("phonepe") || p.contains("paytm") || p.contains("mobikwik") || p.contains("freecharge")
-                || p.contains("razorpay") || p.contains("bhim") || p.contains("upi")
+        boolean named = p.contains("phonepe") || p.contains("paytm") || p.contains("mobikwik")
+                || p.contains("freecharge") || p.contains("razorpay") || p.contains("bhim")
                 || p.contains("google.android.apps.nbu") || p.contains("com.google.android.apps.nbu.paisa")
-                || p.contains("swiggy") || p.contains("zomato") || p.contains("blinkit") || p.contains("instamart")
-                || p.contains("ajio") || p.contains("nykaa") || p.contains("bigbasket");
+                || p.contains("paypal") || p.contains("stripe") || p.contains("payu")
+                || p.contains("hdfc") || p.contains("icici") || p.contains("axis") || p.contains("kotak")
+                || p.contains("sbi.bank") || p.contains("sbibank");
+        if (named) return true;
+        if (p.contains("://") || p.startsWith("http")) return false;
+        return p.contains("upi") || p.contains("wallet") || p.contains("pnb") || p.contains("unionbank")
+                || (p.contains("bank") && !p.contains("worldbank"));
+    }
+
+    static boolean shopPkg(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        String p = pkg.trim().toLowerCase(Locale.ROOT);
+        boolean named = p.contains("amazon") || p.contains("flipkart") || p.contains("myntra")
+                || p.contains("meesho") || p.contains("snapdeal") || p.contains("shopify")
+                || p.contains("ebay") || p.contains("walmart") || p.contains("swiggy") || p.contains("zomato")
+                || p.contains("blinkit") || p.contains("instamart") || p.contains("ajio") || p.contains("nykaa")
+                || p.contains("bigbasket") || p.contains("uber") || p.contains("olacabs") || p.contains(".ola.")
+                || p.contains("rapido") || p.contains("lyft") || p.contains("makemytrip") || p.contains("goibibo")
+                || p.contains("irctc") || p.contains("cleartrip") || p.contains("airbnb") || p.contains("yatra")
+                || p.contains("ixigo") || p.contains("bookmyshow") || p.contains("ticketmaster");
+        if (named) return true;
+        if (p.contains("://") || p.startsWith("http")) return p.contains("booking.com");
+        return p.contains("booking");
+    }
+
+    static boolean payNamed(String title) {
+        return title != null && PAY_NAMED.matcher(title).find();
+    }
+
+    static boolean shopNamed(String title) {
+        return title != null && SHOP_NAMED.matcher(title).find();
+    }
+
+    static boolean sellingPage(String url, String title) {
+        String u = (url == null ? "" : url) + " " + (title == null ? "" : title);
+        return SELLING_WHERE.matcher(u).find();
+    }
+
+    static boolean billPage(String url, String title) {
+        String u = (url == null ? "" : url) + " " + (title == null ? "" : title);
+        return BILL_WHERE.matcher(u).find();
+    }
+
+    static boolean bookingPage(String url, String title) {
+        String u = (url == null ? "" : url) + " " + (title == null ? "" : title);
+        return BOOKING_WHERE.matcher(u).find();
     }
 
     static boolean paysBuysPlaces(Control c) {
@@ -455,21 +695,87 @@ final class ScreenDecision {
         return NAV_ID.matcher(id).find();
     }
 
+    static boolean isPayingNav(Control c) {
+        if (c == null) return false;
+        if (c.search) return true;
+        if (!c.words.isEmpty() && PAYING_NAV.matcher(c.words).matches()) return true;
+        if (c.id.isEmpty()) return false;
+        String id = c.id.substring(c.id.lastIndexOf('/') + 1);
+        return PAYING_NAV_ID.matcher(id).find();
+    }
+
+    static boolean isShopBrowse(Control c) {
+        if (c == null) return false;
+        if (!c.words.isEmpty() && SHOP_BROWSE.matcher(c.words).matches()) return true;
+        return isPayingNav(c);
+    }
+
+    /** A word nobody listed, a slider, or no label: in a paying/shop/browser unread read this goes to the person. */
+    static boolean unknownControl(Control c) {
+        if (c == null) return true;
+        if (c.noLabel() || c.slider) return true;
+        if (isPayingNav(c) || isShopBrowse(c) || isNav(c) || canCommit(c) || paysBuysPlaces(c)) return false;
+        return true;
+    }
+
+    static boolean accountDeleteSigns(String all) {
+        return all != null && ACCOUNT_DELETE.matcher(all).find();
+    }
+
+    static boolean coherentPay(String all) {
+        return all != null && COHERENT_PAY.matcher(all).find();
+    }
+
+    static boolean priceAmount(String all) {
+        return all != null && PRICE.matcher(all).find();
+    }
+
     // ------------------------------------------------------------------ words
 
     private static final Pattern COMMIT = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:continue(?:\\s+to\\s+(?:payment|pay|checkout))?|"
                     + "next|confirm(?:\\s+(?:booking|ride|order|purchase|payment))?|"
                     + "ok|okay|done|submit|proceed(?:\\s+to\\s+(?:pay|payment|buy))?|yes|"
+                    + "send(?:\\s+(?:money|now|payment|cash))?|transfer(?:\\s+(?:money|now|funds))?|"
+                    + "book(?:\\s+(?:now|ride|ticket|tickets))?|request(?:\\s+(?:ride|now|booking))?|"
+                    + "complete(?:\\s+(?:order|purchase|payment))?|place(?:\\s+(?:order|booking))?|"
+                    + "order(?:\\s+now)?|subscribe|"
                     + "slide\\s+to\\s+confirm|complete\\s+purchase|"
-                    + "आगे बढ़ें|पुष्टि करें|जारी रखें|ठीक है|"
+                    + "आगे बढ़ें|पुष्टि करें|जारी रखें|ठीक है|हाँ|"
+                    + "भेजें|भेजो|पैसे भेजें|ट्रांसफर|स्थानांतरण|"
+                    + "बुक करें|अनुरोध|पूरा करें|ऑर्डर करें|सदस्यता|"
                     + "भुगतान पर जारी रखें|भुगतान के लिए जारी रखें|भुगतान के लिए आगे बढ़ें|"
                     + "बुकिंग की पुष्टि करें|राइड की पुष्टि करें|खरीद पूरी करें|"
                     + "खींचकर पुष्टि करें|स्लाइड करके पुष्टि करें|"
-                    + "உறுதி|தொடரவும்|முடிக்க|சரி|"
+                    + "உறுதி|தொடரவும்|முடிக்க|சரி|ஆம்|"
+                    + "அனுப்பு|அனுப்பவும்|பரிமாற்றம்|முன்பதிவு|கோரிக்கை|ஆர்டர்|சந்தா|"
                     + "கட்டணத்திற்கு தொடரவும்|செலுத்த தொடரவும்|"
                     + "முன்பதிவை உறுதி|சவாரியை உறுதி|வாங்குதலை முடிக்க|"
                     + "உறுதிப்படுத்த ஸ்லைடு)[^\\p{L}\\d\u20b9$€£]*$");
+
+    /** Paying-place navigation only. A word nobody listed goes to the person. */
+    private static final Pattern PAYING_NAV = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:back|navigate up|close|cancel|search|"
+                    + "address|save address|delivery|delivery slot|quantity|qty|coupon|apply coupon|promo|"
+                    + "details|view details|more details|see details|order details|"
+                    + "upi|card|credit card|debit card|net banking|wallet|cod|cash on delivery|"
+                    + "google pay|gpay|phonepe|paytm|visa|mastercard|rupay|"
+                    + "वापस|पीछे|पता|डिलीवरी|कूपन|खोज|विवरण|"
+                    + "பின்|முகவரி|டெலிவரி|கூப்பன்|தேடல்|விவரங்கள்)[^\\p{L}]*$");
+
+    private static final Pattern PAYING_NAV_ID = Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:back|nav|close|cancel|search|address|delivery|coupon|qty|quantity|details)(?:$|[_.:/-])");
+
+    private static final Pattern SHOP_BROWSE = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:back|navigate up|close|cancel|search|home|menu|"
+                    + "cart|view cart|add to cart|checkout|check out|proceed to checkout|"
+                    + "address|save address|delivery|delivery slot|quantity|qty|coupon|apply coupon|promo|"
+                    + "filter|sort|login|log in|sign in|signin|"
+                    + "ok|okay|got it|dismiss|i understand|"
+                    + "वापस|पीछे|कार्ट|कार्ट में जोड़ें|चेकआउट|पता|डिलीवरी|कूपन|खोज|"
+                    + "फ़िल्टर|लॉग इन|साइन इन|ठीक है|"
+                    + "பின்|கார்ட்|கார்ட்டில் சேர்|செக்அவுட்|முகவரி|டெலிவரி|கூப்பன்|தேடல்|"
+                    + "வடிகட்டி|உள்நுழை|சரி)[^\\p{L}]*$");
 
     private static final Pattern NAV = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:back|navigate up|close|cancel|search|home|menu|"
@@ -486,6 +792,38 @@ final class ScreenDecision {
             "(?iu)(?:checkout|/pay\\b|payment|purchase|billing|kasse|paiement|"
                     + "चेकआउट|भुगतान|செக்அவுட்|செலுத்து)");
 
+    private static final Pattern BILL_WHERE = Pattern.compile(
+            "(?iu)(?:\\bbbps\\b|bill[-_ ]?pay|electricity\\s+bill|amount\\s+due|bill(?:ing)?\\s+(?:desk|pay|payment))");
+
+    private static final Pattern BOOKING_WHERE = Pattern.compile(
+            "(?iu)(?:\\bbooking\\b|book[-_ ]?ticket|confirm\\s+booking)");
+
+    private static final Pattern SELLING_WHERE = Pattern.compile(
+            "(?iu)(?:/cart\\b|/product|/item\\b|/store/|/shop/|/buy\\b)");
+
+    private static final Pattern PAY_NAMED = Pattern.compile(
+            "(?iu)(?:phonepe|paytm|google pay|\\bgpay\\b|bhim|razorpay|mobikwik|freecharge|paypal)");
+
+    private static final Pattern SHOP_NAMED = Pattern.compile(
+            "(?iu)(?:amazon|flipkart|myntra|meesho|swiggy|zomato|blinkit|uber|\\bola\\b|rapido|"
+                    + "makemytrip|goibibo|irctc|airbnb|bookmyshow|nykaa|walmart|ebay)");
+
+    /** Coherent paying sign: payable/due/total/fare, a payment method, an order or booking summary. */
+    private static final Pattern COHERENT_PAY = Pattern.compile(
+            "(?iu)(?:amount\\s+(?:payable|due|to\\s+pay)|total\\s+(?:due|payable|amount|fare)|"
+                    + "grand\\s+total|to\\s+pay|fare(?:\\s+amount)?|payable|"
+                    + "payment\\s+method|pay\\s+with|order\\s+(?:summary|review|total)|"
+                    + "booking\\s+summary|cash\\s+on\\s+delivery|\\bcod\\b|"
+                    + "card\\s+number|card\\s+details|\\bcvv\\b|upi\\s+pin|enter\\s+upi|"
+                    + "send\\s+money|place\\s+order|"
+                    + "भुगतान(?:\\s*विधि)?|कुल\\s*राशि|ऑर्डर\\s*सारांश|यूपीआई\\s*पिन|"
+                    + "கட்டணம்|ஆர்டர்\\s*சுருக்கம்|கேஷ்\\s*ஆன்\\s*டெலிவரி)");
+
+    /** A price or total near the control or at the bottom (shop committing controls). */
+    private static final Pattern PRICE = Pattern.compile(
+            "(?iu)(?:\\u20b9\\s*\\d|[\\$€£]\\s*\\d|(?<![\\p{L}])(?:rs\\.?|inr)\\s*\\d|"
+                    + "total\\s*[:\\u20b9$]|fare\\s*[:\\u20b9$]|\\bfare\\b.{0,12}\\d)");
+
     private static final Pattern PAY_SIGNS = Pattern.compile(
             "(?iu)(?:payment method|pay with|amount payable|order (?:summary|review|total)|"
                     + "cash on delivery|\\bcod\\b|upi|card number|card details|cvv|expir|"
@@ -501,18 +839,29 @@ final class ScreenDecision {
                     + "முகவரி|பின்கோடு|டெலிவரி ஸ்லாட்)");
 
     private static final Pattern DELETE_SIGNS = Pattern.compile(
-            "(?iu)(?:\\bdelete\\b|\\bremove\\b|\\berase\\b|\\buninstall\\b|\\bwipe\\b|"
+            "(?iu)(?:\\bdelete\\b|\\berase\\b|\\buninstall\\b|\\bwipe\\b|"
                     + "close[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|"
                     + "deactivate[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|factory[-_ ]?reset|"
                     + "clear[-_ ]?(?:all[-_ ]?)?(?:storage|data)|reset[-_ ]?(?:phone|device|app|settings|account)|"
                     + "हटाएं|हटाएँ|हटाओ|डिलीट|मिटाएं|मिटाएँ|मिटाओ|अनइंस्टॉल|"
                     + "நீக்கு|நீக்கவும்|அழி|அழிக்கவும்|நிறுவல் நீக்கு)");
 
-    /** Generic confirms that can finish a delete; Continue/Next/Proceed stay with payment/nav. */
+    private static final Pattern ACCOUNT_DELETE = Pattern.compile(
+            "(?iu)(?:close[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|"
+                    + "deactivate[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|"
+                    + "delete[-_ ]?(?:your[-_ ]|this[-_ ]|my[-_ ])?account|"
+                    + "factory[-_ ]?reset|erase\\s+all|wipe\\s+(?:phone|device|data)|"
+                    + "खाता\\s*(?:बंद|हटा)|अकाउंट\\s*(?:बंद|हटा)|फैक्टरी\\s*रीसेट|"
+                    + "கணக்கை\\s*(?:மூடு|நீக்கு)|தொழிற்சாலை\\s*மீட்டமை)");
+
+    private static final Pattern CART_REMOVE = Pattern.compile(
+            "(?iu)(?:remove(?:\\s+item)?|your\\s+cart|shopping\\s+cart)");
+
+    /** Generic confirms that can finish a delete, plus Continue/Next/Proceed/Got it on an account-delete screen. */
     private static final Pattern DELETE_CONFIRM = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:confirm|ok|okay|yes|done|submit|"
-                    + "पुष्टि करें|ठीक है|हाँ|"
-                    + "உறுதி|சரி|ஆம்)[^\\p{L}]*$");
+            "(?iu)^[^\\p{L}]*(?:confirm|ok|okay|yes|done|submit|continue|next|proceed|got it|i understand|"
+                    + "पुष्टि करें|ठीक है|हाँ|जारी रखें|"
+                    + "உறுதி|சரி|ஆம்|தொடரவும்)[^\\p{L}]*$");
 
     // TODO(fluent-speaker-check): Hindi & Tamil "continue to payment", "confirm booking/ride",
     // "complete purchase", "slide to confirm" (native script + Latin). Verify before release.

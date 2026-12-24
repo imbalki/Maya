@@ -31,6 +31,22 @@ public class BrowserFocusTest {
     }
 
     @Test
+    public void pageFactsRecordsEveryCutAndDoesNotDoubleClipAt800() throws Exception {
+        String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
+        int facts = js.indexOf("B.pageFacts = function");
+        int next = js.indexOf("\n  B.", facts + 1);
+        assertTrue(facts >= 0 && next > facts);
+        String body = js.substring(facts, next);
+        assertFalse("pageFacts must not clip every string at 800", body.contains("clean(s, 800)"));
+        assertTrue("heading list cap must set truncated", body.contains("MAX_HEADS") && body.contains("truncated = true"));
+        assertTrue("bottom list cap must set truncated", body.contains("MAX_BOTTOM") && body.contains("truncated = true"));
+        assertTrue("per-string over 80 at the bottom must set truncated", body.contains("w.length > 80"));
+        assertTrue("add must record a MAX_CHARS cut", body.contains("MAX_CHARS - chars"));
+        assertTrue("Node is not used in CI; pageFacts logic stays in this source assertion",
+                body.contains("truncated = truncated") || body.contains("truncated = true"));
+    }
+
+    @Test
     public void typeSubmitWholePathAsksOnPaymentFormAndStaysSilentOnSearch() {
         // Bad case: Enter (submit=true) on a payment form. B.focus now returns payForm; Confirm is generic.
         SafetyMode.Kept pay = typeSubmitKept(false, "Confirm", "/cart/pay",

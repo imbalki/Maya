@@ -270,13 +270,17 @@
   // Screen facts for paying/deleting: title, dialogs, around the control, the bottom, then the rest.
   // Records when the read was cut short (limits, or a part that returned nothing).
   B.pageFacts = function (ref) {
-    var MAX_NODES = 350, MAX_CHARS = 20000, MAX_DEPTH = 40;
+    var MAX_NODES = 350, MAX_CHARS = 20000, MAX_DEPTH = 40, MAX_HEADS = 24, MAX_BOTTOM = 40;
     var texts = [], chars = 0, truncated = false, missing = false;
     function add(s, depth) {
-      s = clean(s, 800);
+      s = (s || '').replace(/\s+/g, ' ').trim();
       if (!s) return;
       if (depth > MAX_DEPTH) { truncated = true; return; }
       if (texts.length >= MAX_NODES || chars >= MAX_CHARS) { truncated = true; return; }
+      if (chars + s.length > MAX_CHARS) {
+        s = s.slice(0, MAX_CHARS - chars);
+        truncated = true;
+      }
       texts.push(s);
       chars += s.length;
     }
@@ -298,23 +302,27 @@
       add(box.innerText, 1);
     }
     var heads = document.querySelectorAll('h1,h2,h3,[role=heading]');
-    for (var h = 0; h < heads.length && h < 24; h++) add(heads[h].innerText, 2);
+    for (var h = 0; h < heads.length; h++) {
+      if (h >= MAX_HEADS) { truncated = true; break; }
+      add(heads[h].innerText, 2);
+    }
     var vh = window.innerHeight || 0;
     if (vh && document.body) {
       var bits = [], nodes = document.body.querySelectorAll('button,a,span,p,label,li,h1,h2,h3');
-      for (var j = 0; j < nodes.length && bits.length < 40; j++) {
+      for (var j = 0; j < nodes.length; j++) {
+        if (bits.length >= MAX_BOTTOM) { truncated = true; break; }
         if (!shown(nodes[j])) continue;
         var r = nodes[j].getBoundingClientRect();
         if (r.top < vh * 0.7 || r.height > 240) continue;
-        var w = clean(nodes[j].innerText, 80);
-        if (w && w.length < 80) bits.push(w);
+        var w = (nodes[j].innerText || '').replace(/\s+/g, ' ').trim();
+        if (w.length > 80) { truncated = true; w = w.slice(0, 80); }
+        if (w) bits.push(w);
       }
       add(bits.join(' '), 2);
     }
     var raw = document.body ? (document.body.innerText || '') : '';
-    var body = clean(raw, MAX_CHARS);
     if (raw.replace(/\s+/g, ' ').trim().length > MAX_CHARS) truncated = true;
-    add(body, 3);
+    add(raw, 3);
     if (!document.body) missing = true;
     return {texts: texts, truncated: truncated, missing: missing, title: document.title || ''};
   };

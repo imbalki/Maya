@@ -2542,7 +2542,7 @@ final class Tools {
         ScreenDecision.Screen scr = screenFor(n, ctl, shop);
         ScreenDecision.Outcome o = ScreenDecision.decide(ctl, scr);
         return new ScreenDecision.Judged(sameButton(n), o, scr.paymentSigns, scr.checkoutPage, scr.deleteSigns,
-                ScreenDecision.deleteAsk(ctl, scr), scr.cutShort);
+                ScreenDecision.deleteAsk(ctl, scr), scr.cutShort, scr.place);
     }
 
     /**
@@ -3190,12 +3190,13 @@ final class Tools {
             String viewId = n.getViewIdResourceName();
             boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
             boolean slider = sliderNode(n) || isSliderControl(n);
+            boolean browser = Guard.browser(svc, pkg) || inWeb(n);
             ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, false, slider, false);
             ScreenDecision.Screen scr;
-            if (ScreenDecision.needsScreen(ctl)) {
+            if (ScreenDecision.needsScreen(ctl, shop, browser)) {
                 if (walk == null) walk = collectWalk(n);
                 scr = ScreenDecision.gather(title, walk.snippets, null, null, shop, false, false, ctl,
-                        walk.partMissing, ScreenDecision.WALK_BUDGET_NS);
+                        walk.partMissing, ScreenDecision.WALK_BUDGET_NS, browser);
             } else {
                 scr = ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
             }
@@ -4106,7 +4107,9 @@ final class Tools {
      */
     private ScreenDecision.Screen screenFor(AccessibilityNodeInfo target, ScreenDecision.Control ctl, boolean shop) {
         String title = windowTitle();
-        if (!ScreenDecision.needsScreen(ctl)) {
+        String pkg = target == null ? null : str(target.getPackageName());
+        boolean browser = Guard.browser(svc, pkg) || (target != null && inWeb(target));
+        if (!ScreenDecision.needsScreen(ctl, shop, browser)) {
             return ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
         }
         Walk w = collectWalk(target);
