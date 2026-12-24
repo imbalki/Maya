@@ -37,4 +37,94 @@
     <string name="maya_colour_mint">Mint</string>
     <string name="maya_colour_sky">Sky</string>
     <string name="maya_colour_lavender">Lavender</string>
+
+    <!-- Task screen (N5: Task) -->
+    <string name="maya_task_missing_title">Task not found</string>
+    <string name="maya_task_missing_body">This task was deleted or is no longer here.</string>
+    <string name="maya_task_doing_heading">What Maya is doing</string>
+    <string name="maya_task_did_heading">What Maya did</string>
+    <string name="maya_task_no_steps_yet">No finished steps yet.</string>
+    <string name="maya_task_status_working">Working on it</string>
+    <string name="maya_task_status_waiting">Waiting for your answer</string>
+    <string name="maya_task_status_paused_own">Paused by you</string>
+    <string name="maya_task_status_paused_other">Paused</string>
+    <string name="maya_task_status_done">Done</string>
+    <string name="maya_task_status_stopped">Stopped</string>
+    <string name="maya_task_status_failed">Couldn\'t finish</string>
+    <string name="maya_task_status_interrupted">Interrupted</string>
+    <string name="maya_task_status_planned">Planned</string>
+    <string name="maya_task_status_unknown">Status unknown</string>
+    <string name="maya_task_status_idle">Ready</string>
+    <string name="maya_task_tile_watch">Watch</string>
+    <string name="maya_task_tile_add">Add</string>
+    <string name="maya_task_tile_details">Details</string>
+    <string name="maya_task_note_phone_free">You can use your phone meanwhile. Pause holds the whole phone, not just this task.</string>
+    <string name="maya_task_note_paused_own">Maya paused the whole phone. Tap Resume to carry on.</string>
+    <string name="maya_task_note_paused_other">Paused outside this screen (you touched the phone, a call came in, or the browser opened). Resume it from there.</string>
+    <string name="maya_task_waiting_banner_title">Maya needs your OK</string>
+    <string name="maya_task_waiting_banner_body">Open the waiting card to read and answer it. Nothing is sent until you decide.</string>
+    <string name="maya_task_waiting_open">Open waiting card</string>
+    <string name="maya_task_waiting_open_failed">Could not open the waiting card right now.</string>
+    <string name="maya_task_pause">Pause</string>
+    <string name="maya_task_resume">Resume</string>
+    <string name="maya_task_stop">Stop</string>
+    <string name="maya_task_continue">Continue</string>
+    <string name="maya_task_why_stopped">See why it stopped</string>
+    <string name="maya_task_see_chat">See conversation</string>
+    <string name="maya_task_pause_refused">Could not pause right now.</string>
+    <string name="maya_task_resume_refused">Could not resume because Maya was paused somewhere else.</string>
+    <string name="maya_task_stop_refused">Could not stop this task right now.</string>
+    <string name="maya_task_continue_refused">Could not continue this task right now.</string>
+    <string name="maya_task_add_title">Add an instruction</string>
+    <string name="maya_task_add_hint">Tell Maya what to do next…</string>
+    <string name="maya_task_add_send">Send</string>
+    <string name="maya_task_add_cancel">Cancel</string>
+    <string name="maya_task_add_sent">Added for Maya\'s next step.</string>
+    <string name="maya_task_add_empty">Type an instruction first.</string>
+    <string name="maya_task_add_refused">Could not send that instruction right now.</string>
+    <string name="maya_task_paused_feedback">Paused the whole phone.</string>
+    <string name="maya_task_resumed_feedback">Carrying on.</string>
+    <string name="maya_task_stopped_feedback">Stopped this task.</string>
+
+    <!-- Details screen (N5: Details) -->
+    <string name="maya_details_title">What Maya did</string>
+    <string name="maya_details_empty">No steps recorded for this task yet.</string>
+    <string name="maya_details_notes_heading">Notes for developers</string>
+    <string name="maya_details_notes_off">Notes show only when Advanced is on.</string>
+    <string name="maya_details_notes_loading">Loading notes…</string>
+    <string name="maya_details_notes_empty">No extra notes for this step.</string>
+    <string name="maya_details_notes_hint">Tap a step to read its developer notes.</string>
+    <string name="maya_details_step_done">Finished</string>
+    <string name="maya_details_step_running">Working now</string>
+    <string name="maya_details_step_failed">Did not work</string>
+
+    <!-- Watch screen (N5: Watch) -->
+    <string name="maya_watch_title">Watch Maya work</string>
+    <string name="maya_watch_take_over">Take over</string>
+    <string name="maya_watch_hint">You are only watching. Tap Take over to pause the whole phone and use it yourself.</string>
+    <string name="maya_watch_latest_caption">Showing the latest step picture. Live screen video is not available yet.</string>
+    <string name="maya_watch_no_picture">No picture yet for this step.</string>
+    <string name="maya_watch_private_hidden">Pictures are hidden for private chats.</string>
+    <string name="maya_watch_picture_desc">Latest screen picture captured by Maya</string>
+    <string name="maya_watch_load_failed">Could not load the latest step picture.</string>
+
+    <!-- TaskFailed screen (N5: TaskFailed) -->
+    <string name="maya_failed_title">Couldn\'t finish</string>
+    <string name="maya_failed_stopped_title">You stopped this task</string>
+    <string name="maya_failed_interrupted_title">Maya was closed</string>
+    <string name="maya_failed_try_again">Try again</string>
+    <string name="maya_failed_try_again_refused">Could not start this task again right now.</string>
+    <string name="maya_failed_stopped_step">Stopped here</string>
+    <string name="maya_failed_no_steps">No steps were finished before it stopped.</string>
+    <string name="maya_failed_done">Done</string>
+    <string name="maya_failed_details">Details</string>
+
+    <!-- Transcript screen (N5: Transcript) -->
+    <string name="maya_transcript_continue">Continue this chat</string>
+    <string name="maya_transcript_empty">No messages in this chat yet.</string>
+    <string name="maya_transcript_speaker_maya">Maya</string>
+    <string name="maya_transcript_status_time">%1$s · %2$s</string>
+    <string name="maya_transcript_reply_hint">Write a follow-up message…</string>
+    <string name="maya_transcript_thought_label">Thinking note</string>
+    <string name="maya_transcript_send_refused">Could not send your message right now.</string>
 </resources>

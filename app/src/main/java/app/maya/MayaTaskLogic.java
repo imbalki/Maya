@@ -1,0 +1,364 @@
+package app.maya;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/**
+ * Pure-Java rules for the five task screens (N5): truthful status badges, which buttons show in each state,
+ * pause-ownership messaging, plain-word failure reasons without error codes, picture privacy checks,
+ * and a one-flight guard so buttons cannot fire twice.
+ */
+final class MayaTaskLogic {
+    private MayaTaskLogic() {
+    }
+
+    /** Primary Intent extra for opening any N5 screen. Buddy's old "id" extra is accepted as fallback. */
+    static final String EXTRA_CHAT_ID = "chat_id";
+    static final String LEGACY_EXTRA_ID = "id";
+
+    static String resolveChatId(String primary, String fallback) {
+        if (primary != null && !primary.trim().isEmpty()) return primary.trim();
+        if (fallback != null && !fallback.trim().isEmpty()) return fallback.trim();
+        return "";
+    }
+
+    /** Visual and verbal status badge for a task. DONE is strictly reserved for truly finished tasks. */
+    enum Badge {
+        WORKING, WAITING, PAUSED_OWN, PAUSED_OTHER, DONE, STOPPED, FAILED, INTERRUPTED, PLANNED, UNKNOWN, IDLE
+    }
+
+    /** Which primary pause/resume control is safe to show. */
+    enum PauseAction {
+        NONE, PAUSE, RESUME
+    }
+
+    /** Controls shown on the Task screen for a given snapshot. */
+    static final class TaskButtons {
+        final Badge badge;
+        final PauseAction pauseAction;
+        final boolean showStop;
+        final boolean showWatch;
+        final boolean showAddInstruction;
+        final boolean showDetails;
+        final boolean showOpenWaitingCard;
+        final boolean showContinue;
+        final boolean showSeeWhy;
+        final boolean showSeeConversation;
+
+        TaskButtons(Badge badge, PauseAction pauseAction, boolean showStop, boolean showWatch,
+                    boolean showAddInstruction, boolean showDetails, boolean showOpenWaitingCard,
+                    boolean showContinue, boolean showSeeWhy, boolean showSeeConversation) {
+            this.badge = badge;
+            this.pauseAction = pauseAction;
+            this.showStop = showStop;
+            this.showWatch = showWatch;
+            this.showAddInstruction = showAddInstruction;
+            this.showDetails = showDetails;
+            this.showOpenWaitingCard = showOpenWaitingCard;
+            this.showContinue = showContinue;
+            this.showSeeWhy = showSeeWhy;
+            this.showSeeConversation = showSeeConversation;
+        }
+    }
+
+    /** Plain-word summary for TaskFailed (never contains numeric error codes or stack traces). */
+    static final class PlainFailure {
+        final String headline;
+        final String explanation;
+        final boolean interrupted;
+        final boolean stoppedByUser;
+
+        PlainFailure(String headline, String explanation, boolean interrupted, boolean stoppedByUser) {
+            this.headline = headline;
+            this.explanation = explanation;
+            this.interrupted = interrupted;
+            this.stoppedByUser = stoppedByUser;
+        }
+    }
+
+    /** Prevents rapid double-taps from sending Pause, Resume, Stop, Continue or instructions twice. */
+    static final class ActionGuard {
+        private boolean busy;
+
+        boolean tryAcquire() {
+            if (busy) return false;
+            busy = true;
+            return true;
+        }
+
+        void release() {
+            busy = false;
+        }
+
+        boolean isBusy() {
+            return busy;
+        }
+    }
+
+    /** Resolves the truthful badge. Never returns DONE for waiting, paused, stopped, failed, interrupted or unknown. */
+    static Badge badgeFor(MayaChats.TaskState state, MayaChats.PauseKind pauseKind,
+                          boolean hasWaitingCard, boolean servicePaused, boolean running) {
+        if (hasWaitingCard || state == MayaChats.TaskState.WAITING) return Badge.WAITING;
+        if (state == MayaChats.TaskState.PAUSED || (running && servicePaused)) {
+            return pauseKind == MayaChats.PauseKind.OWN ? Badge.PAUSED_OWN : Badge.PAUSED_OTHER;
+        }
+        if (running || state == MayaChats.TaskState.RUNNING) return Badge.WORKING;
+        if (state == MayaChats.TaskState.INTERRUPTED) return Badge.INTERRUPTED;
+        if (state == MayaChats.TaskState.STOPPED) return Badge.STOPPED;
+        if (state == MayaChats.TaskState.FAILED) return Badge.FAILED;
+        if (state == MayaChats.TaskState.PLANNED) return Badge.PLANNED;
+        if (state == MayaChats.TaskState.DONE) return Badge.DONE;
+        if (state == MayaChats.TaskState.IDLE) return Badge.IDLE;
+        return Badge.UNKNOWN;
+    }
+
+    /** True only when the task is genuinely finished. */
+    static boolean isDoneBadge(Badge badge) {
+        return badge == Badge.DONE;
+    }
+
+    /** Computes which controls may safely show on the Task screen. */
+    static TaskButtons buttonsFor(MayaChats.TaskInfo info) {
+        if (info == null) {
+            return new TaskButtons(Badge.UNKNOWN, PauseAction.NONE, false, false, false, false,
+                    false, false, false, false);
+        }
+        boolean hasCard = info.waitingCardCount > 0;
+        Badge badge = badgeFor(info.state, info.pauseKind, hasCard, info.paused, info.running);
+        PauseAction pauseAction;
+        if (badge == Badge.WORKING) {
+            pauseAction = PauseAction.PAUSE;
+        } else if (badge == Badge.PAUSED_OWN) {
+            pauseAction = PauseAction.RESUME;
+        } else {
+            // For PAUSED_OTHER (touch/call/browser/bubble) or inactive states, never offer Resume.
+            pauseAction = PauseAction.NONE;
+        }
+        boolean active = badge == Badge.WORKING || badge == Badge.PAUSED_OWN
+                || badge == Badge.PAUSED_OTHER || badge == Badge.WAITING;
+        boolean showStop = info.running || badge == Badge.WORKING
+                || badge == Badge.PAUSED_OWN || badge == Badge.PAUSED_OTHER || badge == Badge.WAITING;
+        boolean showSeeWhy = badge == Badge.FAILED || badge == Badge.STOPPED;
+        boolean showContinue = badge == Badge.INTERRUPTED;
+        boolean showSeeConversation = badge == Badge.DONE;
+        return new TaskButtons(
+                badge,
+                pauseAction,
+                showStop,
+                active,
+                active,
+                true,
+                hasCard,
+                showContinue,
+                showSeeWhy,
+                showSeeConversation
+        );
+    }
+
+    /** Computes the safe left-hand control on the Watch screen: NONE when paused outside MayaChats. */
+    static PauseAction watchActionFor(MayaChats.TaskInfo info) {
+        if (info == null) return PauseAction.NONE;
+        Badge badge = badgeFor(info.state, info.pauseKind, info.waitingCardCount > 0, info.paused, info.running);
+        if (badge == Badge.WORKING) return PauseAction.PAUSE;
+        if (badge == Badge.PAUSED_OWN) return PauseAction.RESUME;
+        return PauseAction.NONE;
+    }
+
+    /** Birdie pose matching the truthful task state. */
+    static String birdiePoseFor(Badge badge) {
+        if (badge == null) return MayaLook.POSE_STAND;
+        switch (badge) {
+            case WORKING: return MayaLook.POSE_WORK;
+            case WAITING: return MayaLook.POSE_ASK;
+            case PAUSED_OWN:
+            case PAUSED_OTHER: return MayaLook.POSE_SLEEP;
+            case FAILED:
+            case STOPPED:
+            case INTERRUPTED: return MayaLook.POSE_OOPS;
+            case DONE: return MayaLook.POSE_HAPPY;
+            default: return MayaLook.POSE_STAND;
+        }
+    }
+
+    /** Never keep or display step pictures for an incognito chat. */
+    static boolean canShowWatchPicture(boolean incognito, String picturePath) {
+        if (incognito) return false;
+        return picturePath != null && !picturePath.trim().isEmpty();
+    }
+
+    /** Latest non-empty picture path from step details, or "" when hidden or unavailable. */
+    static String latestStepPicture(boolean incognito, List<MayaChats.StepDetail> steps) {
+        if (incognito || steps == null) return "";
+        for (int i = steps.size() - 1; i >= 0; i--) {
+            MayaChats.StepDetail s = steps.get(i);
+            if (s != null && canShowWatchPicture(false, s.picturePath)) {
+                return s.picturePath.trim();
+            }
+        }
+        return "";
+    }
+
+    /** Latest non-empty picture path from recorded StepLog runs, or "" when hidden or unavailable. */
+    static String latestRunPicture(boolean incognito, List<MayaChats.RunRecord> runs) {
+        if (incognito || runs == null) return "";
+        for (MayaChats.RunRecord run : runs) {
+            if (run == null || run.steps == null) continue;
+            for (int i = run.steps.size() - 1; i >= 0; i--) {
+                MayaChats.StepRecord st = run.steps.get(i);
+                if (st != null && canShowWatchPicture(false, st.picturePath)) {
+                    return st.picturePath.trim();
+                }
+            }
+        }
+        return "";
+    }
+
+    /** Last user prompt in a transcript, used by Try again on TaskFailed. */
+    static String lastUserMessage(List<MayaChats.Message> transcript) {
+        if (transcript == null) return "";
+        for (int i = transcript.size() - 1; i >= 0; i--) {
+            MayaChats.Message m = transcript.get(i);
+            if (m != null && m.kind == MayaChats.EntryKind.USER && !m.text.trim().isEmpty()) {
+                return m.text.trim();
+            }
+        }
+        return "";
+    }
+
+    /** True if the error message looks like a safe plain-language sentence (no raw codes or stack traces). */
+    private static final Pattern CODE_PATTERN = Pattern.compile(
+            "(?i)\\b(http|status|error|err|code|exit)\\s*[:=#-]?\\s*\\d{1,5}\\b|\\b[45]\\d\\d\\b|0x[0-9a-f]+|\\b\\w+Exception\\b|\\berrno\\b");
+
+    /** Removes numeric error codes, exception names and URLs/packages so users only read plain words. */
+    static String stripCodes(String raw) {
+        if (raw == null) return "";
+        String cleaned = PlainWords.line(raw);
+        cleaned = CODE_PATTERN.matcher(cleaned).replaceAll("");
+        cleaned = cleaned.replaceAll("\\s*\\([^)]*\\)", "");
+        cleaned = cleaned.replaceAll("\\s{2,}", " ").replaceAll("^[\\s:;,.-]+|[\\s:;,.-]+$", "").trim();
+        return cleaned;
+    }
+
+    /** Plain refusal message when Pause, Resume, Stop or Add instruction is rejected. */
+    static String refusalMessage(String rawError, String fallback) {
+        String cleaned = stripCodes(rawError);
+        if (cleaned.isEmpty()) return fallback;
+        String lower = cleaned.toLowerCase(Locale.ROOT);
+        if (lower.contains("exception") || lower.contains("nullpointer") || lower.contains("traceback")) {
+            return fallback;
+        }
+        if (cleaned.length() > 140) return fallback;
+        return cleaned;
+    }
+
+    /** Translates any FailureInfo into plain English headline + next step with no technical codes. */
+    static PlainFailure plainFailure(MayaChats.FailureInfo info) {
+        if (info == null) {
+            return new PlainFailure(
+                    "Something got in the way",
+                    "Maya couldn't finish this task. You can try again.",
+                    false, false);
+        }
+        String outcome = info.outcome == null ? "" : info.outcome.trim().toLowerCase(Locale.ROOT);
+        if (info.interrupted || "interrupted".equals(outcome)) {
+            return new PlainFailure(
+                    "Maya was closed before it finished",
+                    "Android stopped Maya while it was working. Tap Try again to pick up this task.",
+                    true, false);
+        }
+        if ("stopped".equals(outcome)) {
+            return new PlainFailure(
+                    "You stopped this task",
+                    "Nothing else was changed. Tap Try again if you want Maya to do it.",
+                    false, true);
+        }
+        String joined = ((info.reason == null ? "" : info.reason) + " "
+                + (info.detail == null ? "" : info.detail)).toLowerCase(Locale.ROOT);
+
+        if (containsAny(joined, "otp", "password", "passcode", "pin code", "verification code", "one-time", "asked for a code")) {
+            return new PlainFailure(
+                    "An app asked for a code or password",
+                    "Maya never types codes or passwords, so it stopped. Open the app yourself to enter it.",
+                    false, false);
+        }
+        if (containsAny(joined, "payment", "pay ", "upi", "checkout", "credit card", "debit card", "bank transfer")) {
+            return new PlainFailure(
+                    "Payment needs you",
+                    "Maya always stops before you pay. Open the app to finish paying yourself.",
+                    false, false);
+        }
+        if (containsAny(joined, "offline", "no internet", "network", "dns", "unknownhost", "unable to resolve",
+                "connection refused", "connection reset", "unreachable", "socketexception")) {
+            return new PlainFailure(
+                    "No internet connection",
+                    "Maya could not reach the internet. Check Wi-Fi or mobile data, then try again.",
+                    false, false);
+        }
+        if (containsAny(joined, "timeout", "timed out", "time limit", "took too long", "deadline")) {
+            return new PlainFailure(
+                    "It took too long",
+                    "The task ran out of time before it finished. Try again or ask for a smaller step.",
+                    false, false);
+        }
+        if (containsAny(joined, "rate limit", "too many requests", "429", "quota", "overloaded", "busy", "capacity")) {
+            return new PlainFailure(
+                    "Maya's AI is busy right now",
+                    "Wait a minute and try again, or choose another model in Maya's brain.",
+                    false, false);
+        }
+        if (containsAny(joined, "401", "403", "unauthorized", "forbidden", "api key", "invalid key", "not signed in", "sign in", "auth")) {
+            return new PlainFailure(
+                    "Maya's AI needs a sign-in",
+                    "Check your AI account or key in Settings, then try again.",
+                    false, false);
+        }
+        if (containsAny(joined, "accessibility", "see and tap", "service off", "not enabled")) {
+            return new PlainFailure(
+                    "Maya can't see the screen right now",
+                    "Turn on Let Maya see and tap in Settings, then try again.",
+                    false, false);
+        }
+        if (containsAny(joined, "no installed app", "app not found", "not installed", "couldn't find that app")) {
+            return new PlainFailure(
+                    "Couldn't find that app",
+                    "Check that the app is installed on this phone, then try again.",
+                    false, false);
+        }
+        String sanitized = stripCodes(info.reason);
+        if (sanitized.isEmpty() || sanitized.length() > 140) {
+            return new PlainFailure(
+                    "Something got in the way",
+                    "Maya couldn't finish this task. You can try again.",
+                    false, false);
+        }
+        return new PlainFailure(
+                "Something got in the way",
+                sanitized + " You can try again.",
+                false, false);
+    }
+
+    private static boolean containsAny(String haystack, String... needles) {
+        for (String n : needles) {
+            if (haystack.contains(n)) return true;
+        }
+        return false;
+    }
+
+    /** Formats a developer-notes block for Details when Advanced is enabled. */
+    static String developerNotes(String tool, String command, String output) {
+        StringBuilder sb = new StringBuilder();
+        if (tool != null && !tool.trim().isEmpty()) sb.append(tool.trim());
+        if (command != null && !command.trim().isEmpty()) {
+            if (sb.length() > 0) sb.append("  ");
+            sb.append(command.trim());
+        }
+        if (output != null && !output.trim().isEmpty()) {
+            if (sb.length() > 0) sb.append("\n\n");
+            String out = output.trim();
+            if (out.length() > 2000) out = out.substring(0, 2000) + "\n…";
+            sb.append(out);
+        }
+        return sb.toString();
+    }
+}
