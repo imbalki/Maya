@@ -323,4 +323,23 @@ public class ApprovalRulesTest {
                 ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
                         Arrays.asList("Continue"), null, false, false, false, false));
     }
+
+    @Test
+    public void enterInMoneyAppSearchIsSilentWhilePaymentFieldStillAsks() {
+        // Bad case (was): Enter in PhonePe search asked because moneyApp+enter was UNKNOWN
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(true, "com.phonepe.app", true, null,
+                        Arrays.asList("Search"), "com.phonepe.app:id/search_src_text",
+                        true, false, false, false, false, true));
+        // Ordinary silent: search in Keep
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(true, "com.google.android.keep", false, null,
+                        Arrays.asList("Search"), "com.google.android.keep:id/search",
+                        true, false, false, false, false, true));
+        // Payment amount / UPI field in a money app still asks
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(true, "com.phonepe.app", true, null,
+                        Arrays.asList(), "com.phonepe.app:id/amount",
+                        true, false, false, false, false, false));
+    }
 }

@@ -2920,23 +2920,24 @@ final class Tools {
             java.util.function.Function<String, String> card = in -> in == null ? svc.getString(R.string.tools_card_enter)
                     : svc.getString(R.string.tools_card_enter_in, in);
             // Hard always asks; Smart lets the reviewer decide, as for a tap the rules don't catch. Not for a search
-            // field: Enter there looks something up, it sends nothing (in a money app it asks all the same)
-            boolean send = !Guard.moneyApp(svc, target.getPackageName());
+            // field: Enter there looks something up, it sends nothing (including in a money app)
+            boolean web = inWeb(target);
+            boolean lookingUp = !web && !Guard.browser(svc, target.getPackageName()) && !ruleRun()
+                    && Guard.searchField(target);
+            boolean send = !Guard.moneyApp(svc, target.getPackageName()) && !lookingUp;
             // only an app's own field in the user's own run: a web page writes its fields' ids and hints itself, a
             // browser's address bar goes anywhere, and a notification rule's run asks before every Enter
             // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
-            boolean web = inWeb(target);
-            boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun() && !web
-                    && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && Guard.searchField(target) && !Guard.browser(svc, target.getPackageName());
+            boolean search = lookingUp && ("hard".equals(mode) || "smart".equals(mode))
+                    && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()));
             // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
-            if (search) Guard.afterSearch();
+            if (lookingUp) Guard.afterSearch();
             // "Routine allowed" doesn't cover Enter on a web page or in a browser: there Maya can't tell a message
             // box from a checkout form. An app the user put on the chat's own list keeps its rule
             final AccessibilityNodeInfo field = target;
             java.util.function.BooleanSupplier byRule = () -> send && !field.isPassword() && Guard.runRule(svc,
                     str(field.getPackageName()), web || Guard.browser(svc, field.getPackageName()));
-            String gate = search ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
+            String gate = lookingUp ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
             if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
             String blocked = search || gate != null ? null
                     : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean())
