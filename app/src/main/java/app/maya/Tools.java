@@ -3024,6 +3024,13 @@ final class Tools {
         }
         String blocked = guardStroke(n, xy);
         if (blocked != null) return blocked;
+        // S1: if scroll starts directly on a slide-to-pay / slide-to-delete bar (not a normal scrollable container),
+        // enforce the same check as a swipe.
+        AccessibilityNodeInfo startNode = Guard.nodeAt(windows(), xy[0], xy[1]);
+        if (startNode != null && !startNode.isScrollable()) {
+            String startBlocked = swipeStartGate(startNode);
+            if (startBlocked != null) return startBlocked;
+        }
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
         p.lineTo(xy[2], xy[3]);
@@ -3041,7 +3048,14 @@ final class Tools {
         // A stroke too short to scroll anything lands as a tap, so it gets every check a tap gets
         int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
-        String blocked = tap ? guard(null, Guard.nodeAt(windows(), x1, y1)) : guardStroke(null, x1, y1, x2, y2);
+        List<AccessibilityWindowInfo> ws = windows();
+        String blocked;
+        if (tap) {
+            blocked = guard(null, Guard.nodeAt(ws, x1, y1));
+        } else {
+            blocked = guardStroke(null, x1, y1, x2, y2);
+            if (blocked == null) blocked = swipeGate(ws, x1, y1, x2, y2);
+        }
         if (blocked != null) return blocked;
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
@@ -3054,7 +3068,8 @@ final class Tools {
 
     /**
      * The checks every touch gets, for a scroll or swipe (element: what it was aimed at, may be null; then the
-     * points it touches): no touching while a card waits, and never on Maya's own screens. null when it may go.
+     * points it touches): no touching while a card waits, and never on Maya's own screens (checked along the entire
+     * path, not only the endpoints). null when it may go.
      */
     private String guardStroke(AccessibilityNodeInfo element, int... xy) {
         if (svc.bubble() != null && svc.bubble().confirming()) {
@@ -3062,8 +3077,153 @@ final class Tools {
         }
         boolean off = element != null && Guard.offLimits(svc, element);
         List<AccessibilityWindowInfo> windows = windows();
-        for (int i = 0; !off && i + 1 < xy.length; i += 2) off = Guard.offLimits(svc, Guard.nodeAt(windows, xy[i], xy[i + 1]));
+        for (int i = 0; !off && i + 1 < xy.length; i += 2) {
+            if (i + 3 < xy.length) {
+                for (int[] pt : SafetyMode.sampleLine(xy[i], xy[i + 1], xy[i + 2], xy[i + 3])) {
+                    if (Guard.offLimits(svc, Guard.nodeAt(windows, pt[0], pt[1]))) {
+                        off = true;
+                        break;
+                    }
+                }
+            } else {
+                off = Guard.offLimits(svc, Guard.nodeAt(windows, xy[i], xy[i + 1]));
+            }
+        }
         return off ? ownScreen("touches") : null;
+    }
+
+    /** S1: checks the node under the start of a scroll in case it targets a slide-to-pay/delete control directly. */
+    private String swipeStartGate(AccessibilityNodeInfo start) throws InterruptedException {
+        if (ruleRun()) return null;
+        String pkg = str(start.getPackageName());
+        List<String> labels = new ArrayList<>();
+        collectControlLabels(labels, start);
+        SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
+        boolean slide = SafetyMode.slideAction(labels);
+        if (kept == null && !slide) return null;
+        String label = Guard.buttonLabel(start);
+        if (label == null && !labels.isEmpty()) label = labels.get(0);
+        final String l = label;
+        return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                false, false, true);
+    }
+
+    /**
+     * S1: inspects what sits under the start AND along the path of a swipe/drag. A "Slide to pay", "Swipe to buy",
+     * "Drag to delete", "Slide to send", or a slider inside a payment/banking app gets the same card as a tap.
+     * Ordinary swipes (feeds, carousels, maps, pull-to-refresh, archive) stay silent.
+     */
+    private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2)
+            throws InterruptedException {
+        if (ruleRun()) return null;
+        List<AccessibilityNodeInfo> seen = new ArrayList<>();
+        for (int[] pt : SafetyMode.sampleLine(x1, y1, x2, y2)) {
+            AccessibilityNodeInfo n = Guard.nodeAt(windows, pt[0], pt[1]);
+            if (n == null || seen.contains(n)) continue;
+            seen.add(n);
+            String pkg = str(n.getPackageName());
+            List<String> labels = new ArrayList<>();
+            collectControlLabels(labels, n);
+            String viewId = n.getViewIdResourceName();
+            // 1. calls via swipe/slide
+            if (SendRules.callButton(pkg, labels, viewId)) {
+                String task = taskWords();
+                String no = SendRules.callRefusal(task);
+                if (no != null) return no;
+                String who = SendRules.dialer(pkg) ? SendRules.dialerContact(labels) : null;
+                if (who == null) who = titleOnScreen();
+                String r = contactCard(SendRules.Channel.CALL, who, task);
+                return r.isEmpty() ? null : r;
+            }
+            // 2. paying / deleting / slide-to-* actions
+            SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
+            boolean slide = SafetyMode.slideAction(labels);
+            SendRules.Channel ch = SendRules.channelOf(pkg);
+            if (kept != null) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            if (slide) {
+                if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
+                    String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
+                    String r = contactCard(ch, who, null);
+                    return r.isEmpty() ? null : r;
+                }
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            // 3. send button dragged across in SMS/WhatsApp/Mail
+            if ((ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL)
+                    && Guard.sends(svc, n)) {
+                String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
+                String r = contactCard(ch, who, null);
+                return r.isEmpty() ? null : r;
+            }
+            // 4. slider / SeekBar in a money app (cannot tell what sliding commits)
+            if (isSliderControl(n) && Guard.moneyApp(svc, pkg)) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+        }
+        return null;
+    }
+
+    /** True if the node or its immediate parent is a slider/SeekBar/range control. */
+    private static boolean isSliderControl(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo cur = n;
+        for (int i = 0; cur != null && i < 3; i++, cur = cur.getParent()) {
+            if (cur.isScrollable()) return false;
+            if (cur.getRangeInfo() != null) return true;
+            String cls = String.valueOf(cur.getClassName()).toLowerCase(Locale.ROOT);
+            if (cls.contains("seekbar") || cls.contains("slider") || cls.contains("swipebutton")) return true;
+            String id = cur.getViewIdResourceName();
+            if (id != null && id.toLowerCase(Locale.ROOT).matches(".*(?:slider|slide_to|swipe_to|seekbar|drag_thumb).*")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Collects labels from a control and its tight non-scrollable container (e.g. a slider track whose text sibling
+     * says "Slide to pay" next to the thumb). Never walks into a ScrollView/RecyclerView/ListView.
+     */
+    private static void collectControlLabels(List<String> out, AccessibilityNodeInfo n) {
+        addLabels(out, n);
+        AccessibilityNodeInfo p = n == null ? null : n.getParent();
+        for (int up = 0; p != null && up < 2; up++, p = p.getParent()) {
+            if (p.isScrollable()) break;
+            for (CharSequence cs : new CharSequence[]{p.getText(), p.getContentDescription()}) {
+                if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) {
+                    out.add(cs.toString());
+                }
+            }
+            int count = p.getChildCount();
+            if (count > 8) break; // wide list/page container, not a single slider control
+            for (int c = 0; c < count; c++) {
+                AccessibilityNodeInfo k = p.getChild(c);
+                if (k == null || k.isScrollable()) continue;
+                for (CharSequence cs : new CharSequence[]{k.getText(), k.getContentDescription()}) {
+                    if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) {
+                        out.add(cs.toString());
+                    }
+                }
+            }
+        }
+    }
+
+    private String singleMailTo() {
+        List<String> to = mailTo();
+        return to.size() == 1 ? to.get(0) : to.isEmpty() ? null : android.text.TextUtils.join(", ", to);
     }
 
     /** A finger's path that also remembers its points: the helper of background mode takes points, not a Path. */
@@ -3720,8 +3880,15 @@ final class Tools {
         if (!enter) {
             addLabels(labels, target);
             if (hit != null && hit != target) addLabels(labels, hit);
+        } else {
+            // For Enter, inspect hint/description only (never the user's typed message body).
+            for (CharSequence cs : new CharSequence[]{target.getHintText(), target.getContentDescription()}) {
+                if (cs != null && cs.length() > 0 && cs.length() <= 60 && !labels.contains(cs.toString())) {
+                    labels.add(cs.toString());
+                }
+            }
         }
-        String viewId = enter ? null : target.getViewIdResourceName();
+        String viewId = target.getViewIdResourceName();
         // 1. calls: never in a task that doesn't ask for one; else the contact's card
         if (!enter && (SendRules.callButton(pkg, labels, viewId) || SendRules.dialerTapMayCall(pkg, labels, target.isEditable()))) {
             String task = taskWords();
@@ -3737,28 +3904,78 @@ final class Tools {
             boolean send = enter ? ch != SendRules.Channel.MAIL // (Enter in a mail's field adds a line or a recipient)
                     : Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
             if (send) {
-                String who;
-                if (ch == SendRules.Channel.MAIL) {
-                    List<String> to = mailTo();
-                    who = to.size() == 1 ? to.get(0) : to.isEmpty() ? null : android.text.TextUtils.join(", ", to);
-                } else who = titleOnScreen();
+                String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
                 return contactCard(ch, who, null);
             }
         }
-        // 3. deleting and paying: the usual card, in every app and mode (ApprovalRules: always ask)
-        SafetyMode.Kept kept = enter ? null : SafetyMode.keptTap(labels, pkg);
-        if (kept != null && ApprovalRules.decide(kept == SafetyMode.Kept.PAY ? ApprovalRules.Kind.PAY
-                : ApprovalRules.Kind.DELETE, SafetyMode.fewerChecks(), null, false) == ApprovalRules.Step.ASK) {
+        // 3. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
+        SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
+        boolean slide = !enter && SafetyMode.slideAction(labels);
+        if ((kept != null || slide) && ApprovalRules.decide(kept == SafetyMode.Kept.PAY ? ApprovalRules.Kind.PAY
+                : kept == SafetyMode.Kept.DELETE ? ApprovalRules.Kind.DELETE : ApprovalRules.Kind.UNKNOWN,
+                SafetyMode.fewerChecks(), null, false) == ApprovalRules.Step.ASK) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
-            String r = guardAction("Tap \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
-                    false, false, true);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    in -> tapCard(l, in), null, false, false, true);
             return r == null ? "" : r;
         }
-        // 4. anything else: no card while fewer checks are on, else the per-app (Advanced) rules (ApprovalRules)
-        return ApprovalRules.decide(ApprovalRules.Kind.OTHER, SafetyMode.fewerChecks(), null, false)
-                == ApprovalRules.Step.GO ? "" : null;
+        // 4. S1: classify remaining steps so uncertain ones become SEND or UNKNOWN (ask) instead of OTHER.
+        boolean moneyApp = Guard.moneyApp(svc, pkg);
+        boolean besideFilled = !enter && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)
+                && isBesideFilledMessageBox(target, hit);
+        boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
+        boolean slider = !enter && isSliderControl(target);
+        ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
+                target.isEditable(), besideFilled, hasMailTo, slider);
+        if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
+            return contactCard(ch, titleOnScreen(), null);
+        }
+        ApprovalRules.Step step = ApprovalRules.decide(kind, SafetyMode.fewerChecks(), null, false);
+        if (step == ApprovalRules.Step.ASK) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    in -> tapCard(l, in), null, false, false, true);
+            return r == null ? "" : r;
+        }
+        return step == ApprovalRules.Step.GO ? "" : null;
+    }
+
+    /** True if the target/hit sits beside a non-empty, non-hint editable message box in the current app window. */
+    private boolean isBesideFilledMessageBox(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
+        Rect tr = new Rect();
+        (hit != null ? hit : target).getBoundsInScreen(tr);
+        if (tr.isEmpty()) target.getBoundsInScreen(tr);
+        if (tr.isEmpty()) return false;
+        List<Rect> filledBoxes = new ArrayList<>();
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            collectFilledEditableBounds(root, filledBoxes, 0);
+        }
+        for (Rect br : filledBoxes) {
+            if (ApprovalRules.isBeside(br.left, br.top, br.right, br.bottom, tr.left, tr.top, tr.right, tr.bottom)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void collectFilledEditableBounds(AccessibilityNodeInfo n, List<Rect> out, int depth) {
+        if (n == null || depth > 40 || out.size() > 20 || !n.isVisibleToUser()) return;
+        if (n.isEditable() && !n.isShowingHintText()) {
+            CharSequence t = n.getText();
+            if (t != null && t.toString().trim().length() > 0) {
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                if (!r.isEmpty()) out.add(r);
+            }
+        }
+        for (int i = 0; i < n.getChildCount(); i++) collectFilledEditableBounds(n.getChild(i), out, depth + 1);
     }
 
     private static void addLabels(List<String> out, AccessibilityNodeInfo n) {

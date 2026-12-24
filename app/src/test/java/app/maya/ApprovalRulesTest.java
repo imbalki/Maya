@@ -142,4 +142,103 @@ public class ApprovalRulesTest {
         assertEquals(SendRules.Choice.ALWAYS, store.get(SendRules.Channel.SMS, "Alpha"));
         assertEquals(2, ApprovalRules.savedChoices(store).size());
     }
+
+    @Test
+    public void smsAndWhatsAppUnclearButtonBesideFilledBoxIsSend() {
+        // Icon-only / unclear button beside a filled message box -> SEND
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList(), "com.whatsapp:id/btn_xyz", false, true, false, false));
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.apps.messaging", false, SendRules.Channel.SMS,
+                        Arrays.asList("→"), null, false, true, false, false));
+
+        // Same button with EMPTY message box -> OTHER (stays silent)
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList(), "com.whatsapp:id/btn_xyz", false, false, false, false));
+
+        // Known harmless composer buttons beside a filled box stay OTHER (silent)
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList("Emoji"), "com.whatsapp:id/emoji_picker_btn", false, true, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList("Attach"), "com.whatsapp:id/input_attach_button", false, true, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList(), "com.whatsapp:id/camera_btn", false, true, false, false));
+
+        // Editable message box itself stays OTHER
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList(), null, true, true, false, false));
+    }
+
+    @Test
+    public void uncertainStepsInSensitiveOrUnknownAppsAskWhileOrdinaryStepsStayOther() {
+        // Unknown package -> UNKNOWN unless clear safe nav
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, null, false, null, Arrays.asList("Action"), null,
+                        false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, null, false, null, Arrays.asList("Back"), null,
+                        false, false, false, false));
+
+        // Money app: Enter, slider, ambiguous confirm, unlabeled button -> UNKNOWN
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(true, "com.phonepe.app", true, null, Arrays.asList(), null,
+                        true, false, false, false));
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.phonepe.app", true, null, Arrays.asList(), null,
+                        false, false, false, true));
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.phonepe.app", true, null, Arrays.asList("Continue"), null,
+                        false, false, false, false));
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.phonepe.app", true, null, Arrays.asList(), null,
+                        false, false, false, false));
+
+        // Money app navigation stays OTHER (silent)
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.phonepe.app", true, null, Arrays.asList("Back"), null,
+                        false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.phonepe.app", true, null, Arrays.asList("History"), null,
+                        false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.phonepe.app", true, null, Arrays.asList(),
+                        "com.phonepe.app:id/search_bar", false, false, false, false));
+
+        // Dialer unlabeled icon button -> UNKNOWN
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.dialer", false, SendRules.Channel.CALL,
+                        Arrays.asList(), "com.google.android.dialer:id/fab_x", false, false, false, false));
+
+        // Mail unlabeled icon button with recipients -> UNKNOWN
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                        Arrays.asList(), "com.google.android.gm:id/action_x", false, false, true, false));
+
+        // Ordinary app taps stay OTHER (fast and silent)
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.keep", false, null, Arrays.asList("Continue"),
+                        null, false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.keep", false, null, Arrays.asList(),
+                        null, false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(true, "com.google.android.keep", false, null, Arrays.asList(),
+                        null, true, false, false, false));
+    }
+
+    @Test
+    public void isBesideHandlesLtrAndRtlAndRejectsDistantOrHugeViews() {
+        // Message box [100, 1900, 800, 2000]
+        assertTrue(ApprovalRules.isBeside(100, 1900, 800, 2000, 820, 1910, 920, 1990)); // right (LTR)
+        assertTrue(ApprovalRules.isBeside(200, 1900, 900, 2000, 80, 1910, 180, 1990));  // left (RTL)
+        assertFalse(ApprovalRules.isBeside(100, 1900, 800, 2000, 100, 1900, 800, 2000)); // box itself
+        assertFalse(ApprovalRules.isBeside(100, 1900, 800, 2000, 100, 200, 200, 300));   // top back button
+        assertFalse(ApprovalRules.isBeside(100, 1900, 800, 2000, 0, 1800, 1080, 2200));  // huge container
+    }
 }

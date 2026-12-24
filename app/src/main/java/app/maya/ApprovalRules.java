@@ -60,6 +60,137 @@ final class ApprovalRules {
         }
     }
 
+    // ------------------------------------------------------------------ S1: classify unclassified steps
+
+    private static final java.util.regex.Pattern SAFE_NAV_LABEL = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:back|navigate up|up|close|dismiss|cancel|search|home|menu|more|more options|"
+                    + "tabs?|profile|account|history|transactions?|statement|help|support|info|details|settings|"
+                    + "notifications?|inbox|messages?|chats?|calls?|status|updates|contacts?|favorites?|favourites?|"
+                    + "recents?|keypad|dial ?pad|clear|filter|sort|share|copy|refresh|expand|collapse|skip|later|"
+                    + "not now|no thanks|got it|allow once|open|view|show|hide|edit|save draft|discard|"
+                    + "attach|attachment|camera|photo|photos|gallery|image|picture|video|emoji|emojis|"
+                    + "sticker|stickers|gif|gifs|plus|add|schedule|location|poll|document|file|"
+                    + "voice|voice message|mic|microphone|record|dictate|format|bold|italic|undo|redo|"
+                    + "communities|channels|payments|new chat|new message)[^\\p{L}]*$");
+
+    private static final java.util.regex.Pattern SAFE_COMPOSER_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:emoji|sticker|gif|attach|attachment|camera|gallery|photo|image|video|plus|"
+                    + "back|nav|navigate|up|close|cancel|clear|search|menu|more|overflow|toolbar|header|"
+                    + "voice|mic|microphone|record|dictate|format|bold|italic|undo|redo|discard|draft|"
+                    + "schedule|location|poll|doc|document|file)(?:$|[_.:/-])");
+
+    private static final java.util.regex.Pattern SAFE_NAV_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:back|nav|navigate|up|close|cancel|dismiss|clear|search|menu|more|overflow|"
+                    + "home|tab|profile|history|help|info|settings|filter|sort|refresh|scroll|list|row|"
+                    + "toolbar|header|title|bottom_nav|fab_new|compose|new_chat|new_message)(?:$|[_.:/-])");
+
+    private static final java.util.regex.Pattern AMBIGUOUS_MONEY_CONFIRM = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:confirm|continue|proceed|submit|next|done|ok|okay|yes|verify|authorize|authorise|"
+                    + "complete|finish|agree|accept|approve|tap to confirm|slide|swipe|drag|authenticate|"
+                    + "आगे बढ़ें|पुष्टि करें|जारी रखें|உறுதி|தொடரவும்|முடிக்க)[^\\p{L}]*$");
+
+    /**
+     * Pure-Java geometry check: is a button's bounds right beside a filled message box (same horizontal row, left or
+     * right to support RTL, not the box itself, and not a full-screen toolbar/container)?
+     */
+    static boolean isBeside(int bx1, int by1, int bx2, int by2, int tx1, int ty1, int tx2, int ty2) {
+        int bw = bx2 - bx1, bh = by2 - by1, tw = tx2 - tx1, th = ty2 - ty1;
+        if (bw <= 0 || bh <= 0 || tw <= 0 || th <= 0) return false;
+        if (tx1 == bx1 && ty1 == by1 && tx2 == bx2 && ty2 == by2) return false;
+        int ref = Math.max(48, Math.min(bh, 160));
+        if (tw > ref * 3 || th > ref * 3) return false;
+        boolean sameRow = ty2 >= by1 - bh / 2 && ty1 <= by2 + bh / 2;
+        if (!sameRow) return false;
+        boolean rightOfBox = tx1 >= bx2 - ref && tx1 <= bx2 + ref * 3;
+        boolean leftOfBox = tx2 <= bx1 + ref && tx2 >= bx1 - ref * 3;
+        return rightOfBox || leftOfBox;
+    }
+
+    /**
+     * Classifies a step that did not already match an explicit call, send, pay, or delete check. Returns:
+     * <ul>
+     * <li>{@link Kind#SEND} for an unclear button beside a filled message box in SMS or WhatsApp;</li>
+     * <li>{@link Kind#UNKNOWN} when Maya cannot tell whether a step in a sensitive app (or unknown app) could send,
+     * call, pay or delete;</li>
+     * <li>{@link Kind#OTHER} only for steps known to be ordinary (navigation, editable fields, ordinary apps).</li>
+     * </ul>
+     */
+    static Kind classifyUnclassified(boolean enter, String pkg, boolean moneyApp, SendRules.Channel channel,
+                                       List<String> labels, String viewId, boolean editable,
+                                       boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider) {
+        if (pkg == null || pkg.trim().isEmpty()) {
+            return hasSafeNavLabel(labels, viewId) ? Kind.OTHER : Kind.UNKNOWN;
+        }
+        if (enter) {
+            if (moneyApp) return Kind.UNKNOWN;
+            if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) return Kind.SEND;
+            return Kind.OTHER;
+        }
+        if (editable) return Kind.OTHER;
+        if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) {
+            if (besideFilledMessageBox && isUnclearComposerButton(labels, viewId)) return Kind.SEND;
+            return Kind.OTHER;
+        }
+        if (channel == SendRules.Channel.MAIL) {
+            if (hasMailRecipients && labelsEmpty(labels) && !matchesId(SAFE_COMPOSER_ID, viewId)) {
+                return Kind.UNKNOWN;
+            }
+            return Kind.OTHER;
+        }
+        if (SendRules.dialer(pkg)) {
+            if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
+            return Kind.OTHER;
+        }
+        if (moneyApp) {
+            if (isSlider) return Kind.UNKNOWN;
+            if (hasAmbiguousMoneyLabel(labels)) return Kind.UNKNOWN;
+            if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
+            return Kind.OTHER;
+        }
+        return Kind.OTHER;
+    }
+
+    private static boolean labelsEmpty(List<String> labels) {
+        if (labels == null) return true;
+        for (String l : labels) {
+            if (l != null && !l.trim().isEmpty()) return false;
+        }
+        return true;
+    }
+
+    private static boolean hasSafeNavLabel(List<String> labels, String viewId) {
+        if (labels != null) {
+            for (String l : labels) {
+                if (l != null && SAFE_NAV_LABEL.matcher(l.trim()).matches()) return true;
+            }
+        }
+        return matchesId(SAFE_NAV_ID, viewId);
+    }
+
+    private static boolean isUnclearComposerButton(List<String> labels, String viewId) {
+        if (labels != null) {
+            for (String l : labels) {
+                if (l != null && SAFE_NAV_LABEL.matcher(l.trim()).matches()) return false;
+            }
+        }
+        if (labelsEmpty(labels) && matchesId(SAFE_COMPOSER_ID, viewId)) return false;
+        return true;
+    }
+
+    private static boolean hasAmbiguousMoneyLabel(List<String> labels) {
+        if (labels == null) return false;
+        for (String l : labels) {
+            if (l != null && AMBIGUOUS_MONEY_CONFIRM.matcher(l.trim()).matches()) return true;
+        }
+        return false;
+    }
+
+    private static boolean matchesId(java.util.regex.Pattern p, String viewId) {
+        if (viewId == null || viewId.trim().isEmpty()) return false;
+        String id = viewId.substring(viewId.lastIndexOf('/') + 1);
+        return p.matcher(id).find();
+    }
+
     // ------------------------------------------------------------------ Always takes a second tap (UX-AP2)
 
     static final String YES_ALWAYS = "Yes, always", JUST_THIS_TIME = "Just this time", DONT_SEND = "Don't send";
