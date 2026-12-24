@@ -26,6 +26,7 @@ public class S0ManifestTest {
         if (!file.isFile()) file = new File("app/src/main/AndroidManifest.xml");
         assertTrue("AndroidManifest.xml not found from " + new File(".").getAbsolutePath(), file.isFile());
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         factory.setExpandEntityReferences(false);
         return factory.newDocumentBuilder().parse(file);
