@@ -38,6 +38,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * awaitResume) while the user uses the phone.
      */
     private volatile boolean paused, rereadNeeded;
+    /** Counts each pause started (1, 2, ...); 0 before any pause. Read-only for MayaChats pause ownership. */
+    private volatile long pauseToken;
     /** A phone tool waited in this pause: an agent is still at work behind it. */
     private volatile boolean heldInPause;
     /** Phone tools waiting in awaitResume right now (guarded by pauseLock). */
@@ -875,6 +877,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return paused;
     }
 
+    /** Current pause generation token while paused, or 0 when not paused. */
+    long pauseToken() {
+        return paused ? pauseToken : 0;
+    }
+
     /** An agent is using the phone's own screen (the control chip shows). */
     boolean controlActive() {
         return control != null && control.active();
@@ -929,6 +936,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (paused) return;
         CodexLive.end(getString(R.string.live_ended_paused)); // the user takes the phone: the live call ends
         paused = true;
+        pauseToken++;
         pausedForBrowser = false;
         heldInPause = false;
         control.end();
