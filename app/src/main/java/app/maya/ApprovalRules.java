@@ -22,15 +22,16 @@ final class ApprovalRules {
     private ApprovalRules() {
     }
 
-    /** What a step does, as far as the fixed rules care. */
-    enum Kind { CALL, SEND, PAY, DELETE, OTHER }
+    /** What a step does, as far as the fixed rules care. UNKNOWN means nobody could classify it. */
+    enum Kind { CALL, SEND, PAY, DELETE, UNKNOWN, OTHER }
 
     /** What happens to a step: refused, goes ahead, a card asks, or the per-app (Advanced) rules decide. */
     enum Step { REFUSE, GO, ASK, UPSTREAM }
 
     /** Do steps of this kind always ask (unless the user saved an Always for that contact)? */
     static boolean alwaysAsks(Kind kind) {
-        return kind == Kind.CALL || kind == Kind.SEND || kind == Kind.PAY || kind == Kind.DELETE;
+        return kind == null || kind == Kind.UNKNOWN || kind == Kind.CALL || kind == Kind.SEND || kind == Kind.PAY
+                || kind == Kind.DELETE;
     }
 
     /**
@@ -39,6 +40,7 @@ final class ApprovalRules {
      * Paying and deleting always ask: no saved answer, no per-app level, no "Fewer checks" skips them.
      */
     static Step decide(Kind kind, boolean fewerChecks, SendRules.Choice saved, boolean alwaysCounts) {
+        if (kind == null) return Step.ASK;
         switch (kind) {
             case CALL:
             case SEND:
@@ -47,9 +49,14 @@ final class ApprovalRules {
                 return Step.ASK;
             case PAY:
             case DELETE:
+            case UNKNOWN:
                 return Step.ASK;
-            default:
+            case OTHER:
+                // Only a step positively classified as ordinary may use the fast path.
                 return fewerChecks ? Step.GO : Step.UPSTREAM;
+            default:
+                // A future kind this version does not recognise must fail closed too.
+                return Step.ASK;
         }
     }
 
@@ -66,16 +73,24 @@ final class ApprovalRules {
         return o;
     }
 
-    /** What the second tap means. */
-    enum AfterAlways { SAVE_AND_GO, GO_ONCE, STOP }
+    /** What the second answer means. TAP_REQUIRED sends and saves nothing until both choices are tapped. */
+    enum AfterAlways { SAVE_AND_GO, GO_ONCE, STOP, TAP_REQUIRED }
+
+    /** Only a physical tap on Maya's first card may proceed to the second Always confirmation card. */
+    static boolean canConfirmAlways(CardAnswer.Origin firstOrigin) {
+        return firstOrigin == CardAnswer.Origin.TAP;
+    }
 
     /**
-     * UX-AP2: the confirm card's answer (one of {@link #confirmOptions}, or null for typed, skipped or unanswered).
-     * Only "Yes, always" saves the Always; "Just this time" goes once and saves nothing; anything else stops, since
-     * the first tap may have been a stray one.
+     * UX-AP2: the confirm card's answer (one of {@link #confirmOptions}, or null for typed, skipped or unanswered),
+     * plus how each of the two cards was answered. Only two physical taps on Maya's own cards save an Always.
+     * "Just this time" goes once and saves nothing; anything else stops, since the first tap may have been a stray one.
      */
-    static AfterAlways afterAlways(String picked) {
-        if (YES_ALWAYS.equals(picked)) return AfterAlways.SAVE_AND_GO;
+    static AfterAlways afterAlways(String picked, CardAnswer.Origin firstOrigin, CardAnswer.Origin secondOrigin) {
+        if (YES_ALWAYS.equals(picked)) {
+            return canConfirmAlways(firstOrigin) && secondOrigin == CardAnswer.Origin.TAP
+                    ? AfterAlways.SAVE_AND_GO : AfterAlways.TAP_REQUIRED;
+        }
         if (JUST_THIS_TIME.equals(picked)) return AfterAlways.GO_ONCE;
         return AfterAlways.STOP;
     }

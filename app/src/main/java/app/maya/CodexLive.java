@@ -576,6 +576,8 @@ final class CodexLive {
         String w = " " + words.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\p{Punct}¿¡。、！？，]+", " ")
                 .replaceAll("\\s+", " ").trim() + " ";
         int count = w.trim().isEmpty() ? 0 : w.trim().split(" ").length;
+        String cardId = b.pendingCardId();
+        if (cardId == null) return false;
         List<String> options = b.pendingOptions();
         if (options != null) {
             String pick = null;
@@ -593,12 +595,12 @@ final class CodexLive {
             }
             if (found == 1) {
                 log("voice picked: " + pick);
-                b.pickFromApp(pick);
-                tell(AGENT + "Got it: " + pick + ".");
+                if (b.pickFromLive(cardId, pick)) tell(AGENT + "Got it: " + pick + ".");
+                else tell(AGENT + "That card isn't waiting any more.");
             } else if (found == 0 && count >= 2) {
                 log("voice answered: " + clip(words, 200));
-                b.changeFromApp(words);
-                tell(AGENT + "Got it.");
+                if (b.changeFromLive(cardId, words)) tell(AGENT + "Got it.");
+                else tell(AGENT + "That card isn't waiting any more.");
             } else {
                 tell(AGENT + "I didn't catch which one. Say one of the choices again, or answer on the screen.");
             }
@@ -608,12 +610,12 @@ final class CodexLive {
         // approving takes a short yes ("yes", "okay go ahead"): "yes but change the time" is a change
         if (yes != no && count <= (yes ? 3 : 5)) {
             log("voice " + (yes ? "approved" : "denied") + ": " + clip(words, 100));
-            b.answerFromApp(yes);
-            tell(AGENT + (yes ? "Approved." : "Okay, I won't."));
+            if (b.answerFromLive(cardId, yes)) tell(AGENT + (yes ? "Approved." : "Okay, I won't."));
+            else tell(AGENT + "That card isn't waiting any more.");
         } else if (count >= 4) {
             log("voice change: " + clip(words, 200));
-            b.changeFromApp(words);
-            tell(AGENT + "Okay, I'll change that first.");
+            if (b.changeFromLive(cardId, words)) tell(AGENT + "Okay, I'll change that first.");
+            else tell(AGENT + "That card isn't waiting any more.");
         } else {
             tell(AGENT + "I didn't catch a clear yes or no. Say yes or no, or answer on the screen.");
         }
