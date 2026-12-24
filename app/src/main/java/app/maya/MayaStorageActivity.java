@@ -5,22 +5,28 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,9 +38,10 @@ import java.util.concurrent.Executors;
  * Measures real sizes off the main thread ("Checking…" until known, never sample numbers).
  * "Free up space" deletes only what Buddy's own code marks safe to remove: download caches
  * ({@link Storage#clearCaches}), /tmp files older than 1 day ({@link Storage#clearTmp}), and
- * step pictures of chats that are not running ({@link Storage#deleteSteps}).
- * Chats, chat attachments, keys, saved choices, browser sign-ins, offline models, backups and
- * user files are never part of "Free up space".
+ * pictures and step history of chats that are not running ({@link Storage#deleteSteps}).
+ * Task history is its own item and is NOT ticked by default. Chats, chat attachments, keys,
+ * saved choices, browser sign-ins, offline models, backups and user files are never part of
+ * "Free up space".
  */
 public class MayaStorageActivity extends Activity {
     private static final ExecutorService MEASURER = Executors.newSingleThreadExecutor();
@@ -56,6 +63,7 @@ public class MayaStorageActivity extends Activity {
     private int gen;
     private boolean started;
     private boolean renderPosted;
+    private boolean confirmPreparing;
     private MayaStorageLogic.Snapshot snap = new MayaStorageLogic.Snapshot();
     private MayaStorageLogic.CleanResult lastResult;
     private String uiMessage = "";
@@ -80,6 +88,7 @@ public class MayaStorageActivity extends Activity {
     @Override
     protected void onStop() {
         started = false;
+        confirmPreparing = false;
         stop.stop = true;
         main.removeCallbacks(renderTick);
         renderPosted = false;
@@ -90,6 +99,7 @@ public class MayaStorageActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        confirmPreparing = false;
         stop.stop = true;
         main.removeCallbacks(renderTick);
         dismissConfirm();
@@ -141,11 +151,7 @@ public class MayaStorageActivity extends Activity {
             boolean sawAgents = false;
             for (Map.Entry<String, File[]> entry : parts.entrySet()) {
                 if (st.stop) return;
-                long bytes = 0L;
-                for (File f : entry.getValue()) {
-                    if (st.stop) return;
-                    bytes += Storage.size(f, st);
-                }
+                long bytes = measureFiles(entry.getValue(), st);
                 final String k = entry.getKey();
                 final long b = bytes;
                 if (k.startsWith("agent:")) {
@@ -186,6 +192,16 @@ public class MayaStorageActivity extends Activity {
                 snap.measuring = false;
             }, true);
         });
+    }
+
+    private static long measureFiles(File[] files, FilePlaces.Tally st) {
+        if (files == null) return 0L;
+        long bytes = 0L;
+        for (File f : files) {
+            if (st != null && st.stop) return bytes;
+            bytes += Storage.size(f, st);
+        }
+        return bytes;
     }
 
     private void applyShared(String key, long bytes) {
@@ -266,6 +282,7 @@ public class MayaStorageActivity extends Activity {
             String msg = !uiMessage.isEmpty() ? uiMessage : formatResult(lastResult);
             boolean err = lastResult != null && (lastResult.kind == MayaStorageLogic.OutcomeKind.FAILED
                     || lastResult.kind == MayaStorageLogic.OutcomeKind.PARTIAL_FAILURE
+                    || lastResult.kind == MayaStorageLogic.OutcomeKind.PARTIAL_SKIPPED
                     || lastResult.kind == MayaStorageLogic.OutcomeKind.SKIPPED_BUSY);
             LinearLayout banner = MayaLook.card(this, s, 6,
                     MayaLook.text(this, s, msg, 16f, 600, err ? s.p.red : s.p.ink));
@@ -276,16 +293,17 @@ public class MayaStorageActivity extends Activity {
             content.addView(banner);
         }
 
-        // Free up space button + honest status line when disabled
+        // Free up space button + honest status line when disabled or checking
         String btnLabel = clearing ? getString(R.string.maya_storage_clearing)
+                : confirmPreparing ? getString(R.string.maya_storage_confirm_checking)
                 : getString(R.string.maya_storage_free_up);
-        Button cleanBtn = MayaLook.secondaryButton(this, s, btnLabel, v -> showConfirm(s, plan));
-        boolean enabled = MayaStorageLogic.isButtonEnabled(snap.measuring, clearing, plan);
+        Button cleanBtn = MayaLook.secondaryButton(this, s, btnLabel, v -> prepareConfirm(s));
+        boolean enabled = MayaStorageLogic.isButtonEnabled(snap.measuring, clearing || confirmPreparing, plan);
         cleanBtn.setEnabled(enabled);
         cleanBtn.setAlpha(enabled ? 1f : 0.55f);
         content.addView(cleanBtn);
 
-        if (!enabled && !clearing) {
+        if (!enabled && !clearing && !confirmPreparing) {
             String why;
             if (snap.measuring) why = getString(R.string.maya_storage_free_up_checking);
             else if (busy) why = getString(R.string.maya_storage_free_up_busy);
@@ -307,7 +325,7 @@ public class MayaStorageActivity extends Activity {
 
         View root = MayaLook.screen(this, s, content, null);
         // Same protection as Buddy's StorageActivity: agents must never tap "Free up space".
-        setContentView(Ui.protect(root));
+        setContentView(MayaProtectedDialog.protect(root));
     }
 
     private View barRowView(MayaLook.Style s, MayaStorageLogic.BarRow br) {
@@ -391,24 +409,96 @@ public class MayaStorageActivity extends Activity {
 
     // ------------------------------------------------------------------ cleanup confirmation and run
 
+    /** Remeasures cleanable items right before opening the confirmation dialog. */
+    private void prepareConfirm(MayaLook.Style s) {
+        if (clearing || confirmPreparing) return;
+        confirmPreparing = true;
+        render();
+
+        final Context app = getApplicationContext();
+        final boolean linux = Linux.installed(app);
+        MEASURER.execute(() -> {
+            Map<String, File[]> parts = Storage.sharedParts(app);
+            final long freshCaches = linux ? measureFiles(parts.get("caches"), null) : 0L;
+            final long freshTmp = linux ? measureFiles(parts.get("tmp"), null) : 0L;
+            final long freshSteps = measureFiles(parts.get("steps"), null);
+            final boolean busy = clearing || Storage.busyNow(app, false);
+            final boolean remoteBusy = !busy && Storage.busyNow(app, true);
+            main.post(() -> {
+                confirmPreparing = false;
+                if (!started || isFinishing() || isDestroyed() || clearing) return;
+                snap.linuxInstalled = linux;
+                snap.caches = freshCaches;
+                snap.tmp = freshTmp;
+                snap.steps = freshSteps;
+                MayaStorageLogic.CleanPlan freshPlan = MayaStorageLogic.planCleanup(snap, busy, remoteBusy);
+                render();
+                if (!freshPlan.canRun()) {
+                    uiMessage = busy ? getString(R.string.maya_storage_free_up_busy)
+                            : remoteBusy ? getString(R.string.maya_storage_free_up_busy_remote)
+                            : getString(R.string.maya_storage_free_up_none);
+                    lastResult = null;
+                    render();
+                    return;
+                }
+                showConfirm(s, freshPlan);
+            });
+        });
+    }
+
     private void showConfirm(MayaLook.Style s, MayaStorageLogic.CleanPlan plan) {
         if (clearing || !plan.canRun()) return;
         dismissConfirm();
+
+        final Set<MayaStorageLogic.CleanKey> selected = new LinkedHashSet<>(MayaStorageLogic.defaultSelection(plan));
 
         LinearLayout body = MayaLook.column(this, 10);
         int pad = MayaLook.dp(this, 20);
         body.setPadding(pad, MayaLook.dp(this, 12), pad, MayaLook.dp(this, 8));
 
-        body.addView(MayaLook.text(this, s,
-                getString(R.string.maya_storage_confirm_total, MayaStorageLogic.formatBytes(plan.totalBytes)),
-                17f, 700, s.p.ink));
+        final TextView totalTv = MayaLook.text(this, s, "", 17f, 700, s.p.ink);
+        body.addView(totalTv);
 
         body.addView(MayaLook.text(this, s, getString(R.string.maya_storage_confirm_goes_heading),
                 16f, 700, s.p.ink));
+
+        final AlertDialog[] dialogHolder = new AlertDialog[1];
+        final Runnable updateSelectionUi = () -> {
+            long total = MayaStorageLogic.selectedTotal(plan, selected);
+            boolean any = !selected.isEmpty();
+            totalTv.setText(any
+                    ? getString(R.string.maya_storage_confirm_total, MayaStorageLogic.formatBytes(total))
+                    : getString(R.string.maya_storage_confirm_total_none));
+            AlertDialog d = dialogHolder[0];
+            if (d != null) {
+                Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (pos != null) {
+                    pos.setEnabled(any);
+                    pos.setAlpha(any ? 1f : 0.5f);
+                }
+            }
+        };
+
         for (MayaStorageLogic.CleanItem item : plan.items) {
-            String line = cleanItemLine(item);
-            body.addView(MayaLook.secondary(this, s, "• " + line));
+            CheckBox cb = new CheckBox(this);
+            cb.setText(cleanItemLine(item));
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            float platformSpPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, dm);
+            cb.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                    MayaLook.chosenTextSizePx(platformSpPx, 16f, s.scale, dm.density));
+            cb.setTextColor(s.p.ink);
+            cb.setButtonTintList(ColorStateList.valueOf(s.p.blue));
+            cb.setMinimumHeight(MayaLook.dp(this, 48));
+            cb.setPadding(MayaLook.dp(this, 8), MayaLook.dp(this, 8), MayaLook.dp(this, 4), MayaLook.dp(this, 8));
+            cb.setChecked(selected.contains(item.key));
+            cb.setOnCheckedChangeListener((btn, isChecked) -> {
+                if (isChecked) selected.add(item.key);
+                else selected.remove(item.key);
+                updateSelectionUi.run();
+            });
+            body.addView(cb);
         }
+
         if (!plan.skippedBusy.isEmpty()) {
             String skippedNames = joinCleanNames(plan.skippedBusy);
             body.addView(MayaLook.secondary(this, s,
@@ -419,21 +509,33 @@ public class MayaStorageActivity extends Activity {
                 16f, 700, s.p.ink));
         body.addView(MayaLook.secondary(this, s, getString(R.string.maya_storage_confirm_stays_body)));
 
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.addView(body);
+
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.maya_storage_confirm_title)
-                .setView(Ui.protect(body))
+                .setView(scroll)
                 .setNegativeButton(R.string.maya_storage_cancel, null)
-                .setPositiveButton(R.string.maya_storage_confirm_action, (d, which) -> runCleanup(plan))
+                .setPositiveButton(R.string.maya_storage_confirm_action, (d, which) -> {
+                    List<MayaStorageLogic.CleanKey> chosen = new ArrayList<>();
+                    for (MayaStorageLogic.CleanItem item : MayaStorageLogic.selectedItems(plan, selected)) {
+                        chosen.add(item.key);
+                    }
+                    runCleanup(chosen);
+                })
                 .create();
+        dialogHolder[0] = dialog;
         confirmDialog = dialog;
         dialog.setOnDismissListener(d -> {
             if (confirmDialog == dialog) confirmDialog = null;
         });
-        dialog.show();
+        // Protect dialog window root, scrollable body, checkboxes, and sibling positive/negative buttons.
+        MayaProtectedDialog.show(dialog, scroll, false, updateSelectionUi);
     }
 
-    private void runCleanup(MayaStorageLogic.CleanPlan plan) {
-        if (clearing || !plan.canRun()) return;
+    private void runCleanup(List<MayaStorageLogic.CleanKey> chosenKeys) {
+        if (clearing || chosenKeys == null || chosenKeys.isEmpty()) return;
         clearing = true;
         stop.stop = true;
         lastResult = null;
@@ -441,54 +543,75 @@ public class MayaStorageActivity extends Activity {
         render();
 
         final Context app = getApplicationContext();
-        final List<MayaStorageLogic.CleanItem> items = new ArrayList<>(plan.items);
+        final List<MayaStorageLogic.CleanKey> keys = new ArrayList<>(chosenKeys);
         CLEARER.execute(() -> {
             long totalFreed = 0L;
             List<String> failures = new ArrayList<>();
             List<String> busySkipped = new ArrayList<>();
             Map<String, File[]> parts = Storage.sharedParts(app);
 
-            for (MayaStorageLogic.CleanItem item : items) {
-                String keyStr = keyString(item.key);
+            for (MayaStorageLogic.CleanKey key : keys) {
+                String keyStr = keyString(key);
                 if (!MayaStorageLogic.isSafeToClean(keyStr)) continue;
-                String name = cleanName(app, item.key);
-                boolean isTmp = item.key == MayaStorageLogic.CleanKey.TMP;
+                String name = cleanName(app, key);
+                boolean isTmp = key == MayaStorageLogic.CleanKey.TMP;
+                File[] files = parts.get(keyStr);
+                boolean failedThisItem = false;
 
-                if (item.key == MayaStorageLogic.CleanKey.CACHES || isTmp) {
+                if (key == MayaStorageLogic.CleanKey.CACHES || isTmp) {
                     if (Storage.busyNow(app, isTmp)) {
                         busySkipped.add(name);
                         continue;
                     }
+                    long before = measureFiles(files, null);
                     String err;
                     try {
                         err = isTmp ? Storage.clearTmp(app) : Storage.clearCaches(app);
                     } catch (Exception e) {
                         err = FilePlaces.why(e);
                     }
-                    if (err != null) failures.add(name + " (" + err + ")");
+                    if (err != null) {
+                        failures.add(name + " (" + err + ")");
+                    }
+                    long after = measureFiles(files, null);
+                    totalFreed += MayaStorageLogic.freedDelta(before, after);
                 } else {
                     Set<String> working = Storage.runningNow(app);
                     if (working == null) {
                         busySkipped.add(name);
                         continue;
                     }
+                    long before = measureFiles(files, null);
                     try {
                         Storage.deleteSteps(app, working);
                     } catch (Exception e) {
+                        failedThisItem = true;
                         failures.add(name + " (" + FilePlaces.why(e) + ")");
                     }
-                }
+                    long after = measureFiles(files, null);
+                    totalFreed += MayaStorageLogic.freedDelta(before, after);
 
-                long after = 0L;
-                File[] files = parts.get(keyStr);
-                if (files != null) {
-                    for (File f : files) after += Storage.size(f, null);
+                    if (!failedThisItem) {
+                        File stepsRoot = new File(app.getFilesDir(), "steps");
+                        if (stepsRoot.exists()) {
+                            String[] afterDirs = stepsRoot.list();
+                            if (afterDirs == null) {
+                                failures.add(name);
+                            } else {
+                                Set<String> protectedIds = new LinkedHashSet<>(working);
+                                Set<String> stillRunning = Storage.runningNow(app);
+                                if (stillRunning != null) protectedIds.addAll(stillRunning);
+                                if (MayaStorageLogic.countLeftoverStepDirs(afterDirs, protectedIds) > 0) {
+                                    failures.add(name);
+                                }
+                            }
+                        }
+                    }
                 }
-                totalFreed += MayaStorageLogic.freedDelta(item.bytes, after);
             }
 
             final MayaStorageLogic.CleanResult result = MayaStorageLogic.summarizeCleanup(
-                    items.size(), totalFreed, failures, busySkipped);
+                    keys.size(), totalFreed, failures, busySkipped);
             main.post(() -> {
                 clearing = false;
                 MayaStorageActivity live = liveRef.get();
@@ -547,7 +670,13 @@ public class MayaStorageActivity extends Activity {
                 return getString(R.string.maya_storage_result_freed, freed);
             case FREED_ZERO:
                 return getString(R.string.maya_storage_result_freed_zero);
+            case PARTIAL_SKIPPED:
+                return getString(R.string.maya_storage_result_partial_skipped, freed, join(r.busySkipped));
             case PARTIAL_FAILURE:
+                if (!r.busySkipped.isEmpty()) {
+                    return getString(R.string.maya_storage_result_partial_both,
+                            freed, join(r.failures), join(r.busySkipped));
+                }
                 return getString(R.string.maya_storage_result_partial, freed, join(r.failures));
             case SKIPPED_BUSY:
                 return getString(R.string.maya_storage_result_busy, join(r.busySkipped));

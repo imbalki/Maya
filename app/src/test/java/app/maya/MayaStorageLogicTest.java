@@ -4,7 +4,9 @@ import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -126,6 +128,53 @@ public class MayaStorageLogicTest {
     }
 
     @Test
+    public void taskHistoryIsUntickedByDefaultAndTotalFollowsTicks() {
+        assertTrue(MayaStorageLogic.defaultSelected(MayaStorageLogic.CleanKey.CACHES));
+        assertTrue(MayaStorageLogic.defaultSelected(MayaStorageLogic.CleanKey.TMP));
+        assertFalse(MayaStorageLogic.defaultSelected(MayaStorageLogic.CleanKey.STEPS));
+
+        MayaStorageLogic.Snapshot s = new MayaStorageLogic.Snapshot();
+        s.linuxInstalled = true;
+        s.measuring = false;
+        s.caches = 40_000_000L;
+        s.tmp = 10_000_000L;
+        s.steps = 25_000_000L;
+
+        MayaStorageLogic.CleanPlan plan = MayaStorageLogic.planCleanup(s, false, false);
+        Set<MayaStorageLogic.CleanKey> selected = MayaStorageLogic.defaultSelection(plan);
+        assertTrue(selected.contains(MayaStorageLogic.CleanKey.CACHES));
+        assertTrue(selected.contains(MayaStorageLogic.CleanKey.TMP));
+        assertFalse(selected.contains(MayaStorageLogic.CleanKey.STEPS));
+        assertEquals(50_000_000L, MayaStorageLogic.selectedTotal(plan, selected));
+        assertEquals(2, MayaStorageLogic.selectedItems(plan, selected).size());
+
+        // Ticking task history updates total and selected items.
+        selected.add(MayaStorageLogic.CleanKey.STEPS);
+        assertEquals(75_000_000L, MayaStorageLogic.selectedTotal(plan, selected));
+        assertEquals(3, MayaStorageLogic.selectedItems(plan, selected).size());
+
+        // Unticking caches updates total immediately.
+        selected.remove(MayaStorageLogic.CleanKey.CACHES);
+        assertEquals(35_000_000L, MayaStorageLogic.selectedTotal(plan, selected));
+
+        // Clearing all ticks gives zero total and empty selection.
+        selected.clear();
+        assertEquals(0L, MayaStorageLogic.selectedTotal(plan, selected));
+        assertTrue(MayaStorageLogic.selectedItems(plan, selected).isEmpty());
+
+        // When only task history exists, nothing is ticked at start.
+        MayaStorageLogic.Snapshot stepsOnly = new MayaStorageLogic.Snapshot();
+        stepsOnly.linuxInstalled = true;
+        stepsOnly.measuring = false;
+        stepsOnly.steps = 12_000_000L;
+        MayaStorageLogic.CleanPlan stepsPlan = MayaStorageLogic.planCleanup(stepsOnly, false, false);
+        assertTrue(stepsPlan.canRun());
+        Set<MayaStorageLogic.CleanKey> defaultSteps = MayaStorageLogic.defaultSelection(stepsPlan);
+        assertTrue(defaultSteps.isEmpty());
+        assertEquals(0L, MayaStorageLogic.selectedTotal(stepsPlan, defaultSteps));
+    }
+
+    @Test
     public void cleanupPlanRespectsBusyAndRemoteBusyAndMeasuring() {
         MayaStorageLogic.Snapshot s = new MayaStorageLogic.Snapshot();
         s.linuxInstalled = true;
@@ -150,7 +199,7 @@ public class MayaStorageLogicTest {
     }
 
     @Test
-    public void summarizeCleanupCoversSuccessZeroPartialFailedAndBusy() {
+    public void summarizeCleanupCoversSuccessZeroPartialSkippedFailedAndBusy() {
         MayaStorageLogic.CleanResult ok = MayaStorageLogic.summarizeCleanup(
                 2, 50_000_000L, Collections.emptyList(), Collections.emptyList());
         assertEquals(MayaStorageLogic.OutcomeKind.FREED, ok.kind);
@@ -164,6 +213,29 @@ public class MayaStorageLogicTest {
                 2, 10_000_000L, Arrays.asList("Temporary files (failed)"), Collections.emptyList());
         assertEquals(MayaStorageLogic.OutcomeKind.PARTIAL_FAILURE, partial.kind);
 
+        // Success on one item + busy skip on another must report the skipped item.
+        MayaStorageLogic.CleanResult partialSkipped = MayaStorageLogic.summarizeCleanup(
+                2, 10_000_000L, Collections.emptyList(), Collections.singletonList("Temporary files"));
+        assertEquals(MayaStorageLogic.OutcomeKind.PARTIAL_SKIPPED, partialSkipped.kind);
+        assertEquals(10_000_000L, partialSkipped.freedBytes);
+        assertEquals(Collections.singletonList("Temporary files"), partialSkipped.busySkipped);
+
+        // Freed zero on one item + busy skip on another must still report the skipped item.
+        MayaStorageLogic.CleanResult zeroAndSkipped = MayaStorageLogic.summarizeCleanup(
+                2, 0L, Collections.emptyList(), Collections.singletonList("Temporary files"));
+        assertEquals(MayaStorageLogic.OutcomeKind.PARTIAL_SKIPPED, zeroAndSkipped.kind);
+        assertEquals(Collections.singletonList("Temporary files"), zeroAndSkipped.busySkipped);
+
+        // Mixed success + failure + busy skip keeps every failed and skipped item.
+        MayaStorageLogic.CleanResult mixed = MayaStorageLogic.summarizeCleanup(
+                3, 15_000_000L,
+                Collections.singletonList("Temporary files (failed)"),
+                Collections.singletonList("Download caches"));
+        assertEquals(MayaStorageLogic.OutcomeKind.PARTIAL_FAILURE, mixed.kind);
+        assertEquals(15_000_000L, mixed.freedBytes);
+        assertEquals(Collections.singletonList("Temporary files (failed)"), mixed.failures);
+        assertEquals(Collections.singletonList("Download caches"), mixed.busySkipped);
+
         MayaStorageLogic.CleanResult failed = MayaStorageLogic.summarizeCleanup(
                 1, 0L, Arrays.asList("Download caches (permission denied)"), Collections.emptyList());
         assertEquals(MayaStorageLogic.OutcomeKind.FAILED, failed.kind);
@@ -174,6 +246,21 @@ public class MayaStorageLogicTest {
 
         assertEquals(0L, MayaStorageLogic.freedDelta(10L, 20L));
         assertEquals(30L, MayaStorageLogic.freedDelta(50L, 20L));
+    }
+
+    @Test
+    public void freshBeforeAfterDeltaIgnoresStalePlanSizeAndCountsStepLeftovers() {
+        // Plan originally saw 100 MB, fresh before-delete saw 20 MB, after-delete saw 5 MB.
+        assertEquals(15_000_000L, MayaStorageLogic.freedDelta(20_000_000L, 5_000_000L));
+        // Concurrent growth during delete clamps freed bytes to 0.
+        assertEquals(0L, MayaStorageLogic.freedDelta(20_000_000L, 35_000_000L));
+
+        Set<String> running = new LinkedHashSet<>(Collections.singletonList("chat-running"));
+        assertEquals(0, MayaStorageLogic.countLeftoverStepDirs(null, running));
+        assertEquals(0, MayaStorageLogic.countLeftoverStepDirs(new String[]{"chat-running"}, running));
+        assertEquals(2, MayaStorageLogic.countLeftoverStepDirs(
+                new String[]{"chat-running", "chat-old-1", "chat-old-2"}, running));
+        assertEquals(1, MayaStorageLogic.countLeftoverStepDirs(new String[]{"chat-old-1"}, Collections.emptySet()));
     }
 
     @Test

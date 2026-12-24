@@ -13,9 +13,9 @@ import java.util.Set;
  *
  * <p>Cleanup strictly mirrors Buddy's safe-to-remove methods in {@code Storage.java}:
  * {@code clearCaches} (npm/pip caches), {@code clearTmp} (/tmp entries older than 1 day),
- * and {@code deleteSteps} (step pictures for non-running chats). Chats, chat attachments,
- * keys, saved choices, browser sign-ins, offline models, backups and user files are never
- * part of "Free up space".
+ * and {@code deleteSteps} (pictures and step history of non-running chats). Chats, chat
+ * attachments, keys, saved choices, browser sign-ins, offline models, backups and user files
+ * are never part of "Free up space".
  */
 final class MayaStorageLogic {
     static final long UNKNOWN = -1L;
@@ -54,6 +54,15 @@ final class MayaStorageLogic {
      */
     static boolean isSafeToClean(String key) {
         return "caches".equals(key) || "tmp".equals(key) || "steps".equals(key);
+    }
+
+    /**
+     * Default checkbox state when the "Free up space" dialog opens.
+     * Caches and old temporary files are ticked. Task history (pictures and step history)
+     * is NOT ticked by default so the person must choose it explicitly.
+     */
+    static boolean defaultSelected(CleanKey key) {
+        return key == CleanKey.CACHES || key == CleanKey.TMP;
     }
 
     /** Converts a known byte count to a short plain-English label, or empty when unknown. */
@@ -199,7 +208,7 @@ final class MayaStorageLogic {
         }
     }
 
-    /** One item that "Free up space" will ask Buddy to delete. */
+    /** One item that "Free up space" can offer to delete. */
     static final class CleanItem {
         final CleanKey key;
         final long bytes;
@@ -210,7 +219,7 @@ final class MayaStorageLogic {
         }
     }
 
-    /** What "Free up space" may delete right now, and what was skipped because Maya is busy. */
+    /** What "Free up space" may offer right now, and what was skipped because Maya is busy. */
     static final class CleanPlan {
         final List<CleanItem> items;
         final Set<CleanKey> skippedBusy;
@@ -228,7 +237,7 @@ final class MayaStorageLogic {
     }
 
     /**
-     * Plans what "Free up space" is allowed to delete right now.
+     * Plans what "Free up space" is allowed to offer right now.
      * Only CACHES, TMP, and STEPS can ever appear here.
      * While busy, CACHES and TMP are skipped; while remoteBusy, TMP is skipped.
      */
@@ -260,17 +269,65 @@ final class MayaStorageLogic {
         return new CleanPlan(items, skipped, total);
     }
 
-    /** Computes really freed bytes clamped at 0. */
-    static long freedDelta(long beforeBytes, long afterBytes) {
-        long safeBefore = Math.max(0L, beforeBytes);
-        long safeAfter = Math.max(0L, afterBytes);
+    /** Initial ticked keys when the confirmation dialog opens (never includes STEPS). */
+    static Set<CleanKey> defaultSelection(CleanPlan plan) {
+        Set<CleanKey> selected = new LinkedHashSet<>();
+        if (plan == null) return selected;
+        for (CleanItem item : plan.items) {
+            if (defaultSelected(item.key)) selected.add(item.key);
+        }
+        return selected;
+    }
+
+    /** Ordered list of items currently ticked by the person. */
+    static List<CleanItem> selectedItems(CleanPlan plan, Set<CleanKey> selected) {
+        List<CleanItem> out = new ArrayList<>();
+        if (plan == null || selected == null || selected.isEmpty()) return out;
+        for (CleanItem item : plan.items) {
+            if (selected.contains(item.key)) out.add(item);
+        }
+        return out;
+    }
+
+    /** Total bytes for the currently ticked items (follows the ticks, not unticked items). */
+    static long selectedTotal(CleanPlan plan, Set<CleanKey> selected) {
+        long sum = 0L;
+        for (CleanItem item : selectedItems(plan, selected)) {
+            sum += Math.max(0L, item.bytes);
+        }
+        return sum;
+    }
+
+    /**
+     * Computes really freed bytes using fresh measurements taken immediately before and after
+     * deletion (never a stale plan size). Clamped at 0 if files grew during cleanup.
+     */
+    static long freedDelta(long freshBeforeBytes, long freshAfterBytes) {
+        long safeBefore = Math.max(0L, freshBeforeBytes);
+        long safeAfter = Math.max(0L, freshAfterBytes);
         return Math.max(0L, safeBefore - safeAfter);
+    }
+
+    /**
+     * Counts step-history folders remaining after {@code Storage.deleteSteps} that do not belong
+     * to any running/protected chat id. Non-zero means deletion did not remove everything.
+     */
+    static int countLeftoverStepDirs(String[] dirNames, Set<String> runningIds) {
+        if (dirNames == null || dirNames.length == 0) return 0;
+        int leftovers = 0;
+        for (String id : dirNames) {
+            if (id == null || id.isEmpty()) continue;
+            if (runningIds != null && runningIds.contains(id)) continue;
+            leftovers++;
+        }
+        return leftovers;
     }
 
     /** Outcome of running a cleanup plan. */
     enum OutcomeKind {
         FREED,
         FREED_ZERO,
+        PARTIAL_SKIPPED,
         PARTIAL_FAILURE,
         FAILED,
         SKIPPED_BUSY
@@ -290,17 +347,23 @@ final class MayaStorageLogic {
         }
     }
 
+    /**
+     * Summarizes a cleanup run while NEVER hiding any skipped or failed item, even when another
+     * item succeeded and freed space.
+     */
     static CleanResult summarizeCleanup(int attemptedCount, long freedBytes,
                                         List<String> failures, List<String> busySkipped) {
         List<String> fail = failures == null ? new ArrayList<>() : new ArrayList<>(failures);
         List<String> busy = busySkipped == null ? new ArrayList<>() : new ArrayList<>(busySkipped);
         long freed = Math.max(0L, freedBytes);
+        int totalAttempted = Math.max(1, attemptedCount);
         if (!fail.isEmpty()) {
-            boolean allFailed = fail.size() >= Math.max(1, attemptedCount) && freed == 0L;
+            boolean allFailed = busy.isEmpty() && fail.size() >= totalAttempted && freed == 0L;
             return new CleanResult(allFailed ? OutcomeKind.FAILED : OutcomeKind.PARTIAL_FAILURE, freed, fail, busy);
         }
-        if (!busy.isEmpty() && busy.size() >= Math.max(1, attemptedCount) && freed == 0L) {
-            return new CleanResult(OutcomeKind.SKIPPED_BUSY, 0L, fail, busy);
+        if (!busy.isEmpty()) {
+            boolean allSkipped = busy.size() >= totalAttempted && freed == 0L;
+            return new CleanResult(allSkipped ? OutcomeKind.SKIPPED_BUSY : OutcomeKind.PARTIAL_SKIPPED, freed, fail, busy);
         }
         if (freed == 0L) {
             return new CleanResult(OutcomeKind.FREED_ZERO, 0L, fail, busy);

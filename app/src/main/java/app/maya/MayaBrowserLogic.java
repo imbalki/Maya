@@ -74,24 +74,59 @@ final class MayaBrowserLogic {
         return chromiumInstalled ? StatusKind.IDLE : StatusKind.NOT_INSTALLED;
     }
 
-    /** Truthful network state shown before the ~300 MB browser download starts. */
+    /** Transport-based network type shown before the ~300 MB browser download starts. */
     enum NetworkKind {
         WIFI,
         MOBILE,
+        OTHER,
         OFFLINE,
         UNKNOWN
     }
 
-    static NetworkKind downloadNetworkKind(boolean checkFailed, boolean connected, boolean unmetered) {
-        if (checkFailed) return NetworkKind.UNKNOWN;
-        if (!connected) return NetworkKind.OFFLINE;
-        return unmetered ? NetworkKind.WIFI : NetworkKind.MOBILE;
+    /** Transport plus metered state so metered Wi-Fi and unmetered mobile are reported truthfully. */
+    static final class NetworkInfo {
+        final NetworkKind kind;
+        final boolean metered;
+
+        NetworkInfo(NetworkKind kind, boolean metered) {
+            this.kind = kind;
+            this.metered = metered;
+        }
+
+        boolean mayCostData() {
+            return kind != NetworkKind.OFFLINE && kind != NetworkKind.UNKNOWN && metered;
+        }
+    }
+
+    /**
+     * Classifies the active network from Android transport flags and metered capability.
+     * Never infers Wi-Fi vs mobile from the metered flag alone.
+     */
+    static NetworkInfo downloadNetworkInfo(boolean checkFailed, boolean connected,
+                                           boolean onWifi, boolean onCellular, boolean metered) {
+        if (checkFailed) return new NetworkInfo(NetworkKind.UNKNOWN, false);
+        if (!connected) return new NetworkInfo(NetworkKind.OFFLINE, false);
+        if (onWifi) return new NetworkInfo(NetworkKind.WIFI, metered);
+        if (onCellular) return new NetworkInfo(NetworkKind.MOBILE, metered);
+        return new NetworkInfo(NetworkKind.OTHER, metered);
     }
 
     /** Whether turning the browser switch ON should first warn about the ~300 MB download. */
     static boolean needsDownloadConfirm(boolean turningOn, boolean linuxInstalled,
                                         boolean chromiumInstalled, EngineState state) {
         return turningOn && linuxInstalled && !chromiumInstalled && state != EngineState.INSTALLING;
+    }
+
+    /** Whether opening the browser (even when the switch is already ON) must confirm download first. */
+    static boolean needsDownloadBeforeOpen(boolean linuxInstalled, boolean chromiumInstalled,
+                                           EngineState state) {
+        return linuxInstalled && !chromiumInstalled && state != EngineState.INSTALLING;
+    }
+
+    /** Whether the live view may call {@code Browser.start()} automatically without prompting. */
+    static boolean shouldAutoStartEngine(boolean linuxInstalled, boolean enabled,
+                                         boolean chromiumInstalled, EngineState state) {
+        return linuxInstalled && enabled && chromiumInstalled && state != EngineState.INSTALLING;
     }
 
     static boolean canOpenBrowser(boolean enabled, boolean linuxInstalled) {
@@ -104,6 +139,22 @@ final class MayaBrowserLogic {
         return chromiumInstalled || hasProfileData;
     }
 
+    /** Outcome of clearing browser data. DONE is only valid when nothing remains on disk or in prefs. */
+    enum WipeOutcome {
+        DONE,
+        LEFTOVERS,
+        FAILED,
+        BUSY
+    }
+
+    static WipeOutcome wipeOutcome(boolean wasBusy, boolean hadException,
+                                   boolean profileRemains, boolean signinsRemain) {
+        if (wasBusy) return WipeOutcome.BUSY;
+        if (hadException) return WipeOutcome.FAILED;
+        if (profileRemains || signinsRemain) return WipeOutcome.LEFTOVERS;
+        return WipeOutcome.DONE;
+    }
+
     static boolean showProgressBar(StatusKind status) {
         return status == StatusKind.INSTALLING || status == StatusKind.STARTING;
     }
@@ -113,6 +164,7 @@ final class MayaBrowserLogic {
         LINUX_MISSING,
         OFF,
         INSTALLING,
+        NOT_INSTALLED,
         STARTING,
         ERROR,
         WAITING_CARD,
@@ -123,20 +175,73 @@ final class MayaBrowserLogic {
         USER_IDLE
     }
 
-    static ControlState controlStateFor(boolean linuxInstalled, boolean enabled, EngineState state,
+    /** Combined live-view state keeping pause control primary while surfacing extra notices. */
+    static final class LiveViewState {
+        final ControlState controlState;
+        final boolean showCarryOn;
+        final boolean showTakeOver;
+        final ControlState engineNotice; // non-null when paused AND engine/setup needs attention
+        final boolean showCardNotice; // true when paused AND an approval card is waiting
+        final boolean showMarksNotice; // true when paused AND highlighted marks are active
+        final boolean needsDownload; // true when enabled, Linux installed, Chromium missing
+
+        LiveViewState(ControlState controlState, boolean showCarryOn, boolean showTakeOver,
+                      ControlState engineNotice, boolean showCardNotice, boolean showMarksNotice,
+                      boolean needsDownload) {
+            this.controlState = controlState;
+            this.showCarryOn = showCarryOn;
+            this.showTakeOver = showTakeOver;
+            this.engineNotice = engineNotice;
+            this.showCardNotice = showCardNotice;
+            this.showMarksNotice = showMarksNotice;
+            this.needsDownload = needsDownload;
+        }
+
+        boolean hasExtraNotice() {
+            return engineNotice != null || showCardNotice || showMarksNotice;
+        }
+    }
+
+    /**
+     * Resolves the full live-view state. While {@code paused} is true, the person is ALWAYS shown
+     * as in control with Carry on visible; any engine problem, off/missing state, open card or
+     * highlighted marks are surfaced in addition rather than hiding the pause.
+     */
+    static LiveViewState resolveLiveView(boolean linuxInstalled, boolean enabled,
+                                         boolean chromiumInstalled, EngineState state,
+                                         boolean agentBusy, boolean paused,
+                                         boolean pausedForBrowser, boolean confirming,
+                                         boolean hasMarks) {
+        boolean needsDownload = needsDownloadBeforeOpen(linuxInstalled, chromiumInstalled, state) && enabled;
+        ControlState engineIssue = null;
+        if (!linuxInstalled) engineIssue = ControlState.LINUX_MISSING;
+        else if (!enabled) engineIssue = ControlState.OFF;
+        else if (state == EngineState.INSTALLING) engineIssue = ControlState.INSTALLING;
+        else if (state == EngineState.ERROR) engineIssue = ControlState.ERROR;
+        else if (!chromiumInstalled) engineIssue = ControlState.NOT_INSTALLED;
+
+        if (paused) {
+            ControlState cs = pausedForBrowser ? ControlState.PAUSED_BROWSER : ControlState.PAUSED_OTHER;
+            return new LiveViewState(cs, true, false, engineIssue, confirming, hasMarks, needsDownload);
+        }
+
+        ControlState cs;
+        if (engineIssue != null) cs = engineIssue;
+        else if (confirming) cs = ControlState.WAITING_CARD;
+        else if (hasMarks) cs = ControlState.WAITING_MARKS;
+        else if (agentBusy) cs = ControlState.MAYA_WORKING;
+        else if (state == EngineState.STARTING) cs = ControlState.STARTING;
+        else cs = ControlState.USER_IDLE;
+
+        return new LiveViewState(cs, false, cs == ControlState.MAYA_WORKING, null, false, false, needsDownload);
+    }
+
+    static ControlState controlStateFor(boolean linuxInstalled, boolean enabled,
+                                        boolean chromiumInstalled, EngineState state,
                                         boolean agentBusy, boolean paused, boolean pausedForBrowser,
                                         boolean confirming, boolean hasMarks) {
-        if (!linuxInstalled) return ControlState.LINUX_MISSING;
-        if (!enabled) return ControlState.OFF;
-        if (state == EngineState.INSTALLING) return ControlState.INSTALLING;
-        if (state == EngineState.ERROR) return ControlState.ERROR;
-        if (confirming) return ControlState.WAITING_CARD;
-        if (hasMarks) return ControlState.WAITING_MARKS;
-        if (paused && pausedForBrowser) return ControlState.PAUSED_BROWSER;
-        if (paused) return ControlState.PAUSED_OTHER;
-        if (agentBusy) return ControlState.MAYA_WORKING;
-        if (state == EngineState.STARTING) return ControlState.STARTING;
-        return ControlState.USER_IDLE;
+        return resolveLiveView(linuxInstalled, enabled, chromiumInstalled, state,
+                agentBusy, paused, pausedForBrowser, confirming, hasMarks).controlState;
     }
 
     static boolean showCarryOnButton(ControlState cs) {
@@ -145,6 +250,57 @@ final class MayaBrowserLogic {
 
     static boolean showTakeOverButton(ControlState cs) {
         return cs == ControlState.MAYA_WORKING;
+    }
+
+    /**
+     * Bounded preview height (in dp) inside the scrollable live view so the page preview never
+     * collapses to zero and never pushes controls out of reach at 200% text or in landscape.
+     */
+    static int previewHeightDp(int screenHeightDp, boolean landscape, boolean fullPreview) {
+        int h = screenHeightDp > 0 ? screenHeightDp : (landscape ? 420 : 780);
+        if (fullPreview) {
+            int raw = Math.round(h * 0.62f);
+            int min = landscape ? 180 : 280;
+            return Math.max(min, Math.min(640, raw));
+        }
+        if (landscape) {
+            return Math.max(140, Math.min(280, Math.round(h * 0.42f)));
+        }
+        return Math.max(180, Math.min(420, Math.round(h * 0.36f)));
+    }
+
+    /**
+     * Tracks ownership of {@code BrowserActivity.front} across {@code onResume}/{@code onPause}
+     * transitions so an older activity can never clear a newer activity's token.
+     */
+    static final class FrontToken<T> {
+        private T owner;
+        private String currentKey;
+
+        String acquire(T self, String key) {
+            owner = self;
+            currentKey = key;
+            return key;
+        }
+
+        /** Returns true when this instance owned the token and released it. */
+        boolean release(T self, String key, String externalFront) {
+            if (owner != self) return false;
+            owner = null;
+            if (key != null && key.equals(externalFront)) {
+                currentKey = null;
+                return true;
+            }
+            return false;
+        }
+
+        T owner() {
+            return owner;
+        }
+
+        String currentKey() {
+            return currentKey;
+        }
     }
 
     /** Human-friendly URL for display in the address bar; empty for blank pages. */

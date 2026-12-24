@@ -3,8 +3,8 @@ package app.maya;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -30,6 +30,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -45,8 +46,11 @@ import org.json.JSONObject;
  *   <li>Resume via {@link MayaService#resume()} ONLY when the user taps Carry on</li>
  *   <li>Typing goes straight to {@link Browser#insertText(String, String)} with password input,
  *       no autofill, no saved state, no logging, no TalkBack text leak, and {@code FLAG_SECURE}</li>
- *   <li>Sets {@link BrowserActivity#front} only to hide the duplicate bubble thumbnail; approval
- *       cards live in {@link Bubble}'s overlay window and remain visible and reachable above</li>
+ *   <li>Root and every dialog window/button are protected via {@link MayaProtectedDialog} so an
+ *       agent cannot read or tap controls even when "Let agents tap Maya's screens" is enabled</li>
+ *   <li>Owns {@link BrowserActivity#front} in {@code onResume}/{@code onPause} via
+ *       {@link MayaBrowserLogic.FrontToken} so an older activity cannot clear a newer one</li>
+ *   <li>Approval cards live in {@link Bubble}'s overlay window and remain visible above</li>
  * </ul>
  */
 public class MayaBrowserLiveActivity extends Activity implements Browser.Listener {
@@ -55,6 +59,8 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
 
     private static final long POLL_MS = 1000L;
     private static final long MARKS_POLL_MS = 500L;
+    private static final MayaBrowserLogic.FrontToken<MayaBrowserLiveActivity> FRONT_TOKEN =
+            new MayaBrowserLogic.FrontToken<>();
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable stateTick = new Runnable() {
@@ -92,11 +98,14 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
     private boolean watching;
     private boolean fullPreview;
     private boolean typingOpen;
+    private boolean downloadPromptShown;
     private MayaLook.Style style;
     private volatile JSONArray boxes;
 
+    private ScrollView scrollView;
     private View topHeader;
     private TextView addressBar;
+    private LinearLayout downloadCard;
     private LinearLayout dialogCard;
     private TextView dialogMsg;
     private FrameView frameView;
@@ -106,13 +115,17 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
     private FrameLayout statusIconHolder;
     private TextView statusTitle;
     private TextView statusBody;
+    private LinearLayout extraNoticeCard;
+    private TextView extraNoticeBody;
     private LinearLayout typingBar;
     private EditText typeField;
     private MayaLook.FlowLayout actionTiles;
     private Button fullTileBtn;
+    private LinearLayout pinnedActions;
     private Button takeOverBtn;
     private Button carryOnBtn;
     private AlertDialog addressDialog;
+    private AlertDialog downloadDialog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -138,9 +151,11 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
             buildUi();
         }
         Browser.addListener(this);
-        BrowserActivity.front = key;
-        notifyBubbleScreen();
-        if (Browser.available(this) && Linux.installed(this)) {
+        boolean linux = Linux.installed(this);
+        boolean enabled = Browser.available(this);
+        boolean chromium = linux && Browser.installed(this);
+        MayaBrowserLogic.EngineState engineState = currentEngineState();
+        if (MayaBrowserLogic.shouldAutoStartEngine(linux, enabled, chromium, engineState)) {
             Browser.start(this);
             startWatching();
         }
@@ -152,6 +167,34 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // Mirror BrowserActivity: own the shared front token in onResume/onPause.
+        BrowserActivity.front = FRONT_TOKEN.acquire(this, key);
+        notifyBubbleScreen();
+        // If browser is enabled but Chromium is missing, ask once before starting any download.
+        boolean linux = Linux.installed(this);
+        boolean enabled = Browser.available(this);
+        boolean chromium = linux && Browser.installed(this);
+        if (chromium || !enabled) {
+            downloadPromptShown = false;
+        } else if (!downloadPromptShown
+                && MayaBrowserLogic.needsDownloadBeforeOpen(linux, false, currentEngineState())) {
+            downloadPromptShown = true;
+            promptFirstDownload();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (FRONT_TOKEN.release(this, key, BrowserActivity.front)) {
+            BrowserActivity.front = null;
+            notifyBubbleScreen();
+        }
+        super.onPause();
+    }
+
+    @Override
     protected void onStop() {
         started = false;
         main.removeCallbacks(stateTick);
@@ -160,10 +203,7 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         stopWatching();
         clearTypedText();
         dismissAddressDialog();
-        if (key.equals(BrowserActivity.front)) {
-            BrowserActivity.front = null;
-            notifyBubbleScreen();
-        }
+        dismissDownloadDialog();
         if (frameView != null) frameView.clearBitmap();
         super.onStop();
     }
@@ -176,7 +216,8 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         stopWatching();
         clearTypedText();
         dismissAddressDialog();
-        if (key.equals(BrowserActivity.front)) {
+        dismissDownloadDialog();
+        if (FRONT_TOKEN.release(this, key, BrowserActivity.front)) {
             BrowserActivity.front = null;
             notifyBubbleScreen();
         }
@@ -193,6 +234,10 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         refreshUi();
         main.removeCallbacks(marksTick);
         if (Browser.marks(key) != null) main.post(marksTick);
+    }
+
+    private MayaBrowserLogic.EngineState currentEngineState() {
+        return MayaBrowserLogic.engineStateFromName(Browser.state == null ? "OFF" : Browser.state.name());
     }
 
     private static void notifyBubbleScreen() {
@@ -225,17 +270,38 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         if (d != null && d.isShowing()) d.dismiss();
     }
 
+    private void dismissDownloadDialog() {
+        AlertDialog d = downloadDialog;
+        downloadDialog = null;
+        if (d != null && d.isShowing()) d.dismiss();
+    }
+
+    private void promptFirstDownload() {
+        dismissDownloadDialog();
+        downloadDialog = MayaBrowserSettingsActivity.showFirstDownloadDialog(this, style, () -> {
+            Prefs.setBrowser(this, true);
+            Browser.install(this);
+            refreshUi();
+        }, d -> {
+            if (downloadDialog == d) downloadDialog = null;
+        });
+    }
+
     // ------------------------------------------------------------------ UI construction
 
     private void buildUi() {
         style = MayaLook.style(this);
         MayaLook.apply(this);
 
-        LinearLayout root = MayaLook.column(this, 10);
+        LinearLayout root = MayaLook.column(this, 0);
         root.setBackgroundColor(style.p.bg);
         root.setFitsSystemWindows(true);
+
+        scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        LinearLayout content = MayaLook.column(this, 10);
         int padH = MayaLook.dp(this, 16);
-        root.setPadding(padH, MayaLook.dp(this, 14), padH, MayaLook.dp(this, 12));
+        content.setPadding(padH, MayaLook.dp(this, 14), padH, MayaLook.dp(this, 12));
 
         // Header
         LinearLayout head = MayaLook.column(this, 0);
@@ -243,7 +309,7 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
                 getString(R.string.maya_back), v -> finish()));
         head.addView(MayaLook.secondary(this, style, getString(R.string.maya_browser_live_sub)));
         topHeader = head;
-        root.addView(head, matchWrap());
+        content.addView(head, matchWrap());
 
         // Address bar (displays URL; tap to open/search)
         addressBar = MayaLook.text(this, style, getString(R.string.maya_browser_address_empty), 16f, 500, style.p.sub);
@@ -261,7 +327,18 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         addressBar.setClickable(true);
         addressBar.setFocusable(true);
         addressBar.setOnClickListener(v -> showAddressDialog());
-        root.addView(addressBar, matchWrap());
+        content.addView(addressBar, matchWrap());
+
+        // Download-required card (shown when switch is ON but Chromium is not yet installed)
+        downloadCard = MayaLook.card(this, style, 10);
+        downloadCard.addView(MayaLook.text(this, style,
+                getString(R.string.maya_browser_control_not_installed_title), 16f, 700, style.p.ink));
+        downloadCard.addView(MayaLook.secondary(this, style,
+                getString(R.string.maya_browser_page_not_installed)));
+        downloadCard.addView(MayaLook.mainButton(this, style,
+                getString(R.string.maya_browser_download_needed_btn), v -> promptFirstDownload()));
+        downloadCard.setVisibility(View.GONE);
+        content.addView(downloadCard, matchWrap());
 
         // JS dialog row (shown only when page opens alert/confirm/beforeunload)
         dialogCard = MayaLook.card(this, style, 8);
@@ -278,9 +355,9 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         dBtns.addView(dYes, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         dialogCard.addView(dBtns);
         dialogCard.setVisibility(View.GONE);
-        root.addView(dialogCard, matchWrap());
+        content.addView(dialogCard, matchWrap());
 
-        // Live frame container (takes available vertical space)
+        // Live frame container (bounded height inside ScrollView so controls stay reachable)
         frameHolder = new FrameLayout(this);
         GradientDrawable fBg = new GradientDrawable();
         fBg.setColor(style.p.card);
@@ -298,15 +375,15 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         framePlaceholder.setPadding(phPad, phPad, phPad, phPad);
         frameHolder.addView(framePlaceholder, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-        root.addView(frameHolder, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        content.addView(frameHolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, computeFrameHeightPx()));
 
         // Secure typing bar: never saved, never logged, never exposed to TalkBack or AI
         typingBar = buildTypingBar();
         typingBar.setVisibility(typingOpen ? View.VISIBLE : View.GONE);
-        root.addView(typingBar, matchWrap());
+        content.addView(typingBar, matchWrap());
 
-        // Control status card (matches BrowserLive.dc.html / BrowserPaused.dc.html)
+        // Control status card (always shows person is in control while paused)
         statusCard = MayaLook.card(this, style, 8);
         LinearLayout sRow = MayaLook.row(this, 12);
         sRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -319,19 +396,16 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         sTexts.addView(statusBody);
         sRow.addView(sTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         statusCard.addView(sRow);
-        root.addView(statusCard, matchWrap());
+        content.addView(statusCard, matchWrap());
 
-        // Carry on button (shown only when paused — ONLY this user tap resumes)
-        carryOnBtn = MayaLook.mainButton(this, style, getString(R.string.maya_browser_carry_on), "play",
-                v -> carryOn());
-        carryOnBtn.setVisibility(View.GONE);
-        root.addView(carryOnBtn, matchWrap());
-
-        // Take over button (shown when Maya is actively working on this page)
-        takeOverBtn = MayaLook.secondaryButton(this, style, getString(R.string.maya_browser_take_over), "hand",
-                v -> takeOver());
-        takeOverBtn.setVisibility(View.GONE);
-        root.addView(takeOverBtn, matchWrap());
+        // Secondary notice card shown IN ADDITION to the paused status card for errors/cards/marks
+        extraNoticeCard = MayaLook.card(this, style, 6);
+        extraNoticeCard.addView(MayaLook.text(this, style,
+                getString(R.string.maya_browser_extra_heading), 16f, 700, style.p.ink));
+        extraNoticeBody = MayaLook.secondary(this, style, "");
+        extraNoticeCard.addView(extraNoticeBody);
+        extraNoticeCard.setVisibility(View.GONE);
+        content.addView(extraNoticeCard, matchWrap());
 
         // Action tiles: Back, Type, Full, Hide (wrap cleanly at 200% text)
         actionTiles = new MayaLook.FlowLayout(this, MayaLook.dp(this, 8));
@@ -341,9 +415,38 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
                 ? R.string.maya_browser_action_normal : R.string.maya_browser_action_full), v -> toggleFull());
         actionTiles.addView(fullTileBtn);
         actionTiles.addView(tileButton(getString(R.string.maya_browser_action_hide), v -> finish()));
-        root.addView(actionTiles, matchWrap());
+        content.addView(actionTiles, matchWrap());
 
-        setContentView(root);
+        scrollView.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Pinned action bar outside ScrollView so Carry on / Take over always stay visible.
+        pinnedActions = MayaLook.column(this, 8);
+        pinnedActions.setBackgroundColor(style.p.bg);
+        pinnedActions.setPadding(padH, MayaLook.dp(this, 8), padH, MayaLook.dp(this, 12));
+        pinnedActions.addView(MayaLook.divider(this, style));
+        carryOnBtn = MayaLook.mainButton(this, style, getString(R.string.maya_browser_carry_on), "play",
+                v -> carryOn());
+        carryOnBtn.setVisibility(View.GONE);
+        pinnedActions.addView(carryOnBtn, matchWrap());
+        takeOverBtn = MayaLook.secondaryButton(this, style, getString(R.string.maya_browser_take_over), "hand",
+                v -> takeOver());
+        takeOverBtn.setVisibility(View.GONE);
+        pinnedActions.addView(takeOverBtn, matchWrap());
+        pinnedActions.setVisibility(View.GONE);
+        root.addView(pinnedActions, matchWrap());
+
+        // Protect the entire live screen root so agents can never read or tap Carry on or controls.
+        setContentView(MayaProtectedDialog.protect(root));
+    }
+
+    private int computeFrameHeightPx() {
+        Configuration cfg = getResources().getConfiguration();
+        boolean landscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        int dpHeight = MayaBrowserLogic.previewHeightDp(cfg.screenHeightDp, landscape, fullPreview);
+        return MayaLook.dp(this, dpHeight);
     }
 
     private Button tileButton(String label, View.OnClickListener l) {
@@ -381,10 +484,12 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
             @Override
             public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
-                // Never expose typed text to accessibility services or TalkBack labels.
+                // Never expose typed text to accessibility services or TalkBack labels,
+                // and mark the node itself protected in addition to the activity root.
                 info.setPassword(true);
                 info.setText(null);
                 info.setContentDescription(staticLabel);
+                info.getExtras().putBoolean(Ui.PROTECTED, true);
             }
         });
         typeField.setOnEditorActionListener((v, actionId, event) -> {
@@ -411,8 +516,8 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
     private void refreshUi() {
         boolean linux = Linux.installed(this);
         boolean enabled = Browser.available(this);
-        MayaBrowserLogic.EngineState engineState = MayaBrowserLogic.engineStateFromName(
-                Browser.state == null ? "OFF" : Browser.state.name());
+        boolean chromium = linux && Browser.installed(this);
+        MayaBrowserLogic.EngineState engineState = currentEngineState();
         MayaService svc = MayaService.get();
         boolean paused = svc != null && svc.paused();
         boolean pausedBrowser = svc != null && svc.pausedForBrowser();
@@ -420,14 +525,17 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         boolean hasMarks = Browser.marks(key) != null;
         boolean agentBusy = Browser.agentBusy(key);
 
-        MayaBrowserLogic.ControlState cs = MayaBrowserLogic.controlStateFor(
-                linux, enabled, engineState, agentBusy, paused, pausedBrowser, confirming, hasMarks);
+        MayaBrowserLogic.LiveViewState view = MayaBrowserLogic.resolveLiveView(
+                linux, enabled, chromium, engineState, agentBusy, paused, pausedBrowser, confirming, hasMarks);
 
         // Address bar
         String[] page = Browser.page(key);
         String url = MayaBrowserLogic.displayUrl(page == null ? null : page[0]);
         addressBar.setText(url.isEmpty() ? getString(R.string.maya_browser_address_empty) : url);
         addressBar.setTextColor(url.isEmpty() ? style.p.sub : style.p.ink);
+
+        // Download card when Chromium is missing and not already installing
+        downloadCard.setVisibility(view.needsDownload ? View.VISIBLE : View.GONE);
 
         // JS dialog
         JSONObject d = Browser.dialog(key);
@@ -438,27 +546,81 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
             dialogCard.setVisibility(View.GONE);
         }
 
-        // Preview sizing
+        // Preview sizing (bounded inside ScrollView; Carry on and Take over stay pinned outside)
         topHeader.setVisibility(fullPreview ? View.GONE : View.VISIBLE);
-        statusCard.setVisibility(fullPreview && !MayaBrowserLogic.showCarryOnButton(cs) ? View.GONE : View.VISIBLE);
+        ViewGroup.LayoutParams lp = frameHolder.getLayoutParams();
+        int desiredH = computeFrameHeightPx();
+        if (lp != null && lp.height != desiredH) {
+            lp.height = desiredH;
+            frameHolder.setLayoutParams(lp);
+        }
+        statusCard.setVisibility(fullPreview && !view.showCarryOn ? View.GONE : View.VISIBLE);
         fullTileBtn.setText(getString(fullPreview
                 ? R.string.maya_browser_action_normal : R.string.maya_browser_action_full));
 
-        // Status card content
-        updateStatusCard(cs);
+        // Primary control status card
+        updateStatusCard(view.controlState);
 
-        // Buttons
-        carryOnBtn.setVisibility(MayaBrowserLogic.showCarryOnButton(cs) ? View.VISIBLE : View.GONE);
-        takeOverBtn.setVisibility(MayaBrowserLogic.showTakeOverButton(cs) && !fullPreview ? View.VISIBLE : View.GONE);
+        // Extra notices while paused (engine errors / off / missing / card / marks)
+        if (view.hasExtraNotice()) {
+            extraNoticeBody.setText(buildExtraNotice(view));
+            extraNoticeCard.setVisibility(View.VISIBLE);
+        } else {
+            extraNoticeCard.setVisibility(View.GONE);
+        }
 
-        // Watch live frames when enabled and installed
-        if (started && linux && enabled && !watching) startWatching();
-        else if ((!linux || !enabled) && watching) stopWatching();
+        // Pinned Carry on / Take over buttons stay visible regardless of scroll/fullPreview
+        carryOnBtn.setVisibility(view.showCarryOn ? View.VISIBLE : View.GONE);
+        takeOverBtn.setVisibility(view.showTakeOver ? View.VISIBLE : View.GONE);
+        pinnedActions.setVisibility(view.showCarryOn || view.showTakeOver ? View.VISIBLE : View.GONE);
+
+        // Watch live frames ONLY when Chromium is already installed (never trigger silent download)
+        boolean canWatch = MayaBrowserLogic.shouldAutoStartEngine(linux, enabled, chromium, engineState);
+        if (started && canWatch && !watching) startWatching();
+        else if (!canWatch && watching) stopWatching();
 
         if (frameView != null) {
-            updatePlaceholder(cs, Browser.detail);
+            updatePlaceholder(view.engineNotice != null ? view.engineNotice : view.controlState, Browser.detail);
             frameView.invalidate();
         }
+    }
+
+    private String buildExtraNotice(MayaBrowserLogic.LiveViewState view) {
+        StringBuilder sb = new StringBuilder();
+        if (view.engineNotice != null) {
+            switch (view.engineNotice) {
+                case LINUX_MISSING:
+                    sb.append(getString(R.string.maya_browser_status_linux_missing));
+                    break;
+                case OFF:
+                    sb.append(getString(R.string.maya_browser_page_off));
+                    break;
+                case INSTALLING:
+                    sb.append(getString(R.string.maya_browser_status_installing));
+                    break;
+                case NOT_INSTALLED:
+                    sb.append(getString(R.string.maya_browser_page_not_installed));
+                    break;
+                case ERROR:
+                default:
+                    sb.append(getString(R.string.maya_browser_status_error,
+                            MayaBrowserLogic.safeDetail(Browser.detail, getString(R.string.maya_storage_unknown))));
+                    break;
+            }
+        }
+        if (view.showCardNotice) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(getString(R.string.maya_browser_control_card_title))
+                    .append(": ")
+                    .append(getString(R.string.maya_browser_control_card_body));
+        }
+        if (view.showMarksNotice) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(getString(R.string.maya_browser_control_marks_title))
+                    .append(": ")
+                    .append(getString(R.string.maya_browser_control_marks_body));
+        }
+        return sb.toString();
     }
 
     private void updatePlaceholder(MayaBrowserLogic.ControlState cs, String detail) {
@@ -472,6 +634,7 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
             case LINUX_MISSING: msgRes = R.string.maya_browser_page_linux_missing; break;
             case OFF: msgRes = R.string.maya_browser_page_off; break;
             case INSTALLING: msgRes = R.string.maya_browser_page_installing; break;
+            case NOT_INSTALLED: msgRes = R.string.maya_browser_page_not_installed; break;
             case ERROR: msgRes = R.string.maya_browser_page_error; break;
             default: msgRes = R.string.maya_browser_page_loading; break;
         }
@@ -502,6 +665,11 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
                 bg = style.p.goldBg; fg = style.p.onGold;
                 title = getString(R.string.maya_browser_page_installing);
                 body = getString(R.string.maya_browser_status_installing);
+                break;
+            case NOT_INSTALLED:
+                bg = style.p.goldBg; fg = style.p.onGold;
+                title = getString(R.string.maya_browser_control_not_installed_title);
+                body = getString(R.string.maya_browser_control_not_installed_body);
                 break;
             case STARTING:
                 bg = style.p.blueBg; fg = style.p.blue;
@@ -582,7 +750,10 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         if (typingOpen) {
             typeField.requestFocus();
             typeField.postDelayed(() -> {
-                if (!started) return;
+                if (!started || !typingOpen) return;
+                if (scrollView != null && typingBar != null) {
+                    scrollView.smoothScrollTo(0, typingBar.getTop());
+                }
                 InputMethodManager imm = getSystemService(InputMethodManager.class);
                 if (imm != null) imm.showSoftInput(typeField, 0);
             }, 120L);
@@ -621,7 +792,13 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
     }
 
     private void showAddressDialog() {
-        if (!Browser.available(this) || !Linux.installed(this)) return;
+        boolean linux = Linux.installed(this);
+        boolean enabled = Browser.available(this);
+        if (!enabled || !linux) return;
+        if (!Browser.installed(this)) {
+            promptFirstDownload();
+            return;
+        }
         dismissAddressDialog();
 
         final EditText urlInput = new EditText(this);
@@ -644,10 +821,6 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
                 .setPositiveButton(R.string.maya_browser_go, null)
                 .create();
         addressDialog = dialog;
-        dialog.setOnShowListener(d -> {
-            Button go = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            go.setOnClickListener(v -> submitAddress(urlInput, dialog));
-        });
         urlInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_GO) {
                 submitAddress(urlInput, dialog);
@@ -658,10 +831,19 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         dialog.setOnDismissListener(d -> {
             if (addressDialog == dialog) addressDialog = null;
         });
-        dialog.show();
+        // Protect dialog window root, input, and all action buttons + apply FLAG_SECURE.
+        MayaProtectedDialog.show(dialog, urlInput, true, () -> {
+            Button go = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (go != null) go.setOnClickListener(v -> submitAddress(urlInput, dialog));
+        });
     }
 
     private void submitAddress(EditText input, AlertDialog dialog) {
+        if (!Browser.installed(this)) {
+            dialog.dismiss();
+            promptFirstDownload();
+            return;
+        }
         String raw = input.getText() == null ? "" : input.getText().toString();
         String target = MayaBrowserLogic.normalizeUrl(raw);
         if (target.isEmpty()) {
@@ -672,6 +854,7 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         takeOver();
         final Context app = getApplicationContext();
         Browser.later(() -> {
+            if (!Browser.installed(app)) return;
             if (Browser.ensure(app, 120_000L) == null) Browser.navigate(key, target);
         });
     }

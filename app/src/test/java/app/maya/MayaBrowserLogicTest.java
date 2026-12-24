@@ -6,6 +6,7 @@ import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class MayaBrowserLogicTest {
@@ -37,21 +38,83 @@ public class MayaBrowserLogicTest {
     }
 
     @Test
-    public void networkKindAndDownloadConfirmAreTruthful() {
-        assertEquals(MayaBrowserLogic.NetworkKind.UNKNOWN, MayaBrowserLogic.downloadNetworkKind(true, true, true));
-        assertEquals(MayaBrowserLogic.NetworkKind.OFFLINE, MayaBrowserLogic.downloadNetworkKind(false, false, false));
-        assertEquals(MayaBrowserLogic.NetworkKind.WIFI, MayaBrowserLogic.downloadNetworkKind(false, true, true));
-        assertEquals(MayaBrowserLogic.NetworkKind.MOBILE, MayaBrowserLogic.downloadNetworkKind(false, true, false));
+    public void networkInfoUsesTransportAndMeteredFlagTruthfully() {
+        MayaBrowserLogic.NetworkInfo unknown =
+                MayaBrowserLogic.downloadNetworkInfo(true, true, true, false, false);
+        assertEquals(MayaBrowserLogic.NetworkKind.UNKNOWN, unknown.kind);
+        assertFalse(unknown.mayCostData());
 
+        MayaBrowserLogic.NetworkInfo offline =
+                MayaBrowserLogic.downloadNetworkInfo(false, false, false, false, false);
+        assertEquals(MayaBrowserLogic.NetworkKind.OFFLINE, offline.kind);
+        assertFalse(offline.mayCostData());
+
+        MayaBrowserLogic.NetworkInfo wifiUnmetered =
+                MayaBrowserLogic.downloadNetworkInfo(false, true, true, false, false);
+        assertEquals(MayaBrowserLogic.NetworkKind.WIFI, wifiUnmetered.kind);
+        assertFalse(wifiUnmetered.metered);
+        assertFalse(wifiUnmetered.mayCostData());
+
+        MayaBrowserLogic.NetworkInfo wifiMetered =
+                MayaBrowserLogic.downloadNetworkInfo(false, true, true, false, true);
+        assertEquals(MayaBrowserLogic.NetworkKind.WIFI, wifiMetered.kind);
+        assertTrue(wifiMetered.metered);
+        assertTrue(wifiMetered.mayCostData());
+
+        MayaBrowserLogic.NetworkInfo mobileMetered =
+                MayaBrowserLogic.downloadNetworkInfo(false, true, false, true, true);
+        assertEquals(MayaBrowserLogic.NetworkKind.MOBILE, mobileMetered.kind);
+        assertTrue(mobileMetered.metered);
+        assertTrue(mobileMetered.mayCostData());
+
+        MayaBrowserLogic.NetworkInfo mobileUnmetered =
+                MayaBrowserLogic.downloadNetworkInfo(false, true, false, true, false);
+        assertEquals(MayaBrowserLogic.NetworkKind.MOBILE, mobileUnmetered.kind);
+        assertFalse(mobileUnmetered.metered);
+        assertFalse(mobileUnmetered.mayCostData());
+
+        MayaBrowserLogic.NetworkInfo otherMetered =
+                MayaBrowserLogic.downloadNetworkInfo(false, true, false, false, true);
+        assertEquals(MayaBrowserLogic.NetworkKind.OTHER, otherMetered.kind);
+        assertTrue(otherMetered.mayCostData());
+
+        MayaBrowserLogic.NetworkInfo otherUnmetered =
+                MayaBrowserLogic.downloadNetworkInfo(false, true, false, false, false);
+        assertEquals(MayaBrowserLogic.NetworkKind.OTHER, otherUnmetered.kind);
+        assertFalse(otherUnmetered.mayCostData());
+    }
+
+    @Test
+    public void downloadConfirmCannotBeBypassedWhenSwitchOnButNotInstalled() {
         assertTrue(MayaBrowserLogic.needsDownloadConfirm(true, true, false, MayaBrowserLogic.EngineState.OFF));
         assertFalse(MayaBrowserLogic.needsDownloadConfirm(true, true, true, MayaBrowserLogic.EngineState.OFF));
         assertFalse(MayaBrowserLogic.needsDownloadConfirm(true, false, false, MayaBrowserLogic.EngineState.OFF));
         assertFalse(MayaBrowserLogic.needsDownloadConfirm(false, true, false, MayaBrowserLogic.EngineState.OFF));
         assertFalse(MayaBrowserLogic.needsDownloadConfirm(true, true, false, MayaBrowserLogic.EngineState.INSTALLING));
+
+        // Switch already ON, Chromium missing -> Open browser and live view must NOT auto-start.
+        assertTrue(MayaBrowserLogic.needsDownloadBeforeOpen(true, false, MayaBrowserLogic.EngineState.OFF));
+        assertTrue(MayaBrowserLogic.needsDownloadBeforeOpen(true, false, MayaBrowserLogic.EngineState.ERROR));
+        assertFalse(MayaBrowserLogic.needsDownloadBeforeOpen(true, false, MayaBrowserLogic.EngineState.INSTALLING));
+        assertFalse(MayaBrowserLogic.needsDownloadBeforeOpen(true, true, MayaBrowserLogic.EngineState.OFF));
+        assertFalse(MayaBrowserLogic.shouldAutoStartEngine(true, true, false, MayaBrowserLogic.EngineState.OFF));
+        assertFalse(MayaBrowserLogic.shouldAutoStartEngine(true, true, false, MayaBrowserLogic.EngineState.INSTALLING));
+        assertTrue(MayaBrowserLogic.shouldAutoStartEngine(true, true, true, MayaBrowserLogic.EngineState.OFF));
     }
 
     @Test
-    public void wipeAndProgressGating() {
+    public void wipeOutcomeOnlyReportsDoneWhenNothingRemains() {
+        assertEquals(MayaBrowserLogic.WipeOutcome.DONE,
+                MayaBrowserLogic.wipeOutcome(false, false, false, false));
+        assertEquals(MayaBrowserLogic.WipeOutcome.LEFTOVERS,
+                MayaBrowserLogic.wipeOutcome(false, false, true, false));
+        assertEquals(MayaBrowserLogic.WipeOutcome.LEFTOVERS,
+                MayaBrowserLogic.wipeOutcome(false, false, false, true));
+        assertEquals(MayaBrowserLogic.WipeOutcome.FAILED,
+                MayaBrowserLogic.wipeOutcome(false, true, false, false));
+        assertEquals(MayaBrowserLogic.WipeOutcome.BUSY,
+                MayaBrowserLogic.wipeOutcome(true, false, true, true));
+
         assertTrue(MayaBrowserLogic.canWipe(true, true, false, false, MayaBrowserLogic.EngineState.OFF));
         assertTrue(MayaBrowserLogic.canWipe(true, false, true, false, MayaBrowserLogic.EngineState.READY));
         assertFalse(MayaBrowserLogic.canWipe(true, true, true, true, MayaBrowserLogic.EngineState.READY));
@@ -66,35 +129,110 @@ public class MayaBrowserLogicTest {
     }
 
     @Test
-    public void controlStatePrioritizesApprovalCardsMarksAndPausedCorrectly() {
+    public void controlStateWhenNotPausedFollowsExpectedPriority() {
         assertEquals(MayaBrowserLogic.ControlState.LINUX_MISSING,
-                MayaBrowserLogic.controlStateFor(false, true, MayaBrowserLogic.EngineState.READY, true, false, false, false, false));
+                MayaBrowserLogic.controlStateFor(false, true, false, MayaBrowserLogic.EngineState.READY, true, false, false, false, false));
         assertEquals(MayaBrowserLogic.ControlState.OFF,
-                MayaBrowserLogic.controlStateFor(true, false, MayaBrowserLogic.EngineState.OFF, false, false, false, false, false));
+                MayaBrowserLogic.controlStateFor(true, false, true, MayaBrowserLogic.EngineState.OFF, false, false, false, false, false));
         assertEquals(MayaBrowserLogic.ControlState.INSTALLING,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.INSTALLING, false, false, false, false, false));
+                MayaBrowserLogic.controlStateFor(true, true, false, MayaBrowserLogic.EngineState.INSTALLING, false, false, false, false, false));
+        assertEquals(MayaBrowserLogic.ControlState.NOT_INSTALLED,
+                MayaBrowserLogic.controlStateFor(true, true, false, MayaBrowserLogic.EngineState.OFF, false, false, false, false, false));
         assertEquals(MayaBrowserLogic.ControlState.ERROR,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.ERROR, false, false, false, false, false));
+                MayaBrowserLogic.controlStateFor(true, true, true, MayaBrowserLogic.EngineState.ERROR, false, false, false, false, false));
         assertEquals(MayaBrowserLogic.ControlState.WAITING_CARD,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.READY, true, true, true, true, true));
+                MayaBrowserLogic.controlStateFor(true, true, true, MayaBrowserLogic.EngineState.READY, true, false, false, true, true));
         assertEquals(MayaBrowserLogic.ControlState.WAITING_MARKS,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.READY, true, false, false, false, true));
-        assertEquals(MayaBrowserLogic.ControlState.PAUSED_BROWSER,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.READY, true, true, true, false, false));
-        assertEquals(MayaBrowserLogic.ControlState.PAUSED_OTHER,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.READY, true, true, false, false, false));
+                MayaBrowserLogic.controlStateFor(true, true, true, MayaBrowserLogic.EngineState.READY, true, false, false, false, true));
         assertEquals(MayaBrowserLogic.ControlState.MAYA_WORKING,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.READY, true, false, false, false, false));
+                MayaBrowserLogic.controlStateFor(true, true, true, MayaBrowserLogic.EngineState.READY, true, false, false, false, false));
         assertEquals(MayaBrowserLogic.ControlState.STARTING,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.STARTING, false, false, false, false, false));
+                MayaBrowserLogic.controlStateFor(true, true, true, MayaBrowserLogic.EngineState.STARTING, false, false, false, false, false));
         assertEquals(MayaBrowserLogic.ControlState.USER_IDLE,
-                MayaBrowserLogic.controlStateFor(true, true, MayaBrowserLogic.EngineState.READY, false, false, false, false, false));
+                MayaBrowserLogic.controlStateFor(true, true, true, MayaBrowserLogic.EngineState.READY, false, false, false, false, false));
 
         assertTrue(MayaBrowserLogic.showCarryOnButton(MayaBrowserLogic.ControlState.PAUSED_BROWSER));
         assertTrue(MayaBrowserLogic.showCarryOnButton(MayaBrowserLogic.ControlState.PAUSED_OTHER));
         assertFalse(MayaBrowserLogic.showCarryOnButton(MayaBrowserLogic.ControlState.MAYA_WORKING));
         assertTrue(MayaBrowserLogic.showTakeOverButton(MayaBrowserLogic.ControlState.MAYA_WORKING));
         assertFalse(MayaBrowserLogic.showTakeOverButton(MayaBrowserLogic.ControlState.PAUSED_BROWSER));
+    }
+
+    @Test
+    public void pausedAlwaysShowsPersonInControlAndCarryOnPlusExtraNotices() {
+        // Paused + browser OFF
+        MayaBrowserLogic.LiveViewState pausedOff = MayaBrowserLogic.resolveLiveView(
+                true, false, true, MayaBrowserLogic.EngineState.OFF, false, true, true, false, false);
+        assertEquals(MayaBrowserLogic.ControlState.PAUSED_BROWSER, pausedOff.controlState);
+        assertTrue(pausedOff.showCarryOn);
+        assertFalse(pausedOff.showTakeOver);
+        assertEquals(MayaBrowserLogic.ControlState.OFF, pausedOff.engineNotice);
+        assertTrue(pausedOff.hasExtraNotice());
+
+        // Paused + engine ERROR
+        MayaBrowserLogic.LiveViewState pausedErr = MayaBrowserLogic.resolveLiveView(
+                true, true, true, MayaBrowserLogic.EngineState.ERROR, true, true, true, false, false);
+        assertEquals(MayaBrowserLogic.ControlState.PAUSED_BROWSER, pausedErr.controlState);
+        assertTrue(pausedErr.showCarryOn);
+        assertEquals(MayaBrowserLogic.ControlState.ERROR, pausedErr.engineNotice);
+
+        // Paused + open approval card + highlighted marks + engine error
+        MayaBrowserLogic.LiveViewState pausedAll = MayaBrowserLogic.resolveLiveView(
+                true, true, true, MayaBrowserLogic.EngineState.ERROR, true, true, false, true, true);
+        assertEquals(MayaBrowserLogic.ControlState.PAUSED_OTHER, pausedAll.controlState);
+        assertTrue(pausedAll.showCarryOn);
+        assertEquals(MayaBrowserLogic.ControlState.ERROR, pausedAll.engineNotice);
+        assertTrue(pausedAll.showCardNotice);
+        assertTrue(pausedAll.showMarksNotice);
+
+        // Paused + Linux missing
+        MayaBrowserLogic.LiveViewState pausedNoLinux = MayaBrowserLogic.resolveLiveView(
+                false, true, false, MayaBrowserLogic.EngineState.OFF, false, true, false, false, false);
+        assertEquals(MayaBrowserLogic.ControlState.PAUSED_OTHER, pausedNoLinux.controlState);
+        assertTrue(pausedNoLinux.showCarryOn);
+        assertEquals(MayaBrowserLogic.ControlState.LINUX_MISSING, pausedNoLinux.engineNotice);
+
+        // Healthy paused state has no extra notice.
+        MayaBrowserLogic.LiveViewState pausedClean = MayaBrowserLogic.resolveLiveView(
+                true, true, true, MayaBrowserLogic.EngineState.READY, true, true, true, false, false);
+        assertEquals(MayaBrowserLogic.ControlState.PAUSED_BROWSER, pausedClean.controlState);
+        assertTrue(pausedClean.showCarryOn);
+        assertNull(pausedClean.engineNotice);
+        assertFalse(pausedClean.hasExtraNotice());
+    }
+
+    @Test
+    public void frontTokenPreventsOlderActivityFromClearingNewerToken() {
+        MayaBrowserLogic.FrontToken<Object> token = new MayaBrowserLogic.FrontToken<>();
+        Object first = new Object();
+        Object second = new Object();
+
+        // Normal onPause -> onResume handoff
+        assertEquals("user", token.acquire(first, "user"));
+        assertTrue(token.release(first, "user", "user"));
+        assertEquals("user", token.acquire(second, "user"));
+        assertEquals(second, token.owner());
+
+        // Out-of-order stale release must NOT clear newer owner's token.
+        assertFalse(token.release(first, "user", "user"));
+        assertEquals(second, token.owner());
+        assertEquals("user", token.currentKey());
+
+        // External Buddy activity changed front string: owner clears ref without falsely claiming clear.
+        assertFalse(token.release(second, "user", "chat-2"));
+        assertNull(token.owner());
+    }
+
+    @Test
+    public void previewHeightIsBoundedForPortraitLandscapeAndFullPreview() {
+        int portrait = MayaBrowserLogic.previewHeightDp(800, false, false);
+        assertTrue(portrait >= 180 && portrait <= 420);
+        int landscape = MayaBrowserLogic.previewHeightDp(360, true, false);
+        assertTrue(landscape >= 140 && landscape <= 280);
+        int full = MayaBrowserLogic.previewHeightDp(800, false, true);
+        assertTrue(full >= portrait && full <= 640);
+        int tiny = MayaBrowserLogic.previewHeightDp(0, true, false);
+        assertTrue(tiny >= 140 && tiny <= 280);
     }
 
     @Test
