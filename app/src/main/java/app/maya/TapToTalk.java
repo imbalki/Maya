@@ -62,9 +62,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * <ul>
  *   <li>{@link #SILENT_SERVICE_WATCHDOG_MS} (10 s) from session start if the speech service sends no callback.</li>
  *   <li>{@link #MAX_SESSION_MS} (60 s) total duration cap: finishes gracefully like Stop and waits for the final result.</li>
- *   <li>{@link #FINISHING_TIMEOUT_MS} (3 s) after asking the recognizer to finish: closes the mic, keeps words
- *       marked {@link Snapshot#possiblyCutShort}, and accepts a late final for that same session until the user
- *       taps, types, sends, clears, changes language, or starts a new session.</li>
+ *   <li>{@link #FINISHING_TIMEOUT_MS} (3 s) after asking the recognizer to finish: closes the active
+ *       listening session (audio focus, watchers, owner listener, and {@code Voice.listening()} released),
+ *       keeps words marked {@link Snapshot#possiblyCutShort}, and keeps only the stopped recognizer detached
+ *       for up to {@link #LATE_FINAL_WINDOW_MS} (5 s) to accept a late final for that same session until the
+ *       final/error arrives, the window expires, or the person taps, types, sends, clears, changes language,
+ *       cancels, or starts a new session.</li>
  *   <li>{@link #SUPPORT_PROBE_TIMEOUT_MS} (2.5 s) for the API 33+ language support preflight probe.</li>
  *   <li>{@link #PERM_WAIT_TIMEOUT_MS} (60 s) for waiting on the system microphone permission dialog.</li>
  * </ul>
@@ -90,6 +93,15 @@ final class TapToTalk {
 
     /** Safety bound while waiting for the final result after Stop, end-of-speech, or the 60 s duration cap. */
     static final long FINISHING_TIMEOUT_MS = 3_000L;
+
+    /**
+     * Bounded grace period after {@link #FINISHING_TIMEOUT_MS} during which ONLY the already-stopped
+     * recognizer stays alive (audio focus, watchers, owner listener, and {@code Voice.listening()} are
+     * already released) so a late final result can still arrive. Destroyed immediately when the final
+     * or an error arrives, when this window expires, or when the person taps, edits, sends, clears,
+     * changes language, cancels, or starts a new session.
+     */
+    static final long LATE_FINAL_WINDOW_MS = 5_000L;
 
     /**
      * Watchdog from session start if the speech service never calls back (onReady/onPartial/onFinal/onError).
@@ -1110,6 +1122,8 @@ final class TapToTalk {
 
     interface RecognizerHandle {
         void finish();
+        /** Releases active listening state while keeping only the stopped recognizer briefly for a late final. */
+        void detachForLateFinal();
         void destroy();
     }
 
@@ -1180,6 +1194,9 @@ final class TapToTalk {
         private final EnvPort env;
 
         private RecognizerHandle activeHandle;
+        private RecognizerHandle lateFinalHandle;
+        private long lateFinalSessionId = -1L;
+        private Object lateFinalTimer;
         private WeakReference<SessionOwner> activeOwnerRef;
         private Runnable activeOwnerStop;
         private WeakReference<SessionOwner> probingOwnerRef;
@@ -1227,6 +1244,10 @@ final class TapToTalk {
             return activeProbeHandle != null;
         }
 
+        boolean isWaitingForLateFinal() {
+            return lateFinalHandle != null;
+        }
+
         boolean isLiveBusyPrecheck() {
             return precheckLiveBusy;
         }
@@ -1242,10 +1263,12 @@ final class TapToTalk {
         /** Called when the user types or sends text so a late final never overwrites newer words. */
         void onUserEditedWords() {
             machine.disallowLateFinal();
+            destroyLateFinal();
         }
 
         void tap(SessionOwner owner) {
             machine.disallowLateFinal();
+            destroyLateFinal();
             long now = clock.nowMs();
             TapCommand cmd = machine.tap(now);
             if (cmd == TapCommand.IGNORE_DOUBLE_TAP) return;
@@ -1309,6 +1332,7 @@ final class TapToTalk {
 
         boolean start(final SessionOwner owner) {
             machine.disallowLateFinal();
+            destroyLateFinal();
             pendingPermOwnerRef = null;
             pendingPermGen++;
             if (isListening() || isProbing()) {
@@ -1518,6 +1542,9 @@ final class TapToTalk {
                         return;
                     }
                     // Finding 3: accept a late final for a session that timed out in WORKING.
+                    if (lateFinalSessionId == id) {
+                        destroyLateFinal();
+                    }
                     if (machine.onLateFinal(id, text)) {
                         emit();
                     }
@@ -1525,7 +1552,13 @@ final class TapToTalk {
 
                 @Override
                 public void onError(int errorCode) {
-                    if (!machine.isCurrent(id)) return;
+                    if (!machine.isCurrent(id)) {
+                        if (lateFinalSessionId == id) {
+                            destroyLateFinal();
+                            machine.disallowLateFinal();
+                        }
+                        return;
+                    }
                     sawAnyCallback = true;
                     if (machine.onError(id, errorCode)) {
                         teardownSession(false);
@@ -1546,7 +1579,13 @@ final class TapToTalk {
 
                 @Override
                 public void onCancelled() {
-                    if (!machine.isCurrent(id)) return;
+                    if (!machine.isCurrent(id)) {
+                        if (lateFinalSessionId == id) {
+                            destroyLateFinal();
+                            machine.disallowLateFinal();
+                        }
+                        return;
+                    }
                     machine.cancelNow(StopReason.PREEMPTED);
                     teardownSession(false);
                     emit();
@@ -1653,10 +1692,42 @@ final class TapToTalk {
             if (finishTimer != null) scheduler.cancel(finishTimer);
             finishTimer = scheduler.postDelayed(() -> {
                 if (machine.onFinishTimeout(id)) {
-                    teardownSession(true);
+                    RecognizerHandle h = activeHandle;
+                    teardownSession(false);
+                    if (h != null) {
+                        enterLateFinalWindow(id, h);
+                    }
                     emit();
                 }
             }, FINISHING_TIMEOUT_MS);
+        }
+
+        private void enterLateFinalWindow(final long id, final RecognizerHandle h) {
+            destroyLateFinal();
+            lateFinalSessionId = id;
+            lateFinalHandle = h;
+            h.detachForLateFinal();
+            if (lateFinalSessionId == id && lateFinalHandle == h) {
+                lateFinalTimer = scheduler.postDelayed(() -> {
+                    if (lateFinalSessionId == id) {
+                        destroyLateFinal();
+                        machine.disallowLateFinal();
+                    }
+                }, LATE_FINAL_WINDOW_MS);
+            }
+        }
+
+        private void destroyLateFinal() {
+            if (lateFinalTimer != null) {
+                scheduler.cancel(lateFinalTimer);
+                lateFinalTimer = null;
+            }
+            lateFinalSessionId = -1L;
+            RecognizerHandle h = lateFinalHandle;
+            lateFinalHandle = null;
+            if (h != null) {
+                h.destroy();
+            }
         }
 
         private void cancelSilentTimer() {
@@ -1682,6 +1753,7 @@ final class TapToTalk {
 
         void cancel(StopReason reason) {
             cancelProbe();
+            destroyLateFinal();
             precheckLiveBusy = false;
             precheckAlreadyRecording = false;
             boolean hadActive = activeHandle != null;
@@ -1699,6 +1771,7 @@ final class TapToTalk {
             String norm = normalizeLanguageTag(tag);
             if (!isSupportedChoice(norm)) return;
             machine.disallowLateFinal();
+            destroyLateFinal();
             if (isListening() || isProbing()) {
                 cancel(StopReason.LANGUAGE_CHANGED);
             }
@@ -1715,6 +1788,7 @@ final class TapToTalk {
 
         void changeMixedSpeech() {
             machine.disallowLateFinal();
+            destroyLateFinal();
             if (isListening() || isProbing()) {
                 cancel(StopReason.LANGUAGE_CHANGED);
             }
@@ -1724,6 +1798,7 @@ final class TapToTalk {
         void clear() {
             precheckLiveBusy = false;
             precheckAlreadyRecording = false;
+            destroyLateFinal();
             machine.clearWords();
             emit();
         }
@@ -1821,6 +1896,11 @@ final class TapToTalk {
             @Override
             public void finish() {
                 Voice.finishTapToTalk(token);
+            }
+
+            @Override
+            public void detachForLateFinal() {
+                Voice.detachTapToTalkForLateFinal(token);
             }
 
             @Override

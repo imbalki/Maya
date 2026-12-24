@@ -362,6 +362,19 @@ final class Voice {
         }
     }
 
+    /**
+     * Releases active listening state (so {@link #listening()} is false and KeepAwake drops the
+     * screen hold) while keeping ONLY the already-stopped recognizer alive briefly so a late
+     * {@code onResults} callback can still arrive. Destroyed by {@link #cancelTapToTalk},
+     * {@link #stopListening}, {@code onResults}, or {@code onError}. Main thread.
+     */
+    static void detachTapToTalkForLateFinal(Object run) {
+        if (run != null && phoneRun == run) {
+            current = null;
+            screenHold();
+        }
+    }
+
     /** Cancels the specified tap-to-talk recognizer run immediately and releases the mic. Main thread. */
     static void cancelTapToTalk(Object run) {
         if (run != null && phoneRun == run) {
@@ -780,6 +793,7 @@ final class Voice {
     }
 
     private static void finish() {
+        phoneRun = null;
         current = null;
         if (phoneCap != null) {
             phoneCap.end();
