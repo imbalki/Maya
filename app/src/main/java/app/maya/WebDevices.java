@@ -1201,12 +1201,13 @@ final class WebDevices {
         String result = onMain(() -> {
             MayaService svc = MayaService.get();
             Bubble b = svc == null ? null : svc.bubble();
-            if (b == null || b.pendingConfirmText() == null || !b.pendingConfirmText().equals(shown)
+            String cardId = b == null ? null : b.pendingCardId();
+            if (b == null || cardId == null || b.pendingConfirmText() == null || !b.pendingConfirmText().equals(shown)
                     || hidden(b)) return "that card isn't waiting any more";
             if (in.optBoolean("stopCountdown")) b.stopCountdown();
-            else if (in.has("option")) b.pickFromApp(in.getString("option"));
-            else if (in.has("change")) b.changeFromApp(in.getString("change"));
-            else b.answerFromApp(in.optBoolean("approve"));
+            else if (in.has("option")) return b.pickFromRemote(cardId, in.getString("option")) ? "" : "that card isn't waiting any more";
+            else if (in.has("change")) return b.changeFromRemote(cardId, in.getString("change")) ? "" : "that card isn't waiting any more";
+            else return b.answerFromRemote(cardId, in.optBoolean("approve")) ? "" : "that card isn't waiting any more";
             return "";
         });
         JSONObject o = new JSONObject();

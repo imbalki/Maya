@@ -1,0 +1,116 @@
+package app.maya;
+
+import org.junit.Test;
+
+import java.util.HashSet;
+import java.util.Set;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/** Card answer origin, unique card IDs, double-tap guard, and notification action URI identity. */
+public class CardAnswerTest {
+    @Test
+    public void nullOriginDefaultsToUnknown() {
+        CardAnswer.Answer ans = new CardAnswer.Answer(true, "Yes, always", null);
+        assertEquals(CardAnswer.Origin.UNKNOWN, ans.origin);
+        assertTrue(ans.approved);
+        assertEquals("Yes, always", ans.text);
+    }
+
+    @Test
+    public void newCardIdsAreDistinct() {
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < 100; i++) {
+            String id = CardAnswer.newCardId();
+            assertFalse(id.trim().isEmpty());
+            assertTrue("Duplicate card ID generated", seen.add(id));
+        }
+    }
+
+    @Test
+    public void staleOrMissingCardIdIsRefusedForEveryOrigin() {
+        String current = CardAnswer.newCardId();
+        String old = CardAnswer.newCardId();
+        assertNotEquals(current, old);
+        for (CardAnswer.Origin origin : CardAnswer.Origin.values()) {
+            assertFalse(origin.name(), CardAnswer.accepts(current, old, origin, 1000L, 5000L));
+            assertFalse(origin.name(), CardAnswer.accepts(current, null, origin, 1000L, 5000L));
+            assertFalse(origin.name(), CardAnswer.accepts(null, current, origin, 1000L, 5000L));
+            assertFalse(origin.name(), CardAnswer.accepts(null, null, origin, 1000L, 5000L));
+            assertTrue(origin.name(), CardAnswer.accepts(current, current, origin, 1000L, 5000L));
+        }
+    }
+
+    @Test
+    public void quickDoubleTapOnReplacementCardIsRefused() {
+        String secondCard = CardAnswer.newCardId();
+        long shownAt = 10_000L;
+        assertFalse(CardAnswer.accepts(secondCard, secondCard, CardAnswer.Origin.TAP, shownAt, shownAt));
+        assertFalse(CardAnswer.accepts(secondCard, secondCard, CardAnswer.Origin.TAP, shownAt, shownAt + 120L));
+        assertFalse(CardAnswer.accepts(secondCard, secondCard, CardAnswer.Origin.TAP, shownAt,
+                shownAt + CardAnswer.TAP_GUARD_MS - 1L));
+        assertFalse(CardAnswer.accepts(secondCard, secondCard, CardAnswer.Origin.TAP, shownAt, shownAt - 1L));
+        assertTrue(CardAnswer.accepts(secondCard, secondCard, CardAnswer.Origin.TAP, shownAt,
+                shownAt + CardAnswer.TAP_GUARD_MS));
+        assertTrue(CardAnswer.accepts(secondCard, secondCard, CardAnswer.Origin.TAP, shownAt, shownAt + 1000L));
+    }
+
+    @Test
+    public void nonTapAnswerIsNotBlockedByDoubleTapGuardButStillNeedsCurrentId() {
+        String card1 = CardAnswer.newCardId();
+        String card2 = CardAnswer.newCardId();
+        long shownAt = 10_000L;
+        assertTrue(CardAnswer.accepts(card2, card2, CardAnswer.Origin.SPOKEN, shownAt, shownAt));
+        assertTrue(CardAnswer.accepts(card2, card2, CardAnswer.Origin.NOTIFICATION, shownAt, shownAt));
+        assertFalse(CardAnswer.accepts(card2, card1, CardAnswer.Origin.SPOKEN, shownAt, shownAt));
+        assertFalse(CardAnswer.accepts(card2, card1, CardAnswer.Origin.NOTIFICATION, shownAt, shownAt));
+    }
+
+    @Test
+    public void actionUrisSeparateCardIdsAndSlotsForApproveDenyAndOptions() {
+        String card1 = CardAnswer.newCardId();
+        String card2 = CardAnswer.newCardId();
+
+        String card1Opt0 = CardAnswer.actionUri(card1, CardAnswer.optionSlot(0));
+        String card2Opt0 = CardAnswer.actionUri(card2, CardAnswer.optionSlot(0));
+        String card1Opt1 = CardAnswer.actionUri(card1, CardAnswer.optionSlot(1));
+        assertNotEquals(card1Opt0, card2Opt0);
+        assertNotEquals(card1Opt0, card1Opt1);
+        assertEquals(card1, CardAnswer.cardIdFromUri(card1Opt0));
+        assertEquals(card2, CardAnswer.cardIdFromUri(card2Opt0));
+
+        String card1Approve = CardAnswer.actionUri(card1, CardAnswer.SLOT_APPROVE);
+        String card1Deny = CardAnswer.actionUri(card1, CardAnswer.SLOT_DENY);
+        String card2Approve = CardAnswer.actionUri(card2, CardAnswer.SLOT_APPROVE);
+        String card2Deny = CardAnswer.actionUri(card2, CardAnswer.SLOT_DENY);
+        assertNotEquals(card1Approve, card1Deny);
+        assertNotEquals(card1Approve, card2Approve);
+        assertNotEquals(card1Deny, card2Deny);
+        assertEquals(card1, CardAnswer.cardIdFromUri(card1Approve));
+        assertEquals(card1, CardAnswer.cardIdFromUri(card1Deny));
+        assertEquals(card2, CardAnswer.cardIdFromUri(card2Approve));
+        assertEquals(card2, CardAnswer.cardIdFromUri(card2Deny));
+
+        assertNull(CardAnswer.actionUri(null, CardAnswer.SLOT_APPROVE));
+        assertNull(CardAnswer.actionUri("", CardAnswer.SLOT_APPROVE));
+        assertNull(CardAnswer.actionUri(card1, null));
+        assertNull(CardAnswer.actionUri(card1, ""));
+        assertNull(CardAnswer.cardIdFromUri(null));
+        assertNull(CardAnswer.cardIdFromUri("https://example.com/card/" + card1 + "/approve"));
+        assertNull(CardAnswer.cardIdFromUri("maya-card://card/" + card1));
+        assertNull(CardAnswer.cardIdFromUri("maya-card://card/" + card1 + "/approve/extra"));
+        assertNull(CardAnswer.cardIdFromUri("maya-card://card//approve"));
+        assertNull(CardAnswer.cardIdFromUri("maya-card://card/" + card1 + "/approve?x=1"));
+        assertNull(CardAnswer.cardIdFromUri("maya-card://card/" + card1 + "/approve#frag"));
+
+        assertEquals(card1, CardAnswer.resolvedCardId(card1, card1));
+        assertEquals(card1, CardAnswer.resolvedCardId(card1, null));
+        assertNull(CardAnswer.resolvedCardId(card1, card2));
+        assertNull(CardAnswer.resolvedCardId(null, card2));
+        assertNull(CardAnswer.resolvedCardId("", card2));
+    }
+}

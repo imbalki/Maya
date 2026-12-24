@@ -137,6 +137,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         getSystemService(android.hardware.display.DisplayManager.class).registerDisplayListener(screenListener, main);
         // Approve and Deny on an approval's notification (the lock screen's way to answer a card)
         IntentFilter cards = new IntentFilter(Triggers.ACTION_CARD);
+        cards.addDataScheme(CardAnswer.URI_SCHEME);
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(cardReceiver, cards, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(cardReceiver, cards);
         bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
@@ -234,9 +235,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         @Override
         public void onReceive(Context c, Intent i) {
             // only Maya's own notification can send this (the receiver isn't exported, the intent names the package)
-            if (bubble != null) bubble.answerFromNotice(i.getStringExtra("chat"), i.getStringExtra("text"),
-                    i.getBooleanExtra("ok", false), i.getStringExtra("option"));
-            Triggers.approvalDone(MayaService.this, i.getStringExtra("chat"));
+            String cardId = CardAnswer.resolvedCardId(
+                    CardAnswer.cardIdFromUri(i.getDataString()), i.getStringExtra("card_id"));
+            boolean consumed = bubble != null && bubble.answerFromNotice(cardId, i.getStringExtra("chat"),
+                    i.getStringExtra("text"), i.getBooleanExtra("ok", false), i.getStringExtra("option"));
+            if (consumed) Triggers.approvalDone(MayaService.this, i.getStringExtra("chat"));
         }
     };
 
@@ -1299,16 +1302,16 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final int touches = cardTouches;
         final Bubble.ConfirmCallback cb = new Bubble.ConfirmCallback() {
             @Override
-            public void onAnswer(boolean approved, String wanted) {
-                answer.set(approved);
-                change.set(wanted);
+            public void onAnswer(CardAnswer.Answer ans) {
+                answer.set(ans.approved);
+                change.set(ans.text);
                 done.countDown();
             }
 
             @Override
             public void onAutoApproved() {
                 auto.set(true);
-                onAnswer(true, null);
+                onAnswer(new CardAnswer.Answer(true, null, CardAnswer.Origin.AUTOMATIC));
             }
         };
         // from outside Maya: the card says which computer asks, and Stop on that session denies it
@@ -1316,8 +1319,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String from = McpServer.CALLER_REMOTE.get();
         final String run = McpServer.CALLER_RUN.get(); // (a card never outlives the run that asks)
         final boolean phoneOnly = WebDevices.cardShown(text); // (before it shows: a paired browser never sees it)
-        main.post(() -> bubble.askConfirm(text, chat, countdown, cb, key, from));
-        Triggers.approvalShown(this, chat, text, countdown, true, null);
+        final String cardId = CardAnswer.newCardId();
+        main.post(() -> bubble.askConfirm(cardId, text, chat, countdown, cb, key, from));
+        Triggers.approvalShown(this, cardId, chat, text, countdown, true, null);
         cardsOpen(chat, 1);
         String ended = null;
         try {
@@ -1353,6 +1357,17 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 : "DENIED by the user. Do not do it; ask what they want instead.";
     }
 
+    /** A question's formatted reply together with how the card was answered. */
+    static final class QuestionAnswer {
+        final String text;
+        final CardAnswer.Origin origin;
+
+        QuestionAnswer(String text, CardAnswer.Origin origin) {
+            this.text = text;
+            this.origin = origin == null ? CardAnswer.Origin.UNKNOWN : origin;
+        }
+    }
+
     /**
      * Blocks the calling (tool) thread until the user picks an option or types an answer in the bubble. handsOn: the
      * user has a step to do on the screen first (the question comes with marks): the card waits next to the bubble
@@ -1361,25 +1376,34 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     String askQuestion(final String question, final java.util.List<String> options, boolean handsOn,
                        java.util.function.Supplier<String> stepDone) throws InterruptedException {
+        return askQuestionWithOrigin(question, options, handsOn, stepDone).text;
+    }
+
+    /** Same as {@link #askQuestion}, preserving how the user answered (tapped, spoken, notification, typed, etc.). */
+    QuestionAnswer askQuestionWithOrigin(final String question, final java.util.List<String> options, boolean handsOn,
+                                         java.util.function.Supplier<String> stepDone) throws InterruptedException {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Boolean> picked = new AtomicReference<>();
         final AtomicReference<String> answer = new AtomicReference<>();
+        final AtomicReference<CardAnswer.Origin> origin = new AtomicReference<>(CardAnswer.Origin.UNKNOWN);
         final String chat = McpServer.CALLER_CHAT.get();
         boolean rule = Triggers.ruleRun(chat);
         if (rule && Triggers.locked(this)) {
-            return "NO ANSWER: the user isn't on the phone right now, and a notification rule's run doesn't wait for "
-                    + "them. Don't guess; say in your last reply what you need to know.";
+            return new QuestionAnswer("NO ANSWER: the user isn't on the phone right now, and a notification rule's run doesn't wait for "
+                    + "them. Don't guess; say in your last reply what you need to know.", CardAnswer.Origin.UNKNOWN);
         }
         final int touches = cardTouches;
-        final Bubble.ConfirmCallback cb = (fromButton, text) -> {
-            picked.set(fromButton);
-            answer.set(text);
+        final Bubble.ConfirmCallback cb = ans -> {
+            picked.set(ans.approved);
+            answer.set(ans.text);
+            origin.set(ans.origin);
             done.countDown();
         };
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
-        main.post(() -> bubble.askQuestion(question, options, chat, handsOn, cb, key, from));
-        Triggers.approvalShown(this, chat, question, 0, false, handsOn ? null : options);
+        final String cardId = CardAnswer.newCardId();
+        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from));
+        Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options);
         cardsOpen(chat, 1);
         boolean answered;
         try {
@@ -1393,19 +1417,21 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             main.post(() -> bubble.cancelConfirm(cb));
             String step = stepDone == null ? null : stepDone.get();
             if (step != null) {
-                return step + " Maya saw it and closed the question for them. Call read_screen before going on.";
+                return new QuestionAnswer(step + " Maya saw it and closed the question for them. Call read_screen before going on.",
+                        CardAnswer.Origin.UNKNOWN);
             }
-            return "NO ANSWER: the user did not answer within " + (rule ? "a minute" : "5 minutes")
-                    + ". Don't guess; stop and ask in your reply.";
+            return new QuestionAnswer("NO ANSWER: the user did not answer within " + (rule ? "a minute" : "5 minutes")
+                    + ". Don't guess; stop and ask in your reply.", CardAnswer.Origin.UNKNOWN);
         }
         if (answer.get() == null) {
             String stopped = key == null ? null : Background.outsideStopped(key);
-            if (stopped != null) return stopped; // the user's Stop on the whole session closed it
-            return "NO ANSWER: the user closed the question. Don't guess; stop and ask what they want.";
+            if (stopped != null) return new QuestionAnswer(stopped, CardAnswer.Origin.UNKNOWN); // the user's Stop on the whole session closed it
+            return new QuestionAnswer("NO ANSWER: the user closed the question. Don't guess; stop and ask what they want.",
+                    CardAnswer.Origin.UNKNOWN);
         }
         String then = usedScreen ? " The user may have changed the screen meanwhile: call read_screen before going on." : "";
-        return (Boolean.TRUE.equals(picked.get())
+        return new QuestionAnswer((Boolean.TRUE.equals(picked.get())
                 ? "ANSWER: \u201c" + answer.get() + "\u201d"
-                : "ANSWER (typed by the user): \u201c" + answer.get() + "\u201d") + then;
+                : "ANSWER (typed by the user): \u201c" + answer.get() + "\u201d") + then, origin.get());
     }
 }

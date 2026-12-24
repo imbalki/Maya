@@ -4149,10 +4149,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void renderApproval() {
         MayaService svc = MayaService.get();
         String ask = svc != null && svc.bubble() != null && svc.bubble().pendingChat() == ses ? svc.bubble().pendingConfirmText() : null;
+        final String cardId = ask == null ? null : svc.bubble().pendingCardId();
         java.util.List<String> options = ask == null ? null : svc.bubble().pendingOptions();
         long[] countdown = ask == null ? new long[]{0, 0} : svc.bubble().countdown();
         Waiting.Item waiting = ask == null ? waiting() : null; // no card now: its reply may wait in the list
-        String key = ask != null ? ask + (options == null ? "" : "\u0000" + options) + (countdown[0] > 0 ? "\u0001" : "")
+        String key = ask != null ? (cardId == null ? "" : cardId) + "\u0003" + ask + (options == null ? "" : "\u0000" + options) + (countdown[0] > 0 ? "\u0001" : "")
                 : waiting != null ? "\u0002" + waiting.at + Waiting.state(waiting) : null;
         if (key == null ? shownApproval == null : key.equals(shownApproval)) return;
         shownApproval = key;
@@ -4187,7 +4188,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         wp.bottomMargin = dp(this, 12);
         card.addView(ws, wp);
         if (options != null) {
-            renderQuestion(card, options);
+            renderQuestion(card, options, cardId);
             approval.addView(card, full());
             return;
         }
@@ -4207,14 +4208,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         op.setMarginStart(dp(this, 10));
         btns.addView(ok, op);
         card.addView(btns, full());
-        deny.setOnClickListener(v -> answer(false));
-        ok.setOnClickListener(v -> answer(true));
-        change.setOnClickListener(v -> askChange(card, btns));
+        deny.setOnClickListener(v -> answer(cardId, false));
+        ok.setOnClickListener(v -> answer(cardId, true));
+        change.setOnClickListener(v -> askChange(card, btns, cardId));
         approval.addView(card, full());
     }
 
     /** A question from the ask tool: a button per answer, then Skip and "Type my own answer". */
-    private void renderQuestion(LinearLayout card, java.util.List<String> options) {
+    private void renderQuestion(LinearLayout card, java.util.List<String> options, String cardId) {
         LinearLayout opts = column(this);
         for (String o : options) {
             Button b = button(this, o, false);
@@ -4223,7 +4224,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             b.setBackground(outlined(this, CARD2, 12, Theme.withAlpha(ACCENT, 0x40), 1));
             b.setOnClickListener(v -> {
                 MayaService svc = MayaService.get();
-                if (svc != null && svc.bubble() != null) svc.bubble().pickFromApp(o);
+                if (svc != null && svc.bubble() != null) svc.bubble().pickFromApp(cardId, o);
                 renderApproval();
             });
             LinearLayout.LayoutParams bp = full();
@@ -4242,20 +4243,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout.LayoutParams rp = full();
         rp.topMargin = dp(this, 4);
         card.addView(btns, rp);
-        skip.setOnClickListener(v -> answer(false));
+        skip.setOnClickListener(v -> answer(cardId, false));
         own.setOnClickListener(v -> {
             opts.setVisibility(View.GONE);
-            askChange(card, btns, true);
+            askChange(card, btns, true, cardId);
         });
     }
 
     /** Change: the user writes what to adjust, and the agent gets it back instead of a yes/no. */
-    private void askChange(LinearLayout card, LinearLayout btns) {
-        askChange(card, btns, false);
+    private void askChange(LinearLayout card, LinearLayout btns, String cardId) {
+        askChange(card, btns, false, cardId);
     }
 
     /** answering: the same box types an answer to a question instead. */
-    private void askChange(LinearLayout card, LinearLayout btns, boolean answering) {
+    private void askChange(LinearLayout card, LinearLayout btns, boolean answering, String cardId) {
         MayaService bs = MayaService.get();
         if (bs != null && bs.bubble() != null) bs.bubble().stopCountdown(); // no approving itself while the user writes
         btns.setVisibility(View.GONE);
@@ -4299,7 +4300,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 return;
             }
             MayaService svc = MayaService.get();
-            if (svc != null && svc.bubble() != null) svc.bubble().changeFromApp(text);
+            if (svc != null && svc.bubble() != null) svc.bubble().changeFromApp(cardId, text);
             renderApproval();
         });
         what.requestFocus();
@@ -4343,9 +4344,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         return box;
     }
 
-    private void answer(boolean approved) {
+    private void answer(String cardId, boolean approved) {
         MayaService svc = MayaService.get();
-        if (svc != null && svc.bubble() != null) svc.bubble().answerFromApp(approved);
+        if (svc != null && svc.bubble() != null) svc.bubble().answerFromApp(cardId, approved);
         renderApproval();
     }
 

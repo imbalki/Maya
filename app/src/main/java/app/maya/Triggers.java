@@ -967,13 +967,14 @@ final class Triggers implements ChatHub.Listener {
      * before that there's no way to demand it, so there Approve stays in the chat). options: a question's answers, up
      * to three (a notification holds no more buttons), each behind the fingerprint or PIN as well.
      */
-    static void approvalShown(Context c, String chat, String summary, int seconds, boolean approval, java.util.List<String> options) {
+    static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
+                              java.util.List<String> options) {
         // a paired computer asks: named (read on the asking thread)
-        approvalShown(c, chat, summary, seconds, approval, options, McpServer.CALLER_REMOTE.get());
+        approvalShown(c, cardId, chat, summary, seconds, approval, options, McpServer.CALLER_REMOTE.get());
     }
 
     /** As above; from: the paired computer that asks, or null. */
-    static void approvalShown(Context c, String chat, String summary, int seconds, boolean approval,
+    static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
                               java.util.List<String> options, String from) {
         if (!locked(c)) return;
         new Handler(Looper.getMainLooper()).post(() -> { // chats are read on the main thread
@@ -998,21 +999,25 @@ final class Triggers implements ChatHub.Listener {
                     .setPublicVersion(new Notification.Builder(c, APPROVALS).setSmallIcon(R.drawable.ic_launcher_monochrome)
                             .setContentTitle(c.getString(R.string.card_locked_title, c.getString(R.string.app_name))).build())
                     .setAutoCancel(true);
-            if (approval) {
-                int id = String.valueOf(chat).hashCode();
-                if (Build.VERSION.SDK_INT >= 31) {
-                    b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_approve), cardAnswer(c, chat, summary, true, id))
-                            .setAuthenticationRequired(true).build());
+            if (cardId != null && !cardId.isEmpty()) {
+                if (approval) {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_approve),
+                                cardAnswer(c, cardId, chat, summary, true))
+                                .setAuthenticationRequired(true).build());
+                    }
+                    b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_deny),
+                            cardAnswer(c, cardId, chat, summary, false)).build());
                 }
-                b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_deny), cardAnswer(c, chat, summary, false, id)).build());
-            }
-            if (!approval && options != null && options.size() <= 3 && Build.VERSION.SDK_INT >= 31) {
-                int id = String.valueOf(chat).hashCode(), k = 0;
-                for (String o : options) {
-                    PendingIntent pi = PendingIntent.getBroadcast(c, id * 8 + 2 + k++, new Intent(ACTION_CARD)
-                            .setPackage(c.getPackageName()).putExtra("chat", chat).putExtra("text", summary).putExtra("option", o),
-                            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-                    b.addAction(new Notification.Action.Builder(null, o, pi).setAuthenticationRequired(true).build());
+                if (!approval && options != null && options.size() <= 3 && Build.VERSION.SDK_INT >= 31) {
+                    int k = 0;
+                    for (String o : options) {
+                        String slot = CardAnswer.optionSlot(k++);
+                        Intent intent = cardIntent(c, cardId, slot, chat, summary).putExtra("option", o);
+                        PendingIntent pi = PendingIntent.getBroadcast(c, CardAnswer.actionRequestCode(cardId, slot),
+                                intent, PendingIntent.FLAG_IMMUTABLE);
+                        b.addAction(new Notification.Action.Builder(null, o, pi).setAuthenticationRequired(true).build());
+                    }
                 }
             }
             Notification n = b.build();
@@ -1023,10 +1028,20 @@ final class Triggers implements ChatHub.Listener {
         });
     }
 
-    private static PendingIntent cardAnswer(Context c, String chat, String text, boolean ok, int id) {
-        return PendingIntent.getBroadcast(c, id * 8 + (ok ? 1 : 0), new Intent(ACTION_CARD).setPackage(c.getPackageName())
-                .putExtra("chat", chat).putExtra("text", text).putExtra("ok", ok),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    private static Intent cardIntent(Context c, String cardId, String slot, String chat, String text) {
+        return new Intent(ACTION_CARD)
+                .setPackage(c.getPackageName())
+                .setData(android.net.Uri.parse(CardAnswer.actionUri(cardId, slot)))
+                .putExtra("card_id", cardId)
+                .putExtra("chat", chat)
+                .putExtra("text", text);
+    }
+
+    private static PendingIntent cardAnswer(Context c, String cardId, String chat, String text, boolean ok) {
+        String slot = ok ? CardAnswer.SLOT_APPROVE : CardAnswer.SLOT_DENY;
+        return PendingIntent.getBroadcast(c, CardAnswer.actionRequestCode(cardId, slot),
+                cardIntent(c, cardId, slot, chat, text).putExtra("ok", ok),
+                PendingIntent.FLAG_IMMUTABLE);
     }
 
     static void approvalDone(Context c, String chat) {

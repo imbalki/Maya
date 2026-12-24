@@ -49,14 +49,15 @@ import org.json.JSONObject;
 final class Bubble implements ChatHub.Listener {
     interface ConfirmCallback {
         /**
-         * change: what the user wants changed first (approved is then false), or null.
-         * For a question (ask): change is the answer, and approved says it's one of the buttons (not typed).
+         * answer.text: what the user wants changed first (approved is then false), or null.
+         * For a question (ask): text is the answer, and approved says it's one of the buttons (not typed).
+         * answer.origin says whether this was a tap, speech, a notification, typing, or another route.
          */
-        void onAnswer(boolean approved, String change);
+        void onAnswer(CardAnswer.Answer answer);
 
         /** A notification rule's countdown ran out: approved without the user. */
         default void onAutoApproved() {
-            onAnswer(true, null);
+            onAnswer(new CardAnswer.Answer(true, null, CardAnswer.Origin.AUTOMATIC));
         }
     }
 
@@ -121,15 +122,18 @@ final class Bubble implements ChatHub.Listener {
     private ConfirmCallback pendingConfirm;
     /** A card that waits its turn behind the one shown (another chat asked meanwhile). */
     private static final class Card {
-        final String text, chat;
+        final String id, text, chat;
         /** For a card from outside Maya: the session's key (Background.outside) and, from a paired computer, its name. */
         String key, from;
         final java.util.List<String> options;
         final ConfirmCallback cb;
         final boolean open;
         final int countdown;
+        long shownAt;
 
-        Card(String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open, int countdown) {
+        Card(String id, String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open,
+             int countdown) {
+            this.id = id;
             this.text = text;
             this.options = options;
             this.chat = chat;
@@ -646,7 +650,7 @@ final class Bubble implements ChatHub.Listener {
         Button deny = actionButton(svc.getString(R.string.card_deny), Ui.ERR_SOFT);
         confirmDeny = deny;
         deny.setTextColor(Ui.ERR);
-        deny.setOnClickListener(v -> answerConfirm(false));
+        deny.setOnClickListener(v -> answerConfirm(shownCard == null ? null : shownCard.id, false, CardAnswer.Origin.TAP));
         // Change: the user types or says what to change, and the agent gets that back instead of a yes/no
         Button change = actionButton(svc.getString(R.string.card_change), Ui.CARD);
         confirmChange = change;
@@ -654,7 +658,7 @@ final class Bubble implements ChatHub.Listener {
         change.setOnClickListener(v -> startChange());
         Button approve = actionButton(svc.getString(R.string.card_approve), Ui.ACCENT);
         confirmApprove = approve;
-        approve.setOnClickListener(v -> answerConfirm(true));
+        approve.setOnClickListener(v -> answerConfirm(shownCard == null ? null : shownCard.id, true, CardAnswer.Origin.TAP));
         // the three share the card's width, as on the chat screen (right-aligned, they left a gap on the left)
         row.addView(deny, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         // a question's "Type my own answer" shares the bottom row with Skip, after it as on the chat screen, so it
@@ -1689,7 +1693,7 @@ final class Bubble implements ChatHub.Listener {
         if (text.isEmpty()) return;
         if ((changing || asking) && pendingConfirm != null) { // typing while a question waits answers it
             input.setText("");
-            answerChange(text);
+            answerChange(shownCard == null ? null : shownCard.id, text, CardAnswer.Origin.TYPED);
             return;
         }
         sentAt = SystemClock.uptimeMillis(); // (its message shows, wherever the user was reading)
@@ -2957,19 +2961,54 @@ final class Bubble implements ChatHub.Listener {
         return pendingConfirm != null && asking ? askOptions : null;
     }
 
+    /** The identity a view or notification must present when it answers the card showing now. */
+    String pendingCardId() {
+        return pendingConfirm == null || shownCard == null ? null : shownCard.id;
+    }
+
     /** An answer picked on the chat screen's inline question card. */
-    void pickFromApp(String option) {
-        if (pendingConfirm != null && asking) answerOption(option);
+    boolean pickFromApp(String cardId, String option) {
+        return pendingConfirm != null && asking && answerOption(cardId, option, CardAnswer.Origin.TAP);
+    }
+
+    /** A spoken option from live voice. */
+    boolean pickFromLive(String cardId, String option) {
+        return pendingConfirm != null && asking && answerOption(cardId, option, CardAnswer.Origin.SPOKEN);
+    }
+
+    /** A remote option is not a physical tap on Maya's own card. */
+    boolean pickFromRemote(String cardId, String option) {
+        return pendingConfirm != null && asking && answerOption(cardId, option, CardAnswer.Origin.REMOTE);
     }
 
     /** Answer from the chat screen's inline approval card. */
-    void answerFromApp(boolean approved) {
-        if (pendingConfirm != null) answerConfirm(approved);
+    boolean answerFromApp(String cardId, boolean approved) {
+        return pendingConfirm != null && answerConfirm(cardId, approved, CardAnswer.Origin.TAP);
+    }
+
+    /** A spoken approval or refusal from live voice. */
+    boolean answerFromLive(String cardId, boolean approved) {
+        return pendingConfirm != null && answerConfirm(cardId, approved, CardAnswer.Origin.SPOKEN);
+    }
+
+    /** A remote approval or refusal is not a physical tap on Maya's own card. */
+    boolean answerFromRemote(String cardId, boolean approved) {
+        return pendingConfirm != null && answerConfirm(cardId, approved, CardAnswer.Origin.REMOTE);
     }
 
     /** "Change" from the chat screen's inline approval card. */
-    void changeFromApp(String change) {
-        if (pendingConfirm != null) answerChange(change);
+    boolean changeFromApp(String cardId, String change) {
+        return pendingConfirm != null && answerChange(cardId, change, CardAnswer.Origin.TYPED);
+    }
+
+    /** A spoken answer or requested change from live voice. */
+    boolean changeFromLive(String cardId, String change) {
+        return pendingConfirm != null && answerChange(cardId, change, CardAnswer.Origin.SPOKEN);
+    }
+
+    /** A remote typed answer or requested change. */
+    boolean changeFromRemote(String cardId, String change) {
+        return pendingConfirm != null && answerChange(cardId, change, CardAnswer.Origin.REMOTE);
     }
 
     /** The user tapped Change: the composer (typing or the mic) now answers the card with what to change. */
@@ -3005,8 +3044,17 @@ final class Bubble implements ChatHub.Listener {
         confirmCard.requestLayout();
     }
 
-    private void answerChange(String change) {
-        ConfirmCallback cb = pendingConfirm;
+    /** The showing card, only when this answer belongs to it and a physical tap is outside the double-tap guard. */
+    private Card answerable(String cardId, CardAnswer.Origin origin) {
+        if (pendingConfirm == null || shownCard == null || pendingConfirm != shownCard.cb) return null;
+        return CardAnswer.accepts(shownCard.id, cardId, origin, shownCard.shownAt, SystemClock.elapsedRealtime())
+                ? shownCard : null;
+    }
+
+    private boolean answerChange(String cardId, String change, CardAnswer.Origin origin) {
+        Card card = answerable(cardId, origin);
+        if (card == null) return false;
+        ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();
         endChange();
@@ -3017,19 +3065,20 @@ final class Bubble implements ChatHub.Listener {
             hub.note(cardChat, Kind.STEP, svc.getString(asking ? R.string.card_note_answered : R.string.card_note_change_requested,
                     clip(change, 80)));
         }
-        if (cb != null) cb.onAnswer(false, change);
+        cb.onAnswer(new CardAnswer.Answer(false, change, origin));
         refreshStatus();
         collapse();
         hub.changed();
         showNext();
+        return true;
     }
 
     /**
      * countdown: seconds after which the card approves itself unless the user stops it (0: it waits for the user);
      * key, from: see Card.
      */
-    void askConfirm(String summary, String chat, int countdown, ConfirmCallback cb, String key, String from) {
-        Card c = new Card(summary, null, chat, cb, true, countdown);
+    void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from) {
+        Card c = new Card(cardId, summary, null, chat, cb, true, countdown);
         showFrom(c, key, from);
     }
 
@@ -3045,7 +3094,7 @@ final class Bubble implements ChatHub.Listener {
         c.key = key;
         c.from = from;
         if (key != null && Background.outsideStopped(key) != null) { // stopped while this card was on its way
-            c.cb.onAnswer(false, null);
+            c.cb.onAnswer(new CardAnswer.Answer(false, null, CardAnswer.Origin.UNKNOWN));
             return;
         }
         showCard(c);
@@ -3056,13 +3105,13 @@ final class Bubble implements ChatHub.Listener {
         for (Card c : new java.util.ArrayList<>(queued)) {
             if (!key.equals(c.key)) continue;
             queued.remove(c);
-            c.cb.onAnswer(false, null);
+            c.cb.onAnswer(new CardAnswer.Answer(false, null, CardAnswer.Origin.UNKNOWN));
         }
         paintCardLabel();
         if (shownCard != null && key.equals(shownCard.key) && pendingConfirm == shownCard.cb) {
             ConfirmCallback cb = shownCard.cb;
             cancelConfirm(cb);
-            cb.onAnswer(false, null);
+            cb.onAnswer(new CardAnswer.Answer(false, null, CardAnswer.Origin.UNKNOWN));
         }
         hub.changed();
     }
@@ -3138,9 +3187,9 @@ final class Bubble implements ChatHub.Listener {
      * step to do on the screen first (marks show where), so the card waits by the bubble, the question in its pill,
      * and opens when they tap it. key, from: see Card.
      */
-    void askQuestion(String question, java.util.List<String> options, String chat, boolean handsOn, ConfirmCallback cb,
-                     String key, String from) {
-        Card c = new Card(question, options, chat, cb, !handsOn, 0);
+    void askQuestion(String cardId, String question, java.util.List<String> options, String chat, boolean handsOn,
+                     ConfirmCallback cb, String key, String from) {
+        Card c = new Card(cardId, question, options, chat, cb, !handsOn, 0);
         showFrom(c, key, from);
     }
 
@@ -3196,6 +3245,7 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
         shownCard = card;
+        card.shownAt = SystemClock.elapsedRealtime();
         String text = card.text, chat = card.chat;
         java.util.List<String> options = card.options;
         boolean open = card.open;
@@ -3216,7 +3266,8 @@ final class Bubble implements ChatHub.Listener {
         String label = svc.getString(asking ? R.string.card_label_question : R.string.card_label_approval);
         setCardLabel(cardChat == null ? otherLabel(label) : label);
         confirmOptions.removeAllViews();
-        if (asking) for (String o : options) confirmOptions.addView(optionButton(o, false, v -> answerOption(o)));
+        if (asking) for (String o : options) confirmOptions.addView(optionButton(o, false,
+                v -> answerOption(card.id, o, CardAnswer.Origin.TAP)));
         layoutOptions();
         confirmOptions.setVisibility(asking ? View.VISIBLE : View.GONE);
         confirmOwn.setVisibility(asking ? View.VISIBLE : View.GONE);
@@ -3308,15 +3359,15 @@ final class Bubble implements ChatHub.Listener {
                     for (String o : card.options) {
                         String opt = " " + o.toLowerCase(Ui.locale(svc)).replaceAll("[\\p{Punct}]+", " ").replaceAll("\\s+", " ").trim() + " ";
                         if (opt.trim().length() > 0 && heard.contains(opt)) {
-                            answerOption(o);
+                            answerOption(card.id, o, CardAnswer.Origin.SPOKEN);
                             return;
                         }
                     }
-                    answerOption(text.trim());
+                    answerOption(card.id, text.trim(), CardAnswer.Origin.SPOKEN);
                     return;
                 }
                 boolean yes = heardOne(heard, R.string.voice_card_yes), no = heardOne(heard, R.string.voice_card_no);
-                if (yes != no) answerConfirm(yes);
+                if (yes != no) answerConfirm(card.id, yes, CardAnswer.Origin.SPOKEN);
                 else if (tries < 2) { // neither, or both: asked once more, never guessed
                     Voice.speak(svc, svc.getString(R.string.voice_card_hint));
                     root.postDelayed(new Runnable() {
@@ -3349,7 +3400,8 @@ final class Bubble implements ChatHub.Listener {
     private void showNext() {
         while (pendingConfirm == null && !queued.isEmpty()) {
             Card next = queued.poll();
-            if (next.chat != null && sessions.find(next.chat) == null) next.cb.onAnswer(false, null);
+            if (next.chat != null && sessions.find(next.chat) == null)
+                next.cb.onAnswer(new CardAnswer.Answer(false, null, CardAnswer.Origin.UNKNOWN));
             else showCard(next);
         }
         paintCardLabel();
@@ -3466,8 +3518,10 @@ final class Bubble implements ChatHub.Listener {
         }
     }
 
-    private void answerOption(String option) {
-        ConfirmCallback cb = pendingConfirm;
+    private boolean answerOption(String cardId, String option, CardAnswer.Origin origin) {
+        Card card = answerable(cardId, origin);
+        if (card == null) return false;
+        ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();
         if (changing) endChange();
@@ -3476,36 +3530,43 @@ final class Bubble implements ChatHub.Listener {
         if (cardChat != null && !"opencode".equals(cardChat.backend)) {
             hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_answered, clip(option, 80)));
         }
-        if (cb != null) cb.onAnswer(true, option);
+        cb.onAnswer(new CardAnswer.Answer(true, option, origin));
         refreshStatus();
         collapse();
         hub.changed();
         showNext();
+        return true;
     }
 
     /**
-     * An answer from the card's notification (the lock screen): Approve or Deny, or one of a question's options. It
-     * answers only the card it was made for: the one showing now, of that chat and with that text.
+     * An answer from the card's notification or watch: Approve or Deny, or one of a question's options. The unique
+     * card ID, not just its chat and text, must match the card showing now. Returns whether the answer was consumed.
      */
-    void answerFromNotice(String chat, String text, boolean approved, String option) {
-        if (pendingConfirm == null || shownCard == null || text == null) return;
-        if (!java.util.Objects.equals(shownCard.chat, chat) || !shownCard.text.equals(text)) return;
+    boolean answerFromNotice(String cardId, String chat, String text, boolean approved, String option) {
+        Card card = answerable(cardId, CardAnswer.Origin.NOTIFICATION);
+        if (card == null || text == null) return false;
+        if (!java.util.Objects.equals(card.chat, chat) || !card.text.equals(text)) return false;
         if (option != null) {
-            if (asking && askOptions != null && askOptions.contains(option)) answerOption(option);
-        } else if (!asking) {
-            answerConfirm(approved);
+            if (!asking || askOptions == null || !askOptions.contains(option)) return false;
+            answerOption(cardId, option, CardAnswer.Origin.NOTIFICATION);
+            return true;
         }
+        if (asking) return false;
+        answerConfirm(cardId, approved, CardAnswer.Origin.NOTIFICATION);
+        return true;
     }
 
     /** The screen went dark with a card waiting: it gets its notification (see Triggers.approvalShown). */
     void noticeWaitingCard() {
         if (pendingConfirm == null || shownCard == null) return;
-        Triggers.approvalShown(svc, shownCard.chat, shownCard.text, 0, !asking && shownCard.open,
+        Triggers.approvalShown(svc, shownCard.id, shownCard.chat, shownCard.text, 0, !asking && shownCard.open,
                 asking && shownCard.open ? askOptions : null, shownCard.from); // (the main thread: no caller here)
     }
 
-    private void answerConfirm(boolean approved) {
-        ConfirmCallback cb = pendingConfirm;
+    private boolean answerConfirm(String cardId, boolean approved, CardAnswer.Origin origin) {
+        Card card = answerable(cardId, origin);
+        if (card == null) return false;
+        ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();
         if (changing) endChange();
@@ -3516,11 +3577,12 @@ final class Bubble implements ChatHub.Listener {
                     : approved ? svc.getString(R.string.card_note_approved, confirmText.getText().toString().trim())
                     : svc.getString(R.string.card_note_denied));
         }
-        if (cb != null) cb.onAnswer(approved, null);
+        cb.onAnswer(new CardAnswer.Answer(approved, null, origin));
         refreshStatus();
         collapse();
         hub.changed();
         showNext();
+        return true;
     }
 
     // ------------------------------------------------------ claude events

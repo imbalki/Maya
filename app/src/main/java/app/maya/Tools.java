@@ -3846,12 +3846,17 @@ final class Tools {
                     : SendRules.NEVER.equals(o) ? svc.getString(R.string.maya_contact_never) : svc.getString(R.string.maya_contact_dont));
         }
         CARD_SHOWN.set(true);
-        String answer = svc.askQuestion(q, shown, false, null);
+        MayaService.QuestionAnswer first = svc.askQuestionWithOrigin(q, shown, false, null);
+        String answer = first.text;
         String picked = SendRules.picked(answer);
         int i = picked == null ? -1 : shown.indexOf(picked);
         String choice = i < 0 ? null : SendRules.options(vague).get(i);
         if (SendRules.THIS_TIME.equals(choice)) return "";
-        if (SendRules.ALWAYS.equals(choice)) { // UX-AP2: Always takes a second tap, so a stray tap saves nothing
+        if (SendRules.ALWAYS.equals(choice)) { // UX-AP2: Always takes two physical taps on Maya's own cards
+            if (!ApprovalRules.canConfirmAlways(first.origin)) {
+                return "Not saved and not sent: saving Always needs two taps on Maya's card (the first answer was not tapped). "
+                        + "Ask the user to tap Always and then Yes, always on the screen, or to approve just this time.";
+            }
             String c2 = svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_always_confirm_call
                     : ch == SendRules.Channel.SMS ? R.string.maya_always_confirm_sms : ch == SendRules.Channel.WHATSAPP
                     ? R.string.maya_always_confirm_whatsapp : R.string.maya_always_confirm_mail, who);
@@ -3861,15 +3866,21 @@ final class Tools {
                         : ApprovalRules.JUST_THIS_TIME.equals(o) ? svc.getString(R.string.maya_always_confirm_once)
                         : svc.getString(R.string.maya_always_confirm_dont));
             }
-            String answer2 = svc.askQuestion(c2, shown2, false, null);
+            MayaService.QuestionAnswer second = svc.askQuestionWithOrigin(c2, shown2, false, null);
+            String answer2 = second.text;
             String picked2 = SendRules.picked(answer2);
             int i2 = picked2 == null ? -1 : shown2.indexOf(picked2);
-            ApprovalRules.AfterAlways after = ApprovalRules.afterAlways(i2 < 0 ? null : ApprovalRules.confirmOptions().get(i2));
+            ApprovalRules.AfterAlways after = ApprovalRules.afterAlways(
+                    i2 < 0 ? null : ApprovalRules.confirmOptions().get(i2), first.origin, second.origin);
             if (after == ApprovalRules.AfterAlways.SAVE_AND_GO) {
                 rules.put(ch, who, SendRules.Choice.ALWAYS);
                 return "";
             }
             if (after == ApprovalRules.AfterAlways.GO_ONCE) return "";
+            if (after == ApprovalRules.AfterAlways.TAP_REQUIRED) {
+                return "Not saved and not sent: saving Always needs two taps on Maya's card (the second answer was not tapped). "
+                        + "Ask the user to tap Always and then Yes, always on the screen, or to approve just this time.";
+            }
             if (answer2 != null && answer2.startsWith("ANSWER (typed")) {
                 return "Not sent: the user answered the card in their own words instead: "
                         + answer2.substring(answer2.indexOf(':') + 1).trim() + " Do what they say; if it's unclear, ask them.";
