@@ -82,7 +82,10 @@ final class ScreenDecision {
             return true;
         }
         if (type != WIN_SYSTEM) return false;
-        if (inside) return true;
+        // The control is in this window only when it belongs to it. A full-screen shade
+        // covers the app's bounds without owning the app's buttons.
+        boolean inThisWindow = inside && (ctl.isEmpty() || pkg.isEmpty() || pkg.equals(ctl));
+        if (inThisWindow) return true;
         if (isStatusBar(top, h, w, screenW, screenH)) return false;
         if (isNavigationBar(bottom, h, w, screenW, screenH)) return false;
         if (isVolumePanel(h, w, screenW, screenH, pkg)) return false;
@@ -547,9 +550,9 @@ final class ScreenDecision {
                 checkout = checkout || checkoutPage(url, title, prefix + "\n" + text);
             }
             if (s.band == BAND_DIALOG) {
-                payDialog = payDialog || thisCoherent || thisPay;
+                payDialog = payDialog || thisCoherent || thisPay || thisPrice;
                 priceAround = priceAround || thisPrice;
-                if (thisCoherent || thisPay) payCoherent = true;
+                if (thisCoherent || thisPay || thisPrice) payCoherent = true;
             } else if (s.band == BAND_AROUND) {
                 payAround = payAround || thisCoherent;
                 priceAround = priceAround || thisPrice || thisCoherent;

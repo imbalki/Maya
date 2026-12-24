@@ -20,6 +20,7 @@ public class ScreenWindowTest {
         assertFalse("status bar", dialog(ScreenDecision.WIN_SYSTEM, UI, 0, 0, W, 72, false, false, APP, 540, 960));
         assertFalse("navigation bar", dialog(ScreenDecision.WIN_SYSTEM, UI, 0, 1848, W, H, false, false, APP, 540, 960));
         assertFalse("notification shade", dialog(ScreenDecision.WIN_SYSTEM, UI, 0, 0, W, H, true, true, APP, 540, 960));
+        assertTrue("notification in the shade", dialog(ScreenDecision.WIN_SYSTEM, UI, 0, 0, W, H, true, true, UI, 540, 400));
         assertFalse("heads-up", dialog(ScreenDecision.WIN_SYSTEM, UI, 24, 16, 1056, 260, false, false, APP, 540, 960));
         assertFalse("volume panel", dialog(ScreenDecision.WIN_SYSTEM, UI, 720, 820, 1040, 1080, false, false, APP, 540, 960));
 
