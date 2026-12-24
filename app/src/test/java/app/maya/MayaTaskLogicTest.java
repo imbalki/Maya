@@ -618,6 +618,48 @@ public class MayaTaskLogicTest {
     }
 
     @Test
+    public void watchGateRefusesWorkAfterPrivacyChangeOrNewerLoad() {
+        MayaTaskLogic.WatchLoadGate gate = new MayaTaskLogic.WatchLoadGate();
+        assertTrue("starts fail-closed until confirmed non-private", gate.isPrivateNow());
+        assertFalse(gate.canLoad(gate.startLoad()));
+
+        gate.setPrivate(false);
+        int publicLoad = gate.startLoad();
+        assertTrue(gate.canLoad(publicLoad));
+        assertTrue(gate.isCurrent(publicLoad));
+
+        // Chat turns private while a worker is queued or running: old and new tokens are refused.
+        gate.setPrivate(true);
+        assertFalse(gate.canLoad(publicLoad));
+        assertFalse(gate.isCurrent(publicLoad));
+        int privateLoad = gate.startLoad();
+        assertFalse(gate.canLoad(privateLoad));
+        assertFalse(gate.isCurrent(privateLoad));
+
+        // Back to public: a newer load invalidates the older one, and clear/invalidate stops it too.
+        gate.setPrivate(false);
+        int first = gate.startLoad();
+        int second = gate.startLoad();
+        assertFalse(gate.canLoad(first));
+        assertTrue(gate.canLoad(second));
+        gate.invalidate();
+        assertFalse(gate.canLoad(second));
+        assertFalse(gate.isCurrent(second));
+        int third = gate.startLoad();
+        assertTrue(gate.canLoad(third));
+        assertTrue(gate.isCurrent(third));
+
+        // A cancelled/interrupted worker is refused even with its own current token.
+        Thread.currentThread().interrupt();
+        try {
+            assertFalse(gate.canLoad(third));
+            assertTrue(gate.isCurrent(third));
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     public void privateWaitingCardHidesTitleAndTextWhileStayingOpenable() {
         MayaChats.WaitingCard card = MayaChats.makeWaitingCard(
                 MayaChats.CardKind.APPROVAL, "priv1", "Secret chat", "Send bank PIN?", "BankApp", true, true);

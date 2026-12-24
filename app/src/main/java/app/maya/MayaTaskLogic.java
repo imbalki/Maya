@@ -422,6 +422,46 @@ final class MayaTaskLogic {
     static final DraftMemory PRIVATE_DRAFTS = new DraftMemory();
 
     /**
+     * Gates Watch picture loads off the main thread. A privacy change or a newer load invalidates
+     * older tokens, so a worker can recheck immediately before each history read and picture decode.
+     */
+    static final class WatchLoadGate {
+        private final java.util.concurrent.atomic.AtomicInteger seq =
+                new java.util.concurrent.atomic.AtomicInteger();
+        private volatile boolean privateChat = true;
+
+        /** Updates the latest known/private answer; turning private invalidates work already started. */
+        void setPrivate(boolean isPrivate) {
+            if (isPrivate && !privateChat) seq.incrementAndGet();
+            privateChat = isPrivate;
+        }
+
+        boolean isPrivateNow() {
+            return privateChat;
+        }
+
+        /** Starts a new load and invalidates every older token. */
+        int startLoad() {
+            return seq.incrementAndGet();
+        }
+
+        /** Invalidates in-flight work, such as clearing a hidden picture. */
+        void invalidate() {
+            seq.incrementAndGet();
+        }
+
+        /** Worker check: current token, confirmed non-private chat and not interrupted/cancelled. */
+        boolean canLoad(int token) {
+            return !privateChat && token == seq.get() && !Thread.currentThread().isInterrupted();
+        }
+
+        /** Result check on the main thread: current token and still confirmed non-private. */
+        boolean isCurrent(int token) {
+            return !privateChat && token == seq.get();
+        }
+    }
+
+    /**
      * Draft lifecycle for one message box. Keeps private/unknown text in {@link #PRIVATE_DRAFTS} only
      * while a real dialog is open, restores it before a recreated dialog reopens, and never writes
      * private words to saved instance state.
