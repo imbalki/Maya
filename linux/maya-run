@@ -1248,12 +1248,12 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
     | ({phone:$phone} + ($x | map({key:.name, value:($phone + {url:($base + .name)})}) | from_entries)) as $all
     | (if $v2 == "1" then {mcp:{servers:($all | map_values(. + {codemode:false, timeout:{execution:600000}}))}}
        else {mcp:($all | map_values(. + {timeout:600000}))} end)
-    + {instructions:[$sys], autoupdate:false, share:"disabled", model:$model, small_model:$model, compaction:{auto:false}}
+    + {instructions:[$sys], autoupdate:false, share:"disabled", model:$model, small_model:$model}
     + {
         agents:{
           title:{model:$model, disable:true},
           summary:{model:$model, disable:true},
-          compaction:{model:$model, disable:true},
+          compaction:(if $lite == "1" then {model:$model, disable:true} else {model:$model} end),
           plan:{model:$model},
           build:{model:$model},
           general:{model:$model},
@@ -1262,7 +1262,7 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
         agent:{
           title:{model:$model, disable:true},
           summary:{model:$model, disable:true},
-          compaction:{model:$model, disable:true},
+          compaction:(if $lite == "1" then {model:$model, disable:true} else {model:$model} end),
           plan:{model:$model},
           build:{model:$model},
           general:{model:$model},
@@ -1281,7 +1281,14 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
     # (576 characters of prompt for a tool these chats never need). Its plugin goes instead: the other tools it brings
     # are left out above already, and so goes its line on moving to a worktree at the end of the prompt. The phone
     # tools and skill stay. (Measured on 2.3: an older OpenCode may not know the key.)
-    + (if $build == "1" and $v23 == "1" then {plugins:["-opencode.tools"]} else {} end)')
+    + (if $build == "1" and $v23 == "1" then {plugins:["-opencode.tools"]} else {} end)
+    # lite: no compaction. OpenCode 2.3 has the model write a summary at its window less 16k tokens (33k of 48k), with
+    # a prompt of its own that config cannot change, and an on-phone model wrote ones that left out the request it
+    # was on. A run is one message with the words of the chat (see above), which stays well under that; one that
+    # still overflows ends with the error of the engine, as it came. (Measured on 2.3 only: an older OpenCode may not know the key.)
+    + (if $lite == "1" and $v23 == "1" then {compaction:{auto:false}}
+       elif $lite != "1" then {compaction:{auto:true}}
+       else {} end)')
   # a service saved in Maya: a provider of its own, pointed at the relay (OpenAI-style when it has that address)
   if [ -n "$SVC" ]; then
     # (only the chat's model: this config goes in one environment variable, and Linux takes none of 128 KB, about
