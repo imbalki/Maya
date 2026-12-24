@@ -1005,13 +1005,12 @@ final class TapToTalk {
                 if (cached != null && now - cached.atMs < SUPPORT_CACHE_TTL_MS) {
                     return proceedWithSupport(owner, lang, cached.support);
                 }
-                startSupportProbe(owner, lang);
-                return false;
+                return startSupportProbe(owner, lang);
             }
             return proceedWithSupport(owner, lang, LanguageSupport.UNKNOWN);
         }
 
-        private void startSupportProbe(final SessionOwner owner, final String lang) {
+        private boolean startSupportProbe(final SessionOwner owner, final String lang) {
             cancelProbe();
             final long gen = ++probeGeneration;
             probingOwner = owner;
@@ -1030,7 +1029,7 @@ final class TapToTalk {
                     proceedWithSupport(owner, lang, LanguageSupport.UNKNOWN);
                 }
             }, SUPPORT_PROBE_TIMEOUT_MS);
-            activeProbeHandle = env.checkSupport(lang, (tag, support) -> {
+            Object handle = env.checkSupport(lang, (tag, support) -> {
                 if (gen != probeGeneration) return;
                 cancelProbe();
                 cacheSupport(lang, support);
@@ -1038,6 +1037,11 @@ final class TapToTalk {
                     proceedWithSupport(owner, lang, support);
                 }
             });
+            if (gen == probeGeneration) {
+                activeProbeHandle = handle;
+                return false;
+            }
+            return isListening();
         }
 
         private void cacheSupport(String lang, LanguageSupport support) {
