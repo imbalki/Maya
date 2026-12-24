@@ -56,17 +56,22 @@ final class SafetyMode {
     /** A dialer's key that takes back a digit (Delete, Backspace): nothing is deleted there. */
     private static final Pattern BACKSPACE = Pattern.compile("(?iu)^[^\\p{L}]*(?:delete|backspace|delete digit|erase)[^\\p{L}]*$");
 
-    // TODO(fluent-speaker-check): Hindi & Tamil pay/buy/transfer/place-order words (native script + Latin transliteration).
+    // TODO(fluent-speaker-check): Hindi & Tamil pay/buy/transfer/place-order words (native script + Latin transliteration),
+    // plus continue-to-payment, confirm booking/ride, complete purchase, slide to confirm.
     // Verify wording and false positives with fluent Hindi and Tamil speakers before release.
     private static final Pattern PAY_LABEL = Pattern.compile(
             "(?iu)^[^\\p{L}\\d\u20b9]*" + ACTION_PREFIX + "(?:"
                     + "pay|pay now|pay securely|pay bill|pay via upi|pay with upi|pay using upi|make payment|"
                     + "confirm payment|confirm and pay|confirm & pay|complete payment|send money|transfer money|"
-                    + "buy|buy now|purchase|complete purchase|place (?:your )?order|order now|confirm (?:order|purchase)|"
-                    + "proceed to buy|subscribe|start (?:free )?trial|donate|recharge now|"
+                    + "buy|buy now|purchase|complete purchase|place (?:your )?order|order now|confirm (?:order|purchase|booking|ride)|"
+                    + "proceed to buy|proceed to payment|continue to payment|slide to confirm|swipe to confirm|"
+                    + "subscribe|start (?:free )?trial|donate|recharge now|"
                     // Hindi (Devanagari)
                     + "भुगतान|भुगतान करें|भुगतान करो|अभी भुगतान करें|पे करें|पेमेंट करें|पेमेंट करो|पैसे भेजें|रुपये भेजें|ट्रांसफर करें|ट्रांसफर करो|"
                     + "खरीदें|अभी खरीदें|खरीदना|ऑर्डर करें|आर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|"
+                    + "भुगतान पर जारी रखें|भुगतान के लिए जारी रखें|भुगतान के लिए आगे बढ़ें|"
+                    + "बुकिंग की पुष्टि करें|राइड की पुष्टि करें|खरीद पूरी करें|"
+                    + "खींचकर पुष्टि करें|स्लाइड करके पुष्टि करें|"
                     // Hindi (Latin transliteration)
                     + "bhugtan|bhugtan karein|bhugtan karo|bhugtaan|paise bhejo|paise bhejein|paise bhejna|rupaye bhejo|"
                     + "khareedo|khareedein|kharido|kharidein|kharidna|order karo|order karein|order place karo|"
@@ -75,6 +80,8 @@ final class SafetyMode {
                     + "பணம் செலுத்து|பணம் செலுத்துக|பணம் செலுத்தவும்|செலுத்து|செலுத்துக|செலுத்தவும்|"
                     + "பணம் அனுப்பு|பணம் அனுப்பவும்|வாங்கு|வாங்கவும்|இப்போதே வாங்கு|"
                     + "ஆர்டர் செய்|ஆர்டர் செய்யவும்|ஆர்டர் இடு|ஆர்டர் உறுதி|"
+                    + "கட்டணத்திற்கு தொடரவும்|செலுத்த தொடரவும்|முன்பதிவை உறுதி|சவாரியை உறுதி|"
+                    + "வாங்குதலை முடிக்க|உறுதிப்படுத்த ஸ்லைடு|"
                     // Tamil (Latin transliteration)
                     + "panam seluthu|panam seluththu|seluthu|seluththu|seluthavum|"
                     + "panam anuppu|panam anuppavum|vaangu|vaangavum|vangu|"

@@ -2539,10 +2539,10 @@ final class Tools {
         boolean lookingUp = enter && Guard.searchField(n) && !inWeb(n) && !Guard.browser(svc, pkg);
         boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
         ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp);
-        ScreenDecision.Screen scr = ScreenDecision.screen(windowTitle(), screenNodeTexts(), null, null, shop);
+        ScreenDecision.Screen scr = screenFor(n, ctl, shop);
         ScreenDecision.Outcome o = ScreenDecision.decide(ctl, scr);
         return new ScreenDecision.Judged(sameButton(n), o, scr.paymentSigns, scr.checkoutPage, scr.deleteSigns,
-                ScreenDecision.deleteAsk(ctl, scr));
+                ScreenDecision.deleteAsk(ctl, scr), scr.cutShort);
     }
 
     /**
@@ -3177,9 +3177,9 @@ final class Tools {
      */
     private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2)
             throws InterruptedException {
-        List<String> screenTexts = screenNodeTexts();
         String title = windowTitle();
         List<AccessibilityNodeInfo> seen = new ArrayList<>();
+        Walk walk = null;
         for (int[] pt : SafetyMode.sampleLine(x1, y1, x2, y2)) {
             AccessibilityNodeInfo n = Guard.nodeAt(windows, pt[0], pt[1]);
             if (n == null || seen.contains(n)) continue;
@@ -3191,7 +3191,14 @@ final class Tools {
             boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
             boolean slider = sliderNode(n) || isSliderControl(n);
             ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, false, slider, false);
-            ScreenDecision.Screen scr = ScreenDecision.screen(title, screenTexts, null, null, shop);
+            ScreenDecision.Screen scr;
+            if (ScreenDecision.needsScreen(ctl)) {
+                if (walk == null) walk = collectWalk(n);
+                scr = ScreenDecision.gather(title, walk.snippets, null, null, shop, false, false, ctl,
+                        walk.partMissing, ScreenDecision.WALK_BUDGET_NS);
+            } else {
+                scr = ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
+            }
             ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
             if (payOut == ScreenDecision.Outcome.PERSON) {
                 String label = Guard.buttonLabel(n);
@@ -3986,7 +3993,7 @@ final class Tools {
         boolean lookingUp = enter && Guard.searchField(target) && !inWeb(target) && !Guard.browser(svc, pkg);
         boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
         ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, enter, slider, lookingUp);
-        ScreenDecision.Screen scr = ScreenDecision.screen(windowTitle(), screenNodeTexts(), null, null, shop);
+        ScreenDecision.Screen scr = screenFor(target, ctl, shop);
         ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
         // A committing control on a checkout or payment screen is the person's, never an Approve card.
@@ -4093,40 +4100,108 @@ final class Tools {
     }
 
     /**
-     * Visible node words for {@link ScreenDecision}, bounded to {@link ScreenDecision#MAX_NODES} nodes,
-     * {@link ScreenDecision#MAX_CHARS} characters and {@link ScreenDecision#MAX_DEPTH} depth. Maya's own
-     * windows and invisible nodes are skipped. A typical screen is tens of nodes; the walk stays a few milliseconds.
+     * Screen facts for a tap. Ordinary Play / Settings / Add to cart skip the walk. A commit, pay or
+     * delete tap reads dialogs, the control's neighbourhood and the bottom first. A cut-short read is
+     * recorded (limit, time, or a window that returned nothing).
      */
-    private List<String> screenNodeTexts() {
-        List<String> out = new ArrayList<>();
-        int[] n = {0};
-        int[] chars = {0};
-        for (AccessibilityWindowInfo w : windows()) {
-            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-            AccessibilityNodeInfo root = w.getRoot();
-            if (root == null || Guard.isMaya(root)) continue;
-            collectScreenTexts(root, out, n, chars, 0);
-            if (n[0] >= ScreenDecision.MAX_NODES || chars[0] >= ScreenDecision.MAX_CHARS) break;
+    private ScreenDecision.Screen screenFor(AccessibilityNodeInfo target, ScreenDecision.Control ctl, boolean shop) {
+        String title = windowTitle();
+        if (!ScreenDecision.needsScreen(ctl)) {
+            return ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
         }
-        return out;
+        Walk w = collectWalk(target);
+        return ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl, w.partMissing,
+                ScreenDecision.WALK_BUDGET_NS);
     }
 
-    private static void collectScreenTexts(AccessibilityNodeInfo node, List<String> out, int[] n, int[] chars,
-                                          int depth) {
-        if (node == null || depth > ScreenDecision.MAX_DEPTH) return;
-        if (n[0] >= ScreenDecision.MAX_NODES || chars[0] >= ScreenDecision.MAX_CHARS) return;
+    private static final class Walk {
+        final List<ScreenDecision.Snippet> snippets = new ArrayList<>();
+        boolean partMissing;
+        int visits;
+    }
+
+    private Walk collectWalk(AccessibilityNodeInfo around) {
+        Walk w = new Walk();
+        Rect control = new Rect();
+        if (around != null) around.getBoundsInScreen(control);
+        int screenH = 0;
+        try {
+            screenH = svc.getResources().getDisplayMetrics().heightPixels;
+        } catch (Exception ignored) {
+        }
+        int bottomCut = screenH > 0 ? (screenH * 3) / 4 : 0;
+        List<AccessibilityWindowInfo> wins = windows();
+        for (AccessibilityWindowInfo win : wins) {
+            int type = win.getType();
+            if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                    || type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+            boolean dialog = type == AccessibilityWindowInfo.TYPE_SYSTEM
+                    || (type == AccessibilityWindowInfo.TYPE_APPLICATION && !win.isFocused() && !win.isActive());
+            if (!dialog) continue;
+            AccessibilityNodeInfo root = win.getRoot();
+            if (root == null) {
+                w.partMissing = true;
+                continue;
+            }
+            if (Guard.isMaya(root)) continue;
+            int before = w.snippets.size();
+            collectSnippets(root, w, 0, ScreenDecision.BAND_DIALOG, control, bottomCut);
+            if (w.snippets.size() == before) w.partMissing = true;
+        }
+        boolean sawApp = false;
+        for (AccessibilityWindowInfo win : wins) {
+            if (win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = win.getRoot();
+            if (root == null) {
+                w.partMissing = true;
+                continue;
+            }
+            if (Guard.isMaya(root)) continue;
+            sawApp = true;
+            collectSnippets(root, w, 0, -1, control, bottomCut);
+        }
+        if (!sawApp && !w.partMissing) w.partMissing = true;
+        return w;
+    }
+
+    private static void collectSnippets(AccessibilityNodeInfo node, Walk w, int depth, int forceBand,
+                                       Rect control, int bottomCut) {
+        if (node == null) return;
+        if (w.visits >= ScreenDecision.MAX_VISIT) {
+            w.partMissing = true;
+            return;
+        }
+        w.visits++;
         if (!node.isVisibleToUser()) return;
         CharSequence t = node.getText(), d = node.getContentDescription(), h = node.getHintText();
         String words = ScreenDecision.nodeText(t == null ? null : t.toString(), d == null ? null : d.toString(),
                 h == null ? null : h.toString(), node.getViewIdResourceName());
         if (!words.isEmpty()) {
-            out.add(words);
-            n[0]++;
-            chars[0] += words.length();
+            int band = forceBand >= 0 ? forceBand : ScreenDecision.BAND_REST;
+            if (forceBand < 0) {
+                Rect r = new Rect();
+                node.getBoundsInScreen(r);
+                if (!control.isEmpty() && nearControl(control, r)) band = ScreenDecision.BAND_AROUND;
+                else if (bottomCut > 0 && r.top >= bottomCut) band = ScreenDecision.BAND_BOTTOM;
+            }
+            w.snippets.add(new ScreenDecision.Snippet(words, depth, band));
         }
+        if (depth > ScreenDecision.MAX_DEPTH) return;
         for (int i = 0; i < node.getChildCount(); i++) {
-            collectScreenTexts(node.getChild(i), out, n, chars, depth + 1);
+            if (w.visits >= ScreenDecision.MAX_VISIT) {
+                w.partMissing = true;
+                return;
+            }
+            collectSnippets(node.getChild(i), w, depth + 1, forceBand, control, bottomCut);
         }
+    }
+
+    private static boolean nearControl(Rect control, Rect node) {
+        Rect expand = new Rect(control);
+        int padX = Math.max(80, control.width());
+        int padY = Math.max(80, control.height());
+        expand.inset(-padX, -padY);
+        return Rect.intersects(expand, node);
     }
 
     /** The front application's window title, else the conversation title on screen. */

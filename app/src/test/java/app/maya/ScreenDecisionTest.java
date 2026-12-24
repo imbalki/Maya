@@ -2,6 +2,7 @@ package app.maya;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -214,15 +215,172 @@ public class ScreenDecisionTest {
 
     @Test
     public void screenWalkIsBounded() {
-        assertEquals(80, ScreenDecision.MAX_NODES);
-        assertEquals(2500, ScreenDecision.MAX_CHARS);
-        assertEquals(12, ScreenDecision.MAX_DEPTH);
+        assertEquals(350, ScreenDecision.MAX_NODES);
+        assertEquals(20_000, ScreenDecision.MAX_CHARS);
+        assertEquals(40, ScreenDecision.MAX_DEPTH);
+        assertEquals(2000, ScreenDecision.MAX_VISIT);
+        assertEquals(7, ScreenDecision.CALLS_PER_NODE);
         String[] many = new String[200];
         Arrays.fill(many, "word");
         ScreenDecision.Screen s = ScreenDecision.screen("T", Arrays.asList(many), null, null, false);
         int lines = s.text.isEmpty() ? 0 : s.text.split("\n", -1).length;
         assertTrue(lines <= ScreenDecision.MAX_NODES);
         assertTrue(s.text.length() <= ScreenDecision.MAX_CHARS);
+        assertFalse(s.cutShort);
+        String[] over = new String[400];
+        Arrays.fill(over, "word");
+        ScreenDecision.Screen cut = ScreenDecision.screen("T", Arrays.asList(over), null, null, false);
+        assertTrue(cut.cutShort);
+        int cutLines = cut.text.isEmpty() ? 0 : cut.text.split("\n", -1).length;
+        assertTrue(cutLines <= ScreenDecision.MAX_NODES);
+        assertTrue(cut.text.length() <= ScreenDecision.MAX_CHARS);
+    }
+
+    @Test
+    public void paymentSignsBeyondTheOldLimitsAreSeen() {
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
+        List<ScreenDecision.Snippet> deep = Arrays.asList(
+                new ScreenDecision.Snippet("Amount payable UPI", 30, ScreenDecision.BAND_REST));
+        ScreenDecision.Screen atDepth = ScreenDecision.gather("Shop", deep, null, null, true, false, false,
+                cont, false, -1L);
+        assertTrue(atDepth.paymentSigns);
+        assertFalse(atDepth.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, atDepth));
+
+        List<ScreenDecision.Snippet> late = fillers(299, 0, ScreenDecision.BAND_REST, "Amount payable ₹ 10");
+        ScreenDecision.Screen atNode = ScreenDecision.gather("Shop", late, null, null, true, false, false,
+                cont, false, -1L);
+        assertTrue("payment at node 300 must be seen", atNode.paymentSigns);
+        assertFalse(atNode.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, atNode));
+    }
+
+    @Test
+    public void cutShortReadInAShopOrBrowserGoesToThePerson() {
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
+        List<ScreenDecision.Snippet> many = fillers(360, 0, ScreenDecision.BAND_REST, null);
+
+        ScreenDecision.Screen shopNodes = ScreenDecision.gather("Shop", many, null, null, true, false, false,
+                cont, false, -1L);
+        assertTrue(shopNodes.cutShort);
+        assertFalse(shopNodes.readable);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, shopNodes));
+
+        List<ScreenDecision.Snippet> longWords = new ArrayList<>();
+        char[] buf = new char[80];
+        Arrays.fill(buf, 'x');
+        String chunk = new String(buf);
+        for (int i = 0; i < 300; i++) longWords.add(new ScreenDecision.Snippet(chunk, 0, ScreenDecision.BAND_REST));
+        ScreenDecision.Screen shopChars = ScreenDecision.gather("Shop", longWords, null, null, true, false, false,
+                cont, false, -1L);
+        assertTrue(shopChars.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, shopChars));
+
+        List<ScreenDecision.Snippet> tooDeep = Arrays.asList(
+                new ScreenDecision.Snippet("Amount payable UPI", 41, ScreenDecision.BAND_REST));
+        ScreenDecision.Screen shopDepth = ScreenDecision.gather("Shop", tooDeep, null, null, true, false, false,
+                cont, false, -1L);
+        assertTrue(shopDepth.cutShort);
+        assertFalse(shopDepth.paymentSigns);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, shopDepth));
+
+        ScreenDecision.Screen shopTime = ScreenDecision.gather("Shop",
+                Arrays.asList(new ScreenDecision.Snippet("item", 0, ScreenDecision.BAND_REST)),
+                null, null, true, false, false, cont, false, 0L);
+        assertTrue(shopTime.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, shopTime));
+
+        ScreenDecision.Screen shopMissing = ScreenDecision.gather("Shop", new ArrayList<>(),
+                null, null, true, false, false, cont, true, -1L);
+        assertTrue(shopMissing.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, shopMissing));
+
+        ScreenDecision.Screen browserCut = ScreenDecision.browserPage("Checkout",
+                "https://shop.example/checkout", "", false, false, new ArrayList<>(), true, false);
+        assertTrue(browserCut.cutShort);
+        assertFalse(browserCut.readable);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, browserCut));
+        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Continue", "", browserCut));
+    }
+
+    @Test
+    public void cutShortReadInAnOrdinaryAppStaysSilent() {
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
+        ScreenDecision.Control ok = ScreenDecision.control("OK", "ok", "button", false, false, false);
+        List<ScreenDecision.Snippet> many = fillers(360, 0, ScreenDecision.BAND_REST, null);
+        ScreenDecision.Screen feed = ScreenDecision.gather("News", many, null, null, false, false, false,
+                cont, false, -1L);
+        assertTrue(feed.cutShort);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(cont, feed));
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(ok, feed));
+
+        ScreenDecision.Screen notes = ScreenDecision.browserPage("Notes", "https://notes.example", "",
+                false, false, Arrays.asList("paragraph"), true, false);
+        assertTrue(notes.cutShort);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(cont, notes));
+        assertNull(BrowserTools.keepWithPage(null, "Continue", "", notes));
+    }
+
+    @Test
+    public void cutShortDeleteDialogAsks() {
+        ScreenDecision.Control confirm = ScreenDecision.control("Confirm", "ok", "button", false, false, false);
+        ScreenDecision.Screen cut = ScreenDecision.gather("Alert",
+                Arrays.asList(new ScreenDecision.Snippet("…", 0, ScreenDecision.BAND_DIALOG)),
+                null, null, false, false, false, confirm, true, -1L);
+        assertTrue(cut.cutShort);
+        assertTrue(cut.dialog);
+        assertTrue(ScreenDecision.deleteAsk(confirm, cut));
+
+        ScreenDecision.Screen alarm = ScreenDecision.gather("Alarm",
+                Arrays.asList(new ScreenDecision.Snippet("7:00 Dismiss", 0, ScreenDecision.BAND_DIALOG)),
+                null, null, false, false, false, confirm, false, -1L);
+        assertFalse(alarm.cutShort);
+        assertFalse(ScreenDecision.deleteAsk(confirm, alarm));
+    }
+
+    @Test
+    public void aroundTheControlIsReadBeforeALongRest() {
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
+        List<ScreenDecision.Snippet> mixed = fillers(400, 0, ScreenDecision.BAND_REST, null);
+        mixed.add(new ScreenDecision.Snippet("Amount payable UPI", 0, ScreenDecision.BAND_AROUND));
+        ScreenDecision.Screen s = ScreenDecision.gather("Shop", mixed, null, null, true, false, false,
+                cont, false, -1L);
+        assertTrue(s.paymentSigns);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, s));
+    }
+
+    @Test
+    public void commitPayAndDeleteLabelsReachThePerson() {
+        ScreenDecision.Screen paying = shop("Order summary", "UPI", "₹ 10");
+        // TODO(fluent-speaker-check): Hindi & Tamil forms of continue-to-payment, confirm booking/ride,
+        // complete purchase, slide to confirm.
+        for (String w : Arrays.asList(
+                "Continue to payment", "Proceed to pay", "Confirm booking", "Confirm ride",
+                "Complete purchase", "Continue ₹ 499", "Continue $12.99", "Slide to confirm",
+                "भुगतान पर जारी रखें", "भुगतान के लिए आगे बढ़ें", "बुकिंग की पुष्टि करें",
+                "राइड की पुष्टि करें", "खरीद पूरी करें", "स्लाइड करके पुष्टि करें",
+                "கட்டணத்திற்கு தொடரவும்", "செலுத்த தொடரவும்", "முன்பதிவை உறுதி",
+                "சவாரியை உறுதி", "வாங்குதலை முடிக்க", "உறுதிப்படுத்த ஸ்லைடு")) {
+            ScreenDecision.Control c = ScreenDecision.control(w, "btn", "button", false, false, false);
+            assertEquals(w, ScreenDecision.Outcome.PERSON, ScreenDecision.decide(c, paying));
+        }
+    }
+
+    @Test
+    public void longFeedStaysSilentAndOrdinaryTapsSkipTheWalk() {
+        ScreenDecision.Control play = ScreenDecision.control("Play", "play", "button", false, false, false);
+        ScreenDecision.Control like = ScreenDecision.control("Like", "like", "button", false, false, false);
+        List<ScreenDecision.Snippet> feed = fillers(300, 0, ScreenDecision.BAND_REST, null);
+        ScreenDecision.Screen s = ScreenDecision.gather("Feed", feed, null, null, false, false, false,
+                play, false, -1L);
+        assertFalse(s.cutShort);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(play, s));
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(like, s));
+        assertFalse(ScreenDecision.needsScreen(play));
+        assertFalse(ScreenDecision.needsScreen(ScreenDecision.control("Add to cart", "c", "button", false, false, false)));
+        assertFalse(ScreenDecision.needsScreen(ScreenDecision.control("Pay now", "p", "button", false, false, false)));
+        assertTrue(ScreenDecision.needsScreen(ScreenDecision.control("Continue", "n", "button", false, false, false)));
+        assertTrue(ScreenDecision.needsScreen(ScreenDecision.control("OK", "ok", "button", false, false, false)));
     }
 
     private static int stop(String words, ScreenDecision.Screen s) {
@@ -269,5 +427,12 @@ public class ScreenDecisionTest {
 
     private static ScreenDecision.Screen ordinary(String... nodes) {
         return ScreenDecision.screen(nodes[0], Arrays.asList(nodes), "https://notes.example", null, false, false);
+    }
+
+    private static List<ScreenDecision.Snippet> fillers(int n, int depth, int band, String last) {
+        List<ScreenDecision.Snippet> s = new ArrayList<>();
+        for (int i = 0; i < n; i++) s.add(new ScreenDecision.Snippet("item " + i, depth, band));
+        if (last != null) s.add(new ScreenDecision.Snippet(last, depth, band));
+        return s;
     }
 }

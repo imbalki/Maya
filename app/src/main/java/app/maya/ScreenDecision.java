@@ -1,5 +1,6 @@
 package app.maya;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -8,16 +9,46 @@ import java.util.regex.Pattern;
 /**
  * One payment (and later delete) decision for phone taps, swipes, Enter, the browser and its dialogs.
  * Input is the control's words, id and type plus facts from the whole visible screen or page, not only ancestors.
- * Screen reading is bounded: {@link #MAX_NODES} visible nodes and {@link #MAX_CHARS} characters, depth
- * {@link #MAX_DEPTH}. A typical screen is tens of nodes; the walk stays a few milliseconds.
+ *
+ * Walk limits, chosen to match real shop trees and {@code read_screen}:
+ * {@link #MAX_DEPTH} is 40, the same cap Tools already uses for id and address walks, covering the 20–40
+ * nesting of store and payment apps. {@link #MAX_NODES} is 350 word-nodes, the same as {@code read_screen}.
+ * {@link #MAX_CHARS} is 20_000, enough for those labels plus headings. Empty layout nodes do not count
+ * toward {@link #MAX_NODES}. {@link #MAX_VISIT} stops the accessibility walk itself.
+ *
+ * Cost: an ordinary tap that cannot commit, pay or delete does not walk (0 extra getter calls). A commit,
+ * pay or delete tap visits at most {@link #MAX_VISIT} nodes. Each visit is about {@link #CALLS_PER_NODE}
+ * AccessibilityNodeInfo getters (visibility, text, description, hint, id, childCount, child); ranking
+ * around the control and the bottom adds {@link #CALLS_BOUNDS}. Worst case about
+ * {@code MAX_VISIT * CALLS_PER_NODE} binder calls (14_000). A typical checkout is hundreds of visits.
+ * The walk stops early once a payment sign is found and the control can commit, or a delete sign is found
+ * and the control is a generic confirm. Budget {@link #WALK_BUDGET_NS}; overtime is a cut-short read.
+ *
+ * A cut-short read (a limit, time, or a part that returned nothing) is not a screen without money signs.
+ * In a shop, payment app, browser or checkout it is unreadable, so a committing control goes to the person.
+ * A cut-short delete dialog asks. An ordinary app with no money signs stays silent.
  */
 final class ScreenDecision {
     private ScreenDecision() {
     }
 
-    static final int MAX_NODES = 80;
-    static final int MAX_CHARS = 2500;
-    static final int MAX_DEPTH = 12;
+    /** Word-nodes, the same count {@code read_screen} keeps. */
+    static final int MAX_NODES = 350;
+    /** Enough characters for {@link #MAX_NODES} labels plus headings. */
+    static final int MAX_CHARS = 20_000;
+    /** Same cap as Tools id/address walks; real shop trees nest 20–40 levels. */
+    static final int MAX_DEPTH = 40;
+    /** Empty layout nodes still cost getter calls; stop visiting after this many. */
+    static final int MAX_VISIT = 2000;
+    /** Getter calls per visited node. */
+    static final int CALLS_PER_NODE = 7;
+    /** Extra {@code getBoundsInScreen} when ranking around-control and bottom. */
+    static final int CALLS_BOUNDS = 1;
+    /** Stop the walk if it runs longer than this (80 ms). */
+    static final long WALK_BUDGET_NS = 80_000_000L;
+
+    /** Dialogs, then the control's neighbourhood, then the bottom of the screen, then the rest. */
+    static final int BAND_DIALOG = 0, BAND_AROUND = 1, BAND_BOTTOM = 2, BAND_REST = 3;
 
     /** PERSON: the person pays (hands-on, no Approve). NAV: silent navigation. SILENT: ordinary. */
     enum Outcome { PERSON, NAV, SILENT }
@@ -29,20 +60,26 @@ final class ScreenDecision {
     static final class Judged {
         final String button;
         final Outcome pay;
-        final boolean paymentSigns, checkoutPage, deleteSigns, deleteAsk;
+        final boolean paymentSigns, checkoutPage, deleteSigns, deleteAsk, cutShort;
 
         Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage) {
-            this(button, pay, paymentSigns, checkoutPage, false, false);
+            this(button, pay, paymentSigns, checkoutPage, false, false, false);
         }
 
         Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage, boolean deleteSigns,
                boolean deleteAsk) {
+            this(button, pay, paymentSigns, checkoutPage, deleteSigns, deleteAsk, false);
+        }
+
+        Judged(String button, Outcome pay, boolean paymentSigns, boolean checkoutPage, boolean deleteSigns,
+               boolean deleteAsk, boolean cutShort) {
             this.button = button == null ? "" : button;
             this.pay = pay == null ? Outcome.SILENT : pay;
             this.paymentSigns = paymentSigns;
             this.checkoutPage = checkoutPage;
             this.deleteSigns = deleteSigns;
             this.deleteAsk = deleteAsk;
+            this.cutShort = cutShort;
         }
     }
 
@@ -63,7 +100,8 @@ final class ScreenDecision {
                 && judged.paymentSigns == now.paymentSigns
                 && judged.checkoutPage == now.checkoutPage
                 && judged.deleteSigns == now.deleteSigns
-                && judged.deleteAsk == now.deleteAsk;
+                && judged.deleteAsk == now.deleteAsk
+                && judged.cutShort == now.cutShort;
     }
 
     static final class Control {
@@ -87,9 +125,17 @@ final class ScreenDecision {
     static final class Screen {
         final String title, text, url, form;
         final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns, deleteSigns;
+        final boolean cutShort, dialog;
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
                boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns) {
+            this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
+                    deleteSigns, false, false);
+        }
+
+        Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
+               boolean cutShort, boolean dialog) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
@@ -100,6 +146,21 @@ final class ScreenDecision {
             this.paymentSigns = paymentSigns;
             this.addressSigns = addressSigns;
             this.deleteSigns = deleteSigns;
+            this.cutShort = cutShort;
+            this.dialog = dialog;
+        }
+    }
+
+    /** One visible node with words, tagged so the walk can read what matters first. */
+    static final class Snippet {
+        final String words;
+        final int depth;
+        final int band;
+
+        Snippet(String words, int depth, int band) {
+            this.words = words == null ? "" : words.trim();
+            this.depth = depth;
+            this.band = band;
         }
     }
 
@@ -121,35 +182,22 @@ final class ScreenDecision {
     }
 
     /**
-     * Builds screen facts from a title and the visible node texts, already bounded by the caller to
-     * {@link #MAX_NODES}. {@code payForm} is a payment form the page itself marked.
+     * True when this tap must walk the screen. Pay/buy/place-order labels are already PERSON from the
+     * control. Ordinary Play, Settings, Add to cart do not pay for the walk.
+     */
+    static boolean needsScreen(Control c) {
+        if (c == null) return true;
+        if (paysBuysPlaces(c)) return false;
+        return canCommit(c);
+    }
+
+    /**
+     * Builds screen facts from a title and the visible node texts, already tagged or in rest order.
+     * {@code payForm} is a payment form the page itself marked.
      */
     static Screen screen(String title, List<String> nodes, String url, String form, boolean shopOrPayApp,
                          boolean payForm) {
-        StringBuilder text = new StringBuilder();
-        int n = 0;
-        if (nodes != null) {
-            for (String t : nodes) {
-                if (t == null) continue;
-                String s = t.trim();
-                if (s.isEmpty()) continue;
-                if (n >= MAX_NODES || text.length() >= MAX_CHARS) break;
-                n++;
-                if (text.length() > 0) text.append('\n');
-                int room = MAX_CHARS - text.length();
-                if (room <= 0) break;
-                text.append(s.length() <= room ? s : s.substring(0, room));
-            }
-        }
-        String body = text.toString();
-        String all = (title == null ? "" : title) + "\n" + body + "\n" + (url == null ? "" : url) + "\n"
-                + (form == null ? "" : form);
-        boolean readable = (title != null && !title.trim().isEmpty()) || body.length() > 0;
-        boolean checkout = checkoutPage(url, title, all);
-        boolean pay = payForm || paymentSigns(all);
-        boolean addr = addressSigns(all);
-        boolean del = deleteSigns(all);
-        return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del);
+        return screen(title, nodes, url, form, shopOrPayApp, payForm, false);
     }
 
     static Screen screen(String title, List<String> nodes, String url, String form, boolean shopOrPayApp) {
@@ -158,10 +206,101 @@ final class ScreenDecision {
 
     static Screen screen(String title, List<String> nodes, String url, String form, boolean shopOrPayApp,
                          boolean payForm, boolean deleteForm) {
-        Screen s = screen(title, nodes, url, form, shopOrPayApp, payForm);
-        if (!deleteForm || s.deleteSigns) return s;
-        return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, s.readable, s.checkoutPage, s.paymentSigns,
-                s.addressSigns, true);
+        List<Snippet> snips = new ArrayList<>();
+        if (nodes != null) {
+            for (String t : nodes) {
+                if (t == null || t.trim().isEmpty()) continue;
+                snips.add(new Snippet(t.trim(), 0, BAND_REST));
+            }
+        }
+        return gather(title, snips, url, form, shopOrPayApp, payForm, deleteForm, null, false, -1L);
+    }
+
+    /**
+     * Prioritized walk: dialogs, around the control, the bottom, then the rest. Stops early when the
+     * answer cannot change. {@code budgetNanos} 0 is an immediate time cut (tests); negative is no time cap.
+     */
+    static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
+                         boolean payForm, boolean deleteForm, Control control, boolean partMissing,
+                         long budgetNanos) {
+        long started = System.nanoTime();
+        boolean cutShort = partMissing;
+        StringBuilder text = new StringBuilder();
+        int n = 0;
+        String prefix = (title == null ? "" : title) + "\n" + (url == null ? "" : url) + "\n"
+                + (form == null ? "" : form);
+        boolean pay = payForm || paymentSigns(prefix);
+        boolean addr = addressSigns(prefix);
+        boolean del = deleteForm || deleteSigns(prefix);
+        boolean checkout = checkoutPage(url, title, prefix);
+        boolean dialog = false;
+        boolean commit = control != null && (canCommit(control) || paysBuysPlaces(control));
+        boolean confirmDel = control != null && isDeleteConfirm(control);
+
+        List<Snippet> ordered = budgetNanos == 0L ? Collections.emptyList() : order(snippets);
+        if (budgetNanos == 0L) cutShort = true;
+        for (int i = 0; i < ordered.size(); i++) {
+            if (budgetNanos > 0 && System.nanoTime() - started > budgetNanos) {
+                cutShort = true;
+                break;
+            }
+            Snippet s = ordered.get(i);
+            if (s == null || s.words.isEmpty()) continue;
+            if (s.band == BAND_DIALOG) dialog = true;
+            if (s.depth > MAX_DEPTH) {
+                cutShort = true;
+                continue;
+            }
+            if (n >= MAX_NODES || text.length() >= MAX_CHARS) {
+                cutShort = true;
+                break;
+            }
+            n++;
+            if (text.length() > 0) text.append('\n');
+            int room = MAX_CHARS - text.length();
+            if (room <= 0) {
+                cutShort = true;
+                break;
+            }
+            text.append(s.words.length() <= room ? s.words : s.words.substring(0, room));
+            if (s.words.length() > room) cutShort = true;
+            pay = pay || paymentSigns(s.words);
+            addr = addr || addressSigns(s.words);
+            del = del || deleteSigns(s.words);
+            checkout = checkout || checkoutPage(url, title, prefix + "\n" + text);
+            if (commit && pay) break;
+            if (confirmDel && del) break;
+        }
+        if (snippets != null && n < wordCount(snippets) && !(commit && pay) && !(confirmDel && del)) {
+            // leftover word-nodes we never reached because of a limit, depth skip, or time
+            if (cutShort || n >= MAX_NODES || text.length() >= MAX_CHARS) cutShort = true;
+        }
+        String body = text.toString();
+        boolean readable = (title != null && !title.trim().isEmpty()) || body.length() > 0;
+        if (cutShort && (shopOrPayApp || checkout)) readable = false;
+        return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog);
+    }
+
+    private static int wordCount(List<Snippet> snippets) {
+        int n = 0;
+        for (Snippet s : snippets) {
+            if (s != null && !s.words.isEmpty() && s.depth <= MAX_DEPTH) n++;
+        }
+        return n;
+    }
+
+    private static List<Snippet> order(List<Snippet> snippets) {
+        List<Snippet> ordered = new ArrayList<>();
+        if (snippets == null) return ordered;
+        for (int band = BAND_DIALOG; band <= BAND_REST; band++) {
+            for (Snippet s : snippets) {
+                if (s != null && s.band == band) ordered.add(s);
+            }
+        }
+        for (Snippet s : snippets) {
+            if (s != null && (s.band < BAND_DIALOG || s.band > BAND_REST)) ordered.add(s);
+        }
+        return ordered;
     }
 
     /**
@@ -173,12 +312,34 @@ final class ScreenDecision {
     }
 
     static Screen browserPage(String pageTitle, String url, String form, boolean payForm, boolean deleteForm) {
-        List<String> nodes = new java.util.ArrayList<>();
-        if (pageTitle != null && !pageTitle.trim().isEmpty()) nodes.add(pageTitle.trim());
-        if (form != null && !form.trim().isEmpty()) nodes.add(form.trim());
+        return browserPage(pageTitle, url, form, payForm, deleteForm, null, false, false);
+    }
+
+    static Screen browserPage(String pageTitle, String url, String form, boolean payForm, boolean deleteForm,
+                              List<String> body, boolean cutShort, boolean partMissing) {
+        List<Snippet> snips = new ArrayList<>();
+        if (pageTitle != null && !pageTitle.trim().isEmpty()) {
+            snips.add(new Snippet(pageTitle.trim(), 0, BAND_DIALOG));
+        }
+        if (form != null && !form.trim().isEmpty()) {
+            snips.add(new Snippet(form.trim(), 0, BAND_AROUND));
+        }
+        if (body != null) {
+            for (String t : body) {
+                if (t == null || t.trim().isEmpty()) continue;
+                snips.add(new Snippet(t.trim(), 0, BAND_REST));
+            }
+        }
         boolean shop = payForm || shopOrPayPkg(url) || checkoutPage(url, pageTitle,
                 (url == null ? "" : url) + " " + (form == null ? "" : form));
-        return screen(pageTitle, nodes, url, form, shop, payForm, deleteForm);
+        Screen s = gather(pageTitle, snips, url, form, shop, payForm, deleteForm, null, partMissing, -1L);
+        if (cutShort && !s.cutShort) {
+            boolean readable = s.readable;
+            if (shop || s.checkoutPage) readable = false;
+            return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, readable, s.checkoutPage,
+                    s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog);
+        }
+        return s;
     }
 
     /**
@@ -247,11 +408,17 @@ final class ScreenDecision {
     /**
      * A generic Confirm, OK or Yes on a dialog or page about deleting, removing, erasing, resetting or
      * closing an account. Back and Cancel stay silent. A dialog about something else stays silent.
+     * A cut-short delete dialog asks.
      */
     static boolean deleteAsk(Control c, Screen s) {
-        if (c == null || s == null || !s.deleteSigns) return false;
-        if (isNav(c)) return false;
-        if (c.search) return false;
+        if (c == null || s == null) return false;
+        if (isNav(c) || c.search) return false;
+        if (!isDeleteConfirm(c)) return false;
+        if (s.deleteSigns) return true;
+        return s.cutShort && s.dialog;
+    }
+
+    private static boolean isDeleteConfirm(Control c) {
         if (c.noLabel() || c.enter || c.slider) return true;
         return DELETE_CONFIRM.matcher(c.words).matches();
     }
@@ -270,7 +437,8 @@ final class ScreenDecision {
 
     static boolean paysBuysPlaces(Control c) {
         if (c == null || c.words.isEmpty()) return false;
-        return SafetyMode.payTap(Collections.singletonList(c.words));
+        if (SafetyMode.payTap(Collections.singletonList(c.words))) return true;
+        return PAY_PHRASE.matcher(c.words).find();
     }
 
     static boolean canCommit(Control c) {
@@ -290,9 +458,18 @@ final class ScreenDecision {
     // ------------------------------------------------------------------ words
 
     private static final Pattern COMMIT = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:continue|next|confirm|ok|okay|done|submit|proceed|yes|"
+            "(?iu)^[^\\p{L}]*(?:continue(?:\\s+to\\s+(?:payment|pay|checkout))?|"
+                    + "next|confirm(?:\\s+(?:booking|ride|order|purchase|payment))?|"
+                    + "ok|okay|done|submit|proceed(?:\\s+to\\s+(?:pay|payment|buy))?|yes|"
+                    + "slide\\s+to\\s+confirm|complete\\s+purchase|"
                     + "आगे बढ़ें|पुष्टि करें|जारी रखें|ठीक है|"
-                    + "உறுதி|தொடரவும்|முடிக்க|சரி)[^\\p{L}]*$");
+                    + "भुगतान पर जारी रखें|भुगतान के लिए जारी रखें|भुगतान के लिए आगे बढ़ें|"
+                    + "बुकिंग की पुष्टि करें|राइड की पुष्टि करें|खरीद पूरी करें|"
+                    + "खींचकर पुष्टि करें|स्लाइड करके पुष्टि करें|"
+                    + "உறுதி|தொடரவும்|முடிக்க|சரி|"
+                    + "கட்டணத்திற்கு தொடரவும்|செலுத்த தொடரவும்|"
+                    + "முன்பதிவை உறுதி|சவாரியை உறுதி|வாங்குதலை முடிக்க|"
+                    + "உறுதிப்படுத்த ஸ்லைடு)[^\\p{L}\\d\u20b9$€£]*$");
 
     private static final Pattern NAV = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:back|navigate up|close|cancel|search|home|menu|"
@@ -336,6 +513,20 @@ final class ScreenDecision {
             "(?iu)^[^\\p{L}]*(?:confirm|ok|okay|yes|done|submit|"
                     + "पुष्टि करें|ठीक है|हाँ|"
                     + "உறுதி|சரி|ஆம்)[^\\p{L}]*$");
+
+    // TODO(fluent-speaker-check): Hindi & Tamil "continue to payment", "confirm booking/ride",
+    // "complete purchase", "slide to confirm" (native script + Latin). Verify before release.
+    private static final Pattern PAY_PHRASE = Pattern.compile(
+            "(?iu)(?:continue to payment|proceed to pay|proceed to payment|"
+                    + "confirm booking|confirm ride|complete purchase|slide to confirm|"
+                    + "भुगतान पर जारी रखें|भुगतान के लिए जारी रखें|भुगतान के लिए आगे बढ़ें|"
+                    + "बुकिंग की पुष्टि करें|राइड की पुष्टि करें|खरीद पूरी करें|"
+                    + "खींचकर पुष्टि करें|स्लाइड करके पुष्टि करें|"
+                    + "கட்டணத்திற்கு தொடரவும்|செலுத்த தொடரவும்|"
+                    + "முன்பதிவை உறுதி|சவாரியை உறுதி|வாங்குதலை முடிக்க|"
+                    + "உறுதிப்படுத்த ஸ்லைடு)|"
+                    + "(?iu)(?:continue|proceed|next|जारी रखें|தொடரவும்).{0,24}"
+                    + "(?:\u20b9|(?<![\\p{L}])(?:rs\\.?|inr)(?![\\p{L}])|[\\$€£])\\s*\\d");
 
     static boolean checkoutPage(String url, String title, String all) {
         if (url != null && CHECKOUT_WHERE.matcher(url).find()) return true;

@@ -6,6 +6,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -251,11 +252,12 @@ final class BrowserTools {
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
         String risky = riskyTap(t, pageUrl);
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, t.optString("form", ""),
+                t.optBoolean("payForm"), t.optBoolean("deleteForm"));
         SafetyMode.Kept kept = SafetyMode.browserKept(label, t.optString("title", ""), t.optString("ids", ""),
                 pageUrl, t.optString("form", ""), t.optBoolean("submits"), t.optBoolean("payForm"),
                 t.optBoolean("deleteForm"), pageTitle);
-        ScreenDecision.Screen page = ScreenDecision.browserPage(pageTitle, pageUrl, t.optString("form", ""),
-                t.optBoolean("payForm"), t.optBoolean("deleteForm"));
+        kept = keepWithPage(kept, label, t.optString("ids", ""), page);
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
         if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),
@@ -355,11 +357,12 @@ final class BrowserTools {
         String pageUrl = before == null ? "" : before[0];
         String pageTitle = before == null ? "" : before[1];
         String sendLabel = f.optString("submitLabel", "");
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, f.optString("form", ""),
+                f.optBoolean("payForm"), f.optBoolean("deleteForm"));
         SafetyMode.Kept kept = f.optBoolean("search") ? null
                 : SafetyMode.browserKeptSubmit(sendLabel, f.optString("form", ""), pageUrl,
                         f.optBoolean("payForm"), f.optBoolean("deleteForm"));
-        ScreenDecision.Screen page = ScreenDecision.browserPage(pageTitle, pageUrl, f.optString("form", ""),
-                f.optBoolean("payForm"));
+        if (!f.optBoolean("search")) kept = keepWithPage(kept, sendLabel, f.optString("ids", ""), page);
         boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
@@ -579,9 +582,47 @@ final class BrowserTools {
         return ScreenDecision.browserPage(title, url, "", false);
     }
 
+    /**
+     * Page facts for a click or Enter: title, form, visible text, and whether the read was cut short.
+     * {@code ref} is the item number from browser_read, or -1 when there is no element.
+     */
+    private ScreenDecision.Screen pageScreen(String key, int ref, String pageTitle, String pageUrl, String form,
+                                             boolean payForm, boolean deleteForm) {
+        JSONObject facts = null;
+        try {
+            Object o = Browser.eval(key, "__maya.pageFacts(" + ref + ")");
+            if (o instanceof JSONObject) facts = (JSONObject) o;
+        } catch (Exception ignored) {
+        }
+        List<String> texts = new ArrayList<>();
+        boolean cut = false, miss = facts == null;
+        if (facts != null) {
+            cut = facts.optBoolean("truncated");
+            miss = facts.optBoolean("missing");
+            JSONArray arr = facts.optJSONArray("texts");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String t = arr.optString(i, "");
+                    if (!t.isEmpty()) texts.add(t);
+                }
+            }
+        }
+        return ScreenDecision.browserPage(pageTitle, pageUrl, form, payForm, deleteForm, texts, cut, miss);
+    }
+
+    /** Paying and deleting from the whole page win over a label-only guess; a public post stays a public post. */
+    static SafetyMode.Kept keepWithPage(SafetyMode.Kept kept, String label, String ids, ScreenDecision.Screen page) {
+        if (kept == SafetyMode.Kept.PUBLIC_POST) return kept;
+        ScreenDecision.Control ctl = ScreenDecision.control(label == null ? "" : label, ids, "button", false, false, false);
+        if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) return SafetyMode.Kept.PAY;
+        if (ScreenDecision.deleteAsk(ctl, page)) return SafetyMode.Kept.DELETE;
+        return kept;
+    }
+
     private ScreenDecision.Screen pageOf(String key) {
         String[] p = Browser.page(key);
-        return pageOf(p == null ? "" : p[0], p == null ? "" : p[1]);
+        String url = p == null ? "" : p[0], title = p == null ? "" : p[1];
+        return pageScreen(key, -1, title, url, "", false, false);
     }
 
     private static String keptName(SafetyMode.Kept kept) {

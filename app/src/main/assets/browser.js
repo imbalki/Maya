@@ -267,6 +267,58 @@
   };
 
   // What the page asks for: a sign-in, a bot check
+  // Screen facts for paying/deleting: title, dialogs, around the control, the bottom, then the rest.
+  // Records when the read was cut short (limits, or a part that returned nothing).
+  B.pageFacts = function (ref) {
+    var MAX_NODES = 350, MAX_CHARS = 20000, MAX_DEPTH = 40;
+    var texts = [], chars = 0, truncated = false, missing = false;
+    function add(s, depth) {
+      s = clean(s, 800);
+      if (!s) return;
+      if (depth > MAX_DEPTH) { truncated = true; return; }
+      if (texts.length >= MAX_NODES || chars >= MAX_CHARS) { truncated = true; return; }
+      texts.push(s);
+      chars += s.length;
+    }
+    var el = null;
+    if (ref != null && ref >= 0) {
+      el = B.find(ref);
+      if (!el) missing = true;
+    }
+    var dialogs = document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog');
+    var dialogN = 0;
+    for (var i = 0; i < dialogs.length; i++) {
+      if (!shown(dialogs[i])) continue;
+      dialogN++;
+      add(dialogs[i].innerText, 1);
+    }
+    if (dialogs.length && !dialogN) missing = true;
+    if (el) {
+      var box = el.closest('form,section,article,[role=main]') || el.parentElement || el;
+      add(box.innerText, 1);
+    }
+    var heads = document.querySelectorAll('h1,h2,h3,[role=heading]');
+    for (var h = 0; h < heads.length && h < 24; h++) add(heads[h].innerText, 2);
+    var vh = window.innerHeight || 0;
+    if (vh && document.body) {
+      var bits = [], nodes = document.body.querySelectorAll('button,a,span,p,label,li,h1,h2,h3');
+      for (var j = 0; j < nodes.length && bits.length < 40; j++) {
+        if (!shown(nodes[j])) continue;
+        var r = nodes[j].getBoundingClientRect();
+        if (r.top < vh * 0.7 || r.height > 240) continue;
+        var w = clean(nodes[j].innerText, 80);
+        if (w && w.length < 80) bits.push(w);
+      }
+      add(bits.join(' '), 2);
+    }
+    var raw = document.body ? (document.body.innerText || '') : '';
+    var body = clean(raw, MAX_CHARS);
+    if (raw.replace(/\s+/g, ' ').trim().length > MAX_CHARS) truncated = true;
+    add(body, 3);
+    if (!document.body) missing = true;
+    return {texts: texts, truncated: truncated, missing: missing, title: document.title || ''};
+  };
+
   B.signals = function () {
     var pw = false, f = document.querySelectorAll('input[type=password]');
     for (var i = 0; i < f.length; i++) if (shown(f[i]) && f[i].getBoundingClientRect().width > 0) pw = true;
