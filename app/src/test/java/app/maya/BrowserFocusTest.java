@@ -1,6 +1,5 @@
 package app.maya;
 
-import org.json.JSONObject;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -15,6 +14,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * S1 review blocker 3: browser_type with submit=true reads form and payForm from B.focus.
  * B.focus must return them so Enter on a payment form cannot go through silently.
+ * JVM tests use Android stubs (returnDefaultValues), so this path is exercised with the same
+ * fields BrowserTools.type reads from B.focus, not with org.json.JSONObject.
  */
 public class BrowserFocusTest {
     @Test
@@ -30,55 +31,32 @@ public class BrowserFocusTest {
     }
 
     @Test
-    public void typeSubmitWholePathAsksOnPaymentFormAndStaysSilentOnSearch() throws Exception {
+    public void typeSubmitWholePathAsksOnPaymentFormAndStaysSilentOnSearch() {
         // Bad case: Enter (submit=true) on a payment form. B.focus now returns payForm; Confirm is generic.
-        JSONObject payFocus = new JSONObject()
-                .put("ok", true)
-                .put("search", false)
-                .put("submitLabel", "Confirm")
-                .put("form", "/cart/pay")
-                .put("payForm", true)
-                .put("deleteForm", false);
-        SafetyMode.Kept pay = typeSubmitKept(payFocus, "https://shop.example/cart");
+        SafetyMode.Kept pay = typeSubmitKept(false, "Confirm", "/cart/pay",
+                "https://shop.example/cart", true, false);
         assertEquals(SafetyMode.Kept.PAY, pay);
         assertTrue(SafetyMode.browserMustAsk(pay, true, false, false, false));
 
         // Same path, delete-account form
-        JSONObject delFocus = new JSONObject()
-                .put("ok", true)
-                .put("search", false)
-                .put("submitLabel", "Submit")
-                .put("form", "delete-account-form")
-                .put("payForm", false)
-                .put("deleteForm", true);
-        assertEquals(SafetyMode.Kept.DELETE, typeSubmitKept(delFocus, "https://example.com/settings"));
+        assertEquals(SafetyMode.Kept.DELETE, typeSubmitKept(false, "Submit", "delete-account-form",
+                "https://example.com/settings", false, true));
 
         // Ordinary case: Enter in a search box stays silent even on a shop host
-        JSONObject searchFocus = new JSONObject()
-                .put("ok", true)
-                .put("search", true)
-                .put("submitLabel", "Search")
-                .put("form", "/search")
-                .put("payForm", false)
-                .put("deleteForm", false);
-        assertNull(typeSubmitKept(searchFocus, "https://shop.example/"));
+        assertNull(typeSubmitKept(true, "Search", "/search", "https://shop.example/", false, false));
 
         // Ordinary article comment with no payForm/form stays silent
-        JSONObject article = new JSONObject()
-                .put("ok", true)
-                .put("search", false)
-                .put("submitLabel", "Confirm")
-                .put("form", "")
-                .put("payForm", false)
-                .put("deleteForm", false);
-        assertNull(typeSubmitKept(article, "https://news.example/article"));
+        assertNull(typeSubmitKept(false, "Confirm", "", "https://news.example/article", false, false));
     }
 
-    /** The kept check browser_type uses after B.focus when submit=true. */
-    static SafetyMode.Kept typeSubmitKept(JSONObject f, String pageUrl) {
-        if (f.optBoolean("search")) return null;
-        return SafetyMode.browserKeptSubmit(f.optString("submitLabel", ""), f.optString("form", ""),
-                pageUrl, f.optBoolean("payForm"), f.optBoolean("deleteForm"));
+    /**
+     * The kept check BrowserTools.type uses after B.focus when submit=true:
+     * search short-circuits; otherwise browserKeptSubmit(submitLabel, form, pageUrl, payForm, deleteForm).
+     */
+    static SafetyMode.Kept typeSubmitKept(boolean search, String submitLabel, String form, String pageUrl,
+                                          boolean payForm, boolean deleteForm) {
+        if (search) return null;
+        return SafetyMode.browserKeptSubmit(submitLabel, form, pageUrl, payForm, deleteForm);
     }
 
     private static Path browserJs() {
