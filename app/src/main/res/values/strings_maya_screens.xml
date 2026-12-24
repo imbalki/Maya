@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English text for Maya's new shared-look screens (N1): tab bar, Look, and Colours. Not translated yet. -->
+<resources>
+    <!-- Shared navigation and controls -->
+    <string name="maya_tab_home">Home</string>
+    <string name="maya_tab_activity">Activity</string>
+    <string name="maya_tab_you">You</string>
+    <string name="maya_back">Back</string>
+    <string name="maya_done">Done</string>
+
+    <!-- Look screen (Look, LookDark) -->
+    <string name="maya_look_title">Look</string>
+    <string name="maya_look_mode">Mode</string>
+    <string name="maya_look_mode_phone">Follow phone</string>
+    <string name="maya_look_mode_light">Light</string>
+    <string name="maya_look_mode_dark">Dark</string>
+    <string name="maya_look_mode_phone_note">Follows your phone right now.</string>
+    <string name="maya_look_mode_light_note">Always light.</string>
+    <string name="maya_look_mode_dark_note">Always dark.</string>
+    <string name="maya_look_text_size">Text size</string>
+    <string name="maya_look_text_standard">Standard</string>
+    <string name="maya_look_text_large">Large</string>
+    <string name="maya_look_text_largest">Largest</string>
+    <string name="maya_look_preview_sample">Tell Priya I\'ll be 10 minutes late.</string>
+    <string name="maya_look_preview_note">This is how big Maya\'s words will be.</string>
+    <string name="maya_look_colours">Colours</string>
+    <string name="maya_look_colours_sub">%1$s · Butter, marigold, or a soft pastel</string>
+
+    <!-- Colours screen (LookAdvanced) -->
+    <string name="maya_colours_title">Colours</string>
+    <string name="maya_colours_intro">Pick the one you like. You can change it any time.</string>
+    <string name="maya_colours_dark_note">Dark mode keeps its own dark colours.</string>
+    <string name="maya_colours_selected">%1$s, selected</string>
+    <string name="maya_colour_butter">Butter</string>
+    <string name="maya_colour_marigold">Marigold</string>
+    <string name="maya_colour_peach">Peach</string>
+    <string name="maya_colour_mint">Mint</string>
+    <string name="maya_colour_sky">Sky</string>
+    <string name="maya_colour_lavender">Lavender</string>
+</resources>
