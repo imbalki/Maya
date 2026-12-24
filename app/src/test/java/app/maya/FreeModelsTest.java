@@ -79,14 +79,174 @@ public class FreeModelsTest {
                 + "}}}";
         List<FreeModels.CatalogEntry> parsed = FreeModels.parseCatalogueJson(json);
         assertEquals(3, parsed.size());
+        // Must pass the non-empty live list (empty liveIds never skips the check).
         assertEquals(Collections.singletonList("opencode/deepseek-v4.1-flash-free"),
-                FreeModels.matchApproved(parsed, Collections.<String>emptyList()));
+                FreeModels.matchApproved(parsed, Collections.singletonList("opencode/deepseek-v4.1-flash-free")));
+        assertTrue(FreeModels.matchApproved(parsed, Collections.<String>emptyList()).isEmpty());
         assertFalse(FreeModels.isVerifiedFree(parsed, "opencode/missing-meta"));
         assertFalse(FreeModels.isVerifiedFree(parsed, "opencode/paid-model"));
 
         assertTrue(FreeModels.parseCatalogueJson("").isEmpty());
         assertTrue(FreeModels.parseCatalogueJson("not json").isEmpty());
         assertTrue(FreeModels.parseCatalogueJson("{}").isEmpty());
+    }
+
+    @Test
+    public void exactApprovedIdsOnlyRejectsLookalikeNamesAndExperimentalIds() {
+        List<FreeModels.CatalogEntry> entries = Arrays.asList(
+                entry("opencode/deepseek-v4.1-flash-free-experimental", "DeepSeek V4.1 Flash Free Experimental",
+                        true, true, true, false, false),
+                entry("opencode/some-other-id", "DeepSeek V4.1 Flash Free",
+                        true, true, true, false, false),
+                entry("opencode/hy4-flash-free-beta", "Hy4.1 flash Free Beta",
+                        true, true, true, false, false),
+                // Exact approved ids with missing retention may rely on OpenCode's published 2026-12-25 policy.
+                entry("opencode/deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash 1214 Free",
+                        true, true, true, false, false),
+                entry("opencode/hy4-flash-free", "Hy4.1 flash Free",
+                        true, true, true, false, false)
+        );
+        List<String> liveIds = Arrays.asList(
+                "opencode/deepseek-v4.1-flash-free-experimental",
+                "opencode/some-other-id",
+                "opencode/hy4-flash-free-beta",
+                "opencode/deepseek-v4.1-flash-free",
+                "opencode/hy4-flash-free"
+        );
+        assertEquals(Arrays.asList(
+                "opencode/deepseek-v4.1-flash-free",
+                "opencode/hy4-flash-free"
+        ), FreeModels.matchApproved(entries, liveIds));
+
+        // Lookalike/experimental ids must land in retentionFallback (ask consent first), never auto-approved.
+        List<String> fallback = FreeModels.retentionFallbackModels(entries, liveIds);
+        assertTrue(fallback.contains("opencode/deepseek-v4.1-flash-free-experimental"));
+        assertTrue(fallback.contains("opencode/some-other-id"));
+        assertTrue(fallback.contains("opencode/hy4-flash-free-beta"));
+
+        // If an exact approved id explicitly reports keepsData=true, it is demoted immediately.
+        List<FreeModels.CatalogEntry> demoted = Collections.singletonList(
+                entry("opencode/deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash 1214 Free",
+                        true, true, true, true, true));
+        assertTrue(FreeModels.matchApproved(demoted,
+                Collections.singletonList("opencode/deepseek-v4.1-flash-free")).isEmpty());
+    }
+
+    @Test
+    public void emptyStaleUnreadableOrNewlyPricedListRefusesFreeDefaultRun() {
+        List<FreeModels.CatalogEntry> good = standardLive();
+        List<String> goodIds = Arrays.asList(
+                "opencode/deepseek-v4.1-flash-free",
+                "opencode/hy4-flash-free");
+        long now = 10_000_000L;
+
+        // Verified fresh works.
+        FreeModels.CatalogSnapshot fresh = new FreeModels.CatalogSnapshot(
+                FreeModels.CatalogState.VERIFIED_FRESH, good, now - 1000L);
+        assertTrue(FreeModels.selectDefaultFreeModel(fresh, goodIds,
+                Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false).allowed());
+
+        // Empty live list refuses even with a fresh catalogue (never skips the live-list check).
+        FreeModels.Selection emptyLive = FreeModels.selectDefaultFreeModel(fresh, Collections.<String>emptyList(),
+                Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false);
+        assertFalse(emptyLive.allowed());
+        assertEquals(FreeModels.StopKind.LIST_UNAVAILABLE, emptyLive.stopKind);
+
+        // Stale catalogue refuses free default run.
+        FreeModels.CatalogState staleState = FreeModels.classifyCatalog(
+                true, true, true, good.size(), now - FreeModels.CATALOGUE_MAX_AGE_MS - 1, now,
+                FreeModels.CATALOGUE_MAX_AGE_MS);
+        assertEquals(FreeModels.CatalogState.STALE, staleState);
+        FreeModels.Selection staleSel = FreeModels.resolveForOpenCode("", "",
+                new FreeModels.CatalogSnapshot(staleState, good, now - FreeModels.CATALOGUE_MAX_AGE_MS - 1),
+                goodIds, Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false);
+        assertFalse(staleSel.allowed());
+        assertEquals(FreeModels.StopKind.LIST_UNAVAILABLE, staleSel.stopKind);
+
+        // Missing/unreadable catalogue after an earlier good read refuses free default run.
+        FreeModels.CatalogState unreadableState = FreeModels.classifyCatalog(
+                true, false, false, 0, now, now, FreeModels.CATALOGUE_MAX_AGE_MS);
+        assertEquals(FreeModels.CatalogState.MISSING_OR_UNREADABLE, unreadableState);
+        FreeModels.Selection unreadableSel = FreeModels.resolveForOpenCode("", "",
+                new FreeModels.CatalogSnapshot(unreadableState, Collections.<FreeModels.CatalogEntry>emptyList(), 0),
+                goodIds, Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false);
+        assertFalse(unreadableSel.allowed());
+        assertEquals(FreeModels.StopKind.LIST_UNAVAILABLE, unreadableSel.stopKind);
+
+        // User's own chosen model is NOT blocked by stale/unreadable free catalogue.
+        FreeModels.Selection ownModel = FreeModels.resolveForOpenCode("anthropic/claude-sonnet-4-5", "",
+                new FreeModels.CatalogSnapshot(unreadableState, Collections.<FreeModels.CatalogEntry>emptyList(), 0),
+                Collections.<String>emptyList(), Collections.<String>emptySet(),
+                Collections.<String>emptySet(), Collections.<String, Long>emptyMap(), now, false);
+        assertTrue(ownModel.allowed());
+        assertTrue(ownModel.isUserChoice);
+        assertEquals("anthropic/claude-sonnet-4-5", ownModel.model);
+
+        // Newly priced model in refreshed catalogue is refused immediately.
+        List<FreeModels.CatalogEntry> newlyPriced = Collections.singletonList(
+                entry("opencode/deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash 1214 Free",
+                        false, true, true, true, false));
+        FreeModels.Selection pricedSel = FreeModels.selectDefaultFreeModel(
+                new FreeModels.CatalogSnapshot(FreeModels.CatalogState.VERIFIED_FRESH, newlyPriced, now),
+                Collections.singletonList("opencode/deepseek-v4.1-flash-free"),
+                Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), now, false);
+        assertFalse(pricedSel.allowed());
+        assertEquals(FreeModels.StopKind.NO_APPROVED_MODEL, pricedSel.stopKind);
+    }
+
+    @Test
+    public void neverAutoSwitchesAfterSideEffectButSwitchesAfterReadOnly() {
+        assertFalse(FreeModels.isSideEffectTool("mcp__phone__read_screen"));
+        assertFalse(FreeModels.isSideEffectTool("screenshot"));
+        assertTrue(FreeModels.isSideEffectTool("mcp__phone__tap"));
+        assertTrue(FreeModels.isSideEffectTool("mcp__phone__type_text"));
+        assertTrue(FreeModels.isSideEffectTool("send_sms"));
+        assertTrue(FreeModels.isSideEffectTool("bash"));
+        assertTrue(FreeModels.isSideEffectTool("unknown_future_tool")); // fail-closed
+
+        List<FreeModels.CatalogEntry> live = standardLive();
+        List<String> ids = Arrays.asList("opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free");
+        String first = "opencode/deepseek-v4.1-flash-free";
+
+        // Read-only steps only -> auto-switches on BUSY and GONE.
+        FreeModels.FailureDecision afterRead = FreeModels.decideAfterFailure(
+                false, false, "HTTP 503 Service unavailable", first,
+                Collections.singleton(first), 0, Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), live, ids, 1000L, false,
+                FreeModels.anyActionDone(Arrays.asList("read_screen", "screenshot")), "");
+        assertEquals(FreeModels.FailureAction.SWITCH_FREE, afterRead.action);
+        assertEquals("opencode/hy4-flash-free", afterRead.nextModel);
+
+        // After a side-effecting tool -> STOPS, says what was done, never switches silently.
+        FreeModels.FailureDecision afterTapBusy = FreeModels.decideAfterFailure(
+                false, false, "HTTP 503 Service unavailable", first,
+                Collections.singleton(first), 0, Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), live, ids, 1000L, false,
+                FreeModels.anyActionDone(Arrays.asList("read_screen", "mcp__phone__tap")),
+                "- Tapped Send");
+        assertEquals(FreeModels.FailureAction.STOP_AFTER_ACTION, afterTapBusy.action);
+        assertNull(afterTapBusy.nextModel);
+        assertTrue(afterTapBusy.message.contains("Tapped Send"));
+
+        FreeModels.FailureDecision afterTapGone = FreeModels.decideAfterFailure(
+                false, false, "Model not found", first,
+                Collections.singleton(first), 0, Collections.<String>emptySet(),
+                Collections.<String, Long>emptyMap(), live, ids, 1000L, false,
+                true, "- Typed message");
+        assertEquals(FreeModels.FailureAction.STOP_AFTER_ACTION, afterTapGone.action);
+        assertNull(afterTapGone.nextModel);
+        assertTrue(afterTapGone.markUnavailable);
+
+        // Continuation prompt tells the next model what was already done and not to repeat it.
+        String cont = FreeModels.formatContinuationPrompt(first, "- Tapped Send", "Send the photo");
+        assertTrue(cont.contains("Tapped Send"));
+        assertTrue(cont.contains("Do NOT repeat"));
+        assertTrue(cont.contains("Send the photo"));
     }
 
     @Test
@@ -99,7 +259,7 @@ public class FreeModelsTest {
                 1000L, false);
         assertFalse(empty.allowed());
         assertNull(empty.model);
-        assertEquals(FreeModels.StopKind.NO_APPROVED_MODEL, empty.stopKind);
+        assertEquals(FreeModels.StopKind.LIST_UNAVAILABLE, empty.stopKind);
 
         // Only paid models in live list -> refuses.
         List<FreeModels.CatalogEntry> paidOnly = Collections.singletonList(

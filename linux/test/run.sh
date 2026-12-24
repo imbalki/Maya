@@ -267,10 +267,37 @@ oc_check opencode-lite-first "$(oc_run runlite lite | jq -r "$q")" 'ses_new1 May
 oc_check opencode-lite-second "$(oc_run runlite lite | jq -r "$q")" 'ses_new2 Maya {"auto":false} phone'
 oc_check opencode-lite-ids "$(cat "$H/.maya/sessions/runlite/opencode-session") $(paste -sd, "$H/.maya/sessions/runlite/opencode-session.old")" \
   'ses_new2 ses_new1'
-oc_check opencode-full-first "$(oc_run runfull | jq -r "$q")" 'ses_new3 - null phone'
-oc_check opencode-full-second "$(oc_run runfull | jq -r "$q")" 'ses_new3 - null phone'
+oc_check opencode-full-first "$(oc_run runfull | jq -r "$q")" 'ses_new3 Maya {"auto":false} phone'
+oc_check opencode-full-second "$(oc_run runfull | jq -r "$q")" 'ses_new3 - {"auto":false} phone'
 oc_check opencode-full-ids "$(cat "$H/.maya/sessions/runfull/opencode-session") $([ -e "$H/.maya/sessions/runfull/opencode-session.old" ] && echo old || echo none)" \
   'ses_new3 none'
+# E2: every generated OPENCODE_CONFIG_CONTENT pins model, small_model, compaction.auto=false and all hidden
+# agents (title, summary, compaction, plan, build, general, explore) in both agents (v2) and agent (v1)
+# for free, own model, resumed and helper runs.
+oc_cfg_check() { # oc_cfg_check <case> <chat> <model> [lite]
+  local log line
+  : > "$H/oc-log"
+  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$2" opencode 0 hi "$3" "" "" "" "${4:-}" >/dev/null 2>&1
+  log=$(cat "$H/oc-log")
+  line=$(printf '%s' "$log" | jq -r --arg m "$3" '
+    (.config.model == $m)
+    and (.config.small_model == $m)
+    and (.config.compaction.auto == false)
+    and (.config.agents.title.model == $m and .config.agents.title.disable == true)
+    and (.config.agents.summary.model == $m and .config.agents.summary.disable == true)
+    and (.config.agents.compaction.model == $m and .config.agents.compaction.disable == true)
+    and (.config.agents.plan.model == $m and .config.agents.build.model == $m
+         and .config.agents.general.model == $m and .config.agents.explore.model == $m)
+    and (.config.agent.title.model == $m and .config.agent.title.disable == true)
+    and (.config.agent.summary.model == $m and .config.agent.summary.disable == true)
+    and (.config.agent.compaction.model == $m and .config.agent.compaction.disable == true)')
+  oc_check "$1" "$line" "true"
+}
+oc_cfg_check opencode-cfg-free runcfgfree "opencode/deepseek-v4.1-flash-free"
+oc_cfg_check opencode-cfg-own runcfgown "anthropic/claude-sonnet-4-5"
+oc_cfg_check opencode-cfg-resumed runcfgown "anthropic/claude-sonnet-4-5"
+oc_cfg_check opencode-cfg-helper runcfghelper "opencode/hy4-flash-free" lite
+rm -rf "$H/.maya/sessions/runcfgfree" "$H/.maya/sessions/runcfgown" "$H/.maya/sessions/runcfghelper"
 # a failed run whose error names a session: tried again as a new conversation, but never in lite (that one was new)
 oc_run runlite lite >/dev/null
 oc_check opencode-lite-failed-once "$(OC_FAIL=1 oc_run runlite lite | wc -l | tr -d ' ')" 1

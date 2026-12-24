@@ -923,6 +923,10 @@ final class ChatHub {
         final int[] run = {-1}; // this run's id, once it has started
         final String filesArg = hasFiles ? android.text.TextUtils.join(",", files) : "";
         final String dev = rule ? "rule" : devArg(ses);
+        if ("opencode".equals(ses.backend)) {
+            if (resuming) forAgent = FreeModels.takeContinuationPrompt(ses.id, forAgent);
+            else FreeModels.takeContinuationPrompt(ses.id, ""); // discard stale continuation on a new request
+        }
         try {
             // a rule's run works for someone else's message: no shell, files or web, even with Linux tools on
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
@@ -2470,6 +2474,7 @@ final class ChatHub {
                             if (!BOOKKEEPING.contains(tn)) { // a step of the task, for Auto's hand-over (issue #32)
                                 ses.runSteps++;
                                 if (ses.autoRun) ses.runLog.add("Step: " + full);
+                                if ("opencode".equals(ses.backend)) FreeModels.recordToolCall(ses.id, tn, full);
                             }
                             Work w = Work.of(tn, tin, c.optString("id"));
                             Work shown = typed(ses, w, full);
@@ -2775,6 +2780,7 @@ final class ChatHub {
         if (d == null) return false;
         switch (d.action) {
             case SHOW_NO_INTERNET:
+            case STOP_AFTER_ACTION:
             case ASK_DATA_RETENTION:
             case OFFER_LATER_OR_ACCOUNT:
                 add(ses, Bubble.Kind.NOTE, d.message);

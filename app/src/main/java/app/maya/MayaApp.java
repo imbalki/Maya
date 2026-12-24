@@ -16,6 +16,8 @@ public class MayaApp extends Application {
         // Android dropped it and Maya may put it back
         MayaService.restoreAccess(this);
         HomeShortcuts.routinesChanged(this); // routine buttons on the home screen: those of deleted routines greyed out
+        // Carry on an interrupted early download (does nothing on a fresh install where nobody started it).
+        EarlyDownload.resumeIfPending(this);
     }
 
     static Context context() {

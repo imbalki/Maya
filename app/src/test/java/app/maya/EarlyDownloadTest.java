@@ -74,4 +74,23 @@ public class EarlyDownloadTest {
         assertEquals(EarlyDownload.REQUIRED_BYTES, st.requiredBytes);
         assertFalse(EarlyDownload.allowCellular(null));
     }
+
+    @Test
+    public void wifiGuardStopsWhenWifiLostWithoutCellularConsent() {
+        assertFalse(EarlyDownload.shouldStopForNetwork(false, true, true));
+        assertTrue(EarlyDownload.shouldStopForNetwork(false, true, false)); // fell back to cellular
+        assertTrue(EarlyDownload.shouldStopForNetwork(false, false, false)); // offline
+        assertFalse(EarlyDownload.shouldStopForNetwork(true, true, false)); // cellular allowed
+        assertTrue(EarlyDownload.shouldStopForNetwork(true, false, false)); // offline
+    }
+
+    @Test
+    public void readyRequiresBothNodeAndOpenCodeVersions() {
+        assertTrue(EarlyDownload.parseReadyVersions("NODE_VER=v22.14.0\nOC_VER=2.3.1\nREADY_OK\n"));
+        assertFalse(EarlyDownload.parseReadyVersions("NODE_VER=v22.14.0\nOC_VER=\nREADY_OK\n"));
+        assertFalse(EarlyDownload.parseReadyVersions("NODE_VER=\nOC_VER=2.3.1\nREADY_OK\n"));
+        assertFalse(EarlyDownload.parseReadyVersions("NODE_VER=v22.14.0\nOC_VER=2.3.1\n"));
+        assertFalse(EarlyDownload.parseReadyVersions(""));
+        assertFalse(EarlyDownload.parseReadyVersions(null));
+    }
 }

@@ -42,6 +42,7 @@ final class EarlyDownload {
     private static final String KEY_STEP_LINUX = "step_linux";
     private static final String KEY_STEP_TOOLS = "step_tools";
     private static final String KEY_STEP_OPENCODE = "step_opencode";
+    private static final String KEY_VERIFIED_READY = "verified_node_opencode";
 
     enum State {
         NOT_STARTED,
@@ -135,6 +136,33 @@ final class EarlyDownload {
         return httpCode == 200 || httpCode == 416;
     }
 
+    /**
+     * True when a Wi-Fi-only download must stop immediately because Wi-Fi is gone or unreachable.
+     */
+    static boolean shouldStopForNetwork(boolean allowCellular, boolean hasNetwork, boolean onWifi) {
+        if (!hasNetwork) return true;
+        return !allowCellular && !onWifi;
+    }
+
+    /**
+     * Pure-Java check on {@code node --version && opencode --version && echo READY_OK} output.
+     * True only when both Node.js and OpenCode really ran and printed a version line.
+     */
+    static boolean parseReadyVersions(String output) {
+        if (output == null || !output.contains("READY_OK")) return false;
+        boolean nodeOk = false;
+        boolean ocOk = false;
+        for (String raw : output.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.startsWith("NODE_VER=") && line.substring(9).matches(".*\\d+\\.\\d+.*")) {
+                nodeOk = true;
+            } else if (line.startsWith("OC_VER=") && line.substring(7).matches(".*\\d+\\.\\d+.*")) {
+                ocOk = true;
+            }
+        }
+        return nodeOk && ocOk;
+    }
+
     static String stageLabel(Step step) {
         if (step == null) return "Ready";
         switch (step) {
@@ -155,6 +183,8 @@ final class EarlyDownload {
     private static final List<Listener> LISTENERS = new ArrayList<>();
     private static volatile boolean running;
     private static volatile boolean cancelled;
+    private static volatile boolean pausedForWifi;
+    private static final Linux.ProcessHolder ACTIVE_PROC = new Linux.ProcessHolder();
     private static volatile Status current = new Status(State.NOT_STARTED, 0, "", "", 0,
             REQUIRED_BYTES, false, false);
     private static ConnectivityManager.NetworkCallback waitingCallback;
@@ -218,13 +248,19 @@ final class EarlyDownload {
                 cellular, hasAnyCompleted(app) || pending);
     }
 
-    /** Starts or resumes the background download using the saved Wi-Fi / cellular setting. */
+    /**
+     * Starts or resumes the background download using the saved Wi-Fi / cellular setting.
+     * Called by the welcome screen (N3) after the user sees the welcome step.
+     */
     static void start(Context context) {
         if (context == null) return;
         start(context, allowCellular(context));
     }
 
-    /** Starts or resumes the background download; persists {@code allowCellular}. */
+    /**
+     * Starts or resumes the background download; persists {@code allowCellular}.
+     * Called by the welcome screen (N3) after the user sees the welcome step (and when resuming).
+     */
     static void start(Context context, boolean allowCellular) {
         if (context == null) return;
         final Context app = context.getApplicationContext();
@@ -241,6 +277,7 @@ final class EarlyDownload {
             }
             if (running) return;
             cancelled = false;
+            pausedForWifi = false;
             long free = availableBytes(app);
             boolean hasNet = FreeModels.hasInternet(app);
             boolean onWifi = isWifi(app);
@@ -261,8 +298,13 @@ final class EarlyDownload {
                         hasAnyCompleted(app)));
                 return;
             }
-            unregisterWifiWatch();
             running = true;
+            if (!allowCellular) {
+                // Watch during the download too so a mid-download switch to mobile data stops immediately.
+                watchForWifi(app);
+            } else {
+                unregisterWifiWatch();
+            }
             Step first = nextStep(completedSteps(app));
             publish(new Status(State.DOWNLOADING, progressFor(first, 0f), stageLabel(first), "",
                     free, REQUIRED_BYTES, allowCellular, hasAnyCompleted(app)));
@@ -284,6 +326,7 @@ final class EarlyDownload {
     /** Stops waiting for Wi-Fi and pauses starting further steps; completed steps stay saved. */
     static void cancel(Context context) {
         cancelled = true;
+        ACTIVE_PROC.kill();
         unregisterWifiWatch();
         if (context == null) return;
         Context app = context.getApplicationContext();
@@ -295,7 +338,10 @@ final class EarlyDownload {
         }
     }
 
-    /** Call at startup / after welcome to carry on a previously started, unfinished download. */
+    /**
+     * Called from MayaApp.onCreate() to carry on an interrupted download.
+     * Does nothing on a fresh install where nobody has called {@link #start(Context)} yet.
+     */
     static void resumeIfPending(Context context) {
         if (context == null) return;
         Context app = context.getApplicationContext();
@@ -308,15 +354,27 @@ final class EarlyDownload {
     // ------------------------------------------------------------------ worker
 
     private static void runSteps(Context app) {
+        final Linux.CancelCheck cancelCheck = new Linux.CancelCheck() {
+            @Override
+            public boolean cancelled() {
+                return cancelled || pausedForWifi;
+            }
+        };
         try {
-            synchronized (Account.class) {
+            synchronized (Account.INSTALL_LOCK) { // shared with Account.install across the ENTIRE install
                 Set<Step> done = completedSteps(app);
 
                 if (!done.contains(Step.LINUX) && !Linux.installed(app)) {
-                    if (cancelled) return;
+                    if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                     publish(new Status(State.DOWNLOADING, progressFor(Step.LINUX, 0f),
                             stageLabel(Step.LINUX), "", availableBytes(app), REQUIRED_BYTES,
                             allowCellular(app), true));
+                    // Bind the Alpine tarball download directly to the active Wi-Fi Network when cellular is off.
+                    Network wifiNet = allowCellular(app) ? null : wifiNetwork(app);
+                    if (!allowCellular(app) && wifiNet == null) {
+                        pauseForWifi(app);
+                        return;
+                    }
                     Linux.installResumable(app, new Linux.Progress() {
                         @Override
                         public void onProgress(long read, long total) {
@@ -325,53 +383,71 @@ final class EarlyDownload {
                                     stageLabel(Step.LINUX), "", availableBytes(app),
                                     REQUIRED_BYTES, allowCellular(app), true));
                         }
-                    });
+                    }, wifiNet, cancelCheck);
                     markStepDone(app, Step.LINUX);
                 } else {
                     markStepDone(app, Step.LINUX);
                 }
 
-                if (cancelled) return;
+                // Note: apk and npm run as native Linux subprocesses inside proot, so their sockets cannot be
+                // bound to an Android Network object from Java. They are stopped immediately via NetworkCallback
+                // + Linux.killTree (ACTIVE_PROC) whenever Wi-Fi is lost while cellular is not agreed to.
+                if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                 if (!done.contains(Step.TOOLS_AND_NODE)) {
                     publish(new Status(State.DOWNLOADING, progressFor(Step.TOOLS_AND_NODE, 0.1f),
                             stageLabel(Step.TOOLS_AND_NODE), "", availableBytes(app),
                             REQUIRED_BYTES, allowCellular(app), true));
                     Helper.sync(app);
-                    String out = Linux.exec(app, Linux.apk(240) + "update -q && " + Linux.apk(240)
+                    String out = Linux.execCancellable(app, Linux.apk(240) + "update -q && " + Linux.apk(240)
                             + "add -q bash curl jq libgcc libstdc++ ripgrep git ca-certificates "
-                            + "procps coreutils findutils nodejs npm && echo TOOLS_OK", 1200);
+                            + "procps coreutils findutils nodejs npm && echo TOOLS_OK",
+                            1200, cancelCheck, ACTIVE_PROC);
+                    if (pausedForWifi || stopIfWifiLost(app)) {
+                        pauseForWifi(app);
+                        return;
+                    }
                     if (!out.contains("TOOLS_OK")) {
                         throw new IOException(Linux.lockNote(app, Account.tail(out)));
                     }
                     markStepDone(app, Step.TOOLS_AND_NODE);
                 }
 
-                if (cancelled) return;
+                if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                 if (!done.contains(Step.OPENCODE)) {
                     publish(new Status(State.DOWNLOADING, progressFor(Step.OPENCODE, 0.1f),
                             stageLabel(Step.OPENCODE), "", availableBytes(app),
                             REQUIRED_BYTES, allowCellular(app), true));
-                    String out = Linux.exec(app, Account.OC_REMOVE
+                    String out = Linux.execCancellable(app, Account.OC_REMOVE
                             + " npm install -g @opencode/cli >/tmp/npm.log 2>&1;"
                             + " tail -5 /tmp/npm.log;" + Account.OC_GLIBC
-                            + " opencode --version && echo AGENT_OK", 1800);
+                            + " opencode --version && echo AGENT_OK",
+                            1800, cancelCheck, ACTIVE_PROC);
+                    if (pausedForWifi || stopIfWifiLost(app)) {
+                        pauseForWifi(app);
+                        return;
+                    }
                     if (!out.contains("AGENT_OK")) {
                         throw new IOException(Account.tail(out));
                     }
                     markStepDone(app, Step.OPENCODE);
                 }
+
+                if (cancelled || pausedForWifi) return;
+                if (!verifyBinaries(app)) {
+                    sp(app).edit().putBoolean(KEY_VERIFIED_READY, false).putBoolean(KEY_STEP_OPENCODE, false).apply();
+                    throw new IOException("Node.js or OpenCode did not start after downloading. Tap Try again.");
+                }
+                sp(app).edit().putBoolean(KEY_VERIFIED_READY, true).apply();
             }
 
+            unregisterWifiWatch();
             sp(app).edit().putBoolean(KEY_PENDING, false).apply();
             publish(new Status(State.READY, 100, "Ready", "", availableBytes(app),
                     REQUIRED_BYTES, allowCellular(app), false));
             Account.OPENCODE.refresh(app);
         } catch (Exception e) {
-            if (!FreeModels.hasInternet(app) && !allowCellular(app)) {
-                watchForWifi(app);
-                publish(new Status(State.WAITING_FOR_WIFI, completedProgress(app),
-                        "Waiting for Wi-Fi", "", availableBytes(app), REQUIRED_BYTES,
-                        false, true));
+            if (pausedForWifi || (!allowCellular(app) && !isWifi(app))) {
+                pauseForWifi(app);
                 return;
             }
             String raw = String.valueOf(e.getMessage());
@@ -381,10 +457,44 @@ final class EarlyDownload {
             publish(new Status(State.FAILED, completedProgress(app), "", reason,
                     availableBytes(app), REQUIRED_BYTES, allowCellular(app), true));
         } finally {
+            boolean resumeNow;
             synchronized (LOCK) {
                 running = false;
+                resumeNow = pausedForWifi && !cancelled && !allowCellular(app) && isWifi(app)
+                        && sp(app).getBoolean(KEY_PENDING, false) && !isReady(app);
             }
+            if (resumeNow) start(app);
         }
+    }
+
+    /** Verifies both node and opencode actually execute and print version strings before marking READY. */
+    private static boolean verifyBinaries(Context app) {
+        try {
+            String out = Linux.exec(app,
+                    "echo NODE_VER=$(node --version 2>/dev/null) && "
+                            + "echo OC_VER=$(opencode --version 2>/dev/null) && echo READY_OK", 30);
+            return parseReadyVersions(out);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean stopIfWifiLost(Context app) {
+        if (shouldStopForNetwork(allowCellular(app), FreeModels.hasInternet(app), isWifi(app))
+                && !allowCellular(app)) {
+            pauseForWifi(app);
+            return true;
+        }
+        return false;
+    }
+
+    private static void pauseForWifi(Context app) {
+        pausedForWifi = true;
+        ACTIVE_PROC.kill();
+        watchForWifi(app);
+        publish(new Status(State.WAITING_FOR_WIFI, completedProgress(app),
+                "Waiting for Wi-Fi", "", availableBytes(app), REQUIRED_BYTES,
+                false, true));
     }
 
     // ------------------------------------------------------------------ Wi-Fi watcher & prefs
@@ -397,17 +507,26 @@ final class EarlyDownload {
             ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    if (isWifi(app) && sp(app).getBoolean(KEY_PENDING, false)) {
+                    if (isWifi(app) && !running && sp(app).getBoolean(KEY_PENDING, false)) {
                         start(app);
                     }
                 }
 
                 @Override
+                public void onLost(Network network) {
+                    if (running && !allowCellular(app) && !isWifi(app)) {
+                        pauseForWifi(app);
+                    }
+                }
+
+                @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                            && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                            && sp(app).getBoolean(KEY_PENDING, false)) {
+                    boolean wifiNow = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                    if (wifiNow && !running && sp(app).getBoolean(KEY_PENDING, false)) {
                         start(app);
+                    } else if (!wifiNow && running && !allowCellular(app) && !isWifi(app)) {
+                        pauseForWifi(app);
                     }
                 }
             };
@@ -453,7 +572,7 @@ final class EarlyDownload {
 
     private static boolean isReady(Context app) {
         return completedSteps(app).contains(Step.OPENCODE)
-                || (Linux.installed(app) && SetupState.signedIn(app, "opencode"));
+                && sp(app).getBoolean(KEY_VERIFIED_READY, false);
     }
 
     private static void markStepDone(Context app, Step step) {
@@ -475,19 +594,26 @@ final class EarlyDownload {
         }
     }
 
-    private static boolean isWifi(Context app) {
+    private static Network wifiNetwork(Context app) {
         try {
             ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
-            if (cm == null) return false;
+            if (cm == null) return null;
             Network net = cm.getActiveNetwork();
-            if (net == null) return false;
+            if (net == null) return null;
             NetworkCapabilities caps = cm.getNetworkCapabilities(net);
-            return caps != null
+            if (caps != null
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                    && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return net;
+            }
+            return null;
         } catch (Exception ignored) {
-            return false;
+            return null;
         }
+    }
+
+    private static boolean isWifi(Context app) {
+        return wifiNetwork(app) != null;
     }
 
     private static void publish(final Status next) {

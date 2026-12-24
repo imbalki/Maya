@@ -907,6 +907,12 @@ final class Account {
         HermesServer.start(c);
     }
 
+    /**
+     * Single shared lock held for the ENTIRE install (Linux unpack, apk tools, OC_REMOVE, npm install,
+     * and binary check) across both Account.install and EarlyDownload so two installs never collide.
+     */
+    static final Object INSTALL_LOCK = new Object();
+
     /** Installs Maya's Linux (4 MB) if needed, then the agent: Claude Code (~230 MB) or Codex. */
     void install(Context c) {
         app = c.getApplicationContext();
@@ -923,7 +929,7 @@ final class Account {
         set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
         new Thread(() -> {
             try {
-                synchronized (Account.class) { // both agents use apk; don't run it twice at once
+                synchronized (INSTALL_LOCK) { // held for the ENTIRE install including OC_REMOVE and npm install
                     Linux.install(app);
                     Helper.sync(app); // (also points apk and npm at the chosen download server, see Mirrors)
                     set(Step.INSTALLING, app.getString(R.string.account_installing_tools));
@@ -935,8 +941,7 @@ final class Account {
                             + (hermes() ? " python3" : "")
                             + " && echo TOOLS_OK", 1200);
                     if (!o.contains("TOOLS_OK")) throw new IOException(Linux.lockNote(app, tail(o)));
-                }
-                if (claude()) {
+                    if (claude()) {
                     set(Step.INSTALLING, app.getString(R.string.account_downloading_claude));
                     String o = Linux.exec(app, "curl -fsSL https://claude.ai/install.sh -o /tmp/install.sh && bash /tmp/install.sh"
                             + " && /root/.local/bin/claude --version && echo AGENT_OK", 1800);
@@ -1007,6 +1012,7 @@ final class Account {
                             + " codex --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 }
+                } // end synchronized (INSTALL_LOCK)
                 set(Step.SIGNED_OUT, "");
                 refresh(app);
             } catch (Exception e) {

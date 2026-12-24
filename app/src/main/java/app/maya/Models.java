@@ -32,13 +32,18 @@ final class Models {
 
     /**
      * Reads the prices from OpenCode's catalogue in Maya's Linux (~/.cache/opencode/models.json, several MB) on a thread
-     * of its own, again whenever the file changed; until it is read, freeZen goes by the names.
+     * of its own, again whenever the file changed. Clears the cached map if the file disappears or cannot be read.
      */
     static void zenPrices(android.content.Context c) {
         FreeModels.refreshCatalogue(c);
         java.io.File f = new java.io.File(Linux.root(c), "root/.cache/opencode/models.json");
+        if (!f.isFile() || !f.canRead()) {
+            zenFree = new java.util.HashMap<>();
+            zenStamp = -1;
+            return;
+        }
         long stamp = f.lastModified() ^ f.length();
-        if (stamp == zenStamp || !f.isFile() || !zenReading.compareAndSet(false, true)) return;
+        if (stamp == zenStamp || !zenReading.compareAndSet(false, true)) return;
         new Thread(() -> {
             java.util.Map<String, Boolean> out = new java.util.HashMap<>();
             try (android.util.JsonReader r = new android.util.JsonReader(new java.io.InputStreamReader(
@@ -76,7 +81,8 @@ final class Models {
                 zenFree = out;
                 zenStamp = stamp;
             } catch (Exception | OutOfMemoryError e) {
-                zenStamp = stamp; // (a file OpenCode is still writing, or one in another shape: the names decide)
+                zenFree = new java.util.HashMap<>();
+                zenStamp = -1;
             } finally {
                 zenReading.set(false);
             }
@@ -359,21 +365,26 @@ final class Models {
         live.remove(key(backend));
     }
 
-    /** An agent's model list as it reported it: JSON [[id, name, efforts?], …]. An empty or broken one changes nothing. */
+    /** An agent's model list as it reported it: JSON [[id, name, efforts?], …]. For OpenCode, an empty or broken list clears the cached list so stale models are never trusted. */
     static void set(String backend, String json) {
+        String k = key(backend);
         try {
             org.json.JSONArray a = new org.json.JSONArray(json);
-            if (a.length() == 0) return;
+            if (a.length() == 0) {
+                if ("opencode".equals(k)) live.remove(k);
+                return;
+            }
             String[][] m = new String[a.length() + 1][];
             m[0] = NONE[0];
             for (int i = 0; i < a.length(); i++) {
                 org.json.JSONArray e = a.getJSONArray(i);
                 m[i + 1] = new String[]{e.getString(0), e.getString(1), e.optString(2, "")};
             }
-            String[][] was = live.put(key(backend), m);
+            String[][] was = live.put(k, m);
             // (a list that changed is told: a chat's picker and the line after an update show it at once)
             if (was == null || !java.util.Arrays.deepEquals(was, m)) Account.changedNow();
         } catch (Exception ignored) {
+            if ("opencode".equals(k)) live.remove(k);
         }
     }
 

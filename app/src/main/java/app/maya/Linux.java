@@ -58,16 +58,45 @@ final class Linux {
         installResumable(c, null);
     }
 
+    /** Optional cancellation hook checked during downloads and cancellable exec calls. */
+    interface CancelCheck {
+        boolean cancelled();
+    }
+
+    /** Holds a running cancellable Process so a network-change callback can stop it immediately. */
+    static final class ProcessHolder {
+        private volatile Process process;
+
+        void set(Process p) {
+            process = p;
+        }
+
+        void kill() {
+            Process p = process;
+            if (p != null) killTree(p);
+        }
+    }
+
     /**
      * Same as {@link #install(Context)} but downloads to a {@code .part} file using HTTP Range
      * so an interrupted download carries on where it stopped, and reports progress if provided.
      */
     static synchronized void installResumable(Context c, Progress progress) throws IOException {
+        installResumable(c, progress, null, null);
+    }
+
+    /**
+     * Same as {@link #installResumable(Context, Progress)} but binds the HTTP download to {@code boundNet}
+     * (when non-null, e.g. Wi-Fi only) and aborts cleanly if {@code cancel} reports true.
+     */
+    static synchronized void installResumable(Context c, Progress progress,
+                                              android.net.Network boundNet,
+                                              CancelCheck cancel) throws IOException {
         if (installed(c)) return;
         File root = root(c); // (what is there stays until the new one is unpacked: a failed download loses nothing)
         File tgz = new File(c.getCacheDir(), "alpine.tar.gz");
         File part = new File(c.getCacheDir(), "alpine.tar.gz.part");
-        downloadResumable(Mirrors.alpine(c) + ALPINE_PATH, part, tgz, progress);
+        downloadResumable(Mirrors.alpine(c) + ALPINE_PATH, part, tgz, progress, boundNet, cancel);
         String sum = sha256(tgz);
         if (!ALPINE_SHA256.equals(sum)) {
             tgz.delete();
@@ -153,7 +182,15 @@ final class Linux {
     }
 
     static String exec(Context c, String shell, int timeoutSec) throws Exception {
+        return execCancellable(c, shell, timeoutSec, null, null);
+    }
+
+    /** Same as {@link #exec} but exposes the running process so callers can stop it immediately (e.g. Wi-Fi dropped). */
+    static String execCancellable(Context c, String shell, int timeoutSec,
+                                  CancelCheck cancel, ProcessHolder holder) throws Exception {
+        if (cancel != null && cancel.cancelled()) throw new IOException("Cancelled");
         Process p = builder(c, "/bin/sh", "-c", shell).start();
+        if (holder != null) holder.set(p);
         p.getOutputStream().close();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Thread reader = new Thread(() -> {
@@ -171,6 +208,7 @@ final class Linux {
         reader.start();
         boolean done = p.waitFor(timeoutSec, TimeUnit.SECONDS);
         if (!done) killTree(p);
+        if (holder != null) holder.set(null);
         if (CUT.get() != null && (!done || p.exitValue() > 128 && p.exitValue() < 160)) CUT.set(true);
         reader.join(2000);
         String text;
@@ -246,9 +284,14 @@ final class Linux {
 
     // ------------------------------------------------------------------ helpers
 
-    private static void downloadResumable(String url, File part, File to, Progress progress) throws IOException {
+    private static void downloadResumable(String url, File part, File to, Progress progress,
+                                          android.net.Network boundNet, CancelCheck cancel) throws IOException {
+        if (cancel != null && cancel.cancelled()) throw new IOException("Download paused for network change");
         long existing = part.isFile() ? part.length() : 0;
-        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        URL u = new URL(url);
+        HttpURLConnection con = boundNet != null
+                ? (HttpURLConnection) boundNet.openConnection(u)
+                : (HttpURLConnection) u.openConnection();
         con.setConnectTimeout(20000);
         con.setReadTimeout(60000);
         String range = EarlyDownload.resumeHeader(existing);
@@ -258,7 +301,7 @@ final class Linux {
             if (code == 416) {
                 con.disconnect();
                 part.delete();
-                downloadResumable(url, part, to, progress);
+                downloadResumable(url, part, to, progress, boundNet, cancel);
                 return;
             }
             if (code != 200 && code != 206) {
@@ -274,6 +317,9 @@ final class Linux {
                 byte[] buf = new byte[64 * 1024];
                 int n;
                 while ((n = in.read(buf)) > 0) {
+                    if (cancel != null && cancel.cancelled()) {
+                        throw new IOException("Download paused for network change");
+                    }
                     out.write(buf, 0, n);
                     read += n;
                     if (progress != null) progress.onProgress(read, total);
