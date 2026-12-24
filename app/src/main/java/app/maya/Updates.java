@@ -9,6 +9,7 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,14 +22,30 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static app.maya.Ui.*;
 
@@ -47,34 +64,106 @@ public final class Updates extends BroadcastReceiver {
     private static final int ID = 3;
     private static final long DAY = 24 * 3600_000L;
 
+    private static final String DOWNLOAD_PREFIX_LOWER = "https://github.com/imbalki/maya/releases/download/";
+    private static final Pattern STABLE_TAG = Pattern.compile("^v?(\\d+\\.\\d+\\.\\d+)$");
+    private static final Pattern SHA256_HEX = Pattern.compile("(?i)(?:sha256:)?([0-9a-f]{64})");
+
     /** The latest release. */
     static final class Release {
-        final String version, notes, apkUrl;
+        final String version, notes, apkUrl, sha256Url, expectedSha256;
 
         Release(String version, String notes, String apkUrl) {
+            this(version, notes, apkUrl, null, null);
+        }
+
+        Release(String version, String notes, String apkUrl, String sha256Url, String expectedSha256) {
             this.version = version;
             this.notes = notes;
             this.apkUrl = apkUrl;
+            this.sha256Url = sha256Url;
+            this.expectedSha256 = expectedSha256;
         }
 
         boolean newer() {
-            return compare(version, BuildInfo.VERSION) > 0;
+            return isStableReleaseTag(version, false, false) && compare(version, BuildInfo.VERSION) > 0;
         }
     }
 
-    /** Asks GitHub (network: call off the main thread). */
+    /** True only for HTTPS download links under this project's official GitHub releases. */
+    static boolean isOfficialDownloadUrl(String url) {
+        if (url == null) return false;
+        String trimmed = url.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith(DOWNLOAD_PREFIX_LOWER)) return false;
+        if (trimmed.contains("..") || trimmed.contains("@") || trimmed.contains("\\")) return false;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char ch = trimmed.charAt(i);
+            if (ch <= 0x20 || ch == 0x7f) return false;
+        }
+        return trimmed.length() > DOWNLOAD_PREFIX_LOWER.length();
+    }
+
+    /** True only for stable release tags (never drafts, prereleases, or alpha/beta/rc/test/dev tags). */
+    static boolean isStableReleaseTag(String tagName, boolean draft, boolean prerelease) {
+        if (draft || prerelease || tagName == null) return false;
+        String trimmed = tagName.trim();
+        return STABLE_TAG.matcher(trimmed).matches();
+    }
+
+    /** Extracts a lowercase 64-hex SHA-256 digest from a checksum file, bare hex, or GitHub digest field. */
+    static String parseSha256(String text) {
+        if (text == null) return null;
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) return null;
+        Matcher m = SHA256_HEX.matcher(trimmed);
+        if (!m.find()) return null;
+        return m.group(1).toLowerCase(Locale.ROOT);
+    }
+
+    /** Constant-time comparison of two 64-hex SHA-256 digests. */
+    static boolean hashesMatch(String expectedHex, String actualHex) {
+        String exp = parseSha256(expectedHex);
+        String act = parseSha256(actualHex);
+        if (exp == null || act == null) return false;
+        return MessageDigest.isEqual(exp.getBytes(StandardCharsets.UTF_8), act.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Fail-closed signer check: both sets must be non-empty and identical. */
+    static boolean signersMatch(Set<String> installedDigests, Set<String> archiveDigests) {
+        if (installedDigests == null || archiveDigests == null) return false;
+        if (installedDigests.isEmpty() || archiveDigests.isEmpty()) return false;
+        return installedDigests.equals(archiveDigests);
+    }
+
+    /** Asks GitHub (network: call off the main thread). Refuses drafts and prereleases. */
     static Release latest() throws Exception {
         JSONObject rel = new JSONObject(get(API));
+        boolean draft = rel.optBoolean("draft", false);
+        boolean prerelease = rel.optBoolean("prerelease", false);
+        String tagName = rel.optString("tag_name");
+        if (!isStableReleaseTag(tagName, draft, prerelease)) {
+            throw new IOException("This release is a draft or test build and won't be offered as an update.");
+        }
         String apk = null;
+        String shaUrl = null;
+        String digest = null;
         JSONArray assets = rel.optJSONArray("assets");
         for (int i = 0; assets != null && i < assets.length(); i++) {
             JSONObject a = assets.getJSONObject(i);
+            String name = a.optString("name");
             String url = a.optString("browser_download_url");
-            if ("maya.apk".equals(a.optString("name")) && url.startsWith(REPO + "/releases/download/")) apk = url;
+            if (!isOfficialDownloadUrl(url)) continue;
+            if ("maya.apk".equals(name)) {
+                apk = url;
+                String rawDigest = a.optString("digest", "");
+                if (!rawDigest.isEmpty()) digest = parseSha256(rawDigest);
+            } else if ("maya.apk.sha256".equals(name)) {
+                shaUrl = url;
+            }
         }
         String notes = rel.optString("body").trim();
         if (notes.length() > 1200) notes = notes.substring(0, 1200) + "…";
-        return new Release(rel.optString("tag_name").replaceFirst("^v", ""), notes, apk);
+        return new Release(tagName.replaceFirst("^v", ""), notes, apk, shaUrl, digest);
     }
 
     /** Result of {@link #install}: the installer is open, or Android's "allow installs" page is (then try again). */
@@ -91,48 +180,249 @@ public final class Updates extends BroadcastReceiver {
     /** What Android's pm said when installing through the helper didn't work (the installer opens then): for the sheet. */
     private static volatile String quietSaid;
 
+    /** One update at a time, from the sheet or from update_maya. Plain Java so it is JVM-tested. */
+    static final class UpdateLock {
+        interface Work {
+            String run();
+        }
+
+        private final java.util.concurrent.atomic.AtomicBoolean running =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        /** Runs work unless an update is running; always frees the lock when work ends or throws. */
+        String run(Work work, String busy) {
+            if (!running.compareAndSet(false, true)) return busy;
+            try {
+                return work.run();
+            } finally {
+                running.set(false);
+            }
+        }
+    }
+
+    private static final UpdateLock UPDATE_LOCK = new UpdateLock();
+
+    /** Update files being downloaded or used right now (never cleaned). */
+    private static final Set<String> inUse = java.util.Collections.synchronizedSet(new HashSet<String>());
+
+    private static final String HANDOVER_PREFS = "maya_update_handovers";
+    private static final String HANDOVER_KEY = "handed.";
+
+    /** The small part of Android's preferences handover bookkeeping needs, so cleanup runs on the JVM. */
+    interface HandoverStore {
+        Map<String, ?> all();
+
+        void put(String key, String value);
+
+        void remove(String key);
+    }
+
+    private static HandoverStore handoverStore(final Context c) {
+        final SharedPreferences sp = c.getSharedPreferences(HANDOVER_PREFS, Context.MODE_PRIVATE);
+        return new HandoverStore() {
+            @Override
+            public Map<String, ?> all() {
+                return sp.getAll();
+            }
+
+            @Override
+            public void put(String key, String value) {
+                sp.edit().putString(key, value).apply();
+            }
+
+            @Override
+            public void remove(String key) {
+                sp.edit().remove(key).apply();
+            }
+        };
+    }
+
     /** {@link #install(Context, Release)}; with user, what went wrong is in the user's language (for the sheet). */
     private static String install(Context c, Release r, boolean user) {
-        if (r.apkUrl == null) return user ? c.getString(R.string.update_error_no_apk) : "The release has no maya.apk yet.";
-        File out = FilesProvider.apkFile(c);
-        try {
-            HttpURLConnection h = (HttpURLConnection) new URL(r.apkUrl).openConnection();
-            h.setConnectTimeout(10000);
-            h.setReadTimeout(60000);
-            try (InputStream in = h.getInputStream(); OutputStream o = new FileOutputStream(out)) {
-                copy(in, o);
-            } finally {
-                h.disconnect();
-            }
-        } catch (IOException e) {
-            return user ? c.getString(R.string.update_error_download, e.getMessage())
-                    : "The download failed (" + e.getMessage() + ").";
+        if (r == null || r.apkUrl == null) {
+            return user ? c.getString(R.string.update_error_no_apk) : "The release has no maya.apk yet.";
         }
-        android.content.pm.PackageInfo pi = c.getPackageManager().getPackageArchiveInfo(out.getPath(), 0);
+        if (!isOfficialDownloadUrl(r.apkUrl)) {
+            return user ? c.getString(R.string.maya_update_error_bad_source)
+                    : "This update didn't come from Maya's official release page, so it wasn't opened.";
+        }
+        if (!isStableReleaseTag(r.version, false, false)) {
+            return user ? c.getString(R.string.maya_update_error_not_stable)
+                    : "This release is a draft or test build and won't be offered as an update.";
+        }
+        String busy = user ? c.getString(R.string.maya_update_error_busy)
+                : "An update is already running. Wait for it to finish, then try again.";
+        return UPDATE_LOCK.run(() -> installRunning(c, r, user), busy);
+    }
+
+    private static String installRunning(Context c, Release r, boolean user) {
+        String id = FilesProvider.newUpdateId();
+        File cache = c.getCacheDir();
+        FilesProvider.updateDir(cache).mkdirs();
+        File out = FilesProvider.updateFile(cache, id);
+        String outName = out.getName();
+        synchronized (inUse) {
+            inUse.add(outName);
+        }
+        try {
+            cleanupOldUpdates(c, out);
+            try {
+                HttpURLConnection h = (HttpURLConnection) new URL(r.apkUrl).openConnection();
+                h.setConnectTimeout(10000);
+                h.setReadTimeout(60000);
+                try (InputStream in = h.getInputStream(); OutputStream o = new FileOutputStream(out)) {
+                    copy(in, o);
+                } finally {
+                    h.disconnect();
+                }
+            } catch (IOException e) {
+                safeDelete(out);
+                return user ? c.getString(R.string.update_error_download, e.getMessage())
+                        : "The download failed (" + e.getMessage() + ").";
+            }
+            boolean needHash = r.expectedSha256 != null || r.sha256Url != null;
+            String expectedHash = r.expectedSha256;
+            if (needHash && expectedHash == null && isOfficialDownloadUrl(r.sha256Url)) {
+                try {
+                    expectedHash = parseSha256(get(r.sha256Url));
+                } catch (IOException e) {
+                    expectedHash = null;
+                }
+            }
+            String err = verifyReady(c, out, needHash, expectedHash, user);
+            if (err != null) {
+                safeDelete(out);
+                return err;
+            }
+            // the user's own tap on Update, and they chose installs without Android's dialog: the helper installs it and
+            // opens Maya again. That only comes back when it didn't install; Android's installer is then the way, as ever.
+            // (an agent's update_maya still opens the installer: its word that the user said yes isn't the user's tap)
+            quietSaid = null;
+            if (user && Prefs.quietInstall(c) && Background.alive(c)) {
+                err = verifyReady(c, out, needHash, expectedHash, user);
+                if (err != null) {
+                    safeDelete(out);
+                    return err;
+                }
+                cancel(c); // (the "update available" notice: Maya is replaced before it could take it down)
+                markHandedOver(c, outName);
+                quietSaid = Background.installSelf(c, out);
+            }
+            if (!c.getPackageManager().canRequestPackageInstalls()) {
+                Background.startOnUserScreen(c, new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return NEEDS_PERMISSION;
+            }
+            err = verifyReady(c, out, needHash, expectedHash, user);
+            if (err != null) {
+                safeDelete(out);
+                return err;
+            }
+            markHandedOver(c, outName);
+            Tools.installerOpened(c, out);
+            Background.startOnUserScreen(c, new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(FilesProvider.updateUri(id), "application/vnd.android.package-archive")
+                    // (CLEAR_TASK: a fresh installer, not the last one left in Recents with this same intent; see Tools.installApk)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            cancel(c);
+            return OPENED;
+        } finally {
+            synchronized (inUse) {
+                inUse.remove(outName);
+            }
+        }
+    }
+
+    /** Cleans older, unused or failed update files at the start of an update, never one in use or still pending. */
+    private static void cleanupOldUpdates(Context c, File keep) {
+        Set<String> busy;
+        synchronized (inUse) {
+            busy = new HashSet<>(inUse);
+        }
+        cleanupOldUpdates(FilesProvider.updateDir(c.getCacheDir()), handoverStore(c), busy, keep,
+                BuildInfo.VERSION, System.currentTimeMillis());
+    }
+
+    /** Plain-Java cleanup, also called directly by JVM tests. Never deletes a file in use, kept, or still handed over. */
+    static void cleanupOldUpdates(File dir, HandoverStore store, Set<String> inUseNow, File keep,
+                                  String currentVersion, long now) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        List<String> names = new ArrayList<>();
+        Map<String, Long> ages = new HashMap<>();
+        for (File f : files) {
+            names.add(f.getName());
+            ages.put(f.getName(), Math.max(0L, now - f.lastModified()));
+        }
+        Map<String, FilesProvider.HandedOver> handed = readHandedOver(store);
+        Set<String> busy = new HashSet<>();
+        if (inUseNow != null) busy.addAll(inUseNow);
+        if (keep != null) busy.add(keep.getName());
+        for (String name : FilesProvider.updateFilesToDelete(names, ages, busy, handed, currentVersion, now)) {
+            //noinspection ResultOfMethodCallIgnored
+            new File(dir, name).delete();
+            forgetHandedOver(store, name);
+        }
+        for (String name : handed.keySet()) {
+            if (!new File(dir, name).exists()) forgetHandedOver(store, name);
+        }
+    }
+
+    /** Remembers that this file was handed to Android's installer or the helper while running this version. */
+    private static void markHandedOver(Context c, String name) {
+        markHandedOver(handoverStore(c), name, BuildInfo.VERSION, System.currentTimeMillis());
+    }
+
+    /** Plain-Java part of {@link #markHandedOver(Context, String)}, also called by JVM tests. */
+    static void markHandedOver(HandoverStore store, String name, String version, long now) {
+        store.put(HANDOVER_KEY + name, version + "\n" + now);
+    }
+
+    private static Map<String, FilesProvider.HandedOver> readHandedOver(HandoverStore store) {
+        Map<String, FilesProvider.HandedOver> out = new HashMap<>();
+        Map<String, ?> all = store.all();
+        for (Map.Entry<String, ?> e : all.entrySet()) {
+            if (!e.getKey().startsWith(HANDOVER_KEY) || !(e.getValue() instanceof String)) continue;
+            String name = e.getKey().substring(HANDOVER_KEY.length());
+            String[] parts = ((String) e.getValue()).split("\n");
+            long at = 0;
+            try {
+                if (parts.length > 1) at = Long.parseLong(parts[1]);
+            } catch (NumberFormatException ignored) {
+            }
+            out.put(name, new FilesProvider.HandedOver(parts.length > 0 ? parts[0] : "", at));
+        }
+        return out;
+    }
+
+    private static void forgetHandedOver(HandoverStore store, String name) {
+        store.remove(HANDOVER_KEY + name);
+    }
+
+    /**
+     * Checksum (when the release supplied one), package, version and signer of this exact file. Called after
+     * download and again immediately before the file is given to the quiet helper or Android's installer.
+     */
+    private static String verifyReady(Context c, File apk, boolean needHash, String expectedHash, boolean user) {
+        if (needHash) {
+            if (!hashesMatch(expectedHash, sha256Hex(apk))) {
+                return user ? c.getString(R.string.maya_update_error_checksum)
+                        : "The downloaded update didn't match its safety checksum, so it wasn't installed.";
+            }
+        }
+        PackageManager pm = c.getPackageManager();
+        PackageInfo pi = pm.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
         if (pi == null || !c.getPackageName().equals(pi.packageName) || pi.getLongVersionCode() <= BuildInfo.VERSION_CODE) {
             return user ? c.getString(R.string.update_error_not_newer)
                     : "The downloaded file isn't a newer Maya, so it wasn't opened.";
         }
-        // the user's own tap on Update, and they chose installs without Android's dialog: the helper installs it and
-        // opens Maya again. That only comes back when it didn't install; Android's installer is then the way, as ever.
-        // (an agent's update_maya still opens the installer: its word that the user said yes isn't the user's tap)
-        quietSaid = null;
-        if (user && Prefs.quietInstall(c) && Background.alive(c)) {
-            cancel(c); // (the "update available" notice: Maya is replaced before it could take it down)
-            quietSaid = Background.installSelf(c, out);
+        Set<String> installed = signerDigests(installedPackageInfo(pm, c.getPackageName()));
+        Set<String> archive = signerDigests(pi);
+        if (!signersMatch(installed, archive)) {
+            return user ? c.getString(R.string.maya_update_error_signature)
+                    : "This update isn't signed with the same Maya key, so it wasn't installed.";
         }
-        if (!c.getPackageManager().canRequestPackageInstalls()) {
-            Background.startOnUserScreen(c, new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            return NEEDS_PERMISSION;
-        }
-        Tools.installerOpened(c, out);
-        Background.startOnUserScreen(c, new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(FilesProvider.apkUri(), "application/vnd.android.package-archive")
-                // (CLEAR_TASK: a fresh installer, not the last one left in Recents with this same intent; see Tools.installApk)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
-        cancel(c);
-        return OPENED;
+        return null;
     }
 
     // ------------------------------------------------------------ daily check
@@ -292,6 +582,63 @@ public final class Updates extends BroadcastReceiver {
         } finally {
             h.disconnect();
         }
+    }
+
+    private static void safeDelete(File f) {
+        if (f != null && f.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+    }
+
+    private static PackageInfo installedPackageInfo(PackageManager pm, String pkg) {
+        try {
+            return pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Set<String> signerDigests(PackageInfo info) {
+        Set<String> out = new HashSet<>();
+        if (info == null) return out;
+        SigningInfo si = info.signingInfo;
+        if (si == null) return out;
+        Signature[] sigs = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+        if (sigs == null) return out;
+        for (Signature sig : sigs) {
+            if (sig == null) continue;
+            String hex = sha256Hex(sig.toByteArray());
+            if (hex != null) out.add(hex);
+        }
+        return out;
+    }
+
+    static String sha256Hex(File f) {
+        if (f == null || !f.isFile()) return null;
+        try (InputStream in = new FileInputStream(f)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            return toHex(md.digest());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            return toHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String toHex(byte[] digest) {
+        StringBuilder sb = new StringBuilder(digest.length * 2);
+        for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b));
+        return sb.toString();
     }
 
     static void copy(InputStream in, OutputStream o) throws IOException {
