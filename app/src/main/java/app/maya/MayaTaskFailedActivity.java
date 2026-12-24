@@ -1,11 +1,18 @@
 package app.maya;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -16,9 +23,17 @@ import android.widget.TextView;
  */
 public class MayaTaskFailedActivity extends Activity {
     static final String EXTRA_CHAT_ID = MayaTaskLogic.EXTRA_CHAT_ID;
+    private static final String KEY_DIALOG_OPEN = "maya_failed_dialog_open";
+    private static final String KEY_DRAFT = "maya_failed_draft";
 
     private String chatId = "";
     private String feedback = "";
+    private boolean chatKnown = false;
+    private boolean knownPrivate = true;
+    private boolean dialogOpen = false;
+    private String draftText = "";
+    private String restoredDraft = null;
+    private AlertDialog activeDialog = null;
     private final MayaTaskLogic.ActionGuard guard = new MayaTaskLogic.ActionGuard();
     private final MayaChats.Listener listener = this::render;
 
@@ -28,7 +43,34 @@ public class MayaTaskFailedActivity extends Activity {
         chatId = MayaTaskLogic.resolveChatId(
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_CHAT_ID),
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.LEGACY_EXTRA_ID));
+        if (savedInstanceState != null) {
+            dialogOpen = savedInstanceState.getBoolean(KEY_DIALOG_OPEN, false);
+            restoredDraft = savedInstanceState.getString(KEY_DRAFT, null);
+        }
+        MayaLook.secureScreen(this, false, false);
         render();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(KEY_DIALOG_OPEN, dialogOpen);
+        if (MayaTaskLogic.draftSavedInSavedState(chatKnown, knownPrivate)) {
+            outState.putString(KEY_DRAFT,
+                    MayaTaskLogic.draftForSavedState(chatKnown, knownPrivate, draftText));
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) {
+            if (activeDialog != null) {
+                activeDialog.dismiss();
+                activeDialog = null;
+            }
+            clearDialogState(true);
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -45,11 +87,16 @@ public class MayaTaskFailedActivity extends Activity {
     }
 
     private void render() {
+        MayaLook.secureScreen(this, false, false);
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 
         MayaChats.TaskInfo info = chatId.isEmpty() ? null : MayaChats.task(this, chatId);
+        chatKnown = info != null;
+        knownPrivate = !chatKnown || info.isPrivate;
+        MayaLook.secureScreen(this, chatKnown, knownPrivate);
         if (info == null) {
+            closeDialogIfOpen();
             LinearLayout content = MayaLook.column(this, 16);
             int padH = MayaLook.dp(this, 20);
             content.setPadding(padH, MayaLook.dp(this, 28), padH, MayaLook.dp(this, 16));
@@ -63,6 +110,15 @@ public class MayaTaskFailedActivity extends Activity {
             setContentView(MayaLook.screen(this, s, content, actions));
             return;
         }
+
+        MayaTaskLogic.Badge badge = MayaTaskLogic.badgeFor(info.state, info.pauseKind,
+                info.waitingCardCount > 0, info.paused, info.running);
+        if (!MayaTaskLogic.showsFailureScreen(badge)) {
+            closeDialogIfOpen();
+            goToTask();
+            return;
+        }
+        updatePrivateDraftForCurrentState();
 
         MayaChats.FailureInfo fail = MayaChats.failure(this, chatId);
         MayaTaskLogic.PlainFailure plain = MayaTaskLogic.plainFailure(fail);
@@ -114,27 +170,30 @@ public class MayaTaskFailedActivity extends Activity {
 
         body.addView(MayaLook.sectionTitle(this, s, getString(R.string.maya_task_did_heading)));
         LinearLayout stepsCard = MayaLook.card(this, s, 10);
-        if (info.stepsDone.isEmpty()) {
+        if (info.stepsDone.isEmpty() && info.stepsFailed.isEmpty()) {
             stepsCard.addView(MayaLook.secondary(this, s, getString(R.string.maya_failed_no_steps)));
         } else {
             for (String step : info.stepsDone) {
                 stepsCard.addView(stepRow(s, 0, step, false));
             }
+            for (String failedStep : info.stepsFailed) {
+                stepsCard.addView(stepRow(s, 2, getString(R.string.maya_task_failed_step, failedStep), false));
+            }
         }
-        stepsCard.addView(stepRow(s, 2, getString(R.string.maya_failed_stopped_step), true));
         body.addView(stepsCard);
+        // The stop is a plain status line of its own, never a recorded step in the list above.
+        TextView stoppedLine = MayaLook.text(this, s, getString(R.string.maya_failed_stopped_step), 17f,
+                700, s.p.ink);
+        stoppedLine.setPadding(MayaLook.dp(this, 4), 0, 0, 0);
+        body.addView(stoppedLine);
 
         content.addView(body);
 
         // Sticky actions bar: Try again + Done, then quiet Details link.
         String lastPrompt = MayaTaskLogic.lastUserMessage(MayaChats.transcript(this, chatId));
-        boolean canTryAgain = plain.interrupted || !lastPrompt.isEmpty();
-
         MayaLook.FlowLayout pair = new MayaLook.FlowLayout(this, MayaLook.dp(this, 10));
-        if (canTryAgain) {
-            pair.addView(MayaLook.mainButton(this, s, getString(R.string.maya_failed_try_again), "refresh",
-                    v -> performTryAgain(plain.interrupted, lastPrompt)));
-        }
+        pair.addView(MayaLook.mainButton(this, s, getString(R.string.maya_failed_try_again), "refresh",
+                v -> onTryAgain(badge, lastPrompt)));
         pair.addView(MayaLook.secondaryButton(this, s, getString(R.string.maya_failed_done), v -> finish()));
 
         View actions = MayaLook.actions(this, s,
@@ -146,6 +205,7 @@ public class MayaTaskFailedActivity extends Activity {
                 }));
 
         setContentView(MayaLook.screen(this, s, content, actions));
+        maybeReopenRetryDialog(s, lastPrompt);
     }
 
     private View stepRow(MayaLook.Style s, int circleKind, String text, boolean bold) {
@@ -158,17 +218,28 @@ public class MayaTaskFailedActivity extends Activity {
         return r;
     }
 
-    private void performTryAgain(boolean interrupted, String lastPrompt) {
+    private void goToTask() {
+        Intent i = new Intent(this, MayaTaskActivity.class);
+        i.putExtra(MayaTaskLogic.EXTRA_CHAT_ID, chatId);
+        startActivity(i);
+        finish();
+    }
+
+    private void onTryAgain(MayaTaskLogic.Badge badge, String lastPrompt) {
+        if (MayaTaskLogic.tryAgainAction(badge) == MayaTaskLogic.TryAgainAction.CONTINUE) {
+            performContinue();
+        } else {
+            showTryAgainMessageBox(lastPrompt, lastPrompt);
+        }
+    }
+
+    private void performContinue() {
         if (!guard.tryAcquire()) return;
         try {
-            MayaChats.SendResult res = interrupted
-                    ? MayaChats.continueTask(this, chatId)
-                    : MayaChats.sendMessage(this, chatId, lastPrompt);
+            MayaChats.SendResult res = MayaChats.continueTask(this, chatId);
             if (res.accepted) {
-                Intent i = new Intent(this, MayaTaskActivity.class);
-                i.putExtra(MayaTaskLogic.EXTRA_CHAT_ID, chatId);
-                startActivity(i);
-                finish();
+                feedback = "";
+                goToTask();
             } else {
                 feedback = MayaTaskLogic.refusalMessage(res.error,
                         getString(R.string.maya_failed_try_again_refused));
@@ -177,5 +248,128 @@ public class MayaTaskFailedActivity extends Activity {
         } finally {
             guard.release();
         }
+    }
+
+    private boolean isPrivateNow() {
+        return !chatKnown || knownPrivate;
+    }
+
+    private String draftKey() {
+        return MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_FAILED, chatId);
+    }
+
+    private void clearDialogState(boolean removePrivateMemory) {
+        dialogOpen = false;
+        draftText = "";
+        restoredDraft = null;
+        if (removePrivateMemory) MayaTaskLogic.PRIVATE_DRAFTS.remove(draftKey());
+    }
+
+    private void closeDialogIfOpen() {
+        AlertDialog dialog = activeDialog;
+        activeDialog = null;
+        if (dialog != null) dialog.dismiss();
+        clearDialogState(true);
+    }
+
+    private void updatePrivateDraftForCurrentState() {
+        if (!dialogOpen) return;
+        String key = draftKey();
+        if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
+        else MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+    }
+
+    private void maybeReopenRetryDialog(MayaLook.Style s, String lastPrompt) {
+        if (activeDialog != null || !MayaTaskLogic.dialogShouldReopen(dialogOpen, chatKnown)) return;
+        String initial = isPrivateNow()
+                ? MayaTaskLogic.PRIVATE_DRAFTS.get(draftKey()) : restoredDraft;
+        restoredDraft = null;
+        if (initial == null) initial = lastPrompt == null ? "" : lastPrompt;
+        showTryAgainMessageBox(lastPrompt, initial);
+    }
+
+    /** FAILED and STOPPED never replay anything: the person edits and sends the request themselves. */
+    private void showTryAgainMessageBox(String lastPrompt, String initialText) {
+        if (activeDialog != null) return;
+        final EditText input = new EditText(this);
+        input.setHint(getString(R.string.maya_task_add_hint));
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinHeight(MayaLook.dp(this, 48));
+        input.setTextSize(17f);
+        int pad = MayaLook.dp(this, 16);
+        input.setPadding(pad, pad, pad, pad);
+        draftText = initialText == null ? "" : initialText;
+        input.setText(draftText);
+        if (input.getText() != null) input.setSelection(input.getText().length());
+        dialogOpen = true;
+        final String key = draftKey();
+        if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
+        input.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                draftText = s == null ? "" : s.toString();
+                if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
+
+        MayaLook.Style s = MayaLook.style(this);
+        LinearLayout box = MayaLook.column(this, 10);
+        int side = MayaLook.dp(this, 4);
+        box.setPadding(side, 0, side, 0);
+        box.addView(MayaLook.text(this, s, getString(R.string.maya_failed_retry_hint), 16f, 400, s.p.sub),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.maya_failed_try_again))
+                .setView(box)
+                .setNegativeButton(getString(R.string.maya_task_add_cancel), null)
+                .setPositiveButton(getString(R.string.maya_task_add_send), null)
+                .create();
+        activeDialog = dialog;
+        dialog.setOnShowListener(d -> {
+            Button send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            send.setOnClickListener(v -> {
+                String text = input.getText() == null ? "" : input.getText().toString().trim();
+                if (text.isEmpty()) {
+                    input.setError(getString(R.string.maya_failed_retry_empty));
+                    return;
+                }
+                if (!guard.tryAcquire()) return;
+                try {
+                    MayaChats.SendResult res = MayaChats.sendMessage(this, chatId, text);
+                    if (res.accepted) {
+                        feedback = "";
+                        dialog.dismiss();
+                        goToTask();
+                    } else {
+                        feedback = MayaTaskLogic.refusalMessage(res.error,
+                                getString(R.string.maya_failed_try_again_refused));
+                        dialog.dismiss();
+                        render();
+                    }
+                } finally {
+                    guard.release();
+                }
+            });
+        });
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+            if (isChangingConfigurations()) return;
+            clearDialogState(true);
+        });
+        dialog.show();
+        MayaLook.secureWindow(dialog.getWindow(), chatKnown, knownPrivate);
     }
 }

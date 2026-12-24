@@ -8,6 +8,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** Pure JVM tests for N5 task-screen logic: state badges, buttons, pause ownership, plain failure words, privacy. */
@@ -136,6 +137,7 @@ public class MayaTaskLogicTest {
                 "c1", "Task", "Stopped", "", "stopped", false, false, 1L));
         assertTrue(stopped.stoppedByUser);
         assertTrue(stopped.headline.toLowerCase().contains("stopped"));
+        assertFalse(stopped.explanation.contains("Nothing else was changed"));
 
         MayaTaskLogic.PlainFailure interrupted = MayaTaskLogic.plainFailure(new MayaChats.FailureInfo(
                 "c1", "Task", "Killed", "", "interrupted", true, true, 1L));
@@ -330,6 +332,91 @@ public class MayaTaskLogicTest {
         assertFalse(unknown.showSeeConversation);
         assertTrue(unknown.showDetails);
         assertFalse(unknown.showOpenWaitingCard);
+    }
+
+    @Test
+    public void secureShieldClearsOnlyForKnownNonPrivateChats() {
+        assertTrue("unknown chat must stay secure", MayaLook.needsSecure(false, false));
+        assertTrue("unknown private must stay secure", MayaLook.needsSecure(false, true));
+        assertTrue("private chat must stay secure", MayaLook.needsSecure(true, true));
+        assertFalse("known non-private chat may clear the shield", MayaLook.needsSecure(true, false));
+    }
+
+    @Test
+    public void draftsSurviveRotationOnlyWhenNonPrivateAndKnown() {
+        // Private chats, unknown chats and deleted chats never write draft text to saved state.
+        assertFalse(MayaTaskLogic.draftSavedInSavedState(true, true));
+        assertFalse(MayaTaskLogic.draftSavedInSavedState(false, false));
+        assertFalse(MayaTaskLogic.draftSavedInSavedState(false, true));
+        assertTrue(MayaTaskLogic.draftSavedInSavedState(true, false));
+
+        assertNull(MayaTaskLogic.draftForSavedState(true, true, "secret draft"));
+        assertNull(MayaTaskLogic.draftForSavedState(false, false, "secret draft"));
+        assertNull(MayaTaskLogic.draftForSavedState(false, true, "secret draft"));
+        assertEquals("hello there", MayaTaskLogic.draftForSavedState(true, false, "hello there"));
+        assertEquals("", MayaTaskLogic.draftForSavedState(true, false, null));
+
+        assertTrue(MayaTaskLogic.dialogShouldReopen(true, true));
+        assertFalse(MayaTaskLogic.dialogShouldReopen(true, false));
+        assertFalse(MayaTaskLogic.dialogShouldReopen(false, true));
+
+        String taskKey = MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TASK, "chat1");
+        assertEquals("task_add|chat1", taskKey);
+        assertTrue(!taskKey.equals(MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TRANSCRIPT, "chat1")));
+        assertTrue(!taskKey.equals(MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_FAILED, "chat1")));
+        assertTrue(!taskKey.equals(MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TASK, "chat2")));
+
+        // In-memory store keeps the private draft only for this process; clearing removes it.
+        MayaTaskLogic.DraftMemory memory = new MayaTaskLogic.DraftMemory();
+        memory.put(taskKey, "my private words");
+        assertTrue(memory.has(taskKey));
+        assertEquals("my private words", memory.get(taskKey));
+        memory.put(taskKey, "");
+        assertFalse(memory.has(taskKey));
+        memory.put(taskKey, "second words");
+        memory.remove(taskKey);
+        assertFalse(memory.has(taskKey));
+        memory.put("a", "1");
+        memory.put("b", "2");
+        assertEquals(2, memory.size());
+        memory.clear();
+        assertEquals(0, memory.size());
+    }
+
+    @Test
+    public void failureScreenAppliesOnlyToFailedStoppedAndInterrupted() {
+        MayaTaskLogic.Badge[] all = MayaTaskLogic.Badge.values();
+        for (MayaTaskLogic.Badge badge : all) {
+            boolean expected = badge == MayaTaskLogic.Badge.FAILED
+                    || badge == MayaTaskLogic.Badge.STOPPED
+                    || badge == MayaTaskLogic.Badge.INTERRUPTED;
+            assertEquals("Failure screen for " + badge, expected, MayaTaskLogic.showsFailureScreen(badge));
+        }
+        // Every TaskState is covered: only genuinely failed, stopped or interrupted goes to TaskFailed.
+        MayaChats.TaskState[] states = {
+                MayaChats.TaskState.IDLE, MayaChats.TaskState.RUNNING, MayaChats.TaskState.WAITING,
+                MayaChats.TaskState.PAUSED, MayaChats.TaskState.PLANNED, MayaChats.TaskState.DONE,
+                MayaChats.TaskState.STOPPED, MayaChats.TaskState.FAILED,
+                MayaChats.TaskState.INTERRUPTED, MayaChats.TaskState.UNKNOWN
+        };
+        for (MayaChats.TaskState state : states) {
+            boolean running = state == MayaChats.TaskState.RUNNING || state == MayaChats.TaskState.WAITING
+                    || state == MayaChats.TaskState.PAUSED;
+            MayaTaskLogic.Badge badge = MayaTaskLogic.badgeFor(state, MayaChats.PauseKind.NONE,
+                    state == MayaChats.TaskState.WAITING, state == MayaChats.TaskState.PAUSED, running);
+            boolean expected = state == MayaChats.TaskState.FAILED || state == MayaChats.TaskState.STOPPED
+                    || state == MayaChats.TaskState.INTERRUPTED;
+            assertEquals("State " + state, expected, MayaTaskLogic.showsFailureScreen(badge));
+        }
+    }
+
+    @Test
+    public void tryAgainContinuesOnlyInterruptedAndEditsMessageOtherwise() {
+        for (MayaTaskLogic.Badge badge : MayaTaskLogic.Badge.values()) {
+            MayaTaskLogic.TryAgainAction expected = badge == MayaTaskLogic.Badge.INTERRUPTED
+                    ? MayaTaskLogic.TryAgainAction.CONTINUE : MayaTaskLogic.TryAgainAction.EDIT_MESSAGE;
+            assertEquals("Try again for " + badge, expected, MayaTaskLogic.tryAgainAction(badge));
+        }
     }
 
     @Test

@@ -3,16 +3,21 @@ package app.maya;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -28,6 +33,8 @@ import java.util.List;
  */
 public class MayaTranscriptActivity extends Activity {
     static final String EXTRA_CHAT_ID = MayaTaskLogic.EXTRA_CHAT_ID;
+    private static final String KEY_DIALOG_OPEN = "maya_transcript_dialog_open";
+    private static final String KEY_DRAFT = "maya_transcript_draft";
 
     private final MayaTaskLogic.ActionGuard guard = new MayaTaskLogic.ActionGuard();
     private final MayaChats.Listener listener = this::refresh;
@@ -41,6 +48,12 @@ public class MayaTranscriptActivity extends Activity {
     private TextView statusView;
     private TextView feedbackView;
     private boolean built = false;
+    private boolean chatKnown = false;
+    private boolean knownPrivate = true;
+    private boolean dialogOpen = false;
+    private String draftText = "";
+    private String restoredDraft = null;
+    private AlertDialog activeDialog = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,8 +61,35 @@ public class MayaTranscriptActivity extends Activity {
         chatId = MayaTaskLogic.resolveChatId(
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_CHAT_ID),
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.LEGACY_EXTRA_ID));
+        if (savedInstanceState != null) {
+            dialogOpen = savedInstanceState.getBoolean(KEY_DIALOG_OPEN, false);
+            restoredDraft = savedInstanceState.getString(KEY_DRAFT, null);
+        }
+        MayaLook.secureScreen(this, false, false);
         buildUi();
         refresh();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(KEY_DIALOG_OPEN, dialogOpen);
+        if (MayaTaskLogic.draftSavedInSavedState(chatKnown, knownPrivate)) {
+            outState.putString(KEY_DRAFT,
+                    MayaTaskLogic.draftForSavedState(chatKnown, knownPrivate, draftText));
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) {
+            if (activeDialog != null) {
+                activeDialog.dismiss();
+                activeDialog = null;
+            }
+            clearDialogState(true);
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -130,7 +170,7 @@ public class MayaTranscriptActivity extends Activity {
 
         View actions = MayaLook.actions(this, style,
                 MayaLook.mainButton(this, style, getString(R.string.maya_transcript_continue), "chat",
-                        v -> showReplyDialog()));
+                        v -> showReplyDialog("")));
         root.addView(actions, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -140,18 +180,24 @@ public class MayaTranscriptActivity extends Activity {
 
     private void refresh() {
         if (!built) return;
+        MayaLook.secureScreen(this, false, false);
         MayaLook.Style current = MayaLook.style(this);
         if (current.dark != style.dark || !current.colour.equals(style.colour)
                 || current.scale != style.scale) {
             buildUi();
         }
         MayaChats.TaskInfo info = chatId.isEmpty() ? null : MayaChats.task(this, chatId);
+        chatKnown = info != null;
+        knownPrivate = !chatKnown || info.isPrivate;
+        MayaLook.secureScreen(this, chatKnown, knownPrivate);
         if (info == null) {
+            closeDialogIfOpen();
             titleView.setText(getString(R.string.maya_task_missing_title));
             statusView.setText(getString(R.string.maya_task_missing_body));
             adapter.setMessages(new ArrayList<>(), false);
             return;
         }
+        updatePrivateDraftForCurrentState();
         titleView.setText(info.title);
         MayaTaskLogic.Badge badge = MayaTaskLogic.badgeFor(
                 info.state, info.pauseKind, info.waitingCardCount > 0, info.paused, info.running);
@@ -179,14 +225,53 @@ public class MayaTranscriptActivity extends Activity {
             visible.add(m);
         }
         adapter.setMessages(visible, advanced);
+        maybeReopenReplyDialog();
     }
 
-    private void showReplyDialog() {
+    private boolean isPrivateNow() {
+        return !chatKnown || knownPrivate;
+    }
+
+    private String draftKey() {
+        return MayaTaskLogic.draftMemoryKey(MayaTaskLogic.DRAFT_SCREEN_TRANSCRIPT, chatId);
+    }
+
+    private void clearDialogState(boolean removePrivateMemory) {
+        dialogOpen = false;
+        draftText = "";
+        restoredDraft = null;
+        if (removePrivateMemory) MayaTaskLogic.PRIVATE_DRAFTS.remove(draftKey());
+    }
+
+    private void closeDialogIfOpen() {
+        AlertDialog dialog = activeDialog;
+        activeDialog = null;
+        if (dialog != null) dialog.dismiss();
+        clearDialogState(true);
+    }
+
+    private void updatePrivateDraftForCurrentState() {
+        if (!dialogOpen) return;
+        String key = draftKey();
+        if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
+        else MayaTaskLogic.PRIVATE_DRAFTS.remove(key);
+    }
+
+    private void maybeReopenReplyDialog() {
+        if (activeDialog != null || !MayaTaskLogic.dialogShouldReopen(dialogOpen, chatKnown)) return;
+        String initial = isPrivateNow()
+                ? MayaTaskLogic.PRIVATE_DRAFTS.get(draftKey()) : restoredDraft;
+        restoredDraft = null;
+        showReplyDialog(initial == null ? "" : initial);
+    }
+
+    private void showReplyDialog(String initialText) {
         if (chatId.isEmpty() || MayaChats.task(this, chatId) == null) {
             feedback = getString(R.string.maya_task_missing_body);
             refresh();
             return;
         }
+        if (activeDialog != null) return;
         final EditText input = new EditText(this);
         input.setHint(getString(R.string.maya_transcript_reply_hint));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -195,32 +280,70 @@ public class MayaTranscriptActivity extends Activity {
         input.setTextSize(17f);
         int pad = MayaLook.dp(this, 16);
         input.setPadding(pad, pad, pad, pad);
+        draftText = initialText == null ? "" : initialText;
+        input.setText(draftText);
+        if (input.getText() != null) input.setSelection(input.getText().length());
+        dialogOpen = true;
+        final String key = draftKey();
+        if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
+        input.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
 
-        new AlertDialog.Builder(this)
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                draftText = s == null ? "" : s.toString();
+                if (isPrivateNow()) MayaTaskLogic.PRIVATE_DRAFTS.put(key, draftText);
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.maya_transcript_continue))
                 .setView(input)
                 .setNegativeButton(getString(R.string.maya_task_add_cancel), null)
-                .setPositiveButton(getString(R.string.maya_task_add_send), (d, w) -> {
-                    String text = input.getText() == null ? "" : input.getText().toString().trim();
-                    if (text.isEmpty()) return;
-                    if (!guard.tryAcquire()) return;
-                    try {
-                        MayaChats.SendResult res = MayaChats.sendMessage(this, chatId, text);
-                        if (res.accepted) {
-                            feedback = "";
-                            Intent i = new Intent(this, MayaTaskActivity.class);
-                            i.putExtra(MayaTaskLogic.EXTRA_CHAT_ID, chatId);
-                            startActivity(i);
-                        } else {
-                            feedback = MayaTaskLogic.refusalMessage(res.error,
-                                    getString(R.string.maya_transcript_send_refused));
-                            refresh();
-                        }
-                    } finally {
-                        guard.release();
+                .setPositiveButton(getString(R.string.maya_task_add_send), null)
+                .create();
+        activeDialog = dialog;
+        dialog.setOnShowListener(d -> {
+            Button send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            send.setOnClickListener(v -> {
+                String text = input.getText() == null ? "" : input.getText().toString().trim();
+                if (text.isEmpty()) {
+                    input.setError(getString(R.string.maya_transcript_reply_empty));
+                    return;
+                }
+                if (!guard.tryAcquire()) return;
+                try {
+                    MayaChats.SendResult res = MayaChats.sendMessage(this, chatId, text);
+                    if (res.accepted) {
+                        feedback = "";
+                        dialog.dismiss();
+                        Intent i = new Intent(this, MayaTaskActivity.class);
+                        i.putExtra(MayaTaskLogic.EXTRA_CHAT_ID, chatId);
+                        startActivity(i);
+                    } else {
+                        feedback = MayaTaskLogic.refusalMessage(res.error,
+                                getString(R.string.maya_transcript_send_refused));
+                        dialog.dismiss();
+                        refresh();
                     }
-                })
-                .show();
+                } finally {
+                    guard.release();
+                }
+            });
+        });
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+            if (isChangingConfigurations()) return;
+            clearDialogState(true);
+        });
+        dialog.show();
+        MayaLook.secureWindow(dialog.getWindow(), chatKnown, knownPrivate);
     }
 
     private String statusLabel(MayaTaskLogic.Badge badge) {
@@ -365,23 +488,41 @@ public class MayaTranscriptActivity extends Activity {
         }
 
         private View bindStep(View convertView, MayaChats.Message m) {
-            TextView tv;
+            StepHolder h;
             if (convertView == null) {
                 LinearLayout row = MayaLook.row(MayaTranscriptActivity.this, 8);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(MayaLook.dp(MayaTranscriptActivity.this, 42), 0, 0, MayaLook.dp(MayaTranscriptActivity.this, 8));
-                row.addView(MayaLook.iconView(MayaTranscriptActivity.this, "route", 18, style.p.sub));
-                tv = MayaLook.secondary(MayaTranscriptActivity.this, style, "");
-                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                row.setTag(tv);
+                h = new StepHolder();
+                h.icon = MayaLook.iconView(MayaTranscriptActivity.this, "route", 18, style.p.sub);
+                row.addView(h.icon);
+                h.tv = MayaLook.secondary(MayaTranscriptActivity.this, style, "");
+                row.addView(h.tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                row.setTag(h);
                 convertView = row;
             } else {
-                tv = (TextView) convertView.getTag();
+                h = (StepHolder) convertView.getTag();
             }
             String line = m.isThought ? getString(R.string.maya_transcript_thought_label) + ": " + m.thoughtText
                     : (m.plainText.isEmpty() ? m.text : m.plainText);
-            tv.setText(line);
+            boolean failed = m.failed && !m.isThought;
+            if (failed) {
+                h.icon.setImageResource(R.drawable.maya_ic_x);
+                h.icon.setImageTintList(ColorStateList.valueOf(style.p.red));
+                h.icon.setContentDescription(getString(R.string.maya_details_step_failed));
+                line = getString(R.string.maya_details_step_failed) + ": " + line;
+            } else {
+                h.icon.setImageResource(R.drawable.maya_ic_route);
+                h.icon.setImageTintList(ColorStateList.valueOf(style.p.sub));
+                h.icon.setContentDescription(null);
+            }
+            h.tv.setText(line);
             return convertView;
+        }
+
+        private final class StepHolder {
+            ImageView icon;
+            TextView tv;
         }
 
         private View bindError(View convertView, MayaChats.Message m) {
