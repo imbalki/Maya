@@ -492,12 +492,13 @@ public class MayaActivityLogicTest {
         List<MayaActivityLogic.SearchRow> rows = MayaActivityLogic.searchRows(
                 ordered, Collections.<String>emptySet());
         assertEquals(3, rows.size());
-        assertEquals(MayaTaskLogic.Badge.DONE, rows.get(0).badge);
-        assertEquals(MayaTaskLogic.Badge.FAILED, rows.get(1).badge);
+        assertEquals(MayaTaskLogic.Badge.FAILED, rows.get(0).badge);
+        assertNotEquals(R.string.maya_activity_status_done, rows.get(0).statusRes);
+        assertEquals(R.string.maya_activity_status_failed, rows.get(0).statusRes);
+        assertEquals(MayaTaskLogic.Badge.STOPPED, rows.get(1).badge);
         assertNotEquals(R.string.maya_activity_status_done, rows.get(1).statusRes);
-        assertEquals(R.string.maya_activity_status_failed, rows.get(1).statusRes);
-        assertEquals(MayaTaskLogic.Badge.STOPPED, rows.get(2).badge);
-        assertNotEquals(R.string.maya_activity_status_done, rows.get(2).statusRes);
+        assertEquals(MayaTaskLogic.Badge.DONE, rows.get(2).badge);
+        assertEquals(R.string.maya_activity_status_done, rows.get(2).statusRes);
 
         // A private hit (should never come from MayaChats.search) is masked too.
         List<MayaActivityLogic.SearchRow> masked = MayaActivityLogic.searchRows(
