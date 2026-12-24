@@ -188,7 +188,11 @@ public final class Updates extends BroadcastReceiver {
             return user ? c.getString(R.string.maya_update_error_not_stable)
                     : "This release is a draft or test build and won't be offered as an update.";
         }
-        File out = FilesProvider.apkFile(c);
+        String id = FilesProvider.newUpdateId();
+        File cache = c.getCacheDir();
+        FilesProvider.updateDir(cache).mkdirs();
+        File out = FilesProvider.updateFile(cache, id);
+        FilesProvider.removeOldUpdates(cache, out);
         try {
             HttpURLConnection h = (HttpURLConnection) new URL(r.apkUrl).openConnection();
             h.setConnectTimeout(10000);
@@ -203,43 +207,30 @@ public final class Updates extends BroadcastReceiver {
             return user ? c.getString(R.string.update_error_download, e.getMessage())
                     : "The download failed (" + e.getMessage() + ").";
         }
-        // Check SHA-256 whenever the release provides one (via asset digest or maya.apk.sha256).
-        if (r.expectedSha256 != null || r.sha256Url != null) {
-            String expected = r.expectedSha256;
-            if (expected == null && isOfficialDownloadUrl(r.sha256Url)) {
-                try {
-                    expected = parseSha256(get(r.sha256Url));
-                } catch (IOException e) {
-                    expected = null;
-                }
-            }
-            String actual = sha256Hex(out);
-            if (!hashesMatch(expected, actual)) {
-                safeDelete(out);
-                return user ? c.getString(R.string.maya_update_error_checksum)
-                        : "The downloaded update didn't match its safety checksum, so it wasn't installed.";
+        boolean needHash = r.expectedSha256 != null || r.sha256Url != null;
+        String expectedHash = r.expectedSha256;
+        if (needHash && expectedHash == null && isOfficialDownloadUrl(r.sha256Url)) {
+            try {
+                expectedHash = parseSha256(get(r.sha256Url));
+            } catch (IOException e) {
+                expectedHash = null;
             }
         }
-        PackageManager pm = c.getPackageManager();
-        PackageInfo pi = pm.getPackageArchiveInfo(out.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
-        if (pi == null || !c.getPackageName().equals(pi.packageName) || pi.getLongVersionCode() <= BuildInfo.VERSION_CODE) {
+        String err = verifyReady(c, out, needHash, expectedHash, user);
+        if (err != null) {
             safeDelete(out);
-            return user ? c.getString(R.string.update_error_not_newer)
-                    : "The downloaded file isn't a newer Maya, so it wasn't opened.";
-        }
-        // Refuse anything not signed with the exact same key before opening the installer or helper.
-        Set<String> installed = signerDigests(installedPackageInfo(pm, c.getPackageName()));
-        Set<String> archive = signerDigests(pi);
-        if (!signersMatch(installed, archive)) {
-            safeDelete(out);
-            return user ? c.getString(R.string.maya_update_error_signature)
-                    : "This update isn't signed with the same Maya key, so it wasn't installed.";
+            return err;
         }
         // the user's own tap on Update, and they chose installs without Android's dialog: the helper installs it and
         // opens Maya again. That only comes back when it didn't install; Android's installer is then the way, as ever.
         // (an agent's update_maya still opens the installer: its word that the user said yes isn't the user's tap)
         quietSaid = null;
         if (user && Prefs.quietInstall(c) && Background.alive(c)) {
+            err = verifyReady(c, out, needHash, expectedHash, user);
+            if (err != null) {
+                safeDelete(out);
+                return err;
+            }
             cancel(c); // (the "update available" notice: Maya is replaced before it could take it down)
             quietSaid = Background.installSelf(c, out);
         }
@@ -248,13 +239,44 @@ public final class Updates extends BroadcastReceiver {
                     Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return NEEDS_PERMISSION;
         }
+        err = verifyReady(c, out, needHash, expectedHash, user);
+        if (err != null) {
+            safeDelete(out);
+            return err;
+        }
         Tools.installerOpened(c, out);
         Background.startOnUserScreen(c, new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(FilesProvider.apkUri(), "application/vnd.android.package-archive")
+                .setDataAndType(FilesProvider.updateUri(id), "application/vnd.android.package-archive")
                 // (CLEAR_TASK: a fresh installer, not the last one left in Recents with this same intent; see Tools.installApk)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
         cancel(c);
         return OPENED;
+    }
+
+    /**
+     * Checksum (when the release supplied one), package, version and signer of this exact file. Called after
+     * download and again immediately before the file is given to the quiet helper or Android's installer.
+     */
+    private static String verifyReady(Context c, File apk, boolean needHash, String expectedHash, boolean user) {
+        if (needHash) {
+            if (!hashesMatch(expectedHash, sha256Hex(apk))) {
+                return user ? c.getString(R.string.maya_update_error_checksum)
+                        : "The downloaded update didn't match its safety checksum, so it wasn't installed.";
+            }
+        }
+        PackageManager pm = c.getPackageManager();
+        PackageInfo pi = pm.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
+        if (pi == null || !c.getPackageName().equals(pi.packageName) || pi.getLongVersionCode() <= BuildInfo.VERSION_CODE) {
+            return user ? c.getString(R.string.update_error_not_newer)
+                    : "The downloaded file isn't a newer Maya, so it wasn't opened.";
+        }
+        Set<String> installed = signerDigests(installedPackageInfo(pm, c.getPackageName()));
+        Set<String> archive = signerDigests(pi);
+        if (!signersMatch(installed, archive)) {
+            return user ? c.getString(R.string.maya_update_error_signature)
+                    : "This update isn't signed with the same Maya key, so it wasn't installed.";
+        }
+        return null;
     }
 
     // ------------------------------------------------------------ daily check

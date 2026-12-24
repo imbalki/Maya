@@ -155,4 +155,72 @@ public class S10ReleaseTest {
     public void signingGuideExists() {
         assertTrue(repoFile("docs/SIGNING.md").length() > 500);
     }
+
+    @Test
+    public void updateIdsAreUniqueHexAndMapToPrivateFiles() throws Exception {
+        String a = FilesProvider.newUpdateId();
+        String b = FilesProvider.newUpdateId();
+        assertEquals(32, a.length());
+        assertTrue(FilesProvider.isUpdateId(a));
+        assertTrue(FilesProvider.isUpdateId(b));
+        assertFalse(a.equals(b));
+        assertFalse(FilesProvider.isUpdateId("install"));
+        assertFalse(FilesProvider.isUpdateId("../install.apk"));
+        assertFalse(FilesProvider.isUpdateId(a.toUpperCase()));
+        File cache = Files.createTempDirectory("maya-s10-cache").toFile();
+        try {
+            File keep = FilesProvider.updateFile(cache, a);
+            assertNotNull(keep);
+            assertEquals(a + ".apk", keep.getName());
+            assertEquals("updates", keep.getParentFile().getName());
+            assertFalse(keep.getName().equals("install.apk"));
+            File other = FilesProvider.updateFile(cache, b);
+            keep.getParentFile().mkdirs();
+            assertTrue(keep.createNewFile());
+            assertTrue(other.createNewFile());
+            File leftover = new File(keep.getParentFile(), "old.apk");
+            assertTrue(leftover.createNewFile());
+            FilesProvider.removeOldUpdates(cache, keep);
+            assertTrue(keep.isFile());
+            assertFalse(other.exists());
+            assertFalse(leftover.exists());
+            assertNull(FilesProvider.updateFile(cache, "install.apk"));
+            assertTrue(new File(cache, "install.apk").getName().equals("install.apk"));
+        } finally {
+            FilesProvider.removeOldUpdates(cache, null);
+            File dir = FilesProvider.updateDir(cache);
+            dir.delete();
+            cache.delete();
+        }
+    }
+
+    @Test
+    public void updatesUsePrivateFileNotSharedInstallApk() throws Exception {
+        String updates = new String(Files.readAllBytes(repoFile("app/src/main/java/app/maya/Updates.java").toPath()),
+                StandardCharsets.UTF_8);
+        assertFalse("Updates must not write the shared install.apk", updates.contains("apkFile"));
+        assertFalse("Updates must not hand the shared apk URI to the installer", updates.contains("apkUri"));
+        assertTrue(updates.contains("updateFile"));
+        assertTrue(updates.contains("updateUri"));
+        assertTrue(updates.contains("verifyReady"));
+        assertTrue(updates.contains("removeOldUpdates"));
+        String tools = new String(Files.readAllBytes(repoFile("app/src/main/java/app/maya/Tools.java").toPath()),
+                StandardCharsets.UTF_8);
+        assertTrue("install_apk keeps FilesProvider.apkFile", tools.contains("FilesProvider.apkFile"));
+        assertTrue("install_apk keeps FilesProvider.apkUri", tools.contains("FilesProvider.apkUri"));
+        String provider = new String(Files.readAllBytes(repoFile("app/src/main/java/app/maya/FilesProvider.java").toPath()),
+                StandardCharsets.UTF_8);
+        assertTrue(provider.contains("install.apk"));
+        assertTrue(provider.contains("/update/"));
+        int firstVerify = updates.indexOf("verifyReady(c, out, needHash, expectedHash, user)");
+        int helper = updates.indexOf("Background.installSelf(c, out)");
+        int installer = updates.indexOf("FilesProvider.updateUri(id)");
+        assertTrue(firstVerify >= 0);
+        assertTrue(helper > firstVerify);
+        int beforeHelper = updates.lastIndexOf("verifyReady(c, out, needHash, expectedHash, user)", helper);
+        int beforeInstaller = updates.lastIndexOf("verifyReady(c, out, needHash, expectedHash, user)", installer);
+        assertTrue("Must re-check the same file just before the quiet helper", beforeHelper >= 0 && beforeHelper < helper);
+        assertTrue("Must re-check the same file just before the installer URI", beforeInstaller >= 0 && beforeInstaller < installer);
+        assertTrue(beforeHelper != firstVerify);
+    }
 }

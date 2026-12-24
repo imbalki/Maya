@@ -41,6 +41,55 @@ public class FilesProvider extends ContentProvider {
         return new File(c.getCacheDir(), "install.apk");
     }
 
+    /** Maya's own update APKs: each download is a new private file, never install.apk. */
+    static File updateDir(File cacheDir) {
+        return new File(cacheDir, "updates");
+    }
+
+    /** 32 lowercase hex chars; a name nobody else uses. */
+    static String newUpdateId() {
+        byte[] r = new byte[16];
+        new java.security.SecureRandom().nextBytes(r);
+        StringBuilder id = new StringBuilder(32);
+        for (byte b : r) id.append(String.format("%02x", b));
+        return id.toString();
+    }
+
+    static boolean isUpdateId(String id) {
+        if (id == null || id.length() != 32) return false;
+        for (int i = 0; i < 32; i++) {
+            char ch = id.charAt(i);
+            if (ch < '0' || (ch > '9' && ch < 'a') || ch > 'f') return false;
+        }
+        return true;
+    }
+
+    static File updateFile(File cacheDir, String id) {
+        return isUpdateId(id) ? new File(updateDir(cacheDir), id + ".apk") : null;
+    }
+
+    static File updateFile(android.content.Context c, String id) {
+        return updateFile(c.getCacheDir(), id);
+    }
+
+    static Uri updateUri(String id) {
+        return Uri.parse("content://" + AUTHORITY + "/update/" + id + "/maya.apk");
+    }
+
+    /** Deletes other update APKs, keeping only this file (or none). */
+    static void removeOldUpdates(File cacheDir, File keep) {
+        File dir = updateDir(cacheDir);
+        File[] old = dir.listFiles();
+        if (old == null) return;
+        String keepName = keep == null ? null : keep.getName();
+        for (File f : old) {
+            if (keepName == null || !keepName.equals(f.getName())) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
+    }
+
     /** A file from Maya's Linux handed to the share sheet (share): a copy, by its name. */
     static File shareFile(android.content.Context c, String name) {
         File dir = new File(c.getCacheDir(), "share");
@@ -110,6 +159,9 @@ public class FilesProvider extends ContentProvider {
         if (p.size() == 1 && "capture".equals(p.get(0))) return captureFile(getContext());
         if (p.size() == 2 && "a".equals(p.get(0))) return Attachments.file(getContext(), p.get(1));
         if (p.size() == 2 && "apk".equals(p.get(0))) return apkFile(getContext());
+        if (p.size() == 3 && "update".equals(p.get(0)) && "maya.apk".equals(p.get(2))) {
+            return updateFile(getContext(), p.get(1));
+        }
         if (p.size() == 2 && "s".equals(p.get(0)) && !p.get(1).contains("..")) { // (only inside steps)
             try {
                 File steps = new File(getContext().getFilesDir(), "steps").getCanonicalFile(), f = new File(steps, p.get(1)).getCanonicalFile();
@@ -202,6 +254,7 @@ public class FilesProvider extends ContentProvider {
         if (f == null) return null;
         MatrixCursor c = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
         String name = f.equals(apkFile(getContext())) ? "app.apk"
+                : f.getParentFile() != null && "updates".equals(f.getParentFile().getName()) ? "maya.apk"
                 : f.getParentFile() != null && "share".equals(f.getParentFile().getName()) ? f.getName()
                 : f.getParentFile() != null && "attachments".equals(f.getParentFile().getName())
                 ? Attachments.name(f.getName()) : "photo.jpg";
