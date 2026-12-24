@@ -204,12 +204,14 @@ final class ScreenDecision {
     }
 
     /**
-     * Right before a press: any difference, or a paying/delete control now, means do not press.
-     * Used by phone taps, Enter, swipes, both Always taps, and browser first click, retry, Enter and dialogs.
+     * Right before a press: any difference means do not press. Paying is refused even when Bound
+     * is unchanged (Maya never pays). A delete that was already a delete when the card was made
+     * goes through once when Bound is the same; a control that has become a delete or a payment
+     * since then is refused.
      */
     static String refuseIfChanged(Bound judged, Bound now, String changed) {
         if (judged == null || now == null) return changed;
-        if (now.pay == Outcome.PERSON || now.deleteAsk) return changed;
+        if (now.pay == Outcome.PERSON) return changed;
         if (!stillTheSame(judged, now)) return changed;
         return null;
     }

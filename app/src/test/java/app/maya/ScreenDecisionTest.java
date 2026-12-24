@@ -493,6 +493,31 @@ public class ScreenDecisionTest {
             assertEquals(path, ScreenDecision.refuseIfChanged(same, draft, path));
             assertEquals(path, ScreenDecision.refuseIfChanged(same, place, path));
         }
+        ScreenDecision.Bound del = new ScreenDecision.Bound("app|Delete", "app", "", "",
+                "Close your account", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, true, true, false, false, false);
+        ScreenDecision.Bound delSame = new ScreenDecision.Bound("app|Delete", "app", "", "",
+                "Close your account", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, true, true, false, false, false);
+        ScreenDecision.Bound becameDel = new ScreenDecision.Bound("app|Send", "app", "Asha", "hi",
+                "chat", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, true, true, false, false, false);
+        ScreenDecision.Bound delBecamePay = new ScreenDecision.Bound("app|Delete", "app", "", "",
+                "Close your account", ScreenDecision.Place.PAYING, ScreenDecision.Outcome.PERSON,
+                true, true, true, true, false, true, true);
+        ScreenDecision.Bound paySame = new ScreenDecision.Bound("app|Pay", "app", "", "",
+                "Pay", ScreenDecision.Place.PAYING, ScreenDecision.Outcome.PERSON,
+                true, true, false, false, false, true, true);
+        for (String path : Arrays.asList(tap, enter, swipe, browser)) {
+            assertNull("approved unchanged delete goes through: " + path,
+                    ScreenDecision.refuseIfChanged(del, delSame, path));
+            assertEquals("ordinary became delete: " + path,
+                    path, ScreenDecision.refuseIfChanged(same, becameDel, path));
+            assertEquals("delete became pay: " + path,
+                    path, ScreenDecision.refuseIfChanged(del, delBecamePay, path));
+            assertEquals("pay always refused: " + path,
+                    path, ScreenDecision.refuseIfChanged(paySame, paySame, path));
+        }
     }
 
     private static int stop(String words, ScreenDecision.Screen s) {
