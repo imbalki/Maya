@@ -76,18 +76,52 @@ public class FilesProvider extends ContentProvider {
         return Uri.parse("content://" + AUTHORITY + "/update/" + id + "/maya.apk");
     }
 
-    /** Deletes other update APKs, keeping only this file (or none). */
-    static void removeOldUpdates(File cacheDir, File keep) {
-        File dir = updateDir(cacheDir);
-        File[] old = dir.listFiles();
-        if (old == null) return;
-        String keepName = keep == null ? null : keep.getName();
-        for (File f : old) {
-            if (keepName == null || !keepName.equals(f.getName())) {
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
-            }
+    /** A file already handed to Android's installer or the background helper, and Maya's version at that time. */
+    static final class HandedOver {
+        final String version;
+        final long at;
+
+        HandedOver(String version, long at) {
+            this.version = version;
+            this.at = at;
         }
+    }
+
+    /** How long a file handed to Android's installer or the helper is kept while Maya's version is unchanged. */
+    static final long HANDOVER_KEEP_MS = 24 * 3600_000L;
+
+    /**
+     * Chooses which files in Maya's updates folder can be deleted now. Plain Java (no Android), so it is tested on
+     * the JVM: names, ages, what is in use right now, and what was handed over.
+     * A file that was handed to Android's installer or the helper is kept until Maya's version has changed or a day
+     * has passed since the handover. Only older, unused or failed files (never a file in use) are deleted.
+     *
+     * @param names        file names in the updates folder
+     * @param agesMs       now minus each file's last-modified time, in milliseconds (fallback when handover time is unknown)
+     * @param inUse        names being downloaded or used by an update right now
+     * @param handedOver   names handed to Android's installer or the helper, with the version and time
+     * @param currentVersion Maya's installed version now
+     * @param now          current time in milliseconds
+     */
+    static java.util.List<String> updateFilesToDelete(java.util.Collection<String> names,
+            java.util.Map<String, Long> agesMs, java.util.Set<String> inUse,
+            java.util.Map<String, HandedOver> handedOver, String currentVersion, long now) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (names == null) return out;
+        for (String name : names) {
+            if (name == null) continue;
+            if (inUse != null && inUse.contains(name)) continue;
+            HandedOver h = handedOver == null ? null : handedOver.get(name);
+            if (h != null) {
+                boolean sameVersion = currentVersion != null && currentVersion.equals(h.version);
+                Long fileAge = agesMs == null ? null : agesMs.get(name);
+                long age = h.at > 0 ? Math.max(0L, now - h.at)
+                        : fileAge != null ? Math.max(0L, fileAge) : Long.MAX_VALUE;
+                if (sameVersion && age < HANDOVER_KEEP_MS) continue; // still pending: keep
+            }
+            out.add(name); // unused, failed, stray, or handed over before a version change or a day ago
+        }
+        return out;
     }
 
     /** A file from Maya's Linux handed to the share sheet (share): a copy, by its name. */

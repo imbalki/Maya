@@ -197,15 +197,37 @@ public class S10ReleaseTest {
             assertTrue(other.createNewFile());
             File leftover = new File(keep.getParentFile(), "old.apk");
             assertTrue(leftover.createNewFile());
-            FilesProvider.removeOldUpdates(cache, keep);
-            assertTrue(keep.isFile());
-            assertFalse(other.exists());
-            assertFalse(leftover.exists());
+            long now = 2_000_000_000_000L;
+            Map<String, Long> ages = new HashMap<>();
+            ages.put(keep.getName(), 1_000L);
+            ages.put(other.getName(), 0L);
+            ages.put(leftover.getName(), 2 * FilesProvider.HANDOVER_KEEP_MS);
+            Map<String, FilesProvider.HandedOver> handed = new HashMap<>();
+            handed.put(keep.getName(), new FilesProvider.HandedOver("2.9.2", now - 60_000L));
+            Set<String> inUse = new HashSet<>(Collections.singletonList(other.getName()));
+            java.util.List<String> delete = FilesProvider.updateFilesToDelete(
+                    Arrays.asList(keep.getName(), other.getName(), leftover.getName()),
+                    ages, inUse, handed, "2.9.2", now);
+            assertFalse("A second update must never remove the first pending file: " + delete,
+                    delete.contains(keep.getName()));
+            assertFalse("A file in use by the current update must stay: " + delete, delete.contains(other.getName()));
+            assertTrue("A stray leftover is cleaned: " + delete, delete.contains(leftover.getName()));
+            assertTrue("Handed-over file goes after Maya's version changed", FilesProvider.updateFilesToDelete(
+                    Collections.singletonList(keep.getName()), ages, Collections.<String>emptySet(), handed, "2.9.3", now)
+                    .contains(keep.getName()));
+            assertTrue("Handed-over file goes after a day", FilesProvider.updateFilesToDelete(
+                    Collections.singletonList(keep.getName()), ages, Collections.<String>emptySet(), handed, "2.9.2",
+                    now + FilesProvider.HANDOVER_KEEP_MS).contains(keep.getName()));
+            assertTrue("An unused failed download is cleaned", FilesProvider.updateFilesToDelete(
+                    Collections.singletonList(other.getName()), ages, Collections.<String>emptySet(),
+                    Collections.<String, FilesProvider.HandedOver>emptyMap(), "2.9.2", now)
+                    .contains(other.getName()));
             assertNull(FilesProvider.updateFile(cache, "install.apk"));
             assertTrue(new File(cache, "install.apk").getName().equals("install.apk"));
         } finally {
-            FilesProvider.removeOldUpdates(cache, null);
             File dir = FilesProvider.updateDir(cache);
+            File[] left = dir.listFiles();
+            if (left != null) for (File f : left) f.delete();
             dir.delete();
             cache.delete();
         }
@@ -220,7 +242,9 @@ public class S10ReleaseTest {
         assertTrue(updates.contains("updateFile"));
         assertTrue(updates.contains("updateUri"));
         assertTrue(updates.contains("verifyReady"));
-        assertTrue(updates.contains("removeOldUpdates"));
+        assertTrue(updates.contains("updateFilesToDelete"));
+        assertTrue("One update at a time", updates.contains("compareAndSet(false, true)"));
+        assertTrue("Second request says an update is already running", updates.contains("maya_update_error_busy"));
         String tools = new String(Files.readAllBytes(repoFile("app/src/main/java/app/maya/Tools.java").toPath()),
                 StandardCharsets.UTF_8);
         assertTrue("install_apk keeps FilesProvider.apkFile", tools.contains("FilesProvider.apkFile"));

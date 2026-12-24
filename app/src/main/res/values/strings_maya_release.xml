@@ -19,4 +19,5 @@
     <string name="maya_update_error_signature">This update isn\'t signed with the same Maya key, so it wasn\'t installed.</string>
     <string name="maya_update_error_bad_source">This update didn\'t come from Maya\'s official release page, so it wasn\'t opened.</string>
     <string name="maya_update_error_not_stable">This release is a draft or test build and won\'t be offered as an update.</string>
+    <string name="maya_update_error_busy">An update is already running. Wait for it to finish, then try again.</string>
 </resources>
