@@ -555,8 +555,6 @@ final class CodexLive {
 
     // ------------------------------------------------- answering a card out loud
 
-    private static final String[] ORDINALS = {"first|1|one|1st", "second|2|two|2nd", "third|3|three|3rd", "fourth|4|four|4th"};
-
     /**
      * The user said something while this chat's approval or question waits (main thread): a clear answer answers it,
      * as a tap on the card would. One check only: {@link VoiceAnswers} decides whether a spoken yes may approve.
@@ -603,28 +601,15 @@ final class CodexLive {
             else tell(AGENT + VoiceAnswers.TAP_PLEASE);
             return true;
         }
-        String w = " " + words.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\p{Punct}¿¡。、！？，]+", " ")
-                .replaceAll("\\s+", " ").trim() + " ";
-        int count = w.trim().isEmpty() ? 0 : w.trim().split(" ").length;
+        String cleaned = VoiceAnswers.clean(words);
+        int count = cleaned.isEmpty() ? 0 : cleaned.split(" ").length;
         if (options != null) {
-            String pick = null;
-            int found = 0;
-            for (int i = 0; i < options.size(); i++) {
-                String o = " " + options.get(i).toLowerCase(java.util.Locale.ROOT).replaceAll("[\\p{Punct}]+", " ")
-                        .replaceAll("\\s+", " ").trim() + " ";
-                boolean named = o.trim().length() > 1 && w.contains(o);
-                boolean ordinal = i < ORDINALS.length && count <= 4
-                        && java.util.regex.Pattern.compile(" (?:" + ORDINALS[i] + ") ").matcher(w).find();
-                if (named || ordinal) {
-                    pick = options.get(i);
-                    found++;
-                }
-            }
-            if (found == 1) {
+            String pick = VoiceAnswers.matchingOption(options, words);
+            if (pick != null) {
                 log("voice picked: " + pick);
                 if (b.pickFromLive(cardId, pick)) tell(AGENT + "Got it: " + pick + ".");
                 else tell(AGENT + "That card isn't waiting any more.");
-            } else if (found == 0 && count >= 2) {
+            } else if (count >= 2) {
                 log("voice answered: " + clip(words, 200));
                 if (b.changeFromLive(cardId, words)) tell(AGENT + "Got it.");
                 else tell(AGENT + "That card isn't waiting any more.");

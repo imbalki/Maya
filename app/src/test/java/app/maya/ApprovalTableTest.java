@@ -168,7 +168,7 @@ public class ApprovalTableTest {
             assertEquals(o.name(), ApprovalRules.AfterAlways.TAP_REQUIRED,
                     ApprovalRules.afterAlways(ApprovalRules.YES_ALWAYS, CardAnswer.Origin.TAP, o));
         }
-        assertEquals(VoiceAnswers.Result.PICK_THIS_TIME,
+        assertEquals(VoiceAnswers.Result.NONE,
                 VoiceAnswers.decide(MayaCards.Action.MESSAGE, CONTACT, "yes always"));
     }
 

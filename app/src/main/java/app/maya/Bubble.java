@@ -3398,14 +3398,11 @@ final class Bubble implements ChatHub.Listener {
                     answerConfirm(card.id, true, CardAnswer.Origin.SPOKEN);
                     return;
                 }
-                String heard = " " + text.toLowerCase(Ui.locale(svc)).replaceAll("[\\p{Punct}¿¡。、，！？]+", " ").replaceAll("\\s+", " ").trim() + " ";
-                if (card.options != null) { // an option by its words, or what was said as the user's own answer
-                    for (String o : card.options) {
-                        String opt = " " + o.toLowerCase(Ui.locale(svc)).replaceAll("[\\p{Punct}]+", " ").replaceAll("\\s+", " ").trim() + " ";
-                        if (opt.trim().length() > 0 && heard.contains(opt)) {
-                            answerOption(card.id, o, CardAnswer.Origin.SPOKEN);
-                            return;
-                        }
+                if (card.options != null) { // an option only when the whole utterance is that option's words
+                    String pick = VoiceAnswers.matchingOption(card.options, text);
+                    if (pick != null) {
+                        answerOption(card.id, pick, CardAnswer.Origin.SPOKEN);
+                        return;
                     }
                     answerOption(card.id, text.trim(), CardAnswer.Origin.SPOKEN);
                     return;

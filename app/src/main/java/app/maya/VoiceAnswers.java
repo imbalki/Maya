@@ -28,56 +28,128 @@ final class VoiceAnswers {
     static final String TAP_PLEASE = "Please tap to confirm";
 
     // TODO(fluent-speaker-check): Hindi & Tamil yes (native + Latin).
-    private static final Pattern YES = Pattern.compile(
-            "(?:^| )(?:yes|yeah|yep|yup|sure|ok|okay|approve|approved|confirm|confirmed|go ahead|do it|"
-                    + "haan|haa|ha|ji|ji haan|ji haanji|"
-                    + "हाँ|हां|जी|जी हाँ|जी हां|"
-                    + "aam|aama|ama|sari|"
-                    + "ஆம்|ஆமா|ஆமாம்|சரி)(?: |$)");
+    private static final String[] YES_PHRASES = {
+            "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "approve", "approved", "confirm", "confirmed",
+            "go ahead", "do it",
+            "haan", "haa", "ha", "ji", "ji haan", "ji haanji",
+            "हाँ", "हां", "जी", "जी हाँ", "जी हां",
+            "aam", "aama", "ama", "sari",
+            "ஆம்", "ஆமா", "ஆமாம்", "சரி"
+    };
 
-    // TODO(fluent-speaker-check): Hindi & Tamil no (native + Latin).
+    // TODO(fluent-speaker-check): Hindi & Tamil "this time" / once (native + Latin).
+    private static final String[] ONCE_PHRASES = {
+            "once", "this time", "just this time", "this once", "just once",
+            "is baar", "is bar", "ek baar", "sirf is baar", "sirf is bar",
+            "इस बार", "इसी बार", "एक बार", "सिर्फ इस बार", "केवल इस बार",
+            "intha murai", "inda murai", "oru murai", "intha thadavai",
+            "இந்த முறை", "இந்த தடவை", "ஒரு முறை"
+    };
+
+    /** One polite word may sit before or after a yes / this-time phrase. */
+    private static final String[] POLITE = {"please", "maya", "ji", "जी"};
+
+    // TODO(fluent-speaker-check): Hindi & Tamil no (native + Latin). A no may stay generous.
     private static final Pattern NO = Pattern.compile(
-            "(?:^| )(?:no|nope|nah|don t|dont|do not|cancel|deny|stop|"
+            "(?:^| )(?:no|nope|nah|not|never|dont|do not|cancel|deny|stop|"
                     + "nahi|nahin|naa|na|mat|"
                     + "नहीं|नही|ना|मत|"
                     + "illai|illa|vendam|vendaam|"
                     + "இல்லை|வேண்டாம்|வேண்டா)(?: |$)");
 
-    // TODO(fluent-speaker-check): Hindi & Tamil "this time" / once (native + Latin).
-    private static final Pattern ONCE = Pattern.compile(
-            "(?:^| )(?:once|this time|just this time|this once|just once|"
-                    + "is baar|is bar|ek baar|sirf is baar|sirf is bar|"
-                    + "इस बार|इसी बार|एक बार|सिर्फ इस बार|केवल इस बार|"
-                    + "intha murai|inda murai|oru murai|intha thadavai|"
-                    + "இந்த முறை|இந்த தடவை|ஒரு முறை)(?: |$)");
+    /** Any negation in the utterance means it is never a yes or a this-time. */
+    private static final Pattern NEGATION = Pattern.compile(
+            "(?:^| )(?:not|no|nope|nah|never|dont|do not|nahi|nahin|naa|na|mat|"
+                    + "नहीं|नही|ना|मत|"
+                    + "illai|illa|vendam|vendaam|"
+                    + "இல்லை|வேண்டாம்|வேண்டா|"
+                    + "but|except|however|lekin|magar|aanaal|aanaalum|"
+                    + "लेकिन|मगर|ஆனால்|ஆனா)(?: |$)");
 
-    /** "yes but change it" is not a yes. */
-    // TODO(fluent-speaker-check): Hindi lekin / Tamil aanaal as "but".
-    private static final Pattern QUALIFIED = Pattern.compile(
-            "(?:yes|yeah|yep|ok|okay|haan|haa|हाँ|हां|aam|aama|ஆம்|ஆமா)\\s+"
-                    + "(?:but|except|however|change|except that|lekin|magar|aanaal|aanaalum|"
-                    + "लेकिन| मगर|ஆனால்|ஆனா)");
+    private static final String[][] ORDINALS = {
+            {"first", "1", "one", "1st", "the first", "the first one"},
+            {"second", "2", "two", "2nd", "the second", "the second one"},
+            {"third", "3", "three", "3rd", "the third", "the third one"},
+            {"fourth", "4", "four", "4th", "the fourth", "the fourth one"}
+    };
 
     static boolean spokenYesAllowed(MayaCards.Action action) {
         return MayaCards.allowsAlways(MayaCards.orUnclear(action));
     }
 
+    /** Lowercase, strip punctuation, collapse spaces. Apostrophes drop so "don't" is "dont". */
+    static String clean(String words) {
+        if (words == null) return "";
+        return words.toLowerCase(Locale.ROOT).replace("'", "").replace("’", "")
+                .replaceAll("[\\p{Punct}¿¡。、！？，]+", " ").replaceAll("\\s+", " ").trim();
+    }
+
+    private static boolean wholePhrase(String cleaned, String[] phrases) {
+        if (cleaned.isEmpty()) return false;
+        for (String p : phrases) {
+            if (cleaned.equals(p)) return true;
+            for (String polite : POLITE) {
+                if (cleaned.equals(polite + " " + p) || cleaned.equals(p + " " + polite)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsPhrase(String cleaned, String[] phrases) {
+        if (cleaned.isEmpty()) return false;
+        String w = " " + cleaned + " ";
+        for (String p : phrases) {
+            if (w.contains(" " + p + " ")) return true;
+        }
+        return false;
+    }
+
     static Heard parse(String words) {
-        if (words == null) return Heard.NONE;
-        String w = " " + words.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}¿¡。、！？，]+", " ")
-                .replaceAll("\\s+", " ").trim() + " ";
-        if (w.trim().isEmpty()) return Heard.NONE;
-        boolean no = NO.matcher(w).find();
-        boolean yes = YES.matcher(w).find();
-        boolean once = ONCE.matcher(w).find();
-        if (no && !yes) return Heard.NO;
-        if (no) return Heard.NOT_A_YES;
-        if (QUALIFIED.matcher(w).find()) return Heard.NOT_A_YES;
-        int count = w.trim().isEmpty() ? 0 : w.trim().split(" ").length;
-        if (yes && count <= 4) return Heard.YES;
-        if (once && count <= 6) return Heard.ONCE;
-        if (yes) return Heard.NOT_A_YES;
+        String cleaned = clean(words);
+        if (cleaned.isEmpty()) return Heard.NONE;
+        String padded = " " + cleaned + " ";
+        boolean negation = NEGATION.matcher(padded).find();
+        boolean no = NO.matcher(padded).find();
+        boolean wholeYes = wholePhrase(cleaned, YES_PHRASES);
+        boolean wholeOnce = wholePhrase(cleaned, ONCE_PHRASES);
+        if (negation) {
+            if (no) return Heard.NO;
+            return Heard.NOT_A_YES;
+        }
+        if (wholeYes) return Heard.YES;
+        if (wholeOnce) return Heard.ONCE;
+        if (no) return Heard.NO;
+        if (containsPhrase(cleaned, YES_PHRASES) || containsPhrase(cleaned, ONCE_PHRASES)) return Heard.NOT_A_YES;
         return Heard.NONE;
+    }
+
+    /**
+     * The option whose words are the whole utterance, or a whole-utterance ordinal (first, 1, …).
+     * Option words inside a sentence never count. Null when none or more than one match.
+     */
+    static String matchingOption(List<String> options, String words) {
+        if (options == null || options.isEmpty()) return null;
+        String cleaned = clean(words);
+        if (cleaned.isEmpty()) return null;
+        String found = null;
+        int n = 0;
+        for (String o : options) {
+            if (o == null) continue;
+            String oc = clean(o);
+            if (oc.isEmpty()) continue;
+            if (cleaned.equals(oc)) {
+                found = o;
+                n++;
+            }
+        }
+        if (n == 1) return found;
+        if (n > 1) return null;
+        for (int i = 0; i < ORDINALS.length && i < options.size(); i++) {
+            for (String ord : ORDINALS[i]) {
+                if (cleaned.equals(ord)) return options.get(i);
+            }
+        }
+        return null;
     }
 
     /**

@@ -114,4 +114,50 @@ public class VoiceAnswersTest {
         assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.MESSAGE, null, "maybe later"));
         assertNull(VoiceAnswers.thisTimeOption(QUESTION));
     }
+
+    @Test
+    public void wholeUtteranceYesOnceAndNeverEmbedded() {
+        assertEquals(VoiceAnswers.Heard.YES, VoiceAnswers.parse("yes"));
+        assertEquals(VoiceAnswers.Heard.YES, VoiceAnswers.parse("yes please"));
+        assertEquals(VoiceAnswers.Heard.YES, VoiceAnswers.parse("please yes"));
+        assertEquals(VoiceAnswers.Heard.YES, VoiceAnswers.parse("yes Maya"));
+        assertEquals(VoiceAnswers.Heard.YES, VoiceAnswers.parse("Maya yes"));
+        assertEquals(VoiceAnswers.Heard.ONCE, VoiceAnswers.parse("this time"));
+        assertEquals(VoiceAnswers.Heard.ONCE, VoiceAnswers.parse("this time please"));
+        assertEquals(VoiceAnswers.Heard.NO, VoiceAnswers.parse("not this time"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("I said yes yesterday"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("yes but change it"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("is it ok"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("ok wait"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("this time last year"));
+        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.MESSAGE, MayaCards.Action.MAIL, MayaCards.Action.CALL)) {
+            assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, CONTACT, "not this time"));
+            assertEquals(a.name(), VoiceAnswers.Result.NONE, VoiceAnswers.decide(a, CONTACT, "I said yes yesterday"));
+            assertEquals(a.name(), VoiceAnswers.Result.NONE, VoiceAnswers.decide(a, CONTACT, "this time last year"));
+            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, CONTACT, "yes please"));
+            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, CONTACT, "this time"));
+        }
+        assertNull(VoiceAnswers.matchingOption(CONTACT, "not this time"));
+        assertNull(VoiceAnswers.matchingOption(CONTACT, "I want this time please send it"));
+        assertEquals("This time", VoiceAnswers.matchingOption(CONTACT, "this time"));
+        assertEquals("This time", VoiceAnswers.matchingOption(CONTACT, "This time"));
+        assertEquals("Always", VoiceAnswers.matchingOption(CONTACT, "Always"));
+        assertEquals("This time", VoiceAnswers.matchingOption(CONTACT, "first"));
+        assertNull(VoiceAnswers.matchingOption(CONTACT, "the first time last year"));
+        // Hindi: negation is never a yes; whole haan / is baar still are.
+        assertEquals(VoiceAnswers.Heard.NO, VoiceAnswers.parse("is baar nahi"));
+        assertEquals(VoiceAnswers.Heard.NO, VoiceAnswers.parse("इस बार नहीं"));
+        assertEquals(VoiceAnswers.Heard.YES, VoiceAnswers.parse("haan"));
+        assertEquals(VoiceAnswers.Heard.YES, VoiceAnswers.parse("haan ji"));
+        assertEquals(VoiceAnswers.Heard.ONCE, VoiceAnswers.parse("is baar"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("kal haan kaha tha"));
+        assertNull(VoiceAnswers.matchingOption(CONTACT, "is baar nahi"));
+        // Tamil: illai never a yes; aam / intha murai whole phrases still are.
+        assertEquals(VoiceAnswers.Heard.NO, VoiceAnswers.parse("intha murai illai"));
+        assertEquals(VoiceAnswers.Heard.NO, VoiceAnswers.parse("இந்த முறை இல்லை"));
+        assertEquals(VoiceAnswers.Heard.YES, VoiceAnswers.parse("aam"));
+        assertEquals(VoiceAnswers.Heard.ONCE, VoiceAnswers.parse("intha murai"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("aam but wait"));
+        assertNull(VoiceAnswers.matchingOption(CONTACT, "intha murai illai"));
+    }
 }
