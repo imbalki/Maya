@@ -778,10 +778,13 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 Models.set("codex", cm.toString());
             }
             org.json.JSONArray om = event.optJSONArray("opencode_models");
-            if (om != null && om.length() > 0) {
+            boolean ocOk = event.optBoolean("opencode_models_ok", om != null && om.length() > 0);
+            if (ocOk && om != null) {
+                // Save even when empty so a successful empty list clears stale cached IDs (Finding 7).
                 Prefs.setOpencodeModels(this, om.toString());
                 Models.set("opencode", om.toString());
             }
+            Models.notifyOpencodePong(ocOk && om != null && om.length() > 0);
             org.json.JSONArray am = event.optJSONArray("agy_models");
             if (am != null && am.length() > 0) {
                 Prefs.setAgyModels(this, am.toString());

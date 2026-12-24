@@ -276,10 +276,18 @@ case "$CMD" in
     ld=$(jq -r '.d' "$D/claude-models" 2>/dev/null)
     cm=$(jq -c '[.models[] | select(.visibility == "list") | [.slug, .display_name, ([.supported_reasoning_levels[]?.effort] | join(","))]]' "$HOME/.codex/models_cache.json" 2>/dev/null)
     # OpenCode's model list (a second or two; a background refresh got killed when the helper exited, so the list
-    # never updated and new free models didn't show). On failure the last good list is kept.
+    # never updated and new free models didn't show). Distinguish a successful empty list (clears stale IDs) from
+    # a failed/skipped ping (keeps old file on disk, reports opencode_models_ok:false).
     # (not while it is being updated: the same for Copilot's and Pi's below)
-    have opencode && npm_settled opencode && timeout 30 opencode models $(oc2 && echo --standalone) >"$D/opencode-models.new" 2>/dev/null \
-      && [ -s "$D/opencode-models.new" ] && mv "$D/opencode-models.new" "$D/opencode-models"
+    oc_ok=false
+    if have opencode && npm_settled opencode; then
+      if timeout 30 opencode models $(oc2 && echo --standalone) >"$D/opencode-models.new" 2>/dev/null; then
+        mv "$D/opencode-models.new" "$D/opencode-models"
+        oc_ok=true
+      else
+        rm -f "$D/opencode-models.new"
+      fi
+    fi
     # Antigravity's models ("id<TAB>name" lines; the list depends on the account's plan)
     if have agy && [ -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ]; then
       timeout 30 agy models >"$D/agy-models.new" 2>/dev/null && grep -q "$(printf '\t')" "$D/agy-models.new" \
@@ -327,9 +335,9 @@ case "$CMD" in
     fi
     hm=$(jq -c 'select(type == "array")' "$D/hermes-models" 2>/dev/null)
     jq -cn --arg s "${agents:-none}" --arg g "${signed:-none}" --argjson v "$HELPER_VERSION" --argjson cm "${cm:-[]}" \
-      --argjson om "${om:-[]}" --argjson am "${am:-[]}" --argjson gm "${gm:-[]}" --argjson pm "${pm:-[]}" --argjson im "${im:-[]}" --argjson lm "${lm:-[]}" --arg ld "${ld:-}" \
+      --argjson om "${om:-[]}" --argjson oc_ok "${oc_ok:-false}" --argjson am "${am:-[]}" --argjson gm "${gm:-[]}" --argjson pm "${pm:-[]}" --argjson im "${im:-[]}" --argjson lm "${lm:-[]}" --arg ld "${ld:-}" \
       --argjson vm "${vm:-[]}" --argjson um "${um:-[]}" --argjson hm "${hm:-[]}" \
-      '{type:"maya_pong",text:$s,signed:$g,helper:$v,claude_models:$lm,claude_default:$ld,codex_models:$cm,opencode_models:$om,agy_models:$am,grok_models:$gm,copilot_models:$pm,pi_models:$im,vibe_models:$vm,muse_models:$um,hermes_models:$hm}' | post
+      '{type:"maya_pong",text:$s,signed:$g,helper:$v,claude_models:$lm,claude_default:$ld,codex_models:$cm,opencode_models:$om,opencode_models_ok:$oc_ok,agy_models:$am,grok_models:$gm,copilot_models:$pm,pi_models:$im,vibe_models:$vm,muse_models:$um,hermes_models:$hm}' | post
     exit 0 ;;
   procs)
     # map every process started by a Maya chat to that chat

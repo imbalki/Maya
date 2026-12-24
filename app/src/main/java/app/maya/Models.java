@@ -126,24 +126,75 @@ final class Models {
         }
     }
 
+    private static final java.util.List<java.util.function.Consumer<Boolean>> PONG_WAITERS =
+            new java.util.ArrayList<>();
+    private static volatile long opencodeListOkAt;
+
+    /** Called by MayaService on every maya_pong with whether OpenCode reported a non-empty list. */
+    static void notifyOpencodePong(boolean hasNonEmptyList) {
+        opencodeListOkAt = hasNonEmptyList ? System.currentTimeMillis() : 0L;
+        java.util.List<java.util.function.Consumer<Boolean>> snap;
+        synchronized (PONG_WAITERS) {
+            if (PONG_WAITERS.isEmpty()) return;
+            snap = new java.util.ArrayList<>(PONG_WAITERS);
+            PONG_WAITERS.clear();
+        }
+        for (java.util.function.Consumer<Boolean> cb : snap) {
+            try {
+                cb.accept(hasNonEmptyList);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Timestamp when OpenCode last reported a non-empty live model list (0 if empty/failed/never). */
+    static long opencodeListOkAt() {
+        return opencodeListOkAt;
+    }
+
     /**
      * Unthrottled refresh for stale/missing free-AI checks (bypasses the 10-minute picker throttle).
-     * Calls {@code onDone} when the ping helper exits (success, failure, or Linux not installed).
+     * Waits for {@code maya_pong} so the caller sees the updated live list, not just helper exit.
      */
     static void refreshNow(android.content.Context c, Runnable onDone) {
+        refreshNow(c, onDone == null ? null : ok -> onDone.run());
+    }
+
+    /** Unthrottled refresh reporting whether OpenCode sent a fresh non-empty list in {@code maya_pong}. */
+    static void refreshNow(android.content.Context c, java.util.function.Consumer<Boolean> onDone) {
         if (c == null || !Linux.installed(c)) {
-            if (onDone != null) onDone.run();
+            if (onDone != null) onDone.accept(false);
             return;
         }
         refreshedAt = System.currentTimeMillis();
         final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
-        final Runnable finish = () -> {
-            if (done.compareAndSet(false, true) && onDone != null) onDone.run();
+        final java.util.function.Consumer<Boolean> finish = ok -> {
+            if (done.compareAndSet(false, true) && onDone != null) onDone.accept(ok);
         };
+        final java.util.function.Consumer<Boolean> pongCb = finish::accept;
+        synchronized (PONG_WAITERS) {
+            PONG_WAITERS.add(pongCb);
+        }
         try {
-            Helper.run(c, code -> finish.run(), "ping");
+            Helper.run(c, code -> {
+                // Brief grace so an already-in-flight maya_pong event on MayaService finishes first.
+                new Thread(() -> {
+                    try {
+                        Thread.sleep(300L);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                    synchronized (PONG_WAITERS) {
+                        PONG_WAITERS.remove(pongCb);
+                    }
+                    finish.accept(false);
+                }, "maya-pong-grace").start();
+            }, "ping");
         } catch (Exception ignored) {
-            finish.run();
+            synchronized (PONG_WAITERS) {
+                PONG_WAITERS.remove(pongCb);
+            }
+            finish.accept(false);
         }
     }
 
