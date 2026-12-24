@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English text for Maya's You and help screens (N4): You, How Maya works, Extra features, About and help, Report a problem, Who gets what. Not translated yet. -->
+<resources>
+    <!-- You -->
+    <string name="maya_you_title">You</string>
+    <string name="maya_you_ready">Maya is ready</string>
+    <string name="maya_you_not_ready">Maya is not ready yet</string>
+    <string name="maya_you_ready_unknown">Status unknown</string>
+    <string name="maya_you_check_sub">Tap to check everything</string>
+    <string name="maya_you_brain">Maya\'s brain</string>
+    <string name="maya_you_brain_free">Free AI, no account</string>
+    <string name="maya_you_brain_not_set_up">Not set up yet. Tap to connect.</string>
+    <string name="maya_you_brain_unknown">Status unknown. Tap to check.</string>
+    <string name="maya_you_how">How Maya works</string>
+    <string name="maya_you_how_sub">Autonomous</string>
+    <string name="maya_you_voice">Voice and language</string>
+    <string name="maya_you_voice_none">Not set yet</string>
+    <string name="maya_you_voice_unknown">Language unknown</string>
+    <string name="maya_you_saved">Saved choices</string>
+    <string name="maya_you_saved_none">No one always OK</string>
+    <string name="maya_you_saved_one">1 person always OK</string>
+    <string name="maya_you_saved_many">%1$d people always OK</string>
+    <string name="maya_you_saved_unknown">Saved choices unknown</string>
+    <string name="maya_you_extras">Extra features</string>
+    <string name="maya_you_extras_auto">Automatic tasks</string>
+    <string name="maya_you_extras_bubble">Bubble</string>
+    <string name="maya_you_extras_look">Look</string>
+    <string name="maya_you_extras_none">Nothing extra on</string>
+    <string name="maya_you_extras_unknown">Status unknown</string>
+    <string name="maya_you_show_how">Show me how</string>
+    <string name="maya_you_about">About and help</string>
+    <string name="maya_you_advanced">Advanced</string>
+    <string name="maya_you_advanced_sub">For developers</string>
+
+    <!-- How Maya works -->
+    <string name="maya_how_title">How Maya works</string>
+    <string name="maya_how_autonomous">Autonomous</string>
+    <string name="maya_how_autonomous_sub">Ask once. Maya does the rest.</string>
+    <string name="maya_how_voice_guided">Voice guided</string>
+    <string name="maya_how_voice_guided_sub">Keep talking. Maya moves the screen as you speak.</string>
+    <string name="maya_how_voice_guided_unavailable">Voice guided cannot work yet.</string>
+    <string name="maya_how_stops">Maya always stops for</string>
+    <string name="maya_how_stop_new_contacts">New contacts</string>
+    <string name="maya_how_stop_deleting">Deleting</string>
+    <string name="maya_how_stop_public_posts">Public posts</string>
+    <string name="maya_how_stop_payment">Payment (you pay yourself)</string>
+    <string name="maya_how_always_note">People you marked Always go through without asking.</string>
+
+    <!-- Extra features -->
+    <string name="maya_extras_title">Extra features</string>
+    <string name="maya_extras_automatic">Automatic tasks</string>
+    <string name="maya_extras_automatic_on">%1$d on</string>
+    <string name="maya_extras_automatic_off">Off</string>
+    <string name="maya_extras_automatic_unknown">Status unknown</string>
+    <string name="maya_extras_bubble">Bubble over apps</string>
+    <string name="maya_extras_bubble_on">On</string>
+    <string name="maya_extras_bubble_off">Off</string>
+    <string name="maya_extras_bubble_unknown">Status unknown</string>
+    <string name="maya_extras_look">Look</string>
+    <string name="maya_extras_look_phone">Follows your phone</string>
+    <string name="maya_extras_look_light">Always light</string>
+    <string name="maya_extras_look_dark">Always dark</string>
+    <string name="maya_extras_look_unknown">Status unknown</string>
+
+    <!-- About and help -->
+    <string name="maya_about_title">About and help</string>
+    <string name="maya_about_help">Help</string>
+    <string name="maya_about_help_sub">Guides and questions</string>
+    <string name="maya_about_help_failed">Couldn\'t open the guide.</string>
+    <string name="maya_about_check">Is everything OK?</string>
+    <string name="maya_about_check_sub">Check Maya</string>
+    <string name="maya_about_report">Report a problem</string>
+    <string name="maya_about_privacy">Who gets what</string>
+    <string name="maya_about_privacy_sub">Your privacy, on one screen</string>
+    <string name="maya_about_updates">Updates</string>
+    <string name="maya_about_updates_checking">Checking for updates…</string>
+    <string name="maya_about_updates_up_to_date">Up to date</string>
+    <string name="maya_about_updates_available">Maya %1$s is available</string>
+    <string name="maya_about_updates_failed">Couldn\'t check for updates</string>
+    <string name="maya_about_updates_unknown">Not checked yet</string>
+    <string name="maya_about_backup">Back up now</string>
+    <string name="maya_about_backup_sub">Saves to Downloads</string>
+    <string name="maya_about_restore">Restore a backup</string>
+    <string name="maya_about_licences">Licences</string>
+    <string name="maya_about_licences_sub">Built on Buddy, open source</string>
+    <string name="maya_about_version">Maya %1$s · %2$s</string>
+    <string name="maya_about_backup_title">Back up now?</string>
+    <string name="maya_about_backup_what">In it: your chats (not incognito chats), chat pictures, Maya\'s face picture, most settings, notification rules, routines, browser settings, skills, the agents\' projects (without build folders) and what the agents keep of each conversation (OpenCode\'s records without its sign-ins).\n\nNot in it: sign-ins and API keys, incognito chats, this phone\'s own tokens and pairing, your saved Always/Never choices for contacts, and the first-run extras (such as the OpenRouter set-up).</string>
+    <string name="maya_about_backup_continue">Continue</string>
+    <string name="maya_about_cancel">Cancel</string>
+    <string name="maya_about_licences_title">Licences</string>
+    <string name="maya_about_licences_buddy">Maya is built on Buddy, an open-source Android app, used under the Apache License, Version 2.0. Third-party components keep their own licences.</string>
+
+    <!-- Report a problem -->
+    <string name="maya_report_title">Report a problem</string>
+    <string name="maya_report_intro_mail">Maya writes a mail for you. You read it and send it.</string>
+    <string name="maya_report_intro_copy">Maya writes a report for you. You read it and copy it.</string>
+    <string name="maya_report_copy_only">No support email is set up yet, so the report can only be copied.</string>
+    <string name="maya_report_heading">All that goes in it</string>
+    <string name="maya_report_checking">Checking Maya…</string>
+    <string name="maya_report_failed">Couldn\'t build the report. Go back and try again.</string>
+    <string name="maya_report_unknown">The report is empty.</string>
+    <string name="maya_report_never_title">Never included</string>
+    <string name="maya_report_never_body">Your chats, your screen, names, numbers, addresses and keys.</string>
+    <string name="maya_report_copied">Copied to clipboard.</string>
+    <string name="maya_report_clip_label">Maya report</string>
+    <string name="maya_report_copy">Copy report</string>
+    <string name="maya_report_open_mail">Open the mail</string>
+    <string name="maya_report_not_now">Not now</string>
+    <string name="maya_report_email_title">Review your report</string>
+    <string name="maya_report_email_intro">This opens your email app with the report below filled in. Nothing is sent until you tap Send there.</string>
+    <string name="maya_report_email_open">Open email app</string>
+    <string name="maya_report_cancel">Cancel</string>
+
+    <!-- Who gets what (the one-screen privacy note) -->
+    <string name="maya_privacy_title">Who gets what</string>
+    <string name="maya_privacy_ai_title">The AI you use</string>
+    <string name="maya_privacy_ai_body">Your request, what you attach, and your screen while Maya works. It goes to the AI in use: OpenCode\'s free one, or your own provider, and the company running the model. Some free models may keep this to improve themselves.</string>
+    <string name="maya_privacy_speech_title">Your speech service</string>
+    <string name="maya_privacy_speech_body">Your voice when you talk to Maya. Your speech service is the phone, OpenRouter or Sarvam. On most phones, the phone\'s own voice sends it to Google.</string>
+    <string name="maya_privacy_downloads_title">GitHub and other download sites</string>
+    <string name="maya_privacy_downloads_body">Requests for updates and downloads, not your chats.</string>
+    <string name="maya_privacy_makers_title">The people who make Maya</string>
+    <string name="maya_privacy_makers_body">Nothing, unless you send a report.</string>
+    <string name="maya_privacy_phone_title">Stays on this phone</string>
+    <string name="maya_privacy_phone_body">Your keys and sign-ins. Maya never types your passwords.</string>
+</resources>
