@@ -41,6 +41,89 @@ public class FilesProvider extends ContentProvider {
         return new File(c.getCacheDir(), "install.apk");
     }
 
+    /** Maya's own update APKs: each download is a new private file, never install.apk. */
+    static File updateDir(File cacheDir) {
+        return new File(cacheDir, "updates");
+    }
+
+    /** 32 lowercase hex chars; a name nobody else uses. */
+    static String newUpdateId() {
+        byte[] r = new byte[16];
+        new java.security.SecureRandom().nextBytes(r);
+        StringBuilder id = new StringBuilder(32);
+        for (byte b : r) id.append(String.format("%02x", b));
+        return id.toString();
+    }
+
+    static boolean isUpdateId(String id) {
+        if (id == null || id.length() != 32) return false;
+        for (int i = 0; i < 32; i++) {
+            char ch = id.charAt(i);
+            if (ch < '0' || (ch > '9' && ch < 'a') || ch > 'f') return false;
+        }
+        return true;
+    }
+
+    static File updateFile(File cacheDir, String id) {
+        return isUpdateId(id) ? new File(updateDir(cacheDir), id + ".apk") : null;
+    }
+
+    static File updateFile(android.content.Context c, String id) {
+        return updateFile(c.getCacheDir(), id);
+    }
+
+    static Uri updateUri(String id) {
+        return Uri.parse("content://" + AUTHORITY + "/update/" + id + "/maya.apk");
+    }
+
+    /** A file already handed to Android's installer or the background helper, and Maya's version at that time. */
+    static final class HandedOver {
+        final String version;
+        final long at;
+
+        HandedOver(String version, long at) {
+            this.version = version;
+            this.at = at;
+        }
+    }
+
+    /** How long a file handed to Android's installer or the helper is kept while Maya's version is unchanged. */
+    static final long HANDOVER_KEEP_MS = 24 * 3600_000L;
+
+    /**
+     * Chooses which files in Maya's updates folder can be deleted now. Plain Java (no Android), so it is tested on
+     * the JVM: names, ages, what is in use right now, and what was handed over.
+     * A file that was handed to Android's installer or the helper is kept until Maya's version has changed or a day
+     * has passed since the handover. Only older, unused or failed files (never a file in use) are deleted.
+     *
+     * @param names        file names in the updates folder
+     * @param agesMs       now minus each file's last-modified time, in milliseconds (fallback when handover time is unknown)
+     * @param inUse        names being downloaded or used by an update right now
+     * @param handedOver   names handed to Android's installer or the helper, with the version and time
+     * @param currentVersion Maya's installed version now
+     * @param now          current time in milliseconds
+     */
+    static java.util.List<String> updateFilesToDelete(java.util.Collection<String> names,
+            java.util.Map<String, Long> agesMs, java.util.Set<String> inUse,
+            java.util.Map<String, HandedOver> handedOver, String currentVersion, long now) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (names == null) return out;
+        for (String name : names) {
+            if (name == null) continue;
+            if (inUse != null && inUse.contains(name)) continue;
+            HandedOver h = handedOver == null ? null : handedOver.get(name);
+            if (h != null) {
+                boolean sameVersion = currentVersion != null && currentVersion.equals(h.version);
+                Long fileAge = agesMs == null ? null : agesMs.get(name);
+                long age = h.at > 0 ? Math.max(0L, now - h.at)
+                        : fileAge != null ? Math.max(0L, fileAge) : Long.MAX_VALUE;
+                if (sameVersion && age < HANDOVER_KEEP_MS) continue; // still pending: keep
+            }
+            out.add(name); // unused, failed, stray, or handed over before a version change or a day ago
+        }
+        return out;
+    }
+
     /** A file from Maya's Linux handed to the share sheet (share): a copy, by its name. */
     static File shareFile(android.content.Context c, String name) {
         File dir = new File(c.getCacheDir(), "share");
@@ -110,6 +193,9 @@ public class FilesProvider extends ContentProvider {
         if (p.size() == 1 && "capture".equals(p.get(0))) return captureFile(getContext());
         if (p.size() == 2 && "a".equals(p.get(0))) return Attachments.file(getContext(), p.get(1));
         if (p.size() == 2 && "apk".equals(p.get(0))) return apkFile(getContext());
+        if (p.size() == 3 && "update".equals(p.get(0)) && "maya.apk".equals(p.get(2))) {
+            return updateFile(getContext(), p.get(1));
+        }
         if (p.size() == 2 && "s".equals(p.get(0)) && !p.get(1).contains("..")) { // (only inside steps)
             try {
                 File steps = new File(getContext().getFilesDir(), "steps").getCanonicalFile(), f = new File(steps, p.get(1)).getCanonicalFile();
@@ -202,6 +288,7 @@ public class FilesProvider extends ContentProvider {
         if (f == null) return null;
         MatrixCursor c = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
         String name = f.equals(apkFile(getContext())) ? "app.apk"
+                : f.getParentFile() != null && "updates".equals(f.getParentFile().getName()) ? "maya.apk"
                 : f.getParentFile() != null && "share".equals(f.getParentFile().getName()) ? f.getName()
                 : f.getParentFile() != null && "attachments".equals(f.getParentFile().getName())
                 ? Attachments.name(f.getName()) : "photo.jpg";

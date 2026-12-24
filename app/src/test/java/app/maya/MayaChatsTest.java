@@ -1,5 +1,9 @@
 package app.maya;
 
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -7,6 +11,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import static org.junit.Assert.*;
 
@@ -178,6 +183,12 @@ public class MayaChatsTest {
         MayaChats.WaitingCard reply = new MayaChats.WaitingCard(
                 MayaChats.CardKind.PENDING_REPLY, "chat1", "Sender", "Draft text", "SMS", false);
         assertFalse(MayaChats.openWaitingCard(null, reply));
+        assertFalse(MayaChats.openWaitingReply(null, reply));
+        assertFalse(MayaChats.openWaitingReply(null, null));
+        MayaChats.WaitingCard approval = new MayaChats.WaitingCard(
+                MayaChats.CardKind.APPROVAL, "chat1", "Sender", "Send?", "SMS", true);
+        assertFalse("Only pending replies go to the waiting-replies screen",
+                MayaChats.openWaitingReply(null, approval));
     }
 
     @Test
@@ -282,6 +293,25 @@ public class MayaChatsTest {
     }
 
     @Test
+    public void activityGateExcludesPrivateAndHiddenChatsFromEveryGroup() {
+        // Running, auto-waiting, finished-with-messages and planned private chats are all excluded.
+        assertFalse(MayaChats.isVisibleInActivity(false, true, false, true, false, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(false, true, false, false, true, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(false, true, false, false, false, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(false, true, false, false, false, false, true));
+        // Hidden child chats (parent set) are excluded from every group too.
+        assertFalse(MayaChats.isVisibleInActivity(true, false, false, true, false, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(true, false, false, false, true, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(true, false, false, false, false, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(true, false, false, false, false, false, true));
+        // Ordinary chats still appear in running, auto-waiting, finished and planned groups.
+        assertTrue(MayaChats.isVisibleInActivity(false, false, false, true, false, false, false));
+        assertTrue(MayaChats.isVisibleInActivity(false, false, false, false, true, false, false));
+        assertTrue(MayaChats.isVisibleInActivity(false, false, false, false, false, true, false));
+        assertTrue(MayaChats.isVisibleInActivity(false, false, false, false, false, false, true));
+    }
+
+    @Test
     public void currentStepAndStepsDoneSkipThoughtsNotesAndPreviousTurns() {
         List<MayaChats.MsgInput> msgs = Arrays.asList(
                 msg(MayaChats.EntryKind.USER, "old turn"),
@@ -296,6 +326,35 @@ public class MayaChatsTest {
         assertEquals("Waiting for your answer", MayaChats.currentStepText(true, true, "Typing", msgs));
         assertEquals("", MayaChats.currentStepText(false, false, "Typing", msgs));
         assertEquals(Collections.singletonList("Opening WhatsApp"), MayaChats.stepsDoneText(msgs));
+    }
+
+    @Test
+    public void failedAndNotDoneStepsNeverCountAsDone() {
+        MayaChats.MsgInput done = step("Opening WhatsApp", false, false, false, "");
+        MayaChats.MsgInput notDone = new MayaChats.MsgInput(MayaChats.EntryKind.STEP, "Tap the send button",
+                false, true, false, false, false, "");
+        MayaChats.MsgInput workFailed = new MayaChats.MsgInput(MayaChats.EntryKind.STEP, "Send the message",
+                false, false, false, false, false, "", true);
+        MayaChats.MsgInput running = step("Typing a message", false, false, true, "");
+        MayaChats.MsgInput thought = step("thinking text", true, false, false, "");
+        MayaChats.MsgInput oldTurn = step("Old step", false, false, false, "");
+        List<MayaChats.MsgInput> msgs = Arrays.asList(
+                msg(MayaChats.EntryKind.USER, "send it"),
+                done, notDone, workFailed, running, thought);
+
+        // A tick means done: only the genuinely finished step is in stepsDone.
+        assertEquals(Collections.singletonList("Opening WhatsApp"), MayaChats.stepsDoneText(msgs));
+        // Failed or not-done steps have their own list for the screens to mark with their own words.
+        assertEquals(Arrays.asList("Tap the send button", "Send the message"),
+                MayaChats.stepsFailedText(msgs));
+
+        List<MayaChats.MsgInput> withOld = Arrays.asList(
+                msg(MayaChats.EntryKind.USER, "first"),
+                oldTurn,
+                msg(MayaChats.EntryKind.USER, "second"),
+                done, notDone);
+        assertEquals(Collections.singletonList("Opening WhatsApp"), MayaChats.stepsDoneText(withOld));
+        assertEquals(Collections.singletonList("Tap the send button"), MayaChats.stepsFailedText(withOld));
     }
 
     @Test
@@ -470,11 +529,15 @@ public class MayaChatsTest {
 
         assertTrue(MayaChats.isPrivateChain("priv", incog, parent));
         assertTrue(MayaChats.isPrivateChain("member", incog, parent));
+        // A helper two levels below the private chat is still private.
         assertTrue(MayaChats.isPrivateChain("helper", incog, parent));
         assertFalse(MayaChats.isPrivateChain("normal", incog, parent));
         assertFalse(MayaChats.isPrivateChain("normalChild", incog, parent));
         assertFalse(MayaChats.isPrivateChain("cycA", incog, parent));
         assertFalse(MayaChats.isPrivateChain(null, incog, parent));
+        // Unknown chat ids are not private in the chain check (screens treat unknown as secure themselves).
+        assertFalse(MayaChats.isPrivateChain("missing", incog, parent));
+        assertFalse(MayaChats.isPrivateChain("", incog, parent));
 
         MayaChats.WaitingCard privCard = MayaChats.makeWaitingCard(
                 MayaChats.CardKind.APPROVAL, "member", "Secret Alice", "Send password 123", "Laptop", true, true);
@@ -585,6 +648,154 @@ public class MayaChatsTest {
             Waiting.removeListener(removedDuringDispatch[0]);
             Waiting.removeListener(survivor);
             Waiting.listener = previous;
+        }
+    }
+
+    @Test
+    public void pendingReplyCountsAsWaitingBeforeStateAndChatIdsAreCollected() {
+        MayaChats.WaitingCard reply = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "c1", "Sender", "Draft", "SMS", false, false, "rule1|SMS|Sender", 10L);
+        MayaChats.WaitingCard privateReply = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "priv", "Sender", "Draft", "SMS", false, true, "rule2|SMS|Sender", 20L);
+        MayaChats.WaitingCard approval = MayaChats.makeWaitingCard(MayaChats.CardKind.APPROVAL,
+                "c3", "Title", "text", "from", true, false);
+        MayaChats.WaitingCard emptyChat = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "  ", "Sender", "Draft", "SMS", false, false, "rule3|SMS|Sender", 30L);
+        Set<String> ids = MayaChats.pendingReplyChats(
+                Arrays.asList(reply, null, privateReply, approval, emptyChat));
+        assertEquals(2, ids.size());
+        assertTrue(ids.contains("c1"));
+        assertTrue(ids.contains("priv"));
+        assertTrue(MayaChats.pendingReplyChats(null).isEmpty());
+
+        // Pending reply plus DONE, FAILED or RUNNING history resolves to WAITING before rows are built.
+        assertEquals(MayaChats.TaskState.WAITING, MayaChats.activitySessionState(false, false, true,
+                false, false, false, "done", true, false));
+        assertEquals(MayaChats.TaskState.WAITING, MayaChats.activitySessionState(false, false, true,
+                false, false, false, "failed", true, false));
+        assertEquals(MayaChats.TaskState.WAITING, MayaChats.activitySessionState(true, false, true,
+                false, false, false, "", true, false));
+        assertEquals(MayaChats.TaskState.WAITING, MayaChats.activitySessionState(false, false, true,
+                true, false, false, "", true, false));
+        // Without a pending reply the same histories stay truthful.
+        assertEquals(MayaChats.TaskState.RUNNING, MayaChats.activitySessionState(true, false, false,
+                false, false, false, "", true, false));
+        assertEquals(MayaChats.TaskState.DONE, MayaChats.activitySessionState(false, false, false,
+                false, false, false, "done", true, false));
+        assertEquals(MayaChats.TaskState.FAILED, MayaChats.activitySessionState(false, false, false,
+                false, false, false, "failed", true, false));
+        assertEquals(MayaChats.TaskState.WAITING, MayaChats.activitySessionState(false, true, false,
+                false, false, false, "done", true, false));
+    }
+
+    @Test
+    public void waitingReplyOpensOnlyWhenTheExactReplyIsStillWaiting() {
+        FakeContext fake = new FakeContext();
+        Waiting.Item live = new Waiting.Item();
+        live.key = "rule1|SMS|Sender";
+        live.pkg = "com.example.sms";
+        live.app = "SMS";
+        live.who = "Sender";
+        live.chat = "c1";
+        live.draft = "On my way";
+        live.at = 500L;
+
+        MayaChats.WaitingCard card = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "c1", "Sender", "On my way", "SMS", false, false, "rule1|SMS|Sender", 500L);
+        assertEquals("rule1|SMS|Sender", card.waitKey);
+        assertEquals(500L, card.waitAt);
+        assertTrue(MayaChats.waitingReplyStillLive(card, live));
+
+        // Live reply: opens Buddy's waiting screen once and never sends or changes anything.
+        assertTrue(MayaChats.openWaitingReplyIfLive(fake, card, live));
+        assertEquals(1, fake.starts);
+        assertNotNull(fake.lastIntent);
+
+        // Removed (sent or skipped): lookup right before opening finds nothing, so nothing opens.
+        fake.reset();
+        assertFalse(MayaChats.openWaitingReply(fake, card));
+        assertEquals(0, fake.starts);
+        assertNull(fake.lastIntent);
+        assertFalse(MayaChats.waitingReplyStillLive(card, null));
+        assertFalse(MayaChats.openWaitingReplyIfLive(fake, card, null));
+        assertEquals(0, fake.starts);
+
+        // Replaced by a newer run in the same conversation: same key, newer time and different draft.
+        Waiting.Item replacement = new Waiting.Item();
+        replacement.key = live.key;
+        replacement.pkg = live.pkg;
+        replacement.app = live.app;
+        replacement.who = live.who;
+        replacement.chat = live.chat;
+        replacement.draft = "See you soon";
+        replacement.at = 900L;
+        assertFalse(MayaChats.waitingReplyStillLive(card, replacement));
+        assertFalse(MayaChats.openWaitingReplyIfLive(fake, card, replacement));
+        assertEquals(0, fake.starts);
+        // Changed draft at the same time or a different key is also not the same reply.
+        Waiting.Item changedDraft = new Waiting.Item();
+        changedDraft.key = live.key;
+        changedDraft.draft = "Different";
+        changedDraft.at = live.at;
+        assertFalse(MayaChats.waitingReplyStillLive(card, changedDraft));
+        Waiting.Item wrongKey = new Waiting.Item();
+        wrongKey.key = "other";
+        wrongKey.draft = live.draft;
+        wrongKey.at = live.at;
+        assertFalse(MayaChats.waitingReplyStillLive(card, wrongKey));
+        // A card built before keys were carried (or an approval card) never opens the waiting screen.
+        MayaChats.WaitingCard keyless = new MayaChats.WaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "c1", "Sender", "On my way", "SMS", false);
+        assertFalse(MayaChats.openWaitingReplyIfLive(fake, keyless, live));
+        assertFalse(MayaChats.openWaitingReply(fake, keyless));
+        assertEquals(0, fake.starts);
+
+        // The replacement's own card opens only against the replacement item.
+        MayaChats.WaitingCard replacedCard = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "c1", "Sender", "See you soon", "SMS", false, false, "rule1|SMS|Sender", 900L);
+        assertFalse(MayaChats.openWaitingReplyIfLive(fake, replacedCard, live));
+        assertTrue(MayaChats.openWaitingReplyIfLive(fake, replacedCard, replacement));
+        assertEquals(1, fake.starts);
+
+        // Private pending reply keeps its redacted row and still checks the hidden draft via the key.
+        MayaChats.WaitingCard privateCard = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "priv", "Sender", "Secret draft", "SMS", false, true, "rule9|SMS|Sender", 700L);
+        Waiting.Item privateLive = new Waiting.Item();
+        privateLive.key = "rule9|SMS|Sender";
+        privateLive.draft = "Secret draft";
+        privateLive.at = 700L;
+        assertEquals(MayaChats.PRIVATE_CARD_TITLE, privateCard.title);
+        assertEquals("", privateCard.text);
+        assertEquals("", privateCard.from);
+        assertEquals("rule9|SMS|Sender", privateCard.waitKey);
+        fake.reset();
+        assertTrue(MayaChats.openWaitingReplyIfLive(fake, privateCard, privateLive));
+        assertEquals(1, fake.starts);
+    }
+
+    /** Minimal non-null Context for JVM tests: only application context and startActivity are used. */
+    private static final class FakeContext extends ContextWrapper {
+        int starts;
+        Intent lastIntent;
+
+        FakeContext() {
+            super(null);
+        }
+
+        void reset() {
+            starts = 0;
+            lastIntent = null;
+        }
+
+        @Override
+        public Context getApplicationContext() {
+            return this;
+        }
+
+        @Override
+        public void startActivity(Intent intent) {
+            starts++;
+            lastIntent = intent;
         }
     }
 

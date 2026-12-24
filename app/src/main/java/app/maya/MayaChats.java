@@ -1,6 +1,8 @@
 package app.maya;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -15,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -129,11 +132,21 @@ final class MayaChats {
         final boolean incognito;
         final long updatedAt;
         final int messageCount;
+        /** True for an incognito chat or any helper/member descending from one (private chain). */
+        final boolean isPrivate;
 
         ChatSummary(String id, String title, String backend, String agentName, String modelName,
                     TaskState state, String lastPreview, boolean running, boolean waiting,
                     boolean unread, boolean pinned, boolean archived, boolean incognito,
                     long updatedAt, int messageCount) {
+            this(id, title, backend, agentName, modelName, state, lastPreview, running, waiting,
+                    unread, pinned, archived, incognito, updatedAt, messageCount, incognito);
+        }
+
+        ChatSummary(String id, String title, String backend, String agentName, String modelName,
+                    TaskState state, String lastPreview, boolean running, boolean waiting,
+                    boolean unread, boolean pinned, boolean archived, boolean incognito,
+                    long updatedAt, int messageCount, boolean isPrivate) {
             this.id = safe(id);
             this.title = safe(title);
             this.backend = safe(backend);
@@ -149,6 +162,7 @@ final class MayaChats {
             this.incognito = incognito;
             this.updatedAt = updatedAt;
             this.messageCount = messageCount;
+            this.isPrivate = isPrivate;
         }
     }
 
@@ -163,6 +177,8 @@ final class MayaChats {
         final boolean interrupted;
         final String currentStep;
         final List<String> stepsDone;
+        /** Failed or not-done recorded steps of the latest turn (never in stepsDone). */
+        final List<String> stepsFailed;
         final int waitingCardCount;
         final String agentName;
         final String modelName;
@@ -170,11 +186,32 @@ final class MayaChats {
         final long elapsedMs;
         final long updatedAt;
         final String failedReason;
+        /** True for an incognito chat or any helper/member descending from one (private chain). */
+        final boolean isPrivate;
 
         TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
                  PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
                  int waitingCardCount, String agentName, String modelName, long startedAt,
                  long elapsedMs, long updatedAt, String failedReason) {
+            this(chatId, title, state, running, paused, pauseKind, interrupted, currentStep, stepsDone,
+                    waitingCardCount, agentName, modelName, startedAt, elapsedMs, updatedAt, failedReason,
+                    false, Collections.<String>emptyList());
+        }
+
+        TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
+                 PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
+                 int waitingCardCount, String agentName, String modelName, long startedAt,
+                 long elapsedMs, long updatedAt, String failedReason, boolean isPrivate) {
+            this(chatId, title, state, running, paused, pauseKind, interrupted, currentStep, stepsDone,
+                    waitingCardCount, agentName, modelName, startedAt, elapsedMs, updatedAt, failedReason,
+                    isPrivate, Collections.<String>emptyList());
+        }
+
+        TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
+                 PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
+                 int waitingCardCount, String agentName, String modelName, long startedAt,
+                 long elapsedMs, long updatedAt, String failedReason, boolean isPrivate,
+                 List<String> stepsFailed) {
             this.chatId = safe(chatId);
             this.title = safe(title);
             this.state = state == null ? TaskState.IDLE : state;
@@ -184,6 +221,7 @@ final class MayaChats {
             this.interrupted = interrupted;
             this.currentStep = safe(currentStep);
             this.stepsDone = unmodifiableCopy(stepsDone);
+            this.stepsFailed = unmodifiableCopy(stepsFailed);
             this.waitingCardCount = waitingCardCount;
             this.agentName = safe(agentName);
             this.modelName = safe(modelName);
@@ -191,6 +229,7 @@ final class MayaChats {
             this.elapsedMs = elapsedMs;
             this.updatedAt = updatedAt;
             this.failedReason = safe(failedReason);
+            this.isPrivate = isPrivate;
         }
     }
 
@@ -321,19 +360,24 @@ final class MayaChats {
         final boolean isPrivate;
         /** Internal bubble lookup text so private cards can still be opened without exposing card text. */
         private final String matchText;
+        /** Key of the Waiting.Item this pending reply came from ("" for bubble cards). */
+        final String waitKey;
+        /** Written-at time of that Waiting.Item, so a replacement with the same key is told apart. */
+        final long waitAt;
 
         WaitingCard(CardKind kind, String chatId, String title, String text, String from,
                     boolean canOpenInBubble) {
-            this(kind, chatId, title, text, from, canOpenInBubble, false, text);
+            this(kind, chatId, title, text, from, canOpenInBubble, false, text, "", 0L);
         }
 
         WaitingCard(CardKind kind, String chatId, String title, String text, String from,
                     boolean canOpenInBubble, boolean isPrivate) {
-            this(kind, chatId, title, text, from, canOpenInBubble, isPrivate, text);
+            this(kind, chatId, title, text, from, canOpenInBubble, isPrivate, text, "", 0L);
         }
 
         private WaitingCard(CardKind kind, String chatId, String title, String text, String from,
-                            boolean canOpenInBubble, boolean isPrivate, String matchText) {
+                            boolean canOpenInBubble, boolean isPrivate, String matchText,
+                            String waitKey, long waitAt) {
             this.kind = kind == null ? CardKind.APPROVAL : kind;
             this.chatId = chatId;
             this.title = safe(title);
@@ -342,6 +386,25 @@ final class MayaChats {
             this.canOpenInBubble = canOpenInBubble;
             this.isPrivate = isPrivate;
             this.matchText = safe(matchText);
+            this.waitKey = safe(waitKey);
+            this.waitAt = waitAt;
+        }
+
+        /**
+         * Full identity for row diffing: visible fields, the non-displayed bubble lookup text
+         * (so two redacted private cards from different prompts are not equal) and the Waiting.Item
+         * key/time (so a replaced pending reply is not equal to the old one). Nothing here is shown.
+         */
+        boolean sameIdentity(WaitingCard b) {
+            if (this == b) return true;
+            if (b == null) return false;
+            return kind == b.kind && safe(chatId).equals(safe(b.chatId))
+                    && safe(title).equals(safe(b.title))
+                    && safe(text).equals(safe(b.text))
+                    && safe(from).equals(safe(b.from))
+                    && canOpenInBubble == b.canOpenInBubble && isPrivate == b.isPrivate
+                    && matchText.equals(b.matchText)
+                    && waitKey.equals(b.waitKey) && waitAt == b.waitAt;
         }
     }
 
@@ -509,6 +572,8 @@ final class MayaChats {
         final String text;
         final boolean cut;
         final boolean notDone;
+        /** True for a failed or not-done step (m.notDone or work.failed). */
+        final boolean failed;
         final boolean isThought;
         final boolean isNoteLine;
         final boolean stepRunning;
@@ -516,10 +581,16 @@ final class MayaChats {
 
         MsgInput(EntryKind kind, String text, boolean cut, boolean notDone, boolean isThought,
                  boolean isNoteLine, boolean stepRunning, String ranEnd) {
+            this(kind, text, cut, notDone, isThought, isNoteLine, stepRunning, ranEnd, notDone);
+        }
+
+        MsgInput(EntryKind kind, String text, boolean cut, boolean notDone, boolean isThought,
+                 boolean isNoteLine, boolean stepRunning, String ranEnd, boolean failed) {
             this.kind = kind == null ? EntryKind.NOTE : kind;
             this.text = safe(text);
             this.cut = cut;
             this.notDone = notDone;
+            this.failed = failed || notDone;
             this.isThought = isThought;
             this.isNoteLine = isNoteLine;
             this.stepRunning = stepRunning;
@@ -562,6 +633,17 @@ final class MayaChats {
                                     boolean hasPlan) {
         if (hasParent || incognito) return false;
         return running || autoWaiting || hasPlan || (!archived && hasMessages);
+    }
+
+    /**
+     * Gate every session row passes before {@link #activity} may add it to running, waiting,
+     * finished or planned groups: never incognito (or a private chain) and never a hidden child.
+     * Any thread.
+     */
+    static boolean isVisibleInActivity(boolean hasParent, boolean incognito, boolean archived,
+                                       boolean running, boolean autoWaiting, boolean hasMessages,
+                                       boolean hasPlan) {
+        return isVisibleInLists(hasParent, incognito, archived, running, autoWaiting, hasMessages, hasPlan);
     }
 
     /** Shared visibility rule for Search: never incognito, hidden child chats or empty chats. Any thread. */
@@ -658,10 +740,20 @@ final class MayaChats {
     /** Builds a WaitingCard, stripping title, text and sender/from for incognito chats while keeping bubble lookup. */
     static WaitingCard makeWaitingCard(CardKind kind, String chatId, String title, String text, String from,
                                        boolean canOpenInBubble, boolean isPrivate) {
+        return makeWaitingCard(kind, chatId, title, text, from, canOpenInBubble, isPrivate, "", 0L);
+    }
+
+    /**
+     * Same, carrying the Waiting.Item key and written-at time for a pending notification reply so the row
+     * can tell whether that exact reply is still waiting before it opens the waiting screen.
+     */
+    static WaitingCard makeWaitingCard(CardKind kind, String chatId, String title, String text, String from,
+                                       boolean canOpenInBubble, boolean isPrivate, String waitKey, long waitAt) {
         if (isPrivate) {
-            return new WaitingCard(kind, chatId, PRIVATE_CARD_TITLE, "", "", canOpenInBubble, true, text);
+            return new WaitingCard(kind, chatId, PRIVATE_CARD_TITLE, "", "", canOpenInBubble, true, text,
+                    waitKey, waitAt);
         }
-        return new WaitingCard(kind, chatId, title, text, from, canOpenInBubble, false, text);
+        return new WaitingCard(kind, chatId, title, text, from, canOpenInBubble, false, text, waitKey, waitAt);
     }
 
     /** Extracts the chat id prefix from a step ref ("chat/run/w1.json"), or null if invalid. Any thread. */
@@ -847,7 +939,7 @@ final class MayaChats {
         return "";
     }
 
-    /** Finished step lines for the latest turn (oldest first), skipping thoughts and note markers. Any thread. */
+    /** Finished step lines for the latest turn (oldest first), skipping thoughts, notes, running and failed steps. Any thread. */
     static List<String> stepsDoneText(List<MsgInput> messages) {
         if (messages == null || messages.isEmpty()) return Collections.emptyList();
         int start = 0;
@@ -861,7 +953,30 @@ final class MayaChats {
         List<String> out = new ArrayList<>();
         for (int i = start; i < messages.size(); i++) {
             MsgInput m = messages.get(i);
-            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning) continue;
+            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning
+                    || m.failed) continue;
+            String line = PlainWords.line(m.text).trim();
+            if (!line.isEmpty()) out.add(line);
+        }
+        return out;
+    }
+
+    /** Failed or not-done step lines for the latest turn (oldest first), skipping thoughts, notes and running steps. Any thread. */
+    static List<String> stepsFailedText(List<MsgInput> messages) {
+        if (messages == null || messages.isEmpty()) return Collections.emptyList();
+        int start = 0;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MsgInput m = messages.get(i);
+            if (m != null && m.kind == EntryKind.USER) {
+                start = i + 1;
+                break;
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (int i = start; i < messages.size(); i++) {
+            MsgInput m = messages.get(i);
+            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning
+                    || !m.failed) continue;
             String line = PlainWords.line(m.text).trim();
             if (!line.isEmpty()) out.add(line);
         }
@@ -1131,7 +1246,8 @@ final class MayaChats {
             if (it == null) continue;
             boolean priv = isPrivateChat(h, it.chat);
             String title = safe(it.who).isEmpty() ? safeString(app, R.string.waiting_title) : it.who;
-            out.add(makeWaitingCard(CardKind.PENDING_REPLY, it.chat, title, safe(it.draft), safe(it.app), false, priv));
+            out.add(makeWaitingCard(CardKind.PENDING_REPLY, it.chat, title, safe(it.draft), safe(it.app), false, priv,
+                    safe(it.key), it.at));
         }
         return Collections.unmodifiableList(out);
     }
@@ -1171,6 +1287,53 @@ final class MayaChats {
         bubble.bringForward(card.chatId, targetText);
         bubble.expand();
         return true;
+    }
+
+    /**
+     * Opens Buddy's own WaitingActivity screen for pending notification replies (see {@link Waiting}).
+     * That screen lets the person edit, skip or send each reply themselves; this call only opens it and
+     * never sends, approves or changes anything. The card's reply is looked up in Waiting right before
+     * launching; if it was sent, skipped or replaced since the row was built, nothing opens and this
+     * returns false so the caller can show the plain unavailable message and refresh its rows.
+     * Returns false for any other card kind or if the screen cannot be opened. Main thread.
+     */
+    static boolean openWaitingReply(Context context, WaitingCard card) {
+        if (context == null || card == null || card.kind != CardKind.PENDING_REPLY) return false;
+        Context app = context.getApplicationContext();
+        if (app == null) return false;
+        String key = safe(card.waitKey);
+        Waiting.Item live = key.isEmpty() ? null : Waiting.find(app, key);
+        return openWaitingReplyIfLive(context, card, live);
+    }
+
+    /**
+     * Launches the waiting screen only when {@code live} is the exact reply the card was built from
+     * (same key, written-at time and draft). Never sends or mutates anything.
+     */
+    static boolean openWaitingReplyIfLive(Context context, WaitingCard card, Waiting.Item live) {
+        if (context == null || card == null || card.kind != CardKind.PENDING_REPLY) return false;
+        if (!waitingReplyStillLive(card, live)) return false;
+        try {
+            Intent intent = new Intent(context, WaitingActivity.class);
+            if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Pure decision for a pending-reply row: the looked-up Waiting.Item must be the same conversation
+     * key, written at the same time and carrying the same draft as the card. A removed item (null) or
+     * a replacement from a newer run fails.
+     */
+    static boolean waitingReplyStillLive(WaitingCard card, Waiting.Item live) {
+        if (card == null || live == null || card.kind != CardKind.PENDING_REPLY) return false;
+        String key = safe(card.waitKey);
+        if (key.isEmpty() || !key.equals(safe(live.key))) return false;
+        if (live.at != card.waitAt) return false;
+        return safe(live.draft).equals(safe(card.matchText));
     }
 
     // ------------------------------------------------------------------ Chats & sending (main thread)
@@ -1215,9 +1378,9 @@ final class MayaChats {
             });
         }
         List<ChatSummary> out = new ArrayList<>(working.size() + pinned.size() + recent.size());
-        for (Sessions.Session s : working) out.add(toSummary(s, bubble, paused));
-        for (Sessions.Session s : pinned) out.add(toSummary(s, bubble, paused));
-        for (Sessions.Session s : recent) out.add(toSummary(s, bubble, paused));
+        for (Sessions.Session s : working) out.add(toSummary(h, s, bubble, paused));
+        for (Sessions.Session s : pinned) out.add(toSummary(h, s, bubble, paused));
+        for (Sessions.Session s : recent) out.add(toSummary(h, s, bubble, paused));
         return Collections.unmodifiableList(out);
     }
 
@@ -1233,7 +1396,7 @@ final class MayaChats {
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
         if (s == null) return null;
-        return toSummary(s, bubble(), isPaused(context));
+        return toSummary(h, s, bubble(), isPaused(context));
     }
 
     /**
@@ -1514,6 +1677,7 @@ final class MayaChats {
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
         if (s == null || s.messages.isEmpty()) return Collections.emptyList();
+        boolean privateChain = isPrivateChat(h, chatId);
         List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
         Set<Sessions.Msg> noteLines = noteLinesOf(msgs);
         List<StepDetail> out = new ArrayList<>();
@@ -1524,7 +1688,8 @@ final class MayaChats {
             String title = w != null ? safe(w.title()) : PlainWords.line(safe(m.text));
             String result = w != null ? safe(w.sub) : "";
             String plain = w != null ? PlainWords.step(w.tool, title, result).english() : title;
-            File pic = w == null ? null : w.pictureFile();
+            // Never look up a step picture for an incognito chat or a private descendant chain.
+            File pic = w == null || privateChain ? null : w.pictureFile();
             out.add(new StepDetail(i, w == null ? "" : safe(w.tool), title, plain, result,
                     m.notDone || (w != null && w.failed), w != null && w.running,
                     w == null ? -1 : w.ms, w == null ? "" : safe(w.file),
@@ -1673,6 +1838,29 @@ final class MayaChats {
                 "Stopped before finishing.");
     }
 
+    /** Chat ids that have a pending notification reply (Waiting.Item) among the waiting cards. */
+    static Set<String> pendingReplyChats(List<WaitingCard> cards) {
+        Set<String> out = new HashSet<>();
+        if (cards == null) return out;
+        for (WaitingCard card : cards) {
+            if (card == null || card.kind != CardKind.PENDING_REPLY) continue;
+            String chatId = safe(card.chatId).trim();
+            if (!chatId.isEmpty()) out.add(chatId);
+        }
+        return out;
+    }
+
+    /**
+     * Activity state for one chat. A pending notification reply counts as waiting here, like a bubble
+     * card, so DONE/FAILED history or a running flag for that chat still resolves to WAITING.
+     */
+    static TaskState activitySessionState(boolean running, boolean bubbleWaiting, boolean pendingReply,
+                                          boolean autoWaiting, boolean servicePaused, boolean interrupted,
+                                          String outcome, boolean hasMessages, boolean hasPlan) {
+        return resolveTaskState(running, bubbleWaiting || pendingReply, autoWaiting, servicePaused,
+                interrupted, outcome, hasMessages, hasPlan);
+    }
+
     /** Returns grouped and sorted running, waiting, done and planned items. Main thread. */
     static ActivityFeed activity(Context context) {
         if (context == null) {
@@ -1698,25 +1886,31 @@ final class MayaChats {
         List<ActivityItem> done = new ArrayList<>();
         List<ActivityItem> planned = new ArrayList<>();
 
-        for (WaitingCard card : waitingCards(app)) {
+        List<WaitingCard> waitCards = waitingCards(app);
+        for (WaitingCard card : waitCards) {
             waiting.add(new ActivityItem(ActivityKind.WAITING, card.chatId, card.title, card.text,
                     TaskState.WAITING, 0, false, true, card));
         }
+        // A pending notification reply makes its chat count as waiting right here, before the session
+        // state is resolved, so the same chat never also lands under Done, Recent or Running.
+        Set<String> pendingReplies = pendingReplyChats(waitCards);
 
         for (Sessions.Session s : h.sessions.all) {
             boolean hasPlan = s.schedule != null || !s.later.isEmpty();
             boolean autoWaiting = !s.running && s.autoWaitAt > 0;
-            if (!isVisibleInLists(!s.parent.isEmpty(), s.incognito, s.archived, s.running,
+            if (!isVisibleInActivity(!s.parent.isEmpty(), s.incognito, s.archived, s.running,
                     autoWaiting, !s.messages.isEmpty(), hasPlan)) continue;
-            boolean isWaiting = bubble != null && bubble.waitingIn(s);
+            boolean bubbleWaiting = bubble != null && bubble.waitingIn(s);
+            boolean pendingReply = pendingReplies.contains(s.id);
+            boolean isWaiting = bubbleWaiting || pendingReply;
             String outcome = effectiveOutcomeTail(s.outcome, s.messages);
-            TaskState state = resolveTaskState(s.running, isWaiting, autoWaiting, paused,
+            TaskState state = activitySessionState(s.running, bubbleWaiting, pendingReply, autoWaiting, paused,
                     s.interrupted, outcome, !s.messages.isEmpty(), hasPlan);
             if (s.running) {
                 String sub = currentStepText(true, isWaiting, s.status, tailMsgInputs(s.messages));
                 running.add(new ActivityItem(ActivityKind.RUNNING, s.id, s.label(), sub,
                         state, s.updated, paused, isWaiting, null));
-            } else if (autoWaiting) {
+            } else if (autoWaiting && !pendingReply) {
                 waiting.add(new ActivityItem(ActivityKind.WAITING, s.id, s.label(),
                         safeString(app, R.string.main_chat_waiting),
                         TaskState.WAITING, s.autoWaitAt, false, true, null));
@@ -1812,7 +2006,7 @@ final class MayaChats {
         return out;
     }
 
-    private static ChatSummary toSummary(Sessions.Session s, Bubble bubble, boolean paused) {
+    private static ChatSummary toSummary(ChatHub h, Sessions.Session s, Bubble bubble, boolean paused) {
         boolean autoWaiting = !s.running && s.autoWaitAt > 0;
         boolean isWaiting = (bubble != null && bubble.waitingIn(s)) || autoWaiting;
         String outcome = effectiveOutcomeTail(s.outcome, s.messages);
@@ -1821,7 +2015,7 @@ final class MayaChats {
                 s.schedule != null || !s.later.isEmpty());
         return new ChatSummary(s.id, s.label(), s.backend, s.brainName(), Models.shownModel(s),
                 state, lastPreview(s), s.running, isWaiting, s.unread, s.pinned, s.archived,
-                s.incognito, s.updated, s.messages.size());
+                s.incognito, s.updated, s.messages.size(), isPrivateChat(h, s.id));
     }
 
     private static TaskInfo toTaskInfo(Context app, ChatHub h, Sessions.Session s) {
@@ -1862,7 +2056,8 @@ final class MayaChats {
                 : currentStepText(s.running, hasCard, s.status, inputs);
         return new TaskInfo(s.id, s.label(), state, s.running, paused, pk, s.interrupted,
                 stepText, stepsDoneText(inputs), cardCount, s.brainName(), Models.shownModel(s),
-                s.runStartedAt, elapsed, s.updated, fail == null ? "" : fail.reason);
+                s.runStartedAt, elapsed, s.updated, fail == null ? "" : fail.reason,
+                isPrivateChat(h, s.id), stepsFailedText(inputs));
     }
 
     /** Scans only back to the last USER message (or ranEnd) with no list copy. Main thread. */
@@ -1911,7 +2106,8 @@ final class MayaChats {
             if (m == null) continue;
             out.add(new MsgInput(entryKind(m.kind), safe(m.text), m.cut, m.notDone,
                     m.thought != null, noteLines != null && noteLines.contains(m),
-                    m.work != null && m.work.running, safe(m.ranEnd)));
+                    m.work != null && m.work.running, safe(m.ranEnd),
+                    m.notDone || (m.work != null && m.work.failed)));
         }
         return out;
     }
@@ -1923,7 +2119,7 @@ final class MayaChats {
             if (m == null) continue;
             out.add(new MsgInput(entryKind(m.kind), safe(m.text), m.cut, m.notDone,
                     m.thought != null, noteLines.contains(m), m.work != null && m.work.running,
-                    safe(m.ranEnd)));
+                    safe(m.ranEnd), m.notDone || (m.work != null && m.work.failed)));
         }
         return out;
     }
