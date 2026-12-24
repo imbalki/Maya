@@ -13,6 +13,8 @@
     <string name="maya_onboarding_openrouter_choose">Choose the model</string>
     <string name="maya_openrouter_needed">Maya has no OpenRouter model to use yet. Add your OpenRouter key and pick a model in Settings → Agents and models, then send this again.</string>
     <string name="maya_model_needed">No AI model is selected for OpenCode. Maya stopped instead of picking a model on its own. Try later or use your own account.</string>
+    <string name="maya_try_again">Try again</string>
+    <string name="maya_stopped_after_action">Maya stopped so nothing is done twice. Tap Continue to carry on without repeating those steps.</string>
 
     <!-- send approvals per contact -->
     <string name="maya_contact_card_call">Call %1$s?</string>

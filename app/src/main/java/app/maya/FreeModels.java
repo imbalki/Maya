@@ -5,14 +5,20 @@ import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.Looper;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -22,6 +28,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * E2: Maya's free-AI-by-default rules for OpenCode.
@@ -57,6 +66,13 @@ final class FreeModels {
      * newly priced or removed free models daily.
      */
     static final long CATALOGUE_MAX_AGE_MS = 24 * 60 * 60 * 1000L;
+    /** Proactive refresh threshold (12 hours) so the list is refreshed early before it turns stale. */
+    static final long CATALOGUE_PROACTIVE_AGE_MS = 12 * 60 * 60 * 1000L;
+    /** Public OpenCode / models.dev catalogue URL used to refresh prices when OpenCode's cache is missing or old. */
+    static final String CATALOGUE_URL = "https://models.dev/api.json";
+    /** Hard cap on catalogue download body size (25 MB) and total download duration (30 s). */
+    private static final int MAX_CATALOGUE_BYTES = 25 * 1024 * 1024;
+    private static final long CATALOGUE_FETCH_TIMEOUT_MS = 30_000L;
     private static final long LIMITED_MS = Limits.HOUR;
     private static final String PREFS = "maya_free_models";
     private static final String KEY_ALLOW_RETENTION = "allow_data_retention_free";
@@ -246,11 +262,7 @@ final class FreeModels {
         if (json == null || json.trim().isEmpty()) return Collections.emptyList();
         List<CatalogEntry> out = new ArrayList<>();
         try {
-            Object parsed = new MiniJson(json).parseValue();
-            if (!(parsed instanceof Map)) return Collections.emptyList();
-            Map<String, Object> root = (Map<String, Object>) parsed;
-            Map<String, Object> oc = asMap(root.get("opencode"));
-            Map<String, Object> models = oc == null ? null : asMap(oc.get("models"));
+            Map<String, Object> models = parseOpenCodeModelsObject(json);
             if (models == null) return Collections.emptyList();
             for (Map.Entry<String, Object> row : models.entrySet()) {
                 String rawId = row.getKey();
@@ -329,13 +341,165 @@ final class FreeModels {
         return null;
     }
 
+    /**
+     * Parses only the {@code opencode.models} subtree and skips every other provider in the JSON,
+     * keeping memory usage small even on the full multi-MB models.dev catalogue.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseOpenCodeModelsObject(String json) {
+        MiniJson r = new MiniJson(json);
+        r.skipWs();
+        if (r.i >= r.s.length() || r.s.charAt(r.i) != '{') return null;
+        r.i++; // '{'
+        r.skipWs();
+        if (r.i < r.s.length() && r.s.charAt(r.i) == '}') return null;
+        while (true) {
+            r.skipWs();
+            if (r.i >= r.s.length() || r.s.charAt(r.i) != '"') throw new IllegalArgumentException("key");
+            String key = r.parseString();
+            r.skipWs();
+            r.expect(':');
+            if ("opencode".equals(key)) {
+                r.skipWs();
+                if (r.i >= r.s.length() || r.s.charAt(r.i) != '{') return null;
+                r.i++; // '{'
+                r.skipWs();
+                if (r.i < r.s.length() && r.s.charAt(r.i) == '}') return null;
+                while (true) {
+                    r.skipWs();
+                    if (r.i >= r.s.length() || r.s.charAt(r.i) != '"') throw new IllegalArgumentException("key");
+                    String sub = r.parseString();
+                    r.skipWs();
+                    r.expect(':');
+                    if ("models".equals(sub)) {
+                        return asMap(r.parseValue());
+                    }
+                    r.skipValue();
+                    r.skipWs();
+                    if (r.i < r.s.length() && r.s.charAt(r.i) == ',') {
+                        r.i++;
+                        continue;
+                    }
+                    r.expect('}');
+                    return null;
+                }
+            }
+            r.skipValue();
+            r.skipWs();
+            if (r.i < r.s.length() && r.s.charAt(r.i) == ',') {
+                r.i++;
+                continue;
+            }
+            r.expect('}');
+            return null;
+        }
+    }
+
     /** Minimal strict JSON reader so catalogue parsing works on Android and plain JVM tests. */
     private static final class MiniJson {
-        private final String s;
-        private int i;
+        final String s;
+        int i;
 
         MiniJson(String s) {
             this.s = s;
+        }
+
+        void skipValue() {
+            skipWs();
+            if (i >= s.length()) throw new IllegalArgumentException("eof");
+            char c = s.charAt(i);
+            if (c == '{') {
+                i++;
+                skipWs();
+                if (i < s.length() && s.charAt(i) == '}') {
+                    i++;
+                    return;
+                }
+                while (true) {
+                    skipWs();
+                    skipString();
+                    skipWs();
+                    expect(':');
+                    skipValue();
+                    skipWs();
+                    if (i < s.length() && s.charAt(i) == ',') {
+                        i++;
+                        continue;
+                    }
+                    expect('}');
+                    return;
+                }
+            }
+            if (c == '[') {
+                i++;
+                skipWs();
+                if (i < s.length() && s.charAt(i) == ']') {
+                    i++;
+                    return;
+                }
+                while (true) {
+                    skipValue();
+                    skipWs();
+                    if (i < s.length() && s.charAt(i) == ',') {
+                        i++;
+                        continue;
+                    }
+                    expect(']');
+                    return;
+                }
+            }
+            if (c == '"') {
+                skipString();
+                return;
+            }
+            if (c == 't' && s.startsWith("true", i)) {
+                i += 4;
+                return;
+            }
+            if (c == 'f' && s.startsWith("false", i)) {
+                i += 5;
+                return;
+            }
+            if (c == 'n' && s.startsWith("null", i)) {
+                i += 4;
+                return;
+            }
+            if (c == '-' || (c >= '0' && c <= '9')) {
+                skipNumber();
+                return;
+            }
+            throw new IllegalArgumentException("unexpected char");
+        }
+
+        private void skipString() {
+            expect('"');
+            while (i < s.length()) {
+                char c = s.charAt(i++);
+                if (c == '"') return;
+                if (c == '\\') {
+                    if (i >= s.length()) throw new IllegalArgumentException("escape");
+                    char e = s.charAt(i++);
+                    if (e == 'u') {
+                        if (i + 4 > s.length()) throw new IllegalArgumentException("unicode");
+                        i += 4;
+                    }
+                }
+            }
+            throw new IllegalArgumentException("unterminated string");
+        }
+
+        private void skipNumber() {
+            if (s.charAt(i) == '-') i++;
+            while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+            if (i < s.length() && s.charAt(i) == '.') {
+                i++;
+                while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+            }
+            if (i < s.length() && (s.charAt(i) == 'e' || s.charAt(i) == 'E')) {
+                i++;
+                if (i < s.length() && (s.charAt(i) == '+' || s.charAt(i) == '-')) i++;
+                while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+            }
         }
 
         Object parseValue() {
@@ -556,6 +720,63 @@ final class FreeModels {
     }
 
     /**
+     * SINGLE gatekeeper for whether a free OpenCode model may be used right now (default, Auto,
+     * helpers, team, schedules, rules, retries). Requires a {@link CatalogState#VERIFIED_FRESH}
+     * catalogue, a non-empty live id list containing {@code modelId}, and either approval in
+     * {@link #APPROVED_ORDER} or explicit user consent for retention-fallback free models.
+     */
+    static boolean isFreeModelAllowed(CatalogSnapshot snapshot, List<String> liveIds,
+                                        String modelId, boolean allowDataRetention) {
+        if (modelId == null || modelId.trim().isEmpty()) return false;
+        if (snapshot == null || !snapshot.trusted()) return false;
+        String id = modelId.trim();
+        if (!liveIdSet(liveIds).contains(id)) return false;
+        if (matchApproved(snapshot.entries, liveIds).contains(id)) return true;
+        return allowDataRetention && retentionFallbackModels(snapshot.entries, liveIds).contains(id);
+    }
+
+    /**
+     * Returns all free OpenCode models allowed right now under {@link #isFreeModelAllowed},
+     * approved models first, then retention-fallback models only if consented. Empty when the
+     * catalogue is missing, unreadable, or stale.
+     */
+    static List<String> allowedFreeModels(CatalogSnapshot snapshot, List<String> liveIds,
+                                          boolean allowDataRetention) {
+        if (snapshot == null || !snapshot.trusted() || liveIdSet(liveIds).isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> out = new ArrayList<>(matchApproved(snapshot.entries, liveIds));
+        if (allowDataRetention) {
+            for (String id : retentionFallbackModels(snapshot.entries, liveIds)) {
+                if (!out.contains(id)) out.add(id);
+            }
+        }
+        return out;
+    }
+
+    /** True only when the catalogue is verified fresh, liveIds contains {@code id}, and cost is 0. */
+    static boolean isVerifiedFreeFresh(CatalogSnapshot snapshot, List<String> liveIds, String id) {
+        if (snapshot == null || !snapshot.trusted() || id == null || !id.startsWith("opencode/")) {
+            return false;
+        }
+        return liveIdSet(liveIds).contains(id) && isVerifiedFree(snapshot.entries, id);
+    }
+
+    /** True when the session's model was internally assigned by Auto rather than picked by the user. */
+    static boolean isAutoAssigned(Sessions.Session ses) {
+        if (ses == null) return false;
+        if (ses.autoAssignedModel) return true;
+        return ses.auto && ses.autoRoute != null && ses.autoRoute.startsWith("opencode:");
+    }
+
+    /** True when the catalogue is approaching expiry or missing/stale and should be refreshed early. */
+    static boolean shouldRefreshEarly(CatalogSnapshot snapshot, List<String> liveIds, long nowMs) {
+        if (snapshot == null || !snapshot.trusted()) return true;
+        if (liveIdSet(liveIds).isEmpty()) return true;
+        return snapshot.checkedAtMs <= 0 || nowMs - snapshot.checkedAtMs >= CATALOGUE_PROACTIVE_AGE_MS;
+    }
+
+    /**
      * Resolves the exact model name that MUST be passed to OpenCode.
      *
      * <p>A user's own picked model or agent default is returned untouched (not affected by free-list
@@ -681,6 +902,23 @@ final class FreeModels {
         return false;
     }
 
+    /** Saved record of a STOP_AFTER_ACTION pause so Continue (or a new message) remembers what was already done. */
+    static final class ContinuationRecord {
+        final String failedModel;
+        final String doneSummary;
+        final String originalPrompt;
+
+        ContinuationRecord(String failedModel, String doneSummary, String originalPrompt) {
+            this.failedModel = safe(failedModel);
+            this.doneSummary = safe(doneSummary);
+            this.originalPrompt = safe(originalPrompt);
+        }
+
+        boolean present() {
+            return !doneSummary.trim().isEmpty() || !originalPrompt.trim().isEmpty();
+        }
+    }
+
     /** Builds a continuation prompt telling the next model what is already done and not to repeat it. */
     static String formatContinuationPrompt(String failedModel, String doneSummary, String originalPrompt) {
         StringBuilder b = new StringBuilder();
@@ -690,6 +928,18 @@ final class FreeModels {
         b.append("\nDo NOT repeat any step that is already done. Carry on from where it stopped for this request:\n");
         b.append(safe(originalPrompt));
         return b.toString();
+    }
+
+    /**
+     * Combines a saved continuation record with either a Continue tap (uses {@code rec.originalPrompt})
+     * or a brand-new message typed by the user (uses {@code requestText} while still telling the next
+     * model what was already done so it never repeats those actions).
+     */
+    static String buildPromptWithContinuation(ContinuationRecord rec, boolean isResume, String requestText) {
+        if (rec == null || !rec.present()) return safe(requestText);
+        String target = isResume && !rec.originalPrompt.trim().isEmpty()
+                ? rec.originalPrompt : safe(requestText);
+        return formatContinuationPrompt(rec.failedModel, rec.doneSummary, target);
     }
 
     // ------------------------------------------------------------------ pure failure classification
@@ -758,6 +1008,21 @@ final class FreeModels {
                                               List<CatalogEntry> catalogue, List<String> liveIds,
                                               long now, boolean allowDataRetention,
                                               boolean hadSideEffect, String actionSummary) {
+        CatalogState st = (catalogue == null || catalogue.isEmpty())
+                ? CatalogState.MISSING_OR_UNREADABLE : CatalogState.VERIFIED_FRESH;
+        return decideAfterFailure(isUserChosenModel, offline, errorText, failedModel, tried,
+                switchesDone, unavailable, limitedUntil, new CatalogSnapshot(st, catalogue, now),
+                liveIds, now, allowDataRetention, hadSideEffect, actionSummary);
+    }
+
+    static FailureDecision decideAfterFailure(boolean isUserChosenModel, boolean offline,
+                                              String errorText, String failedModel,
+                                              Set<String> tried, int switchesDone,
+                                              Set<String> unavailable,
+                                              Map<String, Long> limitedUntil,
+                                              CatalogSnapshot snapshot, List<String> liveIds,
+                                              long now, boolean allowDataRetention,
+                                              boolean hadSideEffect, String actionSummary) {
         FailureKind kind = classifyFailure(offline, errorText, now);
         if (kind == FailureKind.NO_INTERNET) {
             return new FailureDecision(kind, FailureAction.SHOW_NO_INTERNET, null, false,
@@ -780,8 +1045,8 @@ final class FreeModels {
                             stopAfterActionMessage(failedName, "is busy right now", actionSummary),
                             false, false);
                 }
-                if (switchesDone < MAX_FREE_SWITCHES) {
-                    String next = nextApproved(catalogue, liveIds, triedWithFailed, unavailable, limitedUntil, now);
+                if (switchesDone < MAX_FREE_SWITCHES && snapshot != null && snapshot.trusted()) {
+                    String next = nextApproved(snapshot.entries, liveIds, triedWithFailed, unavailable, limitedUntil, now);
                     if (next != null) {
                         return new FailureDecision(kind, FailureAction.SWITCH_FREE, next, false,
                                 failedName + " is busy right now. Trying " + displayName(next) + ".",
@@ -806,7 +1071,7 @@ final class FreeModels {
                 if (unavailable != null) goneWithFailed.addAll(unavailable);
                 if (failedModel != null && !failedModel.isEmpty()) goneWithFailed.add(failedModel);
                 if (switchesDone < MAX_FREE_SWITCHES) {
-                    Selection next = selectDefaultFreeModel(catalogue, liveIds, triedWithFailed,
+                    Selection next = selectDefaultFreeModel(snapshot, liveIds, triedWithFailed,
                             goneWithFailed, limitedUntil, now, allowDataRetention);
                     if (next.allowed()) {
                         return new FailureDecision(kind, FailureAction.SWITCH_FREE, next.model,
@@ -816,6 +1081,10 @@ final class FreeModels {
                     }
                     if (next.stopKind == StopKind.ASK_DATA_RETENTION) {
                         return new FailureDecision(kind, FailureAction.ASK_DATA_RETENTION, null, true,
+                                next.reason, false, true);
+                    }
+                    if (next.stopKind == StopKind.LIST_UNAVAILABLE) {
+                        return new FailureDecision(kind, FailureAction.OFFER_LATER_OR_ACCOUNT, null, false,
                                 next.reason, false, true);
                     }
                 }
@@ -870,12 +1139,222 @@ final class FreeModels {
         return Models.readable(id);
     }
 
+    static final String MSG_CHECKING = "Checking today's free AI…";
+    static final String MSG_CHECK_FAILED = "Maya couldn't check today's free AI models right now. Try again.";
+    static final String MSG_CHECK_STOPPED = "Stopped checking today's free AI.";
+    static final String MSG_CHECK_RESTARTED = "Maya restarted while checking today's free AI. Tap Try again.";
+
+    /**
+     * Pure-Java state machine for Finding 1 ("the first message just works").
+     * Drives the entire pending-check flow using injectable fakes so JVM tests can exercise:
+     * fresh vs stale vs missing list, own model fast path, two messages while checking, Stop,
+     * deleted chat, restart, failure + Try again, and exactly-once submission.
+     */
+    static final class PendingCheckFlow {
+        interface Store {
+            boolean chatExists(String chatId);
+            void savePending(String chatId, String text, List<String> files, boolean checking,
+                             boolean failed, String error);
+            void clearPending(String chatId);
+        }
+
+        interface Network {
+            void startRefresh(String chatId, int token, Runnable onDone);
+        }
+
+        interface Clock {
+            long nowMs();
+        }
+
+        interface Launcher {
+            Selection resolveNow(String chatId, String userModel, String agentDefault, long nowMs);
+            boolean launchOnce(String chatId, Selection sel, String text, List<String> files);
+            void onNote(String chatId, String text);
+            void onError(String chatId, String error, boolean offerRetry);
+        }
+
+        private static final class Entry {
+            final int token;
+            String text;
+            final List<String> files;
+            boolean checking;
+            boolean failed;
+            String error;
+
+            Entry(int token, String text, List<String> files, boolean checking, boolean failed, String error) {
+                this.token = token;
+                this.text = safe(text);
+                this.files = files == null ? new ArrayList<String>() : new ArrayList<>(files);
+                this.checking = checking;
+                this.failed = failed;
+                this.error = safe(error);
+            }
+        }
+
+        private final Store store;
+        private final Network network;
+        private final Clock clock;
+        private final Launcher launcher;
+        private final Map<String, Entry> entries = new HashMap<>();
+        private int nextToken = 1;
+
+        PendingCheckFlow(Store store, Network network, Clock clock, Launcher launcher) {
+            this.store = store;
+            this.network = network;
+            this.clock = clock;
+            this.launcher = launcher;
+        }
+
+        enum SubmitOutcome {
+            SENT_NOW,
+            CHECKING,
+            QUEUED_INTO_CHECK,
+            REFUSED
+        }
+
+        synchronized boolean isChecking(String chatId) {
+            Entry e = entries.get(chatId);
+            return e != null && e.checking;
+        }
+
+        synchronized boolean hasFailed(String chatId) {
+            Entry e = entries.get(chatId);
+            return e != null && e.failed;
+        }
+
+        synchronized String pendingText(String chatId) {
+            Entry e = entries.get(chatId);
+            return e == null ? "" : e.text;
+        }
+
+        synchronized SubmitOutcome submit(String chatId, String userModel, String agentDefault,
+                                          String text, List<String> files) {
+            if (chatId == null || !store.chatExists(chatId)) return SubmitOutcome.REFUSED;
+            Entry existing = entries.get(chatId);
+            if (existing != null && existing.checking) {
+                if (text != null && !text.trim().isEmpty()) {
+                    existing.text = existing.text.isEmpty() ? text.trim() : existing.text + "\n" + text.trim();
+                }
+                if (files != null && !files.isEmpty()) existing.files.addAll(files);
+                store.savePending(chatId, existing.text, existing.files, true, false, "");
+                return SubmitOutcome.QUEUED_INTO_CHECK;
+            }
+
+            Selection sel = launcher.resolveNow(chatId, userModel, agentDefault, clock.nowMs());
+            if (sel.allowed()) {
+                boolean sent = launcher.launchOnce(chatId, sel, text, files);
+                if (sent) {
+                    entries.remove(chatId);
+                    store.clearPending(chatId);
+                    return SubmitOutcome.SENT_NOW;
+                }
+                return SubmitOutcome.REFUSED;
+            }
+            // Only stale/missing list triggers the auto-refresh wait; own model never waits here.
+            if (sel.isUserChoice || sel.stopKind != StopKind.LIST_UNAVAILABLE) {
+                launcher.onError(chatId, sel.reason, false);
+                return SubmitOutcome.REFUSED;
+            }
+            int token = nextToken++;
+            Entry e = new Entry(token, text, files, true, false, "");
+            entries.put(chatId, e);
+            store.savePending(chatId, e.text, e.files, true, false, "");
+            launcher.onNote(chatId, MSG_CHECKING);
+            network.startRefresh(chatId, token, null);
+            return SubmitOutcome.CHECKING;
+        }
+
+        /** Called when the unthrottled background refresh completes for {@code (chatId, token)}. */
+        synchronized boolean onRefreshComplete(String chatId, int token, String userModel, String agentDefault) {
+            if (chatId == null || !store.chatExists(chatId)) {
+                entries.remove(chatId);
+                return false;
+            }
+            Entry e = entries.get(chatId);
+            if (e == null || !e.checking || e.token != token) {
+                return false; // stale, stopped, or already sent
+            }
+            Selection sel = launcher.resolveNow(chatId, userModel, agentDefault, clock.nowMs());
+            if (sel.allowed()) {
+                boolean sent = launcher.launchOnce(chatId, sel, e.text, e.files);
+                if (sent) {
+                    entries.remove(chatId);
+                    store.clearPending(chatId);
+                    return true;
+                }
+                e.checking = false;
+                e.failed = true;
+                e.error = MSG_CHECK_FAILED;
+                store.savePending(chatId, e.text, e.files, false, true, e.error);
+                launcher.onError(chatId, e.error, true);
+                return false;
+            }
+            e.checking = false;
+            e.failed = true;
+            e.error = sel.reason.isEmpty() ? MSG_CHECK_FAILED : sel.reason;
+            boolean retryable = sel.stopKind == StopKind.LIST_UNAVAILABLE;
+            store.savePending(chatId, e.text, e.files, false, true, e.error);
+            launcher.onError(chatId, e.error, retryable);
+            return false;
+        }
+
+        /** Repeats the unthrottled check using the exact same pending message (no duplicate bubble). */
+        synchronized SubmitOutcome retry(String chatId, String userModel, String agentDefault) {
+            if (chatId == null || !store.chatExists(chatId)) return SubmitOutcome.REFUSED;
+            Entry e = entries.get(chatId);
+            if (e == null || e.checking) return SubmitOutcome.REFUSED;
+            int token = nextToken++;
+            Entry next = new Entry(token, e.text, e.files, true, false, "");
+            entries.put(chatId, next);
+            store.savePending(chatId, next.text, next.files, true, false, "");
+            launcher.onNote(chatId, MSG_CHECKING);
+            network.startRefresh(chatId, token, null);
+            return SubmitOutcome.CHECKING;
+        }
+
+        /** User tapped Stop during a check: invalidates the in-flight token and offers Try again. */
+        synchronized boolean stop(String chatId) {
+            Entry e = entries.get(chatId);
+            if (e == null || !e.checking) return false;
+            Entry stopped = new Entry(nextToken++, e.text, e.files, false, true, MSG_CHECK_STOPPED);
+            entries.put(chatId, stopped);
+            store.savePending(chatId, stopped.text, stopped.files, false, true, stopped.error);
+            launcher.onNote(chatId, MSG_CHECK_STOPPED);
+            return true;
+        }
+
+        /** Chat was deleted during a check: drop state so late callbacks do nothing. */
+        synchronized void deleted(String chatId) {
+            entries.remove(chatId);
+        }
+
+        /** App restarted while a check was saved on disk: restore as failed with Try again. */
+        synchronized void restoreAfterRestart(String chatId, String text, List<String> files) {
+            if (chatId == null || !store.chatExists(chatId)) return;
+            Entry e = new Entry(nextToken++, text, files, false, true, MSG_CHECK_RESTARTED);
+            entries.put(chatId, e);
+            store.savePending(chatId, e.text, e.files, false, true, e.error);
+        }
+
+        synchronized void dismiss(String chatId) {
+            entries.remove(chatId);
+            store.clearPending(chatId);
+        }
+    }
+
     // ------------------------------------------------------------------ Android state & catalogue
 
     private static volatile List<CatalogEntry> cachedCatalogue = Collections.emptyList();
     private static volatile CatalogState cachedState = CatalogState.MISSING_OR_UNREADABLE;
     private static volatile long cachedCheckedAt = 0;
     private static volatile long cachedStamp = -1;
+    private static final ExecutorService CAT_EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "maya-free-catalogue");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final AtomicBoolean WARMING = new AtomicBoolean();
+    private static final AtomicBoolean FETCHING_CAT = new AtomicBoolean();
     private static final Map<String, Long> LIMITED_UNTIL = new ConcurrentHashMap<>();
     private static final Set<String> UNAVAILABLE = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
     private static final Map<String, RunState> RUN_STATES = new ConcurrentHashMap<>();
@@ -883,6 +1362,18 @@ final class FreeModels {
     private static final Map<String, List<String>> RUN_TOOLS = new ConcurrentHashMap<>();
     private static final Map<String, List<String>> RUN_ACTION_LABELS = new ConcurrentHashMap<>();
     private static final Map<String, String> PENDING_CONTINUATION = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> CHECK_TOKENS = new ConcurrentHashMap<>();
+    private static final java.util.concurrent.atomic.AtomicInteger NEXT_CHECK_TOKEN =
+            new java.util.concurrent.atomic.AtomicInteger(1);
+
+    private static boolean isMainThread() {
+        try {
+            Looper main = Looper.getMainLooper();
+            return main != null && Looper.myLooper() == main;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
 
     static final class RunState {
         final String model;
@@ -938,9 +1429,31 @@ final class FreeModels {
 
     /**
      * Reads OpenCode's live catalogue (root/.cache/opencode/models.json) when changed.
-     * Clears the cache immediately if the file disappears, is empty, or cannot be parsed. Any thread.
+     * Clears the cache immediately if the file disappears, is empty, or cannot be parsed.
+     * Call on a background thread; if called from the Android main thread it schedules an async
+     * load and returns immediately without touching disk or parsing JSON.
      */
     static void refreshCatalogue(Context c) {
+        if (c == null) return;
+        if (isMainThread()) {
+            refreshCatalogueAsync(c, null);
+            return;
+        }
+        refreshCatalogueBlocking(c);
+    }
+
+    /** Schedules reading/parsing models.json off the main thread. */
+    static void refreshCatalogueAsync(Context c, final Runnable onDone) {
+        if (c == null) return;
+        final Context app = c.getApplicationContext();
+        if (app == null) return;
+        CAT_EXEC.execute(() -> {
+            refreshCatalogueBlocking(app);
+            if (onDone != null) onDone.run();
+        });
+    }
+
+    private static void refreshCatalogueBlocking(Context c) {
         if (c == null) return;
         long now = System.currentTimeMillis();
         try {
@@ -952,7 +1465,12 @@ final class FreeModels {
             long stamp = f.lastModified() ^ f.length();
             if (stamp == cachedStamp && !cachedCatalogue.isEmpty()) {
                 cachedState = classifyCatalog(true, true, true, cachedCatalogue.size(),
-                        f.lastModified(), now, CATALOGUE_MAX_AGE_MS);
+                        cachedCheckedAt > 0 ? cachedCheckedAt : f.lastModified(), now, CATALOGUE_MAX_AGE_MS);
+                return;
+            }
+            long len = f.length();
+            if (len <= 0 || len > MAX_CATALOGUE_BYTES) {
+                clearCatalogueCache();
                 return;
             }
             byte[] bytes = Files.readAllBytes(f.toPath());
@@ -971,9 +1489,156 @@ final class FreeModels {
         }
     }
 
+    /**
+     * Fetches the public models.dev catalogue directly off the main thread (bounded connect/read/total
+     * timeout and size cap), verifies it parses to non-empty OpenCode models, and writes it atomically
+     * to {@code root/.cache/opencode/models.json}. Returns true only on a verified fresh save.
+     */
+    static boolean fetchAndSaveCatalogue(Context c) {
+        if (c == null) return false;
+        if (!FETCHING_CAT.compareAndSet(false, true)) return false;
+        HttpURLConnection con = null;
+        try {
+            long deadline = System.currentTimeMillis() + CATALOGUE_FETCH_TIMEOUT_MS;
+            con = (HttpURLConnection) new URL(CATALOGUE_URL).openConnection();
+            con.setConnectTimeout(10_000);
+            con.setReadTimeout(15_000);
+            con.setRequestProperty("Accept", "application/json");
+            int code = con.getResponseCode();
+            if (code != 200) return false;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = con.getInputStream()) {
+                byte[] buf = new byte[32 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (System.currentTimeMillis() > deadline) return false;
+                    if (out.size() + n > MAX_CATALOGUE_BYTES) return false;
+                    out.write(buf, 0, n);
+                }
+            }
+            byte[] bytes = out.toByteArray();
+            List<CatalogEntry> parsed = parseCatalogueJson(new String(bytes, StandardCharsets.UTF_8));
+            if (parsed.isEmpty()) return false;
+            File target = new File(Linux.root(c), "root/.cache/opencode/models.json");
+            File parent = target.getParentFile();
+            if (parent != null) parent.mkdirs();
+            File tmp = new File(parent, "models.json.maya-tmp");
+            try (FileOutputStream fo = new FileOutputStream(tmp)) {
+                fo.write(bytes);
+                fo.getFD().sync();
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.delete();
+                return false;
+            }
+            long now = target.lastModified() > 0 ? target.lastModified() : System.currentTimeMillis();
+            cachedCatalogue = Collections.unmodifiableList(parsed);
+            cachedCheckedAt = now;
+            cachedStamp = now ^ target.length();
+            cachedState = classifyCatalog(true, true, true, parsed.size(), now,
+                    System.currentTimeMillis(), CATALOGUE_MAX_AGE_MS);
+            return true;
+        } catch (Exception | OutOfMemoryError ignored) {
+            return false;
+        } finally {
+            if (con != null) con.disconnect();
+            FETCHING_CAT.set(false);
+        }
+    }
+
+    /** Returns the cached snapshot immediately (never touches disk or parses JSON on the main thread). */
     static CatalogSnapshot catalogSnapshot(Context c) {
-        refreshCatalogue(c);
+        if (c != null) {
+            if (isMainThread()) {
+                if (cachedCatalogue.isEmpty() || cachedState != CatalogState.VERIFIED_FRESH
+                        || shouldRefreshEarly(new CatalogSnapshot(cachedState, cachedCatalogue, cachedCheckedAt),
+                                liveIds(c), System.currentTimeMillis())) {
+                    refreshCatalogueAsync(c, null);
+                }
+            } else {
+                refreshCatalogueBlocking(c);
+            }
+        }
         return new CatalogSnapshot(cachedState, cachedCatalogue, cachedCheckedAt);
+    }
+
+    /**
+     * Refreshes both the live OpenCode model list (unthrottled ping) and the models.json prices
+     * off the main thread. Calls {@code onDone} once both checks have finished (never hangs).
+     */
+    static void refreshAllForCheck(Context c, final Runnable onDone) {
+        if (c == null) {
+            if (onDone != null) onDone.run();
+            return;
+        }
+        final Context app = c.getApplicationContext();
+        final AtomicBoolean finished = new AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicInteger remaining = new java.util.concurrent.atomic.AtomicInteger(2);
+        final Runnable stepDone = () -> {
+            if (remaining.decrementAndGet() == 0 && finished.compareAndSet(false, true) && onDone != null) {
+                onDone.run();
+            }
+        };
+        // 1. Live model IDs via unthrottled ping (bypasses Models.refresh 10-minute picker throttle).
+        Models.refreshNow(app, stepDone);
+        // 2. Catalogue prices off the main thread (reads disk; fetches models.dev/api.json if missing/old).
+        CAT_EXEC.execute(() -> {
+            try {
+                refreshCatalogueBlocking(app);
+                long now = System.currentTimeMillis();
+                if (cachedState != CatalogState.VERIFIED_FRESH || cachedCatalogue.isEmpty()) {
+                    fetchAndSaveCatalogue(app);
+                } else if (now - cachedCheckedAt >= CATALOGUE_PROACTIVE_AGE_MS) {
+                    fetchAndSaveCatalogue(app);
+                }
+            } finally {
+                stepDone.run();
+            }
+        });
+    }
+
+    /**
+     * Early background warm-up called from MayaApp.onCreate(). Loads models.json off the main thread
+     * and refreshes early before the 24h limit expires so waiting on the first message is rare.
+     */
+    static void warmUp(Context c) {
+        if (c == null || !WARMING.compareAndSet(false, true)) return;
+        final Context app = c.getApplicationContext();
+        CAT_EXEC.execute(() -> {
+            try {
+                if (!Linux.installed(app)) return;
+                refreshCatalogueBlocking(app);
+                CatalogSnapshot snap = new CatalogSnapshot(cachedState, cachedCatalogue, cachedCheckedAt);
+                List<String> ids = liveIds(app);
+                long now = System.currentTimeMillis();
+                if (shouldRefreshEarly(snap, ids, now)) {
+                    Models.refreshNow(app, null);
+                    if (cachedState != CatalogState.VERIFIED_FRESH || cachedCatalogue.isEmpty()
+                            || now - cachedCheckedAt >= CATALOGUE_PROACTIVE_AGE_MS) {
+                        fetchAndSaveCatalogue(app);
+                    }
+                }
+            } finally {
+                WARMING.set(false);
+            }
+        });
+    }
+
+    static int nextCheckToken(String chatId) {
+        int t = NEXT_CHECK_TOKEN.getAndIncrement();
+        if (chatId != null) CHECK_TOKENS.put(chatId, t);
+        return t;
+    }
+
+    static boolean isCheckTokenCurrent(String chatId, int token) {
+        if (chatId == null) return false;
+        Integer cur = CHECK_TOKENS.get(chatId);
+        return cur != null && cur == token;
+    }
+
+    static boolean cancelPendingCheck(String chatId) {
+        if (chatId == null) return false;
+        return CHECK_TOKENS.remove(chatId) != null;
     }
 
     static List<CatalogEntry> liveEntries(Context c) {
@@ -991,14 +1656,26 @@ final class FreeModels {
         return ids;
     }
 
-    /** Approved free OpenCode model ids from the live list, in priority order. */
+    /** Approved free OpenCode model ids from a verified fresh live list, in priority order. */
     static List<String> approvedIds(Context c) {
-        return matchApproved(liveEntries(c), liveIds(c));
+        CatalogSnapshot snap = catalogSnapshot(c);
+        if (!snap.trusted()) return Collections.emptyList();
+        return matchApproved(snap.entries, liveIds(c));
     }
 
-    /** True only when OpenCode's live catalogue marks this model cost=0. */
+    /** Single gatekeeper check using current cached snapshot and live IDs (never reads disk on main thread). */
+    static boolean isFreeModelAllowed(Context c, String id) {
+        return isFreeModelAllowed(catalogSnapshot(c), liveIds(c), id, allowDataRetention(c));
+    }
+
+    /** Allowed free models using current cached snapshot and live IDs (empty if missing/stale). */
+    static List<String> allowedFreeModels(Context c) {
+        return allowedFreeModels(catalogSnapshot(c), liveIds(c), allowDataRetention(c));
+    }
+
+    /** True only when OpenCode's verified-fresh live catalogue marks this model cost=0. */
     static boolean isVerifiedFree(Context c, String id) {
-        return isVerifiedFree(liveEntries(c), id);
+        return isVerifiedFreeFresh(catalogSnapshot(c), liveIds(c), id);
     }
 
     /** True when the phone appears to have an active internet connection. */
@@ -1026,16 +1703,31 @@ final class FreeModels {
         if (!"opencode".equals(ses.backend)) {
             return new Selection(Models.effective(ses), true, false, false, StopKind.NONE, "");
         }
+        // A model internally assigned by Auto is NEVER treated as the user's own explicit choice.
+        String effectiveUserModel = isAutoAssigned(ses) ? "" : ses.model;
         CatalogSnapshot snap = catalogSnapshot(c);
         List<String> ids = liveIds(c);
-        if (!snap.trusted() || ids.isEmpty()) {
-            // Trigger a throttled background refresh without blocking this message on the network.
-            Models.refresh(c);
-        }
-        return resolveForOpenCode(ses.model, Models.agentDefault("opencode"),
+        return resolveForOpenCode(effectiveUserModel, Models.agentDefault("opencode"),
                 snap, ids, Collections.<String>emptySet(),
                 new HashSet<>(UNAVAILABLE), new HashMap<>(LIMITED_UNTIL),
                 System.currentTimeMillis(), allowDataRetention(c));
+    }
+
+    /**
+     * Checks an explicit Auto OpenCode free route right before launch using the single gatekeeper.
+     * Never treats Auto's assigned model as the user's own choice.
+     */
+    static Selection resolveAutoFreeRoute(Context c, String routeModel) {
+        CatalogSnapshot snap = catalogSnapshot(c);
+        List<String> ids = liveIds(c);
+        boolean allowRet = allowDataRetention(c);
+        if (!isFreeModelAllowed(snap, ids, routeModel, allowRet)) {
+            return selectDefaultFreeModel(snap, ids, Collections.<String>emptySet(),
+                    new HashSet<>(UNAVAILABLE), new HashMap<>(LIMITED_UNTIL),
+                    System.currentTimeMillis(), allowRet);
+        }
+        boolean approved = matchApproved(snap.entries, ids).contains(routeModel);
+        return new Selection(routeModel, false, approved, !approved, StopKind.NONE, "");
     }
 
     static void recordRun(String chatId, RunState state) {
@@ -1044,6 +1736,7 @@ final class FreeModels {
         RUN_TOOLS.put(chatId, new ArrayList<String>());
         RUN_ACTION_LABELS.put(chatId, new ArrayList<String>());
         LAST_DECISIONS.remove(chatId);
+        CHECK_TOKENS.remove(chatId);
     }
 
     static void recordToolCall(String chatId, String toolName, String label) {
@@ -1059,7 +1752,9 @@ final class FreeModels {
             if (labels != null) {
                 synchronized (labels) {
                     String clean = safe(label).isEmpty() ? safe(toolName) : safe(label);
-                    labels.add(clean);
+                    if (labels.isEmpty() || !clean.equals(labels.get(labels.size() - 1))) {
+                        labels.add(clean);
+                    }
                 }
             }
         }
@@ -1110,6 +1805,7 @@ final class FreeModels {
         RUN_ACTION_LABELS.remove(chatId);
         PENDING_CONTINUATION.remove(chatId);
         LAST_DECISIONS.remove(chatId);
+        CHECK_TOKENS.remove(chatId);
     }
 
     /** Handles a failed OpenCode run and applies limited/unavailable marks. */
@@ -1123,7 +1819,7 @@ final class FreeModels {
         FailureDecision d = decideAfterFailure(state.isUserChoice, offline, errorText,
                 state.model, state.tried, state.switchesDone,
                 new HashSet<>(UNAVAILABLE), new HashMap<>(LIMITED_UNTIL),
-                liveEntries(c), liveIds(c), now, allowDataRetention(c), acted, done);
+                catalogSnapshot(c), liveIds(c), now, allowDataRetention(c), acted, done);
         if (d.action == FailureAction.STOP_AFTER_ACTION) {
             PENDING_CONTINUATION.put(chatId, formatContinuationPrompt(state.model, done, state.prompt));
         }

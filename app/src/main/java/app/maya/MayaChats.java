@@ -1458,7 +1458,7 @@ final class MayaChats {
         return running;
     }
 
-    /** Continues a chat that was interrupted when Android closed Maya. Main thread. */
+    /** Continues a chat that was interrupted (by Android or STOP_AFTER_ACTION) or retries a failed free-AI check. Main thread. */
     static SendResult continueTask(Context context, String chatId) {
         if (context == null) return SendResult.rejected(chatId, "No context available.");
         Context app = context.getApplicationContext();
@@ -1466,16 +1466,20 @@ final class MayaChats {
         ChatHub h = hub(app);
         Sessions.Session s = find(h, chatId);
         if (s == null) return SendResult.rejected(chatId, "Chat not found.");
-        if (!s.interrupted) return SendResult.rejected(s.id, "Task was not interrupted.");
-        String err = h.resume(s);
+        if (!s.interrupted && !s.hasPendingContinuation() && !s.pendingFreeCheckFailed) {
+            return SendResult.rejected(s.id, "Task was not interrupted.");
+        }
+        String err = s.pendingFreeCheckFailed && s.hasPendingFreeCheck()
+                ? h.retryPendingFreeCheck(s)
+                : h.resume(s);
         return err == null ? SendResult.ok(s.id) : SendResult.rejected(s.id, err);
     }
 
-    /** Dismisses the interrupted-task prompt for a chat. Main thread. */
+    /** Dismisses the interrupted-task, STOP_AFTER_ACTION, or failed free-AI check prompt for a chat. Main thread. */
     static boolean dismissInterrupted(Context context, String chatId) {
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
-        if (s == null || !s.interrupted) return false;
+        if (s == null || (!s.interrupted && !s.hasPendingContinuation() && !s.pendingFreeCheckFailed)) return false;
         h.dismissInterrupted(s);
         return true;
     }

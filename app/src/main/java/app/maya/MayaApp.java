@@ -18,6 +18,8 @@ public class MayaApp extends Application {
         HomeShortcuts.routinesChanged(this); // routine buttons on the home screen: those of deleted routines greyed out
         // Carry on an interrupted early download (does nothing on a fresh install where nobody started it).
         EarlyDownload.resumeIfPending(this);
+        // Refresh OpenCode's free model list and prices early off the main thread so waiting is rare.
+        FreeModels.warmUp(this);
     }
 
     static Context context() {

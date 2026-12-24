@@ -41,20 +41,26 @@ final class ChatCards {
         return p;
     }
 
-    /** Android closed Maya while the chat's agent worked: Dismiss, or Continue from there. Null when it didn't. */
+    /** Android closed Maya while the chat's agent worked, a free AI check failed, or STOP_AFTER_ACTION paused. Null when none apply. */
     static View interrupted(Context c, ChatHub hub, Sessions.Session ses) {
-        if (!ses.interrupted || ses.running) return null;
+        if ((!ses.interrupted && !ses.hasPendingContinuation() && !ses.pendingFreeCheckFailed) || ses.running) return null;
         LinearLayout card = column(c);
         card.setBackground(rounded(c, CARD, 14));
         card.setPaddingRelative(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 10));
-        card.addView(text(c, c.getString(R.string.chat_interrupted, ses.brainName()), 14, TEXT));
+        boolean retryCheck = ses.pendingFreeCheckFailed && ses.hasPendingFreeCheck();
+        String body = retryCheck
+                ? (ses.pendingFreeCheckError.isEmpty() ? FreeModels.MSG_CHECK_FAILED : ses.pendingFreeCheckError)
+                : ses.hasPendingContinuation()
+                ? c.getString(R.string.maya_stopped_after_action)
+                : c.getString(R.string.chat_interrupted, ses.brainName());
+        card.addView(text(c, body, 14, TEXT));
         LinearLayout btns = row(c);
         btns.setPaddingRelative(0, dp(c, 10), 0, 0);
         Button dismiss = button(c, c.getString(R.string.chat_interrupted_dismiss), false);
         dismiss.setOnClickListener(v -> hub.dismissInterrupted(ses));
-        Button go = button(c, c.getString(R.string.chat_interrupted_continue), true);
+        Button go = button(c, c.getString(retryCheck ? R.string.maya_try_again : R.string.chat_interrupted_continue), true);
         go.setOnClickListener(v -> {
-            String err = hub.resume(ses);
+            String err = retryCheck ? hub.retryPendingFreeCheck(ses) : hub.resume(ses);
             if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
         });
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(c, 44), 1);

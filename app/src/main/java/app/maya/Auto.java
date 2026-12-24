@@ -55,21 +55,13 @@ final class Auto {
     /** Every route, in the user's order of the rows, ticked as this chat has them (ses null: all ticked). */
     static List<AutoPlan.Route> routes(Context c, Sessions.Session ses) {
         List<AutoPlan.Route> out = new ArrayList<>();
-        // OpenCode's approved free models in priority order (DeepSeek V4.1 Flash Free, Hy4 Flash Free);
-        // retention-fallback free models only appear when the user explicitly agreed to them.
+        // OpenCode's free models through the single FreeModels gatekeeper (requires verified-fresh
+        // catalogue + live list; approved models first, retention-fallback only with consent).
         boolean oc = SetupState.signedIn(c, "opencode");
         List<String[]> free = new ArrayList<>();
         if (oc) {
-            List<String> approved = FreeModels.approvedIds(c);
-            for (String id : approved) {
+            for (String id : FreeModels.allowedFreeModels(c)) {
                 free.add(new String[]{id, FreeModels.displayName(id)});
-            }
-            if (FreeModels.allowDataRetention(c)) {
-                List<String> retention = FreeModels.retentionFallbackModels(
-                        FreeModels.liveEntries(c), FreeModels.liveIds(c));
-                for (String id : retention) {
-                    if (!approved.contains(id)) free.add(new String[]{id, FreeModels.displayName(id)});
-                }
             }
         }
         for (String[] m : free) {
@@ -113,8 +105,7 @@ final class Auto {
      */
     static boolean freeOpenCode(Context c, String id) {
         if (id == null || !id.startsWith("opencode/")) return false;
-        // Require verified cost=0 from OpenCode's live catalogue whenever available; never guess free by name
-        // if an OpenCode Console account may be signed in.
+        // Require verified-fresh catalogue (cost=0) and non-empty live list via FreeModels gatekeeper.
         return FreeModels.isVerifiedFree(c, id);
     }
 

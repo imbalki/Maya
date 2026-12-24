@@ -351,8 +351,45 @@ final class Sessions {
          * backend and model are the route in use (autoRoute). autoOff: the rows of Auto's agents the user unticked here.
          */
         boolean auto;
+        /** True when {@link #model} was assigned internally by Auto (never treated as the user's own choice). */
+        boolean autoAssignedModel;
         final java.util.Set<String> autoOff = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
         String autoRoute = "";
+        /**
+         * E2: saved continuation after STOP_AFTER_ACTION (persisted only for non-incognito chats,
+         * matching Buddy's privacy rules). Cleared only after a resumed/new run starts.
+         */
+        String pendingContModel = "", pendingContDone = "", pendingContPrompt = "";
+        /**
+         * E2: pending first-message free-AI check state (persisted only for non-incognito chats).
+         * {@link #pendingFreeCheck} is runtime-only (in flight right now).
+         */
+        transient boolean pendingFreeCheck;
+        boolean pendingFreeCheckFailed;
+        String pendingFreeCheckText = "", pendingFreeCheckError = "";
+        final List<String> pendingFreeCheckFiles = new ArrayList<>();
+
+        boolean hasPendingContinuation() {
+            return !pendingContDone.trim().isEmpty() || !pendingContPrompt.trim().isEmpty();
+        }
+
+        void clearPendingContinuation() {
+            pendingContModel = "";
+            pendingContDone = "";
+            pendingContPrompt = "";
+        }
+
+        boolean hasPendingFreeCheck() {
+            return !pendingFreeCheckText.trim().isEmpty() || !pendingFreeCheckFiles.isEmpty();
+        }
+
+        void clearPendingFreeCheck() {
+            pendingFreeCheck = false;
+            pendingFreeCheckFailed = false;
+            pendingFreeCheckText = "";
+            pendingFreeCheckError = "";
+            pendingFreeCheckFiles.clear();
+        }
         /**
          * The user's message Auto carries (saved, for a wait across a restart): what its agent got (before any
          * hand-over), its attachments, where its bubble is, the routes it went to and hit their limit with, and the
@@ -473,7 +510,10 @@ final class Sessions {
             o.remove("lite_groups"); // its agent starts fresh: it loads what it needs again
             // (Auto stays on, as the chat had it; the message it carried and a wait are the first chat's)
             for (String k : new String[]{"auto_prompt", "auto_steps", "auto_msg_at", "auto_files", "auto_tried",
-                    "auto_wait_at", "auto_tried_at"}) o.remove(k);
+                    "auto_wait_at", "auto_tried_at", "auto_assigned_model",
+                    "pending_cont_model", "pending_cont_done", "pending_cont_prompt",
+                    "pending_check_text", "pending_check_files", "pending_check_failed",
+                    "pending_check_error"}) o.remove(k);
             o.remove("lite_ask");
             o.remove("lite_earlier");
             // nor a team: its members' memory stays with this chat (the copy's messages keep who said what)
@@ -750,10 +790,23 @@ final class Sessions {
             o.put("later", l);
         }
         if (s.auto) o.put("auto", true);
+        if (s.autoAssignedModel) o.put("auto_assigned_model", true);
         synchronized (s.autoOff) {
             if (!s.autoOff.isEmpty()) o.put("auto_off", new JSONArray(s.autoOff));
         }
         if (!s.autoRoute.isEmpty()) o.put("auto_route", s.autoRoute);
+        // E2: private (incognito) chats keep continuation and pending-check details in memory only.
+        if (!s.incognito && s.hasPendingContinuation()) {
+            o.put("pending_cont_model", s.pendingContModel)
+                    .put("pending_cont_done", s.pendingContDone)
+                    .put("pending_cont_prompt", s.pendingContPrompt);
+        }
+        if (!s.incognito && s.hasPendingFreeCheck()) {
+            o.put("pending_check_text", s.pendingFreeCheckText)
+                    .put("pending_check_files", new JSONArray(s.pendingFreeCheckFiles))
+                    .put("pending_check_failed", s.pendingFreeCheckFailed)
+                    .put("pending_check_error", s.pendingFreeCheckError);
+        }
         if (!s.autoPrompt.isEmpty()) {
             o.put("auto_prompt", s.autoPrompt).put("auto_steps", s.autoSteps).put("auto_msg_at", s.autoMsgAt)
                     .put("auto_files", new JSONArray(s.autoFiles)).put("auto_tried", new JSONArray(s.autoTried));
@@ -830,9 +883,24 @@ final class Sessions {
             if (m != null) s.later.add(m);
         }
         s.auto = o.optBoolean("auto");
+        s.autoAssignedModel = o.optBoolean("auto_assigned_model");
         JSONArray ao = o.optJSONArray("auto_off");
         for (int j = 0; ao != null && j < ao.length(); j++) s.autoOff.add(ao.optString(j));
         s.autoRoute = o.optString("auto_route", "");
+        s.pendingContModel = o.optString("pending_cont_model", "");
+        s.pendingContDone = o.optString("pending_cont_done", "");
+        s.pendingContPrompt = o.optString("pending_cont_prompt", "");
+        s.pendingFreeCheckText = o.optString("pending_check_text", "");
+        s.pendingFreeCheckFailed = o.optBoolean("pending_check_failed");
+        s.pendingFreeCheckError = o.optString("pending_check_error", "");
+        JSONArray pcf = o.optJSONArray("pending_check_files");
+        for (int j = 0; pcf != null && j < pcf.length(); j++) s.pendingFreeCheckFiles.add(pcf.optString(j));
+        if (s.hasPendingFreeCheck() && !s.pendingFreeCheckFailed) {
+            // App restarted while checking today's free AI: offer Try again with the same message.
+            s.pendingFreeCheckFailed = true;
+            s.pendingFreeCheckError = FreeModels.MSG_CHECK_RESTARTED;
+            s.interrupted = true;
+        }
         s.autoPrompt = o.optString("auto_prompt", "");
         s.liteAsk = o.optString("lite_ask", "");
         s.liteEarlier = o.optString("lite_earlier", "");

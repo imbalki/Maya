@@ -35,51 +35,55 @@ final class Models {
      * of its own, again whenever the file changed. Clears the cached map if the file disappears or cannot be read.
      */
     static void zenPrices(android.content.Context c) {
-        FreeModels.refreshCatalogue(c);
-        java.io.File f = new java.io.File(Linux.root(c), "root/.cache/opencode/models.json");
-        if (!f.isFile() || !f.canRead()) {
-            zenFree = new java.util.HashMap<>();
-            zenStamp = -1;
-            return;
-        }
-        long stamp = f.lastModified() ^ f.length();
-        if (stamp == zenStamp || !zenReading.compareAndSet(false, true)) return;
+        if (!zenReading.compareAndSet(false, true)) return;
+        final android.content.Context app = c.getApplicationContext();
         new Thread(() -> {
             java.util.Map<String, Boolean> out = new java.util.HashMap<>();
-            try (android.util.JsonReader r = new android.util.JsonReader(new java.io.InputStreamReader(
-                    new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
-                r.beginObject();
-                while (r.hasNext()) {
-                    if (!"opencode".equals(r.nextName())) { r.skipValue(); continue; }
+            try {
+                FreeModels.refreshCatalogue(app);
+                java.io.File f = new java.io.File(Linux.root(app), "root/.cache/opencode/models.json");
+                if (!f.isFile() || !f.canRead()) {
+                    zenFree = new java.util.HashMap<>();
+                    zenStamp = -1;
+                    return;
+                }
+                long stamp = f.lastModified() ^ f.length();
+                if (stamp == zenStamp && !zenFree.isEmpty()) return;
+                try (android.util.JsonReader r = new android.util.JsonReader(new java.io.InputStreamReader(
+                        new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
                     r.beginObject();
                     while (r.hasNext()) {
-                        if (!"models".equals(r.nextName())) { r.skipValue(); continue; }
+                        if (!"opencode".equals(r.nextName())) { r.skipValue(); continue; }
                         r.beginObject();
                         while (r.hasNext()) {
-                            String id = r.nextName();
-                            Double in = null, outP = null;
+                            if (!"models".equals(r.nextName())) { r.skipValue(); continue; }
                             r.beginObject();
                             while (r.hasNext()) {
-                                if (!"cost".equals(r.nextName()) || r.peek() != android.util.JsonToken.BEGIN_OBJECT) { r.skipValue(); continue; }
+                                String id = r.nextName();
+                                Double in = null, outP = null;
                                 r.beginObject();
                                 while (r.hasNext()) {
-                                    String k = r.nextName();
-                                    if (r.peek() != android.util.JsonToken.NUMBER) r.skipValue();
-                                    else if ("input".equals(k)) in = r.nextDouble();
-                                    else if ("output".equals(k)) outP = r.nextDouble();
-                                    else r.skipValue();
+                                    if (!"cost".equals(r.nextName()) || r.peek() != android.util.JsonToken.BEGIN_OBJECT) { r.skipValue(); continue; }
+                                    r.beginObject();
+                                    while (r.hasNext()) {
+                                        String k = r.nextName();
+                                        if (r.peek() != android.util.JsonToken.NUMBER) r.skipValue();
+                                        else if ("input".equals(k)) in = r.nextDouble();
+                                        else if ("output".equals(k)) outP = r.nextDouble();
+                                        else r.skipValue();
+                                    }
+                                    r.endObject();
                                 }
                                 r.endObject();
+                                if (in != null && outP != null) out.put("opencode/" + id, in == 0 && outP == 0);
                             }
                             r.endObject();
-                            if (in != null && outP != null) out.put("opencode/" + id, in == 0 && outP == 0);
                         }
                         r.endObject();
                     }
-                    r.endObject();
+                    zenFree = out;
+                    zenStamp = stamp;
                 }
-                zenFree = out;
-                zenStamp = stamp;
             } catch (Exception | OutOfMemoryError e) {
                 zenFree = new java.util.HashMap<>();
                 zenStamp = -1;
@@ -119,6 +123,27 @@ final class Models {
         try {
             Helper.run(c, "ping");
         } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Unthrottled refresh for stale/missing free-AI checks (bypasses the 10-minute picker throttle).
+     * Calls {@code onDone} when the ping helper exits (success, failure, or Linux not installed).
+     */
+    static void refreshNow(android.content.Context c, Runnable onDone) {
+        if (c == null || !Linux.installed(c)) {
+            if (onDone != null) onDone.run();
+            return;
+        }
+        refreshedAt = System.currentTimeMillis();
+        final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        final Runnable finish = () -> {
+            if (done.compareAndSet(false, true) && onDone != null) onDone.run();
+        };
+        try {
+            Helper.run(c, code -> finish.run(), "ping");
+        } catch (Exception ignored) {
+            finish.run();
         }
     }
 
@@ -381,6 +406,9 @@ final class Models {
                 m[i + 1] = new String[]{e.getString(0), e.getString(1), e.optString(2, "")};
             }
             String[][] was = live.put(k, m);
+            if ("opencode".equals(k) && MayaApp.context() != null) {
+                FreeModels.refreshCatalogueAsync(MayaApp.context(), null);
+            }
             // (a list that changed is told: a chat's picker and the line after an update show it at once)
             if (was == null || !java.util.Arrays.deepEquals(was, m)) Account.changedNow();
         } catch (Exception ignored) {
