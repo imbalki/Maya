@@ -465,12 +465,19 @@ final class ScreenDecision {
                          boolean payForm, boolean deleteForm, Control control, boolean partMissing,
                          long budgetNanos, boolean browserPage) {
         return gather(title, snippets, url, form, shopOrPayApp, payForm, deleteForm, control, partMissing,
-                budgetNanos, browserPage, false);
+                budgetNanos, browserPage, false, null);
     }
 
     static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
                          boolean payForm, boolean deleteForm, Control control, boolean partMissing,
                          long budgetNanos, boolean browserPage, boolean messaging) {
+        return gather(title, snippets, url, form, shopOrPayApp, payForm, deleteForm, control, partMissing,
+                budgetNanos, browserPage, messaging, null);
+    }
+
+    static Screen gather(String title, List<Snippet> snippets, String url, String form, boolean shopOrPayApp,
+                         boolean payForm, boolean deleteForm, Control control, boolean partMissing,
+                         long budgetNanos, boolean browserPage, boolean messaging, String pkg) {
         long started = System.nanoTime();
         boolean cutShort = partMissing;
         StringBuilder text = new StringBuilder();
@@ -561,7 +568,8 @@ final class ScreenDecision {
         }
         String body = text.toString();
         boolean readable = (title != null && !title.trim().isEmpty()) || body.length() > 0;
-        Place place = placeOf(title, url, form, shopOrPayApp, payForm, payCoherent, checkout, browserPage, messaging);
+        Place place = placeOf(title, url, form, shopOrPayApp, payForm, payCoherent, checkout, browserPage, messaging,
+                pkg);
         if (cutShort && (place == Place.PAYING || place == Place.SHOP || browserPage)) readable = false;
         return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
                 place, payCoherent, priceNear, browserPage, accountDel);
@@ -584,17 +592,30 @@ final class ScreenDecision {
 
     static Place placeOf(String title, String url, String form, boolean shopOrPayHint, boolean payForm,
                          boolean payCoherent, boolean checkout, boolean browserPage) {
-        return placeOf(title, url, form, shopOrPayHint, payForm, payCoherent, checkout, browserPage, false);
+        return placeOf(title, url, form, shopOrPayHint, payForm, payCoherent, checkout, browserPage, false, null);
     }
 
     static Place placeOf(String title, String url, String form, boolean shopOrPayHint, boolean payForm,
                          boolean payCoherent, boolean checkout, boolean browserPage, boolean messaging) {
+        return placeOf(title, url, form, shopOrPayHint, payForm, payCoherent, checkout, browserPage, messaging, null);
+    }
+
+    /**
+     * A phone title is never a brand. A browser title brand counts only with a second sign
+     * (known host, checkout, a payment form, a coherent pay sheet, or a selling path).
+     */
+    static Place placeOf(String title, String url, String form, boolean shopOrPayHint, boolean payForm,
+                         boolean payCoherent, boolean checkout, boolean browserPage, boolean messaging, String pkg) {
         if (messaging && !payForm && !payCoherent) return Place.ORDINARY;
-        if (payForm || checkout || payPkg(url) || payPkg(title) || payNamed(title) || payCoherent
-                || billPage(url, title) || bookingPage(url, title)) {
+        boolean second = payForm || payCoherent || checkout || payPkg(url) || shopPkg(url)
+                || sellingPage(url, null);
+        if (payForm || checkout || payCoherent || payPkg(url) || payPkg(pkg)
+                || billPage(url, title) || bookingPage(url, title)
+                || (browserPage && payNamed(title) && second)) {
             return Place.PAYING;
         }
-        if (shopOrPayHint || shopPkg(url) || shopPkg(title) || shopNamed(title) || sellingPage(url, title)) {
+        if (shopOrPayHint || shopPkg(url) || shopPkg(pkg) || sellingPage(url, title)
+                || (browserPage && shopNamed(title) && second)) {
             return Place.SHOP;
         }
         return Place.ORDINARY;
@@ -776,35 +797,99 @@ final class ScreenDecision {
         return payPkg(pkg) || shopPkg(pkg);
     }
 
+    /**
+     * Known pay packages (exact): com.phonepe.app, net.one97.paytm,
+     * com.google.android.apps.nbu.paisa.user, com.mobikwik_new, com.freecharge.android,
+     * in.org.npci.upiapp, com.paypal.android.p2pmobile.
+     * Other packages match a whole segment (phonepe, paytm, bhim, axis, upi, bank, …).
+     * Web addresses match the real host, never a shop name in the path or query.
+     */
     static boolean payPkg(String pkg) {
         if (pkg == null || pkg.trim().isEmpty()) return false;
         String p = pkg.trim().toLowerCase(Locale.ROOT);
-        boolean named = p.contains("phonepe") || p.contains("paytm") || p.contains("mobikwik")
-                || p.contains("freecharge") || p.contains("razorpay") || p.contains("bhim")
-                || p.contains("google.android.apps.nbu") || p.contains("com.google.android.apps.nbu.paisa")
-                || p.contains("paypal") || p.contains("stripe") || p.contains("payu")
-                || p.contains("hdfc") || p.contains("icici") || p.contains("axis") || p.contains("kotak")
-                || p.contains("sbi.bank") || p.contains("sbibank");
-        if (named) return true;
-        if (p.contains("://") || p.startsWith("http")) return false;
-        return p.contains("upi") || p.contains("wallet") || p.contains("pnb") || p.contains("unionbank")
-                || (p.contains("bank") && !p.contains("worldbank"));
+        String host = hostOf(p);
+        if (host != null) return hostHit(host, PAY_HOSTS, PAY_HOST_LABELS);
+        return eqAny(p, PAY_PKGS) || segmentHit(p, PAY_SEGMENTS, true);
     }
 
+    /**
+     * Known shop packages (exact): in.amazon.mShop.android.shopping,
+     * com.amazon.mShop.android.shopping, com.flipkart.android, com.myntra.android,
+     * com.meesho.android, com.application.zomato, com.zomato, in.swiggy.android,
+     * com.ubercab, com.olacabs.customer, com.rapido.passenger, com.ebay.mobile,
+     * com.walmart.android.
+     */
     static boolean shopPkg(String pkg) {
         if (pkg == null || pkg.trim().isEmpty()) return false;
         String p = pkg.trim().toLowerCase(Locale.ROOT);
-        boolean named = p.contains("amazon") || p.contains("flipkart") || p.contains("myntra")
-                || p.contains("meesho") || p.contains("snapdeal") || p.contains("shopify")
-                || p.contains("ebay") || p.contains("walmart") || p.contains("swiggy") || p.contains("zomato")
-                || p.contains("blinkit") || p.contains("instamart") || p.contains("ajio") || p.contains("nykaa")
-                || p.contains("bigbasket") || p.contains("uber") || p.contains("olacabs") || p.contains(".ola.")
-                || p.contains("rapido") || p.contains("lyft") || p.contains("makemytrip") || p.contains("goibibo")
-                || p.contains("irctc") || p.contains("cleartrip") || p.contains("airbnb") || p.contains("yatra")
-                || p.contains("ixigo") || p.contains("bookmyshow") || p.contains("ticketmaster");
-        if (named) return true;
-        if (p.contains("://") || p.startsWith("http")) return p.contains("booking.com");
-        return p.contains("booking");
+        String host = hostOf(p);
+        if (host != null) return hostHit(host, SHOP_HOSTS, SHOP_HOST_LABELS);
+        return eqAny(p, SHOP_PKGS) || segmentHit(p, SHOP_SEGMENTS, false);
+    }
+
+    /**
+     * Real host of a web address: scheme, userinfo, port, path, query and a leading www. are
+     * stripped. Null when {@code s} is not a URL.
+     */
+    static String hostOf(String s) {
+        if (s == null) return null;
+        String t = s.trim().toLowerCase(Locale.ROOT);
+        int scheme = t.indexOf("://");
+        if (scheme < 0) {
+            if (!t.startsWith("http:") && !t.startsWith("https:")) return null;
+            return null;
+        }
+        int start = scheme + 3;
+        int end = t.length();
+        for (int i = start; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                end = i;
+                break;
+            }
+        }
+        String hostport = t.substring(start, end);
+        int at = hostport.lastIndexOf('@');
+        if (at >= 0) hostport = hostport.substring(at + 1);
+        if (hostport.startsWith("[")) {
+            int close = hostport.indexOf(']');
+            hostport = close < 0 ? hostport.substring(1) : hostport.substring(1, close);
+        } else {
+            int colon = hostport.indexOf(':');
+            if (colon >= 0) hostport = hostport.substring(0, colon);
+        }
+        if (hostport.startsWith("www.")) hostport = hostport.substring(4);
+        return hostport.isEmpty() ? null : hostport;
+    }
+
+    private static boolean hostHit(String host, String[] exact, String[] labels) {
+        for (int i = 0; i < exact.length; i++) {
+            if (host.equals(exact[i]) || host.endsWith("." + exact[i])) return true;
+        }
+        String[] parts = host.split("\\.");
+        for (int i = 0; i < parts.length; i++) {
+            if (eqAny(parts[i], labels)) return true;
+        }
+        return false;
+    }
+
+    private static boolean segmentHit(String pkg, String[] segments, boolean bankPays) {
+        String[] parts = pkg.split("[._]");
+        boolean bank = false;
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i];
+            if (part.isEmpty()) continue;
+            if (part.equals("bank")) bank = true;
+            if (eqAny(part, segments)) return true;
+        }
+        return bankPays && bank;
+    }
+
+    private static boolean eqAny(String s, String[] all) {
+        for (int i = 0; i < all.length; i++) {
+            if (s.equals(all[i])) return true;
+        }
+        return false;
     }
 
     static boolean payNamed(String title) {
@@ -821,13 +906,13 @@ final class ScreenDecision {
     }
 
     static boolean billPage(String url, String title) {
-        String u = (url == null ? "" : url) + " " + (title == null ? "" : title);
-        return BILL_WHERE.matcher(u).find();
+        if (url != null && BILL_WHERE.matcher(url).find()) return true;
+        return title != null && BILL_TITLE.matcher(title).find();
     }
 
     static boolean bookingPage(String url, String title) {
-        String u = (url == null ? "" : url) + " " + (title == null ? "" : title);
-        return BOOKING_WHERE.matcher(u).find();
+        if (url != null && BOOKING_URL.matcher(url).find()) return true;
+        return title != null && BOOKING_TITLE.matcher(title).find();
     }
 
     static boolean paysBuysPlaces(Control c) {
@@ -943,15 +1028,74 @@ final class ScreenDecision {
     private static final Pattern NAV_ID = Pattern.compile(
             "(?i)(?:^|[_.:/-])(?:back|nav|close|cancel|search|cart|checkout|address|delivery|coupon|qty|quantity)(?:$|[_.:/-])");
 
+    private static final String[] PAY_PKGS = {
+            "com.phonepe.app", "net.one97.paytm", "com.google.android.apps.nbu.paisa.user",
+            "com.mobikwik_new", "com.freecharge.android", "in.org.npci.upiapp",
+            "com.paypal.android.p2pmobile"
+    };
+    private static final String[] PAY_SEGMENTS = {
+            "phonepe", "paytm", "mobikwik", "freecharge", "razorpay", "bhim", "paypal", "stripe",
+            "payu", "hdfc", "hdfcbank", "icici", "kotak", "paisa", "upi", "upiapp", "wallet",
+            "axis", "sbi", "sbibank", "pnb", "unionbank", "lotusintouch"
+    };
+    private static final String[] PAY_HOSTS = {
+            "phonepe.in", "phonepe.com", "paytm.com", "paytm.in", "pay.google.com",
+            "payments.google.com", "paypal.com", "stripe.com", "razorpay.com", "payu.in",
+            "bhimupi.org.in", "npci.org.in", "hdfcbank.com", "icicibank.com", "axisbank.com",
+            "kotak.com", "onlinesbi.sbi"
+    };
+    private static final String[] PAY_HOST_LABELS = {
+            "phonepe", "paytm", "paypal", "stripe", "razorpay", "payu", "bhimupi", "hdfcbank",
+            "icicibank", "axisbank", "kotak", "sbi", "sbibank", "mobikwik", "freecharge"
+    };
+    private static final String[] SHOP_PKGS = {
+            "in.amazon.mShop.android.shopping", "com.amazon.mShop.android.shopping",
+            "com.flipkart.android", "com.myntra.android", "com.meesho.android",
+            "com.application.zomato", "com.zomato", "in.swiggy.android", "com.ubercab",
+            "com.olacabs.customer", "com.rapido.passenger", "com.ebay.mobile", "com.walmart.android"
+    };
+    private static final String[] SHOP_SEGMENTS = {
+            "amazon", "flipkart", "myntra", "meesho", "snapdeal", "shopify", "ebay", "walmart",
+            "swiggy", "zomato", "blinkit", "instamart", "ajio", "nykaa", "bigbasket", "ubercab",
+            "olacabs", "rapido", "lyft", "makemytrip", "goibibo", "irctc", "cleartrip", "airbnb",
+            "yatra", "ixigo", "bookmyshow", "ticketmaster", "grofers", "booking"
+    };
+    private static final String[] SHOP_HOSTS = {
+            "amazon.in", "amazon.com", "flipkart.com", "myntra.com", "meesho.com", "swiggy.com",
+            "zomato.com", "uber.com", "olacabs.com", "ola.com", "booking.com", "ebay.com",
+            "walmart.com", "airbnb.com", "nykaa.com", "bookmyshow.com", "makemytrip.com",
+            "goibibo.com", "irctc.co.in", "rapido.bike", "blinkit.com", "bigbasket.com", "lyft.com"
+    };
+    private static final String[] SHOP_HOST_LABELS = {
+            "amazon", "flipkart", "myntra", "meesho", "snapdeal", "shopify", "ebay", "walmart",
+            "swiggy", "zomato", "blinkit", "instamart", "ajio", "nykaa", "bigbasket", "uber",
+            "olacabs", "ola", "rapido", "lyft", "makemytrip", "goibibo", "irctc", "cleartrip",
+            "airbnb", "yatra", "ixigo", "bookmyshow", "ticketmaster", "booking", "grofers"
+    };
+
     private static final Pattern CHECKOUT_WHERE = Pattern.compile(
             "(?iu)(?:checkout|/pay\\b|payment|purchase|billing|kasse|paiement|"
                     + "चेकआउट|भुगतान|செக்அவுட்|செலுத்து)");
 
+    /** A title: "Payment" is checkout; a group called "Payments" is a chat. */
+    private static final Pattern CHECKOUT_TITLE = Pattern.compile(
+            "(?iu)(?:(?<![\\p{L}])checkout(?![\\p{L}])|(?<![\\p{L}])purchase(?![\\p{L}])|"
+                    + "(?<![\\p{L}])billing(?![\\p{L}])|(?<![\\p{L}])payment(?![\\p{L}s])|"
+                    + "(?<![\\p{L}])kasse(?![\\p{L}])|(?<![\\p{L}])paiement(?![\\p{L}])|"
+                    + "चेकआउट|(?<![\\p{L}])भुगतान(?![\\p{L}])|செக்அவுட்|செலுத்து)");
+
     private static final Pattern BILL_WHERE = Pattern.compile(
             "(?iu)(?:\\bbbps\\b|bill[-_ ]?pay|electricity\\s+bill|amount\\s+due|bill(?:ing)?\\s+(?:desk|pay|payment))");
 
-    private static final Pattern BOOKING_WHERE = Pattern.compile(
-            "(?iu)(?:\\bbooking\\b|book[-_ ]?ticket|confirm\\s+booking)");
+    private static final Pattern BILL_TITLE = Pattern.compile(
+            "(?iu)(?:\\bbbps\\b|bill[-_ ]?pay|electricity\\s+bill|amount\\s+due|bill(?:ing)?\\s+(?:desk|pay|payment))");
+
+    private static final Pattern BOOKING_URL = Pattern.compile(
+            "(?iu)(?:/book(?:ing)?(?:\\.html)?(?:/|$|\\?|#)|book[-_ ]?ticket|confirm[-_ /]?booking)");
+
+    /** "Confirm booking" is a paying step; a group called "Booking team" is a chat. */
+    private static final Pattern BOOKING_TITLE = Pattern.compile(
+            "(?iu)(?:confirm\\s+booking|book[-_ ]?(?:a\\s+)?ticket|booking\\s+summary|complete\\s+booking)");
 
     private static final Pattern SELLING_WHERE = Pattern.compile(
             "(?iu)(?:/cart\\b|/product|/item\\b|/store/|/shop/|/buy\\b)");
@@ -1043,8 +1187,8 @@ final class ScreenDecision {
 
     static boolean checkoutPage(String url, String title, String all) {
         if (url != null && CHECKOUT_WHERE.matcher(url).find()) return true;
-        if (title != null && CHECKOUT_WHERE.matcher(title).find()) return true;
-        return all != null && CHECKOUT_WHERE.matcher(all).find() && PAY_SIGNS.matcher(all).find();
+        if (title != null && CHECKOUT_TITLE.matcher(title).find()) return true;
+        return all != null && CHECKOUT_TITLE.matcher(all).find() && PAY_SIGNS.matcher(all).find();
     }
 
     static boolean paymentSigns(String all) {

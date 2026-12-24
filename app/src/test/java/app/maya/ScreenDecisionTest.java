@@ -59,6 +59,13 @@ public class ScreenDecisionTest {
         n += stop("Send", chatAround("Asha", "Enter UPI PIN"));
         n += stop("Pay now", chatRest("Asha", "Hello"));
         n += stop("Send money", chatRest("Asha", "Hi"));
+        n += stop("OK", ScreenDecision.gather("Home",
+                Arrays.asList(new ScreenDecision.Snippet("History", 0, ScreenDecision.BAND_REST)),
+                null, null, false, false, false, null, false, -1L, false, false, "com.phonepe.app"));
+        n += stop("Continue", ScreenDecision.browserPage("Checkout", "https://www.amazon.in/checkout",
+                "", false, false, Arrays.asList("Order summary"), false, false));
+        n += stop("Confirm", ScreenDecision.browserPage("Confirm booking",
+                "https://www.booking.com/book.html", "", false));
         assertTrue("need ≥25 stop screens, got " + n, n >= 25);
     }
 
@@ -104,6 +111,19 @@ public class ScreenDecisionTest {
         n += silent("Send", chatRest("ஆஷா", "நான் பணம் அனுப்புவேன்"));
         n += silent("Send", chatRest("ஆஷா", "வாடகை கட்டணம் பற்றி பேசு"));
         n += silent("Send", chatRest("Asha", "see you at the fare desk later"));
+        n += silent("Send", chatRest("Bhim", "hello"));
+        n += silent("Send", chatRest("Kotak", "see you"));
+        n += silent("Next", ordinary("Axis of the Earth", "A science page"));
+        n += silent("Send", chatRest("Payments", "standup at 10"));
+        n += silent("Send", chatRest("Booking team", "notes"));
+        n += silent("Next", ScreenDecision.browserPage("Amazon reports earnings",
+                "https://news.example.com/amazon-story", "", false, false,
+                Arrays.asList("A shop mentioned in passing"), false, false));
+        n += silent("Next", ScreenDecision.browserPage("flipkart - Google Search",
+                "https://www.google.com/search?q=flipkart", "", false));
+        n += silent("Play", ScreenDecision.gather("Home",
+                Arrays.asList(new ScreenDecision.Snippet("Feed", 0, ScreenDecision.BAND_REST)),
+                null, null, false, false, false, null, false, -1L, false, false, "com.example.tuber"));
         assertTrue("need ≥25 silent screens, got " + n, n >= 25);
     }
 
@@ -465,6 +485,91 @@ public class ScreenDecisionTest {
         assertFalse(notes.payCoherent);
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(next, notes));
         assertFalse(ScreenDecision.paymentDialog("Are you sure?", notes));
+    }
+
+    @Test
+    public void aNameIsNotAPlace() {
+        assertTrue(ScreenDecision.payPkg("com.phonepe.app"));
+        assertTrue(ScreenDecision.payPkg("net.one97.paytm"));
+        assertTrue(ScreenDecision.payPkg("com.google.android.apps.nbu.paisa.user"));
+        assertTrue(ScreenDecision.payPkg("com.mobikwik_new"));
+        assertTrue(ScreenDecision.payPkg("com.freecharge.android"));
+        assertTrue(ScreenDecision.payPkg("in.org.npci.upiapp"));
+        assertTrue(ScreenDecision.payPkg("com.paypal.android.p2pmobile"));
+        assertTrue(ScreenDecision.payPkg("com.axis.mobile"));
+        assertTrue(ScreenDecision.payPkg("com.csam.icici.bank.imobile"));
+        assertTrue(ScreenDecision.payPkg("https://www.phonepe.in/send"));
+        assertTrue(ScreenDecision.payPkg("https://pay.google.com/"));
+        assertTrue(ScreenDecision.shopPkg("in.amazon.mShop.android.shopping"));
+        assertTrue(ScreenDecision.shopPkg("com.amazon.mShop.android.shopping"));
+        assertTrue(ScreenDecision.shopPkg("com.flipkart.android"));
+        assertTrue(ScreenDecision.shopPkg("com.ubercab"));
+        assertTrue(ScreenDecision.shopPkg("com.olacabs.customer"));
+        assertTrue(ScreenDecision.shopPkg("com.ebay.mobile"));
+        assertTrue(ScreenDecision.shopPkg("in.swiggy.android"));
+        assertTrue(ScreenDecision.shopPkg("https://www.amazon.in/dp/fake-B00TEST"));
+        assertTrue(ScreenDecision.shopPkg("https://www.booking.com/hotel"));
+        assertTrue(ScreenDecision.shopPkg("https://uber.com/ride"));
+
+        assertFalse("upi inside cupid", ScreenDecision.payPkg("com.example.cupid"));
+        assertFalse("axis inside taxis", ScreenDecision.payPkg("com.example.taxis"));
+        assertFalse("worldbank is not a bank app", ScreenDecision.payPkg("org.worldbank.mobile"));
+        assertFalse("uber inside tuber", ScreenDecision.shopPkg("com.example.tuber"));
+        assertFalse("ola inside cola", ScreenDecision.shopPkg("com.example.cola"));
+        assertFalse("ebay inside feedback", ScreenDecision.shopPkg("com.example.feedback"));
+        assertFalse(ScreenDecision.payPkg("https://news.example.com/axis-of-the-earth"));
+        assertFalse(ScreenDecision.shopPkg("https://news.example.com/amazon-story"));
+        assertFalse(ScreenDecision.shopPkg("https://www.google.com/search?q=flipkart"));
+        assertFalse(ScreenDecision.shopPkg("https://times.example.com/business/uber-raises-fares"));
+        assertEquals("amazon.in", ScreenDecision.hostOf("https://www.amazon.in/dp/fake-B00TEST?q=1"));
+        assertEquals("news.example.com", ScreenDecision.hostOf("https://news.example.com/amazon-story"));
+        assertEquals("google.com", ScreenDecision.hostOf("https://www.google.com/search?q=flipkart"));
+
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "Bhim", null, null, false, false, false, false, false));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "Kotak", null, null, false, false, false, false, false));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "Axis of the Earth", null, null, false, false, false, false, false));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "Payments", null, null, false, false, false, false, false));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "Booking team", null, null, false, false, false, false, false));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "Amazon reports earnings", "https://news.example.com/amazon-story",
+                null, false, false, false, false, true));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "flipkart - Google Search", "https://www.google.com/search?q=flipkart",
+                null, false, false, false, false, true));
+        assertFalse(ScreenDecision.checkoutPage(null, "Payments", "Payments"));
+        assertTrue(ScreenDecision.checkoutPage("https://shop.example/checkout", "Checkout", "Checkout"));
+        assertTrue(ScreenDecision.checkoutPage("https://shop.example/payments", "", ""));
+        assertFalse(ScreenDecision.bookingPage(null, "Booking team"));
+        assertTrue(ScreenDecision.bookingPage(null, "Confirm booking"));
+        assertTrue(ScreenDecision.bookingPage("https://www.booking.com/book.html", "Book"));
+        assertFalse(ScreenDecision.bookingPage("https://www.booking.com/hotel", "Booking.com"));
+
+        assertEquals(ScreenDecision.Place.PAYING, ScreenDecision.placeOf(
+                "Home", null, null, false, false, false, false, false, false, "com.phonepe.app"));
+        assertEquals(ScreenDecision.Place.PAYING, ScreenDecision.placeOf(
+                "", "https://www.phonepe.in/send", null, false, false, false, false, true));
+        assertEquals(ScreenDecision.Place.SHOP, ScreenDecision.placeOf(
+                "", "https://www.amazon.in/dp/fake-B00TEST", null, false, false, false, false, true));
+        assertEquals(ScreenDecision.Place.SHOP, ScreenDecision.placeOf(
+                "Hotel", "https://www.booking.com/hotel", null, false, false, false, false, true));
+        assertEquals(ScreenDecision.Place.PAYING, ScreenDecision.placeOf(
+                "Confirm booking", "https://www.booking.com/book.html",
+                null, false, false, false, false, true));
+        assertEquals(ScreenDecision.Place.SHOP, ScreenDecision.placeOf(
+                "Home", null, null, false, false, false, false, false, false, "com.ubercab"));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "Home", null, null, false, false, false, false, false, false, "com.example.cupid"));
+        assertEquals(ScreenDecision.Place.PAYING, ScreenDecision.placeOf(
+                "PhonePe", "https://unknown.example/checkout", null, false, false, false, true, true));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "PhonePe", "https://unknown.example/", null, false, false, false, false, true));
+        assertEquals(ScreenDecision.Place.ORDINARY, ScreenDecision.placeOf(
+                "Amazon", "https://unknown.example/", null, false, false, false, false, true));
     }
 
     @Test

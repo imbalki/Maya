@@ -3206,7 +3206,7 @@ final class Tools {
                 if (walk == null) walk = collectWalk(n);
                 scr = ScreenDecision.gather(title, walk.snippets, null, null, shop, false, false, ctl,
                         walk.partMissing || walk.overtime, ScreenDecision.WALK_BUDGET_NS, browser,
-                        SendRules.messaging(pkg));
+                        SendRules.messaging(pkg), pkg);
             } else {
                 scr = ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
             }
@@ -4126,7 +4126,7 @@ final class Tools {
         long left = w.overtime ? -1L
                 : (w.deadlineNs > 0 ? Math.max(1L, w.deadlineNs - System.nanoTime()) : ScreenDecision.WALK_BUDGET_NS);
         return ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
-                w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg));
+                w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg), pkg);
     }
 
     private static final class Walk {
