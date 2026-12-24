@@ -31,6 +31,11 @@ public class MayaActivityLogicTest {
         return new MayaChats.WaitingCard(MayaChats.CardKind.APPROVAL, chatId, title, text, "", canOpen);
     }
 
+    private static MayaChats.WaitingCard privateCard(String chatId, boolean canOpen) {
+        return MayaChats.makeWaitingCard(MayaChats.CardKind.APPROVAL, chatId, "Reply to Priya",
+                "Send hello?", "", canOpen, true);
+    }
+
     private static MayaChats.ActivityFeed feed(List<MayaChats.ActivityItem> running,
                                                List<MayaChats.ActivityItem> waiting,
                                                List<MayaChats.ActivityItem> done,
@@ -109,9 +114,20 @@ public class MayaActivityLogicTest {
 
         List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(feed, MayaActivityLogic.Filter.ALL,
                 Collections.<String>emptySet());
+        boolean keptWaitingCard = false;
+        for (MayaActivityLogic.Row row : rows) {
+            if (row.kind == MayaActivityLogic.RowKind.WAITING_CARD) {
+                keptWaitingCard = true;
+                assertEquals("c1", row.item.chatId);
+            }
+        }
+        assertTrue("Waiting chats must keep their waiting row", keptWaitingCard);
         List<MayaActivityLogic.Row> items = onlyItems(rows);
         assertEquals(1, items.size());
         assertEquals("c2", items.get(0).item.chatId);
+        for (MayaActivityLogic.Row row : items) {
+            assertNotEquals("Waiting chat must not also show as running", "c1", row.item.chatId);
+        }
     }
 
     @Test
@@ -314,7 +330,7 @@ public class MayaActivityLogicTest {
     // ------------------------------------------------------------------ Privacy and actions
 
     @Test
-    public void privateRowsShowNoTitleOrText() {
+    public void privateRowsShowNoTitleOrTextButCanStillOpen() {
         assertTrue(MayaActivityLogic.isPrivateChat(new MayaChats.ChatSummary("c1", "Secret", "opencode",
                 "OpenCode", "model", MayaChats.TaskState.DONE, "preview", false, false, false, false,
                 false, true, 1L, 2)));
@@ -328,37 +344,111 @@ public class MayaActivityLogicTest {
         assertEquals("", MayaActivityLogic.maskText("Sent photos to Priya", true));
         assertEquals("Sent photos to Priya", MayaActivityLogic.maskText("Sent photos to Priya", false));
 
-        MayaChats.ActivityItem w = item(MayaChats.ActivityKind.WAITING, "w1", "Reply to Priya",
-                "Send hello?", MayaChats.TaskState.WAITING, 0L, false, true,
-                card("w1", "Reply to Priya", "Send hello?", true));
+        // Waiting rows use WaitingCard.isPrivate (title and text are already redacted by MayaChats).
+        MayaChats.WaitingCard privateWaitingCard = privateCard("w1", true);
+        assertTrue(privateWaitingCard.isPrivate);
+        MayaChats.ActivityItem w = item(MayaChats.ActivityKind.WAITING, "w1", privateWaitingCard.title,
+                privateWaitingCard.text, MayaChats.TaskState.WAITING, 0L, false, true, privateWaitingCard);
+        // Running, planned and done rows keep the chat() lookup because ActivityItem has no isPrivate flag.
+        MayaChats.ActivityItem r = item(MayaChats.ActivityKind.RUNNING, "r1", "Running secret",
+                "Secret step", MayaChats.TaskState.RUNNING, 1L, false, false, null);
+        MayaChats.ActivityItem p = item(MayaChats.ActivityKind.PLANNED, "p1", "Planned secret",
+                "Secret plan", MayaChats.TaskState.PLANNED, 2L, false, false, null);
         MayaChats.ActivityItem d = item(MayaChats.ActivityKind.DONE, "d1", "Messaged Priya",
-                "Sent photos", MayaChats.TaskState.DONE, 1L, false, false, null);
-        MayaChats.ActivityFeed f = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                "Sent photos", MayaChats.TaskState.DONE, 3L, false, false, null);
+        MayaChats.ActivityFeed f = feed(Collections.singletonList(r),
                 Collections.singletonList(w), Collections.singletonList(d),
-                Collections.<MayaChats.ActivityItem>emptyList());
-        Set<String> privateIds = new HashSet<>(Arrays.asList("w1", "d1"));
+                Collections.singletonList(p));
+        Set<String> privateIds = new HashSet<>(Arrays.asList("r1", "p1", "d1"));
         List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(f,
                 MayaActivityLogic.Filter.ALL, privateIds);
         boolean sawWaiting = false;
-        boolean sawDone = false;
+        int sawItems = 0;
         for (MayaActivityLogic.Row row : rows) {
             if (row.kind == MayaActivityLogic.RowKind.WAITING_CARD) {
                 sawWaiting = true;
                 assertTrue(row.privateChat);
+                assertEquals(MayaChats.PRIVATE_CARD_TITLE, row.item.title);
+                assertEquals("", row.item.subtitle);
                 assertEquals("Private chat",
                         MayaActivityLogic.maskTitle(row.item.title, row.privateChat, "Private chat"));
                 assertEquals("", MayaActivityLogic.maskText(row.item.subtitle, row.privateChat));
+                assertEquals("A private waiting row can still be opened",
+                        MayaActivityLogic.Action.OPEN_CARD, row.action);
+                assertTrue(row.canOpenCard);
             }
             if (row.kind == MayaActivityLogic.RowKind.ITEM) {
-                sawDone = true;
+                sawItems++;
                 assertTrue(row.privateChat);
                 assertEquals("Private chat",
                         MayaActivityLogic.maskTitle(row.item.title, row.privateChat, "Private chat"));
                 assertEquals("", MayaActivityLogic.maskText(row.item.subtitle, row.privateChat));
+                assertEquals(MayaActivityLogic.Action.OPEN_TASK, row.action);
             }
         }
         assertTrue(sawWaiting);
-        assertTrue(sawDone);
+        assertEquals(3, sawItems);
+    }
+
+    @Test
+    public void nonDoneStatesNeverSitUnderDoneWithADoneIcon() {
+        MayaChats.TaskState[] nonDone = {MayaChats.TaskState.UNKNOWN, MayaChats.TaskState.PAUSED,
+                MayaChats.TaskState.STOPPED, MayaChats.TaskState.FAILED, MayaChats.TaskState.INTERRUPTED};
+        int doneIcon = MayaActivityLogic.iconFor(MayaTaskLogic.Badge.DONE);
+        MayaActivityLogic.Tile doneTile = MayaActivityLogic.tileFor(MayaTaskLogic.Badge.DONE);
+        for (MayaChats.TaskState state : nonDone) {
+            MayaChats.ActivityItem it = item(MayaChats.ActivityKind.DONE, "d1", "Task", "",
+                    state, 10L, state == MayaChats.TaskState.PAUSED, false, null);
+            MayaChats.ActivityFeed onlyThis = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                    Collections.<MayaChats.ActivityItem>emptyList(), Collections.singletonList(it),
+                    Collections.<MayaChats.ActivityItem>emptyList());
+            List<MayaActivityLogic.Row> rows = MayaActivityLogic.rows(onlyThis,
+                    MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+            assertEquals(2, rows.size());
+            MayaActivityLogic.Row section = rows.get(0);
+            assertEquals(MayaActivityLogic.RowKind.SECTION, section.kind);
+            assertNotEquals("Non-done state under a Done heading: " + state,
+                    R.string.maya_activity_section_done, section.titleRes);
+            assertEquals(R.string.maya_activity_section_recent, section.titleRes);
+            MayaActivityLogic.Row row = rows.get(1);
+            assertEquals(MayaActivityLogic.RowKind.ITEM, row.kind);
+            assertNotEquals("Badge must not be Done for " + state, MayaTaskLogic.Badge.DONE, row.badge);
+            assertNotEquals("Status must not be Done for " + state,
+                    R.string.maya_activity_status_done, row.statusRes);
+            assertNotEquals("Icon must not be the done icon for " + state, doneIcon, row.iconRes);
+            assertNotEquals("Tile must not be the done tile for " + state, doneTile, row.tile);
+        }
+
+        // Only truly done rows keep the Done heading and the done icon.
+        MayaChats.ActivityItem doneItem = item(MayaChats.ActivityKind.DONE, "d2", "Task", "",
+                MayaChats.TaskState.DONE, 10L, false, false, null);
+        MayaChats.ActivityFeed allDone = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList(), Collections.singletonList(doneItem),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        List<MayaActivityLogic.Row> doneRows = MayaActivityLogic.rows(allDone,
+                MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+        assertEquals(R.string.maya_activity_section_done, doneRows.get(0).titleRes);
+        assertEquals(MayaTaskLogic.Badge.DONE, doneRows.get(1).badge);
+        assertEquals(R.string.maya_activity_status_done, doneRows.get(1).statusRes);
+        assertEquals(doneIcon, doneRows.get(1).iconRes);
+        assertEquals(doneTile, doneRows.get(1).tile);
+
+        // A mixed bucket is headed Recent, with each row keeping its own truthful status and icon.
+        MayaChats.ActivityItem failedItem = item(MayaChats.ActivityKind.DONE, "d3", "Failed", "",
+                MayaChats.TaskState.FAILED, 9L, false, false, null);
+        MayaChats.ActivityFeed mixed = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList(), Arrays.asList(doneItem, failedItem),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        List<MayaActivityLogic.Row> mixedRows = MayaActivityLogic.rows(mixed,
+                MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+        assertEquals(R.string.maya_activity_section_recent, mixedRows.get(0).titleRes);
+        for (MayaActivityLogic.Row row : mixedRows) {
+            if (row.kind != MayaActivityLogic.RowKind.ITEM) continue;
+            if (MayaChats.TaskState.FAILED == row.item.state) {
+                assertNotEquals(R.string.maya_activity_status_done, row.statusRes);
+                assertNotEquals(doneIcon, row.iconRes);
+            }
+        }
     }
 
     @Test

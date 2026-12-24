@@ -28,11 +28,10 @@ import android.widget.ListView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.TimeZone;
 
 /**
@@ -259,20 +258,14 @@ public class MayaSearchActivity extends Activity {
             updateUi();
             return;
         }
+        // MayaChats.search is main-thread only, so after the short wait this still runs here.
+        // It walks every visible chat's messages and copies them before matching; on a long chat
+        // list a search after the pause can stall one UI frame, though typing stays smooth because
+        // the wait restarts on every keystroke. Moving this off the main thread would need a
+        // snapshot search API in MayaChats (not added here).
         List<MayaChats.SearchHit> found = MayaChats.search(this, q);
-        List<MayaChats.SearchHit> visible = new ArrayList<>();
-        Set<String> privateIds = new HashSet<>();
-        if (found != null) {
-            for (MayaChats.SearchHit hit : found) {
-                if (hit == null) continue;
-                if (MayaActivityLogic.isPrivateChat(MayaChats.chat(this, hit.chatId))) {
-                    privateIds.add(hit.chatId);
-                    continue;
-                }
-                visible.add(hit);
-            }
-        }
-        rows = MayaActivityLogic.searchRows(MayaActivityLogic.newestFirst(visible), privateIds);
+        rows = MayaActivityLogic.searchRows(MayaActivityLogic.newestFirst(found),
+                Collections.<String>emptySet());
         lastRanQuery = q;
         updateUi();
     }

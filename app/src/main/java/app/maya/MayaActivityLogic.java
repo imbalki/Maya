@@ -171,10 +171,10 @@ final class MayaActivityLogic {
             }
         }
         if (kept.isEmpty()) return;
-        out.add(sectionRow(Section.WAITING));
+        out.add(sectionRow(sectionRes(Section.WAITING)));
         for (int i = 0; i < kept.size(); i++) {
             MayaChats.ActivityItem item = kept.get(i);
-            boolean priv = isPrivateId(privateChatIds, item.chatId);
+            boolean priv = item.card != null && item.card.isPrivate;
             boolean canOpenCard = item.card != null && item.card.canOpenInBubble;
             out.add(new Row(RowKind.WAITING_CARD, item, priv, 0, 0, MayaTaskLogic.Badge.WAITING,
                     R.string.maya_activity_waiting_ok, R.drawable.maya_ic_bell, Tile.GOLD,
@@ -193,7 +193,9 @@ final class MayaActivityLogic {
             }
         }
         if (kept.isEmpty()) return;
-        out.add(sectionRow(section));
+        int titleRes = section == Section.DONE && !onlyDone(kept)
+                ? R.string.maya_activity_section_recent : sectionRes(section);
+        out.add(sectionRow(titleRes));
         for (int i = 0; i < kept.size(); i++) {
             MayaChats.ActivityItem item = kept.get(i);
             boolean priv = isPrivateId(privateChatIds, item.chatId);
@@ -203,8 +205,15 @@ final class MayaActivityLogic {
         }
     }
 
-    private static Row sectionRow(Section section) {
-        return new Row(RowKind.SECTION, null, false, sectionRes(section), 0, null, 0, 0, Tile.NONE,
+    private static boolean onlyDone(List<MayaChats.ActivityItem> items) {
+        for (MayaChats.ActivityItem item : items) {
+            if (badgeForItem(item, Section.DONE) != MayaTaskLogic.Badge.DONE) return false;
+        }
+        return !items.isEmpty();
+    }
+
+    private static Row sectionRow(int titleRes) {
+        return new Row(RowKind.SECTION, null, false, titleRes, 0, null, 0, 0, Tile.NONE,
                 false, false, false, Action.NONE);
     }
 

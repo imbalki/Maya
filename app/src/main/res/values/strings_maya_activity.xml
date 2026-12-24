@@ -12,6 +12,7 @@
     <string name="maya_activity_section_running">Running</string>
     <string name="maya_activity_section_planned">Planned</string>
     <string name="maya_activity_section_done">Done</string>
+    <string name="maya_activity_section_recent">Recent</string>
     <string name="maya_activity_status_working">Working on it</string>
     <string name="maya_activity_status_waiting">Waiting for your answer</string>
     <string name="maya_activity_status_paused_own">Paused by you</string>

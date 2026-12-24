@@ -246,8 +246,8 @@ public class MayaActivityActivity extends Activity {
     }
 
     private Set<String> privateIdsFor(MayaChats.ActivityFeed feed) {
+        // Waiting rows carry WaitingCard.isPrivate; running, planned and done rows keep this lookup.
         Set<String> out = new HashSet<>();
-        collectPrivate(feed.waiting, out);
         collectPrivate(feed.running, out);
         collectPrivate(feed.planned, out);
         collectPrivate(feed.done, out);
@@ -522,8 +522,13 @@ public class MayaActivityActivity extends Activity {
             h.title.setText(titleText);
             h.sub.setText(subText);
             h.sub.setVisibility(subText.isEmpty() ? View.GONE : View.VISIBLE);
-            String desc = MayaActivityLogic.joinLabel(titleText, subText, ", ");
-            desc = MayaActivityLogic.joinLabel(desc, getString(R.string.maya_activity_waiting_ok), ", ");
+            String desc;
+            if (row.privateChat) {
+                desc = titleText;
+            } else {
+                desc = MayaActivityLogic.joinLabel(titleText, subText, ", ");
+                desc = MayaActivityLogic.joinLabel(desc, getString(R.string.maya_activity_waiting_ok), ", ");
+            }
             h.card.setContentDescription(desc);
             return convertView;
         }
