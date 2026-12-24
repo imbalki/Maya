@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -359,19 +360,24 @@ final class MayaChats {
         final boolean isPrivate;
         /** Internal bubble lookup text so private cards can still be opened without exposing card text. */
         private final String matchText;
+        /** Key of the Waiting.Item this pending reply came from ("" for bubble cards). */
+        final String waitKey;
+        /** Written-at time of that Waiting.Item, so a replacement with the same key is told apart. */
+        final long waitAt;
 
         WaitingCard(CardKind kind, String chatId, String title, String text, String from,
                     boolean canOpenInBubble) {
-            this(kind, chatId, title, text, from, canOpenInBubble, false, text);
+            this(kind, chatId, title, text, from, canOpenInBubble, false, text, "", 0L);
         }
 
         WaitingCard(CardKind kind, String chatId, String title, String text, String from,
                     boolean canOpenInBubble, boolean isPrivate) {
-            this(kind, chatId, title, text, from, canOpenInBubble, isPrivate, text);
+            this(kind, chatId, title, text, from, canOpenInBubble, isPrivate, text, "", 0L);
         }
 
         private WaitingCard(CardKind kind, String chatId, String title, String text, String from,
-                            boolean canOpenInBubble, boolean isPrivate, String matchText) {
+                            boolean canOpenInBubble, boolean isPrivate, String matchText,
+                            String waitKey, long waitAt) {
             this.kind = kind == null ? CardKind.APPROVAL : kind;
             this.chatId = chatId;
             this.title = safe(title);
@@ -380,6 +386,25 @@ final class MayaChats {
             this.canOpenInBubble = canOpenInBubble;
             this.isPrivate = isPrivate;
             this.matchText = safe(matchText);
+            this.waitKey = safe(waitKey);
+            this.waitAt = waitAt;
+        }
+
+        /**
+         * Full identity for row diffing: visible fields, the non-displayed bubble lookup text
+         * (so two redacted private cards from different prompts are not equal) and the Waiting.Item
+         * key/time (so a replaced pending reply is not equal to the old one). Nothing here is shown.
+         */
+        boolean sameIdentity(WaitingCard b) {
+            if (this == b) return true;
+            if (b == null) return false;
+            return kind == b.kind && safe(chatId).equals(safe(b.chatId))
+                    && safe(title).equals(safe(b.title))
+                    && safe(text).equals(safe(b.text))
+                    && safe(from).equals(safe(b.from))
+                    && canOpenInBubble == b.canOpenInBubble && isPrivate == b.isPrivate
+                    && matchText.equals(b.matchText)
+                    && waitKey.equals(b.waitKey) && waitAt == b.waitAt;
         }
     }
 
@@ -715,10 +740,20 @@ final class MayaChats {
     /** Builds a WaitingCard, stripping title, text and sender/from for incognito chats while keeping bubble lookup. */
     static WaitingCard makeWaitingCard(CardKind kind, String chatId, String title, String text, String from,
                                        boolean canOpenInBubble, boolean isPrivate) {
+        return makeWaitingCard(kind, chatId, title, text, from, canOpenInBubble, isPrivate, "", 0L);
+    }
+
+    /**
+     * Same, carrying the Waiting.Item key and written-at time for a pending notification reply so the row
+     * can tell whether that exact reply is still waiting before it opens the waiting screen.
+     */
+    static WaitingCard makeWaitingCard(CardKind kind, String chatId, String title, String text, String from,
+                                       boolean canOpenInBubble, boolean isPrivate, String waitKey, long waitAt) {
         if (isPrivate) {
-            return new WaitingCard(kind, chatId, PRIVATE_CARD_TITLE, "", "", canOpenInBubble, true, text);
+            return new WaitingCard(kind, chatId, PRIVATE_CARD_TITLE, "", "", canOpenInBubble, true, text,
+                    waitKey, waitAt);
         }
-        return new WaitingCard(kind, chatId, title, text, from, canOpenInBubble, false, text);
+        return new WaitingCard(kind, chatId, title, text, from, canOpenInBubble, false, text, waitKey, waitAt);
     }
 
     /** Extracts the chat id prefix from a step ref ("chat/run/w1.json"), or null if invalid. Any thread. */
@@ -1211,7 +1246,8 @@ final class MayaChats {
             if (it == null) continue;
             boolean priv = isPrivateChat(h, it.chat);
             String title = safe(it.who).isEmpty() ? safeString(app, R.string.waiting_title) : it.who;
-            out.add(makeWaitingCard(CardKind.PENDING_REPLY, it.chat, title, safe(it.draft), safe(it.app), false, priv));
+            out.add(makeWaitingCard(CardKind.PENDING_REPLY, it.chat, title, safe(it.draft), safe(it.app), false, priv,
+                    safe(it.key), it.at));
         }
         return Collections.unmodifiableList(out);
     }
@@ -1256,11 +1292,27 @@ final class MayaChats {
     /**
      * Opens Buddy's own WaitingActivity screen for pending notification replies (see {@link Waiting}).
      * That screen lets the person edit, skip or send each reply themselves; this call only opens it and
-     * never sends, approves or changes anything. Returns false for any other card kind or if the screen
-     * cannot be opened. Main thread.
+     * never sends, approves or changes anything. The card's reply is looked up in Waiting right before
+     * launching; if it was sent, skipped or replaced since the row was built, nothing opens and this
+     * returns false so the caller can show the plain unavailable message and refresh its rows.
+     * Returns false for any other card kind or if the screen cannot be opened. Main thread.
      */
     static boolean openWaitingReply(Context context, WaitingCard card) {
         if (context == null || card == null || card.kind != CardKind.PENDING_REPLY) return false;
+        Context app = context.getApplicationContext();
+        if (app == null) return false;
+        String key = safe(card.waitKey);
+        Waiting.Item live = key.isEmpty() ? null : Waiting.find(app, key);
+        return openWaitingReplyIfLive(context, card, live);
+    }
+
+    /**
+     * Launches the waiting screen only when {@code live} is the exact reply the card was built from
+     * (same key, written-at time and draft). Never sends or mutates anything.
+     */
+    static boolean openWaitingReplyIfLive(Context context, WaitingCard card, Waiting.Item live) {
+        if (context == null || card == null || card.kind != CardKind.PENDING_REPLY) return false;
+        if (!waitingReplyStillLive(card, live)) return false;
         try {
             Intent intent = new Intent(context, WaitingActivity.class);
             if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1269,6 +1321,19 @@ final class MayaChats {
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    /**
+     * Pure decision for a pending-reply row: the looked-up Waiting.Item must be the same conversation
+     * key, written at the same time and carrying the same draft as the card. A removed item (null) or
+     * a replacement from a newer run fails.
+     */
+    static boolean waitingReplyStillLive(WaitingCard card, Waiting.Item live) {
+        if (card == null || live == null || card.kind != CardKind.PENDING_REPLY) return false;
+        String key = safe(card.waitKey);
+        if (key.isEmpty() || !key.equals(safe(live.key))) return false;
+        if (live.at != card.waitAt) return false;
+        return safe(live.draft).equals(safe(card.matchText));
     }
 
     // ------------------------------------------------------------------ Chats & sending (main thread)
@@ -1769,6 +1834,29 @@ final class MayaChats {
                 "Stopped before finishing.");
     }
 
+    /** Chat ids that have a pending notification reply (Waiting.Item) among the waiting cards. */
+    static Set<String> pendingReplyChats(List<WaitingCard> cards) {
+        Set<String> out = new HashSet<>();
+        if (cards == null) return out;
+        for (WaitingCard card : cards) {
+            if (card == null || card.kind != CardKind.PENDING_REPLY) continue;
+            String chatId = safe(card.chatId).trim();
+            if (!chatId.isEmpty()) out.add(chatId);
+        }
+        return out;
+    }
+
+    /**
+     * Activity state for one chat. A pending notification reply counts as waiting here, like a bubble
+     * card, so DONE/FAILED history or a running flag for that chat still resolves to WAITING.
+     */
+    static TaskState activitySessionState(boolean running, boolean bubbleWaiting, boolean pendingReply,
+                                          boolean autoWaiting, boolean servicePaused, boolean interrupted,
+                                          String outcome, boolean hasMessages, boolean hasPlan) {
+        return resolveTaskState(running, bubbleWaiting || pendingReply, autoWaiting, servicePaused,
+                interrupted, outcome, hasMessages, hasPlan);
+    }
+
     /** Returns grouped and sorted running, waiting, done and planned items. Main thread. */
     static ActivityFeed activity(Context context) {
         if (context == null) {
@@ -1794,25 +1882,31 @@ final class MayaChats {
         List<ActivityItem> done = new ArrayList<>();
         List<ActivityItem> planned = new ArrayList<>();
 
-        for (WaitingCard card : waitingCards(app)) {
+        List<WaitingCard> waitCards = waitingCards(app);
+        for (WaitingCard card : waitCards) {
             waiting.add(new ActivityItem(ActivityKind.WAITING, card.chatId, card.title, card.text,
                     TaskState.WAITING, 0, false, true, card));
         }
+        // A pending notification reply makes its chat count as waiting right here, before the session
+        // state is resolved, so the same chat never also lands under Done, Recent or Running.
+        Set<String> pendingReplies = pendingReplyChats(waitCards);
 
         for (Sessions.Session s : h.sessions.all) {
             boolean hasPlan = s.schedule != null || !s.later.isEmpty();
             boolean autoWaiting = !s.running && s.autoWaitAt > 0;
             if (!isVisibleInActivity(!s.parent.isEmpty(), s.incognito, s.archived, s.running,
                     autoWaiting, !s.messages.isEmpty(), hasPlan)) continue;
-            boolean isWaiting = bubble != null && bubble.waitingIn(s);
+            boolean bubbleWaiting = bubble != null && bubble.waitingIn(s);
+            boolean pendingReply = pendingReplies.contains(s.id);
+            boolean isWaiting = bubbleWaiting || pendingReply;
             String outcome = effectiveOutcomeTail(s.outcome, s.messages);
-            TaskState state = resolveTaskState(s.running, isWaiting, autoWaiting, paused,
+            TaskState state = activitySessionState(s.running, bubbleWaiting, pendingReply, autoWaiting, paused,
                     s.interrupted, outcome, !s.messages.isEmpty(), hasPlan);
             if (s.running) {
                 String sub = currentStepText(true, isWaiting, s.status, tailMsgInputs(s.messages));
                 running.add(new ActivityItem(ActivityKind.RUNNING, s.id, s.label(), sub,
                         state, s.updated, paused, isWaiting, null));
-            } else if (autoWaiting) {
+            } else if (autoWaiting && !pendingReply) {
                 waiting.add(new ActivityItem(ActivityKind.WAITING, s.id, s.label(),
                         safeString(app, R.string.main_chat_waiting),
                         TaskState.WAITING, s.autoWaitAt, false, true, null));

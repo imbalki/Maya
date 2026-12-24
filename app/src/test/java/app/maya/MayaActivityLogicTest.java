@@ -17,6 +17,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /** Pure JVM tests for N6 Activity and Search: order, labels, empty states, privacy and actions. */
 public class MayaActivityLogicTest {
@@ -743,6 +744,116 @@ public class MayaActivityLogicTest {
                 MayaActivityLogic.dayKind(utcMillis(utc, 2026, Calendar.DECEMBER, 1, 10, 0), now, utc));
         assertEquals(MayaActivityLogic.DayKind.EARLIER, MayaActivityLogic.dayKind(0L, now, utc));
         assertEquals("Thursday", MayaActivityLogic.weekdayName(now, utc, Locale.ENGLISH));
+    }
+
+    @Test
+    public void aNewPrivateOrPendingCardIsANewRowEvenWhenRedactedFieldsMatch() {
+        // Finding 1: two private approval cards from different prompts show the same neutral title and
+        // no text/sender, but are different rows because their hidden open identity differs.
+        MayaChats.WaitingCard first = MayaChats.makeWaitingCard(MayaChats.CardKind.APPROVAL, "priv1",
+                "Reply to Priya", "Send hello?", "Phone", true, true);
+        MayaChats.WaitingCard second = MayaChats.makeWaitingCard(MayaChats.CardKind.APPROVAL, "priv1",
+                "Reply to Priya", "Send goodbye?", "Phone", true, true);
+        assertEquals(MayaChats.PRIVATE_CARD_TITLE, first.title);
+        assertEquals(first.title, second.title);
+        assertEquals("", first.text);
+        assertEquals("", second.text);
+        assertEquals("", first.from);
+        assertEquals("", second.from);
+        assertFalse("Hidden open identity must make them unequal", first.sameIdentity(second));
+        assertTrue(first.sameIdentity(MayaChats.makeWaitingCard(MayaChats.CardKind.APPROVAL, "priv1",
+                "Reply to Priya", "Send hello?", "Phone", true, true)));
+
+        MayaChats.ActivityItem firstItem = item(MayaChats.ActivityKind.WAITING, "priv1", first.title,
+                first.text, MayaChats.TaskState.WAITING, 0L, false, true, first);
+        MayaChats.ActivityItem secondItem = item(MayaChats.ActivityKind.WAITING, "priv1", second.title,
+                second.text, MayaChats.TaskState.WAITING, 0L, false, true, second);
+        MayaChats.ActivityFeed feedA = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.singletonList(firstItem), Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        MayaChats.ActivityFeed feedB = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.singletonList(secondItem), Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        List<MayaActivityLogic.Row> rowsA = MayaActivityLogic.rows(feedA, MayaActivityLogic.Filter.ALL,
+                Collections.<String>emptySet());
+        List<MayaActivityLogic.Row> rowsB = MayaActivityLogic.rows(feedB, MayaActivityLogic.Filter.ALL,
+                Collections.<String>emptySet());
+        List<MayaActivityLogic.Row> rowsA2 = MayaActivityLogic.rows(feedA, MayaActivityLogic.Filter.ALL,
+                Collections.<String>emptySet());
+        assertFalse("A replacement private card must redraw the row", MayaActivityLogic.sameRows(rowsA, rowsB));
+        assertTrue(MayaActivityLogic.sameRows(rowsA, rowsA2));
+
+        // Finding 3: a pending reply card also carries its Waiting.Item key/time in row identity.
+        MayaChats.WaitingCard pendingA = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "priv2", "Sender", "Same draft", "SMS", false, true, "rule1|SMS|Sender", 100L);
+        MayaChats.WaitingCard pendingB = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "priv2", "Sender", "Same draft", "SMS", false, true, "rule2|SMS|Sender", 100L);
+        assertFalse(pendingA.sameIdentity(pendingB));
+        MayaChats.WaitingCard replaced = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "priv2", "Sender", "Same draft", "SMS", false, true, "rule1|SMS|Sender", 200L);
+        assertFalse("A replacement reply is a new row", pendingA.sameIdentity(replaced));
+        assertTrue(pendingA.waitKey.equals("rule1|SMS|Sender"));
+        assertTrue(pendingA.waitAt == 100L);
+    }
+
+    @Test
+    public void oneWaitingReplyStaysInOnePlaceWithDoneFailedAndRunningHistory() {
+        // Finding 2: the same chat has a pending reply plus DONE, FAILED and RUNNING history rows.
+        MayaChats.WaitingCard reply = MayaChats.makeWaitingCard(MayaChats.CardKind.PENDING_REPLY,
+                "c1", "Sender", "Draft", "SMS", false, false, "rule1|SMS|Sender", 50L);
+        MayaChats.ActivityItem waiting = item(MayaChats.ActivityKind.WAITING, "c1", reply.title,
+                reply.text, MayaChats.TaskState.WAITING, 0L, false, true, reply);
+        MayaChats.ActivityItem doneHistory = item(MayaChats.ActivityKind.DONE, "c1", "Task",
+                "preview", MayaChats.TaskState.DONE, 30L, false, false, null);
+        MayaChats.ActivityItem failedHistory = item(MayaChats.ActivityKind.DONE, "c1", "Task",
+                "failed", MayaChats.TaskState.FAILED, 40L, false, false, null);
+        MayaChats.ActivityItem runningHistory = item(MayaChats.ActivityKind.RUNNING, "c1", "Task",
+                "Opening app", MayaChats.TaskState.RUNNING, 60L, false, false, null);
+        MayaChats.ActivityItem otherDone = item(MayaChats.ActivityKind.DONE, "d2", "Other task",
+                "preview", MayaChats.TaskState.DONE, 20L, false, false, null);
+        MayaChats.ActivityFeed mixed = feed(Collections.singletonList(runningHistory),
+                Collections.singletonList(waiting), Arrays.asList(doneHistory, failedHistory, otherDone),
+                Collections.<MayaChats.ActivityItem>emptyList());
+
+        List<MayaActivityLogic.Row> allRows = MayaActivityLogic.rows(mixed,
+                MayaActivityLogic.Filter.ALL, Collections.<String>emptySet());
+        int waitingRowsC1 = 0;
+        List<String> itemIds = new ArrayList<>();
+        for (MayaActivityLogic.Row row : allRows) {
+            if (row.kind == MayaActivityLogic.RowKind.WAITING_CARD && "c1".equals(row.item.chatId)) waitingRowsC1++;
+            if (row.kind == MayaActivityLogic.RowKind.ITEM) itemIds.add(row.item.chatId);
+        }
+        assertEquals("One waiting row for the pending reply", 1, waitingRowsC1);
+        assertEquals("No Done, Recent or Running duplicate for the waiting chat", Collections.singletonList("d2"), itemIds);
+        assertEquals(1, MayaActivityLogic.waitingCount(mixed));
+
+        List<MayaActivityLogic.Row> doneRows = MayaActivityLogic.rows(mixed,
+                MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+        List<String> doneIds = new ArrayList<>();
+        for (MayaActivityLogic.Row row : doneRows) {
+            if (row.kind == MayaActivityLogic.RowKind.WAITING_CARD) fail("Done filter must not show the waiting reply");
+            if (row.kind == MayaActivityLogic.RowKind.ITEM) doneIds.add(row.item.chatId);
+        }
+        assertEquals(Collections.singletonList("d2"), doneIds);
+
+        // Only the pending reply and its histories: Done filter has nothing, so it shows its plain empty row.
+        MayaChats.ActivityFeed onlyWaitingChat = feed(Collections.singletonList(runningHistory),
+                Collections.singletonList(waiting), Arrays.asList(doneHistory, failedHistory),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        List<MayaActivityLogic.Row> emptyDone = MayaActivityLogic.rows(onlyWaitingChat,
+                MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+        assertEquals(1, emptyDone.size());
+        assertEquals(MayaActivityLogic.RowKind.EMPTY, emptyDone.get(0).kind);
+        assertEquals(R.string.maya_activity_empty_done_title, emptyDone.get(0).titleRes);
+
+        // An ordinary chat's DONE history still sits under Done and in the Done filter.
+        MayaChats.ActivityFeed plainDone = feed(Collections.<MayaChats.ActivityItem>emptyList(),
+                Collections.<MayaChats.ActivityItem>emptyList(), Collections.singletonList(otherDone),
+                Collections.<MayaChats.ActivityItem>emptyList());
+        List<MayaActivityLogic.Row> plainDoneRows = MayaActivityLogic.rows(plainDone,
+                MayaActivityLogic.Filter.DONE, Collections.<String>emptySet());
+        assertEquals(2, plainDoneRows.size());
+        assertEquals("d2", plainDoneRows.get(1).item.chatId);
     }
 
     private static long utcMillis(TimeZone tz, int year, int month, int day, int hour, int minute) {

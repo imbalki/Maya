@@ -152,17 +152,16 @@ final class MayaActivityLogic {
         List<MayaChats.ActivityItem> recentItems = new ArrayList<>();
         for (MayaChats.ActivityItem item : feed.done) {
             if (item == null) continue;
+            // One place per chat while its reply/card waits: history for the same chat never also
+            // appears under Done or Recent in All or in the filters.
+            if (item.chatId != null && !item.chatId.isEmpty() && waitingChatIds.contains(item.chatId)) continue;
             MayaTaskLogic.Badge badge = badgeForItem(item, Section.RECENT);
             if (badge == MayaTaskLogic.Badge.DONE) {
                 doneItems.add(item);
             } else if (badge == MayaTaskLogic.Badge.WAITING) {
                 // Waiting tasks always stay under Waiting for you, never under Done or Recent.
-                boolean duplicate = item.chatId != null && !item.chatId.isEmpty()
-                        && waitingChatIds.contains(item.chatId);
-                if (!duplicate) {
-                    waitingItems.add(item);
-                    if (item.chatId != null && !item.chatId.isEmpty()) waitingChatIds.add(item.chatId);
-                }
+                waitingItems.add(item);
+                if (item.chatId != null && !item.chatId.isEmpty()) waitingChatIds.add(item.chatId);
             } else {
                 recentItems.add(item);
             }
@@ -432,12 +431,8 @@ final class MayaActivityLogic {
     private static boolean sameCard(MayaChats.WaitingCard a, MayaChats.WaitingCard b) {
         if (a == b) return true;
         if (a == null || b == null) return false;
-        return a.kind == b.kind && safe(a.chatId).equals(safe(b.chatId))
-                && safe(a.title).equals(safe(b.title))
-                && safe(a.text).equals(safe(b.text))
-                && safe(a.from).equals(safe(b.from))
-                && a.canOpenInBubble == b.canOpenInBubble
-                && a.isPrivate == b.isPrivate;
+        // Compare full hidden identity too (open match text, waiting key/time), not only visible fields.
+        return a.sameIdentity(b);
     }
 
     /** Minimum spacing between redraws; at most four redraws a second under a flood of chat events. */
