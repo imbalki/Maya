@@ -610,6 +610,17 @@ final class MayaChats {
         return running || autoWaiting || hasPlan || (!archived && hasMessages);
     }
 
+    /**
+     * Gate every session row passes before {@link #activity} may add it to running, waiting,
+     * finished or planned groups: never incognito (or a private chain) and never a hidden child.
+     * Any thread.
+     */
+    static boolean isVisibleInActivity(boolean hasParent, boolean incognito, boolean archived,
+                                       boolean running, boolean autoWaiting, boolean hasMessages,
+                                       boolean hasPlan) {
+        return isVisibleInLists(hasParent, incognito, archived, running, autoWaiting, hasMessages, hasPlan);
+    }
+
     /** Shared visibility rule for Search: never incognito, hidden child chats or empty chats. Any thread. */
     static boolean isSearchable(boolean hasParent, boolean incognito, boolean hasMessages) {
         return !hasParent && !incognito && hasMessages;
@@ -1791,7 +1802,7 @@ final class MayaChats {
         for (Sessions.Session s : h.sessions.all) {
             boolean hasPlan = s.schedule != null || !s.later.isEmpty();
             boolean autoWaiting = !s.running && s.autoWaitAt > 0;
-            if (!isVisibleInLists(!s.parent.isEmpty(), s.incognito, s.archived, s.running,
+            if (!isVisibleInActivity(!s.parent.isEmpty(), s.incognito, s.archived, s.running,
                     autoWaiting, !s.messages.isEmpty(), hasPlan)) continue;
             boolean isWaiting = bubble != null && bubble.waitingIn(s);
             String outcome = effectiveOutcomeTail(s.outcome, s.messages);

@@ -288,6 +288,25 @@ public class MayaChatsTest {
     }
 
     @Test
+    public void activityGateExcludesPrivateAndHiddenChatsFromEveryGroup() {
+        // Running, auto-waiting, finished-with-messages and planned private chats are all excluded.
+        assertFalse(MayaChats.isVisibleInActivity(false, true, false, true, false, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(false, true, false, false, true, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(false, true, false, false, false, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(false, true, false, false, false, false, true));
+        // Hidden child chats (parent set) are excluded from every group too.
+        assertFalse(MayaChats.isVisibleInActivity(true, false, false, true, false, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(true, false, false, false, true, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(true, false, false, false, false, true, true));
+        assertFalse(MayaChats.isVisibleInActivity(true, false, false, false, false, false, true));
+        // Ordinary chats still appear in running, auto-waiting, finished and planned groups.
+        assertTrue(MayaChats.isVisibleInActivity(false, false, false, true, false, false, false));
+        assertTrue(MayaChats.isVisibleInActivity(false, false, false, false, true, false, false));
+        assertTrue(MayaChats.isVisibleInActivity(false, false, false, false, false, true, false));
+        assertTrue(MayaChats.isVisibleInActivity(false, false, false, false, false, false, true));
+    }
+
+    @Test
     public void currentStepAndStepsDoneSkipThoughtsNotesAndPreviousTurns() {
         List<MayaChats.MsgInput> msgs = Arrays.asList(
                 msg(MayaChats.EntryKind.USER, "old turn"),

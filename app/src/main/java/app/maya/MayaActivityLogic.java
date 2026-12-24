@@ -347,7 +347,7 @@ final class MayaActivityLogic {
     // ------------------------------------------------------------------ Rows, masking and actions
 
     static boolean isPrivateChat(MayaChats.ChatSummary summary) {
-        return summary != null && summary.incognito;
+        return summary != null && summary.isPrivate;
     }
 
     static boolean isPrivateId(Set<String> privateChatIds, String chatId) {
@@ -394,6 +394,60 @@ final class MayaActivityLogic {
             return Action.NONE;
         }
         return safe(item.chatId).isEmpty() ? Action.NONE : Action.OPEN_TASK;
+    }
+
+    /** True when every row is the same kind and shows the same text, state, icon and action. */
+    static boolean sameRows(List<Row> a, List<Row> b) {
+        if (a == b) return true;
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            if (!sameRow(a.get(i), b.get(i))) return false;
+        }
+        return true;
+    }
+
+    private static boolean sameRow(Row a, Row b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.kind == b.kind && a.privateChat == b.privateChat
+                && a.titleRes == b.titleRes && a.bodyRes == b.bodyRes
+                && a.badge == b.badge && a.statusRes == b.statusRes
+                && a.iconRes == b.iconRes && a.tile == b.tile
+                && a.firstInSection == b.firstInSection && a.lastInSection == b.lastInSection
+                && a.canOpenCard == b.canOpenCard && a.action == b.action
+                && sameItem(a.item, b.item);
+    }
+
+    private static boolean sameItem(MayaChats.ActivityItem a, MayaChats.ActivityItem b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (a.kind != b.kind || !safe(a.chatId).equals(safe(b.chatId))
+                || !safe(a.title).equals(safe(b.title))
+                || !safe(a.subtitle).equals(safe(b.subtitle))
+                || a.state != b.state || a.timestamp != b.timestamp
+                || a.paused != b.paused || a.waiting != b.waiting) return false;
+        return sameCard(a.card, b.card);
+    }
+
+    private static boolean sameCard(MayaChats.WaitingCard a, MayaChats.WaitingCard b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.kind == b.kind && safe(a.chatId).equals(safe(b.chatId))
+                && safe(a.title).equals(safe(b.title))
+                && safe(a.text).equals(safe(b.text))
+                && safe(a.from).equals(safe(b.from))
+                && a.canOpenInBubble == b.canOpenInBubble
+                && a.isPrivate == b.isPrivate;
+    }
+
+    /** Minimum spacing between redraws; at most four redraws a second under a flood of chat events. */
+    static final long REFRESH_MIN_INTERVAL_MS = 250L;
+
+    /** Wait before the next redraw: 0 if allowed now, else the remaining part of the interval. */
+    static long refreshDelayMs(long nowMs, long lastRefreshMs) {
+        if (lastRefreshMs <= 0L) return 0L;
+        long wait = lastRefreshMs + REFRESH_MIN_INTERVAL_MS - nowMs;
+        return wait > 0L ? wait : 0L;
     }
 
     // ------------------------------------------------------------------ Search logic

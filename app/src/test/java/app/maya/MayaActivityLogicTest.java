@@ -664,6 +664,49 @@ public class MayaActivityLogicTest {
     }
 
     @Test
+    public void unchangedRowsAndThrottleKeepRedrawsLow() {
+        MayaChats.ActivityItem a1 = item(MayaChats.ActivityKind.RUNNING, "r1", "Task", "Opening app",
+                MayaChats.TaskState.RUNNING, 100L, false, false, null);
+        MayaChats.ActivityItem a2 = item(MayaChats.ActivityKind.RUNNING, "r1", "Task", "Opening app",
+                MayaChats.TaskState.RUNNING, 100L, false, false, null);
+        MayaChats.ActivityItem changed = item(MayaChats.ActivityKind.RUNNING, "r1", "Task", "Typing",
+                MayaChats.TaskState.RUNNING, 100L, false, false, null);
+        MayaActivityLogic.Row rowA1 = new MayaActivityLogic.Row(MayaActivityLogic.RowKind.ITEM, a1, false, 0, 0,
+                MayaTaskLogic.Badge.WORKING, MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.WORKING),
+                MayaActivityLogic.iconFor(MayaTaskLogic.Badge.WORKING),
+                MayaActivityLogic.tileFor(MayaTaskLogic.Badge.WORKING), true, true, false,
+                MayaActivityLogic.Action.OPEN_TASK);
+        MayaActivityLogic.Row rowA2 = new MayaActivityLogic.Row(MayaActivityLogic.RowKind.ITEM, a2, false, 0, 0,
+                MayaTaskLogic.Badge.WORKING, MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.WORKING),
+                MayaActivityLogic.iconFor(MayaTaskLogic.Badge.WORKING),
+                MayaActivityLogic.tileFor(MayaTaskLogic.Badge.WORKING), true, true, false,
+                MayaActivityLogic.Action.OPEN_TASK);
+        MayaActivityLogic.Row rowChanged = new MayaActivityLogic.Row(MayaActivityLogic.RowKind.ITEM, changed,
+                false, 0, 0, MayaTaskLogic.Badge.WORKING,
+                MayaActivityLogic.statusLabelRes(MayaTaskLogic.Badge.WORKING),
+                MayaActivityLogic.iconFor(MayaTaskLogic.Badge.WORKING),
+                MayaActivityLogic.tileFor(MayaTaskLogic.Badge.WORKING), true, true, false,
+                MayaActivityLogic.Action.OPEN_TASK);
+        assertTrue(MayaActivityLogic.sameRows(Collections.singletonList(rowA1),
+                Collections.singletonList(rowA2)));
+        assertFalse(MayaActivityLogic.sameRows(Collections.singletonList(rowA1),
+                Collections.singletonList(rowChanged)));
+        assertFalse(MayaActivityLogic.sameRows(Collections.singletonList(rowA1),
+                Arrays.asList(rowA1, rowA1)));
+        assertTrue(MayaActivityLogic.sameRows(Collections.<MayaActivityLogic.Row>emptyList(),
+                Collections.<MayaActivityLogic.Row>emptyList()));
+        assertFalse(MayaActivityLogic.sameRows(null, Collections.singletonList(rowA1)));
+
+        // At most one redraw per 250ms: four a second, with a trailing redraw once events settle.
+        assertEquals(250L, MayaActivityLogic.REFRESH_MIN_INTERVAL_MS);
+        assertEquals(0L, MayaActivityLogic.refreshDelayMs(1000L, 0L));
+        assertEquals(250L, MayaActivityLogic.refreshDelayMs(1000L, 1000L));
+        assertEquals(150L, MayaActivityLogic.refreshDelayMs(1100L, 1000L));
+        assertEquals(0L, MayaActivityLogic.refreshDelayMs(1250L, 1000L));
+        assertEquals(0L, MayaActivityLogic.refreshDelayMs(1300L, 1000L));
+    }
+
+    @Test
     public void searchQueryIsMemoryOnlyAndNeverSaved() {
         // Typed words are never written to saved instance state.
         assertNull(MayaActivityLogic.queryForSavedState("secret phrase"));

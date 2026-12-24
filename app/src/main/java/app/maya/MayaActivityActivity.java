@@ -9,6 +9,9 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.View;
@@ -24,10 +27,8 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.TimeZone;
 
 /**
@@ -40,7 +41,15 @@ import java.util.TimeZone;
 public class MayaActivityActivity extends Activity {
     private static final String KEY_FILTER = "maya_activity_filter";
 
-    private final MayaChats.Listener listener = this::refresh;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable pendingRefresh = new Runnable() {
+        @Override
+        public void run() {
+            refreshPending = false;
+            refresh();
+        }
+    };
+    private final MayaChats.Listener listener = this::onChatsChanged;
 
     private MayaActivityLogic.Filter filter = MayaActivityLogic.Filter.ALL;
     private MayaLook.Style style;
@@ -50,8 +59,12 @@ public class MayaActivityActivity extends Activity {
     private LinearLayout chipsHolder;
     private TextView feedbackView;
     private String feedback = "";
+    private String shownFeedback = "";
     private int chipsWaiting = -1;
     private boolean built = false;
+    private boolean refreshPending = false;
+    private long lastRefreshAt = 0L;
+    private List<MayaActivityLogic.Row> shownRows = Collections.emptyList();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,7 +87,16 @@ public class MayaActivityActivity extends Activity {
     @Override
     protected void onStop() {
         MayaChats.removeListener(this, listener);
+        mainHandler.removeCallbacks(pendingRefresh);
+        refreshPending = false;
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacks(pendingRefresh);
+        refreshPending = false;
+        super.onDestroy();
     }
 
     @Override
@@ -152,6 +174,10 @@ public class MayaActivityActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(root);
+        shownRows = Collections.emptyList();
+        shownFeedback = "";
+        mainHandler.removeCallbacks(pendingRefresh);
+        refreshPending = false;
         built = true;
     }
 
@@ -201,6 +227,8 @@ public class MayaActivityActivity extends Activity {
 
     private void refresh() {
         if (!built) return;
+        mainHandler.removeCallbacks(pendingRefresh);
+        refreshPending = false;
         MayaLook.Style current = MayaLook.style(this);
         if (style == null || current.dark != style.dark || !current.colour.equals(style.colour)
                 || current.scale != style.scale) {
@@ -223,46 +251,64 @@ public class MayaActivityActivity extends Activity {
         }
 
         boolean nothing = feed.isEmpty();
-        chipsHolder.setVisibility(nothing ? View.GONE : View.VISIBLE);
-        emptyView.setVisibility(nothing ? View.VISIBLE : View.GONE);
-        listView.setVisibility(nothing ? View.GONE : View.VISIBLE);
-        if (nothing) {
-            adapter.setRows(Collections.<MayaActivityLogic.Row>emptyList());
-        } else {
-            Set<String> privateIds = privateIdsFor(feed);
-            adapter.setRows(MayaActivityLogic.rows(feed, filter, privateIds));
+        int chipsVis = nothing ? View.GONE : View.VISIBLE;
+        if (chipsHolder.getVisibility() != chipsVis) chipsHolder.setVisibility(chipsVis);
+        int emptyVis = nothing ? View.VISIBLE : View.GONE;
+        if (emptyView.getVisibility() != emptyVis) emptyView.setVisibility(emptyVis);
+        int listVis = nothing ? View.GONE : View.VISIBLE;
+        if (listView.getVisibility() != listVis) listView.setVisibility(listVis);
+
+        // MayaChats.activity already leaves out private and hidden chats from running, planned and
+        // done rows, so no per-row chat lookup is needed. Waiting rows carry WaitingCard.isPrivate.
+        List<MayaActivityLogic.Row> nextRows = nothing
+                ? Collections.<MayaActivityLogic.Row>emptyList()
+                : MayaActivityLogic.rows(feed, filter, Collections.<String>emptySet());
+        if (!MayaActivityLogic.sameRows(shownRows, nextRows)) {
+            applyRows(nextRows);
+            shownRows = nextRows;
         }
         updateFeedback();
+        lastRefreshAt = SystemClock.uptimeMillis();
+    }
+
+    /** Live chat events are coalesced: at most four redraws a second, with a final redraw after the burst. */
+    private void onChatsChanged() {
+        if (!built || refreshPending) return;
+        long delay = MayaActivityLogic.refreshDelayMs(SystemClock.uptimeMillis(), lastRefreshAt);
+        if (delay <= 0L) {
+            refresh();
+        } else {
+            refreshPending = true;
+            mainHandler.postDelayed(pendingRefresh, delay);
+        }
+    }
+
+    private void applyRows(List<MayaActivityLogic.Row> next) {
+        if (next == null || next.isEmpty()) {
+            adapter.setRows(next);
+            return;
+        }
+        int firstPos = Math.max(0, listView.getFirstVisiblePosition());
+        View firstChild = listView.getChildAt(0);
+        int top = firstChild == null ? 0 : firstChild.getTop();
+        adapter.setRows(next);
+        if (firstPos > 0 || top != 0) {
+            // Keep the list where the person left it when rows really change.
+            listView.setSelectionFromTop(Math.min(firstPos, next.size() - 1), top);
+        }
     }
 
     private void updateFeedback() {
         if (feedbackView == null) return;
         if (feedback.isEmpty()) {
-            feedbackView.setVisibility(View.GONE);
+            shownFeedback = "";
+            if (feedbackView.getVisibility() != View.GONE) feedbackView.setVisibility(View.GONE);
         } else {
-            feedbackView.setText(feedback);
-            feedbackView.setVisibility(View.VISIBLE);
-        }
-    }
-
-    private Set<String> privateIdsFor(MayaChats.ActivityFeed feed) {
-        // Waiting rows carry WaitingCard.isPrivate; running, planned and done rows keep this lookup.
-        Set<String> out = new HashSet<>();
-        collectPrivate(feed.running, out);
-        collectPrivate(feed.planned, out);
-        collectPrivate(feed.done, out);
-        return out;
-    }
-
-    private void collectPrivate(List<MayaChats.ActivityItem> items, Set<String> out) {
-        if (items == null) return;
-        for (MayaChats.ActivityItem item : items) {
-            if (item == null || item.chatId == null || item.chatId.isEmpty() || out.contains(item.chatId)) {
-                continue;
+            if (!feedback.equals(shownFeedback)) {
+                feedbackView.setText(feedback);
+                shownFeedback = feedback;
             }
-            if (MayaActivityLogic.isPrivateChat(MayaChats.chat(this, item.chatId))) {
-                out.add(item.chatId);
-            }
+            if (feedbackView.getVisibility() != View.VISIBLE) feedbackView.setVisibility(View.VISIBLE);
         }
     }
 
