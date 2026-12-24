@@ -94,6 +94,116 @@ public class BrowserPageFactsTest {
     }
 
     @Test
+    public void newsArticleWithFooterCookieAndHiddenDialogStaysOrdinary() throws Exception {
+        String json = pageFacts("news");
+        assertFalse("hidden dialog and a long article are not cut-short: " + json,
+                json.contains("\"truncated\":true"));
+        assertFalse("a hidden dialog is not missing: " + json, json.contains("\"missing\":true"));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Markets today",
+                "https://news.example.com/markets", "", false, false, json);
+        assertFalse(s.cutShort);
+        assertFalse(s.place == ScreenDecision.Place.PAYING);
+        assertTrue("around band from a real control", hasBand(json, "around"));
+        ScreenDecision.Outcome story = ScreenDecision.decide(
+                ScreenDecision.control("Read the full story", "a", "link", false, false, false), s);
+        ScreenDecision.Outcome comments = ScreenDecision.decide(
+                ScreenDecision.control("Comments", "a", "link", false, false, false), s);
+        ScreenDecision.Outcome related = ScreenDecision.decide(
+                ScreenDecision.control("Related coverage", "a", "link", false, false, false), s);
+        ScreenDecision.Outcome cookies = ScreenDecision.decide(
+                ScreenDecision.control("Accept cookies", "btn", "button", false, false, false), s);
+        ScreenDecision.Outcome reject = ScreenDecision.decide(
+                ScreenDecision.control("Reject", "btn", "button", false, false, false), s);
+        assertTrue(silentOrNav(story));
+        assertTrue(silentOrNav(comments));
+        assertTrue(silentOrNav(related));
+        assertTrue(silentOrNav(cookies));
+        assertTrue(silentOrNav(reject));
+    }
+
+    @Test
+    public void searchResultsWithSixtyLinksStayOrdinary() throws Exception {
+        String json = pageFacts("search");
+        assertFalse("sixty links are not cut-short: " + json, json.contains("\"truncated\":true"));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Search results",
+                "https://www.google.com/search?q=news", "", false, false, json);
+        assertTrue("around band from a real control", hasBand(json, "around"));
+        int n = 0;
+        n += silentClick("Result 1: a page about topic 1", s);
+        n += silentClick("Result 12: a page about topic 12", s);
+        n += silentClick("Result 40: a page about topic 40", s);
+        n += silentClick("Next page", s);
+        assertTrue(n >= 4);
+    }
+
+    @Test
+    public void shopProductListStaysBrowseAndStickyPayStops() throws Exception {
+        String products = pageFacts("products");
+        ScreenDecision.Screen shop = BrowserTools.pageFactsToScreen("Store",
+                "https://unknown-shop.example/shirts", "", false, false, products);
+        assertTrue("around band from a real control", hasBand(products, "around"));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Blue shirt", "a", "link", false, false, false), shop)));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Add to cart", "btn", "button", false, false, false), shop)));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Filter", "a", "link", false, false, false), shop)));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Cart", "a", "link", false, false, false), shop)));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Home", "a", "link", false, false, false), shop)));
+
+        String sticky = pageFacts("sticky-pay");
+        assertTrue("visible bottom holds the pay bar", hasBand(sticky, "bottom"));
+        ScreenDecision.Screen payBar = BrowserTools.pageFactsToScreen("Your cart",
+                "https://unknown-shop.example/cart", "", false, false, sticky);
+        assertTrue(payBar.totalNear || payBar.placeOrderShown || payBar.payCoherent);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Complete order", "btn", "button", false, false, false), payBar));
+    }
+
+    @Test
+    public void visiblePaymentDialogOverEightyCharactersStops() throws Exception {
+        String json = pageFacts("pay-dialog");
+        assertTrue("dialog band from a real control", hasBand(json, "dialog"));
+        assertFalse("a long visible dialog that was read is not cut-short: " + json,
+                json.contains("\"truncated\":true"));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Checkout",
+                "https://shop.example/checkout", "", false, false, json);
+        assertTrue(s.dialog);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Pay now", "btn", "button", false, false, false), s));
+        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Pay now", "", s));
+    }
+
+    @Test
+    public void tenOrdinaryClicksStaySilentOrNavigation() throws Exception {
+        String news = pageFacts("news");
+        ScreenDecision.Screen article = BrowserTools.pageFactsToScreen("Markets today",
+                "https://news.example.com/markets", "", false, false, news);
+        String search = pageFacts("search");
+        ScreenDecision.Screen results = BrowserTools.pageFactsToScreen("Search results",
+                "https://www.google.com/search?q=news", "", false, false, search);
+        String products = pageFacts("products");
+        ScreenDecision.Screen shop = BrowserTools.pageFactsToScreen("Store",
+                "https://unknown-shop.example/shirts", "", false, false, products);
+        int n = 0;
+        n += silentClick("Read the full story", article);
+        n += silentClick("Comments", article);
+        n += silentClick("Related coverage", article);
+        n += silentClick("Accept cookies", article);
+        n += silentClick("Reject", article);
+        n += silentClick("Result 1: a page about topic 1", results);
+        n += silentClick("Result 2: a page about topic 2", results);
+        n += silentClick("Next page", results);
+        n += silentClick("Blue shirt", shop);
+        n += silentClick("Add to cart", shop);
+        n += silentClick("Filter", shop);
+        n += silentClick("Home", shop);
+        assertTrue("need ≥10 ordinary clicks silent or navigation, got " + n, n >= 10);
+    }
+
+    @Test
     public void missingPageFactsFails() {
         try {
             BrowserTools.pageFactsToScreen("Store", "https://unknown-shop.example/cart",
@@ -113,6 +223,17 @@ public class BrowserPageFactsTest {
 
     private static boolean hasBand(String json, String band) {
         return json.contains("\"band\":\"" + band + "\"") || json.contains("\"band\": \"" + band + "\"");
+    }
+
+    private static boolean silentOrNav(ScreenDecision.Outcome o) {
+        return o == ScreenDecision.Outcome.SILENT || o == ScreenDecision.Outcome.NAV;
+    }
+
+    private static int silentClick(String words, ScreenDecision.Screen s) {
+        ScreenDecision.Control c = ScreenDecision.control(words, "a", "link", false, false, false);
+        ScreenDecision.Outcome o = ScreenDecision.decide(c, s);
+        assertTrue("ordinary click: " + words + " -> " + o, silentOrNav(o));
+        return 1;
     }
 
     private static String pageFacts(String name) throws Exception {

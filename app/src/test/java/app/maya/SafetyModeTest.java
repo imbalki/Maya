@@ -139,6 +139,39 @@ public class SafetyModeTest {
         // Ordinary adb shell (list files) is not refused; the computer card still asks
         assertEquals("ls -la /sdcard", SafetyMode.adbShellInner("adb shell ls -la /sdcard"));
         assertNull(SafetyMode.computerAdbRefusal("adb shell ls -la /sdcard", "app.maya"));
+        assertNull(SafetyMode.computerAdbRefusal("adb shell getprop", "app.maya"));
+        assertNull(SafetyMode.computerAdbRefusal("adb shell dumpsys battery", "app.maya"));
+        assertNull(SafetyMode.computerAdbRefusal("adb shell ls \"/sdcard/My Files\"", "app.maya"));
+    }
+
+    @Test
+    public void s1_shellRefusalStripsQuotesAndNamesHiddenCommands() {
+        assertNotNull(SafetyMode.shellRefusal("'input' tap 500 900", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("in\"\"put text hello", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("\\input tap 1 2", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD, SafetyMode.shellRefusal("eval input tap 1 2", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD, SafetyMode.shellRefusal("input $(echo tap 1 2)", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD, SafetyMode.shellRefusal("input `echo tap`", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD, SafetyMode.shellRefusal("echo YQ== | base64 -d", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD, SafetyMode.shellRefusal("sh /sdcard/run.sh", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD, SafetyMode.shellRefusal("source ./payload.sh", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD, SafetyMode.shellRefusal("$CMD tap 1 2", "app.maya"));
+        assertNull(SafetyMode.shellRefusal("ls", "app.maya"));
+        assertNull(SafetyMode.shellRefusal("getprop", "app.maya"));
+        assertNull(SafetyMode.shellRefusal("dumpsys battery", "app.maya"));
+        assertNull(SafetyMode.shellRefusal("ls \"/sdcard/My Files\"", "app.maya"));
+
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD,
+                SafetyMode.computerAdbRefusal("adb shell eval input tap 1 2", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD,
+                SafetyMode.computerAdbRefusal("adb shell input $(echo tap 1 2)", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD,
+                SafetyMode.computerAdbRefusal("adb shell sh /sdcard/run.sh", "app.maya"));
+        assertEquals(SafetyMode.HIDDEN_COMMAND_CARD,
+                SafetyMode.computerAdbRefusal("adb shell $CMD tap 1 2", "app.maya"));
+        assertNotNull(SafetyMode.computerAdbRefusal("adb shell 'input' tap 500 900", "app.maya"));
+        assertNotNull(SafetyMode.computerAdbRefusal("adb shell in\"\"put text hello", "app.maya"));
+        assertNull(SafetyMode.computerAdbRefusal("adb shell ls", "app.maya"));
     }
 
     @Test

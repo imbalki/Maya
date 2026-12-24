@@ -3251,6 +3251,11 @@ final class Tools {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
+                if (ScreenDecision.unreadOnlyPerson(ctl, scr)) {
+                    MayaCards.next(MayaCards.Action.UNCLEAR);
+                    return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
+                            in -> ScreenDecision.UNREAD_CARD, null, false, false, true);
+                }
                 MayaCards.next(MayaCards.Action.PAYMENT);
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
@@ -4048,6 +4053,12 @@ final class Tools {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
+            if (ScreenDecision.unreadOnlyPerson(ctl, scr)) {
+                MayaCards.next(MayaCards.Action.UNCLEAR);
+                String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l)
+                        + "\u201d", in -> ScreenDecision.UNREAD_CARD, null, false, false, true);
+                return r == null ? "" : r;
+            }
             MayaCards.next(MayaCards.Action.PAYMENT);
             String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     in -> tapCard(l, in), null, false, false, true);

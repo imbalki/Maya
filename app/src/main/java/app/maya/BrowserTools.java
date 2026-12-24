@@ -264,7 +264,9 @@ final class BrowserTools {
         if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),
                 Guard.listed(svc, "ask", label, null), risky != null)) {
             String name = label.isEmpty() ? (risky != null ? risky : keptName(kept)) : label;
-            String blocked = approve("Tap \u201c" + name + "\u201d", svc.getString(R.string.browser_card_tap, name, host),
+            String card = kept == SafetyMode.Kept.UNREAD ? ScreenDecision.UNREAD_CARD
+                    : svc.getString(R.string.browser_card_tap, name, host);
+            String blocked = approve("Tap \u201c" + name + "\u201d", card,
                     t.optString("draft", ""), kept == null && Guard.sendsText(name), kept != null,
                     kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
             if (blocked != null) return blocked;
@@ -383,8 +385,10 @@ final class BrowserTools {
         SafetyMode.Kept approvedKept = null;
         ScreenDecision.Bound bound = boundFromFieldRead(read0, page, pageUrl, sendLabel);
         if (kept != null) {
+            String enterCard = kept == SafetyMode.Kept.UNREAD ? ScreenDecision.UNREAD_CARD
+                    : svc.getString(R.string.browser_card_enter, host(key));
             String blocked = approve("Press Enter to " + enterWhat(kept),
-                    svc.getString(R.string.browser_card_enter, host(key)), whole, false, true,
+                    enterCard, whole, false, true,
                     kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
             if (blocked != null) return result + " Not sent: " + blocked;
             approved = true;
@@ -819,7 +823,10 @@ final class BrowserTools {
         if (kept == SafetyMode.Kept.PUBLIC_POST) return kept;
         ScreenDecision.Control ctl = ScreenDecision.control(label == null ? "" : label, ids, "button", false, false, false);
         if (ScreenDecision.deleteAsk(ctl, page)) return SafetyMode.Kept.DELETE;
-        if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) return SafetyMode.Kept.PAY;
+        if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) {
+            if (ScreenDecision.unreadOnlyPerson(ctl, page)) return SafetyMode.Kept.UNREAD;
+            return SafetyMode.Kept.PAY;
+        }
         return kept;
     }
 
@@ -974,6 +981,7 @@ final class BrowserTools {
         if (kept == SafetyMode.Kept.PAY) return "Pay";
         if (kept == SafetyMode.Kept.DELETE) return "Delete";
         if (kept == SafetyMode.Kept.PUBLIC_POST) return "Post";
+        if (kept == SafetyMode.Kept.UNREAD) return "this";
         return "this";
     }
 

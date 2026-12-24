@@ -26,7 +26,7 @@ final class SafetyMode {
     // ------------------------------------------------------------------ the kept kinds of tap
 
     /** Which kept check a tap's own words call for. */
-    enum Kept { DELETE, PAY, PUBLIC_POST }
+    enum Kept { DELETE, PAY, PUBLIC_POST, UNREAD }
 
     private static final String ACTION_PREFIX =
             "(?:(?:proceed|continue|go|slide|swipe|drag|pull|tap|click|hold|press)"
@@ -276,23 +276,56 @@ final class SafetyMode {
     /**
      * Checks a phone-shell command before asking the user. Returns a refusal message if it must be refused outright,
      * or null if it may be shown on an approval card (with no Always answer). selfPkg: Maya's own package name
-     * (usually "app.maya"); null defaults to "app.maya".
+     * (usually "app.maya"); null defaults to "app.maya". Quotes and backslashes are also compared on a stripped copy,
+     * so {@code 'input'} and {@code in""put} still match. A command that hides what it runs is refused in plain words.
      */
     static String shellRefusal(String cmd, String selfPkg) {
         if (cmd == null || cmd.trim().isEmpty()) return "Give the command.";
-        if (SHELL_SCREEN.matcher(cmd).find()) {
+        String plain = stripQuotesAndSlashes(cmd);
+        if (hidesWhatItRuns(cmd) || hidesWhatItRuns(plain)) {
+            return HIDDEN_COMMAND_CARD;
+        }
+        if (SHELL_SCREEN.matcher(cmd).find() || SHELL_SCREEN.matcher(plain).find()) {
             return "BLOCKED: phone commands cannot touch the screen or accessibility settings.";
         }
-        if (targetsSelf(cmd, selfPkg)) {
+        if (targetsSelf(cmd, selfPkg) || targetsSelf(plain, selfPkg)) {
             return "BLOCKED: phone commands cannot stop, disable, uninstall, clear or modify Maya itself.";
         }
-        if (SHELL_CALL.matcher(cmd).find()) {
+        if (SHELL_CALL.matcher(cmd).find() || SHELL_CALL.matcher(plain).find()) {
             return "BLOCKED: phone commands cannot place or dial phone calls.";
         }
-        if (SHELL_SEND.matcher(cmd).find()) {
+        if (SHELL_SEND.matcher(cmd).find() || SHELL_SEND.matcher(plain).find()) {
             return "BLOCKED: phone commands cannot send messages, texts or emails.";
         }
         return null;
+    }
+
+    static final String HIDDEN_COMMAND_CARD = "Maya can't tell what this command does.";
+
+    /** Quotes and backslashes used to hide a token. A quoted path with spaces stays an ordinary path. */
+    static String stripQuotesAndSlashes(String cmd) {
+        if (cmd == null) return "";
+        StringBuilder b = new StringBuilder(cmd.length());
+        for (int i = 0; i < cmd.length(); i++) {
+            char c = cmd.charAt(i);
+            if (c != '\'' && c != '"' && c != '\\') b.append(c);
+        }
+        return b.toString();
+    }
+
+    private static final Pattern HIDDEN_EVAL = Pattern.compile("(?i)(?:^|[\\s;&|(`])(?:eval|exec)\\b");
+    private static final Pattern HIDDEN_SUB = Pattern.compile("(?i)\\$\\(|`");
+    private static final Pattern HIDDEN_B64 = Pattern.compile("(?i)(?:^|[\\s;&|(`])base64\\b");
+    private static final Pattern HIDDEN_SCRIPT = Pattern.compile(
+            "(?i)(?:^|[\\s;&|(`])(?:(?:ba)?sh|source|\\.)\\s+\\S+\\.(?:sh|bash|zsh|ksh)\\b");
+    private static final Pattern HIDDEN_VAR_CMD = Pattern.compile(
+            "(?i)(?:^|[;&|(`\\n])\\s*(?:\\$\\w+|\\$\\{\\w+\\})");
+
+    static boolean hidesWhatItRuns(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) return false;
+        return HIDDEN_EVAL.matcher(cmd).find() || HIDDEN_SUB.matcher(cmd).find()
+                || HIDDEN_B64.matcher(cmd).find() || HIDDEN_SCRIPT.matcher(cmd).find()
+                || HIDDEN_VAR_CMD.matcher(cmd).find();
     }
 
     /**
@@ -327,6 +360,11 @@ final class SafetyMode {
         if (inner == null) return null;
         if (inner.isEmpty()) {
             return "BLOCKED: Maya cannot tell what this adb shell command would do on the phone.";
+        }
+        String plainCmd = stripQuotesAndSlashes(command);
+        if (hidesWhatItRuns(command) || hidesWhatItRuns(plainCmd)
+                || hidesWhatItRuns(inner) || hidesWhatItRuns(stripQuotesAndSlashes(inner))) {
+            return HIDDEN_COMMAND_CARD;
         }
         return shellRefusal(inner, selfPkg);
     }

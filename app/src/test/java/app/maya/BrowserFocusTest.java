@@ -46,10 +46,16 @@ public class BrowserFocusTest {
         assertTrue(facts >= 0 && next > facts);
         String body = js.substring(facts, next);
         assertFalse("pageFacts must not clip every string at 800", body.contains("clean(s, 800)"));
-        assertTrue("heading list cap must set truncated", body.contains("MAX_HEADS") && body.contains("truncated = true"));
-        assertTrue("bottom list cap must set truncated", body.contains("MAX_BOTTOM") && body.contains("truncated = true"));
-        assertTrue("per-string over 80 at the bottom must set truncated", body.contains("w.length > 80"));
-        assertTrue("add must record a MAX_CHARS cut", body.contains("MAX_CHARS - chars"));
+        // Changed: a heading cap, a bottom-list cap, a long rest, or a string shortened for
+        // passing on is not cut-short. truncated is only for a deciding band that was not read.
+        assertTrue("heading list is still capped", body.contains("MAX_HEADS"));
+        assertTrue("bottom list is still capped", body.contains("MAX_BOTTOM"));
+        assertTrue("bottom strings longer than 80 are shortened for passing on", body.contains("w.length > 80"));
+        assertTrue("add still caps MAX_CHARS of what is passed on", body.contains("MAX_CHARS - chars"));
+        assertTrue("truncated is set when a deciding band was not read",
+                body.contains("truncated = true"));
+        assertTrue("signs are taken from the full text before it is shortened",
+                body.contains("signBits"));
         assertTrue("Node is not used in CI; pageFacts logic stays in this source assertion",
                 body.contains("truncated = truncated") || body.contains("truncated = true"));
     }

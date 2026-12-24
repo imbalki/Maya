@@ -54,6 +54,7 @@ final class MayaCards {
         if (kept == SafetyMode.Kept.PAY) return Action.PAYMENT;
         if (kept == SafetyMode.Kept.DELETE) return Action.DELETE;
         if (kept == SafetyMode.Kept.PUBLIC_POST) return Action.PUBLIC_POST;
+        if (kept == SafetyMode.Kept.UNREAD) return Action.UNCLEAR;
         return Action.UNCLEAR;
     }
 

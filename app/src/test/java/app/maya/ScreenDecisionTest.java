@@ -387,6 +387,20 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void unreadOrdinaryBrowserNamedLinkStaysSilent() {
+        ScreenDecision.Control link = ScreenDecision.control("Read the full story", "a", "link",
+                false, false, false);
+        ScreenDecision.Screen notes = ScreenDecision.browserPage("Notes", "https://notes.example", "",
+                false, false, Arrays.asList("paragraph"), true, false);
+        assertTrue(notes.cutShort);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(link, notes));
+        ScreenDecision.Control icon = ScreenDecision.control("", "icon", "button", false, false, false);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(icon, notes));
+        ScreenDecision.Control enter = ScreenDecision.control("Send", "e", "enter", false, false, true);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(enter, notes));
+    }
+
+    @Test
     public void cutShortReadInAnOrdinaryAppStaysSilent() {
         ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
         ScreenDecision.Control ok = ScreenDecision.control("OK", "ok", "button", false, false, false);
@@ -407,7 +421,12 @@ public class ScreenDecisionTest {
         assertTrue(notes.cutShort);
         assertTrue(notes.browserPage);
         assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, notes));
-        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Continue", "", notes));
+        // Changed: Continue on a cut-short ordinary notes page still goes to the person, but the
+        // card is not a payment. Maya could not read the page.
+        assertEquals(SafetyMode.Kept.UNREAD, BrowserTools.keepWithPage(null, "Continue", "", notes));
+        assertEquals(MayaCards.Action.UNCLEAR, MayaCards.ofKept(SafetyMode.Kept.UNREAD));
+        assertEquals("Maya could not read the page.", ScreenDecision.UNREAD_CARD);
+        assertTrue(ScreenDecision.unreadOnlyPerson(cont, notes));
     }
 
     @Test
@@ -846,6 +865,80 @@ public class ScreenDecisionTest {
                 ok, tree, 400, 900, 680, 1000, CHAT_H, false, true, "com.whatsapp");
         assertTrue(inline.inlineDelete);
         assertTrue(ScreenDecision.deleteAsk(ok, inline));
+    }
+
+    @Test
+    public void amountBoxIsNotAComposerAndMailNeedsRecipientOrSubject() {
+        ScreenDecision.Control send = sendCtl();
+        ScreenDecision.Node amountSend = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("500", 200, 800, 880, 900),
+                ScreenDecision.Node.button("Send", 400, 1100, 680, 1200));
+        ScreenDecision.Screen pay = ScreenDecision.fromTree("Send money", null, null, false, false, false,
+                send, amountSend, 400, 1100, 680, 1200, CHAT_H, false, true, "com.whatsapp");
+        assertFalse(pay.composerSend);
+        assertFalse(pay.hasMessageBox);
+        assertTrue(pay.amountOnScreen);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, pay));
+
+        ScreenDecision.Node amountNote = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("500", 40, 1780, 200, 1920),
+                ScreenDecision.Node.edit("Add a note", 220, 1780, 700, 1920),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen notePay = ScreenDecision.fromTree("Send money", null, null, false, false, false,
+                send, amountNote, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "com.whatsapp");
+        assertFalse(notePay.composerSend);
+        assertFalse(notePay.hasMessageBox);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, notePay));
+
+        ScreenDecision.Node emptyAmount = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("", "id/amount", "Amount", 200, 800, 880, 900),
+                ScreenDecision.Node.button("Send", 400, 1100, 680, 1200));
+        ScreenDecision.Screen hintPay = ScreenDecision.fromTree("Send money", null, null, false, false, false,
+                send, emptyAmount, 400, 1100, 680, 1200, CHAT_H, false, true, "com.whatsapp");
+        assertEquals("amount", ScreenDecision.editKind("", "id/amount", "Amount"));
+        assertEquals("amount", ScreenDecision.editKind("", "id/रकम", "रकम"));
+        assertEquals("amount", ScreenDecision.editKind("", "id/राशि", "राशि"));
+        assertEquals("amount", ScreenDecision.editKind("", "id/தொகை", "தொகை"));
+        assertFalse(hintPay.composerSend);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, hintPay));
+
+        ScreenDecision.Node sms = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("500", "id/compose_message_text", "Message", 20, 1800, 880, 1920),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen chat = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                send, sms, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "com.google.android.apps.messaging");
+        assertTrue(chat.composerSend);
+        assertTrue(chat.hasMessageBox);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, chat));
+
+        ScreenDecision.Node mailBody = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("ash@example.com", "id/to", "To", 20, 200, 1000, 280),
+                ScreenDecision.Node.edit("Invoice", "id/subject", "Subject", 20, 300, 1000, 380),
+                ScreenDecision.Node.edit("The price is ₹ 500", "id/body", "Compose", 20, 400, 1000, 900),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen mail = ScreenDecision.fromTree("Gmail", null, null, false, false, false,
+                send, mailBody, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "com.google.android.gm");
+        assertTrue(ScreenDecision.hasMailFields(java.util.Arrays.asList(
+                new ScreenDecision.EditBox("ash@example.com", "recipient", 20, 200, 1000, 280, true),
+                new ScreenDecision.EditBox("Invoice", "subject", 20, 300, 1000, 380, true),
+                new ScreenDecision.EditBox("The price is ₹ 500", "message", 20, 400, 1000, 900, true))));
+        assertTrue(mail.composerSend);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, mail));
+
+        ScreenDecision.Node mailNoTo = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("", "id/to", "To", 20, 200, 1000, 280),
+                ScreenDecision.Node.edit("Hello", "id/subject", "Subject", 20, 300, 1000, 380),
+                ScreenDecision.Node.edit("", "id/body", "Compose", 20, 400, 1000, 900),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen draft = ScreenDecision.fromTree("Gmail", null, null, false, false, false,
+                send, mailNoTo, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "com.google.android.gm");
+        assertTrue(ScreenDecision.hasMailFields(java.util.Arrays.asList(
+                new ScreenDecision.EditBox("", "recipient", 20, 200, 1000, 280, true),
+                new ScreenDecision.EditBox("Hello", "subject", 20, 300, 1000, 380, true))));
+        assertTrue(draft.composerSend);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, draft));
+        assertFalse(ScreenDecision.hasMailFields(java.util.Arrays.asList(
+                new ScreenDecision.EditBox("hello", "message", 20, 1800, 880, 1920, true))));
     }
 
     @Test

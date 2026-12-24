@@ -266,22 +266,50 @@
     return out.join('\n');
   };
 
-  // What the page asks for: a sign-in, a bot check
-  // Screen facts for paying/deleting: title, dialogs, around the control, the bottom, then the rest.
-  // Records when the read was cut short (limits, or a part that returned nothing).
+  // Screen facts for paying/deleting: title, visible dialogs, around the control, the visible
+  // bottom of the window now, then the rest. Cut short only when a deciding band was not read.
+  // A long page, many headings, a shortened long text, or a hidden dialog is not that.
   B.pageFacts = function (ref) {
-    var MAX_NODES = 350, MAX_CHARS = 20000, MAX_DEPTH = 40, MAX_HEADS = 24, MAX_BOTTOM = 40;
+    var MAX_NODES = 350, MAX_CHARS = 20000, MAX_HEADS = 24, MAX_BOTTOM = 40;
     var texts = [], chars = 0, truncated = false, missing = false;
+    var SIGN_RE = /(?:pay|paid|payment|total|amount|order|checkout|upi|₹|rs\.?|card|cvv|\bpin\b|delete|unsubscribe|purchase|\bbuy\b|wallet|grand total|complete order|place order|रकम|राशि|தொகை)/ig;
     function add(s, band) {
       s = (s || '').replace(/\s+/g, ' ').trim();
-      if (!s) return;
-      if (texts.length >= MAX_NODES || chars >= MAX_CHARS) { truncated = true; return; }
-      if (chars + s.length > MAX_CHARS) {
-        s = s.slice(0, MAX_CHARS - chars);
-        truncated = true;
-      }
+      if (!s) return false;
+      if (texts.length >= MAX_NODES || chars >= MAX_CHARS) return false;
+      if (chars + s.length > MAX_CHARS) s = s.slice(0, MAX_CHARS - chars);
+      if (!s) return false;
       texts.push({text: s, band: band || 'rest'});
       chars += s.length;
+      return true;
+    }
+    function signBits(full) {
+      var bits = [], seen = {};
+      if (!full) return '';
+      SIGN_RE.lastIndex = 0;
+      var m;
+      while ((m = SIGN_RE.exec(full))) {
+        var i = Math.max(0, m.index - 32);
+        var j = Math.min(full.length, m.index + m[0].length + 32);
+        var w = full.slice(i, j).replace(/\s+/g, ' ').trim();
+        if (w && !seen[w]) { seen[w] = 1; bits.push(w); }
+        if (bits.length >= 16) break;
+      }
+      return bits.join(' ');
+    }
+    function addBand(full, band) {
+      full = (full || '').replace(/\s+/g, ' ').trim();
+      if (!full) return false;
+      var signs = signBits(full);
+      if (signs) add(signs, band);
+      var pass = full.length > 400 ? full.slice(0, 400) : full;
+      return add(pass, band) || !!signs;
+    }
+    function onScreen(node) {
+      if (!node || !shown(node)) return false;
+      var r = node.getBoundingClientRect();
+      var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
+      return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
     }
     var el = null;
     if (ref != null && ref >= 0) {
@@ -289,39 +317,62 @@
       if (!el) missing = true;
     }
     var dialogs = document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog');
-    var dialogN = 0;
+    var dialogN = 0, dialogOk = 0;
     for (var i = 0; i < dialogs.length; i++) {
-      if (!shown(dialogs[i])) continue;
+      if (!onScreen(dialogs[i])) continue;
       dialogN++;
-      add(dialogs[i].innerText, 'dialog');
+      if (addBand(dialogs[i].innerText, 'dialog')) dialogOk++;
     }
-    if (dialogs.length && !dialogN) missing = true;
+    if (dialogN && !dialogOk) truncated = true;
     if (el) {
       var box = el.closest('form,section,article,[role=main]') || el.parentElement || el;
-      add(box.innerText, 'around');
-    }
-    var heads = document.querySelectorAll('h1,h2,h3,[role=heading]');
-    for (var h = 0; h < heads.length; h++) {
-      if (h >= MAX_HEADS) { truncated = true; break; }
-      add(heads[h].innerText, 'rest');
+      addBand(box.innerText, 'around');
     }
     var vh = window.innerHeight || 0;
+    var bottomHas = false, bottomOk = false;
     if (vh && document.body) {
-      var bits = [], nodes = document.body.querySelectorAll('button,a,span,p,label,li,h1,h2,h3');
+      var nodes = document.body.querySelectorAll('button,a,span,p,label,li,h1,h2,h3,div');
+      var cand = [];
       for (var j = 0; j < nodes.length; j++) {
-        if (bits.length >= MAX_BOTTOM) { truncated = true; break; }
         if (!shown(nodes[j])) continue;
         var r = nodes[j].getBoundingClientRect();
-        if (r.top < vh * 0.7 || r.height > 240) continue;
-        var w = (nodes[j].innerText || '').replace(/\s+/g, ' ').trim();
-        if (w.length > 80) { truncated = true; w = w.slice(0, 80); }
-        if (w) bits.push(w);
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (r.bottom <= vh * 0.7 || r.top >= vh) continue;
+        if (r.height > 240) continue;
+        cand.push(nodes[j]);
       }
-      add(bits.join(' '), 'bottom');
+      var bits = [];
+      for (var a = 0; a < cand.length; a++) {
+        var node = cand[a], inner = false;
+        for (var b = 0; b < cand.length; b++) {
+          if (a !== b && node.contains(cand[b])) { inner = true; break; }
+        }
+        if (inner) continue;
+        var own = '';
+        for (var c = node.firstChild; c; c = c.nextSibling) {
+          if (c.nodeType === 3) own += c.nodeValue;
+        }
+        var w = own.replace(/\s+/g, ' ').trim();
+        if (!w) w = (node.innerText || '').replace(/\s+/g, ' ').trim();
+        if (w.length > 80) {
+          var extra = signBits(w);
+          if (extra) bits.push(extra);
+          w = w.slice(0, 80);
+        }
+        if (w) bits.push(w);
+        if (bits.length >= MAX_BOTTOM) break;
+      }
+      if (cand.length) bottomHas = true;
+      if (bits.length) bottomOk = add(bits.join(' '), 'bottom');
     }
+    if (bottomHas && !bottomOk) truncated = true;
+    var heads = document.querySelectorAll('h1,h2,h3,[role=heading]');
+    for (var h = 0; h < heads.length && h < MAX_HEADS; h++) add(heads[h].innerText, 'rest');
     var raw = document.body ? (document.body.innerText || '') : '';
-    if (raw.replace(/\s+/g, ' ').trim().length > MAX_CHARS) truncated = true;
-    add(raw, 'rest');
+    var rawFlat = raw.replace(/\s+/g, ' ').trim();
+    var restSigns = signBits(rawFlat);
+    if (restSigns) add(restSigns, 'rest');
+    add(rawFlat, 'rest');
     if (!document.body) missing = true;
     return {texts: texts, truncated: truncated, missing: missing, title: document.title || ''};
   };

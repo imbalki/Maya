@@ -34,7 +34,11 @@ html = open(html_path, encoding="utf-8").read()
 js = open(js_path, encoding="utf-8").read()
 snippet = (
     "<script>\n" + js + "\n</script>\n"
-    "<script>(function(){var r=window.__maya.pageFacts(-1);"
+    "<script>(function(){"
+    "var el=document.querySelector('[data-maya-control],button,a[href],[role=button],input[type=submit]');"
+    "var ref=-1;"
+    "if(el){el.setAttribute('data-maya-ref','1');if(window.__maya)window.__maya.seq=Math.max(window.__maya.seq||0,1);ref=1;}"
+    "var r=window.__maya.pageFacts(ref);"
     "var p=document.createElement('pre');p.id='maya-pagefacts';"
     "p.textContent=JSON.stringify(r);document.body.appendChild(p);})();</script>\n"
 )
@@ -66,8 +70,8 @@ PY
 }
 
 failed=0
-for name in cart address order article delete-account dialog; do
-  src="$PAGES/$name.html"
+for src in "$PAGES"/*.html; do
+  name=$(basename "$src" .html)
   tmp="$OUT/$name.wrap.html"
   dump="$OUT/$name.dump.html"
   wrap "$src" "$tmp"

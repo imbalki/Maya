@@ -227,6 +227,7 @@ public class ApprovalTableTest {
         assertEquals(MayaCards.Action.UNCLEAR, MayaCards.of(null, null));
         assertEquals(MayaCards.Action.PAYMENT, MayaCards.ofKept(SafetyMode.Kept.PAY));
         assertEquals(MayaCards.Action.PUBLIC_POST, MayaCards.ofKept(SafetyMode.Kept.PUBLIC_POST));
+        assertEquals(MayaCards.Action.UNCLEAR, MayaCards.ofKept(SafetyMode.Kept.UNREAD));
         MayaCards.takeNext();
         MayaCards.next(MayaCards.Action.COMMAND);
         assertTrue(MayaCards.hasNext());

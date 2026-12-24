@@ -23,8 +23,10 @@ import java.util.regex.Pattern;
  * getters. Ranking around the control and the bottom adds {@link #CALLS_BOUNDS}. Budget
  * {@link #WALK_BUDGET_NS}; overtime is a cut-short read and a wait.
  *
- * A cut-short read is not a screen without money signs. In a paying place, a shop place or any browser
- * page, a committing or unknown control goes to the person. An ordinary app stays silent.
+ * A cut-short read is not a screen without money signs. In a paying place or a shop place, a
+ * committing or unknown control goes to the person. On an ordinary browser page that was cut short,
+ * only a committing control, an unlabeled icon, or Enter that sends goes to the person. An ordinary
+ * app stays silent.
  */
 final class ScreenDecision {
     private ScreenDecision() {
@@ -50,6 +52,9 @@ final class ScreenDecision {
 
     /** PERSON: the person pays (hands-on, no Approve). NAV: silent navigation. SILENT: ordinary. */
     enum Outcome { PERSON, NAV, SILENT }
+
+    /** Card body when the only reason Maya asks is that it could not read the page. */
+    static final String UNREAD_CARD = "Maya could not read the page.";
 
     /** Paying step, shop before paying, or everything else. */
     enum Place { PAYING, SHOP, ORDINARY }
@@ -443,15 +448,21 @@ final class ScreenDecision {
      * and a small same-window delete confirmation.
      */
     static final class Scene {
-        static final Scene NONE = new Scene(false, false, false, "");
-        final boolean composerSend, hasMessageBox, inlineDelete;
+        static final Scene NONE = new Scene(false, false, false, "", false);
+        final boolean composerSend, hasMessageBox, inlineDelete, hasAmount;
         final String containerText;
 
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText) {
+            this(composerSend, hasMessageBox, inlineDelete, containerText, false);
+        }
+
+        Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
+              boolean hasAmount) {
             this.composerSend = composerSend;
             this.hasMessageBox = hasMessageBox;
             this.inlineDelete = inlineDelete;
             this.containerText = containerText == null ? "" : containerText;
+            this.hasAmount = hasAmount;
         }
     }
 
@@ -460,15 +471,21 @@ final class ScreenDecision {
      * accessibility nodes into it so the decision never uses a test-only copy of the geometry.
      */
     static final class Node {
-        final String words, viewId;
+        final String words, viewId, hint;
         final int l, t, r, b;
         final boolean clickable, editable, written, scrollable, dialog;
         final List<Node> kids;
 
         Node(String words, String viewId, int l, int t, int r, int b, boolean clickable, boolean editable,
              boolean written, boolean scrollable, boolean dialog, List<Node> kids) {
+            this(words, viewId, "", l, t, r, b, clickable, editable, written, scrollable, dialog, kids);
+        }
+
+        Node(String words, String viewId, String hint, int l, int t, int r, int b, boolean clickable,
+             boolean editable, boolean written, boolean scrollable, boolean dialog, List<Node> kids) {
             this.words = words == null ? "" : words;
             this.viewId = viewId == null ? "" : viewId;
+            this.hint = hint == null ? "" : hint;
             this.l = l;
             this.t = t;
             this.r = r;
@@ -495,6 +512,10 @@ final class ScreenDecision {
 
         static Node edit(String words, int l, int t, int r, int b) {
             return new Node(words, "", l, t, r, b, false, true, true, false, false, null);
+        }
+
+        static Node edit(String words, String viewId, String hint, int l, int t, int r, int b) {
+            return new Node(words, viewId, hint, l, t, r, b, false, true, true, false, false, null);
         }
 
         static Node pin(String words, String viewId, int l, int t, int r, int b) {
@@ -638,7 +659,7 @@ final class ScreenDecision {
         boolean payCoherent = payForm;
         boolean priceNear = false;
         boolean totalNear = false;
-        boolean amountOnScreen = false;
+        boolean amountOnScreen = scene.hasAmount;
         boolean placeOrderShown = false;
         if (!messaging || !composerSend) {
             pay = payForm || paymentSigns(prefix);
@@ -649,7 +670,7 @@ final class ScreenDecision {
             payCoherent = payForm || coherentPay(prefix);
             priceNear = priceAmount(prefix);
             totalNear = totalAmount(prefix);
-            amountOnScreen = priceAmount(prefix);
+            amountOnScreen = amountOnScreen || priceAmount(prefix);
             placeOrderShown = placesOrderWords(prefix);
         }
         boolean payDialog = false, payAround = false, payBottom = false;
@@ -873,22 +894,29 @@ final class ScreenDecision {
 
     static Scene sceneOf(Control c, int ctlL, int ctlT, int ctlR, int ctlB, List<EditBox> edits,
                          String containerText, boolean containerOk, boolean mailComposeFields) {
-        boolean hasBox = false, composer = false;
+        boolean hasBox = false, composer = false, hasAmount = false;
         if (edits != null) {
             for (int i = 0; i < edits.size(); i++) {
                 EditBox e = edits.get(i);
                 if (e == null || !e.editable) continue;
-                boolean message = !"recipient".equals(e.kind) && !"subject".equals(e.kind);
-                if (message) hasBox = true;
-                if (c != null && isSendLike(c) && onSameRow(ctlT, ctlB, e.t, e.b) && !justAmount(e.text)) {
+                if ("amount".equals(e.kind)) hasAmount = true;
+            }
+            for (int i = 0; i < edits.size(); i++) {
+                EditBox e = edits.get(i);
+                if (e == null || !e.editable) continue;
+                boolean message = "message".equals(e.kind) || "body".equals(e.kind);
+                if (message && !hasAmount) hasBox = true;
+                if (c != null && isSendLike(c) && onSameRow(ctlT, ctlB, e.t, e.b) && message
+                        && !justAmount(e.text) && !hasAmount) {
                     composer = true;
                 }
             }
         }
-        if (mailComposeFields && c != null && isSendLike(c)) composer = true;
+        if (mailComposeFields && c != null && isSendLike(c) && !hasAmount) composer = true;
+        if (hasAmount) composer = false;
         boolean inline = containerOk && containerText != null
                 && (deleteSigns(containerText) || accountDeleteSigns(containerText));
-        return new Scene(composer, hasBox, inline, containerText);
+        return new Scene(composer, hasBox, inline, containerText, hasAmount);
     }
 
     /**
@@ -915,22 +943,35 @@ final class ScreenDecision {
 
     static boolean hasMailFields(List<EditBox> edits) {
         if (edits == null) return false;
-        boolean rec = false, sub = false, body = false;
+        boolean rec = false, sub = false;
         for (int i = 0; i < edits.size(); i++) {
             EditBox e = edits.get(i);
             if (e == null) continue;
             if ("recipient".equals(e.kind)) rec = true;
             else if ("subject".equals(e.kind)) sub = true;
-            else if ("body".equals(e.kind) || "message".equals(e.kind)) body = true;
         }
-        return rec || sub || body;
+        return rec || sub;
+    }
+
+    static boolean namedAmount(String viewId, String hint) {
+        String blob = ((viewId == null ? "" : viewId) + " " + (hint == null ? "" : hint));
+        return AMOUNT_NAME.matcher(blob).find();
+    }
+
+    static boolean namedMessage(String viewId, String hint) {
+        String blob = ((viewId == null ? "" : viewId) + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
+        return blob.contains("message") || blob.contains("compose") || blob.contains("caption")
+                || blob.contains("reply") || blob.contains("chat") || blob.contains("sms")
+                || blob.contains("type a message") || blob.contains("संदेश") || blob.contains("செய்தி");
     }
 
     static String editKind(String words, String viewId, String hint) {
+        if (namedAmount(viewId, hint)) return "amount";
         String blob = ((words == null ? "" : words) + " " + (viewId == null ? "" : viewId)
                 + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
         if (blob.contains("subject") || blob.contains("विषय") || blob.contains("பொருள்")) return "subject";
         if (MAIL_TO_HINT.matcher(blob).find()) return "recipient";
+        if (justAmount(words) && !namedMessage(viewId, hint)) return "amount";
         return "message";
     }
 
@@ -940,7 +981,7 @@ final class ScreenDecision {
         int bandForce = n.dialog ? BAND_DIALOG : forceBand;
         boolean sheetHere = onSheet || largeLowerSheet(n.l, n.t, n.r, n.b, screenH);
         if (n.editable) {
-            String kind = editKind(n.words, n.viewId, "");
+            String kind = editKind(n.words, n.viewId, n.hint);
             edits.add(new EditBox(n.words, kind, n.l, n.t, n.r, n.b, true));
         }
         Snippet s = snippetFromBounds(n.words, n.viewId, n.clickable, n.editable, n.written,
@@ -1149,7 +1190,7 @@ final class ScreenDecision {
         boolean commit = canCommit(c);
         boolean unknown = unknownControl(c);
 
-        if (unread && (place == Place.PAYING || place == Place.SHOP || s.browserPage)) {
+        if (unread && (place == Place.PAYING || place == Place.SHOP)) {
             if (place == Place.PAYING) {
                 if (isPayingNav(c) || addressStepAllowed(c, s)) return Outcome.NAV;
                 return Outcome.PERSON;
@@ -1157,6 +1198,9 @@ final class ScreenDecision {
             if (commit || unknown) return Outcome.PERSON;
             if (isShopBrowse(c) || isPayingNav(c) || isNav(c)) return Outcome.NAV;
             return Outcome.PERSON;
+        }
+        if (unread && s.browserPage) {
+            if (commit || c.noLabel() || c.enter) return Outcome.PERSON;
         }
 
         if (place == Place.PAYING) {
@@ -1181,12 +1225,25 @@ final class ScreenDecision {
     }
 
     /**
+     * True when decide is PERSON only because Maya could not read this ordinary page.
+     * A paying or shop place, or a control whose own words pay, is a payment.
+     */
+    static boolean unreadOnlyPerson(Control c, Screen s) {
+        if (c == null || s == null) return false;
+        if (!(s.cutShort || !s.readable)) return false;
+        Place place = s.place == null ? Place.ORDINARY : s.place;
+        if (place == Place.PAYING || place == Place.SHOP) return false;
+        if (placesOrder(c) || paysBuysPlaces(c)) return false;
+        return decide(c, s) == Outcome.PERSON;
+    }
+
+    /**
      * A confirm dialog on a checkout or payment page, or whose own words pay: cancel it and hand it to the person.
      * An earlier approval of something else must not answer it. One UPI word in the rest of an ordinary page is not a sign.
      */
     static boolean paymentDialog(String msg, Screen page) {
         if (page != null && (page.place == Place.PAYING || page.payCoherent
-                || ((page.place == Place.SHOP || page.browserPage) && !page.readable))) {
+                || (page.place == Place.SHOP && !page.readable))) {
             return true;
         }
         return msg != null && SafetyMode.keptDialog(msg) == SafetyMode.Kept.PAY;
@@ -1738,6 +1795,9 @@ final class ScreenDecision {
 
     private static final Pattern JUST_AMOUNT = Pattern.compile(
             "(?iu)^[^\\p{L}\\d]*[\\u20b9$€£]?\\s*\\d[\\d,.\\s]*[^\\p{L}]*$");
+
+    private static final Pattern AMOUNT_NAME = Pattern.compile(
+            "(?iu)(?:amount|रकम|राशि|தொகை)");
 
     private static final Pattern SEND_LIKE = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:send|भेजें|भेजो|अनुरोध|"
