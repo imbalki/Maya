@@ -308,6 +308,10 @@ oc_check opencode-full-failed-retried "$(OC_FAIL=1 oc_run runfull | jq -r .resum
 : > "$H/oc-log"; : > "$H/events-oc"
 HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask runempty opencode 0 hi "" "" "" "" "" >/dev/null 2>&1
 oc_check opencode-no-model-refused "$(wc -l < "$H/oc-log" | tr -d ' '):$(grep -c 'model was not specified' "$H/events-oc" || true)" "0:1"
+# E2: OpenCode 2's opaque `execute` tool MUST emit a maya_action marker instead of being silently dropped
+exec_ev=$(printf '%s\n' '{"type":"tool_use","sessionID":"s1","part":{"tool":"execute","id":"c1","state":{"status":"completed","input":{"code":"x"}}}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x | jq -c '{type, tool}')
+oc_check opencode-execute-action-marker "$exec_ev" '{"type":"maya_action","tool":"execute"}'
 rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull" "$H/.maya/sessions/runempty"
 
 # OpenCode's database for backups, without its sign-ins (linux/opencode-db.js)

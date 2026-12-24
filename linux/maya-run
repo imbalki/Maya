@@ -1362,7 +1362,10 @@ stream_opencode() {
         printf '%s' "$line" | jq -c --arg s "$SID" "$WORK"'
           (.part.tool // .part.name // "") as $t
           | (if .type == "tool_use" and $t == "invalid" then empty   # a mistyped tool name; the model retries
-          elif .type == "tool_use" and $t == "execute" then empty  # OpenCode 2 code tool (the phone is not in it)
+          elif .type == "tool_use" and $t == "execute" then
+            # OpenCode 2 code tool: emit an opaque action marker (fail-closed) so Maya knows a step
+            # that may act ran, without cluttering the chat display.
+            {type:"maya_action", tool:"execute"}
           elif .type == "tool_use" then
             .part.state as $st | (.part.id // .part.partID // .part.callID // "") as $id | ($st.input // {}) as $in
             | ($st.error | if type == "object" then .message // .data.message else . end) as $error
