@@ -242,13 +242,14 @@ final class MayaTaskLogic {
 
     /** Plain refusal message when Pause, Resume, Stop or Add instruction is rejected. */
     static String refusalMessage(String rawError, String fallback) {
-        String cleaned = stripCodes(rawError);
-        if (cleaned.isEmpty()) return fallback;
-        String lower = cleaned.toLowerCase(Locale.ROOT);
-        if (lower.contains("exception") || lower.contains("nullpointer") || lower.contains("traceback")) {
+        if (rawError == null || rawError.trim().isEmpty()) return fallback;
+        String rawLower = rawError.toLowerCase(Locale.ROOT);
+        if (rawLower.contains("exception") || rawLower.contains("nullpointer") || rawLower.contains("traceback")
+                || rawLower.contains("stacktrace")) {
             return fallback;
         }
-        if (cleaned.length() > 140) return fallback;
+        String cleaned = stripCodes(rawError);
+        if (cleaned.isEmpty() || cleaned.length() > 140) return fallback;
         return cleaned;
     }
 
