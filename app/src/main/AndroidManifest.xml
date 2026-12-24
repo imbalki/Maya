@@ -94,6 +94,14 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".MayaLookActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".MayaColoursActivity"
+            android:exported="false" />
+
         <!-- a chat's picture, full screen (from the bubble: a task of its own, so Back returns to the app under it) -->
         <activity
             android:name=".PictureActivity"
@@ -168,6 +176,22 @@
             android:name=".CheckActivity"
             android:exported="false"
             android:targetActivity=".MayaCheckActivity" />
+
+        <activity
+            android:name=".MayaTaskActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaDetailsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaWatchActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaTaskFailedActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaTranscriptActivity"
+            android:exported="false" />
 
         <activity
             android:name=".MonitorActivity"
