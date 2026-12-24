@@ -159,8 +159,18 @@ public class S10ReleaseTest {
     }
 
     @Test
-    public void signingGuideExists() {
-        assertTrue(repoFile("docs/SIGNING.md").length() > 500);
+    public void signingGuideExists() throws Exception {
+        File guideFile = repoFile("docs/SIGNING.md");
+        assertTrue(guideFile.length() > 500);
+        String guide = new String(Files.readAllBytes(guideFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Make the key in a private folder outside the project",
+                guide.contains("Do **not** create the key inside the Maya project folder"));
+        assertTrue("Clear the clipboard after paste", guide.contains("clear the clipboard"));
+        assertTrue("Mention clipboard history", guide.contains("clipboard history"));
+        assertTrue("Check both backup copies before deleting",
+                guide.contains("open **both** backup copies") && guide.contains("each one opens"));
+        assertTrue("Key change later is not supported yet",
+                guide.contains("Changing the signing key later is not supported yet, so the backups matter."));
     }
 
     @Test

@@ -22,11 +22,18 @@ If you lose both backups of the signing key and cannot recover the file or passw
 - Nobody can install an update over the existing Maya app.
 - Every user has to uninstall Maya (losing their chats) and install a fresh app signed with a brand-new key.
 
-## 1. Make the signing key on your own PC
+Changing the signing key later is not supported yet, so the backups matter.
 
-You need Java installed (`keytool` comes with Java). These commands let `keytool` ask for your password interactively so it is **not** written into your command history.
+## 1. Make a private folder outside the Maya project, then make the key there
 
-Run:
+Do this on your own Windows PC. Do **not** create the key inside the Maya project folder. If the file lands in the project, it is easier to copy, sync, or commit by mistake.
+
+1. In File Explorer, make a new folder that is **not** inside the Maya project. A good place is your Documents folder, for example `C:\Users\YourName\Documents\Maya-key`.
+2. You need Java installed (`keytool` comes with Java). Open PowerShell, then go to that private folder:
+   ```powershell
+   Set-Location $env:USERPROFILE\Documents\Maya-key
+   ```
+3. Run this command in that folder. It asks for your password as you type, so the password is **not** saved in your command history:
 
 ```text
 keytool -genkeypair -v -keystore maya-release.jks -alias maya -keyalg RSA -keysize 4096 -validity 10000
@@ -40,7 +47,7 @@ What to enter when it asks:
 4. **Is this correct?** type `yes` and press Enter.
 5. **Enter key password for `<maya>`:** press Enter to use the same password as the keystore.
 
-You now have a file named `maya-release.jks` in the folder where you ran the command.
+You now have a file named `maya-release.jks` in that private folder, not in the Maya project.
 
 ## 2. Make two safe backups
 
@@ -51,9 +58,11 @@ Before doing anything else, save **two** separate copies of `maya-release.jks` a
 
 Do not upload `maya-release.jks` to GitHub, Google Drive without encryption, email, or any chat app.
 
+Before you delete any working copy of the key file, open **both** backup copies and check that each one opens. Only then delete the working copy.
+
 ## 3. Add the key to GitHub secrets on the website
 
-First, copy the base64 text of the file to your clipboard without printing it on screen or putting a password in history:
+First, copy the base64 text of the file to your clipboard without printing it on screen or putting a password in history. Run this from the same private folder:
 
 - **Windows PowerShell:**
   ```powershell
@@ -78,6 +87,8 @@ Then on GitHub in your browser:
    - `MAYA_KEYSTORE_PASSWORD`: your keystore password.
    - `MAYA_KEY_ALIAS`: `maya`
    - `MAYA_KEY_PASSWORD`: your key password (optional if you pressed Enter to reuse the keystore password).
+
+As soon as the paste is done, **clear the clipboard** so the key text is not sitting there. On Windows, copy a single space, or in PowerShell run `Set-Clipboard " "`. Windows also keeps **clipboard history** (Windows key + V) and it can sync to other devices: open that history and clear it, or turn clipboard history off after you paste, so the key is not stored there.
 
 If you ever run a release without these secrets, the workflow stops immediately with a plain error and never builds with a debug key.
 
