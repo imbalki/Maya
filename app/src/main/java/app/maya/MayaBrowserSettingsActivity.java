@@ -381,11 +381,17 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
 
     private void openBrowser() {
         try {
-            startActivity(new Intent(this, BrowserActivity.class).putExtra("key", Browser.USER));
-        } catch (ActivityNotFoundException ignored) {
-            feedback = getString(R.string.maya_storage_open_failed);
-            feedbackError = true;
-            render();
+            Intent i = new Intent(this, MayaBrowserLiveActivity.class);
+            i.putExtra(MayaBrowserLiveActivity.EXTRA_KEY, Browser.USER);
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            try {
+                startActivity(new Intent(this, BrowserActivity.class).putExtra("key", Browser.USER));
+            } catch (ActivityNotFoundException ignored) {
+                feedback = getString(R.string.maya_storage_open_failed);
+                feedbackError = true;
+                render();
+            }
         }
     }
 
