@@ -138,9 +138,12 @@ public class MayaTaskActivity extends Activity {
         for (String doneStep : info.stepsDone) {
             stepsCard.addView(stepRow(s, 0, doneStep, false));
         }
+        for (String failedStep : info.stepsFailed) {
+            stepsCard.addView(stepRow(s, 2, getString(R.string.maya_task_failed_step, failedStep), false));
+        }
         if (active && !info.currentStep.isEmpty()) {
             stepsCard.addView(stepRow(s, 1, info.currentStep, true));
-        } else if (info.stepsDone.isEmpty()) {
+        } else if (info.stepsDone.isEmpty() && info.stepsFailed.isEmpty()) {
             stepsCard.addView(MayaLook.secondary(this, s, getString(R.string.maya_task_no_steps_yet)));
         }
         body.addView(stepsCard);

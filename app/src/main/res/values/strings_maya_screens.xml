@@ -98,6 +98,7 @@
     <string name="maya_details_step_done">Finished</string>
     <string name="maya_details_step_running">Working now</string>
     <string name="maya_details_step_failed">Did not work</string>
+    <string name="maya_task_failed_step">Did not work: %1$s</string>
 
     <!-- Watch screen (N5: Watch) -->
     <string name="maya_watch_title">Watch Maya work</string>

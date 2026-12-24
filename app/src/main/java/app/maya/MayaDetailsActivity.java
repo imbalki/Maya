@@ -304,6 +304,9 @@ public class MayaDetailsActivity extends Activity {
 
             MayaChats.StepDetail step = steps.get(position);
             String title = step.plainText.isEmpty() ? step.title : step.plainText;
+            if (step.failed) {
+                title = getString(R.string.maya_details_step_failed) + ": " + title;
+            }
             h.title.setText(title);
 
             String sub = PlainWords.line(step.result);

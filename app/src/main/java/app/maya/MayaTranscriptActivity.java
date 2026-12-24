@@ -3,6 +3,7 @@ package app.maya;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
@@ -13,6 +14,7 @@ import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -368,23 +370,41 @@ public class MayaTranscriptActivity extends Activity {
         }
 
         private View bindStep(View convertView, MayaChats.Message m) {
-            TextView tv;
+            StepHolder h;
             if (convertView == null) {
                 LinearLayout row = MayaLook.row(MayaTranscriptActivity.this, 8);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(MayaLook.dp(MayaTranscriptActivity.this, 42), 0, 0, MayaLook.dp(MayaTranscriptActivity.this, 8));
-                row.addView(MayaLook.iconView(MayaTranscriptActivity.this, "route", 18, style.p.sub));
-                tv = MayaLook.secondary(MayaTranscriptActivity.this, style, "");
-                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                row.setTag(tv);
+                h = new StepHolder();
+                h.icon = MayaLook.iconView(MayaTranscriptActivity.this, "route", 18, style.p.sub);
+                row.addView(h.icon);
+                h.tv = MayaLook.secondary(MayaTranscriptActivity.this, style, "");
+                row.addView(h.tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                row.setTag(h);
                 convertView = row;
             } else {
-                tv = (TextView) convertView.getTag();
+                h = (StepHolder) convertView.getTag();
             }
             String line = m.isThought ? getString(R.string.maya_transcript_thought_label) + ": " + m.thoughtText
                     : (m.plainText.isEmpty() ? m.text : m.plainText);
-            tv.setText(line);
+            boolean failed = m.failed && !m.isThought;
+            if (failed) {
+                h.icon.setImageResource(R.drawable.maya_ic_x);
+                h.icon.setImageTintList(ColorStateList.valueOf(style.p.red));
+                h.icon.setContentDescription(getString(R.string.maya_details_step_failed));
+                line = getString(R.string.maya_details_step_failed) + ": " + line;
+            } else {
+                h.icon.setImageResource(R.drawable.maya_ic_route);
+                h.icon.setImageTintList(ColorStateList.valueOf(style.p.sub));
+                h.icon.setContentDescription(null);
+            }
+            h.tv.setText(line);
             return convertView;
+        }
+
+        private final class StepHolder {
+            ImageView icon;
+            TextView tv;
         }
 
         private View bindError(View convertView, MayaChats.Message m) {

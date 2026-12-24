@@ -174,6 +174,8 @@ final class MayaChats {
         final boolean interrupted;
         final String currentStep;
         final List<String> stepsDone;
+        /** Failed or not-done recorded steps of the latest turn (never in stepsDone). */
+        final List<String> stepsFailed;
         final int waitingCardCount;
         final String agentName;
         final String modelName;
@@ -189,13 +191,24 @@ final class MayaChats {
                  int waitingCardCount, String agentName, String modelName, long startedAt,
                  long elapsedMs, long updatedAt, String failedReason) {
             this(chatId, title, state, running, paused, pauseKind, interrupted, currentStep, stepsDone,
-                    waitingCardCount, agentName, modelName, startedAt, elapsedMs, updatedAt, failedReason, false);
+                    waitingCardCount, agentName, modelName, startedAt, elapsedMs, updatedAt, failedReason,
+                    false, Collections.<String>emptyList());
         }
 
         TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
                  PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
                  int waitingCardCount, String agentName, String modelName, long startedAt,
                  long elapsedMs, long updatedAt, String failedReason, boolean isPrivate) {
+            this(chatId, title, state, running, paused, pauseKind, interrupted, currentStep, stepsDone,
+                    waitingCardCount, agentName, modelName, startedAt, elapsedMs, updatedAt, failedReason,
+                    isPrivate, Collections.<String>emptyList());
+        }
+
+        TaskInfo(String chatId, String title, TaskState state, boolean running, boolean paused,
+                 PauseKind pauseKind, boolean interrupted, String currentStep, List<String> stepsDone,
+                 int waitingCardCount, String agentName, String modelName, long startedAt,
+                 long elapsedMs, long updatedAt, String failedReason, boolean isPrivate,
+                 List<String> stepsFailed) {
             this.chatId = safe(chatId);
             this.title = safe(title);
             this.state = state == null ? TaskState.IDLE : state;
@@ -205,6 +218,7 @@ final class MayaChats {
             this.interrupted = interrupted;
             this.currentStep = safe(currentStep);
             this.stepsDone = unmodifiableCopy(stepsDone);
+            this.stepsFailed = unmodifiableCopy(stepsFailed);
             this.waitingCardCount = waitingCardCount;
             this.agentName = safe(agentName);
             this.modelName = safe(modelName);
@@ -531,6 +545,8 @@ final class MayaChats {
         final String text;
         final boolean cut;
         final boolean notDone;
+        /** True for a failed or not-done step (m.notDone or work.failed). */
+        final boolean failed;
         final boolean isThought;
         final boolean isNoteLine;
         final boolean stepRunning;
@@ -538,10 +554,16 @@ final class MayaChats {
 
         MsgInput(EntryKind kind, String text, boolean cut, boolean notDone, boolean isThought,
                  boolean isNoteLine, boolean stepRunning, String ranEnd) {
+            this(kind, text, cut, notDone, isThought, isNoteLine, stepRunning, ranEnd, notDone);
+        }
+
+        MsgInput(EntryKind kind, String text, boolean cut, boolean notDone, boolean isThought,
+                 boolean isNoteLine, boolean stepRunning, String ranEnd, boolean failed) {
             this.kind = kind == null ? EntryKind.NOTE : kind;
             this.text = safe(text);
             this.cut = cut;
             this.notDone = notDone;
+            this.failed = failed || notDone;
             this.isThought = isThought;
             this.isNoteLine = isNoteLine;
             this.stepRunning = stepRunning;
@@ -869,7 +891,7 @@ final class MayaChats {
         return "";
     }
 
-    /** Finished step lines for the latest turn (oldest first), skipping thoughts and note markers. Any thread. */
+    /** Finished step lines for the latest turn (oldest first), skipping thoughts, notes, running and failed steps. Any thread. */
     static List<String> stepsDoneText(List<MsgInput> messages) {
         if (messages == null || messages.isEmpty()) return Collections.emptyList();
         int start = 0;
@@ -883,7 +905,30 @@ final class MayaChats {
         List<String> out = new ArrayList<>();
         for (int i = start; i < messages.size(); i++) {
             MsgInput m = messages.get(i);
-            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning) continue;
+            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning
+                    || m.failed) continue;
+            String line = PlainWords.line(m.text).trim();
+            if (!line.isEmpty()) out.add(line);
+        }
+        return out;
+    }
+
+    /** Failed or not-done step lines for the latest turn (oldest first), skipping thoughts, notes and running steps. Any thread. */
+    static List<String> stepsFailedText(List<MsgInput> messages) {
+        if (messages == null || messages.isEmpty()) return Collections.emptyList();
+        int start = 0;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MsgInput m = messages.get(i);
+            if (m != null && m.kind == EntryKind.USER) {
+                start = i + 1;
+                break;
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (int i = start; i < messages.size(); i++) {
+            MsgInput m = messages.get(i);
+            if (m == null || m.kind != EntryKind.STEP || m.isThought || m.isNoteLine || m.stepRunning
+                    || !m.failed) continue;
             String line = PlainWords.line(m.text).trim();
             if (!line.isEmpty()) out.add(line);
         }
@@ -1880,7 +1925,8 @@ final class MayaChats {
                 : currentStepText(s.running, hasCard, s.status, inputs);
         return new TaskInfo(s.id, s.label(), state, s.running, paused, pk, s.interrupted,
                 stepText, stepsDoneText(inputs), cardCount, s.brainName(), Models.shownModel(s),
-                s.runStartedAt, elapsed, s.updated, fail == null ? "" : fail.reason, isPrivateChat(h, s.id));
+                s.runStartedAt, elapsed, s.updated, fail == null ? "" : fail.reason,
+                isPrivateChat(h, s.id), stepsFailedText(inputs));
     }
 
     /** Scans only back to the last USER message (or ranEnd) with no list copy. Main thread. */
@@ -1929,7 +1975,8 @@ final class MayaChats {
             if (m == null) continue;
             out.add(new MsgInput(entryKind(m.kind), safe(m.text), m.cut, m.notDone,
                     m.thought != null, noteLines != null && noteLines.contains(m),
-                    m.work != null && m.work.running, safe(m.ranEnd)));
+                    m.work != null && m.work.running, safe(m.ranEnd),
+                    m.notDone || (m.work != null && m.work.failed)));
         }
         return out;
     }
@@ -1941,7 +1988,7 @@ final class MayaChats {
             if (m == null) continue;
             out.add(new MsgInput(entryKind(m.kind), safe(m.text), m.cut, m.notDone,
                     m.thought != null, noteLines.contains(m), m.work != null && m.work.running,
-                    safe(m.ranEnd)));
+                    safe(m.ranEnd), m.notDone || (m.work != null && m.work.failed)));
         }
         return out;
     }

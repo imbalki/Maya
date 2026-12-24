@@ -129,11 +129,14 @@ public class MayaTaskFailedActivity extends Activity {
 
         body.addView(MayaLook.sectionTitle(this, s, getString(R.string.maya_task_did_heading)));
         LinearLayout stepsCard = MayaLook.card(this, s, 10);
-        if (info.stepsDone.isEmpty()) {
+        if (info.stepsDone.isEmpty() && info.stepsFailed.isEmpty()) {
             stepsCard.addView(MayaLook.secondary(this, s, getString(R.string.maya_failed_no_steps)));
         } else {
             for (String step : info.stepsDone) {
                 stepsCard.addView(stepRow(s, 0, step, false));
+            }
+            for (String failedStep : info.stepsFailed) {
+                stepsCard.addView(stepRow(s, 2, getString(R.string.maya_task_failed_step, failedStep), false));
             }
         }
         body.addView(stepsCard);
