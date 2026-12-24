@@ -231,6 +231,11 @@ public class SafetyModeTest {
         SafetyMode.Kept checkoutSubmit = SafetyMode.browserKept("Continue", "", "", "https://shop.example/checkout", "", true, false);
         assertEquals(SafetyMode.Kept.PAY, checkoutSubmit);
         assertTrue(SafetyMode.browserMustAsk(checkoutSubmit, true, false, false, false));
+        // A JavaScript click handler (submits=false) on a checkout page is the same as a submit.
+        SafetyMode.Kept checkoutClick = SafetyMode.browserKept("Continue", "", "opaque-id",
+                "https://shop.example/checkout", "", false, false);
+        assertEquals(SafetyMode.Kept.PAY, checkoutClick);
+        assertTrue(SafetyMode.browserMustAsk(checkoutClick, true, false, false, false));
 
         SafetyMode.Kept hiPay = SafetyMode.browserKept("भुगतान करें", "", "", "https://shop.example", "", false, false);
         assertEquals(SafetyMode.Kept.PAY, hiPay);

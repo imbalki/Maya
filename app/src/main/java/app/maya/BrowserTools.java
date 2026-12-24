@@ -246,13 +246,16 @@ final class BrowserTools {
         }
         String[] before = Browser.page(key);
         String pageUrl = before == null ? "" : before[0];
+        String pageTitle = before == null ? "" : before[1];
         String host = host(key);
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
         String risky = riskyTap(t, pageUrl);
         SafetyMode.Kept kept = SafetyMode.browserKept(label, t.optString("title", ""), t.optString("ids", ""),
                 pageUrl, t.optString("form", ""), t.optBoolean("submits"), t.optBoolean("payForm"),
-                t.optBoolean("deleteForm"));
+                t.optBoolean("deleteForm"), pageTitle);
+        ScreenDecision.Screen page = ScreenDecision.browserPage(pageTitle, pageUrl, t.optString("form", ""),
+                t.optBoolean("payForm"));
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
         if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),
@@ -270,7 +273,7 @@ final class BrowserTools {
         Browser.eval(key, "__maya.armClick(" + ref + ")");
         Browser.click(key, t.getDouble("x"), t.getDouble("y"));
         Thread.sleep(500);
-        String dialog = pendingDialog(key, approved, approvedKept), again = "";
+        String dialog = pendingDialog(key, approved, approvedKept, page), again = "";
         if (dialog == null && lostClick(key, before)) {
             // the page re-drew under the pointer (a text box losing its focus re-renders the form), so the item never
             // got the click: once more where it is now (drawn again as a new element, it's the one with the same role
@@ -283,7 +286,7 @@ final class BrowserTools {
                 Browser.eval(key, "__maya.armClick(" + ref + ")");
                 Browser.click(key, t2.getDouble("x"), t2.getDouble("y"));
                 Thread.sleep(500);
-                dialog = pendingDialog(key, approved, approvedKept);
+                dialog = pendingDialog(key, approved, approvedKept, page);
                 again = dialog == null && lostClick(key, before)
                         ? " The tap didn't reach it, twice (the page moved under it); take a browser_screenshot to see why."
                         : " (The first tap didn't reach it, as the page moved under it, so Maya tapped once more.)";
@@ -350,10 +353,13 @@ final class BrowserTools {
         // Enter in a search box only searches; in a message box or a form sent by a risky button it sends
         String[] before = Browser.page(key);
         String pageUrl = before == null ? "" : before[0];
+        String pageTitle = before == null ? "" : before[1];
         String sendLabel = f.optString("submitLabel", "");
         SafetyMode.Kept kept = f.optBoolean("search") ? null
                 : SafetyMode.browserKeptSubmit(sendLabel, f.optString("form", ""), pageUrl,
                         f.optBoolean("payForm"), f.optBoolean("deleteForm"));
+        ScreenDecision.Screen page = ScreenDecision.browserPage(pageTitle, pageUrl, f.optString("form", ""),
+                f.optBoolean("payForm"));
         boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
@@ -372,7 +378,7 @@ final class BrowserTools {
         }
         Browser.key(key, "Enter");
         Thread.sleep(500);
-        String dialog = pendingDialog(key, approved, approvedKept);
+        String dialog = pendingDialog(key, approved, approvedKept, page);
         if (dialog == null) Browser.settle(key, 10_000);
         return after(key, result + " Pressed Enter.", before) + (dialog == null ? "" : "\n" + dialog);
     }
@@ -513,10 +519,11 @@ final class BrowserTools {
      * approved. What happened, or null for none.
      */
     private String pendingDialog(String key, boolean approved) throws Exception {
-        return pendingDialog(key, approved, null);
+        return pendingDialog(key, approved, null, pageOf(key));
     }
 
-    private String pendingDialog(String key, boolean approved, SafetyMode.Kept approvedKept) throws Exception {
+    private String pendingDialog(String key, boolean approved, SafetyMode.Kept approvedKept,
+                                 ScreenDecision.Screen page) throws Exception {
         JSONObject d = Browser.dialog(key);
         if (d == null) return null;
         String type = d.optString("type"), msg = ChatHub.clip(d.optString("message", ""), 300);
@@ -543,8 +550,11 @@ final class BrowserTools {
             Browser.answerDialog(key, false);
             return "The page asked for text in a dialog (“" + msg + "”); Maya cancelled it. Ask the user if it's needed.";
         }
+        ScreenDecision.Screen on = page != null ? page : pageOf(key);
         SafetyMode.Kept dialogKept = SafetyMode.keptDialog(msg);
-        if (dialogKept == SafetyMode.Kept.PAY || WebDevices.money(msg)) {
+        // A confirm on a checkout or payment page is cancelled and handed to the person. An earlier
+        // approval of something else never answers it.
+        if (ScreenDecision.paymentDialog(msg, on) || dialogKept == SafetyMode.Kept.PAY || WebDevices.money(msg)) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
             MayaCards.next(MayaCards.Action.PAYMENT);
             String answer = svc.askPayYourself(ask);
@@ -552,7 +562,7 @@ final class BrowserTools {
             return "The page asked “" + msg + "”: Maya cancelled it. " + answer;
         }
         boolean ok = dialogKept != null
-                ? approved && approvedKept == dialogKept
+                ? approved && ScreenDecision.inheritDialogApproval(msg, on, approvedKept)
                 : approved || !RISKY_DIALOG.matcher(msg).find();
         if (!ok) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
@@ -562,6 +572,16 @@ final class BrowserTools {
         }
         Browser.answerDialog(key, ok);
         return "The page asked “" + msg + "”: Maya answered " + (ok ? "OK" : "Cancel (the user didn't approve)") + ".";
+    }
+
+    /** Tab url and title as screen facts, for dialogs that were not opened by a classified click. */
+    static ScreenDecision.Screen pageOf(String url, String title) {
+        return ScreenDecision.browserPage(title, url, "", false);
+    }
+
+    private ScreenDecision.Screen pageOf(String key) {
+        String[] p = Browser.page(key);
+        return pageOf(p == null ? "" : p[0], p == null ? "" : p[1]);
     }
 
     private static String keptName(SafetyMode.Kept kept) {

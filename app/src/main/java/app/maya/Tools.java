@@ -3102,6 +3102,8 @@ final class Tools {
      */
     private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2)
             throws InterruptedException {
+        List<String> screenTexts = screenNodeTexts();
+        String title = windowTitle();
         List<AccessibilityNodeInfo> seen = new ArrayList<>();
         for (int[] pt : SafetyMode.sampleLine(x1, y1, x2, y2)) {
             AccessibilityNodeInfo n = Guard.nodeAt(windows, pt[0], pt[1]);
@@ -3111,8 +3113,12 @@ final class Tools {
             List<String> labels = new ArrayList<>();
             collectControlLabels(labels, n);
             String viewId = n.getViewIdResourceName();
-            SafetyMode.Kept keptPay = SafetyMode.keptTap(labels, pkg);
-            if (keptPay == SafetyMode.Kept.PAY) {
+            boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+            boolean slider = sliderNode(n) || isSliderControl(n);
+            ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, false, slider, false);
+            ScreenDecision.Screen scr = ScreenDecision.screen(title, screenTexts, null, null, shop);
+            ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
+            if (payOut == ScreenDecision.Outcome.PERSON) {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
@@ -3120,6 +3126,7 @@ final class Tools {
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
+            if (payOut == ScreenDecision.Outcome.NAV) continue;
             // 1. calls via swipe/slide
             if (SendRules.callButton(pkg, labels, viewId)) {
                 String task = taskWords();
@@ -3171,12 +3178,12 @@ final class Tools {
                 String r = contactCard(ch, who, null);
                 return r.isEmpty() ? null : r;
             }
-            // 5. slider / SeekBar in a money app (cannot tell what sliding commits)
+            // 5. slider / SeekBar in a money app (cannot tell what sliding commits): the person does it
             if (isSliderControl(n) && Guard.moneyApp(svc, pkg)) {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
-                MayaCards.next(MayaCards.Action.UNCLEAR);
+                MayaCards.next(MayaCards.Action.PAYMENT);
                 return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
@@ -3892,8 +3899,15 @@ final class Tools {
             }
         }
         String viewId = target.getViewIdResourceName();
+        boolean slider = !enter && isSliderControl(target);
+        boolean lookingUp = enter && Guard.searchField(target) && !inWeb(target) && !Guard.browser(svc, pkg);
+        boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+        ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, enter, slider, lookingUp);
+        ScreenDecision.Screen scr = ScreenDecision.screen(windowTitle(), screenNodeTexts(), null, null, shop);
+        ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
-        if (SafetyMode.keptTap(labels, pkg) == SafetyMode.Kept.PAY) {
+        // A committing control on a checkout or payment screen is the person's, never an Approve card.
+        if (payOut == ScreenDecision.Outcome.PERSON) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
@@ -3949,13 +3963,11 @@ final class Tools {
             }
         }
         // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
+        if (payOut == ScreenDecision.Outcome.NAV) return "";
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
-        boolean slider = !enter && isSliderControl(target);
         boolean checkout = checkoutContext(target, hit);
-        boolean lookingUp = enter && Guard.searchField(target) && !inWeb(target)
-                && !Guard.browser(svc, pkg);
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
                 target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp);
         if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
@@ -3963,6 +3975,17 @@ final class Tools {
         }
         ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
         if (step == ApprovalRules.Step.ASK) {
+            // Approve on an unclear card must never release a control on a checkout or payment screen.
+            if ((checkout || moneyApp) && ScreenDecision.canCommit(ctl)
+                    && kind != ApprovalRules.Kind.PUBLIC_POST && kind != ApprovalRules.Kind.SEND) {
+                String label = Guard.buttonLabel(target);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.PAYMENT);
+                String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l)
+                        + "\u201d", in -> tapCard(l, in), null, false, false, true);
+                return r == null ? "" : r;
+            }
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
@@ -3975,6 +3998,57 @@ final class Tools {
             return r == null ? "" : r;
         }
         return step == ApprovalRules.Step.GO ? "" : null;
+    }
+
+    /**
+     * Visible node words for {@link ScreenDecision}, bounded to {@link ScreenDecision#MAX_NODES} nodes,
+     * {@link ScreenDecision#MAX_CHARS} characters and {@link ScreenDecision#MAX_DEPTH} depth. Maya's own
+     * windows and invisible nodes are skipped. A typical screen is tens of nodes; the walk stays a few milliseconds.
+     */
+    private List<String> screenNodeTexts() {
+        List<String> out = new ArrayList<>();
+        int[] n = {0};
+        int[] chars = {0};
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            collectScreenTexts(root, out, n, chars, 0);
+            if (n[0] >= ScreenDecision.MAX_NODES || chars[0] >= ScreenDecision.MAX_CHARS) break;
+        }
+        return out;
+    }
+
+    private static void collectScreenTexts(AccessibilityNodeInfo node, List<String> out, int[] n, int[] chars,
+                                          int depth) {
+        if (node == null || depth > ScreenDecision.MAX_DEPTH) return;
+        if (n[0] >= ScreenDecision.MAX_NODES || chars[0] >= ScreenDecision.MAX_CHARS) return;
+        if (!node.isVisibleToUser()) return;
+        CharSequence t = node.getText(), d = node.getContentDescription(), h = node.getHintText();
+        String words = ScreenDecision.nodeText(t == null ? null : t.toString(), d == null ? null : d.toString(),
+                h == null ? null : h.toString(), node.getViewIdResourceName());
+        if (!words.isEmpty()) {
+            out.add(words);
+            n[0]++;
+            chars[0] += words.length();
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collectScreenTexts(node.getChild(i), out, n, chars, depth + 1);
+        }
+    }
+
+    /** The front application's window title, else the conversation title on screen. */
+    private String windowTitle() {
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            CharSequence t = w.getTitle();
+            if (t != null && t.length() > 0) {
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root != null && Guard.isMaya(root)) continue;
+                return t.toString();
+            }
+        }
+        return titleOnScreen();
     }
 
     /** Checkout / payment screen from this control or a close ancestor (id or title), not a full extra screen walk. */

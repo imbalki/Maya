@@ -62,11 +62,11 @@ final class SafetyMode {
             "(?iu)^[^\\p{L}\\d\u20b9]*" + ACTION_PREFIX + "(?:"
                     + "pay|pay now|pay securely|pay bill|pay via upi|pay with upi|pay using upi|make payment|"
                     + "confirm payment|confirm and pay|confirm & pay|complete payment|send money|transfer money|"
-                    + "buy|buy now|purchase|complete purchase|place (?:your )?order|order now|confirm (?:order|purchase)|checkout|"
-                    + "check out|proceed to checkout|proceed to buy|subscribe|start (?:free )?trial|donate|recharge now|"
+                    + "buy|buy now|purchase|complete purchase|place (?:your )?order|order now|confirm (?:order|purchase)|"
+                    + "proceed to buy|subscribe|start (?:free )?trial|donate|recharge now|"
                     // Hindi (Devanagari)
                     + "भुगतान|भुगतान करें|भुगतान करो|अभी भुगतान करें|पे करें|पेमेंट करें|पेमेंट करो|पैसे भेजें|रुपये भेजें|ट्रांसफर करें|ट्रांसफर करो|"
-                    + "खरीदें|अभी खरीदें|खरीदना|ऑर्डर करें|आर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|चेकआउट|"
+                    + "खरीदें|अभी खरीदें|खरीदना|ऑर्डर करें|आर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|"
                     // Hindi (Latin transliteration)
                     + "bhugtan|bhugtan karein|bhugtan karo|bhugtaan|paise bhejo|paise bhejein|paise bhejna|rupaye bhejo|"
                     + "khareedo|khareedein|kharido|kharidein|kharidna|order karo|order karein|order place karo|"
@@ -349,7 +349,7 @@ final class SafetyMode {
             "(?i)\\s*(submit|continue|next|ok|go|done|confirm|weiter|continuer|suivant|continuar|siguiente|avanti|doorgaan|"
                     + "bestätigen|confirmer|confirmar)\\s*");
     private static final Pattern BROWSER_PAY_ID = Pattern.compile(
-            "(?i)(?:^|[_.:/-])(?:pay|buy|purchase|checkout|place[_-]?order|confirm[_-]?order|payment|subscribe|donate|transfer)(?:$|[_.:/-])");
+            "(?i)(?:^|[_.:/-])(?:pay|buy|purchase|place[_-]?order|confirm[_-]?order|payment|subscribe|donate|transfer)(?:$|[_.:/-])");
     private static final Pattern BROWSER_DELETE_ID = Pattern.compile(
             "(?i)(?:^|[_.:/-])(?:delete|remove|uninstall|erase|clear[_-]?data|deactivate)(?:$|[_.:/-])");
     private static final Pattern BROWSER_POST_ID = Pattern.compile(
@@ -382,23 +382,30 @@ final class SafetyMode {
 
     static Kept browserKept(String label, String title, String ids, String url, String form,
                             boolean submits, boolean payForm, boolean deleteForm) {
+        return browserKept(label, title, ids, url, form, submits, payForm, deleteForm, null);
+    }
+
+    /** {@code pageTitle} is the tab's title; {@code title} is the control's. A click handler counts as a submit. */
+    static Kept browserKept(String label, String title, String ids, String url, String form,
+                            boolean submits, boolean payForm, boolean deleteForm, String pageTitle) {
+        String screenTitle = pageTitle != null && !pageTitle.trim().isEmpty() ? pageTitle : title;
         List<String> labels = new ArrayList<>();
         if (label != null && !label.trim().isEmpty()) labels.add(label.trim());
         if (title != null && !title.trim().isEmpty()) labels.add(title.trim());
         Kept byText = keptTap(labels, null);
-        if (byText != null) return byText;
+        if (byText == Kept.DELETE || byText == Kept.PUBLIC_POST) return byText;
         String idText = ids == null ? "" : ids.toLowerCase(Locale.ROOT).replace(' ', '_');
         if (!idText.isEmpty()) {
-            if (BROWSER_PAY_ID.matcher(idText).find()) return Kept.PAY;
             if (BROWSER_DELETE_ID.matcher(idText).find()) return Kept.DELETE;
             if (BROWSER_POST_ID.matcher(idText).find()) return Kept.PUBLIC_POST;
         }
         String lbl = label == null ? "" : label.trim();
-        boolean generic = submits && (lbl.isEmpty() || GENERIC_SUBMIT.matcher(lbl).matches());
         String where = (url == null ? "" : url) + " " + (form == null ? "" : form);
-        if (generic && (payForm || CHECKOUT_URL.matcher(where).find())) {
-            return Kept.PAY;
-        }
+        ScreenDecision.Screen page = ScreenDecision.browserPage(screenTitle, url, form, payForm);
+        ScreenDecision.Control ctl = ScreenDecision.control(lbl, ids, "button", false, false, false);
+        if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) return Kept.PAY;
+        if (!idText.isEmpty() && BROWSER_PAY_ID.matcher(idText).find() && page.shopOrPayApp) return Kept.PAY;
+        boolean generic = lbl.isEmpty() || GENERIC_SUBMIT.matcher(lbl).matches();
         if (generic && (deleteForm || DELETE_URL.matcher(where).find())) {
             return Kept.DELETE;
         }

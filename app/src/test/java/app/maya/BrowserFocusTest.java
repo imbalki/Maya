@@ -47,6 +47,19 @@ public class BrowserFocusTest {
 
         // Ordinary article comment with no payForm/form stays silent
         assertNull(typeSubmitKept(false, "Confirm", "", "https://news.example/article", false, false));
+
+        // Click handler (submits=false) on a checkout page is PAY, the same as a submit.
+        assertEquals(SafetyMode.Kept.PAY, clickKept("Continue", "", "opaque",
+                "https://shop.example/checkout", "", false, false, false, "Checkout"));
+        assertNull(clickKept("Checkout", "", "cart", "https://shop.example/cart", "", false, false, false, "Cart"));
+    }
+
+    /**
+     * The kept check BrowserTools.click uses: browserKept(label, controlTitle, ids, pageUrl, form, submits, payForm, deleteForm, pageTitle).
+     */
+    static SafetyMode.Kept clickKept(String label, String title, String ids, String pageUrl, String form,
+                                     boolean submits, boolean payForm, boolean deleteForm, String pageTitle) {
+        return SafetyMode.browserKept(label, title, ids, pageUrl, form, submits, payForm, deleteForm, pageTitle);
     }
 
     /**
