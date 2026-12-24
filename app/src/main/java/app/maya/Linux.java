@@ -94,31 +94,146 @@ final class Linux {
         if (!staging.renameTo(root)) throw new IOException(c.getString(R.string.linux_move_failed));
     }
 
-    /** The proot command line for running {@code cmd} inside Alpine. */
+    /**
+     * Maya's private adb (the program and the pairing keys). Sibling of {@code linux/}, never inside Alpine, so the
+     * AI's Linux cannot read it unless this directory is bind-mounted. Only Background's adb exec bind-mounts it.
+     */
+    static final String ADB_MOUNT = "/maya-adb";
+
+    /** Where Maya keeps adb and its keys, outside the Alpine root the AI can see. */
+    static File adbHome(Context c) {
+        return adbHome(c.getFilesDir());
+    }
+
+    static File adbHome(File filesDir) {
+        return new File(filesDir, "adb");
+    }
+
+    static String adbBind(File adbHome) {
+        return adbHome.getAbsolutePath() + ":" + ADB_MOUNT;
+    }
+
+    /** True when Maya's private adb binary is in place (pairing can use it). */
+    static boolean adbReady(File adbHome) {
+        return new File(new File(adbHome, "bin"), "adb").isFile();
+    }
+
+    static boolean adbReady(Context c) {
+        return adbReady(adbHome(c));
+    }
+
+    /**
+     * Move Alpine's adb binary and {@code /root/.android} keys into {@link #adbHome}, then delete them from Alpine.
+     * An already-paired phone keeps working: the next helper start migrates the keys; the user does not pair again.
+     */
+    static void isolateAdb(Context c) {
+        isolateAdb(root(c), adbHome(c));
+    }
+
+    static void isolateAdb(File alpineRoot, File adbHome) {
+        try {
+            File binDir = new File(adbHome, "bin"), androidDir = new File(adbHome, ".android");
+            binDir.mkdirs();
+            androidDir.mkdirs();
+            File destAdb = new File(binDir, "adb");
+            moveIfPresent(new File(alpineRoot, "usr/bin/adb"), destAdb, 0755);
+            moveIfPresent(new File(alpineRoot, "usr/local/bin/adb"), destAdb, 0755);
+            File srcAndroid = new File(alpineRoot, "root/.android");
+            moveIfPresent(new File(srcAndroid, "adbkey"), new File(androidDir, "adbkey"), 0600);
+            moveIfPresent(new File(srcAndroid, "adbkey.pub"), new File(androidDir, "adbkey.pub"), 0644);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Forget the pairing keys. The adb program stays for the next pair. */
+    static void clearAdbKeys(Context c) {
+        clearAdbKeys(adbHome(c));
+    }
+
+    static void clearAdbKeys(File adbHome) {
+        File dir = new File(adbHome, ".android");
+        new File(dir, "adbkey").delete();
+        new File(dir, "adbkey.pub").delete();
+    }
+
+    /** Copy {@code src} to {@code dest} if dest is missing; once dest exists, delete src so Alpine cannot keep it. */
+    private static void moveIfPresent(File src, File dest, int mode) throws IOException {
+        if (src == null || !src.isFile()) return;
+        if (!dest.isFile()) {
+            dest.getParentFile().mkdirs();
+            copy(src, dest);
+            chmod(dest, mode);
+        }
+        if (dest.isFile()) src.delete();
+    }
+
+    /**
+     * proot {@code -b} mounts. {@code adbHomeOrNull} is bind-mounted only for Background's adb; the AI's Linux passes
+     * null, so it cannot read the key or the program.
+     */
+    static List<String> prootBinds(File alpineRoot, File adbHomeOrNull) {
+        List<String> a = new ArrayList<>(Arrays.asList(
+                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                "-b", alpineRoot.getAbsolutePath() + "/etc/maya/asound-cards:/proc/asound/cards"));
+        if (new File("/system/fonts").isDirectory()) {
+            a.addAll(Arrays.asList("-b", "/system/fonts:/usr/share/fonts/android"));
+        }
+        if (adbHomeOrNull != null) a.addAll(Arrays.asList("-b", adbBind(adbHomeOrNull)));
+        return a;
+    }
+
+    static boolean bindMountsAdb(List<String> argv, File adbHome) {
+        if (argv == null || adbHome == null) return false;
+        String want = adbBind(adbHome);
+        for (int i = 0; i < argv.size() - 1; i++) {
+            if ("-b".equals(argv.get(i)) && want.equals(argv.get(i + 1))) return true;
+        }
+        return false;
+    }
+
+    /** The proot command line for running {@code cmd} inside Alpine (the AI's Linux: no private adb). */
     static List<String> command(Context c, String... cmd) {
+        return command(c, false, cmd);
+    }
+
+    /**
+     * The proot command line. {@code adbPrivate} bind-mounts {@link #adbHome} at {@link #ADB_MOUNT} and puts it on
+     * PATH and HOME, so only Background can run the paired adb.
+     */
+    static List<String> command(Context c, boolean adbPrivate, String... cmd) {
         String lib = c.getApplicationInfo().nativeLibraryDir;
+        File alpine = root(c);
         List<String> a = new ArrayList<>(Arrays.asList(lib + "/libproot.so",
                 "--kill-on-exit", "--link2symlink", "-0",
-                "-r", root(c).getAbsolutePath(),
-                "-b", "/dev", "-b", "/proc", "-b", "/sys",
-                // one sound card, "Maya microphone" (Android hides its own): programs then try to record, and
-                // recording goes through Maya's stand-in arecord/rec (MicServer)
-                "-b", root(c).getAbsolutePath() + "/etc/maya/asound-cards:/proc/asound/cards",
-                "-w", "/root"));
-        // the phone's own fonts, for every script and emoji: the background browser shows pages in any language
-        // without a big font download (Alpine's Chromium only brings a Latin one)
-        if (new File("/system/fonts").isDirectory()) a.addAll(Arrays.asList("-b", "/system/fonts:/usr/share/fonts/android"));
-        a.addAll(Arrays.asList("/usr/bin/env", "-i", "HOME=/root", "LANG=C.UTF-8", "TERM=xterm-256color", "COLORTERM=truecolor",
-                "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"));
+                "-r", alpine.getAbsolutePath()));
+        a.addAll(prootBinds(alpine, adbPrivate ? adbHome(c) : null));
+        a.addAll(Arrays.asList("-w", "/root"));
+        String home = adbPrivate ? "HOME=" + ADB_MOUNT : "HOME=/root";
+        String path = adbPrivate
+                ? "PATH=" + ADB_MOUNT + "/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                : "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        List<String> env = new ArrayList<>(Arrays.asList("/usr/bin/env", "-i", home, "LANG=C.UTF-8",
+                "TERM=xterm-256color", "COLORTERM=truecolor", path));
+        if (adbPrivate) env.add("ANDROID_ADB_HOME=" + ADB_MOUNT + "/.android");
+        a.addAll(env);
         a.addAll(Arrays.asList(cmd));
         return a;
     }
 
     static ProcessBuilder builder(Context c, String... cmd) {
+        return builder(c, false, cmd);
+    }
+
+    static ProcessBuilder builder(Context c, boolean adbPrivate, String... cmd) {
         String lib = c.getApplicationInfo().nativeLibraryDir;
         File tmp = new File(c.getCacheDir(), "proot");
         tmp.mkdirs();
-        ProcessBuilder pb = new ProcessBuilder(command(c, cmd));
+        if (adbPrivate) {
+            File home = adbHome(c);
+            new File(home, "bin").mkdirs();
+            new File(home, ".android").mkdirs();
+        }
+        ProcessBuilder pb = new ProcessBuilder(command(c, adbPrivate, cmd));
         pb.environment().put("PROOT_LOADER", lib + "/libproot-loader.so");
         pb.environment().put("PROOT_TMP_DIR", tmp.getAbsolutePath());
         pb.environment().put("LD_LIBRARY_PATH", lib);
@@ -139,7 +254,20 @@ final class Linux {
     }
 
     static String exec(Context c, String shell, int timeoutSec) throws Exception {
-        Process p = builder(c, "/bin/sh", "-c", shell).start();
+        return exec(c, false, shell, timeoutSec);
+    }
+
+    /**
+     * Run a shell command with Maya's private adb visible. Callers that pair or start the helper use this; the AI's
+     * Linux tools use {@link #exec} and cannot see the key.
+     */
+    static String execAdb(Context c, String shell, int timeoutSec) throws Exception {
+        isolateAdb(c);
+        return exec(c, true, shell, timeoutSec);
+    }
+
+    private static String exec(Context c, boolean adbPrivate, String shell, int timeoutSec) throws Exception {
+        Process p = builder(c, adbPrivate, "/bin/sh", "-c", shell).start();
         p.getOutputStream().close();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Thread reader = new Thread(() -> {
