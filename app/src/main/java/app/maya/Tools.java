@@ -3773,9 +3773,10 @@ final class Tools {
                 return contactCard(ch, who, null);
             }
         }
-        // 3. deleting and paying: the usual card, in every app and mode
+        // 3. deleting and paying: the usual card, in every app and mode (ApprovalRules: always ask)
         SafetyMode.Kept kept = enter ? null : SafetyMode.keptTap(labels, pkg);
-        if (kept != null) {
+        if (kept != null && ApprovalRules.decide(kept == SafetyMode.Kept.PAY ? ApprovalRules.Kind.PAY
+                : ApprovalRules.Kind.DELETE, SafetyMode.fewerChecks(), null, false) == ApprovalRules.Step.ASK) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
@@ -3783,8 +3784,9 @@ final class Tools {
                     false, false, true);
             return r == null ? "" : r;
         }
-        // 4. anything else: no card while fewer checks are on
-        return SafetyMode.fewerChecks() ? "" : null;
+        // 4. anything else: no card while fewer checks are on, else the per-app (Advanced) rules (ApprovalRules)
+        return ApprovalRules.decide(ApprovalRules.Kind.OTHER, SafetyMode.fewerChecks(), null, false)
+                == ApprovalRules.Step.GO ? "" : null;
     }
 
     private static void addLabels(List<String> out, AccessibilityNodeInfo n) {
@@ -3817,14 +3819,17 @@ final class Tools {
         boolean vague = SendRules.vague(who);
         String what = ch == SendRules.Channel.CALL ? "call" : ch == SendRules.Channel.MAIL ? "email" : ch == SendRules.Channel.SMS
                 ? "text" : "WhatsApp message";
-        if (!vague) {
+        if (!vague) { // the fixed rule (ApprovalRules, UX-AP1): a saved Never refuses, a saved Always that counts goes
             SendRules.Choice saved = rules.get(ch, who);
-            if (saved == SendRules.Choice.NEVER) {
+            boolean counts = saved == SendRules.Choice.ALWAYS && SendRules.alwaysCounts(ch, task == null
+                    && ch == SendRules.Channel.CALL ? taskWords() : task, who);
+            ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL
+                    : ApprovalRules.Kind.SEND, SafetyMode.fewerChecks(), saved, counts);
+            if (step == ApprovalRules.Step.REFUSE) {
                 return "BLOCKED by Maya: the user said never to send a " + what + " to " + who + " (Settings keeps that "
                         + "answer). Nothing was sent. Don't try another way; tell the user.";
             }
-            if (saved == SendRules.Choice.ALWAYS && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL
-                    ? taskWords() : task, who)) return "";
+            if (step == ApprovalRules.Step.GO) return "";
         }
         // with the upstream rules on (fewer checks off), the agent's confirm the user just approved covers this send
         if (!SafetyMode.fewerChecks() && Guard.takeApproval(true)) return "";
@@ -3846,9 +3851,31 @@ final class Tools {
         int i = picked == null ? -1 : shown.indexOf(picked);
         String choice = i < 0 ? null : SendRules.options(vague).get(i);
         if (SendRules.THIS_TIME.equals(choice)) return "";
-        if (SendRules.ALWAYS.equals(choice)) {
-            rules.put(ch, who, SendRules.Choice.ALWAYS);
-            return "";
+        if (SendRules.ALWAYS.equals(choice)) { // UX-AP2: Always takes a second tap, so a stray tap saves nothing
+            String c2 = svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_always_confirm_call
+                    : ch == SendRules.Channel.SMS ? R.string.maya_always_confirm_sms : ch == SendRules.Channel.WHATSAPP
+                    ? R.string.maya_always_confirm_whatsapp : R.string.maya_always_confirm_mail, who);
+            List<String> shown2 = new ArrayList<>();
+            for (String o : ApprovalRules.confirmOptions()) {
+                shown2.add(ApprovalRules.YES_ALWAYS.equals(o) ? svc.getString(R.string.maya_always_confirm_yes)
+                        : ApprovalRules.JUST_THIS_TIME.equals(o) ? svc.getString(R.string.maya_always_confirm_once)
+                        : svc.getString(R.string.maya_always_confirm_dont));
+            }
+            String answer2 = svc.askQuestion(c2, shown2, false, null);
+            String picked2 = SendRules.picked(answer2);
+            int i2 = picked2 == null ? -1 : shown2.indexOf(picked2);
+            ApprovalRules.AfterAlways after = ApprovalRules.afterAlways(i2 < 0 ? null : ApprovalRules.confirmOptions().get(i2));
+            if (after == ApprovalRules.AfterAlways.SAVE_AND_GO) {
+                rules.put(ch, who, SendRules.Choice.ALWAYS);
+                return "";
+            }
+            if (after == ApprovalRules.AfterAlways.GO_ONCE) return "";
+            if (answer2 != null && answer2.startsWith("ANSWER (typed")) {
+                return "Not sent: the user answered the card in their own words instead: "
+                        + answer2.substring(answer2.indexOf(':') + 1).trim() + " Do what they say; if it's unclear, ask them.";
+            }
+            return "BLOCKED by Maya: the user did not confirm this " + what + " to " + who + ". Nothing was sent. "
+                    + "Don't retry it; ask the user what they want.";
         }
         if (SendRules.NEVER.equals(choice)) {
             rules.put(ch, who, SendRules.Choice.NEVER);

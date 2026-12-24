@@ -11,6 +11,11 @@
     <!-- Android 16 Live Updates: the "Maya is using your phone" chip in the status bar -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Maya v1: contacts, placing calls and sending texts. Declaring only in S0: the feature that needs each
+         permission asks for it at first use. S0 adds no permission request and does not read call logs or SMS. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Developer mode: open the installer for apps the agent builds (install_apk) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -154,9 +159,15 @@
             </intent-filter>
         </activity>
 
+        <!-- S0's manifest-routing proof: Buddy still builds Intents for CheckActivity, but this alias opens Maya's
+             subclass. The old Java file is unchanged; MayaCheckActivity keeps its behaviour until N8 redesigns it. -->
         <activity
-            android:name=".CheckActivity"
+            android:name=".MayaCheckActivity"
             android:exported="false" />
+        <activity-alias
+            android:name=".CheckActivity"
+            android:exported="false"
+            android:targetActivity=".MayaCheckActivity" />
 
         <activity
             android:name=".MonitorActivity"
