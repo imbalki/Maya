@@ -1,11 +1,14 @@
 package app.maya;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 
 import org.json.JSONObject;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -15,8 +18,12 @@ import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * E1: the single link between Maya's new screens and Buddy's chat engine ({@link ChatHub}).
@@ -301,6 +308,8 @@ final class MayaChats {
         }
     }
 
+    static final String PRIVATE_CARD_TITLE = "Private chat";
+
     /** Read-only view of a waiting approval card, question card or pending notification reply. */
     static final class WaitingCard {
         final CardKind kind;
@@ -309,15 +318,30 @@ final class MayaChats {
         final String text;
         final String from;
         final boolean canOpenInBubble;
+        final boolean isPrivate;
+        /** Internal bubble lookup text so private cards can still be opened without exposing card text. */
+        private final String matchText;
 
         WaitingCard(CardKind kind, String chatId, String title, String text, String from,
                     boolean canOpenInBubble) {
+            this(kind, chatId, title, text, from, canOpenInBubble, false, text);
+        }
+
+        WaitingCard(CardKind kind, String chatId, String title, String text, String from,
+                    boolean canOpenInBubble, boolean isPrivate) {
+            this(kind, chatId, title, text, from, canOpenInBubble, isPrivate, text);
+        }
+
+        private WaitingCard(CardKind kind, String chatId, String title, String text, String from,
+                            boolean canOpenInBubble, boolean isPrivate, String matchText) {
             this.kind = kind == null ? CardKind.APPROVAL : kind;
             this.chatId = chatId;
             this.title = safe(title);
             this.text = safe(text);
             this.from = safe(from);
             this.canOpenInBubble = canOpenInBubble;
+            this.isPrivate = isPrivate;
+            this.matchText = safe(matchText);
         }
     }
 
@@ -551,22 +575,54 @@ final class MayaChats {
         return ownedToken > 0 && ownedToken == currentToken ? PauseKind.OWN : PauseKind.OTHER;
     }
 
+    /** Pause ownership check tied to both the service instance and pause token. Any thread. */
+    static PauseKind resolvePauseKind(Object ownedOwner, Object currentOwner, boolean paused,
+                                      long ownedToken, long currentToken) {
+        if (!paused || currentOwner == null || currentToken <= 0) return PauseKind.NONE;
+        return ownedOwner != null && ownedOwner == currentOwner && ownedToken > 0 && ownedToken == currentToken
+                ? PauseKind.OWN : PauseKind.OTHER;
+    }
+
     /** True only when the active pause was started by MayaChats itself. Any thread. */
     static boolean canResumePause(boolean paused, long ownedToken, long currentToken) {
         return resolvePauseKind(paused, ownedToken, currentToken) == PauseKind.OWN;
     }
 
-    /** Stateful tracker ensuring a pause cleared elsewhere never grants ownership of a later safety pause. */
+    /** True only when the active pause was started by MayaChats on this same service instance. Any thread. */
+    static boolean canResumePause(Object ownedOwner, Object currentOwner, boolean paused,
+                                  long ownedToken, long currentToken) {
+        return resolvePauseKind(ownedOwner, currentOwner, paused, ownedToken, currentToken) == PauseKind.OWN;
+    }
+
+    /**
+     * Stateful tracker tying pause ownership weakly to the service instance and monotonically to its pause token,
+     * so a restarted MayaService handing out the same token number never inherits an earlier ownership.
+     */
     static final class PauseOwnership {
+        private WeakReference<Object> ownedOwner;
         private long ownedToken;
 
         void markOwned(long token) {
-            ownedToken = token > 0 ? token : 0;
+            markOwned(this, token);
+        }
+
+        void markOwned(Object owner, long token) {
+            if (owner == null || token <= 0) {
+                clear();
+                return;
+            }
+            ownedOwner = new WeakReference<>(owner);
+            ownedToken = token;
         }
 
         PauseKind kind(boolean paused, long currentToken) {
-            PauseKind k = resolvePauseKind(paused, ownedToken, currentToken);
-            if (k != PauseKind.OWN) ownedToken = 0;
+            return kind(this, paused, currentToken);
+        }
+
+        PauseKind kind(Object currentOwner, boolean paused, long currentToken) {
+            PauseKind k = resolvePauseKind(ownedOwner == null ? null : ownedOwner.get(),
+                    currentOwner, paused, ownedToken, currentToken);
+            if (k != PauseKind.OWN) clear();
             return k;
         }
 
@@ -574,9 +630,95 @@ final class MayaChats {
             return kind(paused, currentToken) == PauseKind.OWN;
         }
 
+        boolean canResume(Object currentOwner, boolean paused, long currentToken) {
+            return kind(currentOwner, paused, currentToken) == PauseKind.OWN;
+        }
+
         void clear() {
+            ownedOwner = null;
             ownedToken = 0;
         }
+    }
+
+    /**
+     * Pure-Java check: is this chat incognito, or a helper/member descending from an incognito chat?
+     * Bounded with a depth limit so a malformed parent cycle can never loop forever. Any thread.
+     */
+    static boolean isPrivateChain(String chatId, Map<String, Boolean> incognitoById,
+                                  Map<String, String> parentById) {
+        if (chatId == null || chatId.trim().isEmpty() || incognitoById == null) return false;
+        String cur = chatId;
+        for (int depth = 0; cur != null && !cur.isEmpty() && depth < 16; depth++) {
+            if (Boolean.TRUE.equals(incognitoById.get(cur))) return true;
+            cur = parentById == null ? null : parentById.get(cur);
+        }
+        return false;
+    }
+
+    /** Builds a WaitingCard, stripping title, text and sender/from for incognito chats while keeping bubble lookup. */
+    static WaitingCard makeWaitingCard(CardKind kind, String chatId, String title, String text, String from,
+                                       boolean canOpenInBubble, boolean isPrivate) {
+        if (isPrivate) {
+            return new WaitingCard(kind, chatId, PRIVATE_CARD_TITLE, "", "", canOpenInBubble, true, text);
+        }
+        return new WaitingCard(kind, chatId, title, text, from, canOpenInBubble, false, text);
+    }
+
+    /** Extracts the chat id prefix from a step ref ("chat/run/w1.json"), or null if invalid. Any thread. */
+    static String stepRefChatId(String stepRef) {
+        if (stepRef == null || stepRef.trim().isEmpty()) return null;
+        if (stepRef.contains("..") || stepRef.startsWith("/") || stepRef.contains("\\")) return null;
+        int slash = stepRef.indexOf('/');
+        if (slash <= 0 || slash == stepRef.length() - 1) return null;
+        return stepRef.substring(0, slash);
+    }
+
+    /**
+     * Chooses a step detail value: uses the live in-memory value when the step is in memory (even if disk has not
+     * been written yet or holds an older copy), and falls back to the file only when details were moved to disk.
+     */
+    enum LiveOutputState {
+        IN_MEMORY, NOT_IN_MEMORY, TIMED_OUT
+    }
+
+    private static final class LiveOutput {
+        final LiveOutputState state;
+        final String value;
+
+        LiveOutput(LiveOutputState state, String value) {
+            this.state = state;
+            this.value = safe(value);
+        }
+
+        static LiveOutput inMemory(String value) {
+            return new LiveOutput(LiveOutputState.IN_MEMORY, value);
+        }
+
+        static LiveOutput notInMemory() {
+            return new LiveOutput(LiveOutputState.NOT_IN_MEMORY, "");
+        }
+
+        static LiveOutput timedOut() {
+            return new LiveOutput(LiveOutputState.TIMED_OUT, "");
+        }
+    }
+
+    /**
+     * Resolves step output across the three live-lookup states:
+     * IN_MEMORY returns the live value; NOT_IN_MEMORY reads the disk copy ("" if missing);
+     * TIMED_OUT returns null meaning "not ready, ask again" without touching a possibly stale file.
+     * Any thread.
+     */
+    static String resolveStepOutput(LiveOutputState liveState, String memoryValue,
+                                      boolean fileReadable, String fileValue) {
+        if (liveState == LiveOutputState.TIMED_OUT) return null;
+        if (liveState == LiveOutputState.IN_MEMORY) return safe(memoryValue);
+        return fileReadable ? safe(fileValue) : "";
+    }
+
+    static String resolveStepOutput(boolean inMemory, String memoryValue, boolean fileReadable, String fileValue) {
+        return resolveStepOutput(inMemory ? LiveOutputState.IN_MEMORY : LiveOutputState.NOT_IN_MEMORY,
+                memoryValue, fileReadable, fileValue);
     }
 
     /** Pure-Java task state precedence (backwards-compatible overload). Any thread. */
@@ -954,7 +1096,8 @@ final class MayaChats {
 
     /**
      * Lists waiting approval/question cards (shown first, then queued) and pending notification replies.
-     * Read-only: cards cannot be approved or answered through MayaChats. Main thread.
+     * Incognito chats and their helpers/members keep a row so the user can open them, with a plain private
+     * title and no card text, name or draft. Read-only. Main thread.
      */
     static List<WaitingCard> waitingCards(Context context) {
         if (context == null) return Collections.emptyList();
@@ -968,20 +1111,33 @@ final class MayaChats {
             for (String[] raw : bubble.openCards()) {
                 if (raw == null || raw.length < 3) continue;
                 String chatId = raw[0];
+                boolean priv = isPrivateChat(h, chatId);
                 Sessions.Session s = h == null || chatId == null ? null : h.sessions.find(chatId);
                 String from = raw.length > 3 ? raw[3] : null;
                 String title = s != null ? safe(s.label())
                         : from != null ? from : safeString(app, R.string.main_card_other_session);
                 CardKind kind = "ask".equals(raw[2]) ? CardKind.QUESTION : CardKind.APPROVAL;
-                out.add(new WaitingCard(kind, chatId, title, safe(raw[1]), safe(from), true));
+                out.add(makeWaitingCard(kind, chatId, title, safe(raw[1]), safe(from), true, priv));
             }
         }
         for (Waiting.Item it : Waiting.all(app)) {
             if (it == null) continue;
+            boolean priv = isPrivateChat(h, it.chat);
             String title = safe(it.who).isEmpty() ? safeString(app, R.string.waiting_title) : it.who;
-            out.add(new WaitingCard(CardKind.PENDING_REPLY, it.chat, title, safe(it.draft), safe(it.app), false));
+            out.add(makeWaitingCard(CardKind.PENDING_REPLY, it.chat, title, safe(it.draft), safe(it.app), false, priv));
         }
         return Collections.unmodifiableList(out);
+    }
+
+    private static boolean isPrivateChat(ChatHub h, String chatId) {
+        if (h == null || chatId == null || chatId.trim().isEmpty()) return false;
+        Sessions.Session cur = h.sessions.find(chatId);
+        for (int depth = 0; cur != null && depth < 16; depth++) {
+            if (cur.incognito) return true;
+            if (cur.parent == null || cur.parent.isEmpty()) return false;
+            cur = h.sessions.find(cur.parent);
+        }
+        return false;
     }
 
     /**
@@ -994,17 +1150,18 @@ final class MayaChats {
         MayaService svc = MayaService.get();
         Bubble bubble = svc == null ? null : svc.bubble();
         if (bubble == null) return false;
+        String targetText = card.matchText;
         boolean found = false;
         for (String[] open : bubble.openCards()) {
             if (open != null && open.length >= 2
                     && Objects.equals(open[0], card.chatId)
-                    && Objects.equals(open[1], card.text)) {
+                    && Objects.equals(open[1], targetText)) {
                 found = true;
                 break;
             }
         }
         if (!found) return false;
-        bubble.bringForward(card.chatId, card.text);
+        bubble.bringForward(card.chatId, targetText);
         bubble.expand();
         return true;
     }
@@ -1210,14 +1367,14 @@ final class MayaChats {
             PAUSE_OWNER.clear();
             return PauseKind.NONE;
         }
-        return PAUSE_OWNER.kind(svc.paused(), svc.pauseToken());
+        return PAUSE_OWNER.kind(svc, svc.paused(), svc.pauseToken());
     }
 
     /**
-     * Pauses Maya's phone actions globally while a task is running and records ownership so
-     * {@link #resume(Context)} can only undo a pause this class started.
-     * Returns false if the service is off, no task is running, or Maya is already paused for
-     * another reason (user takeover, call, browser, or bubble). Main thread.
+     * Pauses Maya's phone actions globally while a task is running and records ownership (weakly tied to the
+     * MayaService instance and its pause token) so {@link #resume(Context)} can only undo a pause this class started.
+     * Returns false if the service is off, no task is running, or Maya is already paused for another reason.
+     * Main thread.
      */
     static boolean pause(Context context) {
         if (context == null) return false;
@@ -1227,7 +1384,7 @@ final class MayaChats {
             return false;
         }
         if (svc.paused()) {
-            return PAUSE_OWNER.kind(true, svc.pauseToken()) == PauseKind.OWN;
+            return PAUSE_OWNER.kind(svc, true, svc.pauseToken()) == PauseKind.OWN;
         }
         ChatHub h = hub(context);
         if ((h == null || h.runningCount() == 0) && !svc.controlActive()) return false;
@@ -1236,14 +1393,14 @@ final class MayaChats {
             PAUSE_OWNER.clear();
             return false;
         }
-        PAUSE_OWNER.markOwned(svc.pauseToken());
+        PAUSE_OWNER.markOwned(svc, svc.pauseToken());
         return true;
     }
 
     /**
-     * Resumes Maya's phone actions ONLY if the active pause was started by {@link #pause(Context)}.
-     * Safety, call, touch, browser, and bubble pauses are left untouched (returns false).
-     * Main thread.
+     * Resumes Maya's phone actions ONLY from a person's own tap (like Buddy's Continue), and ONLY if the active
+     * pause was started by {@link #pause(Context)} on this same service instance. Touches during our own pause do not
+     * clear ownership so the person's Resume tap still works. Main thread.
      */
     static boolean resume(Context context) {
         if (context == null) return false;
@@ -1252,7 +1409,7 @@ final class MayaChats {
             PAUSE_OWNER.clear();
             return false;
         }
-        if (!PAUSE_OWNER.canResume(svc.paused(), svc.pauseToken())) return false;
+        if (!PAUSE_OWNER.canResume(svc, svc.paused(), svc.pauseToken())) return false;
         svc.resume();
         boolean resumed = !svc.paused();
         if (resumed) PAUSE_OWNER.clear();
@@ -1381,8 +1538,13 @@ final class MayaChats {
     }
 
     /**
-     * Reads one extra detail field straight from a previously snapshotted {@link StepDetail#ref}
-     * JSON file on disk. Touches no live chat state. Any thread (reads disk).
+     * Reads one extra detail field for a step identified by {@link StepDetail#ref}. Prefers the live in-memory
+     * value on the main thread (even when StepLog has not written the file yet or disk holds an older copy), and
+     * falls back to the JSON file on disk ONLY when the main thread answered that the details are not in memory.
+     *
+     * <p>Returns {@code null} meaning "not ready, ask again" when the main thread did not answer within 200 ms
+     * (the disk file is skipped because it may be stale). Returns {@code ""} when there really is no output.
+     * Any thread.
      */
     static String readStepOutput(Context context, String stepRef, String key) {
         if (context == null || stepRef == null || stepRef.trim().isEmpty() || key == null || key.isEmpty()) {
@@ -1390,7 +1552,15 @@ final class MayaChats {
         }
         Context app = context.getApplicationContext();
         if (app == null) return "";
-        if (stepRef.contains("..") || stepRef.startsWith("/") || stepRef.contains("\\")) return "";
+        String chatId = stepRefChatId(stepRef);
+        if (chatId == null) return "";
+        LiveOutput live = queryLiveStepOutput(app, chatId, stepRef, key);
+        if (live.state == LiveOutputState.TIMED_OUT) {
+            return resolveStepOutput(LiveOutputState.TIMED_OUT, "", false, "");
+        }
+        if (live.state == LiveOutputState.IN_MEMORY) {
+            return resolveStepOutput(LiveOutputState.IN_MEMORY, live.value, false, "");
+        }
         File root = new File(app.getFilesDir(), "steps");
         File target = new File(root, stepRef);
         try {
@@ -1400,7 +1570,45 @@ final class MayaChats {
             return "";
         }
         JSONObject o = readJson(target);
-        return o == null ? "" : safe(o.optString(key, ""));
+        return resolveStepOutput(LiveOutputState.NOT_IN_MEMORY, "", o != null, o == null ? "" : o.optString(key, ""));
+    }
+
+    private static LiveOutput queryLiveStepOutput(Context app, String chatId, String stepRef, String key) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return liveStepOutputOnMain(app, chatId, stepRef, key);
+        }
+        AtomicReference<LiveOutput> ref = new AtomicReference<>(LiveOutput.timedOut());
+        CountDownLatch done = new CountDownLatch(1);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                ref.set(liveStepOutputOnMain(app, chatId, stepRef, key));
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            if (!done.await(200, TimeUnit.MILLISECONDS)) {
+                return LiveOutput.timedOut();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return LiveOutput.timedOut();
+        }
+        LiveOutput result = ref.get();
+        return result == null ? LiveOutput.timedOut() : result;
+    }
+
+    private static LiveOutput liveStepOutputOnMain(Context app, String chatId, String stepRef, String key) {
+        ChatHub h = hub(app);
+        Sessions.Session s = find(h, chatId);
+        if (s == null || s.messages.isEmpty()) return LiveOutput.notInMemory();
+        for (int i = s.messages.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = s.messages.get(i);
+            if (m != null && m.work != null && stepRef.equals(m.work.ref)) {
+                return LiveOutput.inMemory(m.work.detail(key));
+            }
+        }
+        return LiveOutput.notInMemory();
     }
 
     /**

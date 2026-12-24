@@ -202,4 +202,144 @@ public class MayaTaskLogicTest {
         assertEquals("Fallback", MayaTaskLogic.refusalMessage("NullPointerException at Foo", "Fallback"));
         assertEquals("Fallback", MayaTaskLogic.refusalMessage("HTTP 500", "Fallback"));
     }
+
+    @Test
+    public void stepNotesRetriesOnNullAndCachesSettledFields() {
+        final int[] cmdCalls = {0};
+        final int[] outCalls = {0};
+        final int[] sleeps = {0};
+        MayaTaskLogic.StepNotesResult res = MayaTaskLogic.readStepNotesWithRetry(
+                true,
+                "fallback",
+                key -> {
+                    if ("cmd".equals(key)) {
+                        cmdCalls[0]++;
+                        return "ls -la";
+                    }
+                    if ("out".equals(key)) {
+                        outCalls[0]++;
+                        return outCalls[0] < 2 ? null : "file.txt";
+                    }
+                    return "";
+                },
+                4,
+                10L,
+                new MayaTaskLogic.RetryControl() {
+                    @Override public boolean shouldStop() { return false; }
+                    @Override public boolean pauseBeforeRetry(long delayMs) { sleeps[0]++; return true; }
+                });
+        assertEquals(MayaTaskLogic.StepNotesStatus.READY, res.status);
+        assertEquals("ls -la", res.cmd);
+        assertEquals("file.txt", res.out);
+        assertEquals(1, cmdCalls[0]); // settled on first try, never re-read
+        assertEquals(2, outCalls[0]);
+        assertEquals(1, sleeps[0]);
+    }
+
+    @Test
+    public void stepNotesRetriesWhenDiffReturnsNullAndFallsBackOnlyOnRealEmpty() {
+        final int[] diffCalls = {0};
+        MayaTaskLogic.StepNotesResult withDiff = MayaTaskLogic.readStepNotesWithRetry(
+                true,
+                "fallback",
+                key -> {
+                    if ("cmd".equals(key)) return "git diff";
+                    if ("out".equals(key)) return "";
+                    diffCalls[0]++;
+                    return diffCalls[0] == 1 ? null : "+line";
+                },
+                3,
+                10L,
+                new MayaTaskLogic.RetryControl() {
+                    @Override public boolean shouldStop() { return false; }
+                    @Override public boolean pauseBeforeRetry(long delayMs) { return true; }
+                });
+        assertEquals(MayaTaskLogic.StepNotesStatus.READY, withDiff.status);
+        assertEquals("+line", withDiff.out);
+        assertEquals(2, diffCalls[0]);
+
+        MayaTaskLogic.StepNotesResult reallyEmpty = MayaTaskLogic.readStepNotesWithRetry(
+                true,
+                "step summary",
+                key -> "",
+                3,
+                10L,
+                null);
+        assertEquals(MayaTaskLogic.StepNotesStatus.READY, reallyEmpty.status);
+        assertEquals("step summary", reallyEmpty.out);
+    }
+
+    @Test
+    public void stepNotesReturnsStillLoadingWhenNullPersistsNeverEmpty() {
+        final int[] sleeps = {0};
+        MayaTaskLogic.StepNotesResult res = MayaTaskLogic.readStepNotesWithRetry(
+                true,
+                "step summary",
+                key -> null,
+                3,
+                10L,
+                new MayaTaskLogic.RetryControl() {
+                    @Override public boolean shouldStop() { return false; }
+                    @Override public boolean pauseBeforeRetry(long delayMs) { sleeps[0]++; return true; }
+                });
+        assertEquals(MayaTaskLogic.StepNotesStatus.STILL_LOADING, res.status);
+        assertEquals(2, sleeps[0]);
+    }
+
+    @Test
+    public void stepNotesStopsImmediatelyWhenScreenLeavesOrSleepInterrupted() {
+        final int[] calls = {0};
+        MayaTaskLogic.StepNotesResult stopped = MayaTaskLogic.readStepNotesWithRetry(
+                true,
+                "",
+                key -> {
+                    calls[0]++;
+                    return null;
+                },
+                4,
+                10L,
+                new MayaTaskLogic.RetryControl() {
+                    @Override public boolean shouldStop() { return calls[0] > 0; }
+                    @Override public boolean pauseBeforeRetry(long delayMs) { return true; }
+                });
+        assertEquals(MayaTaskLogic.StepNotesStatus.CANCELLED, stopped.status);
+
+        MayaTaskLogic.StepNotesResult interrupted = MayaTaskLogic.readStepNotesWithRetry(
+                true,
+                "",
+                key -> null,
+                4,
+                10L,
+                new MayaTaskLogic.RetryControl() {
+                    @Override public boolean shouldStop() { return false; }
+                    @Override public boolean pauseBeforeRetry(long delayMs) { return false; }
+                });
+        assertEquals(MayaTaskLogic.StepNotesStatus.CANCELLED, interrupted.status);
+    }
+
+    @Test
+    public void unknownStateIsNeverDoneAndShowsOnlySafeDetails() {
+        MayaTaskLogic.TaskButtons unknown = MayaTaskLogic.buttonsFor(
+                info(MayaChats.TaskState.UNKNOWN, false, false, MayaChats.PauseKind.NONE, 0));
+        assertEquals(MayaTaskLogic.Badge.UNKNOWN, unknown.badge);
+        assertFalse(MayaTaskLogic.isDoneBadge(unknown.badge));
+        assertEquals(MayaTaskLogic.PauseAction.NONE, unknown.pauseAction);
+        assertFalse(unknown.showStop);
+        assertFalse(unknown.showContinue);
+        assertFalse(unknown.showSeeWhy);
+        assertFalse(unknown.showSeeConversation);
+        assertTrue(unknown.showDetails);
+        assertFalse(unknown.showOpenWaitingCard);
+    }
+
+    @Test
+    public void privateWaitingCardHidesTitleAndTextWhileStayingOpenable() {
+        MayaChats.WaitingCard card = MayaChats.makeWaitingCard(
+                MayaChats.CardKind.APPROVAL, "priv1", "Secret chat", "Send bank PIN?", "BankApp", true, true);
+        assertTrue(card.isPrivate);
+        assertTrue(card.canOpenInBubble);
+        assertEquals(MayaChats.PRIVATE_CARD_TITLE, card.title);
+        assertEquals("", card.text);
+        assertEquals("", card.from);
+    }
 }
