@@ -2516,6 +2516,37 @@ final class Tools {
     private static final ThreadLocal<Boolean> CARD_SHOWN = ThreadLocal.withInitial(() -> false);
     /** A reviewer, countdown or other wait happened: look again before pressing, even if no card showed. */
     private static final ThreadLocal<Boolean> WAITED = ThreadLocal.withInitial(() -> false);
+    /**
+     * boundOf's walk, reused by the gate on the same control when nothing has happened in between.
+     * The last look before the press always forgets this and walks again.
+     */
+    private static final ThreadLocal<WalkReuse> WALK_REUSE = new ThreadLocal<>();
+
+    private static final class WalkReuse {
+        final AccessibilityNodeInfo node;
+        final ScreenDecision.Control ctl;
+        final boolean shop;
+        final ScreenDecision.Screen screen;
+
+        WalkReuse(AccessibilityNodeInfo node, ScreenDecision.Control ctl, boolean shop,
+                  ScreenDecision.Screen screen) {
+            this.node = node;
+            this.ctl = ctl;
+            this.shop = shop;
+            this.screen = screen;
+        }
+    }
+
+    private static void forgetWalk() {
+        WALK_REUSE.remove();
+    }
+
+    private static boolean sameControl(ScreenDecision.Control a, ScreenDecision.Control b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.words.equals(b.words) && a.id.equals(b.id) && a.type.equals(b.type)
+                && a.enter == b.enter && a.slider == b.slider && a.search == b.search;
+    }
 
     private static final String SCREEN_CHANGED_TAP =
             "Not tapped: the screen changed while Maya was asking, so this tap would land on something "
@@ -2564,6 +2595,7 @@ final class Tools {
     private String lookAgainBeforePress(AccessibilityNodeInfo n, AccessibilityNodeInfo hit, int[] xy, boolean enter,
                                         ScreenDecision.Bound judged, String changed) throws InterruptedException {
         if (judged == null) return null;
+        forgetWalk();
         if (CARD_SHOWN.get()) Thread.sleep(300);
         AccessibilityNodeInfo now;
         if (n != null) {
@@ -2599,6 +2631,7 @@ final class Tools {
             if (!n.isVisibleToUser() || r.isEmpty()) {
                 CARD_SHOWN.set(false);
                 WAITED.set(false);
+                forgetWalk();
                 ScreenDecision.Bound judged = boundOf(n, false);
                 String blocked = guard(n, n);
                 if (blocked != null) return blocked;
@@ -2625,6 +2658,7 @@ final class Tools {
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
         CARD_SHOWN.set(false);
         WAITED.set(false);
+        forgetWalk();
         ScreenDecision.Bound judged = boundOf(n != null ? n : hit, false);
         String blocked = guard(n, hit);
         if (blocked != null) return blocked;
@@ -3011,6 +3045,7 @@ final class Tools {
                     str(field.getPackageName()), web || Guard.browser(svc, field.getPackageName()));
             CARD_SHOWN.set(false);
             WAITED.set(false);
+            forgetWalk();
             ScreenDecision.Bound judged = lookingUp ? null : boundOf(target, true);
             String gate = lookingUp ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
             if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
@@ -3101,6 +3136,7 @@ final class Tools {
         List<AccessibilityWindowInfo> ws = windows();
         CARD_SHOWN.set(false);
         WAITED.set(false);
+        forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
         ScreenDecision.Bound judged = boundOf(at, false);
         String blocked = guardStroke(ws, n, xy);
@@ -3128,6 +3164,7 @@ final class Tools {
         List<AccessibilityWindowInfo> ws = windows();
         CARD_SHOWN.set(false);
         WAITED.set(false);
+        forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
         ScreenDecision.Bound judged = boundOf(at, false);
         String blocked;
@@ -4122,11 +4159,17 @@ final class Tools {
         if (!ScreenDecision.needsScreen(ctl, shop, browser)) {
             return ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
         }
+        WalkReuse reuse = WALK_REUSE.get();
+        if (reuse != null && reuse.node == target && reuse.shop == shop && sameControl(reuse.ctl, ctl)) {
+            return reuse.screen;
+        }
         Walk w = collectWalk(target);
         long left = w.overtime ? -1L
                 : (w.deadlineNs > 0 ? Math.max(1L, w.deadlineNs - System.nanoTime()) : ScreenDecision.WALK_BUDGET_NS);
-        return ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
+        ScreenDecision.Screen scr = ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
                 w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg), pkg);
+        WALK_REUSE.set(new WalkReuse(target, ctl, shop, scr));
+        return scr;
     }
 
     private static final class Walk {

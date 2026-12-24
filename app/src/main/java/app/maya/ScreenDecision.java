@@ -16,10 +16,12 @@ import java.util.regex.Pattern;
  * {@link #MAX_CHARS} is 20_000, enough for those labels plus headings. Empty layout nodes do not count
  * toward {@link #MAX_NODES}. {@link #MAX_VISIT} stops the accessibility walk itself.
  *
- * Cost: an ordinary tap that cannot commit does not walk (0 extra getter calls). Every tap in a payment
- * app, a shop place or the browser walks, as does a committing control elsewhere. Each visit is about
- * {@link #CALLS_PER_NODE} AccessibilityNodeInfo getters. Ranking around the control and the bottom adds
- * {@link #CALLS_BOUNDS}. Budget {@link #WALK_BUDGET_NS}; overtime is a cut-short read and a wait.
+ * Cost: an ordinary tap that cannot commit does not walk (0 walks). A silent committing tap (Send
+ * in a chat, Continue in notes) walks twice: boundOf, then the last look before the press; the gate
+ * reuses boundOf when nothing has happened in between. A shop, pay or browser tap is the same two
+ * walks. The last look always walks. Each visit is about {@link #CALLS_PER_NODE} AccessibilityNodeInfo
+ * getters. Ranking around the control and the bottom adds {@link #CALLS_BOUNDS}. Budget
+ * {@link #WALK_BUDGET_NS}; overtime is a cut-short read and a wait.
  *
  * A cut-short read is not a screen without money signs. In a paying place, a shop place or any browser
  * page, a committing or unknown control goes to the person. An ordinary app stays silent.

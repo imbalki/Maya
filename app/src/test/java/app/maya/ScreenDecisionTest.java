@@ -450,6 +450,7 @@ public class ScreenDecisionTest {
         assertFalse(s.cutShort);
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(play, s));
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(like, s));
+        // One silent ordinary tap (Play / Settings / Add to cart) walks 0 times.
         assertFalse(ScreenDecision.needsScreen(play));
         assertFalse(ScreenDecision.needsScreen(ScreenDecision.control("Add to cart", "c", "button", false, false, false)));
         assertFalse(ScreenDecision.needsScreen(ScreenDecision.control("Pay now", "p", "button", false, false, false)));
