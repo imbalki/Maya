@@ -91,6 +91,25 @@ final class EarlyDownload {
 
     // ------------------------------------------------------------------ pure-Java planner (JVM tested)
 
+    enum StartAction {
+        READY,
+        WAIT_FOR_REVERIFY,
+        ALREADY_RUNNING,
+        RUN_DOWNLOAD
+    }
+
+    /**
+     * Pure-Java guard for {@link #start(Context, boolean)} (E2 review-3 Finding 9).
+     * Persisted READY is always reverified before setting KEY_PENDING or deciding download/network.
+     */
+    static StartAction decideStartAction(boolean isReady, boolean persistedReadyNeedsVerify,
+                                         boolean running, boolean reverifying) {
+        if (isReady) return StartAction.READY;
+        if (persistedReadyNeedsVerify || reverifying) return StartAction.WAIT_FOR_REVERIFY;
+        if (running) return StartAction.ALREADY_RUNNING;
+        return StartAction.RUN_DOWNLOAD;
+    }
+
     /** Decides what state starting right now enters. Checks free space before network. */
     static State decideStart(boolean alreadyReady, boolean hasNetwork, boolean onWifi,
                              boolean allowCellular, long freeBytes, long requiredBytes) {
@@ -346,17 +365,32 @@ final class EarlyDownload {
         if (context == null) return;
         final Context app = context.getApplicationContext();
         if (app == null) return;
-        sp(app).edit().putBoolean(KEY_CELLULAR, allowCellular).putBoolean(KEY_PENDING, true).apply();
 
         synchronized (LOCK) {
-            if (isReady(app)) {
+            StartAction action = decideStartAction(isReady(app),
+                    hasPersistedReadyFlag(app) && !verifiedThisProcess,
+                    running, REVERIFYING.get());
+            if (action == StartAction.READY) {
                 unregisterWifiWatch();
-                sp(app).edit().putBoolean(KEY_PENDING, false).apply();
+                sp(app).edit().putBoolean(KEY_CELLULAR, allowCellular).putBoolean(KEY_PENDING, false).apply();
                 publish(new Status(State.READY, 100, "Ready", "", availableBytes(app),
                         REQUIRED_BYTES, allowCellular, false));
                 return;
             }
-            if (running) return;
+            if (action == StartAction.WAIT_FOR_REVERIFY) {
+                // Finding 9: do NOT persist KEY_PENDING or report offline/Wi-Fi errors while
+                // checking already-installed workspace files off the main thread.
+                sp(app).edit().putBoolean(KEY_CELLULAR, allowCellular).apply();
+                reverifyReadyAsync(app);
+                publish(new Status(State.NOT_STARTED, 100, "Checking Maya's workspace…", "",
+                        availableBytes(app), REQUIRED_BYTES, allowCellular, true));
+                return;
+            }
+            if (action == StartAction.ALREADY_RUNNING) {
+                sp(app).edit().putBoolean(KEY_CELLULAR, allowCellular).putBoolean(KEY_PENDING, true).apply();
+                return;
+            }
+            sp(app).edit().putBoolean(KEY_CELLULAR, allowCellular).putBoolean(KEY_PENDING, true).apply();
             cancelled = false;
             pausedForWifi = false;
             ACTIVE_PROC.reset();
@@ -472,6 +506,7 @@ final class EarlyDownload {
                     Linux.installResumable(app, new Linux.Progress() {
                         @Override
                         public void onProgress(long read, long total) {
+                            Account.touchInstallLock();
                             float frac = total > 0 ? (float) read / (float) total : 0.25f;
                             publish(new Status(State.DOWNLOADING, progressFor(Step.LINUX, frac),
                                     stageLabel(Step.LINUX), "", availableBytes(app),
@@ -488,6 +523,7 @@ final class EarlyDownload {
                 // + atomic ProcessHolder.cancelAndKill + polling waitFor whenever Wi-Fi is lost.
                 if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                 if (!done.contains(Step.TOOLS_AND_NODE)) {
+                    Account.touchInstallLock();
                     publish(new Status(State.DOWNLOADING, progressFor(Step.TOOLS_AND_NODE, 0.1f),
                             stageLabel(Step.TOOLS_AND_NODE), "", availableBytes(app),
                             REQUIRED_BYTES, allowCellular(app), true));
@@ -509,6 +545,7 @@ final class EarlyDownload {
                 if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                 if (!done.contains(Step.OPENCODE)) {
                     // Invalidate READY BEFORE removing or reinstalling OpenCode.
+                    Account.touchInstallLock();
                     invalidateReady(app);
                     publish(new Status(State.DOWNLOADING, progressFor(Step.OPENCODE, 0.1f),
                             stageLabel(Step.OPENCODE), "", availableBytes(app),

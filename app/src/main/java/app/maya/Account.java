@@ -915,21 +915,45 @@ final class Account {
     static final java.util.concurrent.locks.ReentrantLock INSTALL_LOCK =
             new java.util.concurrent.locks.ReentrantLock();
     static volatile String installLockOwner = "";
+    static volatile long installLockProgressMs;
+    private static volatile boolean installCancelled;
+
+    /** Signals the lock holder made forward progress so waiting installers reset their idle timer. */
+    static void touchInstallLock() {
+        installLockProgressMs = System.currentTimeMillis();
+    }
+
+    /** Cancels a waiting {@link #install(Context)} call (Finding 10). */
+    void cancelInstallWait() {
+        installCancelled = true;
+    }
 
     /**
-     * Pure-Java cancellable lock acquisition so waiting installers can report why they wait,
-     * stop promptly on cancel, and time out instead of waiting forever.
+     * Pure-Java cancellable, progress-aware lock acquisition (Finding 10):
+     * a slow install that keeps advancing {@code progressMs} never makes the waiter time out;
+     * a stalled holder with no progress for {@code maxIdleMs} times out cleanly, and cancel stops immediately.
      */
     static boolean acquireInstallLock(java.util.concurrent.locks.ReentrantLock lock,
-                                      long maxWaitMs, long pollMs, Linux.CancelCheck cancel,
-                                      Linux.Clock clock, Runnable onWaiting) {
+                                      long maxIdleMs, long pollMs, Linux.CancelCheck cancel,
+                                      Linux.Clock clock,
+                                      java.util.function.LongSupplier progressMs,
+                                      Runnable onWaiting) {
         if (lock.tryLock()) return true;
         if (onWaiting != null) onWaiting.run();
-        long deadline = clock.nowMs() + Math.max(0L, maxWaitMs);
+        long lastProgress = progressMs == null ? clock.nowMs() : progressMs.getAsLong();
+        long idleDeadline = clock.nowMs() + Math.max(0L, maxIdleMs);
         long step = Math.max(10L, pollMs);
         while (true) {
             if (cancel != null && cancel.cancelled()) return false;
-            long remaining = deadline - clock.nowMs();
+            long now = clock.nowMs();
+            if (progressMs != null) {
+                long p = progressMs.getAsLong();
+                if (p > lastProgress) {
+                    lastProgress = p;
+                    idleDeadline = now + Math.max(0L, maxIdleMs);
+                }
+            }
+            long remaining = idleDeadline - now;
             if (remaining <= 0) return false;
             try {
                 if (lock.tryLock(Math.min(remaining, step), java.util.concurrent.TimeUnit.MILLISECONDS)) {
@@ -942,10 +966,17 @@ final class Account {
         }
     }
 
-    static boolean acquireInstallLock(String who, long maxWaitMs, Linux.CancelCheck cancel,
+    /** Backwards-compatible fixed-deadline overload. */
+    static boolean acquireInstallLock(java.util.concurrent.locks.ReentrantLock lock,
+                                      long maxWaitMs, long pollMs, Linux.CancelCheck cancel,
+                                      Linux.Clock clock, Runnable onWaiting) {
+        return acquireInstallLock(lock, maxWaitMs, pollMs, cancel, clock, null, onWaiting);
+    }
+
+    static boolean acquireInstallLock(String who, long maxIdleMs, Linux.CancelCheck cancel,
                                       java.util.function.Consumer<String> onWaiting) {
-        boolean got = acquireInstallLock(INSTALL_LOCK, maxWaitMs, 250L, cancel,
-                System::currentTimeMillis, () -> {
+        boolean got = acquireInstallLock(INSTALL_LOCK, maxIdleMs, 250L, cancel,
+                System::currentTimeMillis, () -> installLockProgressMs, () -> {
                     if (onWaiting != null) {
                         String other = installLockOwner;
                         String reason = other == null || other.isEmpty()
@@ -954,7 +985,10 @@ final class Account {
                         onWaiting.accept(reason);
                     }
                 });
-        if (got) installLockOwner = who == null ? "" : who;
+        if (got) {
+            installLockOwner = who == null ? "" : who;
+            touchInstallLock();
+        }
         return got;
     }
 
@@ -979,18 +1013,25 @@ final class Account {
             return;
         }
         set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
+        installCancelled = false;
         new Thread(() -> {
             boolean lockHeld = false;
             try {
                 lockHeld = acquireInstallLock("Account install", EarlyDownload.INSTALL_LOCK_WAIT_MS,
-                        null, reason -> set(Step.INSTALLING, reason));
+                        () -> installCancelled, reason -> set(Step.INSTALLING, reason));
                 if (!lockHeld) {
+                    if (installCancelled) {
+                        set(Step.SIGNED_OUT, "");
+                        return;
+                    }
                     throw new IOException("Timed out waiting for another setup to finish. Try again.");
                 }
                 { // held for the ENTIRE install including OC_REMOVE and npm install
+                    touchInstallLock();
                     set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
                     Linux.install(app);
                     Helper.sync(app); // (also points apk and npm at the chosen download server, see Mirrors)
+                    touchInstallLock();
                     set(Step.INSTALLING, app.getString(R.string.account_installing_tools));
                     String toolsOut = Linux.exec(app, Linux.apk(240) + "update -q && " + Linux.apk(240) + "add -q bash curl jq libgcc libstdc++ ripgrep git "
                             + "ca-certificates procps coreutils findutils"
@@ -1061,6 +1102,7 @@ final class Account {
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (opencode()) {
                     // Invalidate READY BEFORE removing or reinstalling OpenCode.
+                    touchInstallLock();
                     EarlyDownload.invalidateReady(app);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // OpenCode 2 (npm @opencode/cli), always a fresh install (OC_REMOVE)
