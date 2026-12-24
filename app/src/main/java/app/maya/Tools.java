@@ -4194,7 +4194,6 @@ final class Tools {
             screenH = svc.getResources().getDisplayMetrics().heightPixels;
         } catch (Exception ignored) {
         }
-        int bottomCut = screenH > 0 ? (screenH * 3) / 4 : 0;
         int screenW = 0;
         try {
             screenW = svc.getResources().getDisplayMetrics().widthPixels;
@@ -4218,7 +4217,7 @@ final class Tools {
             }
             if (Guard.isMaya(root)) continue;
             int before = w.snippets.size();
-            collectSnippets(root, w, 0, ScreenDecision.BAND_DIALOG, control, bottomCut);
+            collectSnippets(root, w, 0, ScreenDecision.BAND_DIALOG, control, screenH, false);
             if (w.snippets.size() == before) w.partMissing = true;
         }
         boolean sawApp = false;
@@ -4232,7 +4231,7 @@ final class Tools {
             }
             if (Guard.isMaya(root)) continue;
             sawApp = true;
-            collectSnippets(root, w, 0, -2, control, bottomCut);
+            collectSnippets(root, w, 0, -2, control, screenH, false);
         }
         if (!overtime(w)) {
             for (AccessibilityWindowInfo win : wins) {
@@ -4240,7 +4239,7 @@ final class Tools {
                 if (win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 AccessibilityNodeInfo root = win.getRoot();
                 if (root == null || Guard.isMaya(root)) continue;
-                collectSnippets(root, w, 0, -3, control, bottomCut);
+                collectSnippets(root, w, 0, -3, control, screenH, false);
             }
         }
         if (!sawApp && !w.partMissing) w.partMissing = true;
@@ -4258,7 +4257,7 @@ final class Tools {
     }
 
     private static void collectSnippets(AccessibilityNodeInfo node, Walk w, int depth, int forceBand,
-                                       Rect control, int bottomCut) {
+                                       Rect control, int screenH, boolean onSheet) {
         if (node == null) return;
         if (overtime(w)) return;
         if (w.visits >= ScreenDecision.MAX_VISIT) {
@@ -4267,23 +4266,26 @@ final class Tools {
         }
         w.visits++;
         if (!node.isVisibleToUser()) return;
+        Rect r = new Rect();
+        node.getBoundsInScreen(r);
+        boolean sheetHere = onSheet || ScreenDecision.largeLowerSheet(r.left, r.top, r.right, r.bottom, screenH);
         CharSequence t = node.isEditable() ? null : node.getText();
         CharSequence d = node.getContentDescription(), h = node.getHintText();
         String words = ScreenDecision.nodeText(t == null ? null : t.toString(), d == null ? null : d.toString(),
                 h == null ? null : h.toString(), node.getViewIdResourceName());
         if (!words.isEmpty()) {
-            int band = forceBand >= 0 ? forceBand : ScreenDecision.BAND_REST;
-            if (forceBand < 0) {
-                Rect r = new Rect();
-                node.getBoundsInScreen(r);
-                if (!control.isEmpty() && nearControl(control, r)) band = ScreenDecision.BAND_AROUND;
-                else if (bottomCut > 0 && r.top >= bottomCut) band = ScreenDecision.BAND_BOTTOM;
-            }
+            int band = forceBand >= 0 ? forceBand : ScreenDecision.bandOf(r.left, r.top, r.right, r.bottom,
+                    control.left, control.top, control.right, control.bottom, screenH);
             boolean take = forceBand >= 0
                     || forceBand == -1
                     || (forceBand == -2 && (band == ScreenDecision.BAND_AROUND || band == ScreenDecision.BAND_BOTTOM))
                     || (forceBand == -3 && band == ScreenDecision.BAND_REST);
-            if (take) w.snippets.add(new ScreenDecision.Snippet(words, depth, band));
+            if (take) {
+                boolean sheet = forceBand == ScreenDecision.BAND_DIALOG
+                        || ScreenDecision.sheetNode(words, node.getViewIdResourceName(), node.isClickable(),
+                        node.isEditable(), r.left, r.top, r.right, r.bottom, screenH, sheetHere);
+                w.snippets.add(new ScreenDecision.Snippet(words, depth, band, false, sheet));
+            }
         }
         if (depth > ScreenDecision.MAX_DEPTH) return;
         for (int i = 0; i < node.getChildCount(); i++) {
@@ -4291,16 +4293,8 @@ final class Tools {
                 w.partMissing = true;
                 return;
             }
-            collectSnippets(node.getChild(i), w, depth + 1, forceBand, control, bottomCut);
+            collectSnippets(node.getChild(i), w, depth + 1, forceBand, control, screenH, sheetHere);
         }
-    }
-
-    private static boolean nearControl(Rect control, Rect node) {
-        Rect expand = new Rect(control);
-        int padX = Math.max(80, control.width());
-        int padY = Math.max(80, control.height());
-        expand.inset(-padX, -padY);
-        return Rect.intersects(expand, node);
     }
 
     /** The front application's window title, else the conversation title on screen. */

@@ -58,6 +58,8 @@ public class ScreenDecisionTest {
         n += stop("Send", chatAround("Asha", "Enter UPI PIN"));
         n += stop("Pay now", chatRest("Asha", "Hello"));
         n += stop("Send money", chatRest("Asha", "Hi"));
+        n += stop("Confirm", chatLowerHalf("Asha", "₹ 1,200", "Pay with UPI"));
+        n += stop("Pay", chatPayButton("Asha"));
         n += stop("OK", ScreenDecision.gather("Home",
                 Arrays.asList(new ScreenDecision.Snippet("History", 0, ScreenDecision.BAND_REST)),
                 null, null, false, false, false, null, false, -1L, false, false, "com.phonepe.app"));
@@ -110,6 +112,17 @@ public class ScreenDecisionTest {
         n += silent("Send", chatRest("ஆஷா", "நான் பணம் அனுப்புவேன்"));
         n += silent("Send", chatRest("ஆஷா", "வாடகை கட்டணம் பற்றி பேசு"));
         n += silent("Send", chatRest("Asha", "see you at the fare desk later"));
+        n += silent("Send", chatLow("Asha", "can you send money tomorrow?"));
+        n += silent("Send", chatLow("Asha", "amount due is 500, how much to pay?"));
+        n += silent("Send", chatQuoted("Asha", "₹500 payment method UPI?"));
+        n += silent("Send", chatLow("Asha", "delete this message?"));
+        n += silent("OK", chatLow("Asha", "delete this message?"));
+        n += silent("Send", chatLow("Asha", "don't forget to pay the rent"));
+        n += silent("Send", chatLow("आशा", "पैसे भेजना मत भूलना"));
+        n += silent("Send", chatLow("आशा", "राशि 500 कितना देना है"));
+        n += silent("Send", chatLow("ஆஷா", "நான் பணம் அனுப்புவேன்"));
+        n += silent("Send", chatLow("ஆஷா", "தொகை 500 எவ்வளவு கட்டணம்"));
+        n += silent("Send", chatPayButton("Asha"));
         n += silent("Send", chatRest("Bhim", "hello"));
         n += silent("Send", chatRest("Kotak", "see you"));
         n += silent("Next", ordinary("Axis of the Earth", "A science page"));
@@ -478,6 +491,105 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void newestChatBubblesAreNotAPaymentSheet() {
+        assertEquals(ScreenDecision.BAND_BOTTOM, ScreenDecision.bandOf(
+                24, 1480, 640, 1610, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H));
+        assertEquals(ScreenDecision.BAND_AROUND, ScreenDecision.bandOf(
+                0, 1680, 1080, 1780, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H));
+        assertEquals(ScreenDecision.BAND_REST, ScreenDecision.bandOf(
+                24, 200, 640, 320, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H));
+        assertFalse(ScreenDecision.largeLowerSheet(24, 1480, 640, 1610, CHAT_H));
+        assertFalse(ScreenDecision.largeLowerSheet(0, 0, 1080, 1920, CHAT_H));
+        assertTrue(ScreenDecision.largeLowerSheet(0, 900, 1080, 1920, CHAT_H));
+
+        ScreenDecision.Snippet sendMoney = lowBubble("can you send money tomorrow?");
+        assertEquals(ScreenDecision.BAND_BOTTOM, sendMoney.band);
+        assertFalse(sendMoney.sheet);
+        ScreenDecision.Snippet amountDue = lowBubble("amount due is 500, how much to pay?");
+        assertEquals(ScreenDecision.BAND_BOTTOM, amountDue.band);
+        assertFalse(amountDue.sheet);
+        ScreenDecision.Snippet quoted = quotedAboveComposer("₹500 payment method UPI?");
+        assertEquals(ScreenDecision.BAND_AROUND, quoted.band);
+        assertFalse(quoted.sheet);
+        assertTrue(ScreenDecision.paymentSheet(quoted.words));
+        ScreenDecision.Snippet deleteMsg = lowBubble("delete this message?");
+        assertEquals(ScreenDecision.BAND_BOTTOM, deleteMsg.band);
+        assertFalse(deleteMsg.sheet);
+
+        ScreenDecision.Control send = ScreenDecision.control("Send", "send", "button", false, false, false);
+        ScreenDecision.Control ok = ScreenDecision.control("OK", "ok", "button", false, false, false);
+        ScreenDecision.Screen money = chatLow("Asha", "can you send money tomorrow?");
+        assertFalse(money.payCoherent);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, money));
+        ScreenDecision.Screen due = chatLow("Asha", "amount due is 500, how much to pay?");
+        assertFalse(due.payCoherent);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, due));
+        ScreenDecision.Screen quote = chatQuoted("Asha", "₹500 payment method UPI?");
+        assertFalse(quote.payCoherent);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, quote));
+        ScreenDecision.Screen del = chatLow("Asha", "delete this message?");
+        assertFalse(del.deleteSigns);
+        assertFalse(ScreenDecision.deleteAsk(ok, del));
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, del));
+        assertTrue(ScreenDecision.deleteAsk(ok, chatDialog("Asha", "delete this message?")));
+
+        ScreenDecision.Screen hindi = chatLow("आशा", "पैसे भेजना मत भूलना");
+        assertEquals(ScreenDecision.BAND_BOTTOM, lowBubble("पैसे भेजना मत भूलना").band);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, hindi));
+        ScreenDecision.Screen hindiDue = chatLow("आशा", "राशि 500 कितना देना है");
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, hindiDue));
+        ScreenDecision.Screen tamil = chatLow("ஆஷா", "நான் பணம் அனுப்புவேன்");
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, tamil));
+        ScreenDecision.Screen tamilDue = chatLow("ஆஷா", "தொகை 500 எவ்வளவு கட்டணம்");
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, tamilDue));
+        ScreenDecision.Screen rent = chatLow("Asha", "don't forget to pay the rent");
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, rent));
+        ScreenDecision.Screen howMuch = chatLow("Asha", "how much to pay?");
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, howMuch));
+
+        ScreenDecision.Snippet pin = nodeAt("Enter UPI PIN", 750, 1700, 890, 1790,
+                false, true, false, "com.whatsapp:id/upi_pin", false);
+        assertEquals(ScreenDecision.BAND_AROUND, pin.band);
+        assertTrue(pin.sheet);
+        ScreenDecision.Snippet sheet = nodeAt("To pay ₹ 240", 0, 900, 1080, 1920,
+                false, false, false, null, false);
+        assertTrue(sheet.sheet);
+        assertTrue(ScreenDecision.largeLowerSheet(0, 900, 1080, 1920, CHAT_H));
+        ScreenDecision.Snippet childOnSheet = nodeAt("To pay ₹ 240", 40, 1500, 400, 1560,
+                false, false, false, null, true);
+        assertTrue(childOnSheet.sheet);
+        ScreenDecision.Snippet restChild = nodeAt("To pay ₹ 240", 40, 1000, 400, 1100,
+                false, false, false, null, true);
+        assertEquals(ScreenDecision.BAND_REST, restChild.band);
+        assertTrue(restChild.sheet);
+        ScreenDecision.Screen restSheet = chatNodes("Asha", Arrays.asList(restChild));
+        assertTrue(restSheet.payCoherent);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, restSheet));
+        ScreenDecision.Snippet payBtn = nodeAt("Pay", 40, 1500, 220, 1600,
+                true, false, false, null, false);
+        assertEquals(ScreenDecision.BAND_BOTTOM, payBtn.band);
+        assertTrue(payBtn.sheet);
+        ScreenDecision.Snippet payId = nodeAt("₹ 500", 40, 1500, 400, 1560,
+                false, false, false, "com.whatsapp:id/payment_amount", false);
+        assertTrue(ScreenDecision.paymentViewId("com.whatsapp:id/payment_amount"));
+        assertTrue(payId.sheet);
+
+        ScreenDecision.Control pay = ScreenDecision.control("Pay", "pay", "button", false, false, false);
+        ScreenDecision.Screen request = chatPayButton("Asha");
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(pay, request));
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, request));
+        ScreenDecision.Screen lower = chatLowerHalf("Asha", "₹ 1,200", "Pay with UPI");
+        assertTrue(lower.payCoherent);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, lower));
+        ScreenDecision.Screen bottom = chatBottom("Asha", "To pay ₹ 240");
+        assertTrue(bottom.payCoherent);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, bottom));
+        ScreenDecision.Screen around = chatAround("Asha", "Enter UPI PIN");
+        assertTrue(around.payCoherent);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, around));
+    }
+
+    @Test
     public void oneUpiWordInOrdinaryRestIsNotAPayingSign() {
         ScreenDecision.Control next = ScreenDecision.control("Next", "n", "button", false, false, false);
         ScreenDecision.Screen notes = ordinary("Notes", "Remember to try UPI and a wallet next week.");
@@ -728,6 +840,9 @@ public class ScreenDecisionTest {
         return ScreenDecision.screen(nodes[0], Arrays.asList(nodes), "https://notes.example", null, false, false);
     }
 
+    private static final int CHAT_H = 1920;
+    private static final int SEND_L = 900, SEND_T = 1800, SEND_R = 1080, SEND_B = 1920;
+
     private static ScreenDecision.Screen chatRest(String title, String... rest) {
         return chat(title, ScreenDecision.BAND_REST, rest);
     }
@@ -736,12 +851,66 @@ public class ScreenDecisionTest {
         return chat(title, ScreenDecision.BAND_DIALOG, bits);
     }
 
+    /** In-chat payment sheet covering the lower half; band comes from bounds. */
     private static ScreenDecision.Screen chatBottom(String title, String... bits) {
-        return chat(title, ScreenDecision.BAND_BOTTOM, bits);
+        return chatNodes(title, lowerHalf(bits));
     }
 
+    /** UPI PIN field beside the composer; band comes from bounds. */
     private static ScreenDecision.Screen chatAround(String title, String... bits) {
-        return chat(title, ScreenDecision.BAND_AROUND, bits);
+        List<ScreenDecision.Snippet> snips = new ArrayList<>();
+        for (String t : bits) {
+            snips.add(nodeAt(t, 750, 1700, 890, 1790, false, true, false, "com.whatsapp:id/upi_pin", false));
+        }
+        return chatNodes(title, snips);
+    }
+
+    private static ScreenDecision.Screen chatLowerHalf(String title, String... bits) {
+        return chatNodes(title, lowerHalf(bits));
+    }
+
+    private static ScreenDecision.Screen chatPayButton(String title) {
+        return chatNodes(title, Arrays.asList(
+                nodeAt("Pay", 40, 1500, 220, 1600, true, false, false, null, false),
+                lowBubble("please pay")));
+    }
+
+    private static ScreenDecision.Screen chatLow(String title, String... bubbles) {
+        List<ScreenDecision.Snippet> snips = new ArrayList<>();
+        for (String t : bubbles) snips.add(lowBubble(t));
+        return chatNodes(title, snips);
+    }
+
+    private static ScreenDecision.Screen chatQuoted(String title, String quote) {
+        return chatNodes(title, Arrays.asList(quotedAboveComposer(quote)));
+    }
+
+    private static List<ScreenDecision.Snippet> lowerHalf(String... bits) {
+        List<ScreenDecision.Snippet> snips = new ArrayList<>();
+        for (String t : bits) {
+            snips.add(nodeAt(t, 0, 900, 1080, 1920, false, false, false, null, false));
+        }
+        return snips;
+    }
+
+    private static ScreenDecision.Snippet lowBubble(String words) {
+        return nodeAt(words, 24, 1480, 640, 1610, false, false, false, null, false);
+    }
+
+    private static ScreenDecision.Snippet quotedAboveComposer(String words) {
+        return nodeAt(words, 0, 1680, 1080, 1780, false, false, false, null, false);
+    }
+
+    private static ScreenDecision.Snippet nodeAt(String words, int l, int t, int r, int b,
+                                                boolean clickable, boolean editable, boolean written,
+                                                String viewId, boolean onSheet) {
+        int band = ScreenDecision.bandOf(l, t, r, b, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H);
+        boolean sheet = ScreenDecision.sheetNode(words, viewId, clickable, editable, l, t, r, b, CHAT_H, onSheet);
+        return new ScreenDecision.Snippet(words, 0, band, written, sheet);
+    }
+
+    private static ScreenDecision.Screen chatNodes(String title, List<ScreenDecision.Snippet> snips) {
+        return ScreenDecision.gather(title, snips, null, null, false, false, false, null, false, -1L, false, true);
     }
 
     private static ScreenDecision.Screen chat(String title, int band, String... bits) {

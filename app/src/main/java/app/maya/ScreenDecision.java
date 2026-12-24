@@ -368,16 +368,26 @@ final class ScreenDecision {
         final int band;
         /** Typed text in an editable field: never a paying or delete sign. */
         final boolean written;
+        /**
+         * A real payment or delete sheet a messaging bubble cannot fake by its words alone:
+         * payment view id, clickable pay label, UPI PIN field, or a large lower-half panel.
+         */
+        final boolean sheet;
 
         Snippet(String words, int depth, int band) {
-            this(words, depth, band, false);
+            this(words, depth, band, false, false);
         }
 
         Snippet(String words, int depth, int band, boolean written) {
+            this(words, depth, band, written, false);
+        }
+
+        Snippet(String words, int depth, int band, boolean written, boolean sheet) {
             this.words = words == null ? "" : words.trim();
             this.depth = depth;
             this.band = band;
             this.written = written;
+            this.sheet = sheet;
         }
     }
 
@@ -549,7 +559,7 @@ final class ScreenDecision {
                 accountDel = accountDel || accountDeleteSigns(s.words);
                 checkout = checkout || checkoutPage(url, title, prefix + "\n" + text);
             }
-            if (s.band == BAND_DIALOG) {
+            if (s.band == BAND_DIALOG || (messaging && s.sheet)) {
                 payDialog = payDialog || thisCoherent || thisPay || thisPrice;
                 priceAround = priceAround || thisPrice;
                 if (thisCoherent || thisPay || thisPrice) payCoherent = true;
@@ -581,18 +591,88 @@ final class ScreenDecision {
     }
 
     /**
-     * Typed field text is never a sign. In a messaging app, chat bubbles (rest) are not signs either.
-     * A payment there is a dialog, a bottom sheet, or an amount / UPI PIN / payment method beside the control.
+     * Typed field text is never a sign. In a messaging or mail app, chat bubbles are not signs.
+     * BAND_DIALOG (a separate window) still counts. BAND_BOTTOM / BAND_AROUND / a child of a
+     * lower-half panel count only for a real payment or delete sheet a bubble cannot fake by its
+     * words alone: payment view id, clickable pay label, UPI PIN field, or a large lower-half panel.
      */
     static boolean signsFromSnippet(Snippet s, boolean messaging) {
         if (s == null || s.written) return false;
         if (!messaging) return true;
-        if (s.band == BAND_DIALOG || s.band == BAND_BOTTOM) return true;
-        return s.band == BAND_AROUND && paymentSheet(s.words);
+        if (s.band == BAND_DIALOG) return true;
+        return s.sheet;
     }
 
     static boolean paymentSheet(String words) {
         return words != null && PAYMENT_SHEET.matcher(words).find();
+    }
+
+    /**
+     * Walk band from geometry: neighbourhood of the control, then the bottom quarter, then the rest.
+     * {@code screenH} 0 means no bottom band. An empty control has no neighbourhood.
+     */
+    static int bandOf(int nodeL, int nodeT, int nodeR, int nodeB,
+                      int ctlL, int ctlT, int ctlR, int ctlB, int screenH) {
+        if (nearControl(ctlL, ctlT, ctlR, ctlB, nodeL, nodeT, nodeR, nodeB)) return BAND_AROUND;
+        if (screenH > 0 && nodeT >= (screenH * 3) / 4) return BAND_BOTTOM;
+        return BAND_REST;
+    }
+
+    static boolean nearControl(int ctlL, int ctlT, int ctlR, int ctlB,
+                               int nodeL, int nodeT, int nodeR, int nodeB) {
+        int ctlW = Math.max(0, ctlR - ctlL);
+        int ctlH = Math.max(0, ctlB - ctlT);
+        if (ctlW <= 0 && ctlH <= 0) return false;
+        int padX = Math.max(80, ctlW);
+        int padY = Math.max(80, ctlH);
+        int el = ctlL - padX, et = ctlT - padY, er = ctlR + padX, eb = ctlB + padY;
+        return nodeL < er && el < nodeR && nodeT < eb && et < nodeB;
+    }
+
+    /**
+     * A panel that covers the lower half: at least a third of the screen tall, starting on or below
+     * the top quarter so the whole activity window is not a sheet.
+     */
+    static boolean largeLowerSheet(int left, int top, int right, int bottom, int screenH) {
+        if (screenH <= 0) return false;
+        int h = Math.max(0, bottom - top);
+        return top >= screenH / 4 && h >= screenH / 3 && bottom >= (screenH * 3) / 4;
+    }
+
+    /**
+     * Real payment or delete sheet a bubble cannot fake: payment view id, clickable control whose
+     * own label pays, UPI PIN field, or a large lower-half panel (self or ancestor) with an amount,
+     * pay words, or delete signs.
+     */
+    static boolean sheetNode(String words, String viewId, boolean clickable, boolean editable,
+                             int left, int top, int right, int bottom, int screenH, boolean onSheet) {
+        if (paymentViewId(viewId)) return true;
+        if (editable && upiPinField(words, viewId)) return true;
+        if (clickable && paysLabel(words)) return true;
+        if (!(onSheet || largeLowerSheet(left, top, right, bottom, screenH))) return false;
+        return paymentSheet(words) || coherentPay(words) || priceAmount(words)
+                || deleteSigns(words) || accountDeleteSigns(words);
+    }
+
+    static boolean paymentViewId(String viewId) {
+        String last = idLastSegment(viewId);
+        if (last.isEmpty()) return false;
+        return CHECKOUT_WHERE.matcher(last).find() || PAY_SIGNS.matcher(last).find();
+    }
+
+    static boolean upiPinField(String words, String viewId) {
+        String blob = (words == null ? "" : words) + " " + idLastSegment(viewId);
+        return UPI_PIN_FIELD.matcher(blob).find();
+    }
+
+    static boolean paysLabel(String words) {
+        if (words == null || words.trim().isEmpty()) return false;
+        return paysBuysPlaces(control(words.trim(), "", "button", false, false, false));
+    }
+
+    static String idLastSegment(String viewId) {
+        if (viewId == null || viewId.isEmpty()) return "";
+        return viewId.substring(viewId.lastIndexOf('/') + 1).replace('_', ' ').replace('-', ' ').trim();
     }
 
     static Place placeOf(String title, String url, String form, boolean shopOrPayHint, boolean payForm,
@@ -697,13 +777,11 @@ final class ScreenDecision {
         addPart(b, text);
         addPart(b, desc);
         addPart(b, hint);
-        if (viewId != null && !viewId.isEmpty()) {
-            String last = viewId.substring(viewId.lastIndexOf('/') + 1).replace('_', ' ').replace('-', ' ');
-            if (!last.isEmpty() && (CHECKOUT_WHERE.matcher(last).find() || PAY_SIGNS.matcher(last).find()
-                    || ADDRESS_SIGNS.matcher(last).find() || DELETE_SIGNS.matcher(last).find()
-                    || ACCOUNT_DELETE.matcher(last).find())) {
-                addPart(b, last);
-            }
+        String last = idLastSegment(viewId);
+        if (!last.isEmpty() && (CHECKOUT_WHERE.matcher(last).find() || PAY_SIGNS.matcher(last).find()
+                || ADDRESS_SIGNS.matcher(last).find() || DELETE_SIGNS.matcher(last).find()
+                || ACCOUNT_DELETE.matcher(last).find())) {
+            addPart(b, last);
         }
         return b.toString();
     }
@@ -1143,6 +1221,10 @@ final class ScreenDecision {
     private static final Pattern PAYMENT_SHEET = Pattern.compile(
             "(?iu)(?:(?<![\\p{L}])upi\\s+pin(?![\\p{L}])|enter\\s+upi|payment\\s+method|amount\\s+(?:payable|due)|"
                     + "\\u20b9\\s*\\d|[\\$€£]\\s*\\d|card\\s+number|(?<![\\p{L}])cvv(?![\\p{L}])|pay\\s+with)");
+
+    /** UPI PIN field: hint or view id, never a bubble that only says those words. */
+    private static final Pattern UPI_PIN_FIELD = Pattern.compile(
+            "(?iu)(?:(?<![\\p{L}])upi\\s+pin(?![\\p{L}])|enter\\s+upi|(?<![\\p{L}])mpin(?![\\p{L}]))");
 
     private static final Pattern ADDRESS_SIGNS = Pattern.compile(
             "(?iu)(?:delivery address|shipping address|deliver to|choose address|save address|"
