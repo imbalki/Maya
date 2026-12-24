@@ -428,6 +428,142 @@ public class MayaChatsTest {
         assertTrue(calls.isEmpty());
     }
 
+    @Test
+    public void pauseOwnershipRejectsSameTokenOnRestartedServiceInstance() {
+        Object service1 = new Object();
+        Object service2 = new Object();
+        MayaChats.PauseOwnership owner = new MayaChats.PauseOwnership();
+
+        owner.markOwned(service1, 1);
+        assertEquals(MayaChats.PauseKind.OWN, owner.kind(service1, true, 1));
+        assertTrue(owner.canResume(service1, true, 1));
+
+        // Service restarted: new instance hands out token 1 again -> must NOT match old ownership.
+        assertEquals(MayaChats.PauseKind.OTHER, owner.kind(service2, true, 1));
+        assertFalse(owner.canResume(service2, true, 1));
+        // Even checking service1 again after mismatch is cleared.
+        assertFalse(owner.canResume(service1, true, 1));
+
+        assertEquals(MayaChats.PauseKind.OWN, MayaChats.resolvePauseKind(service1, service1, true, 3, 3));
+        assertEquals(MayaChats.PauseKind.OTHER, MayaChats.resolvePauseKind(service1, service2, true, 3, 3));
+        assertEquals(MayaChats.PauseKind.NONE, MayaChats.resolvePauseKind(service1, service1, false, 3, 3));
+        assertFalse(MayaChats.canResumePause(service1, null, true, 3, 3));
+    }
+
+    @Test
+    public void privateCardsKeepRowWithPlainTitleAndNoLeakedDetailsIncludingMembers() {
+        java.util.Map<String, Boolean> incog = new java.util.HashMap<>();
+        java.util.Map<String, String> parent = new java.util.HashMap<>();
+        incog.put("priv", true);
+        incog.put("member", false);
+        parent.put("member", "priv");
+        incog.put("helper", false);
+        parent.put("helper", "member");
+        incog.put("normal", false);
+        incog.put("normalChild", false);
+        parent.put("normalChild", "normal");
+        // Cycle guard
+        parent.put("cycA", "cycB");
+        parent.put("cycB", "cycA");
+        incog.put("cycA", false);
+        incog.put("cycB", false);
+
+        assertTrue(MayaChats.isPrivateChain("priv", incog, parent));
+        assertTrue(MayaChats.isPrivateChain("member", incog, parent));
+        assertTrue(MayaChats.isPrivateChain("helper", incog, parent));
+        assertFalse(MayaChats.isPrivateChain("normal", incog, parent));
+        assertFalse(MayaChats.isPrivateChain("normalChild", incog, parent));
+        assertFalse(MayaChats.isPrivateChain("cycA", incog, parent));
+        assertFalse(MayaChats.isPrivateChain(null, incog, parent));
+
+        MayaChats.WaitingCard privCard = MayaChats.makeWaitingCard(
+                MayaChats.CardKind.APPROVAL, "member", "Secret Alice", "Send password 123", "Laptop", true, true);
+        assertTrue(privCard.isPrivate);
+        assertEquals("member", privCard.chatId);
+        assertEquals(MayaChats.PRIVATE_CARD_TITLE, privCard.title);
+        assertEquals("", privCard.text);
+        assertEquals("", privCard.from);
+        assertTrue(privCard.canOpenInBubble);
+
+        MayaChats.WaitingCard publicCard = MayaChats.makeWaitingCard(
+                MayaChats.CardKind.APPROVAL, "normal", "Grocery chat", "Buy milk?", "Phone", true, false);
+        assertFalse(publicCard.isPrivate);
+        assertEquals("Grocery chat", publicCard.title);
+        assertEquals("Buy milk?", publicCard.text);
+        assertEquals("Phone", publicCard.from);
+    }
+
+    @Test
+    public void stepOutputPrefersInMemoryOverStaleOrMissingFile() {
+        assertEquals("chat1", MayaChats.stepRefChatId("chat1/1234/w5.json"));
+        assertNull(MayaChats.stepRefChatId("../secret/w1.json"));
+        assertNull(MayaChats.stepRefChatId("/abs/w1.json"));
+        assertNull(MayaChats.stepRefChatId("chat1\\w1.json"));
+        assertNull(MayaChats.stepRefChatId("noslash"));
+        assertNull(MayaChats.stepRefChatId(""));
+
+        // In-memory wins over both missing and stale disk files.
+        assertEquals("live output", MayaChats.resolveStepOutput(true, "live output", false, ""));
+        assertEquals("live output", MayaChats.resolveStepOutput(true, "live output", true, "stale disk"));
+        assertEquals("", MayaChats.resolveStepOutput(true, "", true, "stale disk"));
+        // File used only when not in memory.
+        assertEquals("disk output", MayaChats.resolveStepOutput(false, "", true, "disk output"));
+        assertEquals("", MayaChats.resolveStepOutput(false, "", false, ""));
+
+        // Three-state contract: IN_MEMORY, NOT_IN_MEMORY, TIMED_OUT (null = not ready, ask again; "" = no output).
+        assertEquals("live output", MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.IN_MEMORY, "live output", true, "stale disk"));
+        assertEquals("", MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.IN_MEMORY, "", true, "stale disk"));
+        assertEquals("disk output", MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.NOT_IN_MEMORY, "", true, "disk output"));
+        assertEquals("", MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.NOT_IN_MEMORY, "", false, ""));
+        assertNull(MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.TIMED_OUT, "", true, "stale disk"));
+        assertNull(MayaChats.resolveStepOutput(
+                MayaChats.LiveOutputState.TIMED_OUT, "", false, ""));
+    }
+
+    @Test
+    public void waitingDispatchIsolatesThrowsAndSkipsRemovedListeners() {
+        List<String> calls = new ArrayList<>();
+        Runnable previous = Waiting.listener;
+        Runnable buddy = () -> calls.add("buddy");
+        Runnable throwing = () -> {
+            calls.add("throwing");
+            throw new IllegalStateException("boom");
+        };
+        final Runnable[] removedDuringDispatch = new Runnable[1];
+        Runnable remover = () -> {
+            calls.add("remover");
+            Waiting.removeListener(removedDuringDispatch[0]);
+        };
+        removedDuringDispatch[0] = () -> calls.add("removed");
+        Runnable survivor = () -> calls.add("survivor");
+        try {
+            Waiting.listener = buddy;
+            Waiting.addListener(throwing);
+            Waiting.addListener(remover);
+            Waiting.addListener(removedDuringDispatch[0]);
+            Waiting.addListener(survivor);
+
+            // Remove one listener before dispatch happens: it must not be called.
+            Runnable removedBefore = () -> calls.add("removedBefore");
+            Waiting.addListener(removedBefore);
+            Waiting.removeListener(removedBefore);
+
+            Waiting.dispatchCurrentListeners();
+            assertEquals(Arrays.asList("buddy", "throwing", "remover", "survivor"), calls);
+        } finally {
+            Waiting.removeListener(throwing);
+            Waiting.removeListener(remover);
+            Waiting.removeListener(removedDuringDispatch[0]);
+            Waiting.removeListener(survivor);
+            Waiting.listener = previous;
+        }
+    }
+
     private static List<String> ids(List<MayaChats.ActivityItem> items) {
         List<String> out = new ArrayList<>(items.size());
         for (MayaChats.ActivityItem item : items) out.add(item.chatId);

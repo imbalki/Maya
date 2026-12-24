@@ -131,16 +131,45 @@ final class Waiting {
         }
         Prefs.setWaiting(c, a.toString());
         notifyWaiting(c, items);
-        List<Runnable> notify = new ArrayList<>();
-        Runnable l = listener;
-        if (l != null) notify.add(l);
+        boolean hasAny;
         synchronized (Waiting.class) {
-            notify.addAll(extraListeners);
+            hasAny = listener != null || !extraListeners.isEmpty();
         }
-        if (!notify.isEmpty()) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-                for (Runnable r : notify) r.run();
-            });
+        if (hasAny) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(Waiting::dispatchCurrentListeners);
+        }
+    }
+
+    /**
+     * Runs Buddy's listener first (unchanged), then each extra listener still registered right now.
+     * Re-checks registration before every call so listeners removed before or during dispatch are never called,
+     * and catches RuntimeException so one failing listener never stops the others.
+     */
+    static void dispatchCurrentListeners() {
+        Runnable buddy = listener;
+        List<Runnable> extras;
+        synchronized (Waiting.class) {
+            extras = new ArrayList<>(extraListeners);
+        }
+        List<Runnable> run = new ArrayList<>();
+        if (buddy != null) run.add(buddy);
+        for (Runnable r : extras) {
+            if (r != null && !run.contains(r)) run.add(r);
+        }
+        for (Runnable r : run) {
+            if (!isRegistered(r)) continue;
+            try {
+                r.run();
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private static boolean isRegistered(Runnable r) {
+        if (r == null) return false;
+        if (r == listener) return true;
+        synchronized (Waiting.class) {
+            return extraListeners.contains(r);
         }
     }
 
