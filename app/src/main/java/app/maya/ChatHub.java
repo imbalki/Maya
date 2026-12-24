@@ -2956,6 +2956,11 @@ final class ChatHub {
         return FreeModels.resolveForRun(app, ses);
     }
 
+    private void startFreeCheckRefresh(FreeModels.SendGate.RefreshDone onDone) {
+        FreeModels.refreshAllForCheck(app,
+                (liveOk, catOk) -> main.post(() -> onDone.done(liveOk, catOk)));
+    }
+
     private final FreeModels.SendGate sendGate = new FreeModels.SendGate(
             new FreeModels.SendGate.Store() {
                 @Override
@@ -2994,8 +2999,7 @@ final class ChatHub {
                     sessions.save(s);
                 }
             },
-            (chatId, token, onDone) -> FreeModels.refreshAllForCheck(app,
-                    (liveOk, catOk) -> main.post(() -> onDone.done(liveOk, catOk))),
+            (chatId, token, onDone) -> startFreeCheckRefresh(onDone),
             new FreeModels.SendGate.Scheduler() {
                 @Override
                 public Object schedule(long delayMs, Runnable task) {
