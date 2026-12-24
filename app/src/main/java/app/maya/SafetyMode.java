@@ -154,6 +154,20 @@ final class SafetyMode {
         return false;
     }
 
+    /**
+     * Maya never pays. After the person answers the hands-on question, this is what the agent hears.
+     * "That's not paying" (a wrong match) goes another way; every other answer, skip or timeout stops
+     * without Maya pressing, swiping, typing a PIN or submitting.
+     */
+    static String payStopped(String questionAnswer) {
+        String a = questionAnswer == null ? "" : questionAnswer.toLowerCase(Locale.ROOT);
+        if (a.contains("not paying")) {
+            return "BLOCKED by Maya's safety rule: that step is not a payment. Maya did not press it. Go another way.";
+        }
+        return "STOPPED: Maya never pays. You pay in the store app. Maya did not press, swipe, type a PIN or submit. "
+                + "Call read_screen before going on.";
+    }
+
     /** Does a button with these words pay, buy or place an order? */
     static boolean payTap(List<String> labels) {
         for (String s : words(labels, 60)) {

@@ -488,10 +488,16 @@ final class BrowserTools {
     private String approve(String what, String card, String draft, boolean send, boolean forceAsk, boolean phoneOnly,
                            MayaCards.Action action)
             throws InterruptedException {
-        if (!forceAsk && Guard.takeApproval(send)) return null;
         MayaCards.next(action);
         String summary = draft == null || draft.trim().isEmpty() ? card
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
+        if (action == MayaCards.Action.PAYMENT) {
+            return svc.askPayYourself(summary);
+        }
+        if (!forceAsk && Guard.takeApproval(send)) {
+            MayaCards.takeNext();
+            return null;
+        }
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
         String answer = phoneOnly || WebDevices.money(what) || WebDevices.money(summary)
                 ? WebDevices.askOnPhone(svc, summary)
@@ -538,14 +544,20 @@ final class BrowserTools {
             return "The page asked for text in a dialog (“" + msg + "”); Maya cancelled it. Ask the user if it's needed.";
         }
         SafetyMode.Kept dialogKept = SafetyMode.keptDialog(msg);
+        if (dialogKept == SafetyMode.Kept.PAY || WebDevices.money(msg)) {
+            String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
+            MayaCards.next(MayaCards.Action.PAYMENT);
+            String answer = svc.askPayYourself(ask);
+            Browser.answerDialog(key, false);
+            return "The page asked “" + msg + "”: Maya cancelled it. " + answer;
+        }
         boolean ok = dialogKept != null
                 ? approved && approvedKept == dialogKept
                 : approved || !RISKY_DIALOG.matcher(msg).find();
         if (!ok) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
             MayaCards.next(MayaCards.ofKept(dialogKept));
-            String answer = dialogKept == SafetyMode.Kept.PAY || WebDevices.money(msg)
-                    ? WebDevices.askOnPhone(svc, ask) : svc.askConfirm(ask, false);
+            String answer = svc.askConfirm(ask, false);
             ok = answer.startsWith("APPROVED");
         }
         Browser.answerDialog(key, ok);

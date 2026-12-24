@@ -970,12 +970,18 @@ final class Triggers implements ChatHub.Listener {
     static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
                               java.util.List<String> options) {
         // a paired computer asks: named (read on the asking thread)
-        approvalShown(c, cardId, chat, summary, seconds, approval, options, McpServer.CALLER_REMOTE.get());
+        approvalShown(c, cardId, chat, summary, seconds, approval, options, McpServer.CALLER_REMOTE.get(), null);
     }
 
     /** As above; from: the paired computer that asks, or null. */
     static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
                               java.util.List<String> options, String from) {
+        approvalShown(c, cardId, chat, summary, seconds, approval, options, from, null);
+    }
+
+    /** As above; action: the card's kind, so Approve is offered only when the phone can require its own unlock. */
+    static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
+                              java.util.List<String> options, String from, MayaCards.Action action) {
         if (!locked(c)) return;
         new Handler(Looper.getMainLooper()).post(() -> { // chats are read on the main thread
             Job j = chat == null ? null : active.get(chat);
@@ -1001,7 +1007,7 @@ final class Triggers implements ChatHub.Listener {
                     .setAutoCancel(true);
             if (cardId != null && !cardId.isEmpty()) {
                 if (approval) {
-                    if (Build.VERSION.SDK_INT >= 31) {
+                    if (VoiceAnswers.notificationMayOfferApprove(action, Build.VERSION.SDK_INT)) {
                         b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_approve),
                                 cardAnswer(c, cardId, chat, summary, true))
                                 .setAuthenticationRequired(true).build());

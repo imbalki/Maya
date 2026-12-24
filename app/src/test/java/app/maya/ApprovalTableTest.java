@@ -2,6 +2,10 @@ package app.maya;
 
 import org.junit.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.List;
 
@@ -18,8 +22,9 @@ public class ApprovalTableTest {
 
     private static final List<String> CONTACT = Arrays.asList("This time", "Always", "Never");
 
-    /** Whether an approving answer from this origin is accepted for this kind. */
+    /** Whether an approving answer from this origin is accepted for this kind. Paying never, from any origin. */
     private static boolean expectedApprove(MayaCards.Action action, CardAnswer.Origin origin) {
+        if (action == MayaCards.Action.PAYMENT) return false;
         switch (origin) {
             case TAP:
                 return true;
@@ -31,7 +36,7 @@ public class ApprovalTableTest {
             case TYPED:
                 return action == MayaCards.Action.QUESTION;
             case REMOTE:
-                return action != MayaCards.Action.PAYMENT;
+                return true;
             case AUTOMATIC:
                 return action == MayaCards.Action.MESSAGE || action == MayaCards.Action.MAIL;
             case UNKNOWN:
@@ -72,6 +77,9 @@ public class ApprovalTableTest {
             } else if (action == MayaCards.Action.QUESTION) {
                 assertEquals(action + " spoken yes on bare question", VoiceAnswers.Result.APPROVE_ONCE, spokenYes);
                 assertEquals(action + " live yes on options", VoiceAnswers.Result.NONE, liveYes);
+            } else if (action == MayaCards.Action.PAYMENT) {
+                assertEquals(action + " spoken yes never taps Approve", VoiceAnswers.Result.NONE, spokenYes);
+                assertEquals(action + " live yes never taps Approve", VoiceAnswers.Result.NONE, liveYes);
             } else {
                 assertEquals(action + " spoken yes needs tap", VoiceAnswers.Result.TAP_REQUIRED, spokenYes);
                 assertEquals(action + " live yes needs tap", VoiceAnswers.Result.TAP_REQUIRED, liveYes);
@@ -83,14 +91,72 @@ public class ApprovalTableTest {
     public void typedRemoteNotificationAutomaticPairedBrowser() {
         assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.MESSAGE, CardAnswer.Origin.TYPED, false));
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.MESSAGE, CardAnswer.Origin.TYPED, true));
-        assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.NOTIFICATION, true));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.NOTIFICATION, true));
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.REMOTE, true));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.TAP, true));
         assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.PUBLIC_POST, CardAnswer.Origin.REMOTE, true));
         assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.MESSAGE, CardAnswer.Origin.AUTOMATIC, true));
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.CALL, CardAnswer.Origin.AUTOMATIC, true));
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.AUTOMATIC, true));
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.COMMAND, CardAnswer.Origin.AUTOMATIC, true));
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.UNCLEAR, CardAnswer.Origin.UNKNOWN, true));
+    }
+
+    @Test
+    public void automaticOnlyARuleCountdownAndNeverAnOrdinaryChat() {
+        // A notification rule's countdown the person set may approve a message or mail.
+        assertTrue(VoiceAnswers.countdownMayApprove(MayaCards.Action.MESSAGE, 10, true));
+        assertTrue(VoiceAnswers.countdownMayApprove(MayaCards.Action.MAIL, 5, true));
+        // No other card can approve itself, including a message card from an ordinary chat.
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.MESSAGE, 10, false));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.MAIL, 30, false));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.MESSAGE, 0, true));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.CALL, 10, true));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.PAYMENT, 10, true));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.DELETE, 10, true));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.PUBLIC_POST, 10, true));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.COMMAND, 10, true));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.UNCLEAR, 10, true));
+        assertFalse(VoiceAnswers.countdownMayApprove(MayaCards.Action.QUESTION, 10, true));
+        for (MayaCards.Action a : MayaCards.Action.values()) {
+            assertFalse(a + " ordinary chat", VoiceAnswers.countdownMayApprove(a, 15, false));
+            assertFalse(a + " zero countdown", VoiceAnswers.countdownMayApprove(a, 0, true));
+        }
+    }
+
+    @Test
+    public void notificationNeverOffersApproveBeforeAndroid12() {
+        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.DELETE, MayaCards.Action.PUBLIC_POST,
+                MayaCards.Action.COMMAND, MayaCards.Action.UNCLEAR, MayaCards.Action.PAYMENT,
+                MayaCards.Action.MESSAGE, MayaCards.Action.MAIL, MayaCards.Action.CALL)) {
+            assertFalse(a + " sdk 30", VoiceAnswers.notificationMayOfferApprove(a, 30));
+            assertFalse(a + " sdk 23", VoiceAnswers.notificationMayOfferApprove(a, 23));
+        }
+        assertTrue(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.DELETE, 31));
+        assertTrue(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.PUBLIC_POST, 31));
+        assertTrue(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.COMMAND, 31));
+        assertTrue(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.UNCLEAR, 31));
+        assertTrue(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.MESSAGE, 31));
+        assertFalse(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.PAYMENT, 31));
+        assertFalse(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.PAYMENT, 34));
+    }
+
+    @Test
+    public void paymentCardNeverOffersApprove() throws Exception {
+        Path p = Paths.get("app/src/main/res/values/strings_maya_safety.xml");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/res/values/strings_maya_safety.xml");
+        assertTrue("strings_maya_safety.xml", Files.isRegularFile(p));
+        String xml = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+        for (String name : Arrays.asList("maya_pay_yourself", "maya_pay_done", "maya_pay_not")) {
+            int start = xml.indexOf("name=\"" + name + "\"");
+            assertTrue(name, start > 0);
+            int gt = xml.indexOf('>', start);
+            int end = xml.indexOf("</string>", gt);
+            String body = xml.substring(gt + 1, end);
+            assertFalse(name + " offers Approve: " + body, body.toLowerCase().contains("approve"));
+        }
+        assertTrue(xml.contains("You pay in the store app"));
+        assertTrue(xml.contains("Maya never pays"));
     }
 
     @Test
@@ -164,8 +230,11 @@ public class ApprovalTableTest {
         MayaCards.takeNext();
         MayaCards.next(MayaCards.Action.COMMAND);
         assertTrue(MayaCards.hasNext());
+        assertEquals(MayaCards.Action.COMMAND, MayaCards.peek());
+        assertEquals(MayaCards.Action.COMMAND, MayaCards.peek());
         assertEquals(MayaCards.Action.COMMAND, MayaCards.takeNext());
         assertFalse(MayaCards.hasNext());
+        assertEquals(null, MayaCards.peek());
         assertEquals(MayaCards.Action.UNCLEAR, MayaCards.takeNext());
     }
 }

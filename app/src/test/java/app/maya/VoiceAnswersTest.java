@@ -63,7 +63,10 @@ public class VoiceAnswersTest {
 
     @Test
     public void spokenYesOnPayDeletePostCommandUnclearNeedsATap() {
-        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.PAYMENT, MayaCards.Action.DELETE,
+        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.PAYMENT, null, "yes"));
+        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.PAYMENT, CONTACT, "yes"));
+        assertFalse(VoiceAnswers.spokenYesAllowed(MayaCards.Action.PAYMENT));
+        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.DELETE,
                 MayaCards.Action.PUBLIC_POST, MayaCards.Action.COMMAND, MayaCards.Action.UNCLEAR)) {
             assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, null, "yes"));
             assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, CONTACT, "yes"));
@@ -93,10 +96,14 @@ public class VoiceAnswersTest {
     @Test
     public void liveVoiceNeverSaysApprovedWhenTheCardRefused() {
         VoiceAnswers.Result r = VoiceAnswers.decide(MayaCards.Action.PAYMENT, null, "yes");
-        assertEquals(VoiceAnswers.Result.TAP_REQUIRED, r);
+        assertEquals(VoiceAnswers.Result.NONE, r);
         assertEquals("Please tap to confirm", VoiceAnswers.TAP_PLEASE);
         assertNotEquals("Approved.", VoiceAnswers.TAP_PLEASE);
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.SPOKEN, true));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.TAP, true));
+        List<String> pay = Arrays.asList("Done", "That's not paying");
+        assertEquals("That's not paying", VoiceAnswers.denyOption(pay));
+        assertEquals(VoiceAnswers.Result.DENY, VoiceAnswers.decide(MayaCards.Action.PAYMENT, pay, "no"));
     }
 
     @Test

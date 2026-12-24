@@ -36,6 +36,11 @@ final class MayaCards {
         return a == null ? Action.UNCLEAR : a;
     }
 
+    /** The kind {@link #next} queued, or null when none is waiting. Does not consume it. */
+    static Action peek() {
+        return NEXT.get();
+    }
+
     /** True when {@link #next} has queued a kind that {@link #takeNext} has not consumed yet. */
     static boolean hasNext() {
         return NEXT.get() != null;

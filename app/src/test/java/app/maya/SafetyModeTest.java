@@ -36,6 +36,20 @@ public class SafetyModeTest {
     }
 
     @Test
+    public void payStoppedNeverLetsMayaPress() {
+        String done = SafetyMode.payStopped("ANSWER: \u201cDone\u201d The user may have changed the screen meanwhile.");
+        assertTrue(done, done.startsWith("STOPPED:"));
+        assertTrue(done, done.contains("Maya never pays"));
+        assertTrue(done, done.contains("Call read_screen"));
+        String wrong = SafetyMode.payStopped("ANSWER: \u201cThat's not paying\u201d");
+        assertTrue(wrong, wrong.startsWith("BLOCKED"));
+        assertTrue(wrong, wrong.contains("Go another way"));
+        String skip = SafetyMode.payStopped("NO ANSWER: the user closed the question.");
+        assertTrue(skip, skip.startsWith("STOPPED:"));
+        assertTrue(SafetyMode.payStopped(null).startsWith("STOPPED:"));
+    }
+
+    @Test
     public void sm1_keptTap_payFirst() {
         assertEquals(SafetyMode.Kept.PAY, SafetyMode.keptTap(Arrays.asList("Buy now"), "in.amazon.mShop.android.shopping"));
         assertEquals(SafetyMode.Kept.DELETE, SafetyMode.keptTap(Arrays.asList("Delete forever"), "com.google.android.gm"));

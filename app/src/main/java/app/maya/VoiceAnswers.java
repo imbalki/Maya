@@ -94,23 +94,27 @@ final class VoiceAnswers {
                 return question ? Result.PICK_THIS_TIME : Result.APPROVE_ONCE;
             }
             // Ordinary questions are answered aloud by naming an option or speaking the answer; a bare yes on
-            // a yes/no question goes through. Paying, deleting, public posts, commands and unclear steps need a tap.
+            // a yes/no question goes through. Paying never has an Approve to tap: the person pays themself.
+            // Deleting, public posts, commands and unclear steps need a tap.
             if (kind == MayaCards.Action.QUESTION) {
                 return question ? Result.NONE : Result.APPROVE_ONCE;
             }
+            if (kind == MayaCards.Action.PAYMENT) return Result.NONE;
             return Result.TAP_REQUIRED;
         }
         return Result.NONE;
     }
 
     /**
-     * Whether this origin may approve this kind. Spoken yes only for message, mail or call. Automatic only for a
-     * message or mail (a notification rule's countdown). Typed never approves (it is a change or the person's own
-     * words). A refusal (approved false) is always allowed.
+     * Whether this origin may approve this kind. Paying never: Maya never presses pay, from a tap included.
+     * Spoken yes only for message, mail or call. Automatic only for a message or mail (a notification rule's
+     * countdown). Typed never approves (it is a change or the person's own words). A refusal (approved false)
+     * is always allowed.
      */
     static boolean originMayApprove(MayaCards.Action action, CardAnswer.Origin origin, boolean approved) {
         if (!approved) return true;
         MayaCards.Action kind = MayaCards.orUnclear(action);
+        if (kind == MayaCards.Action.PAYMENT) return false;
         CardAnswer.Origin from = origin == null ? CardAnswer.Origin.UNKNOWN : origin;
         switch (from) {
             case TAP:
@@ -124,12 +128,32 @@ final class VoiceAnswers {
             case NOTIFICATION:
                 return true;
             case REMOTE:
-                return kind != MayaCards.Action.PAYMENT;
+                return true;
             case UNKNOWN:
                 return false;
             default:
                 return false;
         }
+    }
+
+    /**
+     * A notification rule's countdown may approve this card only when the person set that countdown, it is
+     * still running, and the kind is one Automatic may approve (a message or mail). An ordinary chat's
+     * message card cannot approve itself.
+     */
+    static boolean countdownMayApprove(MayaCards.Action action, int countdownSeconds, boolean ruleRun) {
+        if (!ruleRun || countdownSeconds <= 0) return false;
+        return originMayApprove(action, CardAnswer.Origin.AUTOMATIC, true);
+    }
+
+    /**
+     * The lock-screen notification may offer Approve only when Android can require the phone's own unlock
+     * (API 31 / Android 12) and this origin may approve the kind. Paying never. Before Android 12 there is
+     * no way to demand the fingerprint or PIN, so Approve stays off the notification.
+     */
+    static boolean notificationMayOfferApprove(MayaCards.Action action, int sdk) {
+        if (sdk < 31) return false;
+        return originMayApprove(action, CardAnswer.Origin.NOTIFICATION, true);
     }
 
     /** The This time / Just this time button on a contact or Always-confirm card, or null. */
@@ -152,7 +176,7 @@ final class VoiceAnswers {
             String n = o.trim().toLowerCase(Locale.ROOT).replace("'", "");
             if (n.equals("dont") || n.equals("don't") || n.equals("never") || n.equals("dont send")
                     || n.equals("don't send") || n.equals("cancel") || n.startsWith("dont")
-                    || n.startsWith("don't") || n.equals("no")) return o;
+                    || n.startsWith("don't") || n.equals("no") || n.contains("not paying")) return o;
         }
         return null;
     }

@@ -4,4 +4,7 @@
     <string name="maya_please_tap">Please tap to confirm</string>
     <string name="maya_public_post_card">%1$s as a public post, story, status, comment or review?</string>
     <string name="maya_public_post_card_to">%1$s as a public post, story, status, comment or review on %2$s?</string>
+    <string name="maya_pay_yourself">This payment is ready. You pay in the store app — Maya never pays. Press it yourself, then tap Done.\n\n%1$s</string>
+    <string name="maya_pay_done">Done</string>
+    <string name="maya_pay_not">That\'s not paying</string>
 </resources>

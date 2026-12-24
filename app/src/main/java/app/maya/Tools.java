@@ -2794,12 +2794,20 @@ final class Tools {
     /** otherRisk: a risky button that doesn't send, which an approval given only for sending doesn't cover. */
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk) throws InterruptedException {
+        String app = frontName();
+        String summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
+                : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
+                ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
+        // Maya never pays: no leftover approval, run rule or card Approve may press it. The person pays in the store.
+        if (MayaCards.peek() == MayaCards.Action.PAYMENT) {
+            CARD_SHOWN.set(true);
+            return svc.askPayYourself(summary);
+        }
         // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
         if (Guard.takeApproval(send, send ? detail : null, otherRisk)) {
             MayaCards.takeNext();
             return null;
         }
-        String app = frontName();
         if (byRule) {
             MayaCards.takeNext();
             noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
@@ -2808,9 +2816,6 @@ final class Tools {
         if (!MayaCards.hasNext()) {
             MayaCards.next(send ? MayaCards.Action.MESSAGE : MayaCards.Action.UNCLEAR);
         }
-        String summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
-                : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
-                ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
         CARD_SHOWN.set(true);
         String answer = ask(summary, send, what);
         if (answer.startsWith("APPROVED")) return null;
@@ -3097,7 +3102,6 @@ final class Tools {
      */
     private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2)
             throws InterruptedException {
-        if (ruleRun()) return null;
         List<AccessibilityNodeInfo> seen = new ArrayList<>();
         for (int[] pt : SafetyMode.sampleLine(x1, y1, x2, y2)) {
             AccessibilityNodeInfo n = Guard.nodeAt(windows, pt[0], pt[1]);
@@ -3107,6 +3111,16 @@ final class Tools {
             List<String> labels = new ArrayList<>();
             collectControlLabels(labels, n);
             String viewId = n.getViewIdResourceName();
+            SafetyMode.Kept keptPay = SafetyMode.keptTap(labels, pkg);
+            if (keptPay == SafetyMode.Kept.PAY) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.PAYMENT);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            if (ruleRun()) continue; // a rule's run still cannot pay; other steps keep the upstream rules
             // 1. calls via swipe/slide
             if (SendRules.callButton(pkg, labels, viewId)) {
                 String task = taskWords();
@@ -3865,7 +3879,6 @@ final class Tools {
      */
     private String mayaGate(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, boolean enter)
             throws InterruptedException {
-        if (ruleRun()) return null; // a notification rule's run keeps the upstream rules (it may run with no one there)
         List<String> labels = new ArrayList<>();
         if (!enter) {
             addLabels(labels, target);
@@ -3879,6 +3892,17 @@ final class Tools {
             }
         }
         String viewId = target.getViewIdResourceName();
+        // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
+        if (SafetyMode.keptTap(labels, pkg) == SafetyMode.Kept.PAY) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            MayaCards.next(MayaCards.Action.PAYMENT);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    in -> tapCard(l, in), null, false, false, true);
+            return r == null ? "" : r;
+        }
+        if (ruleRun()) return null; // a notification rule's run keeps the upstream rules (it may run with no one there)
         // 1. calls: never in a task that doesn't ask for one; else the contact's card
         if (!enter && (SendRules.callButton(pkg, labels, viewId) || SendRules.dialerTapMayCall(pkg, labels, target.isEditable()))) {
             String task = taskWords();
