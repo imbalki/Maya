@@ -6,9 +6,6 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,7 +15,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -185,78 +182,251 @@ final class FreeModels {
     // ------------------------------------------------------------------ pure catalogue parsing
 
     /**
-     * Parses OpenCode's {@code ~/.cache/opencode/models.json} into {@link CatalogEntry} items.
+     * Parses OpenCode's {@code ~/.cache/opencode/models.json} into {@link CatalogEntry} items using
+     * a pure-Java JSON reader (works identically on Android and JVM unit tests).
      * Fails closed: missing cost, image, or tool metadata stays {@code false}.
      */
+    @SuppressWarnings("unchecked")
     static List<CatalogEntry> parseCatalogueJson(String json) {
         if (json == null || json.trim().isEmpty()) return Collections.emptyList();
         List<CatalogEntry> out = new ArrayList<>();
         try {
-            JSONObject root = new JSONObject(json);
-            JSONObject oc = root.optJSONObject("opencode");
-            JSONObject models = oc == null ? null : oc.optJSONObject("models");
+            Object parsed = new MiniJson(json).parseValue();
+            if (!(parsed instanceof Map)) return Collections.emptyList();
+            Map<String, Object> root = (Map<String, Object>) parsed;
+            Map<String, Object> oc = asMap(root.get("opencode"));
+            Map<String, Object> models = oc == null ? null : asMap(oc.get("models"));
             if (models == null) return Collections.emptyList();
-            for (Iterator<String> it = models.keys(); it.hasNext(); ) {
-                String rawId = it.next();
+            for (Map.Entry<String, Object> row : models.entrySet()) {
+                String rawId = row.getKey();
                 if (rawId == null || rawId.trim().isEmpty()) continue;
-                JSONObject m = models.optJSONObject(rawId);
+                Map<String, Object> m = asMap(row.getValue());
                 if (m == null) continue;
                 String fullId = rawId.startsWith("opencode/") ? rawId : "opencode/" + rawId;
-                String name = m.optString("name", rawId);
+                String name = m.get("name") instanceof String ? (String) m.get("name") : rawId;
 
                 boolean free = false;
-                JSONObject cost = m.optJSONObject("cost");
-                if (cost != null && cost.has("input") && cost.has("output")
-                        && !cost.isNull("input") && !cost.isNull("output")) {
-                    double in = cost.optDouble("input", Double.NaN);
-                    double outCost = cost.optDouble("output", Double.NaN);
-                    free = !Double.isNaN(in) && !Double.isNaN(outCost) && in == 0.0 && outCost == 0.0;
+                Map<String, Object> cost = asMap(m.get("cost"));
+                if (cost != null) {
+                    Double in = asDouble(cost.get("input"));
+                    Double outCost = asDouble(cost.get("output"));
+                    free = in != null && outCost != null && in == 0.0 && outCost == 0.0;
                 }
 
-                boolean seesImages = m.optBoolean("attachment", false);
-                JSONObject modalities = m.optJSONObject("modalities");
-                JSONArray inputs = modalities == null ? null : modalities.optJSONArray("input");
+                boolean seesImages = Boolean.TRUE.equals(m.get("attachment"));
+                Map<String, Object> modalities = asMap(m.get("modalities"));
+                List<Object> inputs = modalities == null ? null : asList(modalities.get("input"));
                 if (!seesImages && inputs != null) {
-                    for (int i = 0; i < inputs.length(); i++) {
-                        if ("image".equalsIgnoreCase(inputs.optString(i))) {
+                    for (Object item : inputs) {
+                        if (item instanceof String && "image".equalsIgnoreCase((String) item)) {
                             seesImages = true;
                             break;
                         }
                     }
                 }
 
-                boolean usesTools = m.optBoolean("tool_call", false);
+                boolean usesTools = Boolean.TRUE.equals(m.get("tool_call"));
                 if (!usesTools) {
-                    JSONObject caps = m.optJSONObject("capabilities");
-                    if (caps != null) usesTools = caps.optBoolean("tools", false);
+                    Map<String, Object> caps = asMap(m.get("capabilities"));
+                    if (caps != null) usesTools = Boolean.TRUE.equals(caps.get("tools"));
                 }
 
                 boolean retentionKnown = false;
                 boolean keepsData = false;
-                if (m.has("zero_data_retention") && !m.isNull("zero_data_retention")) {
+                if (m.get("zero_data_retention") instanceof Boolean) {
                     retentionKnown = true;
-                    keepsData = !m.optBoolean("zero_data_retention", false);
-                } else if (m.has("no_retention") && !m.isNull("no_retention")) {
+                    keepsData = !((Boolean) m.get("zero_data_retention"));
+                } else if (m.get("no_retention") instanceof Boolean) {
                     retentionKnown = true;
-                    keepsData = !m.optBoolean("no_retention", false);
-                } else if (m.has("keeps_data") && !m.isNull("keeps_data")) {
+                    keepsData = !((Boolean) m.get("no_retention"));
+                } else if (m.get("keeps_data") instanceof Boolean) {
                     retentionKnown = true;
-                    keepsData = m.optBoolean("keeps_data", true);
-                } else if (m.has("data_retention") && !m.isNull("data_retention")) {
+                    keepsData = (Boolean) m.get("keeps_data");
+                } else if (m.containsKey("data_retention") && m.get("data_retention") != null) {
                     retentionKnown = true;
-                    Object v = m.opt("data_retention");
+                    Object v = m.get("data_retention");
                     keepsData = v instanceof Boolean ? (Boolean) v : !"none".equalsIgnoreCase(String.valueOf(v));
-                } else if (m.has("training") && !m.isNull("training")) {
+                } else if (m.get("training") instanceof Boolean) {
                     retentionKnown = true;
-                    keepsData = m.optBoolean("training", true);
+                    keepsData = (Boolean) m.get("training");
                 }
 
                 out.add(new CatalogEntry(fullId, name, free, seesImages, usesTools, retentionKnown, keepsData));
             }
-        } catch (Exception ignored) {
+        } catch (RuntimeException ignored) {
             return Collections.emptyList();
         }
         return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object v) {
+        return v instanceof Map ? (Map<String, Object>) v : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> asList(Object v) {
+        return v instanceof List ? (List<Object>) v : null;
+    }
+
+    private static Double asDouble(Object v) {
+        if (v instanceof Number) return ((Number) v).doubleValue();
+        return null;
+    }
+
+    /** Minimal strict JSON reader so catalogue parsing works on Android and plain JVM tests. */
+    private static final class MiniJson {
+        private final String s;
+        private int i;
+
+        MiniJson(String s) {
+            this.s = s;
+        }
+
+        Object parseValue() {
+            skipWs();
+            if (i >= s.length()) throw new IllegalArgumentException("eof");
+            char c = s.charAt(i);
+            if (c == '{') return parseObject();
+            if (c == '[') return parseArray();
+            if (c == '"') return parseString();
+            if (c == 't' && s.startsWith("true", i)) {
+                i += 4;
+                return Boolean.TRUE;
+            }
+            if (c == 'f' && s.startsWith("false", i)) {
+                i += 5;
+                return Boolean.FALSE;
+            }
+            if (c == 'n' && s.startsWith("null", i)) {
+                i += 4;
+                return null;
+            }
+            if (c == '-' || (c >= '0' && c <= '9')) return parseNumber();
+            throw new IllegalArgumentException("unexpected char");
+        }
+
+        private Map<String, Object> parseObject() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            i++; // '{'
+            skipWs();
+            if (i < s.length() && s.charAt(i) == '}') {
+                i++;
+                return map;
+            }
+            while (true) {
+                skipWs();
+                if (i >= s.length() || s.charAt(i) != '"') throw new IllegalArgumentException("key");
+                String key = parseString();
+                skipWs();
+                expect(':');
+                Object val = parseValue();
+                map.put(key, val);
+                skipWs();
+                if (i < s.length() && s.charAt(i) == ',') {
+                    i++;
+                    continue;
+                }
+                expect('}');
+                return map;
+            }
+        }
+
+        private List<Object> parseArray() {
+            List<Object> list = new ArrayList<>();
+            i++; // '['
+            skipWs();
+            if (i < s.length() && s.charAt(i) == ']') {
+                i++;
+                return list;
+            }
+            while (true) {
+                list.add(parseValue());
+                skipWs();
+                if (i < s.length() && s.charAt(i) == ',') {
+                    i++;
+                    continue;
+                }
+                expect(']');
+                return list;
+            }
+        }
+
+        private String parseString() {
+            expect('"');
+            StringBuilder b = new StringBuilder();
+            while (i < s.length()) {
+                char c = s.charAt(i++);
+                if (c == '"') return b.toString();
+                if (c == '\\') {
+                    if (i >= s.length()) throw new IllegalArgumentException("escape");
+                    char e = s.charAt(i++);
+                    switch (e) {
+                        case '"':
+                        case '\\':
+                        case '/':
+                            b.append(e);
+                            break;
+                        case 'b':
+                            b.append('\b');
+                            break;
+                        case 'f':
+                            b.append('\f');
+                            break;
+                        case 'n':
+                            b.append('\n');
+                            break;
+                        case 'r':
+                            b.append('\r');
+                            break;
+                        case 't':
+                            b.append('\t');
+                            break;
+                        case 'u':
+                            if (i + 4 > s.length()) throw new IllegalArgumentException("unicode");
+                            b.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+                            i += 4;
+                            break;
+                        default:
+                            throw new IllegalArgumentException("escape");
+                    }
+                } else {
+                    b.append(c);
+                }
+            }
+            throw new IllegalArgumentException("unterminated string");
+        }
+
+        private Double parseNumber() {
+            int start = i;
+            if (s.charAt(i) == '-') i++;
+            while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+            if (i < s.length() && s.charAt(i) == '.') {
+                i++;
+                while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+            }
+            if (i < s.length() && (s.charAt(i) == 'e' || s.charAt(i) == 'E')) {
+                i++;
+                if (i < s.length() && (s.charAt(i) == '+' || s.charAt(i) == '-')) i++;
+                while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+            }
+            return Double.valueOf(s.substring(start, i));
+        }
+
+        private void skipWs() {
+            while (i < s.length()) {
+                char c = s.charAt(i);
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') i++;
+                else break;
+            }
+        }
+
+        private void expect(char expected) {
+            if (i >= s.length() || s.charAt(i) != expected) {
+                throw new IllegalArgumentException("expected " + expected);
+            }
+            i++;
+        }
     }
 
     // ------------------------------------------------------------------ pure matching & selection
