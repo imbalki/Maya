@@ -17,7 +17,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Process;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.RecognitionSupport;
@@ -32,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -44,23 +44,33 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <p>Lifecycle: every listening session MUST belong to a {@link SessionOwner}:
  * <ul>
- *   <li>Screens call {@link #owner(Activity)} once (or pass {@link #owner(Activity)} to {@link #tap(Activity)} /
- *       {@link #start(Activity)}). The session cancels automatically when that Activity pauses, stops, is
- *       destroyed, or the phone locks.</li>
+ *   <li>Screens call {@link #tap(Activity)} / {@link #start(Activity)} (backed by {@link #owner(Activity)}).
+ *       Listening starts ONLY when that same Activity is resumed and in front (never merely non-destroyed).
+ *       The permission dialog's own pause keeps the permission wait alive until resume, while leaving the app,
+ *       locking the phone, closing/rotating the Activity, or exceeding {@link #PERM_WAIT_TIMEOUT_MS} cancels it.</li>
  *   <li>The bubble (which has no Activity) creates a {@link BubbleOwner} via {@link #createBubbleOwner()} and
  *       calls {@link BubbleOwner#close()} when the bubble closes.</li>
  * </ul>
  *
+ * <p>Other recorders: Maya uses ONLY public {@link AudioRecordingConfiguration} facts (count,
+ * {@code isClientSilenced}, {@code getClientAudioSource}, {@code getClientAudioSessionId}) — never hidden APIs
+ * or reflection. Before launch, any non-wake-word recording already running means busy. During a session, the
+ * speech service is the one expected recorder; a second non-wake-word recording, a changed session id, or the
+ * single recording being silenced stops the session and keeps words heard so far.
+ *
  * <p>Watchdogs:
  * <ul>
  *   <li>{@link #SILENT_SERVICE_WATCHDOG_MS} (10 s) from session start if the speech service sends no callback.</li>
- *   <li>{@link #MAX_SESSION_MS} (60 s) total cap for a single tap-to-talk session.</li>
- *   <li>{@link #FINISHING_TIMEOUT_MS} (3 s) after asking the recognizer to finish on Stop / end-of-speech.</li>
+ *   <li>{@link #MAX_SESSION_MS} (60 s) total duration cap: finishes gracefully like Stop and waits for the final result.</li>
+ *   <li>{@link #FINISHING_TIMEOUT_MS} (3 s) after asking the recognizer to finish: closes the mic, keeps words
+ *       marked {@link Snapshot#possiblyCutShort}, and accepts a late final for that same session until the user
+ *       taps, types, sends, clears, changes language, or starts a new session.</li>
  *   <li>{@link #SUPPORT_PROBE_TIMEOUT_MS} (2.5 s) for the API 33+ language support preflight probe.</li>
+ *   <li>{@link #PERM_WAIT_TIMEOUT_MS} (60 s) for waiting on the system microphone permission dialog.</li>
  * </ul>
  *
  * <p>Thread contract: all state mutations and public methods run on the main thread. Plain-Java helpers,
- * {@link Machine}, and {@link Controller} are thread-agnostic and tested on the JVM without Android.
+ * {@link OwnerState}, {@link Machine}, and {@link Controller} are thread-agnostic and tested on the JVM.
  */
 final class TapToTalk {
     // ------------------------------------------------------------------ constants (plain Java)
@@ -78,7 +88,7 @@ final class TapToTalk {
     /** Second tap inside this window after starting is ignored so a quick double-tap does not cut speech off. */
     static final long DOUBLE_TAP_MS = 350L;
 
-    /** Safety bound while waiting for the final result after Stop / end-of-speech. */
+    /** Safety bound while waiting for the final result after Stop, end-of-speech, or the 60 s duration cap. */
     static final long FINISHING_TIMEOUT_MS = 3_000L;
 
     /**
@@ -89,15 +99,18 @@ final class TapToTalk {
 
     /**
      * Longest allowed duration for a single tap-to-talk session from start.
-     * 60 s gives slow speakers room for a full request while guaranteeing the mic always closes.
+     * At 60 s Maya finishes gracefully (like Stop) and waits for the final result.
      */
     static final long MAX_SESSION_MS = 60_000L;
 
     /** Timeout for the API 33+ checkRecognitionSupport probe so a silent engine cannot leak a recognizer. */
     static final long SUPPORT_PROBE_TIMEOUT_MS = 2_500L;
 
-    /** Cache TTL for language support probe results so normal taps do not wait on IPC every time. */
+    /** Cache TTL for READY language support answers only (non-READY answers are never cached). */
     static final long SUPPORT_CACHE_TTL_MS = 10 * 60_000L;
+
+    /** Maximum time to wait for a microphone permission dialog response before dropping auto-start. */
+    static final long PERM_WAIT_TIMEOUT_MS = 60_000L;
 
     /** Call / lock / capture poll interval while listening. */
     static final long CALL_POLL_MS = 500L;
@@ -125,6 +138,15 @@ final class TapToTalk {
     static final int AUDIO_MODE_IN_CALL = 2;
     static final int AUDIO_MODE_IN_COMMUNICATION = 3;
     static final int AUDIO_MODE_CALL_SCREENING = 4;
+
+    // Public MediaRecorder.AudioSource constants (plain Java for JVM tests).
+    static final int AUDIO_SOURCE_DEFAULT = 0;
+    static final int AUDIO_SOURCE_MIC = 1;
+    static final int AUDIO_SOURCE_CAMCORDER = 5;
+    static final int AUDIO_SOURCE_VOICE_RECOGNITION = 6;
+    static final int AUDIO_SOURCE_VOICE_COMMUNICATION = 7;
+    /** AOSP hotword source (1999) used by system always-on wake words; ignored so it cannot block every tap. */
+    static final int AUDIO_SOURCE_HOTWORD = 1999;
 
     // ------------------------------------------------------------------ types
 
@@ -195,11 +217,191 @@ final class TapToTalk {
         IGNORE_DOUBLE_TAP
     }
 
+    enum PermWaitOutcome {
+        NONE,
+        WAIT_FOR_RESUME,
+        START_NOW,
+        DENIED,
+        EXPIRED_OR_LEFT
+    }
+
+    enum CaptureStatus {
+        CLEAR,
+        EXPECTED_ACTIVE,
+        BUSY_BEFORE_START,
+        OTHER_RECORDER_ACTIVE,
+        SILENCED
+    }
+
     /** Lifecycle owner for a tap-to-talk session (Activity screen or explicit BubbleOwner). */
     interface SessionOwner {
         boolean isActive();
         void addStopListener(Runnable onStop);
         void removeStopListener(Runnable onStop);
+    }
+
+    /**
+     * Plain-Java lifecycle state for an Activity owner (used directly in production by {@link ActivityOwner}
+     * and driven in JVM tests with Android's documented event ordering).
+     */
+    static final class OwnerState {
+        private boolean resumed;
+        private boolean stopped;
+        private boolean destroyed;
+        private boolean finishing;
+        private boolean locked;
+        private boolean permDialogOpen;
+        private boolean permGrantedPendingResume;
+        private long permWaitStartMs;
+        private long permGeneration;
+
+        OwnerState(boolean resumed, boolean locked) {
+            this.resumed = resumed;
+            this.locked = locked;
+        }
+
+        boolean isResumed() {
+            return resumed;
+        }
+
+        boolean isStopped() {
+            return stopped;
+        }
+
+        boolean isDestroyed() {
+            return destroyed;
+        }
+
+        boolean isWaitingForPermission() {
+            return permDialogOpen || permGrantedPendingResume;
+        }
+
+        long permGeneration() {
+            return permGeneration;
+        }
+
+        boolean canListenNow(boolean finishingNow, boolean lockedNow) {
+            this.finishing = finishingNow;
+            this.locked = lockedNow;
+            return resumed && !stopped && !destroyed && !finishing && !locked;
+        }
+
+        boolean canListenNow() {
+            return resumed && !stopped && !destroyed && !finishing && !locked;
+        }
+
+        long beginPermissionWait(long nowMs) {
+            permGeneration++;
+            permDialogOpen = true;
+            permGrantedPendingResume = false;
+            permWaitStartMs = nowMs;
+            return permGeneration;
+        }
+
+        /**
+         * Called when the Activity pauses. Active listening MUST stop; however, if the system
+         * permission dialog is open, the permission wait stays alive for the Activity's own resume.
+         */
+        boolean onPaused() {
+            resumed = false;
+            return true; // always stop any active listening session on pause
+        }
+
+        /**
+         * Called when the Activity stops (leaving the app, opening another screen, or rotating).
+         * Cancels both active listening AND any pending permission wait.
+         */
+        void onStopped() {
+            resumed = false;
+            stopped = true;
+            cancelPermissionWait();
+        }
+
+        /** Called when the Activity is destroyed (closed or rotated). */
+        void onDestroyed() {
+            resumed = false;
+            stopped = true;
+            destroyed = true;
+            cancelPermissionWait();
+        }
+
+        /** Called when the phone locks / screen turns off. */
+        void onLocked() {
+            locked = true;
+            cancelPermissionWait();
+        }
+
+        void onUnlocked() {
+            locked = false;
+        }
+
+        void onStarted() {
+            stopped = false;
+        }
+
+        void setFinishing(boolean finishing) {
+            this.finishing = finishing;
+            if (finishing) cancelPermissionWait();
+        }
+
+        /**
+         * Called on {@code onActivityResumed}. Returns {@link PermWaitOutcome#START_NOW} ONLY if a
+         * matching mic permission grant arrived earlier while paused and has not expired or been cancelled.
+         */
+        PermWaitOutcome onResumed(long nowMs, boolean finishingNow, boolean lockedNow) {
+            this.finishing = finishingNow;
+            this.locked = lockedNow;
+            this.stopped = false;
+            this.resumed = !destroyed && !finishing && !locked;
+            if (!resumed) {
+                cancelPermissionWait();
+                return PermWaitOutcome.EXPIRED_OR_LEFT;
+            }
+            if (permGrantedPendingResume) {
+                if (nowMs - permWaitStartMs > PERM_WAIT_TIMEOUT_MS) {
+                    cancelPermissionWait();
+                    return PermWaitOutcome.EXPIRED_OR_LEFT;
+                }
+                permGrantedPendingResume = false;
+                permDialogOpen = false;
+                return PermWaitOutcome.START_NOW;
+            }
+            return PermWaitOutcome.NONE;
+        }
+
+        /**
+         * Called when the system permission dialog delivers its answer.
+         * Never starts listening unless this exact Activity is currently resumed, unlocked, and not stopped/destroyed.
+         */
+        PermWaitOutcome onPermissionResult(long expectedGen, boolean granted, long nowMs,
+                                           boolean finishingNow, boolean lockedNow) {
+            this.finishing = finishingNow;
+            this.locked = lockedNow;
+            if (expectedGen != permGeneration || (!permDialogOpen && !permGrantedPendingResume)) {
+                return PermWaitOutcome.NONE; // stale or duplicate callback
+            }
+            if (!granted) {
+                cancelPermissionWait();
+                return PermWaitOutcome.DENIED;
+            }
+            if (stopped || destroyed || finishing || locked || nowMs - permWaitStartMs > PERM_WAIT_TIMEOUT_MS) {
+                cancelPermissionWait();
+                return PermWaitOutcome.EXPIRED_OR_LEFT;
+            }
+            permDialogOpen = false;
+            if (resumed) {
+                permGrantedPendingResume = false;
+                return PermWaitOutcome.START_NOW;
+            }
+            permGrantedPendingResume = true;
+            return PermWaitOutcome.WAIT_FOR_RESUME;
+        }
+
+        void cancelPermissionWait() {
+            permGeneration++;
+            permDialogOpen = false;
+            permGrantedPendingResume = false;
+        }
     }
 
     /** Explicit owner for the bubble (which has no Activity). Call {@link #close()} when the bubble closes. */
@@ -241,14 +443,36 @@ final class TapToTalk {
         }
     }
 
-    /** Immutable snapshot of an active audio recording configuration (plain Java for JVM tests). */
-    static final class RecordingInfo {
-        final int clientUid;
+    /**
+     * Public-SDK snapshot of one {@link AudioRecordingConfiguration}: session id, audio source,
+     * and {@code isClientSilenced()} only. No hidden APIs, no UID claims.
+     */
+    static final class PublicRecording {
+        final int sessionId;
+        final int audioSource;
         final boolean silenced;
 
-        RecordingInfo(int clientUid, boolean silenced) {
-            this.clientUid = clientUid;
+        PublicRecording(int sessionId, int audioSource, boolean silenced) {
+            this.sessionId = sessionId;
+            this.audioSource = audioSource;
             this.silenced = silenced;
+        }
+    }
+
+    /** Immutable result of evaluating public recording configurations. */
+    static final class CaptureDecision {
+        final CaptureStatus status;
+        final int expectedSessionId;
+
+        CaptureDecision(CaptureStatus status, int expectedSessionId) {
+            this.status = status;
+            this.expectedSessionId = expectedSessionId;
+        }
+
+        boolean shouldRefuseOrStop() {
+            return status == CaptureStatus.BUSY_BEFORE_START
+                    || status == CaptureStatus.OTHER_RECORDER_ACTIVE
+                    || status == CaptureStatus.SILENCED;
         }
     }
 
@@ -266,16 +490,18 @@ final class TapToTalk {
         final LanguageSupport languageSupport;
         final boolean supportUnknown;
         final boolean startFailed;
+        final boolean possiblyCutShort;
 
         Snapshot(State state, String words, String language, int errorCode, Action action,
                  String message, StopReason stopReason, String fallbackFrom) {
             this(state, words, language, errorCode, action, message, stopReason, fallbackFrom,
-                    LanguageSupport.UNKNOWN, false, false);
+                    LanguageSupport.UNKNOWN, false, false, false);
         }
 
         Snapshot(State state, String words, String language, int errorCode, Action action,
                  String message, StopReason stopReason, String fallbackFrom,
-                 LanguageSupport languageSupport, boolean supportUnknown, boolean startFailed) {
+                 LanguageSupport languageSupport, boolean supportUnknown, boolean startFailed,
+                 boolean possiblyCutShort) {
             this.state = state == null ? State.READY : state;
             this.words = words == null ? "" : words;
             this.language = language == null || language.isEmpty() ? LANG_EN_IN : language;
@@ -288,6 +514,7 @@ final class TapToTalk {
             this.languageSupport = languageSupport == null ? LanguageSupport.UNKNOWN : languageSupport;
             this.supportUnknown = supportUnknown;
             this.startFailed = startFailed;
+            this.possiblyCutShort = possiblyCutShort;
         }
 
         boolean active() {
@@ -418,7 +645,6 @@ final class TapToTalk {
             if (raw == null) continue;
             String t = raw.trim().replace('_', '-').toLowerCase(Locale.ROOT);
             if (t.equals(wantLower)) return true;
-            // Accept bare base tag ("hi" or "ta"), never a different region like "en-US" for "en-IN".
             if (t.equals(wantBase) && !t.isEmpty()) return true;
         }
         return false;
@@ -475,20 +701,54 @@ final class TapToTalk {
         return isCallAudioMode(audioMode);
     }
 
+    /** True for the system always-on hotword source (1999), which must not make every tap busy. */
+    static boolean isWakeWordSource(int audioSource) {
+        return audioSource == AUDIO_SOURCE_HOTWORD;
+    }
+
     /**
-     * Checks active recording configurations: returns true if Maya's own capture is silenced
-     * OR if another app (neither Maya nor the configured speech recognizer service) holds the mic.
+     * Evaluates active recordings using ONLY public facts (count, isClientSilenced, audioSource, sessionId).
+     * Never uses reflection or hidden APIs, and never claims to know the owner UID.
+     *
+     * <ul>
+     *   <li>Always-on hotword ({@link #AUDIO_SOURCE_HOTWORD}) entries are ignored so wake words do not block taps.</li>
+     *   <li>Before launch ({@code inSession == false}): ANY non-wake-word recording means {@link CaptureStatus#BUSY_BEFORE_START}.</li>
+     *   <li>During a session ({@code inSession == true}): 0 recordings is {@link CaptureStatus#CLEAR}; 2+ means
+     *       {@link CaptureStatus#OTHER_RECORDER_ACTIVE}; 1 recording that is silenced means {@link CaptureStatus#SILENCED};
+     *       1 unsilenced recording whose session id changed from the expected one means {@link CaptureStatus#OTHER_RECORDER_ACTIVE}.</li>
+     * </ul>
      */
-    static boolean shouldStopForRecordings(Collection<RecordingInfo> configs, int myUid, int recognizerUid) {
-        if (configs == null || configs.isEmpty()) return false;
-        for (RecordingInfo info : configs) {
-            if (info == null) continue;
-            if (info.clientUid == myUid && info.silenced) return true;
-            if (info.clientUid != myUid && (recognizerUid <= 0 || info.clientUid != recognizerUid)) {
-                return true;
+    static CaptureDecision evaluateRecordings(Collection<PublicRecording> raw,
+                                              boolean inSession, int expectedSessionId) {
+        List<PublicRecording> active = new ArrayList<>();
+        if (raw != null) {
+            for (PublicRecording r : raw) {
+                if (r != null && !isWakeWordSource(r.audioSource)) {
+                    active.add(r);
+                }
             }
         }
-        return false;
+        if (!inSession) {
+            if (!active.isEmpty()) {
+                return new CaptureDecision(CaptureStatus.BUSY_BEFORE_START, expectedSessionId);
+            }
+            return new CaptureDecision(CaptureStatus.CLEAR, expectedSessionId);
+        }
+        if (active.isEmpty()) {
+            return new CaptureDecision(CaptureStatus.CLEAR, expectedSessionId);
+        }
+        if (active.size() >= 2) {
+            return new CaptureDecision(CaptureStatus.OTHER_RECORDER_ACTIVE, expectedSessionId);
+        }
+        PublicRecording only = active.get(0);
+        if (only.silenced) {
+            return new CaptureDecision(CaptureStatus.SILENCED, expectedSessionId);
+        }
+        if (expectedSessionId > 0 && only.sessionId > 0 && only.sessionId != expectedSessionId) {
+            return new CaptureDecision(CaptureStatus.OTHER_RECORDER_ACTIVE, expectedSessionId);
+        }
+        int nextExpected = only.sessionId > 0 ? only.sessionId : expectedSessionId;
+        return new CaptureDecision(CaptureStatus.EXPECTED_ACTIVE, nextExpected);
     }
 
     static boolean isAudioFocusLost(int focusChange) {
@@ -537,6 +797,9 @@ final class TapToTalk {
         private LanguageSupport languageSupport = LanguageSupport.UNKNOWN;
         private boolean supportUnknown;
         private boolean startFailed;
+        private boolean possiblyCutShort;
+        private long lateFinalSessionId = -1L;
+        private boolean lateFinalAllowed;
 
         TapCommand tap(long nowMs) {
             if (state == State.LISTENING || state == State.HEARD) {
@@ -546,7 +809,6 @@ final class TapToTalk {
                 return TapCommand.STOP;
             }
             if (state == State.WORKING) {
-                // Finding 7: Stop in WORKING ends immediately and keeps words heard so far.
                 return TapCommand.CANCEL;
             }
             return TapCommand.START;
@@ -565,6 +827,9 @@ final class TapToTalk {
             stopReason = null;
             fallbackFrom = null;
             startFailed = false;
+            possiblyCutShort = false;
+            lateFinalAllowed = false;
+            lateFinalSessionId = -1L;
             this.supportUnknown = supportUnknown;
             lastStartTapMs = nowMs;
             state = State.LISTENING;
@@ -612,51 +877,86 @@ final class TapToTalk {
             return true;
         }
 
+        /**
+         * Finding 3: when the 3 s WORKING wait expires, the mic is closed immediately, words heard so
+         * far are kept and marked {@code possiblyCutShort}, and a late final for this exact session id
+         * remains acceptable until the person taps, types, sends, clears, or starts a new session.
+         */
         boolean onFinishTimeout(long id) {
             if (!isCurrent(id) || state != State.WORKING) return false;
+            lateFinalSessionId = id;
+            lateFinalAllowed = true;
             sessionId++;
             stopRequested = false;
             if (!words.isEmpty()) {
+                possiblyCutShort = true;
                 state = State.READY;
                 action = Action.START;
             } else {
+                possiblyCutShort = false;
                 state = State.NOTHING_HEARD;
                 action = Action.RETRY;
             }
             return true;
         }
 
+        /**
+         * Accepts a late final ONLY for the session that timed out in WORKING, and ONLY if the user
+         * has not tapped, typed, sent, cleared, changed language, or started a new session since.
+         */
+        boolean onLateFinal(long id, String text) {
+            if (!lateFinalAllowed || id != lateFinalSessionId) return false;
+            String clean = text == null ? "" : text.trim();
+            if (clean.isEmpty()) return false;
+            lateFinalAllowed = false;
+            lateFinalSessionId = -1L;
+            words = clean;
+            possiblyCutShort = false;
+            state = State.READY;
+            action = Action.START;
+            errorCode = 0;
+            return true;
+        }
+
+        void disallowLateFinal() {
+            lateFinalAllowed = false;
+            lateFinalSessionId = -1L;
+        }
+
         boolean onSilentWatchdog(long id) {
             if (!isCurrent(id)) return false;
+            disallowLateFinal();
             sessionId++;
             stopRequested = false;
             stopReason = StopReason.SILENT_SERVICE;
+            possiblyCutShort = false;
             state = State.ERROR;
             action = Action.RETRY;
             errorCode = 0;
             return true;
         }
 
+        /**
+         * Finding 3: at 60 s, finish gracefully like Stop so the final result can still arrive.
+         * Returns true if the session transitioned into WORKING to wait for the final result.
+         */
         boolean onMaxDuration(long id) {
             if (!isCurrent(id)) return false;
-            sessionId++;
-            stopRequested = false;
             stopReason = StopReason.MAX_DURATION;
-            if (!words.isEmpty()) {
-                state = State.READY;
-                action = Action.START;
-            } else {
-                state = State.NOTHING_HEARD;
-                action = Action.RETRY;
+            stopRequested = true;
+            if (state == State.LISTENING || state == State.HEARD) {
+                state = State.WORKING;
+                action = Action.STOP;
             }
-            errorCode = 0;
             return true;
         }
 
         boolean onFinal(long id, String text) {
             if (!isCurrent(id)) return false;
+            disallowLateFinal();
             sessionId++;
             stopRequested = false;
+            possiblyCutShort = false;
             String clean = text == null ? "" : text.trim();
             if (!clean.isEmpty()) {
                 words = clean;
@@ -674,6 +974,7 @@ final class TapToTalk {
 
         boolean onError(long id, int code) {
             if (!isCurrent(id)) return false;
+            disallowLateFinal();
             sessionId++;
             boolean wasStopRequested = stopRequested;
             stopRequested = false;
@@ -698,6 +999,7 @@ final class TapToTalk {
 
         /** Immediately invalidates the session so any late callbacks are dropped. Keeps words heard so far. */
         boolean cancelNow(StopReason reason) {
+            disallowLateFinal();
             sessionId++;
             stopRequested = false;
             stopReason = reason;
@@ -719,6 +1021,7 @@ final class TapToTalk {
         }
 
         void setPrecheckState(State newState, Action newAction, StopReason reason, boolean startFailed) {
+            disallowLateFinal();
             sessionId++;
             stopRequested = false;
             stopReason = reason;
@@ -743,10 +1046,12 @@ final class TapToTalk {
         }
 
         void clearWords() {
+            disallowLateFinal();
             words = "";
             errorCode = 0;
             stopReason = null;
             startFailed = false;
+            possiblyCutShort = false;
             if (state == State.NOTHING_HEARD || state == State.ERROR || state == State.NO_INTERNET || state == State.BUSY) {
                 state = State.READY;
                 action = Action.START;
@@ -773,9 +1078,13 @@ final class TapToTalk {
             return supportUnknown;
         }
 
+        boolean possiblyCutShort() {
+            return possiblyCutShort;
+        }
+
         Snapshot snapshot(String message) {
             return new Snapshot(state, words, language, errorCode, action, message, stopReason,
-                    fallbackFrom, languageSupport, supportUnknown, startFailed);
+                    fallbackFrom, languageSupport, supportUnknown, startFailed, possiblyCutShort);
         }
     }
 
@@ -825,17 +1134,21 @@ final class TapToTalk {
     interface EnvPort {
         boolean isLiveVoiceBusy();
         MicPermission micPermission(SessionOwner owner);
-        boolean requestMicPermission(SessionOwner owner);
+        boolean requestMicPermission(SessionOwner owner, long permGen);
         boolean isRecognitionAvailable();
         boolean isPhoneLocked();
         int audioMode();
-        boolean hasOtherActiveRecorder();
-        boolean requestAudioFocus(Runnable onFocusLost);
-        void abandonAudioFocus();
-        void startCaptureWatch(Runnable onOtherRecorder);
-        void stopCaptureWatch();
-        void startLockWatch(Runnable onLocked);
-        void stopLockWatch();
+        /** Returns ONLY public AudioRecordingConfiguration snapshots (no UID, no reflection). */
+        List<PublicRecording> activeRecordings();
+        /** Session-scoped audio focus request: callback MUST only fire for {@code sessionId}. */
+        boolean requestAudioFocus(long sessionId, Runnable onFocusLost);
+        void abandonAudioFocus(long sessionId);
+        /** Session-scoped capture watcher: callback MUST only fire for {@code sessionId}. */
+        void startCaptureWatch(long sessionId, Runnable onRecordingsChanged);
+        void stopCaptureWatch(long sessionId);
+        /** Token-scoped lock watcher: callback MUST only fire for {@code token}. */
+        void startLockWatch(long token, Runnable onLocked);
+        void stopLockWatch(long token);
         /** Checks language support (API 33+). Invokes {@code cb} once; returns a cancel handle or null if sync. */
         Object checkSupport(String lang, SupportCallback cb);
         void cancelSupport(Object handle);
@@ -845,10 +1158,10 @@ final class TapToTalk {
     }
 
     /**
-     * Plain-Java session controller that enforces owner lifecycle, lock/call/capture guards,
-     * audio focus denial handling, silent-service & max-duration watchdogs, cached language preflight,
-     * first-tap permission prompt + auto-start on grant, immediate Stop in WORKING, typed start errors,
-     * and stopping before language changes.
+     * Plain-Java session controller that enforces owner lifecycle, permission-wait resumption only on
+     * a resumed screen, public-only recording detection, session-scoped callbacks, audio focus denial
+     * handling, silent-service watchdog, graceful 60 s cap + late final handling, READY-only caching,
+     * immediate Stop in WORKING, typed start errors, and stopping before language changes.
      */
     static final class Controller {
         final Machine machine = new Machine();
@@ -858,21 +1171,26 @@ final class TapToTalk {
         private final EnvPort env;
 
         private RecognizerHandle activeHandle;
-        private SessionOwner activeOwner;
+        private WeakReference<SessionOwner> activeOwnerRef;
         private Runnable activeOwnerStop;
-        private SessionOwner probingOwner;
+        private WeakReference<SessionOwner> probingOwnerRef;
         private Runnable probingOwnerStop;
         private Object activeProbeHandle;
         private long probeGeneration;
         private long activeSessionId;
+        private long activeLockToken;
+        private long nextLockToken = 1L;
+        private int expectedRecordingSessionId = -1;
         private boolean sawAnyCallback;
         private boolean precheckLiveBusy;
+        private boolean precheckAlreadyRecording;
         private Object finishTimer;
         private Object silentTimer;
         private Object maxTimer;
         private Object pollTimer;
         private Object probeTimer;
-        private SessionOwner pendingPermOwner;
+        private WeakReference<SessionOwner> pendingPermOwnerRef;
+        private long pendingPermGen;
         private final Map<String, SupportCacheEntry> supportCache = new HashMap<>();
 
         private static final class SupportCacheEntry {
@@ -904,11 +1222,21 @@ final class TapToTalk {
             return precheckLiveBusy;
         }
 
+        boolean isAlreadyRecordingPrecheck() {
+            return precheckAlreadyRecording;
+        }
+
         void invalidateSupportCache() {
             supportCache.clear();
         }
 
+        /** Called when the user types or sends text so a late final never overwrites newer words. */
+        void onUserEditedWords() {
+            machine.disallowLateFinal();
+        }
+
         void tap(SessionOwner owner) {
+            machine.disallowLateFinal();
             long now = clock.nowMs();
             TapCommand cmd = machine.tap(now);
             if (cmd == TapCommand.IGNORE_DOUBLE_TAP) return;
@@ -920,12 +1248,12 @@ final class TapToTalk {
                 stop();
                 return;
             }
-            // First tap from an Activity owner asks for mic permission directly if allowed.
             if (owner != null && owner.isActive() && !env.isPhoneLocked()) {
                 MicPermission mp = env.micPermission(owner);
                 if (mp == MicPermission.CAN_ASK || mp == MicPermission.DENIED_ONCE) {
-                    if (env.requestMicPermission(owner)) {
-                        pendingPermOwner = owner;
+                    long gen = ++pendingPermGen;
+                    if (env.requestMicPermission(owner, gen)) {
+                        pendingPermOwnerRef = new WeakReference<>(owner);
                         return;
                     }
                 }
@@ -933,17 +1261,22 @@ final class TapToTalk {
             start(owner);
         }
 
-        void onMicPermissionResult(boolean granted) {
-            SessionOwner owner = pendingPermOwner;
-            pendingPermOwner = null;
+        /** Called when a permission result arrives for {@code permGen}. Drops stale callbacks. */
+        void onMicPermissionResult(long permGen, boolean granted, boolean startNow) {
+            if (permGen != pendingPermGen) return;
+            SessionOwner owner = pendingPermOwnerRef == null ? null : pendingPermOwnerRef.get();
             if (granted) {
                 machine.setPrecheckState(State.READY, Action.START, null);
                 emit();
-                if (owner != null && owner.isActive() && !env.isPhoneLocked()) {
+                if (startNow && owner != null && owner.isActive() && !env.isPhoneLocked()) {
+                    pendingPermOwnerRef = null;
+                    pendingPermGen++;
                     start(owner);
                 }
                 return;
             }
+            pendingPermOwnerRef = null;
+            pendingPermGen++;
             MicPermission mp = owner == null ? MicPermission.DENIED_ONCE : env.micPermission(owner);
             if (mp == MicPermission.DENIED_FOREVER) {
                 machine.setPrecheckState(State.MIC_DENIED_FOREVER, Action.OPEN_APP_SETTINGS, null);
@@ -953,7 +1286,22 @@ final class TapToTalk {
             emit();
         }
 
+        /** Called when a paused Activity with a granted permission wait resumes in front. */
+        void onDeferredPermissionResume(SessionOwner owner, long permGen) {
+            if (permGen != pendingPermGen) return;
+            SessionOwner waiting = pendingPermOwnerRef == null ? null : pendingPermOwnerRef.get();
+            if (waiting != null && waiting != owner) return;
+            pendingPermOwnerRef = null;
+            pendingPermGen++;
+            if (owner != null && owner.isActive() && !env.isPhoneLocked()) {
+                start(owner);
+            }
+        }
+
         boolean start(final SessionOwner owner) {
+            machine.disallowLateFinal();
+            pendingPermOwnerRef = null;
+            pendingPermGen++;
             if (isListening() || isProbing()) {
                 cancel(StopReason.PREEMPTED);
             }
@@ -966,6 +1314,7 @@ final class TapToTalk {
                 return false;
             }
             precheckLiveBusy = false;
+            precheckAlreadyRecording = false;
             if (env.isLiveVoiceBusy()) {
                 precheckLiveBusy = true;
                 machine.setPrecheckState(State.BUSY, Action.NONE, StopReason.PREEMPTED);
@@ -992,7 +1341,9 @@ final class TapToTalk {
                 emit();
                 return false;
             }
-            if (env.hasOtherActiveRecorder()) {
+            CaptureDecision preCap = evaluateRecordings(env.activeRecordings(), false, -1);
+            if (preCap.status == CaptureStatus.BUSY_BEFORE_START) {
+                precheckAlreadyRecording = true;
                 machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.OTHER_APP_RECORDING);
                 emit();
                 return false;
@@ -1002,8 +1353,9 @@ final class TapToTalk {
             if (env.shouldPreflightSupport()) {
                 SupportCacheEntry cached = supportCache.get(lang);
                 long now = clock.nowMs();
-                if (cached != null && now - cached.atMs < SUPPORT_CACHE_TTL_MS) {
-                    return proceedWithSupport(owner, lang, cached.support);
+                if (cached != null && cached.support == LanguageSupport.READY
+                        && now - cached.atMs < SUPPORT_CACHE_TTL_MS) {
+                    return proceedWithSupport(owner, lang, LanguageSupport.READY);
                 }
                 return startSupportProbe(owner, lang);
             }
@@ -1013,12 +1365,14 @@ final class TapToTalk {
         private boolean startSupportProbe(final SessionOwner owner, final String lang) {
             cancelProbe();
             final long gen = ++probeGeneration;
-            probingOwner = owner;
+            final long lockTok = nextLockToken++;
+            activeLockToken = lockTok;
+            probingOwnerRef = new WeakReference<>(owner);
             probingOwnerStop = () -> {
                 if (gen == probeGeneration) cancelProbe();
             };
             owner.addStopListener(probingOwnerStop);
-            env.startLockWatch(() -> {
+            env.startLockWatch(lockTok, () -> {
                 if (gen == probeGeneration) cancelProbe();
             });
             probeTimer = scheduler.postDelayed(() -> {
@@ -1044,8 +1398,13 @@ final class TapToTalk {
             return isListening();
         }
 
+        /** Finding 4: ONLY cache READY. Every other answer is re-checked on the next tap. */
         private void cacheSupport(String lang, LanguageSupport support) {
-            supportCache.put(lang, new SupportCacheEntry(support, clock.nowMs()));
+            if (support == LanguageSupport.READY) {
+                supportCache.put(lang, new SupportCacheEntry(support, clock.nowMs()));
+            } else {
+                supportCache.remove(lang);
+            }
         }
 
         private void cancelProbe() {
@@ -1059,12 +1418,16 @@ final class TapToTalk {
                 activeProbeHandle = null;
                 env.cancelSupport(h);
             }
-            if (probingOwner != null && probingOwnerStop != null) {
-                probingOwner.removeStopListener(probingOwnerStop);
+            SessionOwner po = probingOwnerRef == null ? null : probingOwnerRef.get();
+            if (po != null && probingOwnerStop != null) {
+                po.removeStopListener(probingOwnerStop);
             }
-            probingOwner = null;
+            probingOwnerRef = null;
             probingOwnerStop = null;
-            env.stopLockWatch();
+            if (activeLockToken != 0) {
+                env.stopLockWatch(activeLockToken);
+                activeLockToken = 0;
+            }
         }
 
         private boolean proceedWithSupport(SessionOwner owner, String lang, LanguageSupport support) {
@@ -1080,7 +1443,6 @@ final class TapToTalk {
         }
 
         private boolean launchRecognizer(final SessionOwner owner, String lang, boolean supportUnknown) {
-            // Re-check owner, lock, call, and capture guards right before opening the mic.
             if (!owner.isActive()) {
                 cancel(StopReason.SCREEN_LEFT);
                 return false;
@@ -1094,14 +1456,10 @@ final class TapToTalk {
                 emit();
                 return false;
             }
-            if (env.hasOtherActiveRecorder()) {
+            CaptureDecision preCap = evaluateRecordings(env.activeRecordings(), false, -1);
+            if (preCap.status == CaptureStatus.BUSY_BEFORE_START) {
+                precheckAlreadyRecording = true;
                 machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.OTHER_APP_RECORDING);
-                emit();
-                return false;
-            }
-            // Refuse to listen when audio focus is denied.
-            if (!env.requestAudioFocus(() -> cancel(StopReason.AUDIO_FOCUS_LOST))) {
-                machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.AUDIO_FOCUS_LOST);
                 emit();
                 return false;
             }
@@ -1109,7 +1467,19 @@ final class TapToTalk {
             List<String> langs = mixedLanguages(lang, env.mixedEnabled());
             final long id = machine.beginSession(lang, clock.nowMs(), supportUnknown);
             activeSessionId = id;
+            expectedRecordingSessionId = -1;
             sawAnyCallback = false;
+
+            // Finding 6: audio focus callback carries this exact session id.
+            if (!env.requestAudioFocus(id, () -> {
+                if (activeSessionId == id && machine.isCurrent(id)) {
+                    cancel(StopReason.AUDIO_FOCUS_LOST);
+                }
+            })) {
+                machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.AUDIO_FOCUS_LOST);
+                emit();
+                return false;
+            }
 
             RecognizerStartResult res = recognizer.start(lang, langs, new RecognizerCallbacks() {
                 @Override
@@ -1130,10 +1500,16 @@ final class TapToTalk {
 
                 @Override
                 public void onFinal(String text) {
-                    if (!machine.isCurrent(id)) return;
-                    sawAnyCallback = true;
-                    if (machine.onFinal(id, text)) {
-                        teardownSession(false);
+                    if (machine.isCurrent(id)) {
+                        sawAnyCallback = true;
+                        if (machine.onFinal(id, text)) {
+                            teardownSession(false);
+                            emit();
+                        }
+                        return;
+                    }
+                    // Finding 3: accept a late final for a session that timed out in WORKING.
+                    if (machine.onLateFinal(id, text)) {
                         emit();
                     }
                 }
@@ -1169,7 +1545,7 @@ final class TapToTalk {
             });
 
             if (!res.started()) {
-                env.abandonAudioFocus();
+                env.abandonAudioFocus(id);
                 switch (res.status) {
                     case NO_SERVICE:
                         machine.setPrecheckState(State.NO_SPEECH_SERVICE, Action.OPEN_LANGUAGE_SETTINGS, StopReason.ERROR, true);
@@ -1194,21 +1570,23 @@ final class TapToTalk {
             }
 
             activeHandle = res.handle;
-            activeOwner = owner;
+            activeOwnerRef = new WeakReference<>(owner);
             activeOwnerStop = () -> {
-                if (activeSessionId == id && isListening()) {
+                if (activeSessionId == id && machine.isCurrent(id)) {
                     cancel(StopReason.SCREEN_LEFT);
                 }
             };
             owner.addStopListener(activeOwnerStop);
-            env.startLockWatch(() -> {
-                if (activeSessionId == id && isListening()) {
+            final long lockTok = nextLockToken++;
+            activeLockToken = lockTok;
+            env.startLockWatch(lockTok, () -> {
+                if (activeSessionId == id && machine.isCurrent(id)) {
                     cancel(StopReason.PHONE_LOCKED);
                 }
             });
-            env.startCaptureWatch(() -> {
-                if (activeSessionId == id && isListening()) {
-                    cancel(StopReason.OTHER_APP_RECORDING);
+            env.startCaptureWatch(id, () -> {
+                if (activeSessionId == id && machine.isCurrent(id)) {
+                    checkCaptureDuringSession(id);
                 }
             });
             silentTimer = scheduler.postDelayed(() -> {
@@ -1217,9 +1595,11 @@ final class TapToTalk {
                     emit();
                 }
             }, SILENT_SERVICE_WATCHDOG_MS);
+            // Finding 3: at 60 s, finish gracefully like Stop and wait for the final result.
             maxTimer = scheduler.postDelayed(() -> {
-                if (machine.onMaxDuration(id)) {
-                    teardownSession(true);
+                if (activeSessionId == id && machine.onMaxDuration(id)) {
+                    armFinishTimer(id);
+                    if (activeHandle != null) activeHandle.finish();
                     emit();
                 }
             }, MAX_SESSION_MS);
@@ -1228,10 +1608,21 @@ final class TapToTalk {
             return true;
         }
 
+        private void checkCaptureDuringSession(long id) {
+            if (activeSessionId != id || !machine.isCurrent(id)) return;
+            CaptureDecision decision = evaluateRecordings(env.activeRecordings(), true, expectedRecordingSessionId);
+            expectedRecordingSessionId = decision.expectedSessionId;
+            if (decision.status == CaptureStatus.OTHER_RECORDER_ACTIVE
+                    || decision.status == CaptureStatus.SILENCED) {
+                cancel(StopReason.OTHER_APP_RECORDING);
+            }
+        }
+
         private void schedulePoll(final long id) {
             pollTimer = scheduler.postDelayed(() -> {
                 if (!machine.isCurrent(id)) return;
-                if (activeOwner == null || !activeOwner.isActive()) {
+                SessionOwner owner = activeOwnerRef == null ? null : activeOwnerRef.get();
+                if (owner == null || !owner.isActive()) {
                     cancel(StopReason.SCREEN_LEFT);
                     return;
                 }
@@ -1243,10 +1634,8 @@ final class TapToTalk {
                     cancel(StopReason.CALL);
                     return;
                 }
-                if (env.hasOtherActiveRecorder()) {
-                    cancel(StopReason.OTHER_APP_RECORDING);
-                    return;
-                }
+                checkCaptureDuringSession(id);
+                if (!machine.isCurrent(id)) return;
                 schedulePoll(id);
             }, CALL_POLL_MS);
         }
@@ -1271,7 +1660,6 @@ final class TapToTalk {
         void stop() {
             if (activeHandle == null) return;
             if (machine.state() == State.WORKING) {
-                // Finding 7: Stop in WORKING ends immediately and keeps words heard so far.
                 cancel(StopReason.USER_TAP);
                 return;
             }
@@ -1286,12 +1674,14 @@ final class TapToTalk {
         void cancel(StopReason reason) {
             cancelProbe();
             precheckLiveBusy = false;
+            precheckAlreadyRecording = false;
             boolean hadActive = activeHandle != null;
+            long prevId = activeSessionId;
             machine.cancelNow(reason == null ? StopReason.SCREEN_LEFT : reason);
             if (hadActive) {
                 teardownSession(true);
             } else {
-                env.abandonAudioFocus();
+                env.abandonAudioFocus(prevId);
             }
             emit();
         }
@@ -1299,13 +1689,15 @@ final class TapToTalk {
         void changeLanguage(String tag) {
             String norm = normalizeLanguageTag(tag);
             if (!isSupportedChoice(norm)) return;
-            // Finding 9: stop active session first, keep words, never restart automatically.
+            machine.disallowLateFinal();
             if (isListening() || isProbing()) {
                 cancel(StopReason.LANGUAGE_CHANGED);
             }
             machine.setLanguage(norm);
             SupportCacheEntry cached = supportCache.get(norm);
-            machine.setLanguageSupport(cached != null ? cached.support : LanguageSupport.UNKNOWN);
+            boolean readyCached = cached != null && cached.support == LanguageSupport.READY
+                    && clock.nowMs() - cached.atMs < SUPPORT_CACHE_TTL_MS;
+            machine.setLanguageSupport(readyCached ? LanguageSupport.READY : LanguageSupport.UNKNOWN);
             if (machine.state() == State.LANGUAGE_MISSING) {
                 machine.setPrecheckState(State.READY, Action.START, null);
             }
@@ -1313,7 +1705,7 @@ final class TapToTalk {
         }
 
         void changeMixedSpeech() {
-            // Finding 9: stop active session first, keep words, never restart automatically.
+            machine.disallowLateFinal();
             if (isListening() || isProbing()) {
                 cancel(StopReason.LANGUAGE_CHANGED);
             }
@@ -1322,11 +1714,13 @@ final class TapToTalk {
 
         void clear() {
             precheckLiveBusy = false;
+            precheckAlreadyRecording = false;
             machine.clearWords();
             emit();
         }
 
         private void teardownSession(boolean destroyRecognizer) {
+            long id = activeSessionId;
             cancelSilentTimer();
             if (finishTimer != null) {
                 scheduler.cancel(finishTimer);
@@ -1340,14 +1734,19 @@ final class TapToTalk {
                 scheduler.cancel(pollTimer);
                 pollTimer = null;
             }
-            if (activeOwner != null && activeOwnerStop != null) {
-                activeOwner.removeStopListener(activeOwnerStop);
+            SessionOwner owner = activeOwnerRef == null ? null : activeOwnerRef.get();
+            if (owner != null && activeOwnerStop != null) {
+                owner.removeStopListener(activeOwnerStop);
             }
-            activeOwner = null;
+            activeOwnerRef = null;
             activeOwnerStop = null;
-            env.stopCaptureWatch();
-            env.stopLockWatch();
-            env.abandonAudioFocus();
+            env.stopCaptureWatch(id);
+            if (activeLockToken != 0) {
+                env.stopLockWatch(activeLockToken);
+                activeLockToken = 0;
+            }
+            env.abandonAudioFocus(id);
+            expectedRecordingSessionId = -1;
             RecognizerHandle h = activeHandle;
             activeHandle = null;
             if (destroyRecognizer && h != null) {
@@ -1368,12 +1767,17 @@ final class TapToTalk {
     private static Context appCtx;
     private static AudioManager audioManager;
     private static AudioFocusRequest focusRequest;
+    private static long activeFocusSessionId;
     private static AudioManager.AudioRecordingCallback recordingCallback;
+    private static long activeCaptureSessionId;
     private static BroadcastReceiver screenOffReceiver;
+    private static long activeLockWatchToken;
     private static Runnable activeCaptureStop;
     private static Runnable activeLockStop;
     private static WeakReference<Activity> pendingPermActivity;
-    private static final Map<Activity, ActivityOwner> activityOwners = new HashMap<>();
+    private static long pendingAndroidPermGen;
+    /** Finding 5: WeakHashMap so closed Activities can always be freed even if no session started. */
+    private static final Map<Activity, ActivityOwner> activityOwners = new WeakHashMap<>();
 
     private static final Scheduler androidScheduler = new Scheduler() {
         @Override
@@ -1435,10 +1839,14 @@ final class TapToTalk {
         }
 
         @Override
-        public boolean requestMicPermission(SessionOwner owner) {
+        public boolean requestMicPermission(SessionOwner owner, long permGen) {
             if (!(owner instanceof ActivityOwner)) return false;
-            Activity a = ((ActivityOwner) owner).activity();
+            ActivityOwner ao = (ActivityOwner) owner;
+            Activity a = ao.activity();
             if (a == null || a.isFinishing() || a.isDestroyed()) return false;
+            long ownerGen = ao.ownerState.beginPermissionWait(SystemClock.uptimeMillis());
+            ao.boundPermGen = ownerGen;
+            pendingAndroidPermGen = permGen;
             pendingPermActivity = new WeakReference<>(a);
             TapToTalk.requestMicPermission(a, MIC_REQUEST_CODE);
             return true;
@@ -1474,22 +1882,21 @@ final class TapToTalk {
         }
 
         @Override
-        public boolean hasOtherActiveRecorder() {
-            if (Build.VERSION.SDK_INT < 24 || appCtx == null) return false;
+        public List<PublicRecording> activeRecordings() {
+            if (Build.VERSION.SDK_INT < 24 || appCtx == null) return java.util.Collections.emptyList();
             try {
                 if (audioManager == null) {
                     audioManager = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
                 }
-                if (audioManager == null) return false;
-                List<AudioRecordingConfiguration> raw = audioManager.getActiveRecordingConfigurations();
-                return checkRecordingConfigs(raw, appCtx);
+                if (audioManager == null) return java.util.Collections.emptyList();
+                return toPublicRecordings(audioManager.getActiveRecordingConfigurations());
             } catch (Exception ignored) {
-                return false;
+                return java.util.Collections.emptyList();
             }
         }
 
         @Override
-        public boolean requestAudioFocus(final Runnable onFocusLost) {
+        public boolean requestAudioFocus(final long sessionId, final Runnable onFocusLost) {
             if (appCtx == null) return false;
             if (audioManager == null) {
                 audioManager = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
@@ -1500,20 +1907,35 @@ final class TapToTalk {
                         .setUsage(AudioAttributes.USAGE_ASSISTANT)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build();
+                activeFocusSessionId = sessionId;
                 focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
                         .setAudioAttributes(attrs)
                         .setOnAudioFocusChangeListener(change -> {
+                            // Finding 6: ignore queued focus callbacks belonging to an earlier session.
+                            if (activeFocusSessionId != sessionId) return;
                             if (isAudioFocusLost(change) && onFocusLost != null) onFocusLost.run();
                         }, main)
                         .build();
-                return audioManager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+                boolean granted = audioManager.requestAudioFocus(focusRequest)
+                        == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+                if (!granted) {
+                    activeFocusSessionId = -1L;
+                    focusRequest = null;
+                }
+                return granted;
             } catch (Exception ignored) {
+                activeFocusSessionId = -1L;
+                focusRequest = null;
                 return false;
             }
         }
 
         @Override
-        public void abandonAudioFocus() {
+        public void abandonAudioFocus(long sessionId) {
+            if (sessionId != 0 && activeFocusSessionId != -1L && activeFocusSessionId != sessionId) {
+                return;
+            }
+            activeFocusSessionId = -1L;
             if (audioManager != null && focusRequest != null) {
                 try {
                     audioManager.abandonAudioFocusRequest(focusRequest);
@@ -1524,10 +1946,11 @@ final class TapToTalk {
         }
 
         @Override
-        public void startCaptureWatch(final Runnable onOtherRecorder) {
+        public void startCaptureWatch(final long sessionId, final Runnable onRecordingsChanged) {
             if (Build.VERSION.SDK_INT < 24 || appCtx == null) return;
-            stopCaptureWatch();
-            activeCaptureStop = onOtherRecorder;
+            stopCaptureWatch(activeCaptureSessionId);
+            activeCaptureSessionId = sessionId;
+            activeCaptureStop = onRecordingsChanged;
             try {
                 if (audioManager == null) {
                     audioManager = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
@@ -1536,19 +1959,22 @@ final class TapToTalk {
                 recordingCallback = new AudioManager.AudioRecordingCallback() {
                     @Override
                     public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
-                        if (activeCaptureStop != null && checkRecordingConfigs(configs, appCtx)) {
-                            activeCaptureStop.run();
-                        }
+                        // Finding 6: ignore queued callbacks belonging to an earlier session.
+                        if (activeCaptureSessionId != sessionId) return;
+                        if (activeCaptureStop != null) activeCaptureStop.run();
                     }
                 };
                 audioManager.registerAudioRecordingCallback(recordingCallback, main);
             } catch (Exception ignored) {
                 recordingCallback = null;
+                activeCaptureSessionId = -1L;
             }
         }
 
         @Override
-        public void stopCaptureWatch() {
+        public void stopCaptureWatch(long sessionId) {
+            if (activeCaptureSessionId != -1L && activeCaptureSessionId != sessionId) return;
+            activeCaptureSessionId = -1L;
             activeCaptureStop = null;
             if (Build.VERSION.SDK_INT >= 24 && audioManager != null && recordingCallback != null) {
                 try {
@@ -1560,14 +1986,17 @@ final class TapToTalk {
         }
 
         @Override
-        public void startLockWatch(final Runnable onLocked) {
+        public void startLockWatch(final long token, final Runnable onLocked) {
             if (appCtx == null) return;
-            stopLockWatch();
+            stopLockWatch(activeLockWatchToken);
+            activeLockWatchToken = token;
             activeLockStop = onLocked;
             try {
                 screenOffReceiver = new BroadcastReceiver() {
                     @Override
                     public void onReceive(Context context, Intent intent) {
+                        // Finding 6: ignore callbacks belonging to an earlier session/probe.
+                        if (activeLockWatchToken != token) return;
                         if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) && activeLockStop != null) {
                             activeLockStop.run();
                         }
@@ -1577,11 +2006,14 @@ final class TapToTalk {
                 appCtx.registerReceiver(screenOffReceiver, f);
             } catch (Exception ignored) {
                 screenOffReceiver = null;
+                activeLockWatchToken = -1L;
             }
         }
 
         @Override
-        public void stopLockWatch() {
+        public void stopLockWatch(long token) {
+            if (token != 0 && activeLockWatchToken != -1L && activeLockWatchToken != token) return;
+            activeLockWatchToken = -1L;
             activeLockStop = null;
             if (appCtx != null && screenOffReceiver != null) {
                 try {
@@ -1665,16 +2097,29 @@ final class TapToTalk {
     private static final Controller controller =
             new Controller(SystemClock::uptimeMillis, androidScheduler, androidRecognizer, androidEnv);
 
-    /** Activity-backed owner that stops listening automatically on pause, stop, or destroy. */
+    /**
+     * Activity-backed owner holding ONLY weak references to its Activity and Application.
+     * Lifecycle decisions live in plain-Java {@link OwnerState}.
+     */
     private static final class ActivityOwner implements SessionOwner, Application.ActivityLifecycleCallbacks {
         private final WeakReference<Activity> ref;
-        private final Application app;
+        private final WeakReference<Application> appRef;
+        final OwnerState ownerState;
+        long boundPermGen = -1L;
         private final CopyOnWriteArrayList<Runnable> stopListeners = new CopyOnWriteArrayList<>();
         private boolean registered;
 
         ActivityOwner(Activity a) {
             this.ref = new WeakReference<>(a);
-            this.app = a.getApplication();
+            Application app = a.getApplication();
+            this.appRef = new WeakReference<>(app);
+            boolean inFront = !a.isFinishing() && !a.isDestroyed() && a.hasWindowFocus()
+                    && !androidEnv.isPhoneLocked();
+            this.ownerState = new OwnerState(inFront, androidEnv.isPhoneLocked());
+            if (app != null) {
+                app.registerActivityLifecycleCallbacks(this);
+                registered = true;
+            }
         }
 
         Activity activity() {
@@ -1684,8 +2129,12 @@ final class TapToTalk {
         @Override
         public boolean isActive() {
             Activity a = ref.get();
-            if (a == null || a.isFinishing() || a.isDestroyed()) return false;
-            return !androidEnv.isPhoneLocked();
+            if (a == null) {
+                ownerState.onDestroyed();
+                unregister();
+                return false;
+            }
+            return ownerState.canListenNow(a.isFinishing() || a.isDestroyed(), androidEnv.isPhoneLocked());
         }
 
         @Override
@@ -1696,19 +2145,11 @@ final class TapToTalk {
                 return;
             }
             stopListeners.addIfAbsent(onStop);
-            if (!registered && app != null) {
-                app.registerActivityLifecycleCallbacks(this);
-                registered = true;
-            }
         }
 
         @Override
         public void removeStopListener(Runnable onStop) {
             if (onStop != null) stopListeners.remove(onStop);
-            if (stopListeners.isEmpty() && registered && app != null) {
-                app.unregisterActivityLifecycleCallbacks(this);
-                registered = false;
-            }
         }
 
         private void fireStop() {
@@ -1719,31 +2160,73 @@ final class TapToTalk {
                 }
             }
             stopListeners.clear();
-            if (registered && app != null) {
-                app.unregisterActivityLifecycleCallbacks(this);
-                registered = false;
+        }
+
+        private void unregister() {
+            if (!registered) return;
+            registered = false;
+            Application app = appRef.get();
+            if (app != null) {
+                try {
+                    app.unregisterActivityLifecycleCallbacks(this);
+                } catch (Exception ignored) {
+                }
             }
         }
 
-        @Override public void onActivityPaused(Activity a) { if (a == ref.get()) fireStop(); }
-        @Override public void onActivityStopped(Activity a) { if (a == ref.get()) fireStop(); }
-        @Override
-        public void onActivityDestroyed(Activity a) {
-            if (a == ref.get()) {
+        private boolean checkStale() {
+            if (ref.get() == null) {
+                ownerState.onDestroyed();
                 fireStop();
-                activityOwners.remove(a);
+                unregister();
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public void onActivityResumed(Activity a) {
+            if (checkStale() || a != ref.get()) return;
+            PermWaitOutcome outcome = ownerState.onResumed(
+                    SystemClock.uptimeMillis(), a.isFinishing() || a.isDestroyed(), androidEnv.isPhoneLocked());
+            if (outcome == PermWaitOutcome.START_NOW && boundPermGen >= 0) {
+                boundPermGen = -1L;
+                controller.onDeferredPermissionResume(this, pendingAndroidPermGen);
             }
         }
-        @Override public void onActivityCreated(Activity a, Bundle b) {}
-        @Override public void onActivityStarted(Activity a) {}
-        @Override public void onActivityResumed(Activity a) {}
-        @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+
+        @Override
+        public void onActivityPaused(Activity a) {
+            if (checkStale() || a != ref.get()) return;
+            // Active listening stops immediately; an open permission dialog wait stays alive for resume.
+            if (ownerState.onPaused()) fireStop();
+        }
+
+        @Override
+        public void onActivityStopped(Activity a) {
+            if (checkStale() || a != ref.get()) return;
+            ownerState.onStopped();
+            fireStop();
+        }
+
+        @Override
+        public void onActivityDestroyed(Activity a) {
+            if (checkStale() || a != ref.get()) return;
+            ownerState.onDestroyed();
+            fireStop();
+            unregister();
+            activityOwners.remove(a);
+        }
+
+        @Override public void onActivityCreated(Activity a, Bundle b) { checkStale(); }
+        @Override public void onActivityStarted(Activity a) { if (!checkStale() && a == ref.get()) ownerState.onStarted(); }
+        @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { checkStale(); }
     }
 
     private TapToTalk() {
     }
 
-    /** Returns a lifecycle-bound owner for an Activity (auto-cancels on pause/stop/destroy/lock). Main thread. */
+    /** Returns a lifecycle-bound owner for an Activity (weakly cached, auto-cleaned on destroy). Main thread. */
     static SessionOwner owner(Activity activity) {
         if (activity == null) return null;
         ActivityOwner existing = activityOwners.get(activity);
@@ -1783,6 +2266,12 @@ final class TapToTalk {
 
     static boolean listening() {
         return controller.isListening();
+    }
+
+    /** Tell TapToTalk when the person types or sends words so a late final never overwrites newer text. */
+    static void noteUserEdited(Context c) {
+        if (c != null) appCtx = c.getApplicationContext();
+        controller.onUserEditedWords();
     }
 
     /** Tap-to-talk's own language choice (separate from Buddy's voice_lang / voice_langs). */
@@ -1843,13 +2332,34 @@ final class TapToTalk {
         Voice.askMic(a, requestCode);
     }
 
-    /** Call from the Activity's permission callback; starts listening right away if granted and still visible. */
+    /**
+     * Call from the Activity's permission callback. Starts listening ONLY when that same Activity is
+     * resumed and unlocked; if the grant arrives while paused (before onResume), waits for onResume.
+     * If the user already left, locked, or rotated, only the permission is kept.
+     */
     static void onMicPermissionResult(Activity a, boolean granted) {
-        if (a != null) appCtx = a.getApplicationContext();
+        if (a == null) return;
+        appCtx = a.getApplicationContext();
         Activity pending = pendingPermActivity == null ? null : pendingPermActivity.get();
         pendingPermActivity = null;
-        if (pending != null && pending != a) return;
-        controller.onMicPermissionResult(granted);
+        if (pending != a) return;
+        ActivityOwner ao = activityOwners.get(a);
+        if (ao == null) return;
+        PermWaitOutcome outcome = ao.ownerState.onPermissionResult(
+                ao.boundPermGen, granted, SystemClock.uptimeMillis(),
+                a.isFinishing() || a.isDestroyed(), androidEnv.isPhoneLocked());
+        if (outcome == PermWaitOutcome.START_NOW) {
+            ao.boundPermGen = -1L;
+            controller.onMicPermissionResult(pendingAndroidPermGen, true, true);
+        } else if (outcome == PermWaitOutcome.WAIT_FOR_RESUME) {
+            controller.onMicPermissionResult(pendingAndroidPermGen, true, false);
+        } else if (outcome == PermWaitOutcome.DENIED) {
+            ao.boundPermGen = -1L;
+            controller.onMicPermissionResult(pendingAndroidPermGen, false, false);
+        } else {
+            ao.boundPermGen = -1L;
+            controller.onMicPermissionResult(pendingAndroidPermGen, granted, false);
+        }
     }
 
     /** Tap handler for an Activity screen: auto-cancels on pause/stop/destroy/lock and asks mic on first tap. */
@@ -2003,6 +2513,7 @@ final class TapToTalk {
     /** Opens the phone's voice input settings, falling back to language settings, then general settings. */
     static void openLanguageSettings(Context c) {
         if (c == null) return;
+        controller.invalidateSupportCache();
         String[] actions = {
                 Settings.ACTION_VOICE_INPUT_SETTINGS,
                 Settings.ACTION_LOCALE_SETTINGS,
@@ -2057,25 +2568,20 @@ final class TapToTalk {
         }
     }
 
-    private static boolean checkRecordingConfigs(List<AudioRecordingConfiguration> raw, Context c) {
-        if (Build.VERSION.SDK_INT < 24 || raw == null || raw.isEmpty()) return false;
-        int myUid = Process.myUid();
-        int recUid = Voice.defaultRecognizerUid(c);
-        List<RecordingInfo> infos = new ArrayList<>(raw.size());
+    /** Converts Android AudioRecordingConfigurations using public SDK getters only (no reflection). */
+    private static List<PublicRecording> toPublicRecordings(List<AudioRecordingConfiguration> raw) {
+        if (Build.VERSION.SDK_INT < 24 || raw == null || raw.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        List<PublicRecording> out = new ArrayList<>(raw.size());
         for (AudioRecordingConfiguration cfg : raw) {
             if (cfg == null) continue;
+            int sessionId = cfg.getClientAudioSessionId();
+            int source = cfg.getClientAudioSource();
             boolean silenced = Build.VERSION.SDK_INT >= 29 && cfg.isClientSilenced();
-            int uid = myUid;
-            try {
-                java.lang.reflect.Method m = cfg.getClass().getMethod("getClientUid");
-                Object v = m.invoke(cfg);
-                if (v instanceof Integer) uid = (Integer) v;
-            } catch (Exception ignored) {
-                // If UID cannot be read on this ROM, fall back to silence-only check.
-            }
-            infos.add(new RecordingInfo(uid, silenced));
+            out.add(new PublicRecording(sessionId, source, silenced));
         }
-        return shouldStopForRecordings(infos, myUid, recUid);
+        return out;
     }
 
     private static void safeDestroy(SpeechRecognizer r) {
@@ -2102,6 +2608,9 @@ final class TapToTalk {
         String langLabel = languageDisplayName(c, s.language);
         switch (s.state) {
             case READY:
+                if (s.possiblyCutShort) {
+                    return c.getString(R.string.maya_voice_state_cut_short);
+                }
                 if (s.fallbackFrom != null && !s.fallbackFrom.isEmpty()) {
                     return c.getString(R.string.maya_voice_state_lang_fallback,
                             langLabel, languageDisplayName(c, s.fallbackFrom));
@@ -2114,11 +2623,17 @@ final class TapToTalk {
             case WORKING:
                 return c.getString(R.string.maya_voice_state_working);
             case NOTHING_HEARD:
+                if (s.stopReason == StopReason.MAX_DURATION) {
+                    return c.getString(R.string.maya_voice_state_timeout_empty);
+                }
                 return c.getString(R.string.maya_voice_state_nothing_heard);
             case NO_INTERNET:
                 return c.getString(R.string.maya_voice_state_no_internet);
             case BUSY:
                 if (controller.isLiveBusyPrecheck()) return c.getString(R.string.maya_voice_state_busy_live);
+                if (controller.isAlreadyRecordingPrecheck()) {
+                    return c.getString(R.string.maya_voice_state_busy_already_recording);
+                }
                 if (s.stopReason == StopReason.CALL) return c.getString(R.string.maya_voice_state_busy_call);
                 if (s.stopReason == StopReason.AUDIO_FOCUS_LOST
                         || s.stopReason == StopReason.OTHER_APP_RECORDING) {

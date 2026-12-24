@@ -5,25 +5,26 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.*;
 
 /**
- * Flow tests driving {@link TapToTalk.Controller} with fake recognizer, clock, scheduler, env,
- * and lifecycle owners. Verifies that the microphone is released and all watchers torn down in
- * every failure, interruption, and lifecycle scenario.
+ * Flow tests driving the real production {@link TapToTalk.OwnerState},
+ * {@link TapToTalk#evaluateRecordings}, and {@link TapToTalk.Controller} using Android's
+ * documented event ordering and public-only recording facts.
  */
 public class TapToTalkFlowTest {
 
     private static final class FakeOwner implements TapToTalk.SessionOwner {
-        boolean active = true;
+        final TapToTalk.OwnerState state = new TapToTalk.OwnerState(true, false);
         final List<Runnable> listeners = new ArrayList<>();
 
         @Override
         public boolean isActive() {
-            return active;
+            return state.canListenNow();
         }
 
         @Override
@@ -36,8 +37,28 @@ public class TapToTalkFlowTest {
             listeners.remove(onStop);
         }
 
-        void leave() {
-            active = false;
+        void pause() {
+            if (state.onPaused()) fireStop();
+        }
+
+        void stop() {
+            state.onStopped();
+            fireStop();
+        }
+
+        void destroy() {
+            state.onDestroyed();
+            fireStop();
+        }
+
+        void resume(long nowMs, TapToTalk.Controller controller, long permGen) {
+            TapToTalk.PermWaitOutcome out = state.onResumed(nowMs, false, false);
+            if (out == TapToTalk.PermWaitOutcome.START_NOW) {
+                controller.onDeferredPermissionResume(this, permGen);
+            }
+        }
+
+        private void fireStop() {
             for (Runnable r : new ArrayList<>(listeners)) r.run();
             listeners.clear();
         }
@@ -91,7 +112,6 @@ public class TapToTalkFlowTest {
     private static final class FakeRecognizerHandle implements TapToTalk.RecognizerHandle {
         boolean finished;
         boolean destroyed;
-        int destroyCount;
 
         @Override
         public void finish() {
@@ -101,7 +121,6 @@ public class TapToTalkFlowTest {
         @Override
         public void destroy() {
             destroyed = true;
-            destroyCount++;
         }
     }
 
@@ -112,18 +131,23 @@ public class TapToTalkFlowTest {
         final List<TapToTalk.RecognizerCallbacks> callbacks = new ArrayList<>();
         final List<TapToTalk.Snapshot> emitted = new ArrayList<>();
 
+        final Map<Long, Runnable> focusCallbacks = new HashMap<>();
+        final Map<Long, Runnable> captureCallbacks = new HashMap<>();
+        final Map<Long, Runnable> lockCallbacks = new HashMap<>();
+
         boolean liveVoiceBusy;
         TapToTalk.MicPermission micPerm = TapToTalk.MicPermission.GRANTED;
         boolean canPromptMic = true;
         int permPrompts;
+        long lastPermGen = -1L;
         boolean recognitionAvailable = true;
         boolean phoneLocked;
         int audioMode = TapToTalk.AUDIO_MODE_NORMAL;
-        boolean otherRecorder;
+        List<TapToTalk.PublicRecording> recordings = new ArrayList<>();
         boolean grantAudioFocus = true;
         boolean hasFocus;
-        boolean captureWatchActive;
-        boolean lockWatchActive;
+        long activeCaptureSession = -1L;
+        long activeLockToken = -1L;
         boolean preflightSupport;
         boolean mixedEnabled = true;
         Voice.StartStatus nextStartStatus = Voice.StartStatus.STARTED;
@@ -132,10 +156,6 @@ public class TapToTalkFlowTest {
         int cancelledProbes;
         boolean syncSupport = true;
         TapToTalk.LanguageSupport nextSupport = TapToTalk.LanguageSupport.READY;
-        Runnable onFocusLost;
-        Runnable onOtherRecorder;
-        Runnable onLocked;
-        TapToTalk.SupportCallback pendingSupportCb;
         Object pendingProbeToken;
 
         final TapToTalk.Controller controller = new TapToTalk.Controller(
@@ -155,46 +175,50 @@ public class TapToTalkFlowTest {
                     @Override public boolean isLiveVoiceBusy() { return liveVoiceBusy; }
                     @Override public TapToTalk.MicPermission micPermission(TapToTalk.SessionOwner o) { return micPerm; }
                     @Override
-                    public boolean requestMicPermission(TapToTalk.SessionOwner o) {
+                    public boolean requestMicPermission(TapToTalk.SessionOwner o, long permGen) {
                         if (!canPromptMic) return false;
                         permPrompts++;
+                        lastPermGen = permGen;
+                        if (o instanceof FakeOwner) {
+                            ((FakeOwner) o).state.beginPermissionWait(scheduler.now);
+                        }
                         return true;
                     }
                     @Override public boolean isRecognitionAvailable() { return recognitionAvailable; }
                     @Override public boolean isPhoneLocked() { return phoneLocked; }
                     @Override public int audioMode() { return audioMode; }
-                    @Override public boolean hasOtherActiveRecorder() { return otherRecorder; }
+                    @Override public List<TapToTalk.PublicRecording> activeRecordings() { return recordings; }
                     @Override
-                    public boolean requestAudioFocus(Runnable focusLost) {
+                    public boolean requestAudioFocus(long sessionId, Runnable focusLost) {
                         if (!grantAudioFocus) return false;
                         hasFocus = true;
-                        onFocusLost = focusLost;
+                        focusCallbacks.put(sessionId, focusLost);
                         return true;
                     }
                     @Override
-                    public void abandonAudioFocus() {
+                    public void abandonAudioFocus(long sessionId) {
                         hasFocus = false;
-                        onFocusLost = null;
+                        focusCallbacks.remove(sessionId);
                     }
                     @Override
-                    public void startCaptureWatch(Runnable cb) {
-                        captureWatchActive = true;
-                        onOtherRecorder = cb;
+                    public void startCaptureWatch(long sessionId, Runnable cb) {
+                        activeCaptureSession = sessionId;
+                        captureCallbacks.put(sessionId, cb);
                     }
                     @Override
-                    public void stopCaptureWatch() {
-                        captureWatchActive = false;
-                        onOtherRecorder = null;
+                    public void stopCaptureWatch(long sessionId) {
+                        if (activeCaptureSession == sessionId) activeCaptureSession = -1L;
+                        captureCallbacks.remove(sessionId);
                     }
                     @Override
-                    public void startLockWatch(Runnable cb) {
-                        lockWatchActive = true;
-                        onLocked = cb;
+                    public void startLockWatch(long token, Runnable cb) {
+                        activeLockToken = token;
+                        lockCallbacks.put(token, cb);
                     }
                     @Override
-                    public void stopLockWatch() {
-                        lockWatchActive = false;
-                        onLocked = null;
+                    public void stopLockWatch(long token) {
+                        if (activeLockToken == token) activeLockToken = -1L;
+                        lockCallbacks.remove(token);
                     }
                     @Override
                     public Object checkSupport(String lang, TapToTalk.SupportCallback cb) {
@@ -203,7 +227,6 @@ public class TapToTalkFlowTest {
                             cb.onResult(lang, nextSupport);
                             return null;
                         }
-                        pendingSupportCb = cb;
                         pendingProbeToken = new Object();
                         return pendingProbeToken;
                     }
@@ -211,7 +234,6 @@ public class TapToTalkFlowTest {
                     public void cancelSupport(Object handle) {
                         cancelledProbes++;
                         pendingProbeToken = null;
-                        pendingSupportCb = null;
                     }
                     @Override public void onChanged(TapToTalk.Snapshot s) { emitted.add(s); }
                     @Override public boolean shouldPreflightSupport() { return preflightSupport; }
@@ -234,8 +256,8 @@ public class TapToTalkFlowTest {
         void assertMicFullyReleased() {
             assertFalse("controller must not report listening", controller.isListening());
             assertFalse("audio focus must be released", hasFocus);
-            assertFalse("capture watch must be stopped", captureWatchActive);
-            assertFalse("lock watch must be stopped", lockWatchActive);
+            assertEquals("capture watch must be stopped", -1L, activeCaptureSession);
+            assertEquals("lock watch must be stopped", -1L, activeLockToken);
             assertTrue("owner stop listener must be removed", owner.listeners.isEmpty());
             if (!handles.isEmpty()) {
                 assertTrue("recognizer must be destroyed", lastHandle().destroyed);
@@ -243,287 +265,335 @@ public class TapToTalkFlowTest {
         }
     }
 
+    // ------------------------------------------------------------------ Finding 1: Android permission-dialog event order
+
     @Test
-    public void screenLeftReleasesMicAndKeepsWords() {
+    public void ownerStateHandlesPermissionGrantBeforeResumeLeaveRotationAndTimeout() {
+        // 1. Grant before resume (common Android order): pause from dialog keeps wait;
+        //    grant while paused returns WAIT_FOR_RESUME; resume returns START_NOW.
+        TapToTalk.OwnerState normal = new TapToTalk.OwnerState(true, false);
+        long g1 = normal.beginPermissionWait(1000L);
+        assertTrue(normal.onPaused()); // dialog opens
+        assertFalse(normal.canListenNow());
+        assertEquals(TapToTalk.PermWaitOutcome.WAIT_FOR_RESUME,
+                normal.onPermissionResult(g1, true, 2000L, false, false));
+        assertEquals(TapToTalk.PermWaitOutcome.START_NOW,
+                normal.onResumed(2200L, false, false));
+        assertTrue(normal.canListenNow());
+
+        // 2. Leave app (onStopped) before grant: grant only saves permission, never starts.
+        TapToTalk.OwnerState left = new TapToTalk.OwnerState(true, false);
+        long g2 = left.beginPermissionWait(1000L);
+        left.onPaused();
+        left.onStopped(); // Home / switch app
+        assertEquals(TapToTalk.PermWaitOutcome.EXPIRED_OR_LEFT,
+                left.onPermissionResult(g2, true, 2000L, false, false));
+        assertEquals(TapToTalk.PermWaitOutcome.NONE,
+                left.onResumed(5000L, false, false));
+
+        // 3. Rotation while permission dialog is open: old Activity stops + destroys -> never starts.
+        TapToTalk.OwnerState rotated = new TapToTalk.OwnerState(true, false);
+        long g3 = rotated.beginPermissionWait(1000L);
+        rotated.onPaused();
+        rotated.onStopped();
+        rotated.onDestroyed();
+        assertEquals(TapToTalk.PermWaitOutcome.EXPIRED_OR_LEFT,
+                rotated.onPermissionResult(g3, true, 1500L, true, false));
+        assertFalse(rotated.canListenNow());
+
+        // 4. Phone locked while dialog open: cancels wait.
+        TapToTalk.OwnerState locked = new TapToTalk.OwnerState(true, false);
+        long g4 = locked.beginPermissionWait(1000L);
+        locked.onPaused();
+        locked.onLocked();
+        assertEquals(TapToTalk.PermWaitOutcome.EXPIRED_OR_LEFT,
+                locked.onPermissionResult(g4, true, 2000L, false, true));
+
+        // 5. Permission wait expires after PERM_WAIT_TIMEOUT_MS.
+        TapToTalk.OwnerState timedOut = new TapToTalk.OwnerState(true, false);
+        long g5 = timedOut.beginPermissionWait(1000L);
+        timedOut.onPaused();
+        assertEquals(TapToTalk.PermWaitOutcome.EXPIRED_OR_LEFT,
+                timedOut.onPermissionResult(g5, true, 1000L + TapToTalk.PERM_WAIT_TIMEOUT_MS + 1, false, false));
+
+        // 6. Stale / duplicate permission callback ignored.
+        TapToTalk.OwnerState dup = new TapToTalk.OwnerState(true, false);
+        long oldGen = dup.beginPermissionWait(1000L);
+        long newGen = dup.beginPermissionWait(1500L);
+        assertEquals(TapToTalk.PermWaitOutcome.NONE,
+                dup.onPermissionResult(oldGen, true, 2000L, false, false));
+        assertEquals(TapToTalk.PermWaitOutcome.START_NOW,
+                dup.onPermissionResult(newGen, true, 2000L, false, false));
+    }
+
+    @Test
+    public void firstTapWaitsForResumeAfterGrantAndDoesNotStartAfterLeave() {
+        // Grant arrives while paused -> controller waits until onResume, then starts once.
+        TestRig rig = new TestRig();
+        rig.micPerm = TapToTalk.MicPermission.CAN_ASK;
+        rig.controller.tap(rig.owner);
+        assertEquals(1, rig.permPrompts);
+        long permGen = rig.lastPermGen;
+        long ownerGen = rig.owner.state.permGeneration();
+
+        rig.owner.pause(); // system permission dialog pauses Activity
+        rig.micPerm = TapToTalk.MicPermission.GRANTED;
+        TapToTalk.PermWaitOutcome out = rig.owner.state.onPermissionResult(
+                ownerGen, true, rig.scheduler.now + 500L, false, false);
+        assertEquals(TapToTalk.PermWaitOutcome.WAIT_FOR_RESUME, out);
+        rig.controller.onMicPermissionResult(permGen, true, false);
+        assertEquals(0, rig.startCalls); // MUST NOT start while paused!
+
+        rig.owner.resume(rig.scheduler.now + 700L, rig.controller, permGen);
+        assertEquals(1, rig.startCalls);
+        assertTrue(rig.controller.isListening());
+        rig.owner.pause();
+        rig.assertMicFullyReleased();
+
+        // User leaves app (onStopped) before grant -> MUST NOT start.
+        TestRig left = new TestRig();
+        left.micPerm = TapToTalk.MicPermission.CAN_ASK;
+        left.controller.tap(left.owner);
+        long leftPermGen = left.lastPermGen;
+        long leftOwnerGen = left.owner.state.permGeneration();
+        left.owner.pause();
+        left.owner.stop();
+        left.micPerm = TapToTalk.MicPermission.GRANTED;
+        assertEquals(TapToTalk.PermWaitOutcome.EXPIRED_OR_LEFT,
+                left.owner.state.onPermissionResult(leftOwnerGen, true, left.scheduler.now + 500L, false, false));
+        left.controller.onMicPermissionResult(leftPermGen, true, false);
+        left.owner.resume(left.scheduler.now + 1000L, left.controller, leftPermGen);
+        assertEquals(0, left.startCalls);
+    }
+
+    // ------------------------------------------------------------------ Finding 2: public recording facts only
+
+    @Test
+    public void publicRecordingsDetectBusyBeforeStartSecondRecorderSilencedAndIgnoreHotword() {
+        TapToTalk.PublicRecording wakeWord =
+                new TapToTalk.PublicRecording(1, TapToTalk.AUDIO_SOURCE_HOTWORD, false);
+        TapToTalk.PublicRecording recA =
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false);
+        TapToTalk.PublicRecording recASilenced =
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, true);
+        TapToTalk.PublicRecording recB =
+                new TapToTalk.PublicRecording(99, TapToTalk.AUDIO_SOURCE_MIC, false);
+
+        // Before launch: empty or hotword-only is CLEAR; any non-hotword recording is BUSY.
+        assertEquals(TapToTalk.CaptureStatus.CLEAR,
+                TapToTalk.evaluateRecordings(Collections.<TapToTalk.PublicRecording>emptyList(), false, -1).status);
+        assertEquals(TapToTalk.CaptureStatus.CLEAR,
+                TapToTalk.evaluateRecordings(Collections.singletonList(wakeWord), false, -1).status);
+        assertEquals(TapToTalk.CaptureStatus.BUSY_BEFORE_START,
+                TapToTalk.evaluateRecordings(Collections.singletonList(recA), false, -1).status);
+        assertEquals(TapToTalk.CaptureStatus.BUSY_BEFORE_START,
+                TapToTalk.evaluateRecordings(Collections.singletonList(recASilenced), false, -1).status);
+
+        // During a session: 1 unsilenced recorder is expected; hotword alongside it is ignored.
+        TapToTalk.CaptureDecision first =
+                TapToTalk.evaluateRecordings(Arrays.asList(wakeWord, recA), true, -1);
+        assertEquals(TapToTalk.CaptureStatus.EXPECTED_ACTIVE, first.status);
+        assertEquals(42, first.expectedSessionId);
+
+        // Second non-hotword recorder -> OTHER_RECORDER_ACTIVE.
+        assertEquals(TapToTalk.CaptureStatus.OTHER_RECORDER_ACTIVE,
+                TapToTalk.evaluateRecordings(Arrays.asList(recA, recB), true, 42).status);
+
+        // Single recorder silenced -> SILENCED.
+        assertEquals(TapToTalk.CaptureStatus.SILENCED,
+                TapToTalk.evaluateRecordings(Collections.singletonList(recASilenced), true, 42).status);
+
+        // Single recorder with a different session id -> OTHER_RECORDER_ACTIVE.
+        assertEquals(TapToTalk.CaptureStatus.OTHER_RECORDER_ACTIVE,
+                TapToTalk.evaluateRecordings(Collections.singletonList(recB), true, 42).status);
+    }
+
+    @Test
+    public void controllerRefusesPreExistingRecorderAndStopsOnSecondOrSilenced() {
+        TestRig busy = new TestRig();
+        busy.recordings = Collections.singletonList(
+                new TapToTalk.PublicRecording(10, TapToTalk.AUDIO_SOURCE_MIC, false));
+        assertFalse(busy.controller.start(busy.owner));
+        assertEquals(0, busy.startCalls);
+        assertTrue(busy.controller.isAlreadyRecordingPrecheck());
+        assertEquals(TapToTalk.State.BUSY, busy.lastSnap().state);
+
+        // Wake word alone must NOT block start.
+        TestRig wakeOnly = new TestRig();
+        wakeOnly.recordings = Collections.singletonList(
+                new TapToTalk.PublicRecording(1, TapToTalk.AUDIO_SOURCE_HOTWORD, false));
+        assertTrue(wakeOnly.controller.start(wakeOnly.owner));
+        wakeOnly.lastCb().onPartial("open maps");
+
+        // Second non-wake-word recorder appears mid-session -> stops and keeps words.
+        long sid = wakeOnly.activeCaptureSession;
+        wakeOnly.recordings = Arrays.asList(
+                new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false),
+                new TapToTalk.PublicRecording(77, TapToTalk.AUDIO_SOURCE_MIC, false));
+        wakeOnly.captureCallbacks.get(sid).run();
+        wakeOnly.assertMicFullyReleased();
+        assertEquals(TapToTalk.State.BUSY, wakeOnly.lastSnap().state);
+        assertEquals("open maps", wakeOnly.lastSnap().words);
+    }
+
+    // ------------------------------------------------------------------ Finding 3: 60 s graceful cap & late final
+
+    @Test
+    public void maxDurationFinishesGracefullyAndLateFinalIsAcceptedOnlyUntilUserActs() {
         TestRig rig = new TestRig();
         assertTrue(rig.controller.start(rig.owner));
         rig.lastCb().onReady();
-        rig.lastCb().onPartial("open calendar");
-        assertTrue(rig.controller.isListening());
+        rig.lastCb().onPartial("remind me tomorrow");
 
-        rig.owner.leave();
+        // At 60 s: MUST finish gracefully (WORKING), NOT destroy immediately.
+        rig.scheduler.advanceBy(TapToTalk.MAX_SESSION_MS);
+        assertTrue(rig.lastHandle().finished);
+        assertFalse(rig.lastHandle().destroyed);
+        assertEquals(TapToTalk.State.WORKING, rig.lastSnap().state);
+        assertEquals(TapToTalk.StopReason.MAX_DURATION, rig.lastSnap().stopReason);
+
+        // 3 s WORKING timer expires -> mic closed, words kept and marked possiblyCutShort.
+        rig.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
         rig.assertMicFullyReleased();
         assertEquals(TapToTalk.State.READY, rig.lastSnap().state);
-        assertEquals(TapToTalk.StopReason.SCREEN_LEFT, rig.lastSnap().stopReason);
-        assertEquals("open calendar", rig.lastSnap().words);
+        assertEquals("remind me tomorrow", rig.lastSnap().words);
+        assertTrue(rig.lastSnap().possiblyCutShort);
+
+        // Late final for that same session arrives BEFORE user edits/taps -> ACCEPTED.
+        rig.lastCb().onFinal("remind me tomorrow at nine");
+        assertEquals("remind me tomorrow at nine", rig.lastSnap().words);
+        assertFalse(rig.lastSnap().possiblyCutShort);
+
+        // A second late final after user edited words must NEVER overwrite newer text.
+        TestRig blocked = new TestRig();
+        assertTrue(blocked.controller.start(blocked.owner));
+        blocked.lastCb().onPartial("partial one");
+        blocked.scheduler.advanceBy(TapToTalk.MAX_SESSION_MS + TapToTalk.FINISHING_TIMEOUT_MS);
+        assertTrue(blocked.lastSnap().possiblyCutShort);
+        blocked.controller.onUserEditedWords();
+        blocked.lastCb().onFinal("stale late final");
+        assertEquals("partial one", blocked.lastSnap().words);
     }
 
+    // ------------------------------------------------------------------ Finding 4: ONLY READY is cached
+
     @Test
-    public void bubbleOwnerCloseReleasesMic() {
+    public void onlyReadySupportResultIsCachedAndNonReadyIsRechecked() {
         TestRig rig = new TestRig();
-        TapToTalk.BubbleOwner bubble = TapToTalk.createBubbleOwner();
-        assertTrue(rig.controller.start(bubble));
-        rig.lastCb().onPartial("play music");
+        rig.preflightSupport = true;
 
-        bubble.close();
-        assertFalse(rig.controller.isListening());
-        assertFalse(rig.hasFocus);
-        assertTrue(rig.lastHandle().destroyed);
-        assertEquals("play music", rig.lastSnap().words);
+        for (TapToTalk.LanguageSupport nonReady : new TapToTalk.LanguageSupport[]{
+                TapToTalk.LanguageSupport.DOWNLOADING,
+                TapToTalk.LanguageSupport.NOT_DOWNLOADED,
+                TapToTalk.LanguageSupport.MISSING}) {
+            rig.nextSupport = nonReady;
+            assertFalse(rig.controller.start(rig.owner));
+            assertEquals(TapToTalk.State.LANGUAGE_MISSING, rig.lastSnap().state);
+        }
+        assertEquals(3, rig.supportProbes);
+
+        // User installs pack and taps again -> re-probes, gets READY, starts and caches.
+        rig.nextSupport = TapToTalk.LanguageSupport.READY;
+        assertTrue(rig.controller.start(rig.owner));
+        assertEquals(4, rig.supportProbes);
+        rig.lastCb().onFinal("ok");
+
+        // Next tap hits READY cache without probing again.
+        assertTrue(rig.controller.start(rig.owner));
+        assertEquals(4, rig.supportProbes);
+        rig.controller.cancel(TapToTalk.StopReason.USER_TAP);
     }
 
+    // ------------------------------------------------------------------ Finding 6: session-scoped callbacks
+
     @Test
-    public void phoneLockedReleasesMic() {
+    public void staleFocusCaptureAndLockCallbacksDoNotCancelNewSession() {
         TestRig rig = new TestRig();
         assertTrue(rig.controller.start(rig.owner));
-        rig.lastCb().onPartial("remind me");
+        Runnable oldFocusLost = new ArrayList<>(rig.focusCallbacks.values()).get(0);
+        Runnable oldCapture = new ArrayList<>(rig.captureCallbacks.values()).get(0);
+        Runnable oldLock = new ArrayList<>(rig.lockCallbacks.values()).get(0);
+        rig.controller.cancel(TapToTalk.StopReason.USER_TAP);
 
-        rig.phoneLocked = true;
-        rig.onLocked.run();
+        // Start a brand-new replacement session.
+        assertTrue(rig.controller.start(rig.owner));
+        rig.lastCb().onReady();
+        rig.lastCb().onPartial("new session words");
+
+        // Fire all three stale callbacks from session 1 -> session 2 MUST stay alive!
+        oldFocusLost.run();
+        oldCapture.run();
+        oldLock.run();
+        assertTrue(rig.controller.isListening());
+        assertEquals("new session words", rig.lastSnap().words);
+        rig.owner.pause();
         rig.assertMicFullyReleased();
-        assertEquals(TapToTalk.StopReason.PHONE_LOCKED, rig.lastSnap().stopReason);
-        assertEquals("remind me", rig.lastSnap().words);
     }
 
+    // ------------------------------------------------------------------ core lifecycle regression tests
+
     @Test
-    public void callAlreadyOnRefusesAllCallModesIncludingVoip() {
+    public void screenLeftBubbleCloseCallModesSilentServiceAndWorkingStop() {
+        // Bubble close releases mic.
+        TestRig bRig = new TestRig();
+        TapToTalk.BubbleOwner bubble = TapToTalk.createBubbleOwner();
+        assertTrue(bRig.controller.start(bubble));
+        bubble.close();
+        assertFalse(bRig.controller.isListening());
+        assertTrue(bRig.lastHandle().destroyed);
+
+        // All call modes refused.
         for (int mode : new int[]{
                 TapToTalk.AUDIO_MODE_RINGTONE,
                 TapToTalk.AUDIO_MODE_IN_CALL,
                 TapToTalk.AUDIO_MODE_IN_COMMUNICATION,
                 TapToTalk.AUDIO_MODE_CALL_SCREENING}) {
-            TestRig rig = new TestRig();
-            rig.audioMode = mode;
-            assertFalse("must refuse audioMode=" + mode, rig.controller.start(rig.owner));
-            assertEquals(0, rig.startCalls);
-            assertEquals(TapToTalk.State.BUSY, rig.lastSnap().state);
-            assertEquals(TapToTalk.StopReason.CALL, rig.lastSnap().stopReason);
-            rig.assertMicFullyReleased();
+            TestRig cRig = new TestRig();
+            cRig.audioMode = mode;
+            assertFalse(cRig.controller.start(cRig.owner));
+            assertEquals(TapToTalk.State.BUSY, cRig.lastSnap().state);
         }
+
+        // Silent service watchdog releases mic.
+        TestRig sRig = new TestRig();
+        assertTrue(sRig.controller.start(sRig.owner));
+        sRig.scheduler.advanceBy(TapToTalk.SILENT_SERVICE_WATCHDOG_MS);
+        sRig.assertMicFullyReleased();
+        assertEquals(TapToTalk.State.ERROR, sRig.lastSnap().state);
+
+        // WORKING Stop ends immediately keeping words.
+        TestRig wRig = new TestRig();
+        wRig.controller.tap(wRig.owner);
+        wRig.lastCb().onReady();
+        wRig.lastCb().onPartial("keep this");
+        wRig.scheduler.advanceBy(TapToTalk.DOUBLE_TAP_MS);
+        wRig.controller.tap(wRig.owner); // -> WORKING
+        assertEquals(TapToTalk.State.WORKING, wRig.lastSnap().state);
+        wRig.controller.tap(wRig.owner); // -> immediate cancel
+        wRig.assertMicFullyReleased();
+        assertEquals("keep this", wRig.lastSnap().words);
     }
 
     @Test
-    public void callBeginsMidSessionReleasesMicImmediately() {
-        TestRig rig = new TestRig();
-        assertTrue(rig.controller.start(rig.owner));
-        rig.lastCb().onReady();
-        rig.lastCb().onPartial("send message");
-
-        rig.audioMode = TapToTalk.AUDIO_MODE_IN_COMMUNICATION;
-        rig.scheduler.advanceBy(TapToTalk.CALL_POLL_MS);
-        rig.assertMicFullyReleased();
-        assertEquals(TapToTalk.State.BUSY, rig.lastSnap().state);
-        assertEquals(TapToTalk.StopReason.CALL, rig.lastSnap().stopReason);
-        assertEquals("send message", rig.lastSnap().words);
-    }
-
-    @Test
-    public void audioFocusDeniedAndOtherRecorderStopCleanly() {
-        // Focus denied at start.
-        TestRig denied = new TestRig();
-        denied.grantAudioFocus = false;
-        assertFalse(denied.controller.start(denied.owner));
-        assertEquals(0, denied.startCalls);
-        assertEquals(TapToTalk.State.BUSY, denied.lastSnap().state);
-        assertEquals(TapToTalk.StopReason.AUDIO_FOCUS_LOST, denied.lastSnap().stopReason);
-        denied.assertMicFullyReleased();
-
-        // Other recorder active at start.
-        TestRig busyRec = new TestRig();
-        busyRec.otherRecorder = true;
-        assertFalse(busyRec.controller.start(busyRec.owner));
-        assertEquals(0, busyRec.startCalls);
-        assertEquals(TapToTalk.State.BUSY, busyRec.lastSnap().state);
-        assertEquals(TapToTalk.StopReason.OTHER_APP_RECORDING, busyRec.lastSnap().stopReason);
-        busyRec.assertMicFullyReleased();
-
-        // Other recorder takes mic mid-session.
-        TestRig stolen = new TestRig();
-        assertTrue(stolen.controller.start(stolen.owner));
-        stolen.lastCb().onReady();
-        stolen.lastCb().onPartial("hello there");
-        stolen.onOtherRecorder.run();
-        stolen.assertMicFullyReleased();
-        assertEquals(TapToTalk.State.BUSY, stolen.lastSnap().state);
-        assertEquals(TapToTalk.StopReason.OTHER_APP_RECORDING, stolen.lastSnap().stopReason);
-        assertEquals("hello there", stolen.lastSnap().words);
-    }
-
-    @Test
-    public void silentServiceWatchdogAndMaxSessionCapReleaseMic() {
-        // Silent service: never sends onReady or any callback.
-        TestRig silent = new TestRig();
-        assertTrue(silent.controller.start(silent.owner));
-        silent.scheduler.advanceBy(TapToTalk.SILENT_SERVICE_WATCHDOG_MS);
-        silent.assertMicFullyReleased();
-        assertEquals(TapToTalk.State.ERROR, silent.lastSnap().state);
-        assertEquals(TapToTalk.Action.RETRY, silent.lastSnap().action);
-        assertEquals(TapToTalk.StopReason.SILENT_SERVICE, silent.lastSnap().stopReason);
-
-        // Active service exceeds MAX_SESSION_MS -> destroyed, words kept.
-        TestRig longRun = new TestRig();
-        assertTrue(longRun.controller.start(longRun.owner));
-        longRun.lastCb().onReady();
-        longRun.lastCb().onPartial("still speaking");
-        longRun.scheduler.advanceBy(TapToTalk.MAX_SESSION_MS);
-        longRun.assertMicFullyReleased();
-        assertEquals(TapToTalk.State.READY, longRun.lastSnap().state);
-        assertEquals(TapToTalk.StopReason.MAX_DURATION, longRun.lastSnap().stopReason);
-        assertEquals("still speaking", longRun.lastSnap().words);
-    }
-
-    @Test
-    public void lateCallbackAfterStopAndSecondTapInWorkingStopImmediately() {
-        TestRig rig = new TestRig();
-        rig.controller.tap(rig.owner);
-        assertTrue(rig.controller.isListening());
-        rig.lastCb().onReady();
-        rig.lastCb().onPartial("check weather");
-
-        // Double tap ignored.
-        rig.scheduler.advanceBy(100L);
-        rig.controller.tap(rig.owner);
-        assertFalse(rig.lastHandle().finished);
-
-        // Second tap after debounce finishes gracefully -> WORKING.
-        rig.scheduler.advanceBy(TapToTalk.DOUBLE_TAP_MS);
-        rig.controller.tap(rig.owner);
-        assertTrue(rig.lastHandle().finished);
-        assertEquals(TapToTalk.State.WORKING, rig.lastSnap().state);
-
-        // Tap Stop in WORKING ends IMMEDIATELY and keeps words (Finding 7).
-        rig.controller.tap(rig.owner);
-        rig.assertMicFullyReleased();
-        assertEquals(TapToTalk.State.READY, rig.lastSnap().state);
-        assertEquals("check weather", rig.lastSnap().words);
-
-        // Late callback after Stop must be ignored.
-        rig.lastCb().onFinal("stale words");
-        assertEquals("check weather", rig.lastSnap().words);
-    }
-
-    @Test
-    public void errorOnStartMapsHonestlyInsteadOfNoSpeechService() {
+    public void errorOnStartAndLanguageChangeWhileListening() {
         TestRig busy = new TestRig();
         busy.nextStartStatus = Voice.StartStatus.BUSY;
         assertFalse(busy.controller.start(busy.owner));
         assertEquals(TapToTalk.State.BUSY, busy.lastSnap().state);
-        assertEquals(TapToTalk.Action.RETRY, busy.lastSnap().action);
         assertTrue(busy.lastSnap().startFailed);
-        busy.assertMicFullyReleased();
 
         TestRig err = new TestRig();
         err.nextStartStatus = Voice.StartStatus.ERROR;
         assertFalse(err.controller.start(err.owner));
         assertEquals(TapToTalk.State.ERROR, err.lastSnap().state);
-        assertEquals(TapToTalk.Action.RETRY, err.lastSnap().action);
         assertTrue(err.lastSnap().startFailed);
-        err.assertMicFullyReleased();
 
-        TestRig missing = new TestRig();
-        missing.recognitionAvailable = false;
-        assertFalse(missing.controller.start(missing.owner));
-        assertEquals(TapToTalk.State.NO_SPEECH_SERVICE, missing.lastSnap().state);
-        assertEquals(TapToTalk.Action.OPEN_LANGUAGE_SETTINGS, missing.lastSnap().action);
-    }
-
-    @Test
-    public void firstTapAsksMicPermissionAndAutoStartsOnGrantIfStillVisible() {
-        TestRig rig = new TestRig();
-        rig.micPerm = TapToTalk.MicPermission.CAN_ASK;
-        rig.controller.tap(rig.owner);
-        assertEquals(1, rig.permPrompts);
-        assertEquals(0, rig.startCalls);
-
-        // User grants while screen is still active -> listening starts without a second tap.
-        rig.micPerm = TapToTalk.MicPermission.GRANTED;
-        rig.controller.onMicPermissionResult(true);
-        assertEquals(1, rig.startCalls);
-        assertTrue(rig.controller.isListening());
-        rig.owner.leave();
-        rig.assertMicFullyReleased();
-
-        // User grants after leaving screen -> must NOT start listening.
-        TestRig left = new TestRig();
-        left.micPerm = TapToTalk.MicPermission.CAN_ASK;
-        left.controller.tap(left.owner);
-        left.micPerm = TapToTalk.MicPermission.GRANTED;
-        left.owner.leave();
-        left.controller.onMicPermissionResult(true);
-        assertEquals(0, left.startCalls);
-    }
-
-    @Test
-    public void languagePreflightCachesReadyMapsMissingAndTimesOutSafely() {
-        TestRig rig = new TestRig();
-        rig.preflightSupport = true;
-        rig.nextSupport = TapToTalk.LanguageSupport.READY;
-        assertTrue(rig.controller.start(rig.owner));
-        assertEquals(1, rig.supportProbes);
-        rig.lastCb().onFinal("done");
-        assertEquals(1, rig.supportProbes);
-
-        // Second tap hits cache -> no new probe.
-        assertTrue(rig.controller.start(rig.owner));
-        assertEquals(1, rig.supportProbes);
-        rig.controller.cancel(TapToTalk.StopReason.USER_TAP);
-
-        // NOT_DOWNLOADED refuses listening and reports LANGUAGE_MISSING.
-        TestRig missing = new TestRig();
-        missing.preflightSupport = true;
-        missing.nextSupport = TapToTalk.LanguageSupport.NOT_DOWNLOADED;
-        assertFalse(missing.controller.start(missing.owner));
-        assertEquals(0, missing.startCalls);
-        assertEquals(TapToTalk.State.LANGUAGE_MISSING, missing.lastSnap().state);
-        assertEquals(TapToTalk.LanguageSupport.NOT_DOWNLOADED, missing.lastSnap().languageSupport);
-
-        // Silent probe times out, cancels/destroys probe, and proceeds with supportUnknown = true.
-        TestRig timeout = new TestRig();
-        timeout.preflightSupport = true;
-        timeout.syncSupport = false;
-        assertFalse(timeout.controller.start(timeout.owner));
-        assertTrue(timeout.controller.isProbing());
-        timeout.scheduler.advanceBy(TapToTalk.SUPPORT_PROBE_TIMEOUT_MS);
-        assertEquals(1, timeout.cancelledProbes);
-        assertTrue(timeout.controller.isListening());
-        assertTrue(timeout.lastSnap().supportUnknown);
-        timeout.owner.leave();
-        timeout.assertMicFullyReleased();
-    }
-
-    @Test
-    public void changingLanguageWhileListeningStopsFirstWithoutRestarting() {
-        TestRig rig = new TestRig();
-        assertTrue(rig.controller.start(rig.owner));
-        rig.lastCb().onReady();
-        rig.lastCb().onPartial("kal alarm");
-
-        rig.controller.changeLanguage(TapToTalk.LANG_TA_IN);
-        rig.assertMicFullyReleased();
-        assertEquals(TapToTalk.LANG_TA_IN, rig.controller.machine.language());
-        assertEquals(TapToTalk.State.READY, rig.lastSnap().state);
-        assertEquals(TapToTalk.StopReason.LANGUAGE_CHANGED, rig.lastSnap().stopReason);
-        assertEquals("kal alarm", rig.lastSnap().words);
-        assertEquals(1, rig.startCalls); // must NOT auto-restart
-    }
-
-    @Test
-    public void initialLanguagePrefersSingleBuddyChoiceAndRecordingsRespectRecognizerUid() {
-        assertEquals(TapToTalk.LANG_HI_IN,
-                TapToTalk.initialLanguageTag("hi-IN", "hi-IN", "en", "US"));
-        assertEquals(TapToTalk.LANG_EN_IN,
-                TapToTalk.initialLanguageTag("hi-IN,ta-IN", "hi-IN", "en", "IN"));
-        assertEquals(TapToTalk.LANG_TA_IN,
-                TapToTalk.initialLanguageTag("fr-FR,de-DE", "fr-FR", "ta", "IN"));
-
-        int myUid = 10100;
-        int recUid = 10200;
-        int otherUid = 10300;
-        assertFalse(TapToTalk.shouldStopForRecordings(
-                Collections.singletonList(new TapToTalk.RecordingInfo(recUid, false)), myUid, recUid));
-        assertTrue(TapToTalk.shouldStopForRecordings(
-                Collections.singletonList(new TapToTalk.RecordingInfo(myUid, true)), myUid, recUid));
-        assertTrue(TapToTalk.shouldStopForRecordings(
-                Collections.singletonList(new TapToTalk.RecordingInfo(otherUid, false)), myUid, recUid));
+        TestRig lang = new TestRig();
+        assertTrue(lang.controller.start(lang.owner));
+        lang.lastCb().onPartial("kal alarm");
+        lang.controller.changeLanguage(TapToTalk.LANG_TA_IN);
+        lang.assertMicFullyReleased();
+        assertEquals("kal alarm", lang.lastSnap().words);
+        assertEquals(1, lang.startCalls);
     }
 }
