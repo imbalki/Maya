@@ -1147,7 +1147,8 @@ final class FreeModels {
     /**
      * Longest time a single pending free-AI check may wait (45 s).
      * {@code maya-run ping} gives {@code opencode models} 30 s and {@code models.dev} fetch has a
-     * 25 s total deadline; 45 s accommodates cold start + slow mobile network without ever hanging.
+     * 30 s total deadline; they run in parallel so 45 s gives 15 s slack for cold start and pong
+     * delivery without ever hanging.
      */
     static final long CHECK_TIMEOUT_MS = 45_000L;
 
@@ -1250,8 +1251,12 @@ final class FreeModels {
             void clearUserPending(String chatId);
         }
 
+        interface RefreshDone {
+            void done(boolean liveOk, boolean catOk);
+        }
+
         interface Network {
-            void startRefresh(String chatId, int token, Runnable onDone);
+            void startRefresh(String chatId, int token, RefreshDone onDone);
         }
 
         interface Scheduler {
@@ -1262,7 +1267,7 @@ final class FreeModels {
         interface Replay {
             Selection resolveNow(String chatId);
             void onCheckStateChanged(String chatId, boolean checking, String status);
-            void onQueuedUserBubble(String chatId, String text, List<String> files, List<String> linux);
+            void onQueuedUserBubble(String chatId, QueuedSend item);
             /** Replays through the ordinary send path. Returns null on success, else plain error text. */
             String replayOne(String chatId, QueuedSend item);
             void onUserFailed(String chatId, QueuedSend item, String error, boolean offerRetry);
@@ -1319,7 +1324,7 @@ final class FreeModels {
                 QueuedSend merged = last.mergedWith(incoming);
                 e.queue.set(e.queue.size() - 1, merged);
                 if (!incoming.bubbleAlreadyShown) {
-                    replay.onQueuedUserBubble(chatId, incoming.text, incoming.files, incoming.linux);
+                    replay.onQueuedUserBubble(chatId, incoming);
                 }
                 store.saveUserPending(chatId, merged.text, merged.files, merged.linux, false, false, "");
                 return;
@@ -1327,7 +1332,7 @@ final class FreeModels {
             e.queue.add(incoming);
             if (incoming.isUserRetryable()) {
                 if (!incoming.bubbleAlreadyShown) {
-                    replay.onQueuedUserBubble(chatId, incoming.text, incoming.files, incoming.linux);
+                    replay.onQueuedUserBubble(chatId, incoming);
                 }
                 store.saveUserPending(chatId, incoming.text, incoming.files, incoming.linux,
                         incoming.resuming, false, "");
@@ -1346,7 +1351,7 @@ final class FreeModels {
             entries.put(chatId, e);
             if (first.isUserRetryable()) {
                 if (!first.bubbleAlreadyShown) {
-                    replay.onQueuedUserBubble(chatId, first.text, first.files, first.linux);
+                    replay.onQueuedUserBubble(chatId, first);
                 }
                 store.saveUserPending(chatId, first.text, first.files, first.linux,
                         first.resuming, false, "");
@@ -1356,7 +1361,8 @@ final class FreeModels {
                 e.timeoutHandle = scheduler.schedule(CHECK_TIMEOUT_MS,
                         () -> onTimeout(chatId, token));
             }
-            network.startRefresh(chatId, token, () -> onRefreshComplete(chatId, token));
+            network.startRefresh(chatId, token,
+                    (liveOk, catOk) -> onRefreshComplete(chatId, token, liveOk, catOk));
             return token;
         }
 
@@ -1373,6 +1379,15 @@ final class FreeModels {
 
         /** Called when both live list and catalogue refresh have completed (or failed). */
         boolean onRefreshComplete(String chatId, int token) {
+            return onRefreshComplete(chatId, token, true, true);
+        }
+
+        /**
+         * Called when both live list and catalogue refresh have completed with explicit freshness flags.
+         * Never trusts a stale cached live list or catalogue when {@code liveOk} or {@code catOk} is false
+         * (unless the chat switched away from OpenCode or now uses the user's own picked model).
+         */
+        boolean onRefreshComplete(String chatId, int token, boolean liveOk, boolean catOk) {
             List<QueuedSend> drained;
             String backend;
             synchronized (this) {
@@ -1391,6 +1406,11 @@ final class FreeModels {
             // Finding 4: if backend changed away from opencode, send on the new backend instead of dropping.
             if ("opencode".equals(backend)) {
                 Selection sel = replay.resolveNow(chatId);
+                boolean userChoiceAllowed = sel != null && sel.isUserChoice && sel.allowed();
+                if (!userChoiceAllowed && (!liveOk || !catOk)) {
+                    failQueue(chatId, drained, MSG_CHECK_FAILED, true);
+                    return false;
+                }
                 if (sel == null || !sel.allowed()) {
                     String reason = sel == null || sel.reason.isEmpty() ? MSG_CHECK_FAILED : sel.reason;
                     boolean retryable = sel == null || sel.stopKind == StopKind.LIST_UNAVAILABLE;
@@ -1723,23 +1743,29 @@ final class FreeModels {
 
     /**
      * Refreshes both the live OpenCode model list (unthrottled ping) and the models.json prices
-     * off the main thread. Calls {@code onDone} once both checks have finished (never hangs).
+     * off the main thread. Calls {@code onDone} once both checks have finished, reporting whether
+     * each really arrived fresh (never treats an empty or failed list as fresh).
      */
-    static void refreshAllForCheck(Context c, final Runnable onDone) {
+    static void refreshAllForCheck(Context c, final SendGate.RefreshDone onDone) {
         if (c == null) {
-            if (onDone != null) onDone.run();
+            if (onDone != null) onDone.done(false, false);
             return;
         }
         final Context app = c.getApplicationContext();
         final AtomicBoolean finished = new AtomicBoolean();
+        final AtomicBoolean liveOk = new AtomicBoolean();
+        final AtomicBoolean catOk = new AtomicBoolean();
         final java.util.concurrent.atomic.AtomicInteger remaining = new java.util.concurrent.atomic.AtomicInteger(2);
         final Runnable stepDone = () -> {
             if (remaining.decrementAndGet() == 0 && finished.compareAndSet(false, true) && onDone != null) {
-                onDone.run();
+                onDone.done(liveOk.get(), catOk.get());
             }
         };
         // 1. Live model IDs via unthrottled ping (waits for maya_pong, not just helper exit).
-        Models.refreshNow(app, ok -> stepDone.run());
+        Models.refreshNow(app, ok -> {
+            liveOk.set(Boolean.TRUE.equals(ok));
+            stepDone.run();
+        });
         // 2. Catalogue prices off the main thread (waits for any in-flight fetch from another chat).
         CAT_EXEC.execute(() -> {
             try {
@@ -1750,10 +1776,15 @@ final class FreeModels {
                 } else if (now - cachedCheckedAt >= CATALOGUE_PROACTIVE_AGE_MS) {
                     fetchAndSaveCatalogue(app);
                 }
+                catOk.set(cachedState == CatalogState.VERIFIED_FRESH && !cachedCatalogue.isEmpty());
             } finally {
                 stepDone.run();
             }
         });
+    }
+
+    static void refreshAllForCheck(Context c, final Runnable onDone) {
+        refreshAllForCheck(c, onDone == null ? null : (liveOk, catOk) -> onDone.run());
     }
 
     /**
@@ -1862,11 +1893,13 @@ final class FreeModels {
         if (!"opencode".equals(ses.backend)) {
             return new Selection(Models.effective(ses), true, false, false, StopKind.NONE, "");
         }
-        // Fail safe: ONLY a model explicitly picked by hand counts as the user's own choice.
+        // Fail safe: ONLY a model explicitly picked by hand counts as the user's own choice,
+        // and an Auto chat never falls back to a non-Auto OpenCode agent default.
         String effectiveUserModel = ses.userPickedModel ? ses.model : "";
+        String effectiveDefault = ses.auto ? "" : Models.agentDefault("opencode");
         CatalogSnapshot snap = catalogSnapshot(c);
         List<String> ids = liveIds(c);
-        return resolveForOpenCode(effectiveUserModel, Models.agentDefault("opencode"),
+        return resolveForOpenCode(effectiveUserModel, effectiveDefault,
                 snap, ids, Collections.<String>emptySet(),
                 new HashSet<>(UNAVAILABLE), new HashMap<>(LIMITED_UNTIL),
                 System.currentTimeMillis(), allowDataRetention(c));

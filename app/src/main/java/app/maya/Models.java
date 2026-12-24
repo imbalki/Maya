@@ -180,7 +180,7 @@ final class Models {
                 // Brief grace so an already-in-flight maya_pong event on MayaService finishes first.
                 new Thread(() -> {
                     try {
-                        Thread.sleep(300L);
+                        Thread.sleep(500L);
                     } catch (InterruptedException ignored) {
                         Thread.currentThread().interrupt();
                     }

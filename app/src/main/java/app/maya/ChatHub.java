@@ -2888,7 +2888,6 @@ final class ChatHub {
         changed();
         return null;
     }
-    }
 
     /** The chat's line under a note added while it works ("Added while working: …"); the bubble says it too. */
     String noteLine(Sessions.Session ses) {
@@ -2951,6 +2950,9 @@ final class ChatHub {
         if (isAutoRoute && routeModel != null && routeModel.startsWith("opencode/")) {
             return FreeModels.resolveAutoFreeRoute(app, routeModel);
         }
+        if (Auto.applies(app, ses)) {
+            return FreeModels.resolveAutoFreeRoute(app, "");
+        }
         return FreeModels.resolveForRun(app, ses);
     }
 
@@ -2992,7 +2994,8 @@ final class ChatHub {
                     sessions.save(s);
                 }
             },
-            (chatId, token, onDone) -> FreeModels.refreshAllForCheck(app, () -> main.post(onDone)),
+            (chatId, token, onDone) -> FreeModels.refreshAllForCheck(app,
+                    (liveOk, catOk) -> main.post(() -> onDone.done(liveOk, catOk))),
             new FreeModels.SendGate.Scheduler() {
                 @Override
                 public Object schedule(long delayMs, Runnable task) {
@@ -3032,19 +3035,23 @@ final class ChatHub {
                 }
 
                 @Override
-                public void onQueuedUserBubble(String chatId, String text, List<String> files, List<String> linux) {
+                public void onQueuedUserBubble(String chatId, FreeModels.SendGate.QueuedSend item) {
                     Sessions.Session s = sessions.find(chatId);
-                    if (s == null) return;
-                    boolean hasFiles = files != null && !files.isEmpty();
-                    boolean hasLinux = linux != null && !linux.isEmpty();
-                    settleOwn(s, text, files);
+                    if (s == null || item == null) return;
+                    boolean hasFiles = !item.files.isEmpty();
+                    boolean hasLinux = !item.linux.isEmpty();
+                    settleOwn(s, item.text, item.files);
                     if (s.parent.isEmpty()) s.archived = false;
                     s.interrupted = false;
-                    sessions.add(s, Bubble.Kind.USER, text, hasFiles ? new ArrayList<>(files) : null);
+                    sessions.add(s, Bubble.Kind.USER, item.text, hasFiles ? new ArrayList<>(item.files) : null);
                     s.said++;
                     SpeechPause.sent(app);
                     Sessions.Msg um = s.messages.get(s.messages.size() - 1);
-                    if (hasLinux) um.linux.addAll(linux);
+                    if (item.sendingTo != null) {
+                        um.to = item.sendingTo;
+                        um.toLeader = item.sendingToLeader;
+                    }
+                    if (hasLinux) um.linux.addAll(item.linux);
                     for (Listener l : new ArrayList<>(listeners)) l.onMessage(s, um);
                     sessions.save(s);
                     changed();
@@ -3111,7 +3118,7 @@ final class ChatHub {
                                          String error, boolean offerRetry) {
                     Sessions.Session s = sessions.find(chatId);
                     if (s == null) return;
-                    s.outcome = "failed";
+                    if (!s.running) s.outcome = "failed";
                     s.pendingFreeCheckFailed = offerRetry;
                     s.pendingFreeCheckError = error == null ? FreeModels.MSG_CHECK_FAILED : error;
                     s.interrupted = offerRetry;

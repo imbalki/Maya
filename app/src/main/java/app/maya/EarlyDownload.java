@@ -494,6 +494,7 @@ final class EarlyDownload {
 
                 if (!done.contains(Step.LINUX) && !Linux.installed(app)) {
                     if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
+                    Account.noteInstallStep(Linux.MAX_DOWNLOAD_MS);
                     publish(new Status(State.DOWNLOADING, progressFor(Step.LINUX, 0f),
                             stageLabel(Step.LINUX), "", availableBytes(app), REQUIRED_BYTES,
                             allowCellular(app), true));
@@ -523,7 +524,7 @@ final class EarlyDownload {
                 // + atomic ProcessHolder.cancelAndKill + polling waitFor whenever Wi-Fi is lost.
                 if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                 if (!done.contains(Step.TOOLS_AND_NODE)) {
-                    Account.touchInstallLock();
+                    Account.noteInstallStep(1200_000L);
                     publish(new Status(State.DOWNLOADING, progressFor(Step.TOOLS_AND_NODE, 0.1f),
                             stageLabel(Step.TOOLS_AND_NODE), "", availableBytes(app),
                             REQUIRED_BYTES, allowCellular(app), true));
@@ -545,7 +546,7 @@ final class EarlyDownload {
                 if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                 if (!done.contains(Step.OPENCODE)) {
                     // Invalidate READY BEFORE removing or reinstalling OpenCode.
-                    Account.touchInstallLock();
+                    Account.noteInstallStep(1800_000L);
                     invalidateReady(app);
                     publish(new Status(State.DOWNLOADING, progressFor(Step.OPENCODE, 0.1f),
                             stageLabel(Step.OPENCODE), "", availableBytes(app),

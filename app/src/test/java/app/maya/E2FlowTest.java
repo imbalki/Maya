@@ -26,10 +26,10 @@ import java.util.concurrent.locks.ReentrantLock;
 import static org.junit.Assert.*;
 
 /**
- * E2 flow tests exercising real multi-step paths with fakes for network, clock, storage, and process:
- * first-message check/retry/two-messages/stop/delete/restart, Auto freshness gatekeeper,
- * continuation on resume vs new message, team/execute side-effect detection, atomic Wi-Fi cancel race,
- * bounded HTTP 416 and overall download deadline, and cancellable install lock.
+ * E2 flow tests driving the exact production classes ({@link FreeModels.SendGate},
+ * {@link EarlyDownload#decideStartAction}, {@link Account#acquireInstallLock},
+ * {@link Linux#downloadResumableLoop}, {@link Linux#awaitCancellable}) with fakes for network,
+ * clock, scheduler, storage, and process.
  */
 public class E2FlowTest {
     private static final String DEEPSEEK = "opencode/deepseek-v4.1-flash-free";
@@ -44,76 +44,246 @@ public class E2FlowTest {
         );
     }
 
-    // ------------------------------------------------------------------ Finding 1 fakes & tests
+    // ------------------------------------------------------------------ Production SendGate fakes & harness
 
-    private static final class FakeCheckEnv {
+    private static final class LaunchRecord {
+        final String chatId;
+        final String backend;
+        final String dev;
+        final String model;
+        final String text;
+        final String prompt;
+        final List<String> files;
+        final List<String> linux;
+        final FreeModels.SendGate.SenderKind kind;
+        final boolean scheduled;
+        final boolean rule;
+        final boolean sendingOwn;
+        final boolean resuming;
+        final boolean quiet;
+        final String sendingTo;
+        final String sendingAlso;
+        final boolean sendingToLeader;
+        final boolean bubbleAlreadyShown;
+
+        LaunchRecord(String chatId, String backend, String dev, String model,
+                     FreeModels.SendGate.QueuedSend q) {
+            this.chatId = chatId;
+            this.backend = backend;
+            this.dev = dev;
+            this.model = model;
+            this.text = q.text;
+            this.prompt = q.prompt;
+            this.files = new ArrayList<>(q.files);
+            this.linux = new ArrayList<>(q.linux);
+            this.kind = q.kind;
+            this.scheduled = q.scheduled;
+            this.rule = q.rule;
+            this.sendingOwn = q.sendingOwn;
+            this.resuming = q.resuming;
+            this.quiet = q.quiet;
+            this.sendingTo = q.sendingTo;
+            this.sendingAlso = q.sendingAlso;
+            this.sendingToLeader = q.sendingToLeader;
+            this.bubbleAlreadyShown = q.bubbleAlreadyShown;
+        }
+
+        String signature() {
+            return backend + "|dev=" + dev + "|model=" + model
+                    + "|kind=" + kind
+                    + "|sched=" + scheduled + "|rule=" + rule
+                    + "|own=" + sendingOwn + "|res=" + resuming + "|quiet=" + quiet
+                    + "|to=" + sendingTo + "|also=" + sendingAlso + "|toL=" + sendingToLeader
+                    + "|text=" + text + "|prompt=" + prompt
+                    + "|files=" + files + "|linux=" + linux;
+        }
+    }
+
+    private static final class ScheduledTask {
+        final long delayMs;
+        final Runnable task;
+        boolean cancelled;
+
+        ScheduledTask(long delayMs, Runnable task) {
+            this.delayMs = delayMs;
+            this.task = task;
+        }
+    }
+
+    private static final class PendingRecord {
+        String text;
+        List<String> files;
+        List<String> linux;
+        boolean resuming;
+        boolean failed;
+        String error;
+
+        PendingRecord(String text, List<String> files, List<String> linux,
+                      boolean resuming, boolean failed, String error) {
+            this.text = text;
+            this.files = new ArrayList<>(files);
+            this.linux = new ArrayList<>(linux);
+            this.resuming = resuming;
+            this.failed = failed;
+            this.error = error;
+        }
+    }
+
+    private static final class FakeSendEnv {
         long now = 1_000_000_000L;
         FreeModels.CatalogSnapshot snapshot = new FreeModels.CatalogSnapshot(
                 FreeModels.CatalogState.MISSING_OR_UNREADABLE,
                 Collections.<FreeModels.CatalogEntry>emptyList(), 0L);
         List<String> liveIds = new ArrayList<>();
         final Set<String> chats = new HashSet<>(Collections.singletonList("c1"));
-        final Map<String, String> savedText = new HashMap<>();
-        final Map<String, Boolean> savedChecking = new HashMap<>();
-        final Map<String, Boolean> savedFailed = new HashMap<>();
-        final List<String> launched = new ArrayList<>();
+        final Map<String, String> backend = new HashMap<>();
+        final Map<String, Boolean> sessionDev = new HashMap<>();
+        final Map<String, Boolean> sessionRunning = new HashMap<>();
+        final Map<String, Boolean> sessionRuleRunning = new HashMap<>();
+        final Map<String, Boolean> sessionAuto = new HashMap<>();
+        final Map<String, Boolean> sessionUserPicked = new HashMap<>();
+        final Map<String, String> sessionModel = new HashMap<>();
+        String agentDefault = "";
+        final Map<String, PendingRecord> pending = new HashMap<>();
+        final Map<String, Boolean> checking = new HashMap<>();
+        final List<LaunchRecord> launches = new ArrayList<>();
+        final List<String> userBubbles = new ArrayList<>();
         final List<String> notes = new ArrayList<>();
-        final List<String> errors = new ArrayList<>();
+        final List<String> userErrors = new ArrayList<>();
+        final List<String> nonUserErrors = new ArrayList<>();
         final List<Integer> refreshTokens = new ArrayList<>();
-        boolean lastRetryable;
-        boolean launchSucceeds = true;
+        final List<FreeModels.SendGate.RefreshDone> refreshCallbacks = new ArrayList<>();
+        final List<ScheduledTask> scheduledTasks = new ArrayList<>();
+        boolean lastOfferRetry;
+        int saidCount;
 
-        final FreeModels.PendingCheckFlow flow = new FreeModels.PendingCheckFlow(
-                new FreeModels.PendingCheckFlow.Store() {
+        FakeSendEnv() {
+            backend.put("c1", "opencode");
+            sessionDev.put("c1", true); // Linux tools ON by default so dev="rule" safety test catches any leak
+            sessionRunning.put("c1", false);
+            sessionRuleRunning.put("c1", false);
+            sessionAuto.put("c1", false);
+            sessionUserPicked.put("c1", false);
+            sessionModel.put("c1", "");
+        }
+
+        FreeModels.Selection resolve(String chatId) {
+            String b = backend.getOrDefault(chatId, "opencode");
+            if (!"opencode".equals(b)) {
+                return new FreeModels.Selection(sessionModel.getOrDefault(chatId, ""),
+                        true, false, false, FreeModels.StopKind.NONE, "");
+            }
+            boolean isAuto = Boolean.TRUE.equals(sessionAuto.get(chatId));
+            boolean userPicked = Boolean.TRUE.equals(sessionUserPicked.get(chatId));
+            String effectiveUserModel = (!isAuto && userPicked) ? sessionModel.getOrDefault(chatId, "") : "";
+            String effectiveDefault = isAuto ? "" : agentDefault;
+            return FreeModels.resolveForOpenCode(effectiveUserModel, effectiveDefault, snapshot,
+                    liveIds, Collections.<String>emptySet(),
+                    Collections.<String>emptySet(),
+                    Collections.<String, Long>emptyMap(), now, false);
+        }
+
+        String devFor(String chatId, FreeModels.SendGate.QueuedSend q) {
+            if (q.rule) return "rule";
+            return Boolean.TRUE.equals(sessionDev.get(chatId)) ? "1" : "0";
+        }
+
+        String sendDirect(String chatId, FreeModels.SendGate.QueuedSend q) {
+            if (Boolean.TRUE.equals(sessionRunning.get(chatId))) {
+                return "Maya was busy with another message.";
+            }
+            FreeModels.Selection sel = resolve(chatId);
+            if (!sel.allowed()) {
+                return sel.reason;
+            }
+            if (!q.isUserSend() && !q.bubbleAlreadyShown) {
+                // Non-user sends do not increment user said count.
+            } else if (!q.bubbleAlreadyShown) {
+                userBubbles.add(q.text);
+                saidCount++;
+            }
+            launches.add(new LaunchRecord(chatId, backend.getOrDefault(chatId, "opencode"),
+                    devFor(chatId, q), sel.model, q));
+            sessionRunning.put(chatId, true);
+            sessionRuleRunning.put(chatId, q.rule);
+            return null;
+        }
+
+        final FreeModels.SendGate gate = new FreeModels.SendGate(
+                new FreeModels.SendGate.Store() {
                     @Override
                     public boolean chatExists(String chatId) {
                         return chats.contains(chatId);
                     }
 
                     @Override
-                    public void savePending(String chatId, String text, List<String> files,
-                                            boolean checking, boolean failed, String error) {
-                        savedText.put(chatId, text);
-                        savedChecking.put(chatId, checking);
-                        savedFailed.put(chatId, failed);
+                    public String backendOf(String chatId) {
+                        return backend.getOrDefault(chatId, "");
                     }
 
                     @Override
-                    public void clearPending(String chatId) {
-                        savedText.remove(chatId);
-                        savedChecking.remove(chatId);
-                        savedFailed.remove(chatId);
+                    public void saveUserPending(String chatId, String text, List<String> files,
+                                                List<String> linux, boolean resuming,
+                                                boolean failed, String error) {
+                        pending.put(chatId, new PendingRecord(text, files, linux, resuming, failed, error));
+                    }
+
+                    @Override
+                    public void clearUserPending(String chatId) {
+                        pending.remove(chatId);
                     }
                 },
-                (chatId, token, onDone) -> refreshTokens.add(token),
-                () -> now,
-                new FreeModels.PendingCheckFlow.Launcher() {
+                (chatId, token, onDone) -> {
+                    refreshTokens.add(token);
+                    refreshCallbacks.add(onDone);
+                },
+                new FreeModels.SendGate.Scheduler() {
                     @Override
-                    public FreeModels.Selection resolveNow(String chatId, String userModel,
-                                                           String agentDefault, long nowMs) {
-                        return FreeModels.resolveForOpenCode(userModel, agentDefault, snapshot,
-                                liveIds, Collections.<String>emptySet(),
-                                Collections.<String>emptySet(),
-                                Collections.<String, Long>emptyMap(), nowMs, false);
+                    public Object schedule(long delayMs, Runnable task) {
+                        ScheduledTask st = new ScheduledTask(delayMs, task);
+                        scheduledTasks.add(st);
+                        return st;
                     }
 
                     @Override
-                    public boolean launchOnce(String chatId, FreeModels.Selection sel,
-                                              String text, List<String> files) {
-                        if (!launchSucceeds) return false;
-                        launched.add(sel.model + "::" + text);
-                        return true;
+                    public void cancel(Object handle) {
+                        if (handle instanceof ScheduledTask) ((ScheduledTask) handle).cancelled = true;
+                    }
+                },
+                new FreeModels.SendGate.Replay() {
+                    @Override
+                    public FreeModels.Selection resolveNow(String chatId) {
+                        return resolve(chatId);
                     }
 
                     @Override
-                    public void onNote(String chatId, String text) {
-                        notes.add(text);
+                    public void onCheckStateChanged(String chatId, boolean isChecking, String status) {
+                        checking.put(chatId, isChecking);
+                        if (isChecking) notes.add(status);
                     }
 
                     @Override
-                    public void onError(String chatId, String error, boolean offerRetry) {
-                        errors.add(error);
-                        lastRetryable = offerRetry;
+                    public void onQueuedUserBubble(String chatId, FreeModels.SendGate.QueuedSend item) {
+                        userBubbles.add(item.text);
+                        saidCount++;
+                    }
+
+                    @Override
+                    public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) {
+                        return sendDirect(chatId, item);
+                    }
+
+                    @Override
+                    public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                                             String error, boolean offerRetry) {
+                        userErrors.add(error);
+                        lastOfferRetry = offerRetry;
+                    }
+
+                    @Override
+                    public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                                                String error) {
+                        nonUserErrors.add(item.kind + ":" + error);
                     }
                 }
         );
@@ -123,115 +293,335 @@ public class E2FlowTest {
                     FreeModels.CatalogState.VERIFIED_FRESH, catalogue(), now);
             liveIds = Arrays.asList(DEEPSEEK, HY4, BIG_PICKLE);
         }
+
+        void completeLastRefresh(boolean liveOk, boolean catOk) {
+            int last = refreshCallbacks.size() - 1;
+            refreshCallbacks.get(last).done(liveOk, catOk);
+        }
+    }
+
+    private static void assertSameArgsWithAndWithoutCheck(FreeModels.SendGate.QueuedSend q,
+                                                          String expectedDev) {
+        // Without check (fresh list straight into sendDirect)
+        FakeSendEnv direct = new FakeSendEnv();
+        direct.becomeFresh();
+        assertNull(direct.sendDirect("c1", q));
+        assertEquals(1, direct.launches.size());
+        LaunchRecord withoutCheck = direct.launches.get(0);
+        assertEquals(expectedDev, withoutCheck.dev);
+
+        // With check (stale list -> SendGate -> refresh -> replay)
+        FakeSendEnv gated = new FakeSendEnv();
+        gated.gate.beginCheck("c1", q);
+        assertTrue(gated.gate.isChecking("c1"));
+        assertFalse("Checking must never set ses.running", Boolean.TRUE.equals(gated.sessionRunning.get("c1")));
+        assertTrue(gated.launches.isEmpty());
+        gated.becomeFresh();
+        gated.completeLastRefresh(true, true);
+        assertEquals(1, gated.launches.size());
+        LaunchRecord withCheck = gated.launches.get(0);
+
+        assertEquals("Args must match identically for " + q.kind,
+                withoutCheck.signature(), withCheck.signature());
+        assertEquals(expectedDev, withCheck.dev);
+        assertFalse(gated.gate.isChecking("c1"));
+    }
+
+    // ------------------------------------------------------------------ Every sender kind: parity + safety rule
+
+    @Test
+    public void everySenderKindMatchesWithAndWithoutCheckAndRuleNeverGainsTools() {
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.RULE, "Rule line", "[MAYA_RULE] Check msg",
+                null, null, false, true, false, false, false, null, null, true, false), "rule");
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.RECHECK, "Recheck", "[MAYA_RULE] Recheck",
+                null, null, false, true, false, false, false, null, null, true, false), "rule");
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.SCHEDULED, "Daily brief", "[MAYA_SCHEDULED] Run",
+                null, null, true, false, false, false, false, null, null, true, false), "1");
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.HELPER, "Helper task", "Helper prompt",
+                null, null, false, false, false, false, false, null, null, true, false), "1");
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.MEMBER, "Member msg", "Member prompt",
+                Collections.singletonList("/f/a.jpg"), Collections.singletonList("/tmp/out.txt"),
+                false, false, false, false, false, null, null, true, false), "1");
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Team msg", null,
+                null, null, false, false, false, false, false, "Leader, Builder", "Builder", true, false), "1");
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.CARRY_ON, "Carrying on", "Team digest",
+                null, null, true, false, true, false, true, null, null, true, false), "1");
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.CONTINUE, "Continue", "Resume task",
+                null, null, false, false, false, true, false, null, null, true, false), "1");
+        assertSameArgsWithAndWithoutCheck(new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Hello", null,
+                Collections.singletonList("/f/pic.png"), Collections.singletonList("/root/doc.md"),
+                false, false, false, false, false, null, null, true, false), "1");
     }
 
     @Test
-    public void firstMessageWaitsForCheckThenSendsExactlyOnce() {
-        FakeCheckEnv env = new FakeCheckEnv();
-        assertEquals(FreeModels.PendingCheckFlow.SubmitOutcome.CHECKING,
-                env.flow.submit("c1", "", "", "Open WhatsApp", null));
-        assertTrue(env.flow.isChecking("c1"));
-        assertEquals("Open WhatsApp", env.savedText.get("c1"));
-        assertTrue(env.launched.isEmpty());
-        assertEquals(Collections.singletonList(FreeModels.MSG_CHECKING), env.notes);
+    public void ruleAndUserDuringCheckNeverMergeAndRuleNeverGetsUserTools() {
+        FakeSendEnv env = new FakeSendEnv();
+        FreeModels.SendGate.QueuedSend rule = new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.RULE, "Rule line", "[MAYA_RULE] Check",
+                null, null, false, true, false, false, false, null, null, true, false);
+        FreeModels.SendGate.QueuedSend user = new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Do shell work", null,
+                null, Collections.singletonList("/root/secret.txt"),
+                false, false, false, false, false, null, null, true, false);
+
+        env.gate.beginCheck("c1", rule);
+        assertEquals(0, env.saidCount);
+        assertTrue(env.userBubbles.isEmpty());
+        assertFalse(env.pending.containsKey("c1"));
+
+        env.gate.enqueue("c1", user);
+        assertEquals(2, env.gate.queuedCount("c1"));
+        assertEquals(1, env.saidCount);
+
+        env.becomeFresh();
+        env.completeLastRefresh(true, true);
+
+        // Rule ran FIRST with dev="rule" and NO Linux files; user did NOT merge into rule and stays retryable!
+        assertEquals(1, env.launches.size());
+        LaunchRecord launchedRule = env.launches.get(0);
+        assertEquals(FreeModels.SendGate.SenderKind.RULE, launchedRule.kind);
+        assertEquals("rule", launchedRule.dev);
+        assertTrue(launchedRule.linux.isEmpty());
+        assertTrue(env.pending.containsKey("c1"));
+        assertTrue(env.pending.get("c1").failed);
+        assertTrue(env.lastOfferRetry);
+        assertEquals("Do shell work", env.pending.get("c1").text);
+        assertEquals(Collections.singletonList("/root/secret.txt"), env.pending.get("c1").linux);
+    }
+
+    // ------------------------------------------------------------------ Two messages, Linux files, late notes
+
+    @Test
+    public void twoUserMessagesWithLinuxFilesMergeOnceAndSendWithoutSecondRefresh() {
+        FakeSendEnv env = new FakeSendEnv();
+        FreeModels.SendGate.QueuedSend m1 = new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "First line", "First line\n\nFiles in Linux tools:\n/a.txt",
+                Collections.singletonList("/img1.png"), Collections.singletonList("/a.txt"),
+                false, false, false, false, false, null, null, true, false);
+        FreeModels.SendGate.QueuedSend m2 = new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Second line", null,
+                Collections.singletonList("/img2.png"), Collections.singletonList("/b.txt"),
+                false, false, false, false, false, null, null, true, false);
+
+        env.gate.beginCheck("c1", m1);
+        env.gate.enqueue("c1", m2);
         assertEquals(1, env.refreshTokens.size());
+        assertEquals(1, env.gate.queuedCount("c1"));
+        assertEquals("First line\nSecond line", env.pending.get("c1").text);
+        assertEquals(Arrays.asList("/img1.png", "/img2.png"), env.pending.get("c1").files);
+        assertEquals(Arrays.asList("/a.txt", "/b.txt"), env.pending.get("c1").linux);
 
-        int token = env.refreshTokens.get(0);
         env.becomeFresh();
-        assertTrue(env.flow.onRefreshComplete("c1", token, "", ""));
-        assertEquals(Collections.singletonList(DEEPSEEK + "::Open WhatsApp"), env.launched);
-        assertFalse(env.flow.isChecking("c1"));
-        assertFalse(env.savedText.containsKey("c1"));
-
-        // Duplicate callback for same token must NEVER send a second time.
-        assertFalse(env.flow.onRefreshComplete("c1", token, "", ""));
-        assertEquals(1, env.launched.size());
+        env.completeLastRefresh(true, true);
+        assertEquals(1, env.launches.size());
+        LaunchRecord lr = env.launches.get(0);
+        assertEquals("First line\nSecond line", lr.text);
+        assertNull("Merged send clears prompt so send(text,files,linux) rebuilds paths", lr.prompt);
+        assertEquals(Arrays.asList("/a.txt", "/b.txt"), lr.linux);
+        assertEquals(DEEPSEEK, lr.model);
+        assertFalse(env.pending.containsKey("c1"));
     }
 
     @Test
-    public void firstMessageFailureOffersRetryAndRepeatsWithSameMessage() {
-        FakeCheckEnv env = new FakeCheckEnv();
-        env.flow.submit("c1", "", "", "Check weather", null);
-        int firstToken = env.refreshTokens.get(0);
-
-        // Refresh completes while still missing/offline -> retryable failure, message kept.
-        assertFalse(env.flow.onRefreshComplete("c1", firstToken, "", ""));
-        assertTrue(env.flow.hasFailed("c1"));
-        assertTrue(env.lastRetryable);
-        assertEquals("Check weather", env.savedText.get("c1"));
-        assertTrue(env.launched.isEmpty());
-
-        // Try again repeats check with the exact same message.
-        assertEquals(FreeModels.PendingCheckFlow.SubmitOutcome.CHECKING,
-                env.flow.retry("c1", "", ""));
-        assertEquals(2, env.refreshTokens.size());
-        int secondToken = env.refreshTokens.get(1);
+    public void lateNoteWaitsForCheckInsteadOfBeingDropped() {
+        FakeSendEnv env = new FakeSendEnv();
+        FreeModels.SendGate.QueuedSend late = new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.LATE_NOTE, "Wait also check X", null,
+                null, null, false, false, false, false, false, null, null, true, true);
+        env.gate.beginCheck("c1", late);
+        assertTrue(env.userBubbles.isEmpty());
         env.becomeFresh();
-        assertTrue(env.flow.onRefreshComplete("c1", secondToken, "", ""));
-        assertEquals(Collections.singletonList(DEEPSEEK + "::Check weather"), env.launched);
+        env.completeLastRefresh(true, true);
+        assertEquals(1, env.launches.size());
+        assertEquals(FreeModels.SendGate.SenderKind.LATE_NOTE, env.launches.get(0).kind);
+        assertEquals("Wait also check X", env.launches.get(0).text);
+    }
+
+    // ------------------------------------------------------------------ Backend change, Stop, Delete, Hang, Restart
+
+    @Test
+    public void backendChangeDuringCheckSendsOnNewBackendEvenIfOpenCodeFailed() {
+        FakeSendEnv env = new FakeSendEnv();
+        FreeModels.SendGate.QueuedSend msg = new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Switch agent msg", null,
+                null, null, false, false, false, false, false, null, null, true, false);
+        env.gate.beginCheck("c1", msg);
+        env.backend.put("c1", "claude");
+        env.sessionModel.put("c1", "claude-sonnet-4-5");
+        // OpenCode check failed completely, but chat is now on Claude -> must send there!
+        env.completeLastRefresh(false, false);
+        assertEquals(1, env.launches.size());
+        assertEquals("claude", env.launches.get(0).backend);
+        assertEquals("claude-sonnet-4-5", env.launches.get(0).model);
+        assertFalse(env.pending.containsKey("c1"));
     }
 
     @Test
-    public void twoMessagesDuringCheckSendOnceCombined() {
-        FakeCheckEnv env = new FakeCheckEnv();
-        assertEquals(FreeModels.PendingCheckFlow.SubmitOutcome.CHECKING,
-                env.flow.submit("c1", "", "", "First line", null));
-        assertEquals(FreeModels.PendingCheckFlow.SubmitOutcome.QUEUED_INTO_CHECK,
-                env.flow.submit("c1", "", "", "Second line", null));
-        // Only ONE network refresh started.
-        assertEquals(1, env.refreshTokens.size());
-        assertEquals("First line\nSecond line", env.savedText.get("c1"));
+    public void stopDeleteAndHangTimeoutEndCheckingCleanly() {
+        // Stop
+        FakeSendEnv stopEnv = new FakeSendEnv();
+        stopEnv.gate.beginCheck("c1", new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Send note", null,
+                null, null, false, false, false, false, false, null, null, true, false));
+        assertTrue(stopEnv.gate.stop("c1"));
+        assertTrue(stopEnv.scheduledTasks.get(0).cancelled);
+        assertTrue(stopEnv.pending.get("c1").failed);
+        assertTrue(stopEnv.lastOfferRetry);
+        stopEnv.becomeFresh();
+        stopEnv.completeLastRefresh(true, true);
+        assertTrue(stopEnv.launches.isEmpty());
 
-        env.becomeFresh();
-        assertTrue(env.flow.onRefreshComplete("c1", env.refreshTokens.get(0), "", ""));
-        assertEquals(Collections.singletonList(DEEPSEEK + "::First line\nSecond line"), env.launched);
+        // Delete
+        FakeSendEnv delEnv = new FakeSendEnv();
+        delEnv.gate.beginCheck("c1", new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Hello", null,
+                null, null, false, false, false, false, false, null, null, true, false));
+        delEnv.chats.remove("c1");
+        delEnv.gate.deleted("c1");
+        assertTrue(delEnv.scheduledTasks.get(0).cancelled);
+        delEnv.becomeFresh();
+        delEnv.completeLastRefresh(true, true);
+        assertTrue(delEnv.launches.isEmpty());
+
+        // Hang / Watchdog timeout
+        FakeSendEnv hangEnv = new FakeSendEnv();
+        hangEnv.gate.beginCheck("c1", new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Stuck msg", null,
+                null, Collections.singletonList("/x.log"),
+                false, false, false, false, false, null, null, true, false));
+        assertEquals(FreeModels.CHECK_TIMEOUT_MS, hangEnv.scheduledTasks.get(0).delayMs);
+        hangEnv.scheduledTasks.get(0).task.run();
+        assertFalse(hangEnv.gate.isChecking("c1"));
+        assertTrue(hangEnv.pending.get("c1").failed);
+        assertEquals(FreeModels.MSG_CHECK_TIMEOUT, hangEnv.pending.get("c1").error);
+        assertEquals(Collections.singletonList("/x.log"), hangEnv.pending.get("c1").linux);
+        // Late callback after timeout must do nothing.
+        hangEnv.becomeFresh();
+        hangEnv.completeLastRefresh(true, true);
+        assertTrue(hangEnv.launches.isEmpty());
     }
 
     @Test
-    public void stopDuringCheckCancelsInFlightCallback() {
-        FakeCheckEnv env = new FakeCheckEnv();
-        env.flow.submit("c1", "", "", "Send note", null);
-        int token = env.refreshTokens.get(0);
-        assertTrue(env.flow.stop("c1"));
-        assertTrue(env.flow.hasFailed("c1"));
+    public void restartRetryDoesNotDuplicateBubbleAndEmptyOrFailedListIsNeverFresh() {
+        // Stale non-empty liveIds + fresh catalogue, BUT live list refresh reported failure (liveOk=false).
+        FakeSendEnv staleEnv = new FakeSendEnv();
+        staleEnv.becomeFresh(); // Pretend old cached list & catalogue are sitting in memory
+        staleEnv.gate.beginCheck("c1", new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Try me", null,
+                null, null, false, false, false, false, false, null, null, true, false));
+        // opencode models failed or returned empty -> must NOT launch stale model!
+        staleEnv.completeLastRefresh(false, true);
+        assertTrue(staleEnv.launches.isEmpty());
+        assertTrue(staleEnv.pending.get("c1").failed);
+        assertTrue(staleEnv.lastOfferRetry);
 
-        // Even if the network returns fresh right after Stop, nothing is sent.
-        env.becomeFresh();
-        assertFalse(env.flow.onRefreshComplete("c1", token, "", ""));
-        assertTrue(env.launched.isEmpty());
+        // Retry with the exact same saved message adds NO duplicate bubble and succeeds when fresh.
+        int bubblesBefore = staleEnv.userBubbles.size();
+        staleEnv.gate.retry("c1", new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, staleEnv.pending.get("c1").text, null,
+                staleEnv.pending.get("c1").files, staleEnv.pending.get("c1").linux,
+                false, false, false, false, false, null, null, true, true));
+        assertEquals(bubblesBefore, staleEnv.userBubbles.size());
+        staleEnv.completeLastRefresh(true, true);
+        assertEquals(1, staleEnv.launches.size());
+        assertEquals(DEEPSEEK, staleEnv.launches.get(0).model);
+
+        // Failed catalogue refresh (catOk=false) also refuses to launch stale cached catalogue.
+        FakeSendEnv catFailEnv = new FakeSendEnv();
+        catFailEnv.becomeFresh();
+        catFailEnv.gate.beginCheck("c1", new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Try cat", null,
+                null, null, false, false, false, false, false, null, null, true, false));
+        catFailEnv.completeLastRefresh(true, false);
+        assertTrue(catFailEnv.launches.isEmpty());
+        assertTrue(catFailEnv.pending.get("c1").failed);
+
+        // User's own explicitly picked model still sends even if free list refresh failed.
+        FakeSendEnv ownEnv = new FakeSendEnv();
+        ownEnv.sessionUserPicked.put("c1", true);
+        ownEnv.sessionModel.put("c1", "anthropic/claude-sonnet-4-5");
+        ownEnv.gate.beginCheck("c1", new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.USER, "Own model", null,
+                null, null, false, false, false, false, false, null, null, true, false));
+        ownEnv.completeLastRefresh(false, false);
+        assertEquals(1, ownEnv.launches.size());
+        assertEquals("anthropic/claude-sonnet-4-5", ownEnv.launches.get(0).model);
     }
 
-    @Test
-    public void deletedChatAndRestartDuringCheckBehaveSensibly() {
-        FakeCheckEnv env = new FakeCheckEnv();
-        env.flow.submit("c1", "", "", "Hello", null);
-        int token = env.refreshTokens.get(0);
-        env.chats.remove("c1");
-        env.flow.deleted("c1");
-        env.becomeFresh();
-        assertFalse(env.flow.onRefreshComplete("c1", token, "", ""));
-        assertTrue(env.launched.isEmpty());
-
-        // Restart recovery keeps message and marks failed with Try again.
-        FakeCheckEnv afterRestart = new FakeCheckEnv();
-        afterRestart.flow.restoreAfterRestart("c1", "Saved message", Collections.<String>emptyList());
-        assertTrue(afterRestart.flow.hasFailed("c1"));
-        assertEquals("Saved message", afterRestart.savedText.get("c1"));
-        assertEquals(FreeModels.PendingCheckFlow.SubmitOutcome.CHECKING,
-                afterRestart.flow.retry("c1", "", ""));
-        afterRestart.becomeFresh();
-        assertTrue(afterRestart.flow.onRefreshComplete("c1", afterRestart.refreshTokens.get(0), "", ""));
-        assertEquals(Collections.singletonList(DEEPSEEK + "::Saved message"), afterRestart.launched);
-    }
+    // ------------------------------------------------------------------ Finding 2: fail-safe userPickedModel
 
     @Test
-    public void ownModelNeverWaitsForStaleOrMissingList() {
-        FakeCheckEnv env = new FakeCheckEnv();
-        assertEquals(FreeModels.PendingCheckFlow.SubmitOutcome.SENT_NOW,
-                env.flow.submit("c1", "anthropic/claude-sonnet-4-5", "", "Hi", null));
-        assertTrue(env.refreshTokens.isEmpty());
-        assertTrue(env.notes.isEmpty());
-        assertEquals(Collections.singletonList("anthropic/claude-sonnet-4-5::Hi"), env.launched);
+    public void copiedChatAutoOffAndTeamMemberNeverLeakAutoModelAsUserChoice() {
+        long now = 5_000_000L;
+        List<String> ids = Arrays.asList(DEEPSEEK, HY4, BIG_PICKLE);
+        FreeModels.CatalogSnapshot fresh = new FreeModels.CatalogSnapshot(
+                FreeModels.CatalogState.VERIFIED_FRESH, catalogue(), now - 1000L);
+        FreeModels.CatalogSnapshot stale = new FreeModels.CatalogSnapshot(
+                FreeModels.CatalogState.STALE, catalogue(), now - FreeModels.CATALOGUE_MAX_AGE_MS - 1);
+        FreeModels.CatalogSnapshot missing = new FreeModels.CatalogSnapshot(
+                FreeModels.CatalogState.MISSING_OR_UNREADABLE,
+                Collections.<FreeModels.CatalogEntry>emptyList(), 0L);
+
+        assertTrue(FreeModels.isFreeModelAllowed(fresh, ids, DEEPSEEK, false));
+        assertFalse(FreeModels.isFreeModelAllowed(fresh, ids, BIG_PICKLE, false));
+        assertTrue(FreeModels.isFreeModelAllowed(fresh, ids, BIG_PICKLE, true));
+        assertEquals(Arrays.asList(DEEPSEEK, HY4), FreeModels.allowedFreeModels(fresh, ids, false));
+        assertEquals(Arrays.asList(DEEPSEEK, HY4, BIG_PICKLE), FreeModels.allowedFreeModels(fresh, ids, true));
+        assertFalse(FreeModels.isFreeModelAllowed(stale, ids, DEEPSEEK, true));
+        assertTrue(FreeModels.allowedFreeModels(stale, ids, true).isEmpty());
+        assertFalse(FreeModels.isVerifiedFreeFresh(stale, ids, DEEPSEEK));
+        assertTrue(FreeModels.allowedFreeModels(missing, ids, true).isEmpty());
+
+        FreeModels.FailureDecision staleBusy = FreeModels.decideAfterFailure(
+                false, false, "HTTP 503", DEEPSEEK, Collections.singleton(DEEPSEEK), 0,
+                Collections.<String>emptySet(), Collections.<String, Long>emptyMap(),
+                stale, ids, now, false, false, "");
+        assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, staleBusy.action);
+        assertNull(staleBusy.nextModel);
+
+        // Old chat / missing mark fails safe: userPickedModel defaults to false (isAutoAssigned == true).
+        Sessions.Session ses = new Sessions.Session("s1", "opencode");
+        ses.model = DEEPSEEK;
+        assertFalse(ses.userPickedModel);
+        assertTrue(FreeModels.isAutoAssigned(ses));
+
+        // Explicit hand pick sets userPickedModel = true.
+        ses.userPickedModel = true;
+        assertFalse(FreeModels.isAutoAssigned(ses));
+
+        // Auto chat ignores even a non-empty agentDefault("opencode").
+        FakeSendEnv autoEnv = new FakeSendEnv();
+        autoEnv.sessionAuto.put("c1", true);
+        autoEnv.sessionModel.put("c1", DEEPSEEK);
+        autoEnv.sessionUserPicked.put("c1", false);
+        autoEnv.agentDefault = "anthropic/paid-default";
+        FreeModels.Selection autoSel = autoEnv.resolve("c1");
+        assertFalse(autoSel.allowed());
+        assertEquals(FreeModels.StopKind.LIST_UNAVAILABLE, autoSel.stopKind);
+
+        // Copied chat / Auto switched off without userPickedModel stays checked against gatekeeper.
+        autoEnv.sessionAuto.put("c1", false);
+        autoEnv.agentDefault = "";
+        FreeModels.Selection copiedSel = autoEnv.resolve("c1");
+        assertFalse(copiedSel.allowed());
+        assertEquals(FreeModels.StopKind.LIST_UNAVAILABLE, copiedSel.stopKind);
+
+        // Team member without hand pick fails safe to false.
+        Team.Member m = new Team.Member();
+        m.id = "m1";
+        m.name = "Builder";
+        m.agent = "opencode";
+        m.model = DEEPSEEK;
+        assertFalse(m.userPickedModel);
     }
 
     @Test
@@ -262,52 +652,6 @@ public class E2FlowTest {
         assertTrue(parsed.get(0).free);
         assertTrue(parsed.get(0).seesImages);
         assertTrue(parsed.get(0).usesTools);
-    }
-
-    // ------------------------------------------------------------------ Finding 2: single gatekeeper
-
-    @Test
-    public void singleGatekeeperAndAutoAssignmentRule() {
-        long now = 5_000_000L;
-        List<String> ids = Arrays.asList(DEEPSEEK, HY4, BIG_PICKLE);
-        FreeModels.CatalogSnapshot fresh = new FreeModels.CatalogSnapshot(
-                FreeModels.CatalogState.VERIFIED_FRESH, catalogue(), now - 1000L);
-        FreeModels.CatalogSnapshot stale = new FreeModels.CatalogSnapshot(
-                FreeModels.CatalogState.STALE, catalogue(), now - FreeModels.CATALOGUE_MAX_AGE_MS - 1);
-        FreeModels.CatalogSnapshot missing = new FreeModels.CatalogSnapshot(
-                FreeModels.CatalogState.MISSING_OR_UNREADABLE,
-                Collections.<FreeModels.CatalogEntry>emptyList(), 0L);
-
-        assertTrue(FreeModels.isFreeModelAllowed(fresh, ids, DEEPSEEK, false));
-        assertFalse(FreeModels.isFreeModelAllowed(fresh, ids, BIG_PICKLE, false));
-        assertTrue(FreeModels.isFreeModelAllowed(fresh, ids, BIG_PICKLE, true));
-        assertEquals(Arrays.asList(DEEPSEEK, HY4), FreeModels.allowedFreeModels(fresh, ids, false));
-        assertEquals(Arrays.asList(DEEPSEEK, HY4, BIG_PICKLE), FreeModels.allowedFreeModels(fresh, ids, true));
-
-        // Stale or missing catalogue blocks BOTH Auto routes and direct checks.
-        assertFalse(FreeModels.isFreeModelAllowed(stale, ids, DEEPSEEK, true));
-        assertTrue(FreeModels.allowedFreeModels(stale, ids, true).isEmpty());
-        assertFalse(FreeModels.isVerifiedFreeFresh(stale, ids, DEEPSEEK));
-        assertTrue(FreeModels.allowedFreeModels(missing, ids, true).isEmpty());
-
-        // decideAfterFailure refuses SWITCH_FREE when snapshot is stale.
-        FreeModels.FailureDecision staleBusy = FreeModels.decideAfterFailure(
-                false, false, "HTTP 503", DEEPSEEK, Collections.singleton(DEEPSEEK), 0,
-                Collections.<String>emptySet(), Collections.<String, Long>emptyMap(),
-                stale, ids, now, false, false, "");
-        assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, staleBusy.action);
-        assertNull(staleBusy.nextModel);
-
-        // Auto-assigned session is never mistaken for the user's explicit model choice.
-        Sessions.Session ses = new Sessions.Session("s1", "opencode");
-        ses.model = DEEPSEEK;
-        assertFalse(FreeModels.isAutoAssigned(ses));
-        ses.autoAssignedModel = true;
-        assertTrue(FreeModels.isAutoAssigned(ses));
-        ses.autoAssignedModel = false;
-        ses.auto = true;
-        ses.autoRoute = "opencode:" + DEEPSEEK;
-        assertTrue(FreeModels.isAutoAssigned(ses));
     }
 
     // ------------------------------------------------------------------ Finding 3: continuation
@@ -345,7 +689,6 @@ public class E2FlowTest {
         FreeModels.recordRun("chat_t4", new FreeModels.RunState(
                 DEEPSEEK, false, "Coordinate team", "", "0", "", false, "", false,
                 Collections.singleton(DEEPSEEK), 0));
-        // Simulates ownStep followed by tool_use deduplication: still recorded, no duplicate bullet.
         FreeModels.recordToolCall("chat_t4", "mcp__phone__team", "Messaged Builder");
         FreeModels.recordToolCall("chat_t4", "mcp__phone__team", "Messaged Builder");
         assertTrue(FreeModels.hadAction("chat_t4"));
@@ -385,7 +728,7 @@ public class E2FlowTest {
     public void cancelBeforePublishKillsProcessImmediately() {
         Linux.ProcessHolder holder = new Linux.ProcessHolder();
         FakeProcess proc = new FakeProcess();
-        holder.cancelAndKill(); // Wi-Fi dropped BEFORE start() finished publishing
+        holder.cancelAndKill();
         assertFalse(holder.publishOrKill(proc));
         assertTrue(proc.killed.get());
     }
@@ -446,22 +789,32 @@ public class E2FlowTest {
             go.countDown();
             t1.join();
             t2.join();
-            // Whichever thread won the lock, proc MUST have been killed.
             assertTrue("Process escaped cancel race on iteration " + i, proc.killed.get());
         }
     }
 
-    // ------------------------------------------------------------------ Finding 6: READY checks
+    // ------------------------------------------------------------------ Finding 6 & 9: READY & reverify
 
     @Test
-    public void expectedFilesMustAllExistForReady() {
+    public void expectedFilesMustAllExistForReadyAndStartWaitsForReverify() {
         assertTrue(EarlyDownload.hasExpectedFiles(true, true, true));
         assertFalse(EarlyDownload.hasExpectedFiles(false, true, true));
         assertFalse(EarlyDownload.hasExpectedFiles(true, false, true));
         assertFalse(EarlyDownload.hasExpectedFiles(true, true, false));
+
+        assertEquals(EarlyDownload.StartAction.READY,
+                EarlyDownload.decideStartAction(true, false, false, false));
+        assertEquals(EarlyDownload.StartAction.WAIT_FOR_REVERIFY,
+                EarlyDownload.decideStartAction(false, true, false, false));
+        assertEquals(EarlyDownload.StartAction.WAIT_FOR_REVERIFY,
+                EarlyDownload.decideStartAction(false, false, false, true));
+        assertEquals(EarlyDownload.StartAction.ALREADY_RUNNING,
+                EarlyDownload.decideStartAction(false, false, true, false));
+        assertEquals(EarlyDownload.StartAction.RUN_DOWNLOAD,
+                EarlyDownload.decideStartAction(false, false, false, false));
     }
 
-    // ------------------------------------------------------------------ Finding 7: bounded 416, deadline, cancellable lock
+    // ------------------------------------------------------------------ Finding 7 & 10: bounded 416, deadline, progress-aware lock
 
     private static final class MemoryPartialStore implements Linux.PartialStore {
         byte[] data = new byte[0];
@@ -509,24 +862,10 @@ public class E2FlowTest {
         Linux.HttpFetcher always416 = (url, range, cMs, rMs) -> {
             attempts.incrementAndGet();
             return new Linux.HttpResponse() {
-                @Override
-                public int code() {
-                    return 416;
-                }
-
-                @Override
-                public long contentLength() {
-                    return 0;
-                }
-
-                @Override
-                public InputStream stream() {
-                    return new ByteArrayInputStream(new byte[0]);
-                }
-
-                @Override
-                public void close() {
-                }
+                @Override public int code() { return 416; }
+                @Override public long contentLength() { return 0; }
+                @Override public InputStream stream() { return new ByteArrayInputStream(new byte[0]); }
+                @Override public void close() {}
             };
         };
         try {
@@ -545,37 +884,20 @@ public class E2FlowTest {
         final AtomicLong clock = new AtomicLong(0L);
         MemoryPartialStore store = new MemoryPartialStore();
         Linux.HttpFetcher trickler = (url, range, cMs, rMs) -> new Linux.HttpResponse() {
-            @Override
-            public int code() {
-                return 200;
-            }
-
-            @Override
-            public long contentLength() {
-                return 100;
-            }
-
+            @Override public int code() { return 200; }
+            @Override public long contentLength() { return 100; }
             @Override
             public InputStream stream() {
                 return new InputStream() {
-                    @Override
-                    public int read() {
-                        clock.addAndGet(500L);
-                        return 'a';
-                    }
-
-                    @Override
-                    public int read(byte[] b, int off, int len) {
+                    @Override public int read() { clock.addAndGet(500L); return 'a'; }
+                    @Override public int read(byte[] b, int off, int len) {
                         clock.addAndGet(500L);
                         b[off] = 'a';
                         return 1;
                     }
                 };
             }
-
-            @Override
-            public void close() {
-            }
+            @Override public void close() {}
         };
         try {
             Linux.downloadResumableLoop("https://example/slow", trickler, store, null,
@@ -616,7 +938,6 @@ public class E2FlowTest {
         assertEquals("HELLO", new String(store.data, StandardCharsets.UTF_8));
         assertEquals(2, call.get());
 
-        // Now verify HTTP 206 appends to existing bytes.
         final byte[] more = "!".getBytes(StandardCharsets.UTF_8);
         Linux.HttpFetcher appendFetcher = (url, range, cMs, rMs) -> {
             assertEquals("bytes=5-", range);
@@ -633,9 +954,9 @@ public class E2FlowTest {
     }
 
     @Test
-    public void waitingInstallLockReportsReasonCancelsAndTimesOut() throws Exception {
+    public void waitingInstallLockReportsReasonCancelsAndFollowsStepProgress() throws Exception {
         final ReentrantLock lock = new ReentrantLock();
-        lock.lock(); // held by another thread
+        lock.lock();
         final AtomicBoolean waited = new AtomicBoolean();
         final AtomicBoolean cancelled = new AtomicBoolean();
 
@@ -648,7 +969,6 @@ public class E2FlowTest {
         });
         canceler.start();
 
-        // Run waiter on another thread because lock is held by current thread.
         final AtomicBoolean acquired = new AtomicBoolean(true);
         Thread waiter = new Thread(() -> acquired.set(Account.acquireInstallLock(
                 lock, 10_000L, 20L, cancelled::get, System::currentTimeMillis, () -> waited.set(true))));
@@ -658,14 +978,28 @@ public class E2FlowTest {
         assertTrue(waited.get());
         assertFalse(acquired.get());
 
-        // Timeout case.
+        // Bounded step keeps waiter alive past idle window; stalls after step deadline + idle window.
+        assertEquals(1_000L, Account.effectiveInstallLockProgress(1_000L, 500L, 2_000L));
+        assertEquals(2_000L, Account.effectiveInstallLockProgress(2_500L, 500L, 2_000L));
+        assertEquals(2_600L, Account.effectiveInstallLockProgress(2_700L, 2_600L, 2_000L));
+
         final AtomicLong fakeClock = new AtomicLong(0L);
+        final AtomicLong progress = new AtomicLong(0L);
         final AtomicBoolean timedOutAcquired = new AtomicBoolean(true);
-        Thread timeoutWaiter = new Thread(() -> timedOutAcquired.set(Account.acquireInstallLock(
-                lock, 50L, 15L, () -> false, () -> fakeClock.addAndGet(30L), null)));
-        timeoutWaiter.start();
-        timeoutWaiter.join(2000L);
+        Thread progressWaiter = new Thread(() -> timedOutAcquired.set(Account.acquireInstallLock(
+                lock, 50L, 10L, () -> false,
+                () -> {
+                    long t = fakeClock.addAndGet(30L);
+                    return t;
+                },
+                () -> Account.effectiveInstallLockProgress(fakeClock.get(), progress.get(), 150L),
+                null)));
+        progressWaiter.start();
+        progressWaiter.join(2000L);
         assertFalse(timedOutAcquired.get());
+        // Must have stayed alive past the 50 ms idle timeout until after the 150 ms step deadline.
+        assertTrue("Expected wait past step deadline + idle timeout, got " + fakeClock.get(),
+                fakeClock.get() >= 200L);
         lock.unlock();
     }
 }

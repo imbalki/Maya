@@ -916,11 +916,27 @@ final class Account {
             new java.util.concurrent.locks.ReentrantLock();
     static volatile String installLockOwner = "";
     static volatile long installLockProgressMs;
+    static volatile long installLockStepDeadlineMs;
     private static volatile boolean installCancelled;
 
     /** Signals the lock holder made forward progress so waiting installers reset their idle timer. */
     static void touchInstallLock() {
         installLockProgressMs = System.currentTimeMillis();
+    }
+
+    /**
+     * Signals the lock holder entered a bounded step with timeout {@code stepTimeoutMs}.
+     * Waiters will not time out prematurely while the holder is inside that bounded step.
+     */
+    static void noteInstallStep(long stepTimeoutMs) {
+        long now = System.currentTimeMillis();
+        installLockProgressMs = now;
+        installLockStepDeadlineMs = now + Math.max(0L, stepTimeoutMs);
+    }
+
+    /** Current effective progress timestamp (advances while inside a bounded step, freezes after). */
+    static long effectiveInstallLockProgress(long nowMs, long progressMs, long stepDeadlineMs) {
+        return Math.max(progressMs, Math.min(nowMs, stepDeadlineMs));
     }
 
     /** Cancels a waiting {@link #install(Context)} call (Finding 10). */
@@ -976,7 +992,10 @@ final class Account {
     static boolean acquireInstallLock(String who, long maxIdleMs, Linux.CancelCheck cancel,
                                       java.util.function.Consumer<String> onWaiting) {
         boolean got = acquireInstallLock(INSTALL_LOCK, maxIdleMs, 250L, cancel,
-                System::currentTimeMillis, () -> installLockProgressMs, () -> {
+                System::currentTimeMillis,
+                () -> effectiveInstallLockProgress(System.currentTimeMillis(),
+                        installLockProgressMs, installLockStepDeadlineMs),
+                () -> {
                     if (onWaiting != null) {
                         String other = installLockOwner;
                         String reason = other == null || other.isEmpty()
@@ -988,12 +1007,14 @@ final class Account {
         if (got) {
             installLockOwner = who == null ? "" : who;
             touchInstallLock();
+            installLockStepDeadlineMs = 0L;
         }
         return got;
     }
 
     static void releaseInstallLock() {
         installLockOwner = "";
+        installLockStepDeadlineMs = 0L;
         if (INSTALL_LOCK.isHeldByCurrentThread()) {
             INSTALL_LOCK.unlock();
         }
@@ -1027,11 +1048,11 @@ final class Account {
                     throw new IOException("Timed out waiting for another setup to finish. Try again.");
                 }
                 { // held for the ENTIRE install including OC_REMOVE and npm install
-                    touchInstallLock();
+                    noteInstallStep(Linux.MAX_DOWNLOAD_MS);
                     set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
                     Linux.install(app);
                     Helper.sync(app); // (also points apk and npm at the chosen download server, see Mirrors)
-                    touchInstallLock();
+                    noteInstallStep(1200_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_installing_tools));
                     String toolsOut = Linux.exec(app, Linux.apk(240) + "update -q && " + Linux.apk(240) + "add -q bash curl jq libgcc libstdc++ ripgrep git "
                             + "ca-certificates procps coreutils findutils"
@@ -1042,17 +1063,20 @@ final class Account {
                             + " && echo TOOLS_OK", 1200);
                     if (!toolsOut.contains("TOOLS_OK")) throw new IOException(Linux.lockNote(app, tail(toolsOut)));
                     if (claude()) {
+                    noteInstallStep(1800_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading_claude));
                     String o = Linux.exec(app, "curl -fsSL https://claude.ai/install.sh -o /tmp/install.sh && bash /tmp/install.sh"
                             + " && /root/.local/bin/claude --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (agy()) {
+                    noteInstallStep(1800_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // Google's installer picks the Alpine (musl) build and puts agy in ~/.local/bin
                     String o = Linux.exec(app, "curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh"
                             + " && bash /tmp/agy-install.sh 2>&1 | tail -5 && " + AGY_BIN + " --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (grok()) {
+                    noteInstallStep(1800_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // xAI's installer fetches one static binary (it runs on Alpine as it is) into ~/.grok/bin and links it
                     // in ~/.local/bin, but only when that folder exists already; otherwise it links in /usr/local/bin.
@@ -1065,12 +1089,14 @@ final class Account {
                             + " && " + GROK_BIN + " --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (pi()) {
+                    noteInstallStep(1800_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // as Pi's own guide says for npm: it needs no install scripts
                     String o = Linux.exec(app, "npm install -g --ignore-scripts " + PI_PACKAGE + " >/tmp/npm.log 2>&1;"
                             + " tail -5 /tmp/npm.log; PI_SKIP_VERSION_CHECK=1 pi --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (vibe()) {
+                    noteInstallStep(2400_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // Maya's script (linux/maya-vibe): Vibe's glibc build on Alpine, in a folder of its own
                     String o = Linux.exec(app, "mkdir -p /root/.local/bin && /root/bin/maya-vibe --maya-install"
@@ -1078,6 +1104,7 @@ final class Account {
                             + " --version && echo AGENT_OK", 2400);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (hermes()) {
+                    noteInstallStep(3600_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // Maya's script (linux/maya-hermes): Hermes's release and its packages, in a folder of its own
                     String o = Linux.exec(app, "mkdir -p /root/.local/bin; o=$(/root/bin/maya-hermes --maya-install 2>&1);"
@@ -1085,6 +1112,7 @@ final class Account {
                             + " --version && echo AGENT_OK", 3600);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (muse()) {
+                    noteInstallStep(2400_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // Meta's installer puts its launcher and the binary it downloads (static, so it runs on Alpine as it
                     // is) in one folder: a folder of its own here (the Storage page measures it), its launcher linked in
@@ -1095,6 +1123,7 @@ final class Account {
                             + " && MUSE_NO_AUTO_UPDATE=1 " + MUSE_BIN + " --version && echo AGENT_OK", 2400);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (copilot()) {
+                    noteInstallStep(1800_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // npm @github/copilot, always a fresh install (COPILOT_REMOVE), then unpacked (COPILOT_UNPACK)
                     String o = Linux.exec(app, COPILOT_REMOVE + " npm install -g @github/copilot >/tmp/npm.log 2>&1;"
@@ -1102,7 +1131,7 @@ final class Account {
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (opencode()) {
                     // Invalidate READY BEFORE removing or reinstalling OpenCode.
-                    touchInstallLock();
+                    noteInstallStep(1800_000L);
                     EarlyDownload.invalidateReady(app);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // OpenCode 2 (npm @opencode/cli), always a fresh install (OC_REMOVE)
@@ -1113,6 +1142,7 @@ final class Account {
                         throw new IOException("Node.js or OpenCode did not start after installing. Try again.");
                     }
                 } else {
+                    noteInstallStep(1800_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     String o = Linux.exec(app, "npm install -g @openai/codex >/tmp/npm.log 2>&1; tail -5 /tmp/npm.log;"
                             + " codex --version && echo AGENT_OK", 1800);
