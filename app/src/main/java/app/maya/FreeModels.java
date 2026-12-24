@@ -1802,7 +1802,7 @@ final class FreeModels {
                 List<String> ids = liveIds(app);
                 long now = System.currentTimeMillis();
                 if (shouldRefreshEarly(snap, ids, now)) {
-                    Models.refreshNow(app, null);
+                    Models.refreshNow(app, (Runnable) null);
                     if (cachedState != CatalogState.VERIFIED_FRESH || cachedCatalogue.isEmpty()
                             || now - cachedCheckedAt >= CATALOGUE_PROACTIVE_AGE_MS) {
                         fetchAndSaveCatalogue(app);
