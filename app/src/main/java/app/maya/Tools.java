@@ -2525,8 +2525,10 @@ final class Tools {
     private static final String SCREEN_CHANGED_SWIPE =
             "Not swiped: the screen changed while Maya was asking. Call read_screen and do the step again.";
 
-    private ScreenDecision.Judged judgedOf(AccessibilityNodeInfo n, boolean enter) {
-        if (n == null) return new ScreenDecision.Judged("", ScreenDecision.Outcome.SILENT, false, false);
+    private ScreenDecision.Bound boundOf(AccessibilityNodeInfo n, boolean enter) {
+        if (n == null) {
+            return ScreenDecision.Bound.of(null, null, "", "", "", "", "");
+        }
         List<String> labels = new ArrayList<>();
         if (!enter) addLabels(labels, n);
         else {
@@ -2538,21 +2540,30 @@ final class Tools {
         boolean slider = !enter && isSliderControl(n);
         boolean lookingUp = enter && Guard.searchField(n) && !inWeb(n) && !Guard.browser(svc, pkg);
         boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+        boolean browser = Guard.browser(svc, pkg) || inWeb(n);
         ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp);
         ScreenDecision.Screen scr = screenFor(n, ctl, shop);
-        ScreenDecision.Outcome o = ScreenDecision.decide(ctl, scr);
-        return new ScreenDecision.Judged(sameButton(n), o, scr.paymentSigns, scr.checkoutPage, scr.deleteSigns,
-                ScreenDecision.deleteAsk(ctl, scr), scr.cutShort, scr.place);
+        String people = "", draft = "", posted = "";
+        if (shop || browser || ScreenDecision.canCommit(ctl) || ScreenDecision.paysBuysPlaces(ctl)) {
+            String who = titleOnScreen();
+            String mail = singleMailTo();
+            people = mail != null && !mail.isEmpty() ? mail : (who == null ? "" : who);
+            String d = focusedDraft();
+            draft = d == null ? "" : d;
+            String title = windowTitle();
+            posted = title == null ? "" : title;
+        }
+        return ScreenDecision.Bound.of(ctl, scr, sameButton(n), pkg == null ? "" : pkg, people, draft, posted);
     }
 
     /**
-     * After a card, reviewer, countdown or slow read: fetch the control and screen again, compare with what
-     * was judged, and run the payment decision on what is there now. If it changed, do not press.
+     * Right before every press: fetch the control, people, draft, place and safety facts again and
+     * compare with the bound approval. If they changed, do not press. A slow read counts as a wait.
      * When the aimed-at element moved, {@code xy} is updated to its new centre.
      */
     private String lookAgainBeforePress(AccessibilityNodeInfo n, AccessibilityNodeInfo hit, int[] xy, boolean enter,
-                                        ScreenDecision.Judged judged, String changed) throws InterruptedException {
-        if (!CARD_SHOWN.get() && !WAITED.get()) return null;
+                                        ScreenDecision.Bound judged, String changed) throws InterruptedException {
+        if (judged == null) return null;
         if (CARD_SHOWN.get()) Thread.sleep(300);
         AccessibilityNodeInfo now;
         if (n != null) {
@@ -2573,10 +2584,8 @@ final class Tools {
             if (now != null && Guard.offLimits(svc, now)) now = hit;
             if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
         }
-        ScreenDecision.Judged fresh = judgedOf(now != null ? now : hit, enter);
-        if (fresh.pay == ScreenDecision.Outcome.PERSON || fresh.deleteAsk) return changed;
-        if (!ScreenDecision.stillTheSame(judged, fresh)) return changed;
-        return null;
+        ScreenDecision.Bound fresh = boundOf(now != null ? now : hit, enter);
+        return ScreenDecision.refuseIfChanged(judged, fresh, changed);
     }
 
     private String tap(JSONObject a, boolean longPress) throws Exception {
@@ -2590,7 +2599,7 @@ final class Tools {
             if (!n.isVisibleToUser() || r.isEmpty()) {
                 CARD_SHOWN.set(false);
                 WAITED.set(false);
-                ScreenDecision.Judged judged = judgedOf(n, false);
+                ScreenDecision.Bound judged = boundOf(n, false);
                 String blocked = guard(n, n);
                 if (blocked != null) return blocked;
                 String again = lookAgainBeforePress(n, n, new int[]{x, y}, false, judged, SCREEN_CHANGED_TAP);
@@ -2616,7 +2625,7 @@ final class Tools {
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
         CARD_SHOWN.set(false);
         WAITED.set(false);
-        ScreenDecision.Judged judged = judgedOf(n != null ? n : hit, false);
+        ScreenDecision.Bound judged = boundOf(n != null ? n : hit, false);
         String blocked = guard(n, hit);
         if (blocked != null) return blocked;
         int[] xy = {x, y};
@@ -3002,7 +3011,7 @@ final class Tools {
                     str(field.getPackageName()), web || Guard.browser(svc, field.getPackageName()));
             CARD_SHOWN.set(false);
             WAITED.set(false);
-            ScreenDecision.Judged judged = lookingUp ? null : judgedOf(target, true);
+            ScreenDecision.Bound judged = lookingUp ? null : boundOf(target, true);
             String gate = lookingUp ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
             if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
             String blocked = search || gate != null ? null
@@ -3093,7 +3102,7 @@ final class Tools {
         CARD_SHOWN.set(false);
         WAITED.set(false);
         AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
-        ScreenDecision.Judged judged = judgedOf(at, false);
+        ScreenDecision.Bound judged = boundOf(at, false);
         String blocked = guardStroke(ws, n, xy);
         if (blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
         if (blocked != null) return blocked;
@@ -3120,7 +3129,7 @@ final class Tools {
         CARD_SHOWN.set(false);
         WAITED.set(false);
         AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
-        ScreenDecision.Judged judged = judgedOf(at, false);
+        ScreenDecision.Bound judged = boundOf(at, false);
         String blocked;
         if (tap) {
             blocked = guard(null, at);

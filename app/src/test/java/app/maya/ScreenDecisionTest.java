@@ -457,6 +457,42 @@ public class ScreenDecisionTest {
         assertFalse(ScreenDecision.stillTheSame(a, draftChanged));
         assertFalse(ScreenDecision.stillTheSame(a, placeChanged));
         assertFalse(ScreenDecision.stillTheSame(a, controlChanged));
+        String changed = "changed";
+        assertNull(ScreenDecision.refuseIfChanged(a, a, changed));
+        assertEquals(changed, ScreenDecision.refuseIfChanged(a, controlChanged, changed));
+        assertEquals(changed, ScreenDecision.refuseIfChanged(a, personChanged, changed));
+        assertEquals(changed, ScreenDecision.refuseIfChanged(a, draftChanged, changed));
+        assertEquals(changed, ScreenDecision.refuseIfChanged(a, placeChanged, changed));
+    }
+
+    @Test
+    public void eachPressPathStopsWhenControlPersonDraftOrPlaceChanged() {
+        String tap = "Not tapped: the screen changed";
+        String enter = "Not sent: the screen changed";
+        String swipe = "Not swiped: the screen changed";
+        String browser = BrowserTools.PAGE_CHANGED;
+        ScreenDecision.Bound same = new ScreenDecision.Bound("app|Send", "app", "Asha", "hi",
+                "chat", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        ScreenDecision.Bound control = new ScreenDecision.Bound("app|Pay", "app", "Asha", "hi",
+                "chat", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        ScreenDecision.Bound person = new ScreenDecision.Bound("app|Send", "app", "Ravi", "hi",
+                "chat", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        ScreenDecision.Bound draft = new ScreenDecision.Bound("app|Send", "app", "Asha", "bye",
+                "chat", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        ScreenDecision.Bound place = new ScreenDecision.Bound("app|Send", "app", "Asha", "hi",
+                "checkout", ScreenDecision.Place.PAYING, ScreenDecision.Outcome.PERSON,
+                true, true, false, false, false, true, true);
+        for (String path : Arrays.asList(tap, enter, swipe, browser)) {
+            assertNull(path, ScreenDecision.refuseIfChanged(same, same, path));
+            assertEquals(path, ScreenDecision.refuseIfChanged(same, control, path));
+            assertEquals(path, ScreenDecision.refuseIfChanged(same, person, path));
+            assertEquals(path, ScreenDecision.refuseIfChanged(same, draft, path));
+            assertEquals(path, ScreenDecision.refuseIfChanged(same, place, path));
+        }
     }
 
     private static int stop(String words, ScreenDecision.Screen s) {

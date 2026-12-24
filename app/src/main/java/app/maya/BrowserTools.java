@@ -260,6 +260,7 @@ final class BrowserTools {
         kept = keepWithPage(kept, label, t.optString("ids", ""), page);
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
+        ScreenDecision.Bound bound = boundOf(t, page, pageUrl, t.optString("draft", ""));
         if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),
                 Guard.listed(svc, "ask", label, null), risky != null)) {
             String name = label.isEmpty() ? (risky != null ? risky : keptName(kept)) : label;
@@ -270,17 +271,21 @@ final class BrowserTools {
             approved = true;
             approvedKept = kept;
         }
+        String againNow = lookAgainBrowser(key, ref, bound);
+        if (againNow != null) return againNow;
         step(key, label.isEmpty() ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, label));
         Browser.eval(key, "__maya.armClick(" + ref + ")");
         Browser.click(key, t.getDouble("x"), t.getDouble("y"));
         Thread.sleep(500);
-        String dialog = pendingDialog(key, approved, approvedKept, page), again = "";
+        String dialog = pendingDialog(key, approved, approvedKept, bound), again = "";
         if (dialog == null && lostClick(key, before)) {
             // the page re-drew under the pointer (a text box losing its focus re-renders the form), so the item never
             // got the click: once more where it is now (drawn again as a new element, it's the one with the same role
             // and label), unless it changed (disabled, busy, gone or covered)
             Browser.eval(key, "__maya.adopt(" + ref + ", " + JSONObject.quote(t.optString("role")) + ", " + JSONObject.quote(label) + ")");
+            againNow = lookAgainBrowser(key, ref, bound);
+            if (againNow != null) return againNow;
             Object o2 = Browser.eval(key, "__maya.target(" + ref + ")");
             JSONObject t2 = o2 instanceof JSONObject ? (JSONObject) o2 : null;
             if (t2 != null && !t2.optBoolean("missing") && !t2.optBoolean("disabled")
@@ -288,7 +293,7 @@ final class BrowserTools {
                 Browser.eval(key, "__maya.armClick(" + ref + ")");
                 Browser.click(key, t2.getDouble("x"), t2.getDouble("y"));
                 Thread.sleep(500);
-                dialog = pendingDialog(key, approved, approvedKept, page);
+                dialog = pendingDialog(key, approved, approvedKept, bound);
                 again = dialog == null && lostClick(key, before)
                         ? " The tap didn't reach it, twice (the page moved under it); take a browser_screenshot to see why."
                         : " (The first tap didn't reach it, as the page moved under it, so Maya tapped once more.)";
@@ -366,6 +371,14 @@ final class BrowserTools {
         boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
+        JSONObject enterCtl = new JSONObject();
+        try {
+            enterCtl.put("label", sendLabel);
+            enterCtl.put("ids", f.optString("ids", ""));
+            enterCtl.put("submits", true);
+        } catch (JSONException ignored) {
+        }
+        ScreenDecision.Bound bound = boundOf(enterCtl, page, pageUrl, text);
         if (kept != null) {
             String blocked = approve("Press Enter to " + enterWhat(kept),
                     svc.getString(R.string.browser_card_enter, host(key)), text, false, true,
@@ -379,9 +392,11 @@ final class BrowserTools {
             if (blocked != null) return result + " Not sent: " + blocked;
             approved = true;
         }
+        String againEnter = lookAgainEnter(key, ref, enterCtl, f, text, bound);
+        if (againEnter != null) return result + " " + againEnter;
         Browser.key(key, "Enter");
         Thread.sleep(500);
-        String dialog = pendingDialog(key, approved, approvedKept, page);
+        String dialog = pendingDialog(key, approved, approvedKept, bound);
         if (dialog == null) Browser.settle(key, 10_000);
         return after(key, result + " Pressed Enter.", before) + (dialog == null ? "" : "\n" + dialog);
     }
@@ -522,11 +537,11 @@ final class BrowserTools {
      * approved. What happened, or null for none.
      */
     private String pendingDialog(String key, boolean approved) throws Exception {
-        return pendingDialog(key, approved, null, pageOf(key));
+        return pendingDialog(key, approved, null, null);
     }
 
     private String pendingDialog(String key, boolean approved, SafetyMode.Kept approvedKept,
-                                 ScreenDecision.Screen page) throws Exception {
+                                 ScreenDecision.Bound bound) throws Exception {
         JSONObject d = Browser.dialog(key);
         if (d == null) return null;
         String type = d.optString("type"), msg = ChatHub.clip(d.optString("message", ""), 300);
@@ -553,7 +568,18 @@ final class BrowserTools {
             Browser.answerDialog(key, false);
             return "The page asked for text in a dialog (“" + msg + "”); Maya cancelled it. Ask the user if it's needed.";
         }
-        ScreenDecision.Screen on = page != null ? page : pageOf(key);
+        String[] nowPage = Browser.page(key);
+        String pageUrl = nowPage == null ? "" : nowPage[0];
+        String pageTitle = nowPage == null ? "" : nowPage[1];
+        ScreenDecision.Screen on = pageScreen(key, -1, pageTitle, pageUrl, "", false, false);
+        if (bound != null) {
+            ScreenDecision.Bound fresh = boundOf(new JSONObject(), on, pageUrl, bound.draft);
+            String changed = ScreenDecision.refuseIfChanged(bound, fresh, PAGE_CHANGED);
+            if (changed != null && (on.place == ScreenDecision.Place.PAYING || on.payCoherent
+                    || ScreenDecision.paymentDialog(msg, on))) {
+                approved = false;
+            }
+        }
         SafetyMode.Kept dialogKept = SafetyMode.keptDialog(msg);
         // A confirm on a checkout or payment page is cancelled and handed to the person. An earlier
         // approval of something else never answers it.
@@ -617,6 +643,47 @@ final class BrowserTools {
         if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) return SafetyMode.Kept.PAY;
         if (ScreenDecision.deleteAsk(ctl, page)) return SafetyMode.Kept.DELETE;
         return kept;
+    }
+
+    static final String PAGE_CHANGED =
+            "Not tapped: the page changed while Maya was asking, so this tap would land on something else. "
+                    + "Call browser_read and do the step again (Maya asks again if it needs to).";
+
+    static ScreenDecision.Bound boundOf(JSONObject t, ScreenDecision.Screen page, String pageUrl, String draft) {
+        String label = t == null ? "" : t.optString("label", "");
+        String ids = t == null ? "" : t.optString("ids", "");
+        boolean enter = t != null && t.optBoolean("submits");
+        ScreenDecision.Control ctl = ScreenDecision.control(label, ids, enter ? "enter" : "button", false, false, enter);
+        String people = t == null ? "" : t.optString("to", "");
+        String d = draft == null ? "" : draft;
+        return ScreenDecision.Bound.of(ctl, page, ScreenDecision.buttonKey(pageUrl, label),
+                pageUrl == null ? "" : pageUrl, people, d, pageUrl == null ? "" : pageUrl);
+    }
+
+    private String lookAgainBrowser(String key, int ref, ScreenDecision.Bound bound) throws Exception {
+        if (bound == null) return null;
+        Object o = Browser.eval(key, "__maya.target(" + ref + ")");
+        if (!(o instanceof JSONObject) || ((JSONObject) o).optBoolean("missing")) return PAGE_CHANGED;
+        JSONObject t = (JSONObject) o;
+        String[] now = Browser.page(key);
+        String pageUrl = now == null ? "" : now[0];
+        String pageTitle = now == null ? "" : now[1];
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, t.optString("form", ""),
+                t.optBoolean("payForm"), t.optBoolean("deleteForm"));
+        ScreenDecision.Bound fresh = boundOf(t, page, pageUrl, t.optString("draft", bound.draft));
+        return ScreenDecision.refuseIfChanged(bound, fresh, PAGE_CHANGED);
+    }
+
+    private String lookAgainEnter(String key, int ref, JSONObject enterCtl, JSONObject f, String draft,
+                                  ScreenDecision.Bound bound) throws Exception {
+        if (bound == null) return null;
+        String[] now = Browser.page(key);
+        String pageUrl = now == null ? "" : now[0];
+        String pageTitle = now == null ? "" : now[1];
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, f.optString("form", ""),
+                f.optBoolean("payForm"), f.optBoolean("deleteForm"));
+        ScreenDecision.Bound fresh = boundOf(enterCtl, page, pageUrl, draft);
+        return ScreenDecision.refuseIfChanged(bound, fresh, PAGE_CHANGED);
     }
 
     private ScreenDecision.Screen pageOf(String key) {

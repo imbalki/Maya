@@ -132,6 +132,25 @@ final class ScreenDecision {
                     j.deleteSigns, j.deleteAsk, j.cutShort, payCoherent, priceNear);
         }
 
+        /** Built at the moment the card is made, from this control and screen. */
+        static Bound of(Control ctl, Screen s, String button, String app, String people, String draft, String posted) {
+            if (ctl == null && s == null) {
+                return new Bound(button, app, people, draft, posted, Place.ORDINARY, Outcome.SILENT, false, false,
+                        false, false, false, false, false);
+            }
+            Outcome o = decide(ctl, s);
+            boolean del = deleteAsk(ctl, s);
+            Place place = s == null ? Place.ORDINARY : s.place;
+            boolean pay = s != null && s.paymentSigns;
+            boolean checkout = s != null && s.checkoutPage;
+            boolean delSigns = s != null && s.deleteSigns;
+            boolean cut = s != null && s.cutShort;
+            boolean coherent = s != null && s.payCoherent;
+            boolean price = s != null && s.priceNear;
+            return new Bound(button, app, people, draft, posted, place, o, pay, checkout, delSigns, del, cut,
+                    coherent, price);
+        }
+
         /** Draft is compared in memory and never appears here. */
         @Override
         public String toString() {
@@ -182,6 +201,17 @@ final class ScreenDecision {
                 && judged.cutShort == now.cutShort
                 && judged.payCoherent == now.payCoherent
                 && judged.priceNear == now.priceNear;
+    }
+
+    /**
+     * Right before a press: any difference, or a paying/delete control now, means do not press.
+     * Used by phone taps, Enter, swipes, both Always taps, and browser first click, retry, Enter and dialogs.
+     */
+    static String refuseIfChanged(Bound judged, Bound now, String changed) {
+        if (judged == null || now == null) return changed;
+        if (now.pay == Outcome.PERSON || now.deleteAsk) return changed;
+        if (!stillTheSame(judged, now)) return changed;
+        return null;
     }
 
     static final class Control {
