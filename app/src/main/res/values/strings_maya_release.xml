@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maya S10: release/update messages and problem-report email strings. -->
+<resources>
+    <!-- Empty until the owner sets the real support address. The email button stays hidden while empty. -->
+    <string name="maya_report_support_email" translatable="false"></string>
+
+    <!-- Check Maya problem report (email only, no GitHub issue or screenshot) -->
+    <string name="maya_check_report_email">Send report by email</string>
+    <string name="maya_check_report_email_title">Review your report</string>
+    <string name="maya_check_report_email_intro">This opens your email app with the report below filled in. Nothing is sent until you tap Send there. Chats, screen contents, contacts, phone numbers, emails, keys, tokens, paths, and accounts are removed.</string>
+    <string name="maya_check_report_email_open">Open email app</string>
+    <string name="maya_check_report_email_subject">Maya problem report (%1$s)</string>
+    <string name="maya_check_report_no_email_app">No email app found on this phone. Copy the report instead.</string>
+    <string name="maya_check_copy_title">Copy report</string>
+
+    <!-- Updates verification messages -->
+    <string name="maya_update_error_checksum">The downloaded update didn\'t match its safety checksum, so it wasn\'t installed.</string>
+    <string name="maya_update_error_signature">This update isn\'t signed with the same Maya key, so it wasn\'t installed.</string>
+    <string name="maya_update_error_bad_source">This update didn\'t come from Maya\'s official release page, so it wasn\'t opened.</string>
+    <string name="maya_update_error_not_stable">This release is a draft or test build and won\'t be offered as an update.</string>
+</resources>

@@ -32,11 +32,11 @@ import static app.maya.Ui.*;
 
 /**
  * Settings → Check Maya: tests each part live (off the main thread, each with a short timeout) and says what's wrong
- * in a sentence, with a button that fixes it or opens the right settings. The report (to copy, or to start a GitHub
- * bug report with) holds versions and results only: never chats, screen text or notifications.
+ * in a sentence, with a button that fixes it or opens the right settings. The report (to copy or email yourself) holds
+ * versions, phone model, Android version, relevant settings and sanitized results only: never chats, screen text,
+ * contact names, phone numbers, email addresses, keys, tokens, file paths with names, or the signed-in account.
  */
 public class CheckActivity extends Screen {
-    private static final String ISSUES = "https://github.com/imbalki/maya/issues/new?template=bug_report.yml";
     /** About what an agent, node and Alpine's packages need to install or update. */
     static final long SPACE_NEEDED = 1024L * 1024 * 1024;
 
@@ -427,13 +427,20 @@ public class CheckActivity extends Screen {
         body.addView(card, full());
         Button copy = button(this, getString(R.string.check_copy), false);
         copy.setOnClickListener(v -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Maya", report()));
-            Toast.makeText(this, R.string.check_copied, Toast.LENGTH_SHORT).show();
+            String cleaned = report();
+            confirmSheet(this, getString(R.string.maya_check_copy_title), cleaned,
+                    getString(R.string.check_copy), false, () -> {
+                        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Maya", cleaned));
+                        Toast.makeText(this, R.string.check_copied, Toast.LENGTH_SHORT).show();
+                    });
         });
         body.addView(copy, topGap(16));
-        Button bug = button(this, getString(R.string.check_report), false);
-        bug.setOnClickListener(v -> reportBug());
-        body.addView(bug, topGap(8));
+        String supportEmail = getString(R.string.maya_report_support_email).trim();
+        if (!supportEmail.isEmpty()) {
+            Button email = button(this, getString(R.string.maya_check_report_email), false);
+            email.setOnClickListener(v -> reportByEmail(supportEmail));
+            body.addView(email, topGap(8));
+        }
     }
 
     private LinearLayout resultRow(Result r) {
@@ -454,62 +461,61 @@ public class CheckActivity extends Screen {
     }
 
     private static String phone() {
-        return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE;
+        return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
     }
 
     private static String maya() {
-        return BuildInfo.VERSION + " (" + (Flavor.FDROID ? "F-Droid" : "GitHub") + ")";
+        return BuildInfo.VERSION + " (" + BuildInfo.VERSION_CODE + ", " + (Flavor.FDROID ? "F-Droid" : "GitHub") + ")";
     }
 
-    /** Agents that are installed, with their versions. */
+    /** Agents that are installed, with their versions only (never account names or emails). */
     private String agents() {
         StringBuilder b = new StringBuilder();
         for (Account a : Account.ALL) {
             if (!SetupState.installed(this, a.agent)) continue;
             if (b.length() > 0) b.append(", ");
             b.append(a.name()).append(a.version.isEmpty() ? "" : " " + a.version)
-                    .append(SetupState.signedIn(this, a.agent) ? "" : " (signed out)");
+                    .append(SetupState.signedIn(this, a.agent) ? " (signed in)" : " (signed out)");
         }
         return b.length() == 0 ? "none" : b.toString();
     }
 
-    /** The checks that failed, one per line ("all OK" when none). */
-    private String failures() {
-        StringBuilder b = new StringBuilder();
-        for (Result r : results) {
-            if (r.ok) continue;
-            b.append("- ").append(r.name).append(": ").append(r.detail == null ? "failed" : r.detail).append('\n');
-        }
-        return b.length() == 0 ? "All checks OK\n" : b.toString();
+    /** Relevant boolean/enum settings only (never keys, tokens, accounts, or user text). */
+    private String settingsSummary() {
+        return "Settings: "
+                + "background=" + (Background.setUp(this) ? "on" : "off")
+                + ", phone_commands=" + (Prefs.phoneShell(this) ? "on" : "off")
+                + ", browser=" + (Prefs.browser(this) ? "on" : "off")
+                + ", voice_engine=" + Prefs.voiceEngine(this)
+                + ", update_notices=" + (Prefs.updateNotices(this) ? "on" : "off");
     }
 
-    /** Plain text, no personal content: versions, the phone, the default agent and the results. */
+    /** Sanitized plain-text report: versions, phone, Android version, relevant settings and results only. */
     private String report() {
         StringBuilder b = new StringBuilder("Maya " + maya() + "\n" + phone() + "\nDefault agent: "
-                + Account.nameOf(Prefs.backend(this)) + "\nAgents: " + agents() + "\n\n");
+                + Account.nameOf(Prefs.backend(this)) + "\nAgents: " + agents() + "\n"
+                + settingsSummary() + "\n\n");
         for (Result r : results) {
             b.append(r.ok ? "OK    " : "FAIL  ").append(r.name).append(r.detail == null ? "" : ": " + r.detail).append('\n');
         }
-        return b.toString();
+        return ReportSanitizer.clean(b.toString());
     }
 
-    /** A new GitHub issue with the form's fields filled in, after showing exactly what goes in them. */
-    private void reportBug() {
-        String extra = "Default agent: " + Account.nameOf(Prefs.backend(this)) + "\nAgents: " + agents()
-                + "\n\nCheck Maya:\n" + failures();
-        String shown = getString(R.string.check_report_text) + "\n\n" + phone() + "\nMaya " + maya() + "\n" + extra;
-        confirmSheet(this, getString(R.string.check_report_title), shown, getString(R.string.check_report_open), false, () -> {
-            Uri u = Uri.parse(ISSUES).buildUpon()
-                    .appendQueryParameter("phone", phone())
-                    .appendQueryParameter("maya", maya())
-                    .appendQueryParameter("agent", Account.nameOf(Prefs.backend(this))) // a dropdown may not take it: in extra too
-                    .appendQueryParameter("extra", extra)
-                    .build();
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, u));
-            } catch (Exception ignored) {
-            }
-        });
+    /** Opens the user's own email app with the full sanitized report after showing every word first. */
+    private void reportByEmail(String supportEmail) {
+        String cleaned = report();
+        String shown = getString(R.string.maya_check_report_email_intro) + "\n\n" + cleaned;
+        confirmSheet(this, getString(R.string.maya_check_report_email_title), shown,
+                getString(R.string.maya_check_report_email_open), false, () -> {
+                    Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(supportEmail)));
+                    intent.putExtra(Intent.EXTRA_SUBJECT, getString(R.string.maya_check_report_email_subject, BuildInfo.VERSION));
+                    intent.putExtra(Intent.EXTRA_TEXT, cleaned);
+                    try {
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        Toast.makeText(this, R.string.maya_check_report_no_email_app, Toast.LENGTH_LONG).show();
+                    }
+                });
     }
 
     private android.view.View divider() {

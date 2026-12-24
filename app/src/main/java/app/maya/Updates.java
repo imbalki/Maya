@@ -21,14 +21,26 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static app.maya.Ui.*;
 
@@ -47,34 +59,106 @@ public final class Updates extends BroadcastReceiver {
     private static final int ID = 3;
     private static final long DAY = 24 * 3600_000L;
 
+    private static final String DOWNLOAD_PREFIX_LOWER = "https://github.com/imbalki/maya/releases/download/";
+    private static final Pattern STABLE_TAG = Pattern.compile("^v?(\\d+\\.\\d+\\.\\d+)$");
+    private static final Pattern SHA256_HEX = Pattern.compile("(?i)(?:sha256:)?([0-9a-f]{64})");
+
     /** The latest release. */
     static final class Release {
-        final String version, notes, apkUrl;
+        final String version, notes, apkUrl, sha256Url, expectedSha256;
 
         Release(String version, String notes, String apkUrl) {
+            this(version, notes, apkUrl, null, null);
+        }
+
+        Release(String version, String notes, String apkUrl, String sha256Url, String expectedSha256) {
             this.version = version;
             this.notes = notes;
             this.apkUrl = apkUrl;
+            this.sha256Url = sha256Url;
+            this.expectedSha256 = expectedSha256;
         }
 
         boolean newer() {
-            return compare(version, BuildInfo.VERSION) > 0;
+            return isStableReleaseTag(version, false, false) && compare(version, BuildInfo.VERSION) > 0;
         }
     }
 
-    /** Asks GitHub (network: call off the main thread). */
+    /** True only for HTTPS download links under this project's official GitHub releases. */
+    static boolean isOfficialDownloadUrl(String url) {
+        if (url == null) return false;
+        String trimmed = url.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith(DOWNLOAD_PREFIX_LOWER)) return false;
+        if (trimmed.contains("..") || trimmed.contains("@") || trimmed.contains("\\")) return false;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char ch = trimmed.charAt(i);
+            if (ch <= 0x20 || ch == 0x7f) return false;
+        }
+        return trimmed.length() > DOWNLOAD_PREFIX_LOWER.length();
+    }
+
+    /** True only for stable release tags (never drafts, prereleases, or alpha/beta/rc/test/dev tags). */
+    static boolean isStableReleaseTag(String tagName, boolean draft, boolean prerelease) {
+        if (draft || prerelease || tagName == null) return false;
+        String trimmed = tagName.trim();
+        return STABLE_TAG.matcher(trimmed).matches();
+    }
+
+    /** Extracts a lowercase 64-hex SHA-256 digest from a checksum file, bare hex, or GitHub digest field. */
+    static String parseSha256(String text) {
+        if (text == null) return null;
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) return null;
+        Matcher m = SHA256_HEX.matcher(trimmed);
+        if (!m.find()) return null;
+        return m.group(1).toLowerCase(Locale.ROOT);
+    }
+
+    /** Constant-time comparison of two 64-hex SHA-256 digests. */
+    static boolean hashesMatch(String expectedHex, String actualHex) {
+        String exp = parseSha256(expectedHex);
+        String act = parseSha256(actualHex);
+        if (exp == null || act == null) return false;
+        return MessageDigest.isEqual(exp.getBytes(StandardCharsets.UTF_8), act.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Fail-closed signer check: both sets must be non-empty and identical. */
+    static boolean signersMatch(Set<String> installedDigests, Set<String> archiveDigests) {
+        if (installedDigests == null || archiveDigests == null) return false;
+        if (installedDigests.isEmpty() || archiveDigests.isEmpty()) return false;
+        return installedDigests.equals(archiveDigests);
+    }
+
+    /** Asks GitHub (network: call off the main thread). Refuses drafts and prereleases. */
     static Release latest() throws Exception {
         JSONObject rel = new JSONObject(get(API));
+        boolean draft = rel.optBoolean("draft", false);
+        boolean prerelease = rel.optBoolean("prerelease", false);
+        String tagName = rel.optString("tag_name");
+        if (!isStableReleaseTag(tagName, draft, prerelease)) {
+            throw new IOException("This release is a draft or test build and won't be offered as an update.");
+        }
         String apk = null;
+        String shaUrl = null;
+        String digest = null;
         JSONArray assets = rel.optJSONArray("assets");
         for (int i = 0; assets != null && i < assets.length(); i++) {
             JSONObject a = assets.getJSONObject(i);
+            String name = a.optString("name");
             String url = a.optString("browser_download_url");
-            if ("maya.apk".equals(a.optString("name")) && url.startsWith(REPO + "/releases/download/")) apk = url;
+            if (!isOfficialDownloadUrl(url)) continue;
+            if ("maya.apk".equals(name)) {
+                apk = url;
+                String rawDigest = a.optString("digest", "");
+                if (!rawDigest.isEmpty()) digest = parseSha256(rawDigest);
+            } else if ("maya.apk.sha256".equals(name)) {
+                shaUrl = url;
+            }
         }
         String notes = rel.optString("body").trim();
         if (notes.length() > 1200) notes = notes.substring(0, 1200) + "…";
-        return new Release(rel.optString("tag_name").replaceFirst("^v", ""), notes, apk);
+        return new Release(tagName.replaceFirst("^v", ""), notes, apk, shaUrl, digest);
     }
 
     /** Result of {@link #install}: the installer is open, or Android's "allow installs" page is (then try again). */
@@ -93,7 +177,17 @@ public final class Updates extends BroadcastReceiver {
 
     /** {@link #install(Context, Release)}; with user, what went wrong is in the user's language (for the sheet). */
     private static String install(Context c, Release r, boolean user) {
-        if (r.apkUrl == null) return user ? c.getString(R.string.update_error_no_apk) : "The release has no maya.apk yet.";
+        if (r == null || r.apkUrl == null) {
+            return user ? c.getString(R.string.update_error_no_apk) : "The release has no maya.apk yet.";
+        }
+        if (!isOfficialDownloadUrl(r.apkUrl)) {
+            return user ? c.getString(R.string.maya_update_error_bad_source)
+                    : "This update didn't come from Maya's official release page, so it wasn't opened.";
+        }
+        if (!isStableReleaseTag(r.version, false, false)) {
+            return user ? c.getString(R.string.maya_update_error_not_stable)
+                    : "This release is a draft or test build and won't be offered as an update.";
+        }
         File out = FilesProvider.apkFile(c);
         try {
             HttpURLConnection h = (HttpURLConnection) new URL(r.apkUrl).openConnection();
@@ -105,13 +199,41 @@ public final class Updates extends BroadcastReceiver {
                 h.disconnect();
             }
         } catch (IOException e) {
+            safeDelete(out);
             return user ? c.getString(R.string.update_error_download, e.getMessage())
                     : "The download failed (" + e.getMessage() + ").";
         }
-        android.content.pm.PackageInfo pi = c.getPackageManager().getPackageArchiveInfo(out.getPath(), 0);
+        // Check SHA-256 whenever the release provides one (via asset digest or maya.apk.sha256).
+        if (r.expectedSha256 != null || r.sha256Url != null) {
+            String expected = r.expectedSha256;
+            if (expected == null && isOfficialDownloadUrl(r.sha256Url)) {
+                try {
+                    expected = parseSha256(get(r.sha256Url));
+                } catch (IOException e) {
+                    expected = null;
+                }
+            }
+            String actual = sha256Hex(out);
+            if (!hashesMatch(expected, actual)) {
+                safeDelete(out);
+                return user ? c.getString(R.string.maya_update_error_checksum)
+                        : "The downloaded update didn't match its safety checksum, so it wasn't installed.";
+            }
+        }
+        PackageManager pm = c.getPackageManager();
+        PackageInfo pi = pm.getPackageArchiveInfo(out.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
         if (pi == null || !c.getPackageName().equals(pi.packageName) || pi.getLongVersionCode() <= BuildInfo.VERSION_CODE) {
+            safeDelete(out);
             return user ? c.getString(R.string.update_error_not_newer)
                     : "The downloaded file isn't a newer Maya, so it wasn't opened.";
+        }
+        // Refuse anything not signed with the exact same key before opening the installer or helper.
+        Set<String> installed = signerDigests(installedPackageInfo(pm, c.getPackageName()));
+        Set<String> archive = signerDigests(pi);
+        if (!signersMatch(installed, archive)) {
+            safeDelete(out);
+            return user ? c.getString(R.string.maya_update_error_signature)
+                    : "This update isn't signed with the same Maya key, so it wasn't installed.";
         }
         // the user's own tap on Update, and they chose installs without Android's dialog: the helper installs it and
         // opens Maya again. That only comes back when it didn't install; Android's installer is then the way, as ever.
@@ -292,6 +414,63 @@ public final class Updates extends BroadcastReceiver {
         } finally {
             h.disconnect();
         }
+    }
+
+    private static void safeDelete(File f) {
+        if (f != null && f.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+    }
+
+    private static PackageInfo installedPackageInfo(PackageManager pm, String pkg) {
+        try {
+            return pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Set<String> signerDigests(PackageInfo info) {
+        Set<String> out = new HashSet<>();
+        if (info == null) return out;
+        SigningInfo si = info.signingInfo;
+        if (si == null) return out;
+        Signature[] sigs = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+        if (sigs == null) return out;
+        for (Signature sig : sigs) {
+            if (sig == null) continue;
+            String hex = sha256Hex(sig.toByteArray());
+            if (hex != null) out.add(hex);
+        }
+        return out;
+    }
+
+    static String sha256Hex(File f) {
+        if (f == null || !f.isFile()) return null;
+        try (InputStream in = new FileInputStream(f)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            return toHex(md.digest());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            return toHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String toHex(byte[] digest) {
+        StringBuilder sb = new StringBuilder(digest.length * 2);
+        for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b));
+        return sb.toString();
     }
 
     static void copy(InputStream in, OutputStream o) throws IOException {

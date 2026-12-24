@@ -1,0 +1,158 @@
+package app.maya;
+
+import org.junit.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.xml.parsers.DocumentBuilderFactory;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/** Pure JVM checks for S10 release workflow rules, Updates verification, manifest entries and empty support email. */
+public class S10ReleaseTest {
+    private static final String ANDROID = "http://schemas.android.com/apk/res/android";
+
+    private static File repoFile(String relative) {
+        File f = new File(relative);
+        if (f.isFile()) return f;
+        File parent = new File("../" + relative);
+        assertTrue("File not found: " + relative, parent.isFile());
+        return parent;
+    }
+
+    private static Document parseXml(File file) throws Exception {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setExpandEntityReferences(false);
+        return factory.newDocumentBuilder().parse(file);
+    }
+
+    @Test
+    public void officialDownloadUrlRejectsOtherReposAndHttp() {
+        assertTrue(Updates.isOfficialDownloadUrl("https://github.com/imbalki/maya/releases/download/v2.9.2/maya.apk"));
+        assertTrue(Updates.isOfficialDownloadUrl("https://github.com/imbalki/Maya/releases/download/v2.9.2/maya.apk.sha256"));
+        assertFalse(Updates.isOfficialDownloadUrl("http://github.com/imbalki/maya/releases/download/v2.9.2/maya.apk"));
+        assertFalse(Updates.isOfficialDownloadUrl("https://github.com/other/maya/releases/download/v2.9.2/maya.apk"));
+        assertFalse(Updates.isOfficialDownloadUrl("https://evil.example/https://github.com/imbalki/maya/releases/download/v1/maya.apk"));
+        assertFalse(Updates.isOfficialDownloadUrl("https://github.com/imbalki/maya/releases/download/../v2.9.2/maya.apk"));
+        assertFalse(Updates.isOfficialDownloadUrl("https://user@github.com/imbalki/maya/releases/download/v2.9.2/maya.apk"));
+        assertFalse(Updates.isOfficialDownloadUrl(null));
+    }
+
+    @Test
+    public void stableReleaseTagRejectsDraftPrereleaseAndTestTags() {
+        assertTrue(Updates.isStableReleaseTag("v2.9.2", false, false));
+        assertTrue(Updates.isStableReleaseTag("2.9.2", false, false));
+        assertFalse(Updates.isStableReleaseTag("v2.9.2", true, false));
+        assertFalse(Updates.isStableReleaseTag("v2.9.2", false, true));
+        assertFalse(Updates.isStableReleaseTag("v2.9.2-alpha1", false, false));
+        assertFalse(Updates.isStableReleaseTag("v2.9.2-beta", false, false));
+        assertFalse(Updates.isStableReleaseTag("v2.9.2-rc1", false, false));
+        assertFalse(Updates.isStableReleaseTag("v2.9.2-test", false, false));
+        assertFalse(Updates.isStableReleaseTag("", false, false));
+        assertFalse(Updates.isStableReleaseTag(null, false, false));
+    }
+
+    @Test
+    public void sha256ParsingAndMatchingAreStrict() {
+        String hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assertEquals(hex, Updates.parseSha256(hex));
+        assertEquals(hex, Updates.parseSha256(hex.toUpperCase() + "  maya.apk\n"));
+        assertEquals(hex, Updates.parseSha256("sha256:" + hex));
+        assertNull(Updates.parseSha256("not-a-hash"));
+        assertNull(Updates.parseSha256("0123456789abcdef"));
+        assertTrue(Updates.hashesMatch("sha256:" + hex.toUpperCase(), hex));
+        assertFalse(Updates.hashesMatch(hex, "f" + hex.substring(1)));
+        assertFalse(Updates.hashesMatch(null, hex));
+    }
+
+    @Test
+    public void signerCheckFailsClosedOnMismatchOrMissing() {
+        Set<String> s1 = new HashSet<>(Collections.singletonList("aaa"));
+        Set<String> s1Copy = new HashSet<>(Collections.singletonList("aaa"));
+        Set<String> s2 = new HashSet<>(Collections.singletonList("bbb"));
+        Set<String> both = new HashSet<>(Arrays.asList("aaa", "bbb"));
+        assertTrue(Updates.signersMatch(s1, s1Copy));
+        assertFalse(Updates.signersMatch(s1, s2));
+        assertFalse(Updates.signersMatch(s1, both));
+        assertFalse(Updates.signersMatch(Collections.<String>emptySet(), s1));
+        assertFalse(Updates.signersMatch(s1, Collections.<String>emptySet()));
+        assertFalse(Updates.signersMatch(null, s1));
+    }
+
+    @Test
+    public void manifestRegistersLookAndColoursAsNotExported() throws Exception {
+        Document doc = parseXml(repoFile("app/src/main/AndroidManifest.xml"));
+        Map<String, String> activities = new HashMap<>();
+        NodeList nodes = doc.getElementsByTagName("activity");
+        for (int i = 0; i < nodes.getLength(); i++) {
+            Element el = (Element) nodes.item(i);
+            activities.put(el.getAttributeNS(ANDROID, "name"), el.getAttributeNS(ANDROID, "exported"));
+        }
+        assertEquals("false", activities.get(".MayaLookActivity"));
+        assertEquals("false", activities.get(".MayaColoursActivity"));
+    }
+
+    @Test
+    public void supportEmailStringIsPresentAndEmptyUntilOwnerSetsIt() throws Exception {
+        Document doc = parseXml(repoFile("app/src/main/res/values/strings_maya_release.xml"));
+        NodeList nodes = doc.getElementsByTagName("string");
+        String email = null;
+        for (int i = 0; i < nodes.getLength(); i++) {
+            Element el = (Element) nodes.item(i);
+            if ("maya_report_support_email".equals(el.getAttribute("name"))) {
+                email = el.getTextContent();
+                break;
+            }
+        }
+        assertNotNull("maya_report_support_email must exist", email);
+        assertEquals("", email.trim());
+    }
+
+    @Test
+    public void releaseWorkflowIsDraftOnlyLeastPrivilegeAndShaPinned() throws Exception {
+        File wfFile = repoFile(".github/workflows/release.yml");
+        String yml = new String(Files.readAllBytes(wfFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue(yml.contains("workflow_dispatch:"));
+        assertTrue(yml.contains("tags:"));
+        assertFalse("Must never run on pull requests", yml.contains("pull_request"));
+        assertTrue("Must create a draft release", yml.contains("--draft"));
+        assertTrue("Must set empty top-level permissions", yml.contains("permissions: {}"));
+        assertTrue("Must clean up temporary keystore", yml.contains("trap cleanup EXIT"));
+        assertTrue("Must have always cleanup step", yml.contains("if: always()"));
+        assertTrue("Must verify against debug signing key", yml.contains("CN=Android Debug"));
+
+        Matcher uses = Pattern.compile("uses:\\s*([^\\s#]+)").matcher(yml);
+        int count = 0;
+        while (uses.find()) {
+            count++;
+            String ref = uses.group(1);
+            assertTrue("Action must be pinned to a 40-char commit SHA: " + ref,
+                    ref.matches("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$"));
+        }
+        assertTrue("Expected at least 2 pinned actions", count >= 2);
+    }
+
+    @Test
+    public void signingGuideExists() {
+        assertTrue(repoFile("docs/SIGNING.md").length() > 500);
+    }
+}
