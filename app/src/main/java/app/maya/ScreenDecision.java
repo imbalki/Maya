@@ -510,9 +510,6 @@ final class ScreenDecision {
     static Screen browserPage(String pageTitle, String url, String form, boolean payForm, boolean deleteForm,
                               List<String> body, boolean cutShort, boolean partMissing) {
         List<Snippet> snips = new ArrayList<>();
-        if (pageTitle != null && !pageTitle.trim().isEmpty()) {
-            snips.add(new Snippet(pageTitle.trim(), 0, BAND_DIALOG));
-        }
         if (form != null && !form.trim().isEmpty()) {
             snips.add(new Snippet(form.trim(), 0, BAND_AROUND));
         }
