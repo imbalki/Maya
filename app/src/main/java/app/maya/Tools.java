@@ -3205,7 +3205,7 @@ final class Tools {
             if (ScreenDecision.needsScreen(ctl, shop, browser)) {
                 if (walk == null) walk = collectWalk(n);
                 scr = ScreenDecision.gather(title, walk.snippets, null, null, shop, false, false, ctl,
-                        walk.partMissing, ScreenDecision.WALK_BUDGET_NS, browser);
+                        walk.partMissing || walk.overtime, ScreenDecision.WALK_BUDGET_NS, browser);
             } else {
                 scr = ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
             }
@@ -4122,18 +4122,27 @@ final class Tools {
             return ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
         }
         Walk w = collectWalk(target);
-        return ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl, w.partMissing,
-                ScreenDecision.WALK_BUDGET_NS);
+        long left = w.overtime ? -1L
+                : (w.deadlineNs > 0 ? Math.max(1L, w.deadlineNs - System.nanoTime()) : ScreenDecision.WALK_BUDGET_NS);
+        return ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
+                w.partMissing || w.overtime, left, browser);
     }
 
     private static final class Walk {
         final List<ScreenDecision.Snippet> snippets = new ArrayList<>();
         boolean partMissing;
+        boolean overtime;
         int visits;
+        long deadlineNs;
     }
 
     private Walk collectWalk(AccessibilityNodeInfo around) {
+        return collectWalk(around, System.nanoTime() + ScreenDecision.WALK_BUDGET_NS);
+    }
+
+    private Walk collectWalk(AccessibilityNodeInfo around, long deadlineNs) {
         Walk w = new Walk();
+        w.deadlineNs = deadlineNs;
         Rect control = new Rect();
         if (around != null) around.getBoundsInScreen(control);
         int screenH = 0;
@@ -4144,6 +4153,7 @@ final class Tools {
         int bottomCut = screenH > 0 ? (screenH * 3) / 4 : 0;
         List<AccessibilityWindowInfo> wins = windows();
         for (AccessibilityWindowInfo win : wins) {
+            if (overtime(w)) break;
             int type = win.getType();
             if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
                     || type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
@@ -4162,6 +4172,7 @@ final class Tools {
         }
         boolean sawApp = false;
         for (AccessibilityWindowInfo win : wins) {
+            if (overtime(w)) break;
             if (win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
             AccessibilityNodeInfo root = win.getRoot();
             if (root == null) {
@@ -4170,15 +4181,35 @@ final class Tools {
             }
             if (Guard.isMaya(root)) continue;
             sawApp = true;
-            collectSnippets(root, w, 0, -1, control, bottomCut);
+            collectSnippets(root, w, 0, -2, control, bottomCut);
+        }
+        if (!overtime(w)) {
+            for (AccessibilityWindowInfo win : wins) {
+                if (overtime(w)) break;
+                if (win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = win.getRoot();
+                if (root == null || Guard.isMaya(root)) continue;
+                collectSnippets(root, w, 0, -3, control, bottomCut);
+            }
         }
         if (!sawApp && !w.partMissing) w.partMissing = true;
+        if (w.overtime) WAITED.set(true);
         return w;
+    }
+
+    private static boolean overtime(Walk w) {
+        if (w.deadlineNs > 0 && System.nanoTime() >= w.deadlineNs) {
+            w.overtime = true;
+            w.partMissing = true;
+            return true;
+        }
+        return w.overtime;
     }
 
     private static void collectSnippets(AccessibilityNodeInfo node, Walk w, int depth, int forceBand,
                                        Rect control, int bottomCut) {
         if (node == null) return;
+        if (overtime(w)) return;
         if (w.visits >= ScreenDecision.MAX_VISIT) {
             w.partMissing = true;
             return;
@@ -4196,11 +4227,15 @@ final class Tools {
                 if (!control.isEmpty() && nearControl(control, r)) band = ScreenDecision.BAND_AROUND;
                 else if (bottomCut > 0 && r.top >= bottomCut) band = ScreenDecision.BAND_BOTTOM;
             }
-            w.snippets.add(new ScreenDecision.Snippet(words, depth, band));
+            boolean take = forceBand >= 0
+                    || forceBand == -1
+                    || (forceBand == -2 && (band == ScreenDecision.BAND_AROUND || band == ScreenDecision.BAND_BOTTOM))
+                    || (forceBand == -3 && band == ScreenDecision.BAND_REST);
+            if (take) w.snippets.add(new ScreenDecision.Snippet(words, depth, band));
         }
         if (depth > ScreenDecision.MAX_DEPTH) return;
         for (int i = 0; i < node.getChildCount(); i++) {
-            if (w.visits >= ScreenDecision.MAX_VISIT) {
+            if (overtime(w) || w.visits >= ScreenDecision.MAX_VISIT) {
                 w.partMissing = true;
                 return;
             }
