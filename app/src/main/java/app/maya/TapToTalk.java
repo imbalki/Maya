@@ -52,22 +52,39 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *       calls {@link BubbleOwner#close()} when the bubble closes.</li>
  * </ul>
  *
+ * <p><b>Permission answer for screens (exact calls):</b> a screen that calls {@link #tap(Activity)} must, in
+ * its {@code Activity.onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults)},
+ * when {@code requestCode == TapToTalk.MIC_REQUEST_CODE} (4401), call
+ * {@code TapToTalk.onMicPermissionResult(this, granted)} where {@code granted} is
+ * {@code grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED} for
+ * {@code Manifest.permission.RECORD_AUDIO}. Forward the answer whether granted or denied and even if the
+ * screen is pausing or leaving; do not call {@link #start(Activity)} yourself for that answer. For a
+ * snapshot action: {@link Action#OPEN_APP_SETTINGS} calls {@link #openAppSettings(Context)},
+ * {@link Action#OPEN_LANGUAGE_SETTINGS} calls {@link #openLanguageSettings(Context)}, {@link Action#ASK_MIC}
+ * calls {@link #tap(Activity)} again, and {@link Action#RETRY} calls {@link #tap(Activity)} or
+ * {@link #start(SessionOwner, Context)} again. A {@link BubbleOwner} has no Activity to ask the system
+ * permission question: when microphone permission is missing its action is
+ * {@link Action#OPEN_APP_SETTINGS} with the matching sentence "Microphone access is turned off. Open app
+ * settings to allow it." (never "tap the mic to allow it"); call {@link #openAppSettings(Context)} for it.
+ *
  * <p>Other recorders: Maya uses ONLY public {@link AudioRecordingConfiguration} facts (count,
- * {@code isClientSilenced}, {@code getClientAudioSource}, {@code getClientAudioSessionId}) — never hidden APIs
- * or reflection. Before launch, any non-wake-word recording already running means busy. During a session, the
- * speech service is the one expected recorder; a second non-wake-word recording, a changed session id, or the
- * single recording being silenced stops the session and keeps words heard so far.
+ * {@code isClientSilenced}, {@code getClientAudioSource}) — never hidden APIs or reflection, and a changed
+ * session id proves nothing. Before launch, a non-wake-word recording already running gives the busy
+ * sentence once with {@link Action#RETRY}; a second tap within {@link #BUSY_RETRY_OVERRIDE_MS} (15 s) tries
+ * anyway so a phone whose wake word is always recording can still be used. A late first recording is normal.
+ * During a session, two non-wake-word recordings, or the only one being silenced, end the session only when
+ * that state stays for {@link #RECORDER_CONFLICT_GRACE_MS} (1.5 s) without a break; Android itself silences
+ * the loser, and the silenced rule then ends the session.
  *
  * <p>Watchdogs:
  * <ul>
  *   <li>{@link #SILENT_SERVICE_WATCHDOG_MS} (10 s) from session start if the speech service sends no callback.</li>
  *   <li>{@link #MAX_SESSION_MS} (60 s) total duration cap: finishes gracefully like Stop and waits for the final result.</li>
- *   <li>{@link #FINISHING_TIMEOUT_MS} (3 s) after asking the recognizer to finish: closes the active
- *       listening session (audio focus, watchers, owner listener, and {@code Voice.listening()} released),
- *       keeps words marked {@link Snapshot#possiblyCutShort}, and keeps only the stopped recognizer detached
- *       for up to {@link #LATE_FINAL_WINDOW_MS} (5 s) to accept a late final for that same session until the
- *       final/error arrives, the window expires, or the person taps, types, sends, clears, changes language,
- *       cancels, or starts a new session.</li>
+ *   <li>{@link #FINISHING_TIMEOUT_MS} (6 s) after Stop, end of speech, or the 60 s cap: Maya stays in
+ *       {@link State#WORKING} ("finishing") while Voice still counts the recognizer active, so nothing else
+ *       can speak or listen. A tap on Stop ends that wait at once. When the wait ends, the recognizer is
+ *       cancelled and destroyed, the words heard so far are kept, and {@link Snapshot#possiblyCutShort} is
+ *       set. From that moment no callback changes the words (no late final is accepted).</li>
  *   <li>{@link #SUPPORT_PROBE_TIMEOUT_MS} (2.5 s) for the API 33+ language support preflight probe.</li>
  *   <li>{@link #PERM_WAIT_TIMEOUT_MS} (60 s) for waiting on the system microphone permission dialog.</li>
  * </ul>
@@ -91,17 +108,17 @@ final class TapToTalk {
     /** Second tap inside this window after starting is ignored so a quick double-tap does not cut speech off. */
     static final long DOUBLE_TAP_MS = 350L;
 
-    /** Safety bound while waiting for the final result after Stop, end-of-speech, or the 60 s duration cap. */
-    static final long FINISHING_TIMEOUT_MS = 3_000L;
+    /** Safety bound while Maya stays in WORKING and waits for the final result after Stop, end of speech or the 60 s cap. */
+    static final long FINISHING_TIMEOUT_MS = 6_000L;
 
     /**
-     * Bounded grace period after {@link #FINISHING_TIMEOUT_MS} during which ONLY the already-stopped
-     * recognizer stays alive (audio focus, watchers, owner listener, and {@code Voice.listening()} are
-     * already released) so a late final result can still arrive. Destroyed immediately when the final
-     * or an error arrives, when this window expires, or when the person taps, edits, sends, clears,
-     * changes language, cancels, or starts a new session.
+     * After a pre-launch busy refusal, a second tap inside this window tries anyway so a phone whose
+     * wake word is always recording can still be used.
      */
-    static final long LATE_FINAL_WINDOW_MS = 5_000L;
+    static final long BUSY_RETRY_OVERRIDE_MS = 15_000L;
+
+    /** Two recordings, or the only one silenced, must persist this long without a break to end a session. */
+    static final long RECORDER_CONFLICT_GRACE_MS = 1_500L;
 
     /**
      * Watchdog from session start if the speech service never calls back (onReady/onPartial/onFinal/onError).
@@ -483,11 +500,9 @@ final class TapToTalk {
     /** Immutable result of evaluating public recording configurations. */
     static final class CaptureDecision {
         final CaptureStatus status;
-        final int expectedSessionId;
 
-        CaptureDecision(CaptureStatus status, int expectedSessionId) {
+        CaptureDecision(CaptureStatus status) {
             this.status = status;
-            this.expectedSessionId = expectedSessionId;
         }
 
         boolean shouldRefuseOrStop() {
@@ -729,18 +744,19 @@ final class TapToTalk {
 
     /**
      * Evaluates active recordings using ONLY public facts (count, isClientSilenced, audioSource, sessionId).
-     * Never uses reflection or hidden APIs, and never claims to know the owner UID.
+     * Never uses reflection or hidden APIs, never claims to know the owner UID, and never treats a changed
+     * session id as proof of another recorder.
      *
      * <ul>
      *   <li>Always-on hotword ({@link #AUDIO_SOURCE_HOTWORD}) entries are ignored so wake words do not block taps.</li>
      *   <li>Before launch ({@code inSession == false}): ANY non-wake-word recording means {@link CaptureStatus#BUSY_BEFORE_START}.</li>
-     *   <li>During a session ({@code inSession == true}): 0 recordings is {@link CaptureStatus#CLEAR}; 2+ means
-     *       {@link CaptureStatus#OTHER_RECORDER_ACTIVE}; 1 recording that is silenced means {@link CaptureStatus#SILENCED};
-     *       1 unsilenced recording whose session id changed from the expected one means {@link CaptureStatus#OTHER_RECORDER_ACTIVE}.</li>
+     *   <li>During a session ({@code inSession == true}): 0 recordings is {@link CaptureStatus#CLEAR} (a late
+     *       first recording is normal); 2+ means {@link CaptureStatus#OTHER_RECORDER_ACTIVE}; 1 recording that
+     *       is silenced means {@link CaptureStatus#SILENCED}; 1 unsilenced recording means
+     *       {@link CaptureStatus#EXPECTED_ACTIVE} regardless of its session id.</li>
      * </ul>
      */
-    static CaptureDecision evaluateRecordings(Collection<PublicRecording> raw,
-                                              boolean inSession, int expectedSessionId) {
+    static CaptureDecision evaluateRecordings(Collection<PublicRecording> raw, boolean inSession) {
         List<PublicRecording> active = new ArrayList<>();
         if (raw != null) {
             for (PublicRecording r : raw) {
@@ -751,25 +767,21 @@ final class TapToTalk {
         }
         if (!inSession) {
             if (!active.isEmpty()) {
-                return new CaptureDecision(CaptureStatus.BUSY_BEFORE_START, expectedSessionId);
+                return new CaptureDecision(CaptureStatus.BUSY_BEFORE_START);
             }
-            return new CaptureDecision(CaptureStatus.CLEAR, expectedSessionId);
+            return new CaptureDecision(CaptureStatus.CLEAR);
         }
         if (active.isEmpty()) {
-            return new CaptureDecision(CaptureStatus.CLEAR, expectedSessionId);
+            return new CaptureDecision(CaptureStatus.CLEAR);
         }
         if (active.size() >= 2) {
-            return new CaptureDecision(CaptureStatus.OTHER_RECORDER_ACTIVE, expectedSessionId);
+            return new CaptureDecision(CaptureStatus.OTHER_RECORDER_ACTIVE);
         }
         PublicRecording only = active.get(0);
         if (only.silenced) {
-            return new CaptureDecision(CaptureStatus.SILENCED, expectedSessionId);
+            return new CaptureDecision(CaptureStatus.SILENCED);
         }
-        if (expectedSessionId > 0 && only.sessionId > 0 && only.sessionId != expectedSessionId) {
-            return new CaptureDecision(CaptureStatus.OTHER_RECORDER_ACTIVE, expectedSessionId);
-        }
-        int nextExpected = only.sessionId > 0 ? only.sessionId : expectedSessionId;
-        return new CaptureDecision(CaptureStatus.EXPECTED_ACTIVE, nextExpected);
+        return new CaptureDecision(CaptureStatus.EXPECTED_ACTIVE);
     }
 
     static boolean isAudioFocusLost(int focusChange) {
@@ -819,8 +831,6 @@ final class TapToTalk {
         private boolean supportUnknown;
         private boolean startFailed;
         private boolean possiblyCutShort;
-        private long lateFinalSessionId = -1L;
-        private boolean lateFinalAllowed;
 
         TapCommand tap(long nowMs) {
             if (state == State.LISTENING || state == State.HEARD) {
@@ -849,8 +859,6 @@ final class TapToTalk {
             fallbackFrom = null;
             startFailed = false;
             possiblyCutShort = false;
-            lateFinalAllowed = false;
-            lateFinalSessionId = -1L;
             this.supportUnknown = supportUnknown;
             lastStartTapMs = nowMs;
             state = State.LISTENING;
@@ -899,14 +907,12 @@ final class TapToTalk {
         }
 
         /**
-         * Finding 3: when the 3 s WORKING wait expires, the mic is closed immediately, words heard so
-         * far are kept and marked {@code possiblyCutShort}, and a late final for this exact session id
-         * remains acceptable until the person taps, types, sends, clears, or starts a new session.
+         * When the 6 s WORKING wait for the final result ends, the recognizer is cancelled and destroyed,
+         * the words heard so far are kept and marked {@code possiblyCutShort}; from then on no callback
+         * changes the words.
          */
         boolean onFinishTimeout(long id) {
             if (!isCurrent(id) || state != State.WORKING) return false;
-            lateFinalSessionId = id;
-            lateFinalAllowed = true;
             sessionId++;
             stopRequested = false;
             if (!words.isEmpty()) {
@@ -921,32 +927,8 @@ final class TapToTalk {
             return true;
         }
 
-        /**
-         * Accepts a late final ONLY for the session that timed out in WORKING, and ONLY if the user
-         * has not tapped, typed, sent, cleared, changed language, or started a new session since.
-         */
-        boolean onLateFinal(long id, String text) {
-            if (!lateFinalAllowed || id != lateFinalSessionId) return false;
-            String clean = text == null ? "" : text.trim();
-            if (clean.isEmpty()) return false;
-            lateFinalAllowed = false;
-            lateFinalSessionId = -1L;
-            words = clean;
-            possiblyCutShort = false;
-            state = State.READY;
-            action = Action.START;
-            errorCode = 0;
-            return true;
-        }
-
-        void disallowLateFinal() {
-            lateFinalAllowed = false;
-            lateFinalSessionId = -1L;
-        }
-
         boolean onSilentWatchdog(long id) {
             if (!isCurrent(id)) return false;
-            disallowLateFinal();
             sessionId++;
             stopRequested = false;
             stopReason = StopReason.SILENT_SERVICE;
@@ -958,7 +940,7 @@ final class TapToTalk {
         }
 
         /**
-         * Finding 3: at 60 s, finish gracefully like Stop so the final result can still arrive.
+         * At 60 s, finish gracefully like Stop so the final result can arrive during the WORKING wait.
          * Returns true if the session transitioned into WORKING to wait for the final result.
          */
         boolean onMaxDuration(long id) {
@@ -974,7 +956,6 @@ final class TapToTalk {
 
         boolean onFinal(long id, String text) {
             if (!isCurrent(id)) return false;
-            disallowLateFinal();
             sessionId++;
             stopRequested = false;
             possiblyCutShort = false;
@@ -995,7 +976,6 @@ final class TapToTalk {
 
         boolean onError(long id, int code) {
             if (!isCurrent(id)) return false;
-            disallowLateFinal();
             sessionId++;
             boolean wasStopRequested = stopRequested;
             stopRequested = false;
@@ -1020,11 +1000,14 @@ final class TapToTalk {
 
         /** Immediately invalidates the session so any late callbacks are dropped. Keeps words heard so far. */
         boolean cancelNow(StopReason reason) {
-            disallowLateFinal();
+            boolean wasWaitingForFinal = state == State.WORKING;
             sessionId++;
             stopRequested = false;
             stopReason = reason;
             errorCode = 0;
+            if (wasWaitingForFinal && !words.isEmpty()) {
+                possiblyCutShort = true;
+            }
             if (reason == StopReason.CALL
                     || reason == StopReason.AUDIO_FOCUS_LOST
                     || reason == StopReason.OTHER_APP_RECORDING) {
@@ -1042,7 +1025,6 @@ final class TapToTalk {
         }
 
         void setPrecheckState(State newState, Action newAction, StopReason reason, boolean startFailed) {
-            disallowLateFinal();
             sessionId++;
             stopRequested = false;
             stopReason = reason;
@@ -1067,7 +1049,6 @@ final class TapToTalk {
         }
 
         void clearWords() {
-            disallowLateFinal();
             words = "";
             errorCode = 0;
             stopReason = null;
@@ -1121,9 +1102,9 @@ final class TapToTalk {
     }
 
     interface RecognizerHandle {
+        /** Ask the recognizer to finish gracefully; Voice keeps it active while Maya waits for the final. */
         void finish();
-        /** Releases active listening state while keeping only the stopped recognizer briefly for a late final. */
-        void detachForLateFinal();
+        /** Cancel and destroy the recognizer; from then on its callbacks are dropped. */
         void destroy();
     }
 
@@ -1183,8 +1164,9 @@ final class TapToTalk {
     /**
      * Plain-Java session controller that enforces owner lifecycle, permission-wait resumption only on
      * a resumed screen, public-only recording detection, session-scoped callbacks, audio focus denial
-     * handling, silent-service watchdog, graceful 60 s cap + late final handling, READY-only caching,
-     * immediate Stop in WORKING, typed start errors, and stopping before language changes.
+     * handling, silent-service watchdog, graceful 60 s cap, a 6 s WORKING wait for the final result,
+     * READY-only caching, immediate Stop in WORKING, typed start errors, and stopping before language
+     * changes.
      */
     static final class Controller {
         final Machine machine = new Machine();
@@ -1194,9 +1176,6 @@ final class TapToTalk {
         private final EnvPort env;
 
         private RecognizerHandle activeHandle;
-        private RecognizerHandle lateFinalHandle;
-        private long lateFinalSessionId = -1L;
-        private Object lateFinalTimer;
         private WeakReference<SessionOwner> activeOwnerRef;
         private Runnable activeOwnerStop;
         private WeakReference<SessionOwner> probingOwnerRef;
@@ -1206,10 +1185,14 @@ final class TapToTalk {
         private long activeSessionId;
         private long activeLockToken;
         private long nextLockToken = 1L;
-        private int expectedRecordingSessionId = -1;
         private boolean sawAnyCallback;
         private boolean precheckLiveBusy;
         private boolean precheckAlreadyRecording;
+        private boolean skipBusyRefusalThisStart;
+        private long lastBusyRefusalMs = -1L;
+        private CaptureStatus pendingConflict;
+        private long conflictSinceMs = -1L;
+        private Object conflictTimer;
         private Object finishTimer;
         private Object silentTimer;
         private Object maxTimer;
@@ -1244,10 +1227,6 @@ final class TapToTalk {
             return activeProbeHandle != null;
         }
 
-        boolean isWaitingForLateFinal() {
-            return lateFinalHandle != null;
-        }
-
         boolean isLiveBusyPrecheck() {
             return precheckLiveBusy;
         }
@@ -1260,15 +1239,7 @@ final class TapToTalk {
             supportCache.clear();
         }
 
-        /** Called when the user types or sends text so a late final never overwrites newer words. */
-        void onUserEditedWords() {
-            machine.disallowLateFinal();
-            destroyLateFinal();
-        }
-
         void tap(SessionOwner owner) {
-            machine.disallowLateFinal();
-            destroyLateFinal();
             long now = clock.nowMs();
             TapCommand cmd = machine.tap(now);
             if (cmd == TapCommand.IGNORE_DOUBLE_TAP) return;
@@ -1310,7 +1281,7 @@ final class TapToTalk {
             pendingPermOwnerRef = null;
             pendingPermGen++;
             MicPermission mp = owner == null ? MicPermission.DENIED_ONCE : env.micPermission(owner);
-            if (mp == MicPermission.DENIED_FOREVER) {
+            if (mp == MicPermission.DENIED_FOREVER || owner instanceof BubbleOwner) {
                 machine.setPrecheckState(State.MIC_DENIED_FOREVER, Action.OPEN_APP_SETTINGS, null);
             } else {
                 machine.setPrecheckState(State.MIC_DENIED, Action.ASK_MIC, null);
@@ -1331,10 +1302,9 @@ final class TapToTalk {
         }
 
         boolean start(final SessionOwner owner) {
-            machine.disallowLateFinal();
-            destroyLateFinal();
             pendingPermOwnerRef = null;
             pendingPermGen++;
+            skipBusyRefusalThisStart = false;
             if (isListening() || isProbing()) {
                 cancel(StopReason.PREEMPTED);
             }
@@ -1356,7 +1326,9 @@ final class TapToTalk {
             }
             MicPermission mp = env.micPermission(owner);
             if (mp != MicPermission.GRANTED) {
-                if (mp == MicPermission.DENIED_FOREVER) {
+                // A bubble has no Activity to show the system permission question, so it must send
+                // the person to app settings with the matching sentence (never "tap the mic").
+                if (mp == MicPermission.DENIED_FOREVER || owner instanceof BubbleOwner) {
                     machine.setPrecheckState(State.MIC_DENIED_FOREVER, Action.OPEN_APP_SETTINGS, null);
                 } else {
                     machine.setPrecheckState(State.MIC_DENIED, Action.ASK_MIC, null);
@@ -1374,13 +1346,7 @@ final class TapToTalk {
                 emit();
                 return false;
             }
-            CaptureDecision preCap = evaluateRecordings(env.activeRecordings(), false, -1);
-            if (preCap.status == CaptureStatus.BUSY_BEFORE_START) {
-                precheckAlreadyRecording = true;
-                machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.OTHER_APP_RECORDING);
-                emit();
-                return false;
-            }
+            if (refuseBusyBeforeStart()) return false;
 
             final String lang = machine.language();
             if (env.shouldPreflightSupport()) {
@@ -1393,6 +1359,34 @@ final class TapToTalk {
                 return startSupportProbe(owner, lang);
             }
             return proceedWithSupport(owner, lang, LanguageSupport.UNKNOWN);
+        }
+
+        /**
+         * Before launch, a running non-wake-word recording gives the busy sentence once with Try again;
+         * a second attempt within {@link #BUSY_RETRY_OVERRIDE_MS} tries anyway.
+         */
+        private boolean refuseBusyBeforeStart() {
+            CaptureDecision preCap = evaluateRecordings(env.activeRecordings(), false);
+            if (preCap.status != CaptureStatus.BUSY_BEFORE_START) {
+                if (!skipBusyRefusalThisStart) lastBusyRefusalMs = -1L;
+                return false;
+            }
+            if (skipBusyRefusalThisStart) {
+                precheckAlreadyRecording = false;
+                return false;
+            }
+            long now = clock.nowMs();
+            if (lastBusyRefusalMs >= 0 && now - lastBusyRefusalMs <= BUSY_RETRY_OVERRIDE_MS) {
+                skipBusyRefusalThisStart = true;
+                lastBusyRefusalMs = -1L;
+                precheckAlreadyRecording = false;
+                return false;
+            }
+            lastBusyRefusalMs = now;
+            precheckAlreadyRecording = true;
+            machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.OTHER_APP_RECORDING);
+            emit();
+            return true;
         }
 
         private boolean startSupportProbe(final SessionOwner owner, final String lang) {
@@ -1489,19 +1483,15 @@ final class TapToTalk {
                 emit();
                 return false;
             }
-            CaptureDecision preCap = evaluateRecordings(env.activeRecordings(), false, -1);
-            if (preCap.status == CaptureStatus.BUSY_BEFORE_START) {
-                precheckAlreadyRecording = true;
-                machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.OTHER_APP_RECORDING);
-                emit();
-                return false;
-            }
+            if (refuseBusyBeforeStart()) return false;
 
             List<String> langs = mixedLanguages(lang, env.mixedEnabled());
             final long id = machine.beginSession(lang, clock.nowMs(), supportUnknown);
             activeSessionId = id;
-            expectedRecordingSessionId = -1;
             sawAnyCallback = false;
+            pendingConflict = null;
+            conflictSinceMs = -1L;
+            cancelConflictTimer();
 
             // Finding 6: audio focus callback carries this exact session id.
             if (!env.requestAudioFocus(id, () -> {
@@ -1533,35 +1523,25 @@ final class TapToTalk {
 
                 @Override
                 public void onFinal(String text) {
-                    if (machine.isCurrent(id)) {
-                        sawAnyCallback = true;
-                        if (machine.onFinal(id, text)) {
-                            teardownSession(false);
-                            emit();
-                        }
-                        return;
-                    }
-                    // Finding 3: accept a late final for a session that timed out in WORKING.
-                    if (lateFinalSessionId == id) {
-                        destroyLateFinal();
-                    }
-                    if (machine.onLateFinal(id, text)) {
+                    if (!machine.isCurrent(id)) return;
+                    sawAnyCallback = true;
+                    if (machine.onFinal(id, text)) {
+                        teardownSession(true);
                         emit();
                     }
                 }
 
                 @Override
                 public void onError(int errorCode) {
-                    if (!machine.isCurrent(id)) {
-                        if (lateFinalSessionId == id) {
-                            destroyLateFinal();
-                            machine.disallowLateFinal();
-                        }
-                        return;
-                    }
+                    if (!machine.isCurrent(id)) return;
                     sawAnyCallback = true;
                     if (machine.onError(id, errorCode)) {
-                        teardownSession(false);
+                        // A bubble has no Activity to ask again: permission denial routes to settings.
+                        if (owner instanceof BubbleOwner && machine.state() == State.MIC_DENIED) {
+                            machine.setPrecheckState(State.MIC_DENIED_FOREVER, Action.OPEN_APP_SETTINGS,
+                                    StopReason.ERROR, false);
+                        }
+                        teardownSession(true);
                         emit();
                     }
                 }
@@ -1579,15 +1559,9 @@ final class TapToTalk {
 
                 @Override
                 public void onCancelled() {
-                    if (!machine.isCurrent(id)) {
-                        if (lateFinalSessionId == id) {
-                            destroyLateFinal();
-                            machine.disallowLateFinal();
-                        }
-                        return;
-                    }
+                    if (!machine.isCurrent(id)) return;
                     machine.cancelNow(StopReason.PREEMPTED);
-                    teardownSession(false);
+                    teardownSession(true);
                     emit();
                 }
             });
@@ -1606,7 +1580,11 @@ final class TapToTalk {
                         machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.ERROR, true);
                         break;
                     case MIC_DENIED:
-                        machine.setPrecheckState(State.MIC_DENIED, Action.ASK_MIC, StopReason.ERROR, true);
+                        if (owner instanceof BubbleOwner) {
+                            machine.setPrecheckState(State.MIC_DENIED_FOREVER, Action.OPEN_APP_SETTINGS, StopReason.ERROR, true);
+                        } else {
+                            machine.setPrecheckState(State.MIC_DENIED, Action.ASK_MIC, StopReason.ERROR, true);
+                        }
                         break;
                     case ERROR:
                     default:
@@ -1652,17 +1630,69 @@ final class TapToTalk {
                 }
             }, MAX_SESSION_MS);
             schedulePoll(id);
+            checkCaptureDuringSession(id);
             emit();
             return true;
         }
 
+        /**
+         * Other-recorder rule: a late first recording is normal; a changed session id proves nothing;
+         * two recordings or the only one being silenced end the session only after that same conflict
+         * has stayed without a break for {@link #RECORDER_CONFLICT_GRACE_MS} (1.5 s).
+         */
         private void checkCaptureDuringSession(long id) {
             if (activeSessionId != id || !machine.isCurrent(id)) return;
-            CaptureDecision decision = evaluateRecordings(env.activeRecordings(), true, expectedRecordingSessionId);
-            expectedRecordingSessionId = decision.expectedSessionId;
+            CaptureDecision decision = evaluateRecordings(env.activeRecordings(), true);
+            CaptureStatus conflict = null;
             if (decision.status == CaptureStatus.OTHER_RECORDER_ACTIVE
                     || decision.status == CaptureStatus.SILENCED) {
+                conflict = decision.status;
+            }
+            long now = clock.nowMs();
+            if (conflict == null) {
+                pendingConflict = null;
+                conflictSinceMs = -1L;
+                cancelConflictTimer();
+                return;
+            }
+            if (pendingConflict != conflict) {
+                pendingConflict = conflict;
+                conflictSinceMs = now;
+                cancelConflictTimer();
+                final long conflictSession = id;
+                final CaptureStatus expectedConflict = conflict;
+                conflictTimer = scheduler.postDelayed(() -> {
+                    if (activeSessionId != conflictSession || !machine.isCurrent(conflictSession)) return;
+                    verifyConflictDuration(conflictSession, expectedConflict);
+                }, RECORDER_CONFLICT_GRACE_MS);
+                return;
+            }
+            if (now - conflictSinceMs >= RECORDER_CONFLICT_GRACE_MS) {
                 cancel(StopReason.OTHER_APP_RECORDING);
+            }
+        }
+
+        private void verifyConflictDuration(long id, CaptureStatus conflict) {
+            if (activeSessionId != id || !machine.isCurrent(id)) return;
+            if (pendingConflict != conflict) return;
+            long elapsed = clock.nowMs() - conflictSinceMs;
+            if (elapsed < RECORDER_CONFLICT_GRACE_MS) {
+                conflictTimer = scheduler.postDelayed(() -> {
+                    if (activeSessionId != id || !machine.isCurrent(id)) return;
+                    verifyConflictDuration(id, conflict);
+                }, RECORDER_CONFLICT_GRACE_MS - elapsed);
+                return;
+            }
+            CaptureDecision now = evaluateRecordings(env.activeRecordings(), true);
+            if (now.status == conflict) {
+                cancel(StopReason.OTHER_APP_RECORDING);
+            }
+        }
+
+        private void cancelConflictTimer() {
+            if (conflictTimer != null) {
+                scheduler.cancel(conflictTimer);
+                conflictTimer = null;
             }
         }
 
@@ -1692,42 +1722,10 @@ final class TapToTalk {
             if (finishTimer != null) scheduler.cancel(finishTimer);
             finishTimer = scheduler.postDelayed(() -> {
                 if (machine.onFinishTimeout(id)) {
-                    RecognizerHandle h = activeHandle;
-                    teardownSession(false);
-                    if (h != null) {
-                        enterLateFinalWindow(id, h);
-                    }
+                    teardownSession(true);
                     emit();
                 }
             }, FINISHING_TIMEOUT_MS);
-        }
-
-        private void enterLateFinalWindow(final long id, final RecognizerHandle h) {
-            destroyLateFinal();
-            lateFinalSessionId = id;
-            lateFinalHandle = h;
-            h.detachForLateFinal();
-            if (lateFinalSessionId == id && lateFinalHandle == h) {
-                lateFinalTimer = scheduler.postDelayed(() -> {
-                    if (lateFinalSessionId == id) {
-                        destroyLateFinal();
-                        machine.disallowLateFinal();
-                    }
-                }, LATE_FINAL_WINDOW_MS);
-            }
-        }
-
-        private void destroyLateFinal() {
-            if (lateFinalTimer != null) {
-                scheduler.cancel(lateFinalTimer);
-                lateFinalTimer = null;
-            }
-            lateFinalSessionId = -1L;
-            RecognizerHandle h = lateFinalHandle;
-            lateFinalHandle = null;
-            if (h != null) {
-                h.destroy();
-            }
         }
 
         private void cancelSilentTimer() {
@@ -1753,7 +1751,6 @@ final class TapToTalk {
 
         void cancel(StopReason reason) {
             cancelProbe();
-            destroyLateFinal();
             precheckLiveBusy = false;
             precheckAlreadyRecording = false;
             boolean hadActive = activeHandle != null;
@@ -1770,8 +1767,6 @@ final class TapToTalk {
         void changeLanguage(String tag) {
             String norm = normalizeLanguageTag(tag);
             if (!isSupportedChoice(norm)) return;
-            machine.disallowLateFinal();
-            destroyLateFinal();
             if (isListening() || isProbing()) {
                 cancel(StopReason.LANGUAGE_CHANGED);
             }
@@ -1787,8 +1782,6 @@ final class TapToTalk {
         }
 
         void changeMixedSpeech() {
-            machine.disallowLateFinal();
-            destroyLateFinal();
             if (isListening() || isProbing()) {
                 cancel(StopReason.LANGUAGE_CHANGED);
             }
@@ -1798,7 +1791,6 @@ final class TapToTalk {
         void clear() {
             precheckLiveBusy = false;
             precheckAlreadyRecording = false;
-            destroyLateFinal();
             machine.clearWords();
             emit();
         }
@@ -1806,6 +1798,9 @@ final class TapToTalk {
         private void teardownSession(boolean destroyRecognizer) {
             long id = activeSessionId;
             cancelSilentTimer();
+            cancelConflictTimer();
+            pendingConflict = null;
+            conflictSinceMs = -1L;
             if (finishTimer != null) {
                 scheduler.cancel(finishTimer);
                 finishTimer = null;
@@ -1830,7 +1825,6 @@ final class TapToTalk {
                 activeLockToken = 0;
             }
             env.abandonAudioFocus(id);
-            expectedRecordingSessionId = -1;
             RecognizerHandle h = activeHandle;
             activeHandle = null;
             if (destroyRecognizer && h != null) {
@@ -1896,11 +1890,6 @@ final class TapToTalk {
             @Override
             public void finish() {
                 Voice.finishTapToTalk(token);
-            }
-
-            @Override
-            public void detachForLateFinal() {
-                Voice.detachTapToTalkForLateFinal(token);
             }
 
             @Override
@@ -2355,12 +2344,6 @@ final class TapToTalk {
 
     static boolean listening() {
         return controller.isListening();
-    }
-
-    /** Tell TapToTalk when the person types or sends words so a late final never overwrites newer text. */
-    static void noteUserEdited(Context c) {
-        if (c != null) appCtx = c.getApplicationContext();
-        controller.onUserEditedWords();
     }
 
     /** Tap-to-talk's own language choice (separate from Buddy's voice_lang / voice_langs). */

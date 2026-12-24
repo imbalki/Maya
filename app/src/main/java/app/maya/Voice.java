@@ -250,6 +250,85 @@ final class Voice {
     }
 
     /**
+     * Plain-Java gate for the phone recognizer's callbacks in a tap-to-talk run. Voice's real
+     * RecognitionListener checks this gate on every callback, so tests drive the same condition:
+     * a callback is delivered only for the current run and only while that run is still active
+     * (LISTENING, or FINISHING while waiting for the final result after Stop/end of speech).
+     * Once the run is cancelled/destroyed (timeout, Stop during the wait, new session, Buddy's
+     * voice starting, or a final/error already handled), {@link #acceptsTerminalCallback} returns
+     * false and no callback changes the words.
+     */
+    static final class TapGate {
+        enum State {
+            IDLE,
+            LISTENING,
+            FINISHING
+        }
+
+        private Object run;
+        private State state = State.IDLE;
+
+        Object start() {
+            Object r = new Object();
+            start(r);
+            return r;
+        }
+
+        void start(Object r) {
+            run = r;
+            state = State.LISTENING;
+        }
+
+        State state() {
+            return state;
+        }
+
+        boolean active() {
+            return state != State.IDLE;
+        }
+
+        /** Ready, partial, RMS and level callbacks: only while actively listening (not finishing). */
+        boolean acceptsListeningCallback(Object r) {
+            return r != null && r == run && state == State.LISTENING;
+        }
+
+        /** Final and error callbacks: while listening or while finishing (waiting for the final). */
+        boolean acceptsTerminalCallback(Object r) {
+            return r != null && r == run && (state == State.LISTENING || state == State.FINISHING);
+        }
+
+        /** Recognizer reports end of speech: leaves LISTENING and waits for the final result. */
+        boolean onEndOfSpeech(Object r) {
+            if (!acceptsListeningCallback(r)) return false;
+            state = State.FINISHING;
+            return true;
+        }
+
+        /** Stop (or 60 s cap) asks the recognizer to finish; it stays active while waiting for the final. */
+        boolean onFinishRequested(Object r) {
+            if (!acceptsTerminalCallback(r)) return false;
+            state = State.FINISHING;
+            return true;
+        }
+
+        /** Cancel/destroy of this run (wait timeout, tap on Stop during wait, new session): drops callbacks. */
+        boolean close(Object r) {
+            if (r == null || r != run) return false;
+            run = null;
+            state = State.IDLE;
+            return true;
+        }
+
+        /** Any stop of the shared phone recognizer (Voice.stopListening/finish, Buddy voice starting). */
+        void closeAll() {
+            run = null;
+            state = State.IDLE;
+        }
+    }
+
+    private static final TapGate tapGate = new TapGate();
+
+    /**
      * Starts the phone's own speech recognizer for Maya's tap-to-talk API, sharing {@link #current} so
      * {@link #listening()}, KeepAwake, SpeechPause and CodexLive never hold the mic at the same time.
      * Returns a typed {@link StartResult} distinguishing missing service from busy/error/denied. Main thread.
@@ -265,6 +344,7 @@ final class Voice {
         stopSpeaking();
         final Context app = c.getApplicationContext();
         final Object run = new Object();
+        tapGate.start(run);
         phoneRun = run;
         final Listener bridge = new Listener() {
             @Override public void onPartial(String text) {}
@@ -293,20 +373,20 @@ final class Voice {
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override
             public void onReadyForSpeech(Bundle b) {
-                if (phoneRun != run || current != bridge) return;
+                if (!tapGate.acceptsListeningCallback(run)) return;
                 tap.onReady();
             }
 
             @Override
             public void onPartialResults(Bundle b) {
-                if (phoneRun != run || current != bridge) return;
+                if (!tapGate.acceptsListeningCallback(run)) return;
                 String t = best(b);
                 if (t != null) tap.onPartial(t);
             }
 
             @Override
             public void onResults(Bundle b) {
-                if (phoneRun != run || current != bridge) return;
+                if (!tapGate.acceptsTerminalCallback(run)) return;
                 String t = best(b);
                 finish();
                 screenHold();
@@ -315,7 +395,7 @@ final class Voice {
 
             @Override
             public void onError(int error) {
-                if (phoneRun != run || current != bridge) return;
+                if (!tapGate.acceptsTerminalCallback(run)) return;
                 finish();
                 screenHold();
                 tap.onError(error);
@@ -323,7 +403,7 @@ final class Voice {
 
             @Override
             public void onRmsChanged(float rms) {
-                if (phoneRun != run || current != bridge) return;
+                if (!tapGate.acceptsListeningCallback(run)) return;
                 tap.onLevel(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
             }
 
@@ -331,7 +411,7 @@ final class Voice {
             @Override public void onBufferReceived(byte[] buf) {}
             @Override
             public void onEndOfSpeech() {
-                if (phoneRun != run || current != bridge) return;
+                if (!tapGate.onEndOfSpeech(run)) return;
                 tap.onEndOfSpeech();
             }
             @Override public void onEvent(int type, Bundle b) {}
@@ -354,7 +434,7 @@ final class Voice {
 
     /** Stops the specified tap-to-talk recognizer run gracefully so it can deliver its final result. Main thread. */
     static void finishTapToTalk(Object run) {
-        if (run != null && phoneRun == run && recognizer != null) {
+        if (run != null && phoneRun == run && recognizer != null && tapGate.onFinishRequested(run)) {
             try {
                 recognizer.stopListening();
             } catch (Exception ignored) {
@@ -362,22 +442,9 @@ final class Voice {
         }
     }
 
-    /**
-     * Releases active listening state (so {@link #listening()} is false and KeepAwake drops the
-     * screen hold) while keeping ONLY the already-stopped recognizer alive briefly so a late
-     * {@code onResults} callback can still arrive. Destroyed by {@link #cancelTapToTalk},
-     * {@link #stopListening}, {@code onResults}, or {@code onError}. Main thread.
-     */
-    static void detachTapToTalkForLateFinal(Object run) {
-        if (run != null && phoneRun == run) {
-            current = null;
-            screenHold();
-        }
-    }
-
     /** Cancels the specified tap-to-talk recognizer run immediately and releases the mic. Main thread. */
     static void cancelTapToTalk(Object run) {
-        if (run != null && phoneRun == run) {
+        if (tapGate.close(run)) {
             phoneRun = null;
             if (recognizer != null) {
                 try {
@@ -793,6 +860,7 @@ final class Voice {
     }
 
     private static void finish() {
+        tapGate.closeAll();
         phoneRun = null;
         current = null;
         if (phoneCap != null) {

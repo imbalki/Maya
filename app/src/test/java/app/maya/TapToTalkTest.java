@@ -105,15 +105,25 @@ public class TapToTalkTest {
 
     @Test
     public void finishTimeoutSettlesWorkingStateCleanly() {
-        // With heard words -> READY keeping words.
+        // With heard words -> READY keeping words and marking possiblyCutShort.
         TapToTalk.Machine m1 = new TapToTalk.Machine();
         long id1 = m1.beginSession(TapToTalk.LANG_EN_IN, 1000);
         m1.onPartial(id1, "open maps");
         m1.requestFinish(id1);
-        assertTrue(m1.onFinishTimeout(id1));
-        assertEquals(TapToTalk.State.READY, m1.state());
-        assertEquals("open maps", m1.words());
-        assertFalse(m1.onFinal(id1, "too late"));
+        assertTrue(m1.onFinal(id1, "open maps now"));
+        assertEquals("open maps now", m1.words());
+        assertFalse(m1.snapshot("").possiblyCutShort);
+
+        TapToTalk.Machine m1b = new TapToTalk.Machine();
+        long id1b = m1b.beginSession(TapToTalk.LANG_EN_IN, 1000);
+        m1b.onPartial(id1b, "open maps");
+        m1b.requestFinish(id1b);
+        assertTrue(m1b.onFinishTimeout(id1b));
+        assertEquals(TapToTalk.State.READY, m1b.state());
+        assertEquals("open maps", m1b.words());
+        assertTrue(m1b.snapshot("").possiblyCutShort);
+        assertFalse("callback after wait ended is dropped", m1b.onFinal(id1b, "too late"));
+        assertTrue(m1b.snapshot("").possiblyCutShort);
 
         // Without words -> NOTHING_HEARD.
         TapToTalk.Machine m2 = new TapToTalk.Machine();
@@ -122,6 +132,47 @@ public class TapToTalkTest {
         assertTrue(m2.onFinishTimeout(id2));
         assertEquals(TapToTalk.State.NOTHING_HEARD, m2.state());
         assertEquals("", m2.words());
+        assertFalse(m2.snapshot("").possiblyCutShort);
+    }
+
+    @Test
+    public void voiceTapGateAcceptsOnlyMatchingRunInActiveState() {
+        Voice.TapGate gate = new Voice.TapGate();
+        Object run = gate.start();
+        Object other = new Object();
+        assertEquals(Voice.TapGate.State.LISTENING, gate.state());
+        assertTrue(gate.active());
+        assertTrue(gate.acceptsListeningCallback(run));
+        assertTrue(gate.acceptsTerminalCallback(run));
+        assertFalse(gate.acceptsTerminalCallback(other));
+        assertFalse(gate.acceptsListeningCallback(other));
+
+        // End of speech or graceful finish keeps terminal callbacks accepted while dropping
+        // ready/partial/level callbacks during the 6 s final wait.
+        assertTrue(gate.onEndOfSpeech(run));
+        assertEquals(Voice.TapGate.State.FINISHING, gate.state());
+        assertTrue(gate.active());
+        assertFalse(gate.acceptsListeningCallback(run));
+        assertTrue(gate.acceptsTerminalCallback(run));
+        assertTrue(gate.onFinishRequested(run));
+
+        // Only the matching run closes the gate; then no callback passes.
+        assertFalse(gate.close(other));
+        assertTrue(gate.close(run));
+        assertFalse(gate.active());
+        assertEquals(Voice.TapGate.State.IDLE, gate.state());
+        assertFalse(gate.acceptsListeningCallback(run));
+        assertFalse(gate.acceptsTerminalCallback(run));
+        assertFalse(gate.close(run));
+
+        // A new run is independent: old run tokens stay rejected.
+        Object next = gate.start();
+        assertFalse(gate.acceptsTerminalCallback(run));
+        assertTrue(gate.acceptsTerminalCallback(next));
+        // Voice.stopListening (Buddy voice starting / external stop) closes any active run.
+        gate.closeAll();
+        assertFalse(gate.acceptsTerminalCallback(next));
+        assertEquals(Voice.TapGate.State.IDLE, gate.state());
     }
 
     @Test
