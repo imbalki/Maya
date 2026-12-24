@@ -23,7 +23,24 @@ public class ApprovalRulesTest {
         assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.SEND));
         assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.PAY));
         assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.DELETE));
+        assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.UNKNOWN));
+        assertTrue(ApprovalRules.alwaysAsks(null));
         assertFalse(ApprovalRules.alwaysAsks(ApprovalRules.Kind.OTHER));
+    }
+
+    @Test
+    public void nullAndUnknownKindsAlwaysAskEvenWithFewerChecksAndSavedAlways() {
+        SendRules.Choice[] choices = {null, SendRules.Choice.ALWAYS, SendRules.Choice.NEVER};
+        for (ApprovalRules.Kind kind : Arrays.asList(null, ApprovalRules.Kind.UNKNOWN)) {
+            for (boolean fewerChecks : new boolean[]{false, true}) {
+                for (SendRules.Choice saved : choices) {
+                    for (boolean alwaysCounts : new boolean[]{false, true}) {
+                        assertEquals(ApprovalRules.Step.ASK,
+                                ApprovalRules.decide(kind, fewerChecks, saved, alwaysCounts));
+                    }
+                }
+            }
+        }
     }
 
     @Test
@@ -62,13 +79,47 @@ public class ApprovalRulesTest {
     public void alwaysNeedsAnExactSecondChoice() {
         assertEquals(Arrays.asList("Yes, always", "Just this time", "Don't send"), ApprovalRules.confirmOptions());
         assertEquals(ApprovalRules.AfterAlways.SAVE_AND_GO,
-                ApprovalRules.afterAlways(ApprovalRules.YES_ALWAYS));
+                ApprovalRules.afterAlways(ApprovalRules.YES_ALWAYS, CardAnswer.Origin.TAP, CardAnswer.Origin.TAP));
         assertEquals(ApprovalRules.AfterAlways.GO_ONCE,
-                ApprovalRules.afterAlways(ApprovalRules.JUST_THIS_TIME));
+                ApprovalRules.afterAlways(ApprovalRules.JUST_THIS_TIME, CardAnswer.Origin.TAP, CardAnswer.Origin.TAP));
+        assertEquals(ApprovalRules.AfterAlways.GO_ONCE,
+                ApprovalRules.afterAlways(ApprovalRules.JUST_THIS_TIME, CardAnswer.Origin.TAP, CardAnswer.Origin.SPOKEN));
         assertEquals(ApprovalRules.AfterAlways.STOP,
-                ApprovalRules.afterAlways(ApprovalRules.DONT_SEND));
-        assertEquals(ApprovalRules.AfterAlways.STOP, ApprovalRules.afterAlways("Always"));
-        assertEquals(ApprovalRules.AfterAlways.STOP, ApprovalRules.afterAlways(null));
+                ApprovalRules.afterAlways(ApprovalRules.DONT_SEND, CardAnswer.Origin.TAP, CardAnswer.Origin.TAP));
+        assertEquals(ApprovalRules.AfterAlways.STOP,
+                ApprovalRules.afterAlways(ApprovalRules.DONT_SEND, CardAnswer.Origin.SPOKEN, CardAnswer.Origin.SPOKEN));
+        assertEquals(ApprovalRules.AfterAlways.STOP,
+                ApprovalRules.afterAlways("Always", CardAnswer.Origin.TAP, CardAnswer.Origin.TAP));
+        assertEquals(ApprovalRules.AfterAlways.STOP,
+                ApprovalRules.afterAlways(null, CardAnswer.Origin.TAP, CardAnswer.Origin.TAP));
+    }
+
+    @Test
+    public void alwaysSavesOnlyWhenBothAnswersArePhysicalTaps() {
+        CardAnswer.Origin[] origins = {
+                null,
+                CardAnswer.Origin.TAP,
+                CardAnswer.Origin.SPOKEN,
+                CardAnswer.Origin.NOTIFICATION,
+                CardAnswer.Origin.TYPED,
+                CardAnswer.Origin.REMOTE,
+                CardAnswer.Origin.AUTOMATIC,
+                CardAnswer.Origin.UNKNOWN
+        };
+        for (CardAnswer.Origin first : origins) {
+            assertEquals("first=" + first,
+                    first == CardAnswer.Origin.TAP,
+                    ApprovalRules.canConfirmAlways(first));
+            for (CardAnswer.Origin second : origins) {
+                ApprovalRules.AfterAlways expected =
+                        first == CardAnswer.Origin.TAP && second == CardAnswer.Origin.TAP
+                                ? ApprovalRules.AfterAlways.SAVE_AND_GO
+                                : ApprovalRules.AfterAlways.TAP_REQUIRED;
+                assertEquals("first=" + first + ", second=" + second,
+                        expected,
+                        ApprovalRules.afterAlways(ApprovalRules.YES_ALWAYS, first, second));
+            }
+        }
     }
 
     @Test
