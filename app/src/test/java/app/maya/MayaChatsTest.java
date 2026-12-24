@@ -526,6 +526,30 @@ public class MayaChatsTest {
     }
 
     @Test
+    public void stepOutputNeverReadsDiskOnMainThread() {
+        // Main thread with memory: returns live value (even if empty or disk has stale copy).
+        assertEquals("live output", MayaChats.resolveStepOutput(
+                true, MayaChats.LiveOutputState.IN_MEMORY, "live output", true, "stale disk"));
+        assertEquals("", MayaChats.resolveStepOutput(
+                true, MayaChats.LiveOutputState.IN_MEMORY, "", true, "stale disk"));
+        // Main thread without memory: returns null ("read this from a background thread") without touching disk.
+        assertNull(MayaChats.resolveStepOutput(
+                true, MayaChats.LiveOutputState.NOT_IN_MEMORY, "", true, "disk output"));
+        assertNull(MayaChats.resolveStepOutput(
+                true, MayaChats.LiveOutputState.NOT_IN_MEMORY, "", false, ""));
+        // Background thread without memory: reads disk copy, or "" when missing.
+        assertEquals("disk output", MayaChats.resolveStepOutput(
+                false, MayaChats.LiveOutputState.NOT_IN_MEMORY, "", true, "disk output"));
+        assertEquals("", MayaChats.resolveStepOutput(
+                false, MayaChats.LiveOutputState.NOT_IN_MEMORY, "", false, ""));
+        // Time-out: returns null on background or main thread without touching disk.
+        assertNull(MayaChats.resolveStepOutput(
+                false, MayaChats.LiveOutputState.TIMED_OUT, "", true, "stale disk"));
+        assertNull(MayaChats.resolveStepOutput(
+                true, MayaChats.LiveOutputState.TIMED_OUT, "", true, "stale disk"));
+    }
+
+    @Test
     public void waitingDispatchIsolatesThrowsAndSkipsRemovedListeners() {
         List<String> calls = new ArrayList<>();
         Runnable previous = Waiting.listener;
