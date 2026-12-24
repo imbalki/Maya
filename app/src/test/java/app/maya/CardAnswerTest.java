@@ -113,4 +113,22 @@ public class CardAnswerTest {
         assertNull(CardAnswer.resolvedCardId(null, card2));
         assertNull(CardAnswer.resolvedCardId("", card2));
     }
+
+    @Test
+    public void webAnswerRequiresMatchingCardIdEvenWhenTextIsIdentical() {
+        String card1 = CardAnswer.newCardId();
+        String card2 = CardAnswer.newCardId();
+        String sameText = "Tap “Pay now” in Shop";
+
+        // Same text, old card ID -> refused
+        assertFalse(CardAnswer.matchesWebAnswer(card2, card1, sameText, sameText));
+        // Missing / empty / null card ID -> refused
+        assertFalse(CardAnswer.matchesWebAnswer(card2, "", sameText, sameText));
+        assertFalse(CardAnswer.matchesWebAnswer(card2, null, sameText, sameText));
+        assertFalse(CardAnswer.matchesWebAnswer(null, card2, sameText, sameText));
+        // Matching card ID, mismatched text -> refused
+        assertFalse(CardAnswer.matchesWebAnswer(card2, card2, sameText, "Different text"));
+        // Matching card ID and matching text -> accepted
+        assertTrue(CardAnswer.matchesWebAnswer(card2, card2, sameText, sameText));
+    }
 }

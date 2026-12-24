@@ -245,23 +245,31 @@ final class BrowserTools {
                     + "banner or a pop-up, say), then try again.";
         }
         String[] before = Browser.page(key);
+        String pageUrl = before == null ? "" : before[0];
         String host = host(key);
         boolean approved = false;
-        String risky = riskyTap(t, before == null ? "" : before[0]);
+        SafetyMode.Kept approvedKept = null;
+        String risky = riskyTap(t, pageUrl);
+        SafetyMode.Kept kept = SafetyMode.browserKept(label, t.optString("title", ""), t.optString("ids", ""),
+                pageUrl, t.optString("form", ""), t.optBoolean("submits"), t.optBoolean("payForm"));
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
-        if (!allow && (Guard.listed(svc, "ask", label, null) || (Prefs.guardBuiltin(svc) && risky != null))) {
-            String name = label.isEmpty() ? risky : label;
-            String blocked = approve("Tap “" + name + "”", svc.getString(R.string.browser_card_tap, name, host),
-                    t.optString("draft", ""), Guard.sendsText(name));
+        // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
+        if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),
+                Guard.listed(svc, "ask", label, null), risky != null)) {
+            String name = label.isEmpty() ? (risky != null ? risky : kept == SafetyMode.Kept.PAY ? "Pay" : "Delete") : label;
+            String blocked = approve("Tap \u201c" + name + "\u201d", svc.getString(R.string.browser_card_tap, name, host),
+                    t.optString("draft", ""), kept == null && Guard.sendsText(name), kept != null,
+                    kept == SafetyMode.Kept.PAY);
             if (blocked != null) return blocked;
             approved = true;
+            approvedKept = kept;
         }
         step(key, label.isEmpty() ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, label));
         Browser.eval(key, "__maya.armClick(" + ref + ")");
         Browser.click(key, t.getDouble("x"), t.getDouble("y"));
         Thread.sleep(500);
-        String dialog = pendingDialog(key, approved), again = "";
+        String dialog = pendingDialog(key, approved, approvedKept), again = "";
         if (dialog == null && lostClick(key, before)) {
             // the page re-drew under the pointer (a text box losing its focus re-renders the form), so the item never
             // got the click: once more where it is now (drawn again as a new element, it's the one with the same role
@@ -274,7 +282,7 @@ final class BrowserTools {
                 Browser.eval(key, "__maya.armClick(" + ref + ")");
                 Browser.click(key, t2.getDouble("x"), t2.getDouble("y"));
                 Thread.sleep(500);
-                dialog = pendingDialog(key, approved);
+                dialog = pendingDialog(key, approved, approvedKept);
                 again = dialog == null && lostClick(key, before)
                         ? " The tap didn't reach it, twice (the page moved under it); take a browser_screenshot to see why."
                         : " (The first tap didn't reach it, as the page moved under it, so Maya tapped once more.)";
@@ -339,16 +347,30 @@ final class BrowserTools {
                 + (f.optString("label").isEmpty() ? "" : " “" + f.optString("label") + "”") + ".";
         if (!submit) return result;
         // Enter in a search box only searches; in a message box or a form sent by a risky button it sends
-        String sendLabel = f.optString("submitLabel", "");
-        boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
-        if (risky && Prefs.guardBuiltin(svc)) {
-            String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), text, true);
-            if (blocked != null) return result + " Not sent: " + blocked;
-        }
         String[] before = Browser.page(key);
+        String pageUrl = before == null ? "" : before[0];
+        String sendLabel = f.optString("submitLabel", "");
+        SafetyMode.Kept kept = f.optBoolean("search") ? null
+                : SafetyMode.browserKeptSubmit(sendLabel, f.optString("form", ""), pageUrl, f.optBoolean("payForm"));
+        boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
+        boolean approved = false;
+        SafetyMode.Kept approvedKept = null;
+        if (kept != null) {
+            String blocked = approve("Press Enter to " + (kept == SafetyMode.Kept.PAY ? "pay or order" : "delete"),
+                    svc.getString(R.string.browser_card_enter, host(key)), text, false, true,
+                    kept == SafetyMode.Kept.PAY);
+            if (blocked != null) return result + " Not sent: " + blocked;
+            approved = true;
+            approvedKept = kept;
+        } else if (risky && Prefs.guardBuiltin(svc)) {
+            String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), text,
+                    true, false, false);
+            if (blocked != null) return result + " Not sent: " + blocked;
+            approved = true;
+        }
         Browser.key(key, "Enter");
         Thread.sleep(500);
-        String dialog = pendingDialog(key, risky);
+        String dialog = pendingDialog(key, approved, approvedKept);
         if (dialog == null) Browser.settle(key, 10_000);
         return after(key, result + " Pressed Enter.", before) + (dialog == null ? "" : "\n" + dialog);
     }
@@ -458,16 +480,17 @@ final class BrowserTools {
     }
 
     /**
-     * A risky action needs the user's OK: the agent's confirm just before, or a card now. Null when it may go ahead,
-     * otherwise the tool's answer. what: the action in English, for the agent; card: the card's line; draft: text it
-     * would send, shown on the card (may be empty).
+     * A risky action needs the user's OK: the agent's confirm just before (unless forceAsk is true, e.g. paying or
+     * deleting), or a card now. Null when it may go ahead, otherwise the tool's answer.
      */
-    private String approve(String what, String card, String draft, boolean send) throws InterruptedException {
-        if (Guard.takeApproval(send)) return null;
+    private String approve(String what, String card, String draft, boolean send, boolean forceAsk, boolean phoneOnly)
+            throws InterruptedException {
+        if (!forceAsk && Guard.takeApproval(send)) return null;
         String summary = draft == null || draft.trim().isEmpty() ? card
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
-        String answer = WebDevices.money(what) || WebDevices.money(summary) ? WebDevices.askOnPhone(svc, summary)
+        String answer = phoneOnly || WebDevices.money(what) || WebDevices.money(summary)
+                ? WebDevices.askOnPhone(svc, summary)
                 : svc.askConfirm(summary, false);
         if (answer.startsWith("APPROVED")) return null;
         if (answer.startsWith("CHANGES")) return "Not done: the user wants changes first. " + answer;
@@ -480,6 +503,10 @@ final class BrowserTools {
      * approved. What happened, or null for none.
      */
     private String pendingDialog(String key, boolean approved) throws Exception {
+        return pendingDialog(key, approved, null);
+    }
+
+    private String pendingDialog(String key, boolean approved, SafetyMode.Kept approvedKept) throws Exception {
         JSONObject d = Browser.dialog(key);
         if (d == null) return null;
         String type = d.optString("type"), msg = ChatHub.clip(d.optString("message", ""), 300);
@@ -506,10 +533,14 @@ final class BrowserTools {
             Browser.answerDialog(key, false);
             return "The page asked for text in a dialog (“" + msg + "”); Maya cancelled it. Ask the user if it's needed.";
         }
-        boolean ok = approved || !RISKY_DIALOG.matcher(msg).find();
+        SafetyMode.Kept dialogKept = SafetyMode.keptDialog(msg);
+        boolean ok = dialogKept != null
+                ? approved && approvedKept == dialogKept
+                : approved || !RISKY_DIALOG.matcher(msg).find();
         if (!ok) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
-            String answer = WebDevices.money(msg) ? WebDevices.askOnPhone(svc, ask) : svc.askConfirm(ask, false);
+            String answer = dialogKept == SafetyMode.Kept.PAY || WebDevices.money(msg)
+                    ? WebDevices.askOnPhone(svc, ask) : svc.askConfirm(ask, false);
             ok = answer.startsWith("APPROVED");
         }
         Browser.answerDialog(key, ok);

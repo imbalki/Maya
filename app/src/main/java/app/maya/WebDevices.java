@@ -184,9 +184,13 @@ final class WebDevices {
     }
 
     /** Money: paying, buying, ordering, a transfer (the user chose: those are approved on the phone only). */
-    private static final java.util.regex.Pattern MONEY = java.util.regex.Pattern.compile("(?i)\\b(pay|payment|paypal|buy|"
+    // TODO(fluent-speaker-check): includes Hindi & Tamil money words; verify with fluent speakers before release.
+    private static final java.util.regex.Pattern MONEY = java.util.regex.Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])(pay|payment|paypal|buy|"
             + "purchase|order|checkout|check out|transfer|send money|subscribe|subscription|donate|top up|withdraw|"
-            + "bezahlen|kaufen|bestellen|zahlung|überweisung|payer|acheter|commander|pagar|comprar|pedido|pagare|acquista)\\b");
+            + "bezahlen|kaufen|bestellen|zahlung|überweisung|payer|acheter|commander|pagar|comprar|pedido|pagare|acquista|"
+            + "भुगतान|पे करें|पैसे भेजें|खरीदें|ऑर्डर|चेकआउट|bhugtan|khareedo|kharido|paise bhejo|order karo|"
+            + "பணம் செலுத்து|செலுத்து|பணம் அனுப்பு|வாங்கு|ஆர்டர்|panam seluthu|seluthu|panam anuppu|vaangu|vangu|order podu|"
+            + "upi[\\s-]*pin|mpin)(?![\\p{L}\\p{M}])|(?:\u20b9|(?<![\\p{L}])(?:rs\\.?|inr)(?![\\p{L}]))\\s*\\d");
 
     static boolean money(String text) {
         return text != null && MONEY.matcher(text).find();
@@ -983,6 +987,7 @@ final class WebDevices {
                 java.util.List<String> opts = bubble.pendingOptions();
                 long[] timer = bubble.countdown();
                 o.put("card", new JSONObject().put("chat", cs == null ? JSONObject.NULL : cs.id)
+                        .put("id", bubble.pendingCardId() == null ? JSONObject.NULL : bubble.pendingCardId())
                         .put("text", bubble.pendingConfirmText())
                         .put("remaining", Math.max(0L, timer[0] - android.os.SystemClock.elapsedRealtime()))
                         .put("duration", timer[1])
@@ -1195,14 +1200,15 @@ final class WebDevices {
         return o;
     }
 
-    /** An answer to the card the page showed (only if it's still the one waiting: its text is compared). */
+    /** An answer to the card the page showed (only if its card id and text still match the card waiting). */
     private static JSONObject answer(JSONObject in) throws Exception {
         String shown = in.optString("text");
+        String sentId = in.optString("id", "");
         String result = onMain(() -> {
             MayaService svc = MayaService.get();
             Bubble b = svc == null ? null : svc.bubble();
             String cardId = b == null ? null : b.pendingCardId();
-            if (b == null || cardId == null || b.pendingConfirmText() == null || !b.pendingConfirmText().equals(shown)
+            if (b == null || !CardAnswer.matchesWebAnswer(cardId, sentId, b.pendingConfirmText(), shown)
                     || hidden(b)) return "that card isn't waiting any more";
             if (in.optBoolean("stopCountdown")) b.stopCountdown();
             else if (in.has("option")) return b.pickFromRemote(cardId, in.getString("option")) ? "" : "that card isn't waiting any more";
