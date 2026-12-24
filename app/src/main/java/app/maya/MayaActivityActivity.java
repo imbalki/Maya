@@ -354,12 +354,19 @@ public class MayaActivityActivity extends Activity {
     private void onTab(String tab) {
         if (MayaLook.TAB_HOME.equals(tab)) {
             openHome();
+        } else if (MayaLook.TAB_YOU.equals(tab)) {
+            openYou();
         }
-        // Activity is already showing. The You screen is not built yet (N4), so its tab waits.
+        // Activity is already showing.
     }
 
     private void openHome() {
         startActivity(new Intent(this, MainActivity.class));
+        finish();
+    }
+
+    private void openYou() {
+        startActivity(new Intent(this, MayaYouActivity.class));
         finish();
     }
 

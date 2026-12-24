@@ -274,6 +274,95 @@ final class MayaYouLogic {
                 PrivacyRow.DOWNLOADS, PrivacyRow.MAKERS, PrivacyRow.PHONE));
     }
 
+    // ------------------------------------------------------------------ Who gets what: the AI in use
+
+    enum AiUse { SERVICE, AGENT, FREE_OPENCODE, UNKNOWN }
+
+    static final class AiInUse {
+        final AiUse use;
+        /** The service's or agent's name ("" unless SERVICE or AGENT). */
+        final String name;
+
+        AiInUse(AiUse use, String name) {
+            this.use = use == null ? AiUse.UNKNOWN : use;
+            this.name = name == null ? "" : name.trim();
+        }
+    }
+
+    /**
+     * The provider that receives a request now, by name (SERVICE for a saved service like OpenRouter, AGENT for
+     * the agent itself, FREE_OPENCODE for OpenCode's free models only when that is what is set up), or UNKNOWN so
+     * the note says "the AI you choose". Never names a free model that is not set up.
+     *
+     * ready: the default agent is installed and ready (null: not checked yet).
+     * openCode: the default agent is OpenCode.
+     * openRouterBlocked: OpenRouterSetup.refusalFor(...) says an OpenCode chat may not run now.
+     * ownAccount: an OpenCode account or Go key is signed in.
+     * modelEmpty: no default model is set for the agent.
+     * freeModel: the agent's default model is one of OpenCode's free models.
+     * serviceName: the saved service the default model comes from (null or blank: the agent's own).
+     * agentName: how the app names the agent (Account.nameOf).
+     */
+    static AiInUse aiInUse(Boolean ready, boolean openCode, boolean openRouterBlocked, boolean ownAccount,
+                           boolean modelEmpty, boolean freeModel, String serviceName, String agentName) {
+        if (ready == null || !ready) return new AiInUse(AiUse.UNKNOWN, "");
+        if (openCode && openRouterBlocked) return new AiInUse(AiUse.UNKNOWN, "");
+        String service = serviceName == null ? "" : serviceName.trim();
+        if (!service.isEmpty()) return new AiInUse(AiUse.SERVICE, service);
+        if (openCode && !ownAccount && (modelEmpty || freeModel)) return new AiInUse(AiUse.FREE_OPENCODE, "");
+        String agent = agentName == null ? "" : agentName.trim();
+        if (agent.isEmpty()) return new AiInUse(AiUse.UNKNOWN, "");
+        return new AiInUse(AiUse.AGENT, agent);
+    }
+
+    enum AiRulesNote { HAS_RULES, IF_YOU_MAKE_RULES }
+
+    /** Notification messages reach the AI only while a rule is switched on. */
+    static AiRulesNote rulesNote(boolean hasOnRules) {
+        return hasOnRules ? AiRulesNote.HAS_RULES : AiRulesNote.IF_YOU_MAKE_RULES;
+    }
+
+    // ------------------------------------------------------------------ Who gets what: your speech service
+
+    enum SpeechService { PHONE, ON_PHONE_MODEL, CLAUDE, CHATGPT, ELEVENLABS, UNKNOWN }
+
+    /**
+     * Who hears your voice when you talk to Maya, from Prefs.voiceEngine.
+     * claudeLangSupported / parakeetLangSupported: the chosen language is one that engine hears; when it is not,
+     * Voice.listen uses the phone's own recognizer. An unrecognised service is UNKNOWN, never the phone's.
+     */
+    static SpeechService listenService(String voiceEngine, boolean claudeLangSupported, boolean parakeetLangSupported) {
+        if (voiceEngine == null) return SpeechService.UNKNOWN;
+        String e = voiceEngine.trim();
+        if ("phone".equals(e)) return SpeechService.PHONE;
+        if ("parakeet".equals(e)) return parakeetLangSupported ? SpeechService.ON_PHONE_MODEL : SpeechService.PHONE;
+        if ("claude".equals(e)) return claudeLangSupported ? SpeechService.CLAUDE : SpeechService.PHONE;
+        if ("chatgpt".equals(e)) return SpeechService.CHATGPT;
+        return SpeechService.UNKNOWN;
+    }
+
+    /**
+     * Who reads Maya's replies aloud, from Prefs.speechEngine. When ChatGPT or ElevenLabs is not signed in,
+     * Voice.speak reads the reply in the phone's own voice instead. An unrecognised service is UNKNOWN, never the phone's.
+     */
+    static SpeechService speakService(String speechEngine, boolean chatgptSignedIn, boolean elevenlabsSignedIn) {
+        if (speechEngine == null) return SpeechService.UNKNOWN;
+        String e = speechEngine.trim();
+        if ("phone".equals(e)) return SpeechService.PHONE;
+        if ("chatgpt".equals(e)) return chatgptSignedIn ? SpeechService.CHATGPT : SpeechService.PHONE;
+        if ("elevenlabs".equals(e)) return elevenlabsSignedIn ? SpeechService.ELEVENLABS : SpeechService.PHONE;
+        return SpeechService.UNKNOWN;
+    }
+
+    enum SpeechNote { SAME, DIFFER }
+
+    /** Listening and speaking may differ, so the note has a one-service and a two-service sentence. */
+    static SpeechNote speechNote(SpeechService listen, SpeechService speak) {
+        SpeechService l = listen == null ? SpeechService.UNKNOWN : listen;
+        SpeechService s = speak == null ? SpeechService.UNKNOWN : speak;
+        return l == s ? SpeechNote.SAME : SpeechNote.DIFFER;
+    }
+
     private static String join(List<String> items, String sep) {
         StringBuilder b = new StringBuilder();
         for (String s : items) {

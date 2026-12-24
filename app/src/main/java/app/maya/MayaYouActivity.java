@@ -181,7 +181,7 @@ public class MayaYouActivity extends Activity {
             startActivity(i);
             finish();
         } else if (MayaLook.TAB_ACTIVITY.equals(tab)) {
-            startActivity(new Intent(this, MonitorActivity.class));
+            startActivity(new Intent(this, MayaActivityActivity.class));
             finish();
         }
     }

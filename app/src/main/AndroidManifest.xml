@@ -204,6 +204,25 @@
             android:exported="false" />
 
         <activity
+            android:name=".MayaYouActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaHowWorkActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaExtrasActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaAboutActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaReportActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaPrivacyActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MonitorActivity"
             android:exported="false" />
 

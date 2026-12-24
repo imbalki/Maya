@@ -188,6 +188,119 @@ public class MayaYouLogicTest {
     }
 
     @Test
+    public void aiInUseNamesTheProviderOnlyWhenItIsKnown() {
+        // Not checked yet, or not set up: "the AI you choose".
+        assertEquals(MayaYouLogic.AiUse.UNKNOWN,
+                MayaYouLogic.aiInUse(null, true, false, false, false, false, "OpenRouter", "OpenCode").use);
+        assertEquals(MayaYouLogic.AiUse.UNKNOWN,
+                MayaYouLogic.aiInUse(false, true, true, false, true, false, "", "OpenCode").use);
+        // The OpenRouter-only rule blocks a fresh OpenCode install: no free model promise.
+        MayaYouLogic.AiInUse blocked = MayaYouLogic.aiInUse(true, true, true, false, true, false, "", "OpenCode");
+        assertEquals(MayaYouLogic.AiUse.UNKNOWN, blocked.use);
+        assertEquals("", blocked.name);
+
+        // A saved service named: for example OpenRouter.
+        MayaYouLogic.AiInUse service = MayaYouLogic.aiInUse(true, true, false, false, false, false,
+                "OpenRouter", "OpenCode");
+        assertEquals(MayaYouLogic.AiUse.SERVICE, service.use);
+        assertEquals("OpenRouter", service.name);
+
+        // OpenCode's free models only when that is what is set up (no blocking, no own account).
+        assertEquals(MayaYouLogic.AiUse.FREE_OPENCODE,
+                MayaYouLogic.aiInUse(true, true, false, false, true, false, "", "OpenCode").use);
+        assertEquals(MayaYouLogic.AiUse.FREE_OPENCODE,
+                MayaYouLogic.aiInUse(true, true, false, false, false, true, "", "OpenCode").use);
+        assertEquals(MayaYouLogic.AiUse.AGENT,
+                MayaYouLogic.aiInUse(true, true, false, false, false, false, "", "OpenCode").use);
+
+        // Own OpenCode account or Go key: the provider is OpenCode.
+        MayaYouLogic.AiInUse own = MayaYouLogic.aiInUse(true, true, false, true, true, false, "", "OpenCode");
+        assertEquals(MayaYouLogic.AiUse.AGENT, own.use);
+        assertEquals("OpenCode", own.name);
+
+        // Another agent on its own plan: its name.
+        MayaYouLogic.AiInUse claude = MayaYouLogic.aiInUse(true, false, false, false, true, false, "", "Claude Code");
+        assertEquals(MayaYouLogic.AiUse.AGENT, claude.use);
+        assertEquals("Claude Code", claude.name);
+
+        // No name: unknown.
+        assertEquals(MayaYouLogic.AiUse.UNKNOWN,
+                MayaYouLogic.aiInUse(true, false, false, false, true, false, "", "  ").use);
+        assertEquals("", MayaYouLogic.aiInUse(true, true, false, false, true, false, "  ", "OpenCode").name);
+    }
+
+    @Test
+    public void notificationRulesSentenceChoices() {
+        assertEquals(MayaYouLogic.AiRulesNote.HAS_RULES, MayaYouLogic.rulesNote(true));
+        assertEquals(MayaYouLogic.AiRulesNote.IF_YOU_MAKE_RULES, MayaYouLogic.rulesNote(false));
+    }
+
+    @Test
+    public void speechServiceChoices() {
+        // Listening: the phone's recognizer, a model on this phone, Claude or ChatGPT; language falls back to the phone.
+        assertEquals(MayaYouLogic.SpeechService.PHONE,
+                MayaYouLogic.listenService("phone", true, true));
+        assertEquals(MayaYouLogic.SpeechService.ON_PHONE_MODEL,
+                MayaYouLogic.listenService("parakeet", false, true));
+        assertEquals(MayaYouLogic.SpeechService.PHONE,
+                MayaYouLogic.listenService("parakeet", true, false));
+        assertEquals(MayaYouLogic.SpeechService.CLAUDE,
+                MayaYouLogic.listenService("claude", true, false));
+        assertEquals(MayaYouLogic.SpeechService.PHONE,
+                MayaYouLogic.listenService("claude", false, true));
+        assertEquals(MayaYouLogic.SpeechService.CHATGPT,
+                MayaYouLogic.listenService("chatgpt", false, false));
+        // A service added later is unknown, never the phone's; so is a missing setting.
+        assertEquals(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.listenService("sarvam", true, true));
+        assertEquals(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.listenService("openrouter", true, true));
+        assertEquals(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.listenService("", true, true));
+        assertEquals(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.listenService(null, true, true));
+
+        // Speaking: the phone's voice, ChatGPT or ElevenLabs; signed out falls back to the phone.
+        assertEquals(MayaYouLogic.SpeechService.PHONE, MayaYouLogic.speakService("phone", false, false));
+        assertEquals(MayaYouLogic.SpeechService.CHATGPT, MayaYouLogic.speakService("chatgpt", true, false));
+        assertEquals(MayaYouLogic.SpeechService.PHONE, MayaYouLogic.speakService("chatgpt", false, true));
+        assertEquals(MayaYouLogic.SpeechService.ELEVENLABS, MayaYouLogic.speakService("elevenlabs", false, true));
+        assertEquals(MayaYouLogic.SpeechService.PHONE, MayaYouLogic.speakService("elevenlabs", true, false));
+        assertEquals(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.speakService("sarvam", true, true));
+        assertEquals(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.speakService(null, true, true));
+
+        // Listening and speaking may differ: one sentence when the same, two when they differ.
+        assertEquals(MayaYouLogic.SpeechNote.SAME,
+                MayaYouLogic.speechNote(MayaYouLogic.SpeechService.PHONE, MayaYouLogic.SpeechService.PHONE));
+        assertEquals(MayaYouLogic.SpeechNote.SAME,
+                MayaYouLogic.speechNote(MayaYouLogic.SpeechService.CHATGPT, MayaYouLogic.SpeechService.CHATGPT));
+        assertEquals(MayaYouLogic.SpeechNote.DIFFER,
+                MayaYouLogic.speechNote(MayaYouLogic.SpeechService.PHONE, MayaYouLogic.SpeechService.ELEVENLABS));
+        assertEquals(MayaYouLogic.SpeechNote.DIFFER,
+                MayaYouLogic.speechNote(MayaYouLogic.SpeechService.CLAUDE, MayaYouLogic.SpeechService.PHONE));
+        assertEquals(MayaYouLogic.SpeechNote.SAME,
+                MayaYouLogic.speechNote(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.SpeechService.UNKNOWN));
+        assertEquals(MayaYouLogic.SpeechNote.DIFFER,
+                MayaYouLogic.speechNote(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.SpeechService.PHONE));
+    }
+
+    @Test
+    public void privacyStringsAreTrueForThisBuild() throws Exception {
+        File f = new File("src/main/res/values/strings_maya_you.xml");
+        if (!f.isFile()) f = new File("app/src/main/res/values/strings_maya_you.xml");
+        String xml = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        // Services that cannot be chosen yet are not named.
+        assertFalse("Sarvam and OpenRouter speech cannot be chosen yet", xml.contains("OpenRouter or Sarvam"));
+        // The free model is not promised as the AI in use.
+        assertFalse("No fixed claim that the AI is OpenCode's free one", xml.contains("OpenCode's free one"));
+        // Kept until piece E2 is merged (listed in the report).
+        assertTrue(xml.contains("Some free models may keep this"));
+        // "the AI you choose" when the AI is unknown; the notification rule sentence; the password line.
+        assertTrue(xml.contains("maya_privacy_ai_unknown"));
+        assertTrue(xml.contains("maya_privacy_ai_rules_made"));
+        assertTrue(xml.contains("maya_privacy_ai_rules_if"));
+        assertTrue(xml.contains("Maya never types your passwords"));
+        // An unknown speech service is named unknown.
+        assertTrue(xml.contains("maya_privacy_speech_service_unknown"));
+    }
+
+    @Test
     public void stringsFileHasNoFewerChecksAndUsesMayaName() throws Exception {
         File f = new File("src/main/res/values/strings_maya_you.xml");
         if (!f.isFile()) f = new File("app/src/main/res/values/strings_maya_you.xml");

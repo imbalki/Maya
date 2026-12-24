@@ -115,9 +115,24 @@
     <!-- Who gets what (the one-screen privacy note) -->
     <string name="maya_privacy_title">Who gets what</string>
     <string name="maya_privacy_ai_title">The AI you use</string>
-    <string name="maya_privacy_ai_body">Your request, what you attach, and your screen while Maya works. It goes to the AI in use: OpenCode\'s free one, or your own provider, and the company running the model. Some free models may keep this to improve themselves.</string>
+    <string name="maya_privacy_ai_lead">Your request, what you attach, and your screen while Maya works.</string>
+    <string name="maya_privacy_ai_goes_service">It goes to %1$s, and the company running the model.</string>
+    <string name="maya_privacy_ai_goes_agent">It goes to %1$s.</string>
+    <string name="maya_privacy_ai_goes_free">It goes to OpenCode\'s free models.</string>
+    <string name="maya_privacy_ai_unknown">It goes to the AI you choose.</string>
+    <string name="maya_privacy_ai_rules_made">Messages in notifications also go to the AI, because you made a rule for them.</string>
+    <string name="maya_privacy_ai_rules_if">Messages in notifications go to the AI too if you make rules for them.</string>
+    <string name="maya_privacy_ai_free_note">Some free models may keep this to improve themselves.</string>
+    <string name="maya_privacy_ai_body">%1$s %2$s %3$s %4$s</string>
     <string name="maya_privacy_speech_title">Your speech service</string>
-    <string name="maya_privacy_speech_body">Your voice when you talk to Maya. Your speech service is the phone, OpenRouter or Sarvam. On most phones, the phone\'s own voice sends it to Google.</string>
+    <string name="maya_privacy_speech_same">Your voice when you talk to Maya, and Maya\'s replies read aloud, go to %1$s.</string>
+    <string name="maya_privacy_speech_differ">Your voice when you talk to Maya goes to %1$s. Maya\'s replies, read aloud, go to %2$s.</string>
+    <string name="maya_privacy_speech_service_phone">the phone\'s own speech service (on most phones, Google\'s)</string>
+    <string name="maya_privacy_speech_service_on_phone_model">a speech model on this phone</string>
+    <string name="maya_privacy_speech_service_claude">Claude</string>
+    <string name="maya_privacy_speech_service_chatgpt">ChatGPT</string>
+    <string name="maya_privacy_speech_service_elevenlabs">ElevenLabs</string>
+    <string name="maya_privacy_speech_service_unknown">a speech service this version can\'t name (unknown)</string>
     <string name="maya_privacy_downloads_title">GitHub and other download sites</string>
     <string name="maya_privacy_downloads_body">Requests for updates and downloads, not your chats.</string>
     <string name="maya_privacy_makers_title">The people who make Maya</string>

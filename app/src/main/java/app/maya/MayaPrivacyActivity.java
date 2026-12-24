@@ -67,14 +67,14 @@ public class MayaPrivacyActivity extends Activity {
             case AI:
                 icon = "spark";
                 title = getString(R.string.maya_privacy_ai_title);
-                body = getString(R.string.maya_privacy_ai_body);
+                body = aiBody();
                 tileBg = s.p.blueBg;
                 tileFg = s.p.blue;
                 break;
             case SPEECH:
                 icon = "mic";
                 title = getString(R.string.maya_privacy_speech_title);
-                body = getString(R.string.maya_privacy_speech_body);
+                body = speechBody();
                 tileBg = s.p.blueBg;
                 tileFg = s.p.blue;
                 break;
@@ -102,5 +102,57 @@ public class MayaPrivacyActivity extends Activity {
                 break;
         }
         return MayaLook.listRow(this, s, icon, tileBg, tileFg, title, body, false, null);
+    }
+
+    /** The AI row, from the same real state as Maya's brain on the You screen (name it only when it is known). */
+    private String aiBody() {
+        String backend = Prefs.backend(this);
+        boolean openCode = "opencode".equals(backend);
+        String effective = Models.agentDefault(backend);
+        boolean blocked = OpenRouterSetup.refusalFor(OpenRouterSetup.on(this), backend, effective);
+        boolean ownAccount = openCode && (Prefs.opencodeAccount(this) || Prefs.opencodeGo(this));
+        boolean modelEmpty = effective == null || effective.trim().isEmpty();
+        boolean freeModel = !modelEmpty && Models.freeZen(effective);
+        Providers.P service = Providers.of(effective);
+        MayaYouLogic.AiInUse ai = MayaYouLogic.aiInUse(SetupState.signedIn(this, backend), openCode, blocked,
+                ownAccount, modelEmpty, freeModel, service == null ? "" : service.name, Account.nameOf(backend));
+        String goes;
+        switch (ai.use) {
+            case SERVICE: goes = getString(R.string.maya_privacy_ai_goes_service, ai.name); break;
+            case AGENT: goes = getString(R.string.maya_privacy_ai_goes_agent, ai.name); break;
+            case FREE_OPENCODE: goes = getString(R.string.maya_privacy_ai_goes_free); break;
+            default: goes = getString(R.string.maya_privacy_ai_unknown); break;
+        }
+        String rules = MayaYouLogic.rulesNote(Prefs.rulesOn(this) && SetupState.rulesWanted(this))
+                == MayaYouLogic.AiRulesNote.HAS_RULES
+                ? getString(R.string.maya_privacy_ai_rules_made)
+                : getString(R.string.maya_privacy_ai_rules_if);
+        return getString(R.string.maya_privacy_ai_body,
+                getString(R.string.maya_privacy_ai_lead), goes, rules,
+                getString(R.string.maya_privacy_ai_free_note));
+    }
+
+    /** The speech row, from the real voice and speech settings; listening and speaking may differ. */
+    private String speechBody() {
+        String lang = Prefs.voiceLang(this);
+        MayaYouLogic.SpeechService listen = MayaYouLogic.listenService(Prefs.voiceEngine(this),
+                ClaudeDictation.supports(lang), Parakeet.supports(lang));
+        MayaYouLogic.SpeechService speak = MayaYouLogic.speakService(Prefs.speechEngine(this),
+                SetupState.planSignedIn(this, "codex"), ElevenLabs.signedIn(this));
+        if (MayaYouLogic.speechNote(listen, speak) == MayaYouLogic.SpeechNote.SAME) {
+            return getString(R.string.maya_privacy_speech_same, speechPhrase(listen));
+        }
+        return getString(R.string.maya_privacy_speech_differ, speechPhrase(listen), speechPhrase(speak));
+    }
+
+    private String speechPhrase(MayaYouLogic.SpeechService service) {
+        switch (service) {
+            case PHONE: return getString(R.string.maya_privacy_speech_service_phone);
+            case ON_PHONE_MODEL: return getString(R.string.maya_privacy_speech_service_on_phone_model);
+            case CLAUDE: return getString(R.string.maya_privacy_speech_service_claude);
+            case CHATGPT: return getString(R.string.maya_privacy_speech_service_chatgpt);
+            case ELEVENLABS: return getString(R.string.maya_privacy_speech_service_elevenlabs);
+            default: return getString(R.string.maya_privacy_speech_service_unknown);
+        }
     }
 }
