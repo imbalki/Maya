@@ -52,6 +52,85 @@ final class ScreenDecision {
     /** Paying step, shop before paying, or everything else. */
     enum Place { PAYING, SHOP, ORDINARY }
 
+    /** Same numbers as {@code AccessibilityWindowInfo} so JVM tests need no Android window class. */
+    static final int WIN_APPLICATION = 1, WIN_INPUT_METHOD = 2, WIN_SYSTEM = 3, WIN_A11Y_OVERLAY = 4,
+            WIN_SPLIT = 5;
+
+    /**
+     * Whether this window's words count as a dialog of the control. Status bar, navigation bar,
+     * notification shade, heads-up notifications and the volume panel are left out unless the
+     * control itself sits in that window. Real system dialogs (permission, uninstall, package
+     * installer, power) count. A split-screen or picture-in-picture app that is not the control's
+     * own app is not a dialog of it.
+     */
+    static boolean countsAsDialog(int type, String windowPkg, int left, int top, int right, int bottom,
+                                  boolean focused, boolean active, String controlPkg, int controlX, int controlY,
+                                  int screenW, int screenH) {
+        if (type == WIN_INPUT_METHOD || type == WIN_A11Y_OVERLAY || type == WIN_SPLIT) return false;
+        if (screenW <= 0) screenW = 1080;
+        if (screenH <= 0) screenH = 1920;
+        int w = Math.max(0, right - left);
+        int h = Math.max(0, bottom - top);
+        boolean inside = controlX >= left && controlX < right && controlY >= top && controlY < bottom;
+        String pkg = windowPkg == null ? "" : windowPkg.trim().toLowerCase(Locale.ROOT);
+        String ctl = controlPkg == null ? "" : controlPkg.trim().toLowerCase(Locale.ROOT);
+        if (type == WIN_APPLICATION) {
+            if (focused || active) return false;
+            if (!ctl.isEmpty() && !pkg.isEmpty() && !pkg.equals(ctl)) return false;
+            return true;
+        }
+        if (type != WIN_SYSTEM) return false;
+        if (inside) return true;
+        if (isStatusBar(top, h, w, screenW, screenH)) return false;
+        if (isNavigationBar(bottom, h, w, screenW, screenH)) return false;
+        if (isVolumePanel(h, w, screenW, screenH, pkg)) return false;
+        if (isHeadsUp(pkg, top, h, focused, active, screenH)) return false;
+        if (isNotificationShade(pkg, left, top, w, h, screenW, screenH)) return false;
+        if (isInstallerPkg(pkg) || isPermissionPkg(pkg) || isPowerPkg(pkg)) return true;
+        if (isSystemUiPkg(pkg) && (focused || active) && h >= screenH / 6) return true;
+        return focused || active;
+    }
+
+    private static boolean isStatusBar(int top, int h, int w, int screenW, int screenH) {
+        return top <= screenH / 30 && h > 0 && h <= screenH / 8 && w >= (screenW * 6) / 10;
+    }
+
+    private static boolean isNavigationBar(int bottom, int h, int w, int screenW, int screenH) {
+        return bottom >= screenH - screenH / 30 && h > 0 && h <= screenH / 8 && w >= (screenW * 6) / 10;
+    }
+
+    private static boolean isVolumePanel(int h, int w, int screenW, int screenH, String pkg) {
+        if (h > screenH / 6 || w > screenW / 2) return false;
+        return isSystemUiPkg(pkg) || pkg.isEmpty();
+    }
+
+    private static boolean isHeadsUp(String pkg, int top, int h, boolean focused, boolean active, int screenH) {
+        return isSystemUiPkg(pkg) && top <= screenH / 12 && h <= screenH / 3 && !focused && !active;
+    }
+
+    private static boolean isNotificationShade(String pkg, int left, int top, int w, int h, int screenW, int screenH) {
+        return isSystemUiPkg(pkg) && top <= screenH / 20 && left <= screenW / 15
+                && w >= (screenW * 85) / 100 && h >= screenH / 2;
+    }
+
+    private static boolean isSystemUiPkg(String pkg) {
+        return pkg.equals("com.android.systemui") || pkg.endsWith(".systemui");
+    }
+
+    private static boolean isInstallerPkg(String pkg) {
+        return pkg.contains("packageinstaller") || pkg.equals("com.android.packageinstaller")
+                || pkg.equals("com.google.android.packageinstaller");
+    }
+
+    private static boolean isPermissionPkg(String pkg) {
+        return pkg.contains("permissioncontroller") || pkg.equals("com.android.permissioncontroller")
+                || pkg.equals("com.google.android.permissioncontroller");
+    }
+
+    private static boolean isPowerPkg(String pkg) {
+        return pkg.equals("com.android.settings") || pkg.endsWith(".settings");
+    }
+
     /**
      * What was judged before a wait, compared just before the press.
      * {@code button} is {@link #buttonKey(String, String)} (digits in the label become #).

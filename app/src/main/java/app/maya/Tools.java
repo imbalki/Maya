@@ -4151,16 +4151,23 @@ final class Tools {
         } catch (Exception ignored) {
         }
         int bottomCut = screenH > 0 ? (screenH * 3) / 4 : 0;
+        int screenW = 0;
+        try {
+            screenW = svc.getResources().getDisplayMetrics().widthPixels;
+        } catch (Exception ignored) {
+        }
+        String controlPkg = around == null ? "" : str(around.getPackageName());
+        int cx = control.centerX(), cy = control.centerY();
         List<AccessibilityWindowInfo> wins = windows();
         for (AccessibilityWindowInfo win : wins) {
             if (overtime(w)) break;
             int type = win.getType();
-            if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
-                    || type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
-            boolean dialog = type == AccessibilityWindowInfo.TYPE_SYSTEM
-                    || (type == AccessibilityWindowInfo.TYPE_APPLICATION && !win.isFocused() && !win.isActive());
-            if (!dialog) continue;
             AccessibilityNodeInfo root = win.getRoot();
+            String winPkg = root == null ? "" : str(root.getPackageName());
+            Rect wr = new Rect();
+            win.getBoundsInScreen(wr);
+            if (!ScreenDecision.countsAsDialog(type, winPkg, wr.left, wr.top, wr.right, wr.bottom,
+                    win.isFocused(), win.isActive(), controlPkg, cx, cy, screenW, screenH)) continue;
             if (root == null) {
                 w.partMissing = true;
                 continue;
