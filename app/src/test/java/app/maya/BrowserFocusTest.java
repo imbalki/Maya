@@ -32,6 +32,13 @@ public class BrowserFocusTest {
     }
 
     @Test
+    public void bFieldReadExistsBesideFocus() throws Exception {
+        String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
+        assertTrue(js.contains("B.fieldRead = function"));
+        assertTrue(js.contains("function fieldBits"));
+    }
+
+    @Test
     public void pageFactsRecordsEveryCutAndDoesNotDoubleClipAt800() throws Exception {
         String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
         int facts = js.indexOf("B.pageFacts = function");
