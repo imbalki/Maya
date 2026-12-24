@@ -169,8 +169,15 @@ public class S10ReleaseTest {
                 guide.contains("Do **not** create the key inside the Maya project folder"));
         assertTrue("Clear the clipboard after paste", guide.contains("clear the clipboard"));
         assertTrue("Mention clipboard history", guide.contains("clipboard history"));
-        assertTrue("Check both backup copies before deleting",
-                guide.contains("open **both** backup copies") && guide.contains("each one opens"));
+        assertTrue("Check both backups with keytool before deleting",
+                guide.contains("keytool -list -v -keystore maya-release.jks -alias maya"));
+        assertTrue("Say what the person should see",
+                guide.contains("PrivateKeyEntry") && guide.contains("Alias name: maya"));
+        assertTrue("Compare the SHA-256 fingerprint of both backups with the original",
+                guide.contains("same SHA-256 fingerprint") && guide.contains("SHA256:"));
+        assertTrue("Restore each backup into a private folder",
+                guide.contains("backup1") && guide.contains("backup2") && guide.contains("original"));
+        assertFalse("No password in the keytool command", guide.contains("-storepass") || guide.contains("-keypass"));
         assertTrue("Key change later is not supported yet",
                 guide.contains("Changing the signing key later is not supported yet, so the backups matter."));
     }

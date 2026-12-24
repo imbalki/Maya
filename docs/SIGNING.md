@@ -49,7 +49,7 @@ What to enter when it asks:
 
 You now have a file named `maya-release.jks` in that private folder, not in the Maya project.
 
-## 2. Make two safe backups
+## 2. Make two safe backups, then check both can be restored
 
 Before doing anything else, save **two** separate copies of `maya-release.jks` and its password:
 
@@ -58,7 +58,36 @@ Before doing anything else, save **two** separate copies of `maya-release.jks` a
 
 Do not upload `maya-release.jks` to GitHub, Google Drive without encryption, email, or any chat app.
 
-Before you delete any working copy of the key file, open **both** backup copies and check that each one opens. Only then delete the working copy.
+### Check that both backups really work before deleting anything
+
+A `.jks` file cannot be checked by double-clicking it or by only looking at a password manager's attachment. Restore each backup into its own private folder and check it with `keytool`. Do not delete any copy until the working file and **both** backups show the **same SHA-256 fingerprint**.
+
+1. In File Explorer, make three private folders **outside** the Maya project, for example:
+   - `C:\Users\YourName\Documents\Maya-key-check\original`
+   - `C:\Users\YourName\Documents\Maya-key-check\backup1`
+   - `C:\Users\YourName\Documents\Maya-key-check\backup2`
+2. Put the working `maya-release.jks` in `original`.
+3. **Restore Backup 1:** open the entry in your password manager, choose download/save for its `maya-release.jks` attachment, and save the file into `backup1`. (Do not only preview it: save a real file.)
+4. **Restore Backup 2:** plug in the encrypted USB drive, copy `maya-release.jks` from it into `backup2`, then unplug the drive.
+5. Open PowerShell and go to the first folder:
+   ```powershell
+   Set-Location $env:USERPROFILE\Documents\Maya-key-check\backup1
+   ```
+6. Run this check command. It asks for the password after you press Enter, so no password is written in the command or saved in your command history:
+   ```powershell
+   keytool -list -v -keystore maya-release.jks -alias maya
+   ```
+   At **Enter keystore password:** type your keystore password (typing is hidden) and press Enter. If your private-key password is different from the keystore password and keytool asks for it, type that password too. Never add a password to the command itself.
+7. What you should see:
+   - `Your keystore contains 1 entry`
+   - `Alias name: maya`
+   - `Entry type: PrivateKeyEntry`
+   - `Certificate chain length: 1`
+   - `Certificate fingerprints:` with a line starting `SHA256:` followed by pairs of letters and numbers separated by colons.
+8. Write down the whole `SHA256:` fingerprint (or keep it in the same password manager entry). Then repeat steps 5-7 for `backup2` and for `original`, changing `Set-Location` to each folder in turn.
+9. Compare the `SHA256:` line from all three copies. All three must show the **same SHA-256 fingerprint**, alias `maya`, and `PrivateKeyEntry`. If any copy fails with "keystore password was incorrect", "Cannot recover key", or "Alias <maya> does not exist", or shows a different `SHA256:` fingerprint, stop: keep every copy, fix or redo that backup, and do not delete anything until all three match.
+
+Only after all three copies show the same alias and SHA-256 fingerprint may you delete the working copy. Keep both backups safe.
 
 ## 3. Add the key to GitHub secrets on the website
 
