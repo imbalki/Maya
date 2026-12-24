@@ -74,7 +74,7 @@ public class LinuxAdbTest {
         write(new File(alpine, "root/.android/adbkey"), "SECRET-KEY");
         write(new File(alpine, "root/.android/adbkey.pub"), "PUBLIC");
 
-        Linux.isolateAdb(alpine, adb);
+        assertEquals(null, Linux.isolateAdb(alpine, adb));
 
         File privateBin = new File(new File(adb, "bin"), "adb");
         File privateKey = new File(new File(adb, ".android"), "adbkey");
@@ -98,12 +98,87 @@ public class LinuxAdbTest {
         write(new File(alpine, "usr/bin/adb"), "old-alpine-adb");
         write(new File(alpine, "root/.android/adbkey"), "OLD-ALPINE-KEY");
 
-        Linux.isolateAdb(alpine, adb);
+        assertEquals(null, Linux.isolateAdb(alpine, adb));
 
         assertEquals("PRIVATE-KEY", read(new File(new File(adb, ".android"), "adbkey")));
         assertEquals("private-adb", read(new File(new File(adb, "bin"), "adb")));
         assertFalse(new File(alpine, "usr/bin/adb").exists());
         assertFalse(new File(alpine, "root/.android/adbkey").exists());
+    }
+
+    @Test
+    public void interruptedCopyFinishesFromTheSource() throws Exception {
+        File files = tmp.getRoot();
+        File alpine = new File(files, "linux/alpine");
+        File adb = Linux.adbHome(files);
+        File dest = new File(new File(adb, ".android"), "adbkey");
+        write(new File(alpine, "root/.android/adbkey"), "SECRET-KEY");
+        write(dest, "SEC"); // leftover from a crash mid-copy; not trusted because it exists
+
+        assertEquals(null, Linux.isolateAdb(alpine, adb));
+
+        assertEquals("SECRET-KEY", read(dest));
+        assertFalse(new File(alpine, "root/.android/adbkey").exists());
+        assertFalse(new File(dest.getParent(), "adbkey.tmp").exists());
+    }
+
+    @Test
+    public void leftoverTempIsNotTrusted() throws Exception {
+        File files = tmp.getRoot();
+        File alpine = new File(files, "linux/alpine");
+        File adb = Linux.adbHome(files);
+        File dest = new File(new File(adb, ".android"), "adbkey");
+        write(new File(alpine, "root/.android/adbkey"), "SECRET-KEY");
+        write(new File(dest.getParent(), "adbkey.tmp"), "SEC");
+
+        assertEquals(null, Linux.isolateAdb(alpine, adb));
+
+        assertEquals("SECRET-KEY", read(dest));
+        assertFalse(new File(dest.getParent(), "adbkey.tmp").exists());
+        assertFalse(new File(alpine, "root/.android/adbkey").exists());
+    }
+
+    @Test
+    public void bothPresentKeepsTheWorkingKeyAndRemovesAlpine() throws Exception {
+        File files = tmp.getRoot();
+        File alpine = new File(files, "linux/alpine");
+        File adb = Linux.adbHome(files);
+        File dest = new File(new File(adb, ".android"), "adbkey");
+        write(dest, "WORKING-KEY");
+        write(new File(alpine, "root/.android/adbkey"), "OLD-ALPINE-KEY");
+
+        assertEquals(null, Linux.isolateAdb(alpine, adb));
+
+        assertEquals("WORKING-KEY", read(dest));
+        assertFalse(new File(alpine, "root/.android/adbkey").exists());
+    }
+
+    @Test
+    public void deleteRefusedKeepsTheWorkingKeyAndFailsClosed() throws Exception {
+        File files = tmp.getRoot();
+        File alpine = new File(files, "linux/alpine");
+        File adb = Linux.adbHome(files);
+        File srcDir = new File(alpine, "root/.android");
+        File src = new File(srcDir, "adbkey");
+        File dest = new File(new File(adb, ".android"), "adbkey");
+        write(src, "SECRET-KEY");
+        write(dest, "SECRET-KEY");
+        assertTrue(srcDir.setWritable(false));
+        try {
+            assertEquals(Linux.KEY_UNSAFE, Linux.isolateAdb(alpine, adb));
+            assertEquals("SECRET-KEY", read(dest));
+            assertTrue("Alpine key must stay when it cannot be deleted", src.isFile());
+        } finally {
+            srcDir.setWritable(true);
+        }
+    }
+
+    @Test
+    public void unsafeMoveSaysOnePlainSentenceAndNeverTheKey() {
+        assertEquals("Could not move the pairing key safely, so pair the phone again.", Linux.KEY_UNSAFE);
+        assertFalse(Linux.KEY_UNSAFE.contains("\n"));
+        assertEquals(-1, Linux.KEY_UNSAFE.indexOf("BEGIN"));
+        assertEquals(-1, Linux.KEY_UNSAFE.toLowerCase().indexOf("adbkey"));
     }
 
     @Test

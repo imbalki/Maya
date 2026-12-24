@@ -18,6 +18,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 
@@ -122,26 +123,34 @@ final class Linux {
         return adbReady(adbHome(c));
     }
 
+    /** One plain sentence when the pairing key cannot be moved out of Alpine. Never includes the key. */
+    static final String KEY_UNSAFE = "Could not move the pairing key safely, so pair the phone again.";
+
     /**
      * Move Alpine's adb binary and {@code /root/.android} keys into {@link #adbHome}, then delete them from Alpine.
-     * An already-paired phone keeps working: the next helper start migrates the keys; the user does not pair again.
+     * Copy goes to a sibling temp file, is flushed and compared, then renamed; the source is deleted only after that
+     * and must be gone. A leftover destination is compared, never trusted because it exists. Null on success.
      */
-    static void isolateAdb(Context c) {
-        isolateAdb(root(c), adbHome(c));
+    static String isolateAdb(Context c) {
+        return isolateAdb(root(c), adbHome(c));
     }
 
-    static void isolateAdb(File alpineRoot, File adbHome) {
+    static String isolateAdb(File alpineRoot, File adbHome) {
         try {
             File binDir = new File(adbHome, "bin"), androidDir = new File(adbHome, ".android");
-            binDir.mkdirs();
-            androidDir.mkdirs();
+            if (!binDir.mkdirs() && !binDir.isDirectory()) return KEY_UNSAFE;
+            if (!androidDir.mkdirs() && !androidDir.isDirectory()) return KEY_UNSAFE;
             File destAdb = new File(binDir, "adb");
-            moveIfPresent(new File(alpineRoot, "usr/bin/adb"), destAdb, 0755);
-            moveIfPresent(new File(alpineRoot, "usr/local/bin/adb"), destAdb, 0755);
+            String err = moveChecked(new File(alpineRoot, "usr/bin/adb"), destAdb, 0755);
+            if (err != null) return err;
+            err = moveChecked(new File(alpineRoot, "usr/local/bin/adb"), destAdb, 0755);
+            if (err != null) return err;
             File srcAndroid = new File(alpineRoot, "root/.android");
-            moveIfPresent(new File(srcAndroid, "adbkey"), new File(androidDir, "adbkey"), 0600);
-            moveIfPresent(new File(srcAndroid, "adbkey.pub"), new File(androidDir, "adbkey.pub"), 0644);
-        } catch (Exception ignored) {
+            err = moveChecked(new File(srcAndroid, "adbkey"), new File(androidDir, "adbkey"), 0600);
+            if (err != null) return err;
+            return moveChecked(new File(srcAndroid, "adbkey.pub"), new File(androidDir, "adbkey.pub"), 0644);
+        } catch (Exception e) {
+            return KEY_UNSAFE;
         }
     }
 
@@ -156,15 +165,86 @@ final class Linux {
         new File(dir, "adbkey.pub").delete();
     }
 
-    /** Copy {@code src} to {@code dest} if dest is missing; once dest exists, delete src so Alpine cannot keep it. */
-    private static void moveIfPresent(File src, File dest, int mode) throws IOException {
-        if (src == null || !src.isFile()) return;
-        if (!dest.isFile()) {
-            dest.getParentFile().mkdirs();
-            copy(src, dest);
+    /**
+     * Copy {@code src} to {@code dest} through a flushed temp file, or keep an already-complete dest. Then delete
+     * {@code src} and check it is gone. Null on success; {@link #KEY_UNSAFE} on any error (the working copy is kept).
+     */
+    static String moveChecked(File src, File dest, int mode) {
+        if (src == null || !src.isFile()) return null;
+        try {
+            if (dest.isFile() && sameBytes(src, dest)) return deleteSource(src);
+            if (dest.isFile() && dest.length() > 0 && !prefixOf(dest, src)) {
+                // dest is already a different working key (an earlier finished move). Do not overwrite it.
+                return deleteSource(src);
+            }
+            File tmp = new File(dest.getParentFile(), dest.getName() + ".tmp");
+            if (tmp.exists() && !tmp.delete() && tmp.exists()) return KEY_UNSAFE;
+            copyFlushed(src, tmp);
+            if (!sameBytes(src, tmp)) {
+                tmp.delete();
+                return KEY_UNSAFE;
+            }
+            chmod(tmp, mode);
+            if (dest.exists() && !dest.delete() && dest.exists()) {
+                tmp.delete();
+                return KEY_UNSAFE;
+            }
+            if (!tmp.renameTo(dest)) {
+                tmp.delete();
+                return KEY_UNSAFE;
+            }
+            if (!dest.isFile() || !sameBytes(src, dest)) return KEY_UNSAFE;
             chmod(dest, mode);
+            return deleteSource(src);
+        } catch (Exception e) {
+            return KEY_UNSAFE;
         }
-        if (dest.isFile()) src.delete();
+    }
+
+    private static String deleteSource(File src) {
+        src.delete();
+        return src.isFile() ? KEY_UNSAFE : null;
+    }
+
+    private static void copyFlushed(File src, File dst) throws IOException {
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.mkdirs() && !parent.isDirectory()) throw new IOException();
+        try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+            out.getFD().sync();
+        }
+    }
+
+    private static boolean sameBytes(File a, File b) throws IOException {
+        if (a.length() != b.length()) return false;
+        return Arrays.equals(java.nio.file.Files.readAllBytes(a.toPath()),
+                java.nio.file.Files.readAllBytes(b.toPath()));
+    }
+
+    /** True when dest is a strict prefix of src: an interrupted copy, not a finished different key. */
+    private static boolean prefixOf(File dest, File src) throws IOException {
+        if (!dest.isFile() || dest.length() == 0 || dest.length() >= src.length()) return false;
+        byte[] d = java.nio.file.Files.readAllBytes(dest.toPath());
+        byte[] s = java.nio.file.Files.readAllBytes(src.toPath());
+        for (int i = 0; i < d.length; i++) if (d[i] != s[i]) return false;
+        return true;
+    }
+
+    private static final AtomicBoolean leftoverAdbStopped = new AtomicBoolean();
+
+    /**
+     * Stop an adb server that may still hold the pairing key in memory after the files have left Alpine. Uses the
+     * private adb (not the AI's Linux). Best-effort: a missing server is not an error.
+     */
+    static void stopLeftoverAdbServer(Context c) {
+        if (!adbReady(c)) return;
+        try {
+            exec(c, true, "adb kill-server >/dev/null 2>&1", 10);
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -201,6 +281,9 @@ final class Linux {
      * PATH and HOME, so only Background can run the paired adb.
      */
     static List<String> command(Context c, boolean adbPrivate, String... cmd) {
+        String err = isolateAdb(c);
+        if (err != null) throw new IllegalStateException(err);
+        if (!adbPrivate && leftoverAdbStopped.compareAndSet(false, true)) stopLeftoverAdbServer(c);
         String lib = c.getApplicationInfo().nativeLibraryDir;
         File alpine = root(c);
         List<String> a = new ArrayList<>(Arrays.asList(lib + "/libproot.so",
@@ -262,7 +345,8 @@ final class Linux {
      * Linux tools use {@link #exec} and cannot see the key.
      */
     static String execAdb(Context c, String shell, int timeoutSec) throws Exception {
-        isolateAdb(c);
+        String err = isolateAdb(c);
+        if (err != null) throw new IOException(err);
         return exec(c, true, shell, timeoutSec);
     }
 

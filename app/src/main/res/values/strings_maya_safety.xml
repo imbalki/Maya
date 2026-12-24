@@ -8,4 +8,5 @@
     <string name="maya_pay_done">Done</string>
     <string name="maya_pay_not">That\'s not paying</string>
     <string name="rules_not_yet">Notification rules are not available yet.</string>
+    <string name="maya_key_unsafe">Could not move the pairing key safely, so pair the phone again.</string>
 </resources>

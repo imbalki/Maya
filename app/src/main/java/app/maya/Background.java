@@ -935,16 +935,22 @@ final class Background {
 
     /** Maya started after an update: an earlier version's helper hands over to this one's, by itself. */
     static void afterUpdate(final Context c) {
+        // Move the pairing key out of Alpine before any Linux process; then stop a leftover adb server so it
+        // cannot keep the key in memory or serve the AI. An older helper is replaced by handOver.
+        String moved = Linux.isolateAdb(c);
+        if (moved != null) return;
         if (!setUp(c)) return;
         new Thread(() -> {
             synchronized (starting) {
+                Linux.stopLeftoverAdbServer(c);
                 if (!alive(c)) handOver(c);
             }
         }, "helper-handover").start();
     }
 
     private static String launch(Context c, List<Integer> ports) {
-        Linux.isolateAdb(c);
+        String moved = Linux.isolateAdb(c);
+        if (moved != null) return moved;
         StringBuilder list = new StringBuilder();
         for (int p : ports) list.append(' ').append(p);
         // an old helper goes first (see helperLine)
@@ -1395,7 +1401,11 @@ final class Background {
                     fail(svc.getString(R.string.background_needs_linux), pairWanted());
                     return;
                 }
-                Linux.isolateAdb(svc);
+                String moved = Linux.isolateAdb(svc);
+                if (moved != null) {
+                    fail(moved, pairWanted());
+                    return;
+                }
                 if (!Linux.adbReady(svc)) {
                     String out = Linux.exec(svc, "grep -q '^@edge .*/edge/community' /etc/apk/repositories || "
                             + "echo '@edge " + Mirrors.alpine(svc) + "/edge/community' >>/etc/apk/repositories; "
@@ -1403,7 +1413,11 @@ final class Background {
                             + "echo '@edge " + Mirrors.alpine(svc) + "/edge/main' >>/etc/apk/repositories; "
                             + Linux.apk(240) + "update -q 2>&1 | tail -2; " + Linux.apk(240) + "add -q android-tools-adb@edge 2>&1 | tail -3; "
                             + "command -v adb >/dev/null && echo ADB_OK", 900);
-                    Linux.isolateAdb(svc);
+                    String movedAgain = Linux.isolateAdb(svc);
+                    if (movedAgain != null) {
+                        fail(movedAgain, pairWanted());
+                        return;
+                    }
                     if (!Linux.adbReady(svc)) {
                         fail(Linux.lockNote(svc, out.trim()), pairWanted());
                         return;

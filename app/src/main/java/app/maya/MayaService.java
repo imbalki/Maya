@@ -154,7 +154,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         // background mode's helper, when the phone was restarted and the user asked for that (not right away: the
         // phone is still busy starting up, and Wi-Fi may not be there yet)
         main.postDelayed(() -> Background.afterRestart(this), 20_000);
-        // after an update: the earlier version's helper, still running, starts this one's (issue #79)
+        // after an update: move the pairing key out of Alpine first, then the earlier helper hands over (issue #79)
+        Linux.isolateAdb(this);
         main.postDelayed(() -> Background.afterUpdate(this), 5000);
         // the helper's answer refreshes Codex's model list
         main.postDelayed(() -> {

@@ -84,7 +84,12 @@ final class TermSession implements TermEmulator.Host {
         TermSession s = new TermSession(rows, cols);
         Helper.sync(c); // the shell profile (/etc/profile.d/maya.sh) comes with the helper files
         String lib = c.getApplicationInfo().nativeLibraryDir;
-        List<String> cmd = Linux.command(c, "/bin/sh", "-c", shell);
+        List<String> cmd;
+        try {
+            cmd = Linux.command(c, "/bin/sh", "-c", shell);
+        } catch (IllegalStateException e) {
+            throw new IOException(e.getMessage());
+        }
         String[] args = cmd.toArray(new String[0]);
         java.io.File tmp = new java.io.File(c.getCacheDir(), "proot");
         tmp.mkdirs();
