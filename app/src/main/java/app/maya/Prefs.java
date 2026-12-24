@@ -1228,6 +1228,51 @@ final class Prefs {
         sp(c).edit().putString("voice_lang", tag).apply();
     }
 
+    /** Whether the user has explicitly chosen a voice language (false on a fresh install). */
+    static boolean hasVoiceLang(Context c) {
+        return sp(c).contains("voice_lang");
+    }
+
+    /** Tap-to-talk's own language key (kept separate from Buddy's voice_lang/voice_langs). */
+    static boolean hasTapVoiceLang(Context c) {
+        return sp(c).contains("tap_voice_lang");
+    }
+
+    static String tapVoiceLang(Context c) {
+        return sp(c).getString("tap_voice_lang", "");
+    }
+
+    static void setTapVoiceLang(Context c, String tag) {
+        sp(c).edit().putString("tap_voice_lang", tag).apply();
+    }
+
+    /** Tap-to-talk's own mixed-speech flag (best effort on Android 14+ when supported). */
+    static boolean tapVoiceMixed(Context c) {
+        return sp(c).getBoolean("tap_voice_mixed", sp(c).getBoolean("voice_mixed", true));
+    }
+
+    static void setTapVoiceMixed(Context c, boolean on) {
+        sp(c).edit().putBoolean("tap_voice_mixed", on).apply();
+    }
+
+    /** Best-effort mixed speech (Hindi/Tamil with English words) on Android 14+ when supported. */
+    static boolean voiceMixed(Context c) {
+        return sp(c).getBoolean("voice_mixed", true);
+    }
+
+    static void setVoiceMixed(Context c, boolean on) {
+        sp(c).edit().putBoolean("voice_mixed", on).apply();
+    }
+
+    /** Whether Maya has already asked for the microphone permission once (to detect permanent refusal). */
+    static boolean micAsked(Context c) {
+        return sp(c).getBoolean("mic_asked", false);
+    }
+
+    static void setMicAsked(Context c, boolean on) {
+        sp(c).edit().putBoolean("mic_asked", on).apply();
+    }
+
     static void saveBubblePos(Context c, int x, int y) {
         sp(c).edit().putInt("bx", x).putInt("by", y).apply();
     }
