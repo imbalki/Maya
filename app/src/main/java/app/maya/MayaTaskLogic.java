@@ -360,6 +360,67 @@ final class MayaTaskLogic {
         return false;
     }
 
+    /** Draft memory keys for the three message boxes. */
+    static final String DRAFT_SCREEN_TASK = "task_add";
+    static final String DRAFT_SCREEN_TRANSCRIPT = "transcript_reply";
+    static final String DRAFT_SCREEN_FAILED = "failed_retry";
+
+    /**
+     * Draft rules: only a chat known to be non-private may put its unsent dialog text into saved
+     * instance state. Private or unknown/deleted chats stay in memory only, like Buddy's incognito chat box.
+     */
+    static boolean draftSavedInSavedState(boolean chatKnown, boolean isPrivate) {
+        return chatKnown && !isPrivate;
+    }
+
+    /** Text to write into saved state, or null when the chat is private or unknown (never written). */
+    static String draftForSavedState(boolean chatKnown, boolean isPrivate, String text) {
+        if (!draftSavedInSavedState(chatKnown, isPrivate)) return null;
+        return text == null ? "" : text;
+    }
+
+    /** A dialog stays open across rotation/dark mode only while its chat still exists. */
+    static boolean dialogShouldReopen(boolean wasOpen, boolean chatKnown) {
+        return wasOpen && chatKnown;
+    }
+
+    static String draftMemoryKey(String screen, String chatId) {
+        return (screen == null ? "" : screen) + "|" + (chatId == null ? "" : chatId);
+    }
+
+    /** In-memory only store for private-chat drafts; never written to saved state or disk. */
+    static final class DraftMemory {
+        private final java.util.HashMap<String, String> drafts = new java.util.HashMap<>();
+
+        String get(String key) {
+            return key == null ? null : drafts.get(key);
+        }
+
+        void put(String key, String text) {
+            if (key == null) return;
+            if (text == null || text.isEmpty()) drafts.remove(key);
+            else drafts.put(key, text);
+        }
+
+        void remove(String key) {
+            if (key != null) drafts.remove(key);
+        }
+
+        boolean has(String key) {
+            return key != null && drafts.containsKey(key);
+        }
+
+        int size() {
+            return drafts.size();
+        }
+
+        void clear() {
+            drafts.clear();
+        }
+    }
+
+    static final DraftMemory PRIVATE_DRAFTS = new DraftMemory();
+
     /** Max tries and wait between tries when MayaChats.readStepOutput returns null ("not ready, ask again"). */
     static final int STEP_OUTPUT_MAX_ATTEMPTS = 4;
     static final long STEP_OUTPUT_RETRY_DELAY_MS = 250L;

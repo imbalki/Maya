@@ -129,6 +129,7 @@
     <string name="maya_transcript_speaker_maya">Maya</string>
     <string name="maya_transcript_status_time">%1$s · %2$s</string>
     <string name="maya_transcript_reply_hint">Write a follow-up message…</string>
+    <string name="maya_transcript_reply_empty">Type a message first.</string>
     <string name="maya_transcript_thought_label">Thinking note</string>
     <string name="maya_transcript_send_refused">Could not send your message right now.</string>
 </resources>
