@@ -141,7 +141,7 @@ public class ScreenDecisionTest {
         assertEquals(SafetyMode.Kept.PAY, SafetyMode.browserKept("Continue", "", "opaque-id",
                 "https://shop.example/checkout", "", false, false));
         assertEquals(SafetyMode.Kept.PAY, SafetyMode.browserKept("Next", "", "x",
-                "https://shop.example/checkout", "order-form", false, false, "Checkout"));
+                "https://shop.example/checkout", "order-form", false, false, false, "Checkout"));
         // Opening checkout stays navigation (not PAY).
         assertNull(SafetyMode.browserKept("Checkout", "", "cart-checkout",
                 "https://shop.example/cart", "", false, false));
