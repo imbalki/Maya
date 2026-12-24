@@ -323,6 +323,7 @@ final class ScreenDecision {
         final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns, deleteSigns;
         final boolean cutShort, dialog, payCoherent, priceNear, browserPage, accountDelete;
         final boolean totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown;
+        final boolean messaging;
         final Place place;
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
@@ -344,7 +345,7 @@ final class ScreenDecision {
                boolean browserPage, boolean accountDelete) {
             this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
                     deleteSigns, cutShort, dialog, place, payCoherent, priceNear, browserPage, accountDelete,
-                    false, false, false, false, false, false);
+                    false, false, false, false, false, false, false);
         }
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
@@ -352,6 +353,17 @@ final class ScreenDecision {
                boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
                boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
                boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown) {
+            this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
+                    deleteSigns, cutShort, dialog, place, payCoherent, priceNear, browserPage, accountDelete,
+                    totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown, false);
+        }
+
+        Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
+               boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
+               boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
+               boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
+               boolean messaging) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
@@ -375,6 +387,7 @@ final class ScreenDecision {
             this.amountOnScreen = amountOnScreen;
             this.inlineDelete = inlineDelete;
             this.placeOrderShown = placeOrderShown;
+            this.messaging = messaging;
         }
     }
 
@@ -723,7 +736,7 @@ final class ScreenDecision {
         }
         return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
                 place, payCoherent, priceNear, browserPage, accountDel, totalNear, composerSend, scene.hasMessageBox,
-                amountOnScreen, inlineDelete, placeOrderShown);
+                amountOnScreen, inlineDelete, placeOrderShown, messaging);
     }
 
     /**
@@ -1090,13 +1103,13 @@ final class ScreenDecision {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, false, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
-                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown);
+                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging);
         }
         if (!s.browserPage) {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, s.readable, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, s.cutShort, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
-                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown);
+                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging);
         }
         return s;
     }
@@ -1162,7 +1175,7 @@ final class ScreenDecision {
             if (isNav(c)) return Outcome.NAV;
             return Outcome.SILENT;
         }
-        if ((commit || unknown) && s.amountOnScreen && !s.hasMessageBox) return Outcome.PERSON;
+        if (s.messaging && (commit || unknown) && s.amountOnScreen && !s.hasMessageBox) return Outcome.PERSON;
         if (isNav(c)) return Outcome.NAV;
         return Outcome.SILENT;
     }
