@@ -40,7 +40,8 @@ public class MayaDetailsActivity extends Activity {
     private TextView notesBodyView;
     private View notesCardView;
     private int selectedIndex = -1;
-    private int noteLoadSeq = 0;
+    private volatile int noteLoadSeq = 0;
+    private volatile boolean screenActive = false;
     private boolean built = false;
 
     @Override
@@ -56,18 +57,23 @@ public class MayaDetailsActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        screenActive = true;
         MayaChats.addListener(this, listener);
         refresh();
     }
 
     @Override
     protected void onStop() {
+        screenActive = false;
+        noteLoadSeq++;
         MayaChats.removeListener(this, listener);
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        screenActive = false;
+        noteLoadSeq++;
         io.shutdownNow();
         super.onDestroy();
     }
@@ -159,18 +165,44 @@ public class MayaDetailsActivity extends Activity {
         final int seq = ++noteLoadSeq;
         notesBodyView.setText(getString(R.string.maya_details_notes_loading));
         final android.content.Context app = getApplicationContext();
+        final boolean hasRef = !step.ref.isEmpty();
         io.execute(() -> {
-            String cmd = step.ref.isEmpty() ? "" : MayaChats.readStepOutput(app, step.ref, "cmd");
-            String out = step.ref.isEmpty() ? "" : MayaChats.readStepOutput(app, step.ref, "out");
-            if (out.isEmpty() && !step.ref.isEmpty()) {
-                out = MayaChats.readStepOutput(app, step.ref, "diff");
-            }
-            if (out.isEmpty() && !step.result.isEmpty()) {
-                out = step.result;
-            }
-            final String text = MayaTaskLogic.developerNotes(step.tool, cmd.isEmpty() ? step.title : cmd, out);
+            MayaTaskLogic.RetryControl control = new MayaTaskLogic.RetryControl() {
+                @Override
+                public boolean shouldStop() {
+                    return !screenActive || seq != noteLoadSeq || isFinishing() || isDestroyed();
+                }
+
+                @Override
+                public boolean pauseBeforeRetry(long delayMs) {
+                    if (shouldStop()) return false;
+                    try {
+                        Thread.sleep(delayMs);
+                        return !shouldStop();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }
+            };
+            MayaTaskLogic.StepNotesResult res = MayaTaskLogic.readStepNotesWithRetry(
+                    hasRef,
+                    step.result,
+                    key -> MayaChats.readStepOutput(app, step.ref, key),
+                    MayaTaskLogic.STEP_OUTPUT_MAX_ATTEMPTS,
+                    MayaTaskLogic.STEP_OUTPUT_RETRY_DELAY_MS,
+                    control);
+            if (res.status == MayaTaskLogic.StepNotesStatus.CANCELLED) return;
             main.post(() -> {
-                if (isDestroyed() || seq != noteLoadSeq || notesBodyView == null) return;
+                if (!screenActive || isFinishing() || isDestroyed() || seq != noteLoadSeq || notesBodyView == null) {
+                    return;
+                }
+                if (res.status == MayaTaskLogic.StepNotesStatus.STILL_LOADING) {
+                    // Never show "no output" when readStepOutput returned null ("not ready, ask again").
+                    notesBodyView.setText(getString(R.string.maya_details_notes_still_loading));
+                    return;
+                }
+                String text = MayaTaskLogic.developerNotes(step.tool, res.cmd.isEmpty() ? step.title : res.cmd, res.out);
                 notesBodyView.setText(text.isEmpty() ? getString(R.string.maya_details_notes_empty) : text);
             });
         });

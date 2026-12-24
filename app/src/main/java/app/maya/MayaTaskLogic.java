@@ -346,6 +346,80 @@ final class MayaTaskLogic {
         return false;
     }
 
+    /** Max tries and wait between tries when MayaChats.readStepOutput returns null ("not ready, ask again"). */
+    static final int STEP_OUTPUT_MAX_ATTEMPTS = 4;
+    static final long STEP_OUTPUT_RETRY_DELAY_MS = 250L;
+
+    enum StepNotesStatus {
+        READY, STILL_LOADING, CANCELLED
+    }
+
+    interface StepOutputReader {
+        /** Returns null when not ready yet, "" when really empty, or the field text. */
+        String read(String key);
+    }
+
+    interface RetryControl {
+        boolean shouldStop();
+
+        /** Sleeps before the next attempt; returns false if interrupted/cancelled. */
+        boolean pauseBeforeRetry(long delayMs);
+    }
+
+    static final class StepNotesResult {
+        final StepNotesStatus status;
+        final String cmd;
+        final String out;
+
+        StepNotesResult(StepNotesStatus status, String cmd, String out) {
+            this.status = status;
+            this.cmd = cmd == null ? "" : cmd;
+            this.out = out == null ? "" : out;
+        }
+    }
+
+    /**
+     * Reads step command/output/diff off the main thread, retrying when {@link StepOutputReader} returns null
+     * (meaning "not ready, ask again"). Each non-null field is kept so retries never re-fetch settled values.
+     * Never treats null as empty output: exhausted retries return {@link StepNotesStatus#STILL_LOADING}.
+     */
+    static StepNotesResult readStepNotesWithRetry(boolean hasRef, String fallbackResult, StepOutputReader reader,
+                                                  int maxAttempts, long delayMs, RetryControl control) {
+        String fallback = fallbackResult == null ? "" : fallbackResult;
+        if (!hasRef || reader == null) {
+            return new StepNotesResult(StepNotesStatus.READY, "", fallback);
+        }
+        int tries = Math.max(1, maxAttempts);
+        String cmd = null;
+        String out = null;
+        String diff = null;
+        for (int attempt = 0; attempt < tries; attempt++) {
+            if (control != null && control.shouldStop()) {
+                return new StepNotesResult(StepNotesStatus.CANCELLED, "", "");
+            }
+            if (cmd == null) cmd = reader.read("cmd");
+            if (control != null && control.shouldStop()) {
+                return new StepNotesResult(StepNotesStatus.CANCELLED, "", "");
+            }
+            if (out == null) out = reader.read("out");
+            if (control != null && control.shouldStop()) {
+                return new StepNotesResult(StepNotesStatus.CANCELLED, "", "");
+            }
+            if (out != null && out.isEmpty() && diff == null) {
+                diff = reader.read("diff");
+            }
+            if (cmd != null && out != null && (!out.isEmpty() || diff != null)) {
+                String finalOut = out.isEmpty() ? diff : out;
+                if (finalOut.isEmpty() && !fallback.isEmpty()) finalOut = fallback;
+                return new StepNotesResult(StepNotesStatus.READY, cmd, finalOut);
+            }
+            if (attempt + 1 < tries && control != null && !control.pauseBeforeRetry(delayMs)) {
+                return new StepNotesResult(StepNotesStatus.CANCELLED, "", "");
+            }
+        }
+        return new StepNotesResult(StepNotesStatus.STILL_LOADING, "", "");
+    }
+
     /** Formats a developer-notes block for Details when Advanced is enabled. */
     static String developerNotes(String tool, String command, String output) {
         StringBuilder sb = new StringBuilder();

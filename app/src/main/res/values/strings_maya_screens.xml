@@ -92,6 +92,7 @@
     <string name="maya_details_notes_heading">Notes for developers</string>
     <string name="maya_details_notes_off">Notes show only when Advanced is on.</string>
     <string name="maya_details_notes_loading">Loading notes…</string>
+    <string name="maya_details_notes_still_loading">Still loading notes. Tap the step to try again.</string>
     <string name="maya_details_notes_empty">No extra notes for this step.</string>
     <string name="maya_details_notes_hint">Tap a step to read its developer notes.</string>
     <string name="maya_details_step_done">Finished</string>
