@@ -1577,6 +1577,7 @@ final class MayaChats {
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
         if (s == null || s.messages.isEmpty()) return Collections.emptyList();
+        boolean privateChain = isPrivateChat(h, chatId);
         List<Sessions.Msg> msgs = new ArrayList<>(s.messages);
         Set<Sessions.Msg> noteLines = noteLinesOf(msgs);
         List<StepDetail> out = new ArrayList<>();
@@ -1587,7 +1588,8 @@ final class MayaChats {
             String title = w != null ? safe(w.title()) : PlainWords.line(safe(m.text));
             String result = w != null ? safe(w.sub) : "";
             String plain = w != null ? PlainWords.step(w.tool, title, result).english() : title;
-            File pic = w == null ? null : w.pictureFile();
+            // Never look up a step picture for an incognito chat or a private descendant chain.
+            File pic = w == null || privateChain ? null : w.pictureFile();
             out.add(new StepDetail(i, w == null ? "" : safe(w.tool), title, plain, result,
                     m.notDone || (w != null && w.failed), w != null && w.running,
                     w == null ? -1 : w.ms, w == null ? "" : safe(w.file),

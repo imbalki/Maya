@@ -181,8 +181,11 @@ public class MayaTaskFailedActivity extends Activity {
             }
         }
         body.addView(stepsCard);
-        // The stop is a status line of its own, never a recorded step in the list above.
-        body.addView(stepRow(s, 2, getString(R.string.maya_failed_stopped_step), true));
+        // The stop is a plain status line of its own, never a recorded step in the list above.
+        TextView stoppedLine = MayaLook.text(this, s, getString(R.string.maya_failed_stopped_step), 17f,
+                700, s.p.ink);
+        stoppedLine.setPadding(MayaLook.dp(this, 4), 0, 0, 0);
+        body.addView(stoppedLine);
 
         content.addView(body);
 
