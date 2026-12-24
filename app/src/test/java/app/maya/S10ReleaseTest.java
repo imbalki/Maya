@@ -223,4 +223,18 @@ public class S10ReleaseTest {
         assertTrue("Must re-check the same file just before the installer URI", beforeInstaller >= 0 && beforeInstaller < installer);
         assertTrue(beforeHelper != firstVerify);
     }
+
+    @Test
+    public void checkActivityReportOmitsRawDetail() throws Exception {
+        String src = new String(Files.readAllBytes(repoFile("app/src/main/java/app/maya/CheckActivity.java").toPath()),
+                StandardCharsets.UTF_8);
+        int report = src.indexOf("private String report()");
+        assertTrue(report > 0);
+        int end = src.indexOf("private void reportByEmail", report);
+        assertTrue(end > report);
+        String method = src.substring(report, end);
+        assertFalse("report() must not append Result.detail", method.contains("r.detail"));
+        assertTrue(method.contains("reportLine(r.check, r.outcome, r.category, r.number)"));
+        assertTrue(method.contains("ReportSanitizer.clean") || src.contains("return ReportSanitizer.clean"));
+    }
 }

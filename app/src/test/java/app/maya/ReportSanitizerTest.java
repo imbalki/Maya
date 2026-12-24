@@ -117,4 +117,49 @@ public class ReportSanitizerTest {
         assertEquals("", ReportSanitizer.clean(null));
         assertEquals("", ReportSanitizer.clean(""));
     }
+
+    @Test
+    public void secondNetScrubsUnlabelledNameOddPathShortLocalPhoneHindiTamil() {
+        String raw = "FAIL Background: Failed sending to Alice\n"
+                + "FAIL Background: User path /mnt/shared/Alice/chat.txt\n"
+                + "Error dialing 24456789 failed\n"
+                + "FAIL Chat snippet: नमस्ते दुनिया\n"
+                + "FAIL Label: நாளை காலைக்கு அலாரம் வை\n";
+        String cleaned = ReportSanitizer.clean(raw);
+        assertFalse("Unlabelled name leaked: " + cleaned, cleaned.contains("Alice"));
+        assertFalse("Odd path leaked: " + cleaned, cleaned.contains("/mnt/shared"));
+        assertFalse("Odd path leaked: " + cleaned, cleaned.contains("chat.txt"));
+        assertFalse("Short local phone leaked: " + cleaned, cleaned.contains("24456789"));
+        assertFalse("Hindi leaked: " + cleaned, cleaned.contains("नमस्ते"));
+        assertFalse("Tamil leaked: " + cleaned, cleaned.contains("நாளை"));
+    }
+
+    @Test
+    public void reportHoldsAllowlistedResultsNotRawProbeText() {
+        assertEquals("unknown: unknown", CheckActivity.reportLine(
+                "Failed sending to Alice", "User path /mnt/shared/Alice/chat.txt", "98765", null));
+        assertEquals("background: failed (start)", CheckActivity.reportLine("background", "failed", "start", null));
+        assertEquals("space: works " + CheckActivity.REPORT_NUMBER_MAX,
+                CheckActivity.reportLine("space", "works", null, CheckActivity.REPORT_NUMBER_MAX + 9));
+        assertEquals("linux: works 0", CheckActivity.reportLine("linux", "works", null, -3L));
+
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        lines.add(CheckActivity.reportLine("linux", "failed", "start", null));
+        lines.add(CheckActivity.reportLine("background", "failed", "kept", null));
+        lines.add(CheckActivity.reportLine("accessibility", "failed", "permission", null));
+        String report = CheckActivity.reportText(
+                "Maya 2.9.1 (561, GitHub)\nExamplePhone X1, Android 14 (API 34)\nDefault agent: OpenCode\n",
+                lines);
+        assertTrue(report.contains("linux: failed (start)"));
+        assertTrue(report.contains("background: failed (kept)"));
+        assertTrue(report.contains("accessibility: failed (permission)"));
+        assertFalse("Unlabelled name in report: " + report, report.contains("Alice"));
+        assertFalse("Odd path in report: " + report, report.contains("/mnt/shared"));
+        assertFalse("Odd path in report: " + report, report.contains("chat.txt"));
+        assertFalse("Short local phone in report: " + report, report.contains("24456789"));
+        assertFalse("Hindi in report: " + report, report.contains("नमस्ते"));
+        assertFalse("Tamil in report: " + report, report.contains("நாளை"));
+        assertFalse(report.contains("FAIL"));
+        assertFalse(report.contains("stderr"));
+    }
 }

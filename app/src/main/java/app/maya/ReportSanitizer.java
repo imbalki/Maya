@@ -68,7 +68,8 @@ final class ReportSanitizer {
     // Windows and Unix file paths that may contain usernames, contact names, or chat folder IDs.
     private static final Pattern FILE_PATHS = Pattern.compile(
             "(?i)(?:[A-Za-z]:\\\\[^\\s\"',;)]+|"
-                    + "(?:/(?:storage/emulated/\\d+|sdcard|data/(?:user/\\d+|data)|home|Users|root|tmp|var)/[^\\s\"',;)]+))");
+                    + "(?:/(?:storage/emulated/\\d+|sdcard|data/(?:user/\\d+|data)|home|Users|root|tmp|var|mnt|opt|media|shared)/[^\\s\"',;)]+)|"
+                    + "(?<![A-Za-z0-9])/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+)");
 
     // Lines that carry foreground app/screen titles or chat fragments.
     private static final Pattern SENSITIVE_LINES = Pattern.compile(
@@ -79,9 +80,9 @@ final class ReportSanitizer {
             "(?i)\\b(contact|recipient|caller|sender|user|account|signed\\s+in\\s+as|logged\\s+in\\s+as|owner|name|chat\\s+with)"
                     + "\\s*[:=]\\s*[\"']?([^\\n\"',;)]{2,60})[\"']?");
 
-    // Preposition + capitalized name(s) in error text (e.g. "Failed sending to Anita Rao" or "Blocked for John").
+    // Preposition + capitalized name(s) in error text (e.g. "Failed sending to Alice" or "Blocked for John Smith").
     private static final Pattern PREP_NAME = Pattern.compile(
-            "\\b(to|from|for|with|calling|texting|messaging|emailing)\\s+([A-Z][a-z]{1,24}(?:\\s+[A-Z][a-z]{1,24}){1,2})\\b");
+            "\\b(to|from|for|with|calling|texting|messaging|emailing)\\s+([A-Z][a-z]{1,24}(?:\\s+[A-Z][a-z]{1,24}){0,2})\\b");
 
     // Non-loopback IPv4 addresses.
     private static final Pattern IPV4 = Pattern.compile(
@@ -179,8 +180,8 @@ final class ReportSanitizer {
             if (ch >= '0' && ch <= '9') digits++;
         }
         if (digits < 7 || digits > 15) return false;
-        // Plain 7-8 digit timestamps/version codes without +/spaces/hyphens shouldn't wipe unrelated numbers like 12479018.
-        if (!intl && digits < 10 && cand.indexOf(' ') < 0 && cand.indexOf('-') < 0 && cand.indexOf('(') < 0) {
+        // Plain 7-digit timestamps/version codes without +/spaces/hyphens stay; 8+ digit local numbers are phones.
+        if (!intl && digits < 8 && cand.indexOf(' ') < 0 && cand.indexOf('-') < 0 && cand.indexOf('(') < 0) {
             return false;
         }
         return true;
