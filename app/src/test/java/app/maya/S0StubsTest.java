@@ -7,11 +7,13 @@ import static org.junit.Assert.*;
 /** S0's compile-only API stubs must fail closed until their owning pieces implement them. */
 public class S0StubsTest {
     @Test
-    public void cardsAskAndSpokenYesNeverApproves() {
+    public void cardsAskAndSpokenYesOnlyForMessageMailCall() {
         assertEquals(MayaCards.Decision.ASK, MayaCards.approval(null));
         for (MayaCards.Action action : MayaCards.Action.values()) {
             assertEquals(MayaCards.Decision.ASK, MayaCards.approval(action));
-            assertFalse(VoiceAnswers.spokenYesAllowed(action));
+            boolean spoken = action == MayaCards.Action.MESSAGE || action == MayaCards.Action.MAIL
+                    || action == MayaCards.Action.CALL;
+            assertEquals(action.name(), spoken, VoiceAnswers.spokenYesAllowed(action));
         }
         assertFalse(VoiceAnswers.spokenYesAllowed(null));
     }

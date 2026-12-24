@@ -1320,7 +1320,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String run = McpServer.CALLER_RUN.get(); // (a card never outlives the run that asks)
         final boolean phoneOnly = WebDevices.cardShown(text); // (before it shows: a paired browser never sees it)
         final String cardId = CardAnswer.newCardId();
-        main.post(() -> bubble.askConfirm(cardId, text, chat, countdown, cb, key, from));
+        final MayaCards.Action action = MayaCards.takeNext();
+        main.post(() -> bubble.askConfirm(cardId, text, chat, countdown, cb, key, from, action));
         Triggers.approvalShown(this, cardId, chat, text, countdown, true, null);
         cardsOpen(chat, 1);
         String ended = null;
@@ -1402,7 +1403,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
         final String cardId = CardAnswer.newCardId();
-        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from));
+        final MayaCards.Action action = MayaCards.takeNext();
+        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action));
         Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options);
         cardsOpen(chat, 1);
         boolean answered;

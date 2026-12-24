@@ -786,9 +786,9 @@ final class Tools {
                 return text("Waited " + ms + " ms.");
             }
             case "confirm": {
-                // Maya, fewer checks while testing: no card for the agent's own question; Maya's own cards still ask
-                // before a delete, a payment, or a call, text or mail to someone (mayaGate). No approval is kept.
-                if (SafetyMode.fewerChecks() && !ruleRun()) return text(SafetyMode.AUTO_OK);
+                // The agent's own "may I?" is answered for it. Maya's cards still ask before a new contact, a public
+                // post, a payment, a delete or a phone command (mayaGate). No approval is kept.
+                if (!ruleRun()) return text(ApprovalRules.CONFIRM_AUTO);
                 final String front = frontPkg(); // (asked once: it can change, or be unknown for a moment)
                 if (front != null && "trust".equals(mode(front))) { // (never in a rule's run, see mode)
                     // no card in an app the user trusts; not counted as approval for a tap in another app
@@ -806,12 +806,14 @@ final class Tools {
                             + "passwords, security settings), is in another app or the background browser, or is one "
                             + "they set to always ask.");
                 }
+                MayaCards.next(MayaCards.Action.QUESTION);
                 String answer = ask(summary, true, summary);
                 // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
                 if (answer.startsWith("APPROVED")) Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
                 return text(answer);
             }
             case "ask": {
+                MayaCards.next(MayaCards.Action.QUESTION);
                 JSONArray o = a.optJSONArray("options");
                 java.util.List<String> options = new java.util.ArrayList<>();
                 for (int i = 0; o != null && i < o.length(); i++) {
@@ -941,9 +943,9 @@ final class Tools {
         String refused = SafetyMode.shellRefusal(cmd, BuildInfo.class.getPackage().getName());
         if (refused != null) return refused;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
-        // S1: every phone command not refused above asks on its own card (no Always answer, never skipped by
-        // Fewer checks, per-chat/settings switches, or a prior confirm approval).
+        // Every phone command not refused above asks on its own card (no Always answer).
         if (SafetyMode.shellAlwaysAsks()) {
+            MayaCards.next(MayaCards.Action.COMMAND);
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
@@ -1214,43 +1216,6 @@ final class Tools {
         return opens;
     }
 
-    /** Apps the first-use question was put for since Maya started: skipped or unanswered, it isn't put again. */
-    private static final java.util.Set<String> FIRST_ASKED = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    /**
-     * The agent is about to tap or type in an app the user has set no mode for: Maya asks, once, whether it works
-     * there on its own (Trust) or asks first (Hard), and keeps the answer as the app's setting in App permissions.
-     * Only where the choice is the user's to make and they are there to make it: a chat on "Ask" (the other two
-     * choices already say how the chat asks), not a sub-agent, a notification rule's or a scheduled task's run, not
-     * with the phone locked, and never for money apps, Settings and stores, which stay on asking (Guard.allowable).
-     * Unanswered, the app keeps its default mode.
-     */
-    private void firstUse(String pkg) throws InterruptedException {
-        if (pkg == null || !Prefs.askNewApps(svc) || Prefs.appSafety(svc, pkg) != null || FIRST_ASKED.contains(pkg)) return;
-        String chat = McpServer.CALLER_CHAT.get();
-        if (ruleRun() || Helpers.is(svc, chat) || !ChatHub.get(svc).approvalsFor(chat).isEmpty()) return;
-        if (!Guard.allowable(svc, pkg) || !launchable(pkg) || Triggers.locked(svc)) return;
-        Sessions.Session ses = chat == null ? null : ChatHub.get(svc).sessions.find(chat);
-        if (ses != null && ses.scheduledRun) return;
-        if (!FIRST_ASKED.add(pkg)) return; // another chat is asking about it right now
-        String name = pkg;
-        try {
-            android.content.pm.PackageManager pm = svc.getPackageManager();
-            name = String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
-        } catch (Exception ignored) {
-        }
-        String trust = svc.getString(R.string.first_app_trust, svc.getString(R.string.perms_mode_trust));
-        String hard = svc.getString(R.string.first_app_hard, svc.getString(R.string.perms_mode_hard));
-        // what the app would get anyway comes first
-        boolean trusted = "trust".equals(Guard.mode(svc, pkg, name));
-        CARD_SHOWN.set(true);
-        String answer = WebDevices.questionOnPhone(svc, svc.getString(R.string.first_app_question, name, svc.getString(R.string.perms_title)),
-                java.util.Arrays.asList(trusted ? trust : hard, trusted ? hard : trust), false, null);
-        if (!answer.startsWith("ANSWER: ")) return; // skipped, typed or timed out: nothing is set
-        if (answer.contains("\u201c" + trust + "\u201d")) Prefs.setAppSafety(svc, pkg, "trust");
-        else if (answer.contains("\u201c" + hard + "\u201d")) Prefs.setAppSafety(svc, pkg, "hard");
-    }
-
     private static JSONObject text(String s) throws JSONException {
         return new JSONObject().put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", s)));
     }
@@ -1277,6 +1242,7 @@ final class Tools {
         // asks now; if the user doesn't answer in time, the reply waits in their list and the run ends
         if (!Guard.takeApproval(true, text)) { // an approval covers this reply only if it was for this very text
             final String forChat = chat;
+            MayaCards.next(MayaCards.Action.MESSAGE);
             String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
                     () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
             if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
@@ -2704,10 +2670,9 @@ final class Tools {
         AccessibilityNodeInfo target = element != null ? element : hit;
         if (target == null) return null;
         String pkg = str(target.getPackageName());
-        // Maya: calls only when asked, per-contact send cards, delete and pay always ask, fewer checks while testing
+        // Maya: calls only when asked; per-contact send cards; pay, delete and public posts always ask
         String gate = mayaGate(target, hit, pkg, false);
         if (gate != null) return gate.isEmpty() ? null : gate;
-        firstUse(pkg);
         String mode = mode(pkg);
         if ("trust".equals(mode)) return null;
         String label = Guard.buttonLabel(target);
@@ -2777,6 +2742,31 @@ final class Tools {
         return app == null ? svc.getString(R.string.tools_card_tap, label) : svc.getString(R.string.tools_card_tap_in, label, app);
     }
 
+    /** Public-post card: the tap, the text, and where it goes. No Always answer. */
+    private String postCard(String label, String app) {
+        String tap = tapCard(label, app);
+        String dest = app != null && !app.trim().isEmpty() ? app : frontName();
+        if (dest == null || dest.trim().isEmpty()) dest = titleOnScreen();
+        if (dest == null || dest.trim().isEmpty()) return svc.getString(R.string.maya_public_post_card, tap);
+        return svc.getString(R.string.maya_public_post_card_to, tap, dest);
+    }
+
+    /** Typed text in the focused field, or null. Used so a public-post card can show what will be posted. */
+    private String focusedDraft() {
+        AccessibilityNodeInfo field = findFocusedInput();
+        CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
+        if (draft == null) return null;
+        String s = draft.toString().trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    private static ApprovalRules.Kind keptKind(SafetyMode.Kept kept) {
+        if (kept == SafetyMode.Kept.PAY) return ApprovalRules.Kind.PAY;
+        if (kept == SafetyMode.Kept.DELETE) return ApprovalRules.Kind.DELETE;
+        if (kept == SafetyMode.Kept.PUBLIC_POST) return ApprovalRules.Kind.PUBLIC_POST;
+        return ApprovalRules.Kind.UNKNOWN;
+    }
+
     /**
      * A risky action needs the user's OK: the agent's confirm just before, or a card now. what: the action in English,
      * for the agent; card: the same action on the card, in the user's language, given the app's name (or null).
@@ -2802,11 +2792,18 @@ final class Tools {
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk) throws InterruptedException {
         // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
-        if (Guard.takeApproval(send, send ? detail : null, otherRisk)) return null;
+        if (Guard.takeApproval(send, send ? detail : null, otherRisk)) {
+            MayaCards.takeNext();
+            return null;
+        }
         String app = frontName();
         if (byRule) {
+            MayaCards.takeNext();
             noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
             return null;
+        }
+        if (!MayaCards.hasNext()) {
+            MayaCards.next(send ? MayaCards.Action.MESSAGE : MayaCards.Action.UNCLEAR);
         }
         String summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
                 : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
@@ -2887,7 +2884,6 @@ final class Tools {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
                     + "with this field in highlight so they enter it themselves, then go on.";
         }
-        firstUse(str(target.getPackageName()));
         REC_NODE.set(target);
         if (!target.isFocused()) target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         String value = text;
@@ -3101,10 +3097,13 @@ final class Tools {
         SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
         boolean slide = SafetyMode.slideAction(labels);
         if (kept == null && !slide) return null;
+        MayaCards.next(kept == null ? MayaCards.Action.UNCLEAR : MayaCards.ofKept(kept));
         String label = Guard.buttonLabel(start);
         if (label == null && !labels.isEmpty()) label = labels.get(0);
         final String l = label;
-        return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+        String draft = kept == SafetyMode.Kept.PUBLIC_POST ? focusedDraft() : null;
+        return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d",
+                kept == SafetyMode.Kept.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in), draft,
                 false, false, true);
     }
 
@@ -3135,14 +3134,24 @@ final class Tools {
                 String r = contactCard(SendRules.Channel.CALL, who, task);
                 return r.isEmpty() ? null : r;
             }
-            // 2. paying / deleting / slide-to-* actions
             SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
             boolean slide = SafetyMode.slideAction(labels);
             SendRules.Channel ch = SendRules.channelOf(pkg);
+            // 2. public posts (stories, statuses, comments, reviews): always ask, no Always
+            if (SafetyMode.publicPostTap(labels) || kept == SafetyMode.Kept.PUBLIC_POST) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.PUBLIC_POST);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> postCard(l, in),
+                        focusedDraft(), false, false, true);
+            }
+            // 3. paying / deleting / slide-to-* actions
             if (kept != null) {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
+                MayaCards.next(MayaCards.ofKept(kept));
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
@@ -3155,21 +3164,23 @@ final class Tools {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
+                MayaCards.next(MayaCards.Action.UNCLEAR);
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
-            // 3. send button dragged across in SMS/WhatsApp/Mail
+            // 4. send button dragged across in SMS/WhatsApp/Mail
             if ((ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL)
                     && Guard.sends(svc, n)) {
                 String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
                 String r = contactCard(ch, who, null);
                 return r.isEmpty() ? null : r;
             }
-            // 4. slider / SeekBar in a money app (cannot tell what sliding commits)
+            // 5. slider / SeekBar in a money app (cannot tell what sliding commits)
             if (isSliderControl(n) && Guard.moneyApp(svc, pkg)) {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
+                MayaCards.next(MayaCards.Action.UNCLEAR);
                 return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
@@ -3898,7 +3909,17 @@ final class Tools {
             if (who == null) who = titleOnScreen();
             return contactCard(SendRules.Channel.CALL, who, task);
         }
-        // 2. a text, a WhatsApp message or a mail to a person: the contact's card
+        // 2. public posts (stories, statuses, comments, reviews): always ask, show text and destination, no Always
+        if (!enter && SafetyMode.publicPostTap(labels)) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            MayaCards.next(MayaCards.Action.PUBLIC_POST);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    in -> postCard(l, in), focusedDraft(), false, false, true);
+            return r == null ? "" : r;
+        }
+        // 3. a text, a WhatsApp message or a mail to a person: the contact's card
         SendRules.Channel ch = SendRules.channelOf(pkg);
         if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
             boolean send = enter ? ch != SendRules.Channel.MAIL // (Enter in a mail's field adds a line or a recipient)
@@ -3908,23 +3929,26 @@ final class Tools {
                 return contactCard(ch, who, null);
             }
         }
-        // 3. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
+        // 4. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
         SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
         boolean slide = !enter && SafetyMode.slideAction(labels);
-        if ((kept != null || slide) && ApprovalRules.decide(kept == SafetyMode.Kept.PAY ? ApprovalRules.Kind.PAY
-                : kept == SafetyMode.Kept.DELETE ? ApprovalRules.Kind.DELETE : ApprovalRules.Kind.UNKNOWN,
-                SafetyMode.fewerChecks(), null, false) == ApprovalRules.Step.ASK) {
-            String label = Guard.buttonLabel(target);
-            if (label == null && !labels.isEmpty()) label = labels.get(0);
-            final String l = label;
-            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
-                    in -> tapCard(l, in), null, false, false, true);
-            return r == null ? "" : r;
+        if (kept != null || slide) {
+            ApprovalRules.Kind k = kept == null ? ApprovalRules.Kind.UNKNOWN : keptKind(kept);
+            if (ApprovalRules.decide(k, null, false) == ApprovalRules.Step.ASK) {
+                String label = Guard.buttonLabel(target);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.of(k, ch));
+                String draft = k == ApprovalRules.Kind.PUBLIC_POST ? focusedDraft() : null;
+                String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                        k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in),
+                        draft, false, false, true);
+                return r == null ? "" : r;
+            }
         }
-        // 4. S1: classify remaining steps so uncertain ones become SEND or UNKNOWN (ask) instead of OTHER.
+        // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
         boolean moneyApp = Guard.moneyApp(svc, pkg);
-        boolean besideFilled = !enter && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)
-                && isBesideFilledMessageBox(target, hit);
+        boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean slider = !enter && isSliderControl(target);
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
@@ -3932,13 +3956,17 @@ final class Tools {
         if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
             return contactCard(ch, titleOnScreen(), null);
         }
-        ApprovalRules.Step step = ApprovalRules.decide(kind, SafetyMode.fewerChecks(), null, false);
+        ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
         if (step == ApprovalRules.Step.ASK) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
+            MayaCards.next(MayaCards.of(kind, ch));
+            String draft = kind == ApprovalRules.Kind.PUBLIC_POST || kind == ApprovalRules.Kind.UNKNOWN
+                    ? focusedDraft() : null;
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
-                    in -> tapCard(l, in), null, false, false, true);
+                    kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in),
+                    draft, false, false, true);
             return r == null ? "" : r;
         }
         return step == ApprovalRules.Step.GO ? "" : null;
@@ -4013,15 +4041,13 @@ final class Tools {
             boolean counts = saved == SendRules.Choice.ALWAYS && SendRules.alwaysCounts(ch, task == null
                     && ch == SendRules.Channel.CALL ? taskWords() : task, who);
             ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL
-                    : ApprovalRules.Kind.SEND, SafetyMode.fewerChecks(), saved, counts);
+                    : ApprovalRules.Kind.SEND, saved, counts);
             if (step == ApprovalRules.Step.REFUSE) {
                 return "BLOCKED by Maya: the user said never to send a " + what + " to " + who + " (Settings keeps that "
                         + "answer). Nothing was sent. Don't try another way; tell the user.";
             }
             if (step == ApprovalRules.Step.GO) return "";
         }
-        // with the upstream rules on (fewer checks off), the agent's confirm the user just approved covers this send
-        if (!SafetyMode.fewerChecks() && Guard.takeApproval(true)) return "";
         String q = vague ? svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_unknown_call
                 : R.string.maya_contact_card_unknown_send)
                 : svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_call : ch == SendRules.Channel.SMS
@@ -4035,6 +4061,8 @@ final class Tools {
                     : SendRules.NEVER.equals(o) ? svc.getString(R.string.maya_contact_never) : svc.getString(R.string.maya_contact_dont));
         }
         CARD_SHOWN.set(true);
+        MayaCards.next(ch == SendRules.Channel.CALL ? MayaCards.Action.CALL
+                : ch == SendRules.Channel.MAIL ? MayaCards.Action.MAIL : MayaCards.Action.MESSAGE);
         MayaService.QuestionAnswer first = svc.askQuestionWithOrigin(q, shown, false, null);
         String answer = first.text;
         String picked = SendRules.picked(answer);
@@ -4055,6 +4083,8 @@ final class Tools {
                         : ApprovalRules.JUST_THIS_TIME.equals(o) ? svc.getString(R.string.maya_always_confirm_once)
                         : svc.getString(R.string.maya_always_confirm_dont));
             }
+            MayaCards.next(ch == SendRules.Channel.CALL ? MayaCards.Action.CALL
+                    : ch == SendRules.Channel.MAIL ? MayaCards.Action.MAIL : MayaCards.Action.MESSAGE);
             MayaService.QuestionAnswer second = svc.askQuestionWithOrigin(c2, shown2, false, null);
             String answer2 = second.text;
             String picked2 = SendRules.picked(answer2);

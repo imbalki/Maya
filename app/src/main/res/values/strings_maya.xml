@@ -29,10 +29,6 @@
     <string name="tool_attach_picture_info">Opens a new email with a picture from your gallery attached</string>
     <string name="maya_tool_attach_picture">Attaching a picture from the gallery to a new email</string>
 
-    <!-- Settings: fewer checks while testing -->
-    <string name="maya_fewer_checks_title">Fewer checks while testing</string>
-    <string name="maya_fewer_checks_on">On: Maya asks only before it deletes, pays, or calls, texts or emails someone.</string>
-    <string name="maya_fewer_checks_off">Off: Maya asks before every risky step, as in the full rules.</string>
     <string name="maya_contact_rules_title">People Maya may contact</string>
     <string name="maya_contact_rules_none">No saved answers yet. Cards for calls, texts and emails offer Always and Never.</string>
     <string name="maya_contact_rules_forget">Forget</string>

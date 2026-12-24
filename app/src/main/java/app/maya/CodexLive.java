@@ -555,30 +555,57 @@ final class CodexLive {
 
     // ------------------------------------------------- answering a card out loud
 
-    private static final java.util.regex.Pattern YES = java.util.regex.Pattern.compile("(?:^| )(?:yes|yeah|yep|yup|sure|"
-            + "ok|okay|approve|approved|confirm|confirmed|go ahead|do it|send it|post it|ja|jawohl|genau|oui|sí|si|sì|sim|"
-            + "claro|tak|evet|da|да|так|ya|iya|haan|हाँ|हां|نعم|はい|ええ|네|예|是|是的|好|好的|对)(?: |$)"),
-            NO = java.util.regex.Pattern.compile("(?:^| )(?:no|nope|nah|don t|dont|do not|cancel|deny|stop|nein|nicht|"
-                    + "non|nee|nie|hayır|hayir|нет|ні|tidak|jangan|नहीं|لا|いいえ|だめ|아니|아니요|不|不要|别)(?: |$)");
     private static final String[] ORDINALS = {"first|1|one|1st", "second|2|two|2nd", "third|3|three|3rd", "fourth|4|four|4th"};
 
     /**
      * The user said something while this chat's approval or question waits (main thread): a clear answer answers it,
-     * as a tap on the card would. Maya decides from the transcript of what the user said, never from the voice. A
-     * question takes a choice ("the second one", or its words) or, with more words, the user's own answer; an approval
-     * takes only a short clear yes (three words at most) or no, and a longer sentence asks for that change. Returns whether the words were
-     * taken (or the user is asked again), so they don't go to the chat as well.
+     * as a tap on the card would. One check only: {@link VoiceAnswers} decides whether a spoken yes may approve.
+     * Maya never says "Approved" when the card refused. A question still takes a named or ordinal choice, or the
+     * user's own words. Returns whether the words were taken (or the user is asked again), so they don't go to the chat.
      */
     private static boolean answerCard(Sessions.Session s, String words) {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
         if (b == null || b.pendingChat() != s) return false;
-        String w = " " + words.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\p{Punct}¿¡。、！？，]+", " ")
-                .replaceAll("\\s+", " ").trim() + " ";
-        int count = w.trim().isEmpty() ? 0 : w.trim().split(" ").length;
         String cardId = b.pendingCardId();
         if (cardId == null) return false;
         List<String> options = b.pendingOptions();
+        VoiceAnswers.Result r = VoiceAnswers.decide(b.pendingAction(), options, words);
+        if (r == VoiceAnswers.Result.TAP_REQUIRED) {
+            log("voice tap required: " + clip(words, 100));
+            tell(AGENT + VoiceAnswers.TAP_PLEASE);
+            return true;
+        }
+        if (r == VoiceAnswers.Result.DENY) {
+            log("voice denied: " + clip(words, 100));
+            if (options != null) {
+                String deny = VoiceAnswers.denyOption(options);
+                if (deny != null && b.pickFromLive(cardId, deny)) tell(AGENT + "Okay, I won't.");
+                else if (b.changeFromLive(cardId, words)) tell(AGENT + "Okay, I won't.");
+                else tell(AGENT + "That card isn't waiting any more.");
+            } else if (b.answerFromLive(cardId, false)) {
+                tell(AGENT + "Okay, I won't.");
+            } else {
+                tell(AGENT + "That card isn't waiting any more.");
+            }
+            return true;
+        }
+        if (r == VoiceAnswers.Result.PICK_THIS_TIME) {
+            String once = VoiceAnswers.thisTimeOption(options);
+            log("voice this time: " + clip(words, 100));
+            if (once != null && b.pickFromLive(cardId, once)) tell(AGENT + "Got it: " + once + ".");
+            else tell(AGENT + VoiceAnswers.TAP_PLEASE);
+            return true;
+        }
+        if (r == VoiceAnswers.Result.APPROVE_ONCE) {
+            log("voice approved once: " + clip(words, 100));
+            if (b.answerFromLive(cardId, true)) tell(AGENT + "Approved.");
+            else tell(AGENT + VoiceAnswers.TAP_PLEASE);
+            return true;
+        }
+        String w = " " + words.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\p{Punct}¿¡。、！？，]+", " ")
+                .replaceAll("\\s+", " ").trim() + " ";
+        int count = w.trim().isEmpty() ? 0 : w.trim().split(" ").length;
         if (options != null) {
             String pick = null;
             int found = 0;
@@ -606,13 +633,7 @@ final class CodexLive {
             }
             return true;
         }
-        boolean yes = YES.matcher(w).find(), no = NO.matcher(w).find();
-        // approving takes a short yes ("yes", "okay go ahead"): "yes but change the time" is a change
-        if (yes != no && count <= (yes ? 3 : 5)) {
-            log("voice " + (yes ? "approved" : "denied") + ": " + clip(words, 100));
-            if (b.answerFromLive(cardId, yes)) tell(AGENT + (yes ? "Approved." : "Okay, I won't."));
-            else tell(AGENT + "That card isn't waiting any more.");
-        } else if (count >= 4) {
+        if (count >= 4) {
             log("voice change: " + clip(words, 200));
             if (b.changeFromLive(cardId, words)) tell(AGENT + "Okay, I'll change that first.");
             else tell(AGENT + "That card isn't waiting any more.");

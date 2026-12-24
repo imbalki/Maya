@@ -6,16 +6,13 @@ import java.util.Arrays;
 
 import static org.junit.Assert.*;
 
-/** SM-1: the kept checks of "Fewer checks while testing" (deletes and payments; contacts are SendRules'). */
+/** Kept safety checks: paying, deleting and public posts. Fewer checks while testing was removed (S3). */
 public class SafetyModeTest {
     @Test
-    public void sm1_onByDefault_switchable() {
-        boolean was = SafetyMode.fewerChecks();
-        SafetyMode.set(false);
-        assertFalse(SafetyMode.fewerChecks());
-        SafetyMode.set(true);
-        assertTrue(SafetyMode.fewerChecks());
-        SafetyMode.set(was);
+    public void fewerChecksSwitchIsGone() {
+        // Fewer checks while testing was removed (S3): there is no setting, and an old saved value has no effect
+        // because nothing reads it.
+        assertTrue(SafetyMode.shellAlwaysAsks());
     }
 
     @Test
@@ -42,7 +39,22 @@ public class SafetyModeTest {
     public void sm1_keptTap_payFirst() {
         assertEquals(SafetyMode.Kept.PAY, SafetyMode.keptTap(Arrays.asList("Buy now"), "in.amazon.mShop.android.shopping"));
         assertEquals(SafetyMode.Kept.DELETE, SafetyMode.keptTap(Arrays.asList("Delete forever"), "com.google.android.gm"));
+        assertEquals(SafetyMode.Kept.PUBLIC_POST, SafetyMode.keptTap(Arrays.asList("Post"), "com.instagram.android"));
         assertNull(SafetyMode.keptTap(Arrays.asList("Compose"), "com.google.android.gm"));
+    }
+
+    @Test
+    public void s3_publicPostTaps() {
+        for (String s : Arrays.asList("Post", "Publish", "Tweet", "Add to story", "Share to story", "My status",
+                "Post comment", "Leave a review", "Write a review",
+                "पोस्ट करें", "post karo", "போஸ்ட்", "post pannu")) {
+            assertTrue("Expected publicPostTap for: " + s, SafetyMode.publicPostTap(Arrays.asList(s)));
+            assertEquals("Expected PUBLIC_POST keptTap for: " + s,
+                    SafetyMode.Kept.PUBLIC_POST, SafetyMode.keptTap(Arrays.asList(s), "com.instagram.android"));
+        }
+        assertFalse(SafetyMode.publicPostTap(Arrays.asList("Send")));
+        assertFalse(SafetyMode.publicPostTap(Arrays.asList("Back")));
+        assertNull(SafetyMode.keptTap(Arrays.asList("Status"), "com.whatsapp"));
     }
 
     @Test
@@ -74,7 +86,7 @@ public class SafetyModeTest {
 
         // Calls and message sends refused
         assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.CALL -d tel:1234567890", "app.maya"));
-        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.DIAL -d tel:+919876543210", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.DIAL -d tel:12345", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("cmd telecom place-call 12345", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("service call phone 2 s16 12345", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("service call isms 7 i32 0 s16 com.android.shell s16 12345", "app.maya"));
@@ -153,6 +165,12 @@ public class SafetyModeTest {
         SafetyMode.Kept del = SafetyMode.browserKept("Delete account", "", "", "https://example.com/settings", "", false, false);
         assertEquals(SafetyMode.Kept.DELETE, del);
         assertTrue(SafetyMode.browserMustAsk(del, true, false, false, false));
+
+        SafetyMode.Kept post = SafetyMode.browserKept("Tweet", "", "", "https://x.com/compose", "", false, false);
+        assertEquals(SafetyMode.Kept.PUBLIC_POST, post);
+        assertTrue(SafetyMode.browserMustAsk(post, true, false, false, false));
+        assertEquals(SafetyMode.Kept.PUBLIC_POST, SafetyMode.browserKept("", "", "post-btn", "https://example.com", "", false, false));
+        assertEquals(SafetyMode.Kept.PUBLIC_POST, SafetyMode.keptDialog("Publish this post?"));
 
         SafetyMode.Kept checkoutSubmit = SafetyMode.browserKept("Continue", "", "", "https://shop.example/checkout", "", true, false);
         assertEquals(SafetyMode.Kept.PAY, checkoutSubmit);

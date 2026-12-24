@@ -1,0 +1,171 @@
+package app.maya;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * S3 table: every card kind against every way of answering, plus ordinary steps that must stay silent.
+ * Live voice uses {@link CardAnswer.Origin#SPOKEN} and {@link VoiceAnswers}; CodexLive must not say Approved
+ * when {@link VoiceAnswers.Result#TAP_REQUIRED}.
+ */
+public class ApprovalTableTest {
+
+    private static final List<String> CONTACT = Arrays.asList("This time", "Always", "Never");
+
+    /** Whether an approving answer from this origin is accepted for this kind. */
+    private static boolean expectedApprove(MayaCards.Action action, CardAnswer.Origin origin) {
+        switch (origin) {
+            case TAP:
+                return true;
+            case SPOKEN:
+                return action == MayaCards.Action.MESSAGE || action == MayaCards.Action.MAIL
+                        || action == MayaCards.Action.CALL || action == MayaCards.Action.QUESTION;
+            case NOTIFICATION:
+                return true;
+            case TYPED:
+                return action == MayaCards.Action.QUESTION;
+            case REMOTE:
+                return action != MayaCards.Action.PAYMENT;
+            case AUTOMATIC:
+                return action == MayaCards.Action.MESSAGE || action == MayaCards.Action.MAIL;
+            case UNKNOWN:
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    @Test
+    public void everyKindAgainstEveryOrigin() {
+        for (MayaCards.Action action : MayaCards.Action.values()) {
+            for (CardAnswer.Origin origin : CardAnswer.Origin.values()) {
+                assertTrue(action + " " + origin + " deny always allowed",
+                        VoiceAnswers.originMayApprove(action, origin, false));
+                assertEquals(action + " " + origin + " approve",
+                        expectedApprove(action, origin),
+                        VoiceAnswers.originMayApprove(action, origin, true));
+            }
+            // Live voice is the same origin as spoken (CodexLive.answerCard asks VoiceAnswers).
+            assertEquals(action + " live voice",
+                    expectedApprove(action, CardAnswer.Origin.SPOKEN),
+                    VoiceAnswers.originMayApprove(action, CardAnswer.Origin.SPOKEN, true));
+        }
+    }
+
+    @Test
+    public void spokenAndLiveVoiceYesNoOncePerKind() {
+        for (MayaCards.Action action : MayaCards.Action.values()) {
+            VoiceAnswers.Result spokenYes = VoiceAnswers.decide(action, null, "yes");
+            VoiceAnswers.Result liveYes = VoiceAnswers.decide(action, CONTACT, "yes");
+            VoiceAnswers.Result spokenNo = VoiceAnswers.decide(action, null, "no");
+            assertEquals(action + " spoken no", VoiceAnswers.Result.DENY, spokenNo);
+            if (action == MayaCards.Action.MESSAGE || action == MayaCards.Action.MAIL
+                    || action == MayaCards.Action.CALL) {
+                assertEquals(action + " spoken yes", VoiceAnswers.Result.APPROVE_ONCE, spokenYes);
+                assertEquals(action + " live yes on contact card", VoiceAnswers.Result.PICK_THIS_TIME, liveYes);
+            } else if (action == MayaCards.Action.QUESTION) {
+                assertEquals(action + " spoken yes on bare question", VoiceAnswers.Result.APPROVE_ONCE, spokenYes);
+                assertEquals(action + " live yes on options", VoiceAnswers.Result.NONE, liveYes);
+            } else {
+                assertEquals(action + " spoken yes needs tap", VoiceAnswers.Result.TAP_REQUIRED, spokenYes);
+                assertEquals(action + " live yes needs tap", VoiceAnswers.Result.TAP_REQUIRED, liveYes);
+            }
+        }
+    }
+
+    @Test
+    public void typedRemoteNotificationAutomaticPairedBrowser() {
+        assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.MESSAGE, CardAnswer.Origin.TYPED, false));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.MESSAGE, CardAnswer.Origin.TYPED, true));
+        assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.NOTIFICATION, true));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.REMOTE, true));
+        assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.PUBLIC_POST, CardAnswer.Origin.REMOTE, true));
+        assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.MESSAGE, CardAnswer.Origin.AUTOMATIC, true));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.CALL, CardAnswer.Origin.AUTOMATIC, true));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.AUTOMATIC, true));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.COMMAND, CardAnswer.Origin.AUTOMATIC, true));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.UNCLEAR, CardAnswer.Origin.UNKNOWN, true));
+    }
+
+    @Test
+    public void alwaysNeedsTwoPhysicalTapsAndNeverSpoken() {
+        assertTrue(ApprovalRules.canConfirmAlways(CardAnswer.Origin.TAP));
+        for (CardAnswer.Origin o : CardAnswer.Origin.values()) {
+            if (o == CardAnswer.Origin.TAP) continue;
+            assertFalse(o.name(), ApprovalRules.canConfirmAlways(o));
+            assertEquals(o.name(), ApprovalRules.AfterAlways.TAP_REQUIRED,
+                    ApprovalRules.afterAlways(ApprovalRules.YES_ALWAYS, CardAnswer.Origin.TAP, o));
+        }
+        assertEquals(VoiceAnswers.Result.PICK_THIS_TIME,
+                VoiceAnswers.decide(MayaCards.Action.MESSAGE, CONTACT, "yes always"));
+    }
+
+    @Test
+    public void nullUnknownAndOldCardNeverAnswerANewOne() {
+        assertEquals(ApprovalRules.Step.ASK, ApprovalRules.decide(null, null, false));
+        assertEquals(ApprovalRules.Step.ASK, ApprovalRules.decide(ApprovalRules.Kind.UNKNOWN, SendRules.Choice.ALWAYS, true));
+        assertEquals(MayaCards.Action.UNCLEAR, MayaCards.takeNext());
+        String shown = CardAnswer.newCardId();
+        String old = CardAnswer.newCardId();
+        for (CardAnswer.Origin origin : CardAnswer.Origin.values()) {
+            assertFalse(origin.name(), CardAnswer.accepts(shown, old, origin, 1000L, 5000L));
+        }
+    }
+
+    @Test
+    public void ordinaryStepsStaySilent() {
+        assertEquals(ApprovalRules.Step.GO, ApprovalRules.decide(ApprovalRules.Kind.OTHER, null, false));
+        // Open / back / search / type / scroll-like labels in ordinary and social apps
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.keep", false, null,
+                        Arrays.asList("Back"), null, false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.keep", false, null,
+                        Arrays.asList("Search"), null, false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.keep", false, null,
+                        Arrays.asList("Open"), null, false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList("Emoji"), "com.whatsapp:id/emoji_picker_btn", false, true, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(true, "com.google.android.keep", false, null,
+                        Arrays.asList(), null, true, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.instagram.android", false, null,
+                        Arrays.asList("Home"), null, false, false, false, false));
+        assertFalse(SafetyMode.slideAction(Arrays.asList("Swipe to refresh")));
+        assertFalse(SafetyMode.publicPostTap(Arrays.asList("Send")));
+        assertFalse(SafetyMode.payTap(Arrays.asList("Send")));
+        assertFalse(SafetyMode.deleteTap(Arrays.asList("Send"), "com.whatsapp"));
+    }
+
+    @Test
+    public void cardsKnowTheirActionKind() {
+        assertEquals(MayaCards.Action.CALL, MayaCards.of(ApprovalRules.Kind.CALL, null));
+        assertEquals(MayaCards.Action.MESSAGE, MayaCards.of(ApprovalRules.Kind.SEND, SendRules.Channel.SMS));
+        assertEquals(MayaCards.Action.MESSAGE, MayaCards.of(ApprovalRules.Kind.SEND, SendRules.Channel.WHATSAPP));
+        assertEquals(MayaCards.Action.MAIL, MayaCards.of(ApprovalRules.Kind.SEND, SendRules.Channel.MAIL));
+        assertEquals(MayaCards.Action.PAYMENT, MayaCards.of(ApprovalRules.Kind.PAY, null));
+        assertEquals(MayaCards.Action.DELETE, MayaCards.of(ApprovalRules.Kind.DELETE, null));
+        assertEquals(MayaCards.Action.PUBLIC_POST, MayaCards.of(ApprovalRules.Kind.PUBLIC_POST, null));
+        assertEquals(MayaCards.Action.COMMAND, MayaCards.of(ApprovalRules.Kind.COMMAND, null));
+        assertEquals(MayaCards.Action.UNCLEAR, MayaCards.of(ApprovalRules.Kind.UNKNOWN, null));
+        assertEquals(MayaCards.Action.QUESTION, MayaCards.of(ApprovalRules.Kind.OTHER, null));
+        assertEquals(MayaCards.Action.UNCLEAR, MayaCards.of(null, null));
+        assertEquals(MayaCards.Action.PAYMENT, MayaCards.ofKept(SafetyMode.Kept.PAY));
+        assertEquals(MayaCards.Action.PUBLIC_POST, MayaCards.ofKept(SafetyMode.Kept.PUBLIC_POST));
+        MayaCards.takeNext();
+        MayaCards.next(MayaCards.Action.COMMAND);
+        assertTrue(MayaCards.hasNext());
+        assertEquals(MayaCards.Action.COMMAND, MayaCards.takeNext());
+        assertFalse(MayaCards.hasNext());
+        assertEquals(MayaCards.Action.UNCLEAR, MayaCards.takeNext());
+    }
+}

@@ -1,68 +1,31 @@
 package app.maya;
 
-import android.content.Context;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * SM-1, the owner's decision of Dec 22-23: "Fewer checks while testing" (a switch in Settings, ON by default). While it
- * is on, Maya's own cards are only these:
- *  1. deleting code, files, folders, repos or apps (Delete / Uninstall / Clear storage taps, rm, git clean, pm
- *     uninstall in the phone shell): the usual approval card, in every app, whatever the app's own setting;
- *  2. paying, buying, placing an order (Pay, Buy now, Place order, Checkout, a rupee amount on a button): the same;
- *  3. a call, an SMS, a WhatsApp message or an email to a person: the contact's card (This time / Always / Never),
- *     see {@link SendRules}.
- * Everything else goes ahead without a card, including the agent's own "may I?" (the confirm tool), which is answered
- * for it. A call is never placed in a task that doesn't ask for one, whatever the switch says (SendRules).
- * With the switch OFF, the upstream approval rules work as they are, plus the three above.
+ * Maya's kept safety checks (S3): paying, deleting and public posts, plus phone-command refusals. The old
+ * "Fewer checks while testing" switch is gone: its saved value is never read and has no effect.
  *
  * S1 additions (pure Java, covered by JVM tests):
- *  - Every phone command asks (no Always answer) whatever Fewer checks or the ask switch says; commands that touch the
- *    screen, Maya itself (app.maya and its build variants), calls or message sending are refused.
+ *  - Every phone command asks (no Always answer); commands that touch the screen, Maya itself (app.maya and its
+ *    build variants), calls or message sending are refused.
  *  - Swipe / drag sampling and slide-to-pay / slide-to-delete detection.
  *  - Browser kept-check rules so paying and deleting always ask even on allow-listed sites.
  *  - Hindi and Tamil safety words (native script + Latin transliteration), marked for fluent-speaker review.
  *
- * Pure apart from {@link #load} and {@link #save}; JVM tests set the mode with {@link #set}.
+ * S3: public posts (social post, story, status, comment, review) always ask, including in the browser.
  */
 final class SafetyMode {
-    private static final String FILE = "maya_extras", KEY = "fewer_checks";
-
-    private static volatile boolean on = !"false".equals(System.getProperty("maya.fewerChecks"));
-
     private SafetyMode() {
     }
 
-    /** Are fewer checks on now? */
-    static boolean fewerChecks() {
-        return on;
-    }
-
-    static void set(boolean value) {
-        on = value;
-    }
-
-    /** Reads the saved switch (when Maya's service starts, and in Settings). On unless the user turned it off. */
-    static void load(Context c) {
-        on = c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY, true);
-    }
-
-    static void save(Context c, boolean value) {
-        c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY, value).apply();
-        on = value;
-    }
-
-    /** What the agent's own confirm call gets while fewer checks are on (no card, and no approval kept for a tap). */
-    static final String AUTO_OK = "APPROVED (fewer checks while testing: no question is needed for this). Go ahead. "
-            + "Maya's own card still asks the user before deleting, paying, or calling, texting or emailing someone.";
-
-    // ------------------------------------------------------------------ the two kept kinds of tap
+    // ------------------------------------------------------------------ the kept kinds of tap
 
     /** Which kept check a tap's own words call for. */
-    enum Kept { DELETE, PAY }
+    enum Kept { DELETE, PAY, PUBLIC_POST }
 
     private static final String ACTION_PREFIX =
             "(?:(?:proceed|continue|go|slide|swipe|drag|pull|tap|click|hold|press)"
@@ -135,7 +98,29 @@ final class SafetyMode {
                     + "भुगतान|पे\\s+करें|खरीदें|ऑर्डर|भेजें|हटाएं|हटाएँ|डिलीट|कॉल|"
                     + "பணம்\\s+செலுத்து|செலுத்து|வாங்கு|ஆர்டர்|அனுப்பு|நீக்கு|அழி|அழை|"
                     + "bhugtan|khareedo|kharido|paise\\s+bhejo|bhejo|hatao|mitao|"
-                    + "panam\\s+seluthu|seluthu|vaangu|vangu|anuppu|neekku|azhi)(?![\\p{L}\\p{M}])");
+                    + "panam\\s+seluthu|seluthu|vaangu|vangu|anuppu|neekku|azhi|"
+                    + "post|publish|tweet)(?![\\p{L}\\p{M}])");
+
+    // TODO(fluent-speaker-check): Hindi & Tamil public-post / story / comment / review words.
+    // Verify wording and false positives with fluent Hindi and Tamil speakers before release.
+    private static final Pattern PUBLIC_POST_LABEL = Pattern.compile(
+            "(?iu)^[^\\p{L}]*" + ACTION_PREFIX + "(?:"
+                    + "post|post now|post update|publish|publish now|tweet|retweet|"
+                    + "add to (?:your )?story|share to story|share story|your story|"
+                    + "my status|post (?:a )?status|add status|share status|"
+                    + "post comment|leave a comment|add a comment|post (?:a )?review|"
+                    + "leave a review|write a review|publish review|"
+                    // Hindi (Devanagari)
+                    + "पोस्ट|पोस्ट करें|पोस्ट करो|पब्लिश|ट्वीट|स्टोरी|"
+                    + "कमेंट करें|टिप्पणी करें|समीक्षा लिखें|रिव्यू लिखें|"
+                    // Hindi (Latin)
+                    + "post karo|post karein|publish karo|tweet karo|story daalo|story dalo|"
+                    + "comment karo|review likho|review do|"
+                    // Tamil (native)
+                    + "போஸ்ட்|பதிவிடு|பதிவிடவும்|கதை|கருத்து|விமர்சனம்|"
+                    // Tamil (Latin)
+                    + "post pannu|post seyyavum|story podu|comment podu|review ezhuthu"
+                    + ")(?![\\p{L}\\p{M}])(?:\\s+[^\\s]+){0,3}[^\\p{L}\\p{M}]*$");
 
     private static List<String> words(List<String> labels, int max) {
         List<String> out = new ArrayList<>();
@@ -160,6 +145,14 @@ final class SafetyMode {
         return false;
     }
 
+    /** Does a button with these words publish a public post, story, status, comment or review? */
+    static boolean publicPostTap(List<String> labels) {
+        for (String s : words(labels, 60)) {
+            if (PUBLIC_POST_LABEL.matcher(s).matches()) return true;
+        }
+        return false;
+    }
+
     /** Does a button with these words pay, buy or place an order? */
     static boolean payTap(List<String> labels) {
         for (String s : words(labels, 60)) {
@@ -181,6 +174,7 @@ final class SafetyMode {
     static Kept keptTap(List<String> labels, String pkg) {
         if (payTap(labels)) return Kept.PAY;
         if (deleteTap(labels, pkg)) return Kept.DELETE;
+        if (publicPostTap(labels)) return Kept.PUBLIC_POST;
         return null;
     }
 
@@ -239,7 +233,7 @@ final class SafetyMode {
         return cmd != null && !cmd.trim().isEmpty() && SHELL_DELETE.matcher(cmd).find();
     }
 
-    /** Every phone shell command asks, regardless of Fewer checks or any per-chat/settings switch. */
+    /** Every phone shell command asks (no Always answer). */
     static boolean shellAlwaysAsks() {
         return true;
     }
@@ -288,6 +282,8 @@ final class SafetyMode {
             "(?i)(?:^|[_.:/-])(?:pay|buy|purchase|checkout|place[_-]?order|confirm[_-]?order|payment|subscribe|donate|transfer)(?:$|[_.:/-])");
     private static final Pattern BROWSER_DELETE_ID = Pattern.compile(
             "(?i)(?:^|[_.:/-])(?:delete|remove|uninstall|erase|clear[_-]?data|deactivate)(?:$|[_.:/-])");
+    private static final Pattern BROWSER_POST_ID = Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:post|publish|tweet|share[_-]?story|add[_-]?story|story[_-]?share|leave[_-]?review|write[_-]?review)(?:$|[_.:/-])");
     // TODO(fluent-speaker-check): includes Hindi & Tamil words for JS confirm dialogs; verify with fluent speakers.
     private static final Pattern DIALOG_PAY = Pattern.compile(
             "(?iu)(?<![\\p{L}\\p{M}])(?:pay|payment|purchase|buy|order|place order|checkout|subscribe|transfer|donate|"
@@ -301,6 +297,12 @@ final class SafetyMode {
                     + "supprimer|löschen|eliminar|elimina|apagar|excluir|"
                     + "हटाएं|हटाएँ|हटाओ|डिलीट|मिटाएं|मिटाएँ|मिटाओ|अनइंस्टॉल|hatao|hatayein|mitao|delete karo|uninstall karo|"
                     + "நீக்கு|நீக்கவும்|அழி|அழிக்கவும்|நிறுவல் நீக்கு|neekku|azhi|uninstall pannu|delete pannu)(?![\\p{L}\\p{M}])");
+    // TODO(fluent-speaker-check): Hindi & Tamil public-post words for JS confirm dialogs.
+    private static final Pattern DIALOG_POST = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{M}])(?:post|publish|tweet|retweet|add to story|share to story|"
+                    + "leave a (?:comment|review)|write a review|"
+                    + "पोस्ट|पब्लिश|ट्वीट|स्टोरी|कमेंट|समीक्षा|post karo|tweet karo|"
+                    + "போஸ்ட்|பதிவிடு|கதை|கருத்து|post pannu)(?![\\p{L}\\p{M}])");
 
     /** Returns PAY or DELETE if a browser tap pays, buys, orders or deletes (including generic submit on checkout). */
     static Kept browserKept(String label, String title, String ids, String url, String form,
@@ -314,6 +316,7 @@ final class SafetyMode {
         if (!idText.isEmpty()) {
             if (BROWSER_PAY_ID.matcher(idText).find()) return Kept.PAY;
             if (BROWSER_DELETE_ID.matcher(idText).find()) return Kept.DELETE;
+            if (BROWSER_POST_ID.matcher(idText).find()) return Kept.PUBLIC_POST;
         }
         String lbl = label == null ? "" : label.trim();
         if (submits && (lbl.isEmpty() || GENERIC_SUBMIT.matcher(lbl).matches())
@@ -328,17 +331,18 @@ final class SafetyMode {
         return browserKept(submitLabel, null, null, url, form, true, payForm);
     }
 
-    /** Returns PAY or DELETE if a browser JS confirm dialog asks about paying, buying, ordering or deleting. */
+    /** Returns PAY, DELETE or PUBLIC_POST if a browser JS confirm dialog asks about those. */
     static Kept keptDialog(String msg) {
         if (msg == null || msg.trim().isEmpty()) return null;
         if (DIALOG_PAY.matcher(msg).find()) return Kept.PAY;
         if (DIALOG_DELETE.matcher(msg).find()) return Kept.DELETE;
+        if (DIALOG_POST.matcher(msg).find()) return Kept.PUBLIC_POST;
         return null;
     }
 
     /**
-     * In Maya's browser, paying and deleting always ask — even when the button or site is on the user's allow list,
-     * and even when built-in risky-word checks are turned off.
+     * In Maya's browser, paying, deleting and public posts always ask — even when the button or site is on the
+     * user's allow list, and even when built-in risky-word checks are turned off.
      */
     static boolean browserMustAsk(Kept kept, boolean allowListed, boolean guardBuiltin, boolean askListed,
                                   boolean otherRisky) {

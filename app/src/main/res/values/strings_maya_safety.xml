@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maya safety cards (S3). English here; Hindi and Tamil wording is N14. -->
+<resources>
+    <string name="maya_please_tap">Please tap to confirm</string>
+    <string name="maya_public_post_card">%1$s as a public post, story, status, comment or review?</string>
+    <string name="maya_public_post_card_to">%1$s as a public post, story, status, comment or review on %2$s?</string>
+</resources>

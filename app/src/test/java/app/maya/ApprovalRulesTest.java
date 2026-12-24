@@ -23,21 +23,22 @@ public class ApprovalRulesTest {
         assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.SEND));
         assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.PAY));
         assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.DELETE));
+        assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.PUBLIC_POST));
+        assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.COMMAND));
         assertTrue(ApprovalRules.alwaysAsks(ApprovalRules.Kind.UNKNOWN));
         assertTrue(ApprovalRules.alwaysAsks(null));
         assertFalse(ApprovalRules.alwaysAsks(ApprovalRules.Kind.OTHER));
     }
 
     @Test
-    public void nullAndUnknownKindsAlwaysAskEvenWithFewerChecksAndSavedAlways() {
+    public void nullAndUnknownKindsAlwaysAskEvenWithSavedAlways() {
+        // Fewer checks while testing was removed (S3): an old saved value has no effect, and there is no switch
+        // that can skip an unknown step.
         SendRules.Choice[] choices = {null, SendRules.Choice.ALWAYS, SendRules.Choice.NEVER};
         for (ApprovalRules.Kind kind : Arrays.asList(null, ApprovalRules.Kind.UNKNOWN)) {
-            for (boolean fewerChecks : new boolean[]{false, true}) {
-                for (SendRules.Choice saved : choices) {
-                    for (boolean alwaysCounts : new boolean[]{false, true}) {
-                        assertEquals(ApprovalRules.Step.ASK,
-                                ApprovalRules.decide(kind, fewerChecks, saved, alwaysCounts));
-                    }
+            for (SendRules.Choice saved : choices) {
+                for (boolean alwaysCounts : new boolean[]{false, true}) {
+                    assertEquals(ApprovalRules.Step.ASK, ApprovalRules.decide(kind, saved, alwaysCounts));
                 }
             }
         }
@@ -47,32 +48,35 @@ public class ApprovalRulesTest {
     public void callsAndSendsUseOnlyTheMatchingSavedContactChoice() {
         for (ApprovalRules.Kind kind : Arrays.asList(ApprovalRules.Kind.CALL, ApprovalRules.Kind.SEND)) {
             assertEquals(ApprovalRules.Step.REFUSE,
-                    ApprovalRules.decide(kind, false, SendRules.Choice.NEVER, false));
+                    ApprovalRules.decide(kind, SendRules.Choice.NEVER, false));
             assertEquals(ApprovalRules.Step.GO,
-                    ApprovalRules.decide(kind, true, SendRules.Choice.ALWAYS, true));
+                    ApprovalRules.decide(kind, SendRules.Choice.ALWAYS, true));
             assertEquals(ApprovalRules.Step.ASK,
-                    ApprovalRules.decide(kind, true, SendRules.Choice.ALWAYS, false));
+                    ApprovalRules.decide(kind, SendRules.Choice.ALWAYS, false));
             assertEquals(ApprovalRules.Step.ASK,
-                    ApprovalRules.decide(kind, false, null, false));
+                    ApprovalRules.decide(kind, null, false));
         }
     }
 
     @Test
-    public void payingAndDeletingCannotBeSkippedByAnySavedChoice() {
-        for (ApprovalRules.Kind kind : Arrays.asList(ApprovalRules.Kind.PAY, ApprovalRules.Kind.DELETE)) {
+    public void payingDeletingPublicPostsAndCommandsCannotBeSkippedByAnySavedChoice() {
+        for (ApprovalRules.Kind kind : Arrays.asList(ApprovalRules.Kind.PAY, ApprovalRules.Kind.DELETE,
+                ApprovalRules.Kind.PUBLIC_POST, ApprovalRules.Kind.COMMAND)) {
             for (SendRules.Choice saved : SendRules.Choice.values()) {
-                assertEquals(ApprovalRules.Step.ASK, ApprovalRules.decide(kind, true, saved, true));
-                assertEquals(ApprovalRules.Step.ASK, ApprovalRules.decide(kind, false, saved, true));
+                assertEquals(ApprovalRules.Step.ASK, ApprovalRules.decide(kind, saved, true));
+                assertEquals(ApprovalRules.Step.ASK, ApprovalRules.decide(kind, saved, false));
             }
+            assertFalse(ApprovalRules.allowsAlways(kind));
         }
     }
 
     @Test
-    public void otherStepsKeepBuddyModeSelection() {
-        assertEquals(ApprovalRules.Step.GO,
-                ApprovalRules.decide(ApprovalRules.Kind.OTHER, true, null, false));
-        assertEquals(ApprovalRules.Step.UPSTREAM,
-                ApprovalRules.decide(ApprovalRules.Kind.OTHER, false, null, false));
+    public void otherStepsStaySilentWithoutBuddyLongerQuestions() {
+        // Fewer checks while testing was removed (S3). Ordinary steps go ahead silently. Buddy's longer set of
+        // questions is not brought back (OTHER is GO, never UPSTREAM).
+        assertEquals(ApprovalRules.Step.GO, ApprovalRules.decide(ApprovalRules.Kind.OTHER, null, false));
+        assertEquals(ApprovalRules.Step.GO, ApprovalRules.decide(ApprovalRules.Kind.OTHER, SendRules.Choice.ALWAYS, true));
+        assertEquals(ApprovalRules.Step.GO, ApprovalRules.decide(ApprovalRules.Kind.OTHER, SendRules.Choice.NEVER, false));
     }
 
     @Test
@@ -240,5 +244,44 @@ public class ApprovalRulesTest {
         assertFalse(ApprovalRules.isBeside(100, 1900, 800, 2000, 100, 1900, 800, 2000)); // box itself
         assertFalse(ApprovalRules.isBeside(100, 1900, 800, 2000, 100, 200, 200, 300));   // top back button
         assertFalse(ApprovalRules.isBeside(100, 1900, 800, 2000, 0, 1800, 1080, 2200));  // huge container
+    }
+
+    @Test
+    public void socialPictureOnlyPostButtonsArePublicPosts() {
+        assertEquals(ApprovalRules.Kind.PUBLIC_POST,
+                ApprovalRules.classifyUnclassified(false, "com.instagram.android", false, null,
+                        Arrays.asList(), "com.instagram.android:id/post_button", false, false, false, false));
+        assertEquals(ApprovalRules.Kind.PUBLIC_POST,
+                ApprovalRules.classifyUnclassified(false, "com.twitter.android", false, null,
+                        Arrays.asList(), "com.twitter.android:id/tweet", false, false, false, false));
+        assertEquals(ApprovalRules.Kind.PUBLIC_POST,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.youtube", false, null,
+                        Arrays.asList(), "com.google.android.youtube:id/write_review", false, false, false, false));
+        // Ordinary picture-only nav in a social app stays silent
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.instagram.android", false, null,
+                        Arrays.asList(), "com.instagram.android:id/back", false, false, false, false));
+    }
+
+    @Test
+    public void socialUnclearButtonBesideFilledTextAsksWithNoAlways() {
+        // Instagram DM "Send" (unclear beside filled) is UNKNOWN: ask, no Always. S2 owns contact channels.
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.instagram.android", false, null,
+                        Arrays.asList("Send"), "com.instagram.android:id/row_thread_composer_send",
+                        false, true, false, false));
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.facebook.katana", false, null,
+                        Arrays.asList(), "com.facebook.katana:id/btn_xyz", false, true, false, false));
+        // WhatsApp "Send" beside filled still follows contact rules
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList(), "com.whatsapp:id/btn_xyz", false, true, false, false));
+        // Social Enter (cannot tell) asks
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(true, "com.instagram.android", false, null,
+                        Arrays.asList(), null, true, false, false, false));
+        assertFalse(ApprovalRules.allowsAlways(ApprovalRules.Kind.UNKNOWN));
+        assertFalse(ApprovalRules.allowsAlways(ApprovalRules.Kind.PUBLIC_POST));
     }
 }

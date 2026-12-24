@@ -1,0 +1,110 @@
+package app.maya;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * Spoken yes / no / once (S3). TODO(fluent-speaker-check): Hindi and Tamil words need a fluent speaker's check.
+ */
+public class VoiceAnswersTest {
+
+    private static final List<String> CONTACT = Arrays.asList("This time", "Always", "Never");
+    private static final List<String> ALWAYS_CONFIRM = Arrays.asList("Yes, always", "Just this time", "Don't send");
+    private static final List<String> QUESTION = Arrays.asList("Done", "I can't");
+
+    @Test
+    public void englishHindiTamilYesNoOnce() {
+        for (String yes : Arrays.asList("yes", "yeah", "yep", "ok", "okay", "sure", "approve",
+                "haan", "haa", "ji haan", "हाँ", "हां", "जी हाँ",
+                "aam", "aama", "sari", "ஆம்", "ஆமா", "சரி")) {
+            assertEquals(yes, VoiceAnswers.Heard.YES, VoiceAnswers.parse(yes));
+        }
+        for (String no : Arrays.asList("no", "nope", "nah", "don't", "cancel", "deny", "stop",
+                "nahi", "nahin", "mat", "नहीं", "नही", "मत",
+                "illai", "vendam", "இல்லை", "வேண்டாம்")) {
+            assertEquals(no, VoiceAnswers.Heard.NO, VoiceAnswers.parse(no));
+        }
+        for (String once : Arrays.asList("this time", "just this time", "once", "just once",
+                "is baar", "ek baar", "sirf is baar", "इस बार", "एक बार",
+                "intha murai", "oru murai", "இந்த முறை", "ஒரு முறை")) {
+            assertEquals(once, VoiceAnswers.Heard.ONCE, VoiceAnswers.parse(once));
+        }
+    }
+
+    @Test
+    public void yesButChangeItIsNotAYes() {
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("yes but change it"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("yes but send it tomorrow"));
+        assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("haan lekin change"));
+        assertEquals(VoiceAnswers.Result.NONE,
+                VoiceAnswers.decide(MayaCards.Action.MESSAGE, null, "yes but change it"));
+    }
+
+    @Test
+    public void spokenYesApprovesMessageMailCallThisOnce() {
+        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.MESSAGE, MayaCards.Action.MAIL, MayaCards.Action.CALL)) {
+            assertEquals(a.name(), VoiceAnswers.Result.APPROVE_ONCE, VoiceAnswers.decide(a, null, "yes"));
+            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, CONTACT, "yes"));
+            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, CONTACT, "this time"));
+            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, ALWAYS_CONFIRM, "yes"));
+            assertTrue(a.name(), VoiceAnswers.spokenYesAllowed(a));
+        }
+        assertEquals("This time", VoiceAnswers.thisTimeOption(CONTACT));
+        assertEquals("Just this time", VoiceAnswers.thisTimeOption(ALWAYS_CONFIRM));
+    }
+
+    @Test
+    public void spokenYesOnPayDeletePostCommandUnclearNeedsATap() {
+        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.PAYMENT, MayaCards.Action.DELETE,
+                MayaCards.Action.PUBLIC_POST, MayaCards.Action.COMMAND, MayaCards.Action.UNCLEAR)) {
+            assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, null, "yes"));
+            assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, CONTACT, "yes"));
+            assertFalse(a.name(), VoiceAnswers.spokenYesAllowed(a));
+        }
+    }
+
+    @Test
+    public void spokenNoAlwaysWorks() {
+        for (MayaCards.Action a : MayaCards.Action.values()) {
+            assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, null, "no"));
+            assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, CONTACT, "no"));
+        }
+        assertEquals("Never", VoiceAnswers.denyOption(CONTACT));
+        assertEquals("Don't send", VoiceAnswers.denyOption(ALWAYS_CONFIRM));
+    }
+
+    @Test
+    public void ordinaryQuestionsCanBeAnsweredAloud() {
+        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.QUESTION, QUESTION, "yes"));
+        assertEquals(VoiceAnswers.Result.APPROVE_ONCE, VoiceAnswers.decide(MayaCards.Action.QUESTION, null, "yes"));
+        assertEquals(VoiceAnswers.Result.DENY, VoiceAnswers.decide(MayaCards.Action.QUESTION, QUESTION, "no"));
+        assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.QUESTION, CardAnswer.Origin.SPOKEN, true));
+        assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.QUESTION, CardAnswer.Origin.TYPED, true));
+    }
+
+    @Test
+    public void liveVoiceNeverSaysApprovedWhenTheCardRefused() {
+        VoiceAnswers.Result r = VoiceAnswers.decide(MayaCards.Action.PAYMENT, null, "yes");
+        assertEquals(VoiceAnswers.Result.TAP_REQUIRED, r);
+        assertEquals("Please tap to confirm", VoiceAnswers.TAP_PLEASE);
+        assertNotEquals("Approved.", VoiceAnswers.TAP_PLEASE);
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.SPOKEN, true));
+    }
+
+    @Test
+    public void emptyAndNullAreNone() {
+        assertEquals(VoiceAnswers.Heard.NONE, VoiceAnswers.parse(null));
+        assertEquals(VoiceAnswers.Heard.NONE, VoiceAnswers.parse(""));
+        assertEquals(VoiceAnswers.Heard.NONE, VoiceAnswers.parse("   "));
+        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.MESSAGE, null, "maybe later"));
+        assertNull(VoiceAnswers.thisTimeOption(QUESTION));
+    }
+}

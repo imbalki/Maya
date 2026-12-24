@@ -1471,12 +1471,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         perms.setOnClickListener(v -> startActivity(new android.content.Intent(this, AppPermissionsActivity.class)));
         ex.addView(perms, full());
         ex.addView(divider(), lineParams());
-        // Maya: fewer checks while testing (SafetyMode), and the contacts' saved Always / Never answers (SendRules)
-        LinearLayout fewer = protect(switchRow(this, getString(R.string.maya_fewer_checks_title),
-                getString(SafetyMode.fewerChecks() ? R.string.maya_fewer_checks_on : R.string.maya_fewer_checks_off),
-                SafetyMode.fewerChecks(), on -> SafetyMode.save(this, on)));
-        ex.addView(fewer, full());
-        ex.addView(divider(), lineParams());
+        // Maya: the contacts' saved Always / Never answers (SendRules)
         LinearLayout people = listRow(this);
         people.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout pp = column(this);

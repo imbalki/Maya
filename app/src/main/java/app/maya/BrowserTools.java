@@ -256,10 +256,10 @@ final class BrowserTools {
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
         if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),
                 Guard.listed(svc, "ask", label, null), risky != null)) {
-            String name = label.isEmpty() ? (risky != null ? risky : kept == SafetyMode.Kept.PAY ? "Pay" : "Delete") : label;
+            String name = label.isEmpty() ? (risky != null ? risky : keptName(kept)) : label;
             String blocked = approve("Tap \u201c" + name + "\u201d", svc.getString(R.string.browser_card_tap, name, host),
                     t.optString("draft", ""), kept == null && Guard.sendsText(name), kept != null,
-                    kept == SafetyMode.Kept.PAY);
+                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
             if (blocked != null) return blocked;
             approved = true;
             approvedKept = kept;
@@ -356,15 +356,15 @@ final class BrowserTools {
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
         if (kept != null) {
-            String blocked = approve("Press Enter to " + (kept == SafetyMode.Kept.PAY ? "pay or order" : "delete"),
+            String blocked = approve("Press Enter to " + enterWhat(kept),
                     svc.getString(R.string.browser_card_enter, host(key)), text, false, true,
-                    kept == SafetyMode.Kept.PAY);
+                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
             if (blocked != null) return result + " Not sent: " + blocked;
             approved = true;
             approvedKept = kept;
         } else if (risky && Prefs.guardBuiltin(svc)) {
             String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), text,
-                    true, false, false);
+                    true, false, false, MayaCards.Action.MESSAGE);
             if (blocked != null) return result + " Not sent: " + blocked;
             approved = true;
         }
@@ -483,9 +483,11 @@ final class BrowserTools {
      * A risky action needs the user's OK: the agent's confirm just before (unless forceAsk is true, e.g. paying or
      * deleting), or a card now. Null when it may go ahead, otherwise the tool's answer.
      */
-    private String approve(String what, String card, String draft, boolean send, boolean forceAsk, boolean phoneOnly)
+    private String approve(String what, String card, String draft, boolean send, boolean forceAsk, boolean phoneOnly,
+                           MayaCards.Action action)
             throws InterruptedException {
         if (!forceAsk && Guard.takeApproval(send)) return null;
+        MayaCards.next(action);
         String summary = draft == null || draft.trim().isEmpty() ? card
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
@@ -539,11 +541,26 @@ final class BrowserTools {
                 : approved || !RISKY_DIALOG.matcher(msg).find();
         if (!ok) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
+            MayaCards.next(MayaCards.ofKept(dialogKept));
             String answer = dialogKept == SafetyMode.Kept.PAY || WebDevices.money(msg)
                     ? WebDevices.askOnPhone(svc, ask) : svc.askConfirm(ask, false);
             ok = answer.startsWith("APPROVED");
         }
         Browser.answerDialog(key, ok);
         return "The page asked “" + msg + "”: Maya answered " + (ok ? "OK" : "Cancel (the user didn't approve)") + ".";
+    }
+
+    private static String keptName(SafetyMode.Kept kept) {
+        if (kept == SafetyMode.Kept.PAY) return "Pay";
+        if (kept == SafetyMode.Kept.DELETE) return "Delete";
+        if (kept == SafetyMode.Kept.PUBLIC_POST) return "Post";
+        return "this";
+    }
+
+    private static String enterWhat(SafetyMode.Kept kept) {
+        if (kept == SafetyMode.Kept.PAY) return "pay or order";
+        if (kept == SafetyMode.Kept.DELETE) return "delete";
+        if (kept == SafetyMode.Kept.PUBLIC_POST) return "post";
+        return "continue";
     }
 }
