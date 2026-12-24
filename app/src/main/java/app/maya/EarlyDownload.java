@@ -36,6 +36,8 @@ final class EarlyDownload {
 
     /** Minimum free space before starting (1 GB, matching Account.install). */
     static final long REQUIRED_BYTES = 1024L * 1024 * 1024;
+    /** Maximum time to wait for another install holding Account.INSTALL_LOCK. */
+    static final long INSTALL_LOCK_WAIT_MS = 15 * 60_000L;
     private static final String PREFS = "maya_early_download";
     private static final String KEY_PENDING = "pending";
     private static final String KEY_CELLULAR = "allow_cellular";
@@ -163,6 +165,11 @@ final class EarlyDownload {
         return nodeOk && ocOk;
     }
 
+    /** Pure-Java check that the expected Linux, Node.js and OpenCode files exist before reporting READY. */
+    static boolean hasExpectedFiles(boolean linuxMarkerExists, boolean nodeExists, boolean opencodeExists) {
+        return linuxMarkerExists && nodeExists && opencodeExists;
+    }
+
     static String stageLabel(Step step) {
         if (step == null) return "Ready";
         switch (step) {
@@ -184,6 +191,10 @@ final class EarlyDownload {
     private static volatile boolean running;
     private static volatile boolean cancelled;
     private static volatile boolean pausedForWifi;
+    /** True only after files and both node/opencode versions were verified in THIS app process. */
+    private static volatile boolean verifiedThisProcess;
+    private static final java.util.concurrent.atomic.AtomicBoolean REVERIFYING =
+            new java.util.concurrent.atomic.AtomicBoolean();
     private static final Linux.ProcessHolder ACTIVE_PROC = new Linux.ProcessHolder();
     private static volatile Status current = new Status(State.NOT_STARTED, 0, "", "", 0,
             REQUIRED_BYTES, false, false);
@@ -238,6 +249,11 @@ final class EarlyDownload {
             return ready;
         }
         if (running) return current;
+        if (hasPersistedReadyFlag(app) && !verifiedThisProcess) {
+            reverifyReadyAsync(app);
+            return new Status(State.NOT_STARTED, 100, "Checking Maya's workspace…", "",
+                    availableBytes(app), REQUIRED_BYTES, cellular, true);
+        }
         if (current.state == State.WAITING_FOR_WIFI || current.state == State.FAILED) {
             return new Status(current.state, current.progress, current.stage, current.error,
                     availableBytes(app), REQUIRED_BYTES, cellular, hasAnyCompleted(app));
@@ -246,6 +262,71 @@ final class EarlyDownload {
         return new Status(State.NOT_STARTED, completedProgress(app),
                 pending ? "Paused" : "", "", availableBytes(app), REQUIRED_BYTES,
                 cellular, hasAnyCompleted(app) || pending);
+    }
+
+    /** Clears persisted READY state before any OpenCode removal or reinstall (safe on any thread). */
+    static void invalidateReady(Context context) {
+        verifiedThisProcess = false;
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        if (app == null) return;
+        SharedPreferences.Editor ed = sp(app).edit()
+                .putBoolean(KEY_VERIFIED_READY, false)
+                .putBoolean(KEY_STEP_OPENCODE, false);
+        if (Looper.myLooper() == Looper.getMainLooper()) ed.apply();
+        else ed.commit();
+        if (current.state == State.READY) {
+            publish(new Status(State.NOT_STARTED, completedProgress(app), "", "",
+                    availableBytes(app), REQUIRED_BYTES, allowCellular(app), hasAnyCompleted(app)));
+        }
+    }
+
+    /** Sets READY only after BOTH node and opencode versions were read cleanly. */
+    static boolean markVerifiedReady(Context context, String versionOutput) {
+        if (!parseReadyVersions(versionOutput)) {
+            invalidateReady(context);
+            return false;
+        }
+        if (context == null) return false;
+        Context app = context.getApplicationContext();
+        if (app == null) return false;
+        SharedPreferences.Editor ed = sp(app).edit()
+                .putBoolean(KEY_STEP_LINUX, true)
+                .putBoolean(KEY_STEP_TOOLS, true)
+                .putBoolean(KEY_STEP_OPENCODE, true)
+                .putBoolean(KEY_VERIFIED_READY, true);
+        if (Looper.myLooper() == Looper.getMainLooper()) ed.apply();
+        else ed.commit();
+        verifiedThisProcess = true;
+        return true;
+    }
+
+    /** Checks expected files and both versions off the main thread before presenting persisted READY. */
+    static void reverifyReadyAsync(Context context) {
+        if (context == null || running || !REVERIFYING.compareAndSet(false, true)) return;
+        final Context app = context.getApplicationContext();
+        if (app == null) {
+            REVERIFYING.set(false);
+            return;
+        }
+        new Thread(() -> {
+            try {
+                if (running) return;
+                if (!hasExpectedFilesOnDisk(app) || !verifyBinaries(app)) {
+                    invalidateReady(app);
+                    publish(new Status(State.FAILED, completedProgress(app), "",
+                            "OpenCode is missing or couldn't start. Tap Try again.",
+                            availableBytes(app), REQUIRED_BYTES, allowCellular(app),
+                            hasAnyCompleted(app)));
+                    return;
+                }
+                verifiedThisProcess = true;
+                publish(new Status(State.READY, 100, "Ready", "", availableBytes(app),
+                        REQUIRED_BYTES, allowCellular(app), false));
+            } finally {
+                REVERIFYING.set(false);
+            }
+        }, "maya-early-verify").start();
     }
 
     /**
@@ -278,6 +359,7 @@ final class EarlyDownload {
             if (running) return;
             cancelled = false;
             pausedForWifi = false;
+            ACTIVE_PROC.reset();
             long free = availableBytes(app);
             boolean hasNet = FreeModels.hasInternet(app);
             boolean onWifi = isWifi(app);
@@ -326,7 +408,7 @@ final class EarlyDownload {
     /** Stops waiting for Wi-Fi and pauses starting further steps; completed steps stay saved. */
     static void cancel(Context context) {
         cancelled = true;
-        ACTIVE_PROC.kill();
+        ACTIVE_PROC.cancelAndKill();
         unregisterWifiWatch();
         if (context == null) return;
         Context app = context.getApplicationContext();
@@ -348,6 +430,8 @@ final class EarlyDownload {
         if (app == null) return;
         if (sp(app).getBoolean(KEY_PENDING, false) && !isReady(app)) {
             start(app);
+        } else if (hasPersistedReadyFlag(app) && !verifiedThisProcess) {
+            reverifyReadyAsync(app);
         }
     }
 
@@ -360,8 +444,18 @@ final class EarlyDownload {
                 return cancelled || pausedForWifi;
             }
         };
+        boolean lockHeld = false;
         try {
-            synchronized (Account.INSTALL_LOCK) { // shared with Account.install across the ENTIRE install
+            // Shared cancellable lock with Account.install across the ENTIRE install.
+            lockHeld = Account.acquireInstallLock("Early download", INSTALL_LOCK_WAIT_MS,
+                    cancelCheck, reason -> publish(new Status(State.DOWNLOADING,
+                            completedProgress(app), reason, "", availableBytes(app),
+                            REQUIRED_BYTES, allowCellular(app), true)));
+            if (!lockHeld) {
+                if (cancelled || pausedForWifi) return;
+                throw new IOException("Timed out waiting for another setup to finish. Tap Try again.");
+            }
+            {
                 Set<Step> done = completedSteps(app);
 
                 if (!done.contains(Step.LINUX) && !Linux.installed(app)) {
@@ -391,7 +485,7 @@ final class EarlyDownload {
 
                 // Note: apk and npm run as native Linux subprocesses inside proot, so their sockets cannot be
                 // bound to an Android Network object from Java. They are stopped immediately via NetworkCallback
-                // + Linux.killTree (ACTIVE_PROC) whenever Wi-Fi is lost while cellular is not agreed to.
+                // + atomic ProcessHolder.cancelAndKill + polling waitFor whenever Wi-Fi is lost.
                 if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                 if (!done.contains(Step.TOOLS_AND_NODE)) {
                     publish(new Status(State.DOWNLOADING, progressFor(Step.TOOLS_AND_NODE, 0.1f),
@@ -414,6 +508,8 @@ final class EarlyDownload {
 
                 if (cancelled || pausedForWifi || stopIfWifiLost(app)) return;
                 if (!done.contains(Step.OPENCODE)) {
+                    // Invalidate READY BEFORE removing or reinstalling OpenCode.
+                    invalidateReady(app);
                     publish(new Status(State.DOWNLOADING, progressFor(Step.OPENCODE, 0.1f),
                             stageLabel(Step.OPENCODE), "", availableBytes(app),
                             REQUIRED_BYTES, allowCellular(app), true));
@@ -433,11 +529,10 @@ final class EarlyDownload {
                 }
 
                 if (cancelled || pausedForWifi) return;
-                if (!verifyBinaries(app)) {
-                    sp(app).edit().putBoolean(KEY_VERIFIED_READY, false).putBoolean(KEY_STEP_OPENCODE, false).apply();
+                String verOut = readBinaryVersions(app);
+                if (!markVerifiedReady(app, verOut)) {
                     throw new IOException("Node.js or OpenCode did not start after downloading. Tap Try again.");
                 }
-                sp(app).edit().putBoolean(KEY_VERIFIED_READY, true).apply();
             }
 
             unregisterWifiWatch();
@@ -446,6 +541,7 @@ final class EarlyDownload {
                     REQUIRED_BYTES, allowCellular(app), false));
             Account.OPENCODE.refresh(app);
         } catch (Exception e) {
+            if (cancelled) return;
             if (pausedForWifi || (!allowCellular(app) && !isWifi(app))) {
                 pauseForWifi(app);
                 return;
@@ -457,6 +553,7 @@ final class EarlyDownload {
             publish(new Status(State.FAILED, completedProgress(app), "", reason,
                     availableBytes(app), REQUIRED_BYTES, allowCellular(app), true));
         } finally {
+            if (lockHeld) Account.releaseInstallLock();
             boolean resumeNow;
             synchronized (LOCK) {
                 running = false;
@@ -467,16 +564,29 @@ final class EarlyDownload {
         }
     }
 
-    /** Verifies both node and opencode actually execute and print version strings before marking READY. */
-    private static boolean verifyBinaries(Context app) {
+    /** Reads both node and opencode version strings inside Linux. */
+    static String readBinaryVersions(Context app) {
         try {
-            String out = Linux.exec(app,
+            return Linux.exec(app,
                     "echo NODE_VER=$(node --version 2>/dev/null) && "
                             + "echo OC_VER=$(opencode --version 2>/dev/null) && echo READY_OK", 30);
-            return parseReadyVersions(out);
         } catch (Exception ignored) {
-            return false;
+            return "";
         }
+    }
+
+    /** Verifies both node and opencode actually execute and print version strings before marking READY. */
+    private static boolean verifyBinaries(Context app) {
+        return parseReadyVersions(readBinaryVersions(app));
+    }
+
+    private static boolean hasExpectedFilesOnDisk(Context app) {
+        File root = Linux.root(app);
+        boolean linuxOk = new File(root, "etc/alpine-release").isFile();
+        boolean nodeOk = new File(root, "usr/bin/node").exists()
+                || new File(root, "usr/local/bin/node").exists();
+        boolean ocOk = new File(root, "usr/local/bin/opencode").exists();
+        return hasExpectedFiles(linuxOk, nodeOk, ocOk);
     }
 
     private static boolean stopIfWifiLost(Context app) {
@@ -489,8 +599,9 @@ final class EarlyDownload {
     }
 
     private static void pauseForWifi(Context app) {
+        if (cancelled) return;
         pausedForWifi = true;
-        ACTIVE_PROC.kill();
+        ACTIVE_PROC.cancelAndKill();
         watchForWifi(app);
         publish(new Status(State.WAITING_FOR_WIFI, completedProgress(app),
                 "Waiting for Wi-Fi", "", availableBytes(app), REQUIRED_BYTES,
@@ -570,9 +681,13 @@ final class EarlyDownload {
         return !completedSteps(app).isEmpty();
     }
 
-    private static boolean isReady(Context app) {
+    private static boolean hasPersistedReadyFlag(Context app) {
         return completedSteps(app).contains(Step.OPENCODE)
                 && sp(app).getBoolean(KEY_VERIFIED_READY, false);
+    }
+
+    private static boolean isReady(Context app) {
+        return hasPersistedReadyFlag(app) && verifiedThisProcess;
     }
 
     private static void markStepDone(Context app, Step step) {

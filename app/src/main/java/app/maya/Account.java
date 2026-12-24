@@ -480,6 +480,7 @@ final class Account {
                     if (moved(then)) return; // (a sign-in or sign-out began meanwhile: this says nothing about it)
                     if (out.contains("NOTINSTALLED")) {
                         version = "";
+                        EarlyDownload.invalidateReady(app);
                         settle(then, Step.NEED_INSTALL, "");
                     } else {
                         opencode2 = out.contains("OC_V2");
@@ -908,10 +909,61 @@ final class Account {
     }
 
     /**
-     * Single shared lock held for the ENTIRE install (Linux unpack, apk tools, OC_REMOVE, npm install,
-     * and binary check) across both Account.install and EarlyDownload so two installs never collide.
+     * Single shared cancellable lock held for the ENTIRE install (Linux unpack, apk tools,
+     * OC_REMOVE, npm install, and binary check) across both Account.install and EarlyDownload.
      */
-    static final Object INSTALL_LOCK = new Object();
+    static final java.util.concurrent.locks.ReentrantLock INSTALL_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
+    static volatile String installLockOwner = "";
+
+    /**
+     * Pure-Java cancellable lock acquisition so waiting installers can report why they wait,
+     * stop promptly on cancel, and time out instead of waiting forever.
+     */
+    static boolean acquireInstallLock(java.util.concurrent.locks.ReentrantLock lock,
+                                      long maxWaitMs, long pollMs, Linux.CancelCheck cancel,
+                                      Linux.Clock clock, Runnable onWaiting) {
+        if (lock.tryLock()) return true;
+        if (onWaiting != null) onWaiting.run();
+        long deadline = clock.nowMs() + Math.max(0L, maxWaitMs);
+        long step = Math.max(10L, pollMs);
+        while (true) {
+            if (cancel != null && cancel.cancelled()) return false;
+            long remaining = deadline - clock.nowMs();
+            if (remaining <= 0) return false;
+            try {
+                if (lock.tryLock(Math.min(remaining, step), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    return true;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    static boolean acquireInstallLock(String who, long maxWaitMs, Linux.CancelCheck cancel,
+                                      java.util.function.Consumer<String> onWaiting) {
+        boolean got = acquireInstallLock(INSTALL_LOCK, maxWaitMs, 250L, cancel,
+                System::currentTimeMillis, () -> {
+                    if (onWaiting != null) {
+                        String other = installLockOwner;
+                        String reason = other == null || other.isEmpty()
+                                ? "Waiting for another setup to finish…"
+                                : "Waiting for " + other + " to finish…";
+                        onWaiting.accept(reason);
+                    }
+                });
+        if (got) installLockOwner = who == null ? "" : who;
+        return got;
+    }
+
+    static void releaseInstallLock() {
+        installLockOwner = "";
+        if (INSTALL_LOCK.isHeldByCurrentThread()) {
+            INSTALL_LOCK.unlock();
+        }
+    }
 
     /** Installs Maya's Linux (4 MB) if needed, then the agent: Claude Code (~230 MB) or Codex. */
     void install(Context c) {
@@ -928,8 +980,15 @@ final class Account {
         }
         set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
         new Thread(() -> {
+            boolean lockHeld = false;
             try {
-                synchronized (INSTALL_LOCK) { // held for the ENTIRE install including OC_REMOVE and npm install
+                lockHeld = acquireInstallLock("Account install", EarlyDownload.INSTALL_LOCK_WAIT_MS,
+                        null, reason -> set(Step.INSTALLING, reason));
+                if (!lockHeld) {
+                    throw new IOException("Timed out waiting for another setup to finish. Try again.");
+                }
+                { // held for the ENTIRE install including OC_REMOVE and npm install
+                    set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
                     Linux.install(app);
                     Helper.sync(app); // (also points apk and npm at the chosen download server, see Mirrors)
                     set(Step.INSTALLING, app.getString(R.string.account_installing_tools));
@@ -1001,24 +1060,31 @@ final class Account {
                             + " tail -5 /tmp/npm.log;" + COPILOT_UNPACK + " " + COPILOT_BIN + " --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (opencode()) {
+                    // Invalidate READY BEFORE removing or reinstalling OpenCode.
+                    EarlyDownload.invalidateReady(app);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     // OpenCode 2 (npm @opencode/cli), always a fresh install (OC_REMOVE)
                     String o = Linux.exec(app, OC_REMOVE + " npm install -g @opencode/cli >/tmp/npm.log 2>&1;"
                             + " tail -5 /tmp/npm.log;" + OC_GLIBC + " opencode --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
+                    if (!EarlyDownload.markVerifiedReady(app, EarlyDownload.readBinaryVersions(app))) {
+                        throw new IOException("Node.js or OpenCode did not start after installing. Try again.");
+                    }
                 } else {
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
                     String o = Linux.exec(app, "npm install -g @openai/codex >/tmp/npm.log 2>&1; tail -5 /tmp/npm.log;"
                             + " codex --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 }
-                } // end synchronized (INSTALL_LOCK)
+                } // end INSTALL_LOCK section
                 set(Step.SIGNED_OUT, "");
                 refresh(app);
             } catch (Exception e) {
                 String raw = String.valueOf(e.getMessage()), plain = plainError(app, raw);
                 errorDetail = plain == null ? "" : raw;
                 set(Step.ERROR, plain != null ? plain : app.getString(R.string.account_install_failed, raw));
+            } finally {
+                if (lockHeld) releaseInstallLock();
             }
         }).start();
     }
