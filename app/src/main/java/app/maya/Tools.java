@@ -128,7 +128,7 @@ final class Tools {
                         + "market:// the Play Store). Nothing is sent or called by opening a link. For public web pages "
                         + "you only need to read, the browser_* tools work without taking over the screen. Returns "
                         + "\"Opened\"; call read_screen to see it.",
-                props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:+491234")), "url"));
+                props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:12345")), "url"));
         t.put(tool("screenshot",
                 "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs). "
                         + "The reply says how to convert image coordinates to screen pixels.",

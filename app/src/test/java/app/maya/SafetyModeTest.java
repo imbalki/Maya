@@ -99,12 +99,12 @@ public class SafetyModeTest {
         assertNotNull(SafetyMode.shellRefusal("settings put secure enabled_accessibility_services none", "app.maya"));
 
         // Calls and message sends refused
-        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.CALL -d tel:1234567890", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.CALL -d tel:12345", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.DIAL -d tel:12345", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("cmd telecom place-call 12345", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("service call phone 2 s16 12345", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("service call isms 7 i32 0 s16 com.android.shell s16 12345", "app.maya"));
-        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.SENDTO -d smsto:1234567890", "app.maya"));
+        assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.SENDTO -d smsto:12345", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("content insert --uri content://sms/sent --bind body:s:hi", "app.maya"));
         assertNotNull(SafetyMode.shellRefusal("am start -a android.intent.action.SEND -p com.whatsapp", "app.maya"));
 
