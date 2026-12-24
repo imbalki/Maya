@@ -3951,8 +3951,11 @@ final class Tools {
         boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean slider = !enter && isSliderControl(target);
+        boolean checkout = checkoutContext(target, hit);
+        boolean lookingUp = enter && Guard.searchField(target) && !inWeb(target)
+                && !Guard.browser(svc, pkg);
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
-                target.isEditable(), besideFilled, hasMailTo, slider);
+                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp);
         if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
             return contactCard(ch, titleOnScreen(), null);
         }
@@ -3970,6 +3973,19 @@ final class Tools {
             return r == null ? "" : r;
         }
         return step == ApprovalRules.Step.GO ? "" : null;
+    }
+
+    /** Checkout / payment screen from this control or a close ancestor (id or title), not a full extra screen walk. */
+    private static boolean checkoutContext(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
+        AccessibilityNodeInfo cur = hit != null ? hit : target;
+        for (int i = 0; cur != null && i < 8; i++, cur = cur.getParent()) {
+            String title = null;
+            CharSequence t = cur.getText(), d = cur.getContentDescription();
+            if (t != null && t.length() > 0 && t.length() <= 60) title = t.toString();
+            else if (d != null && d.length() > 0 && d.length() <= 60) title = d.toString();
+            if (ApprovalRules.checkoutContext(cur.getViewIdResourceName(), title)) return true;
+        }
+        return false;
     }
 
     /** True if the target/hit sits beside a non-empty, non-hint editable message box in the current app window. */

@@ -115,6 +115,12 @@ final class ApprovalRules {
                     + "complete|finish|agree|accept|approve|tap to confirm|slide|swipe|drag|authenticate|"
                     + "आगे बढ़ें|पुष्टि करें|जारी रखें|உறுதி|தொடரவும்|முடிக்க)[^\\p{L}]*$");
 
+    private static final java.util.regex.Pattern CHECKOUT_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:checkout|payment|place[_-]?order|billing|purchase)(?:$|[_.:/-])");
+    private static final java.util.regex.Pattern CHECKOUT_TITLE = java.util.regex.Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{M}])(?:checkout|payment|place order|billing|purchase|"
+                    + "चेकआउट|भुगतान|checkout karo|செலுத்து)(?![\\p{L}\\p{M}])");
+
     /**
      * Pure-Java geometry check: is a button's bounds right beside a filled message box (same horizontal row, left or
      * right to support RTL, not the box itself, and not a full-screen toolbar/container)?
@@ -144,10 +150,19 @@ final class ApprovalRules {
     static Kind classifyUnclassified(boolean enter, String pkg, boolean moneyApp, SendRules.Channel channel,
                                        List<String> labels, String viewId, boolean editable,
                                        boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider) {
+        return classifyUnclassified(enter, pkg, moneyApp, channel, labels, viewId, editable,
+                besideFilledMessageBox, hasMailRecipients, isSlider, false, false);
+    }
+
+    static Kind classifyUnclassified(boolean enter, String pkg, boolean moneyApp, SendRules.Channel channel,
+                                       List<String> labels, String viewId, boolean editable,
+                                       boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider,
+                                       boolean onCheckout, boolean searchField) {
         if (pkg == null || pkg.trim().isEmpty()) {
             return hasSafeNavLabel(labels, viewId) ? Kind.OTHER : Kind.UNKNOWN;
         }
         if (enter) {
+            if (searchField) return Kind.OTHER;
             if (moneyApp) return Kind.UNKNOWN;
             if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) return Kind.SEND;
             if (socialApp(pkg)) return Kind.UNKNOWN;
@@ -159,14 +174,16 @@ final class ApprovalRules {
             return Kind.OTHER;
         }
         if (channel == SendRules.Channel.MAIL) {
-            if (hasMailRecipients && labelsEmpty(labels) && !matchesId(SAFE_COMPOSER_ID, viewId)) {
-                return Kind.UNKNOWN;
-            }
+            if (hasMailRecipients && isUnclearComposerButton(labels, viewId)) return Kind.UNKNOWN;
             return Kind.OTHER;
         }
         if (SendRules.dialer(pkg)) {
             if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
             return Kind.OTHER;
+        }
+        if (onCheckout) {
+            if (hasAmbiguousMoneyLabel(labels)) return Kind.UNKNOWN;
+            if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
         }
         if (moneyApp) {
             if (isSlider) return Kind.UNKNOWN;
@@ -224,6 +241,13 @@ final class ApprovalRules {
         if (viewId == null || viewId.trim().isEmpty()) return false;
         String id = viewId.substring(viewId.lastIndexOf('/') + 1);
         return p.matcher(id).find();
+    }
+
+    /** Checkout / payment screen from a view id or a pane title, as the browser uses the address. */
+    static boolean checkoutContext(String viewId, String title) {
+        if (matchesId(CHECKOUT_ID, viewId)) return true;
+        if (title != null && CHECKOUT_TITLE.matcher(title.trim()).find()) return true;
+        return false;
     }
 
     // ------------------------------------------------------------------ Always takes a second tap (UX-AP2)

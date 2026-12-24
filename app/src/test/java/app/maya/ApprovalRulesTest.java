@@ -284,4 +284,43 @@ public class ApprovalRulesTest {
         assertFalse(ApprovalRules.allowsAlways(ApprovalRules.Kind.UNKNOWN));
         assertFalse(ApprovalRules.allowsAlways(ApprovalRules.Kind.PUBLIC_POST));
     }
+
+    @Test
+    public void shopCheckoutAndMailComposerContextAskWhileOrdinaryBrowsingStaysSilent() {
+        // Bad case: shop app's final Continue on a checkout screen (Amazon is not a moneyApp)
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "in.amazon.mShop.android.shopping", false, null,
+                        Arrays.asList("Continue"), "in.amazon.mShop.android.shopping:id/continue_btn",
+                        false, false, false, false, true, false));
+        // Unlabeled pay/place-order button on checkout
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.flipkart.android", false, null,
+                        Arrays.asList(), "com.flipkart.android:id/place_order",
+                        false, false, false, false, true, false));
+        // Unclear named button in mail with recipients filled
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                        Arrays.asList("Continue"), "com.google.android.gm:id/next",
+                        false, false, true, false));
+
+        assertTrue(ApprovalRules.checkoutContext("pkg:id/checkout_bar", null));
+        assertTrue(ApprovalRules.checkoutContext(null, "Checkout"));
+        assertFalse(ApprovalRules.checkoutContext("pkg:id/search_bar", "Home"));
+
+        // Ordinary browsing stays silent
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "in.amazon.mShop.android.shopping", false, null,
+                        Arrays.asList("Continue"), null, false, false, false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "in.amazon.mShop.android.shopping", false, null,
+                        Arrays.asList("Back"), "in.amazon.mShop.android.shopping:id/checkout_back",
+                        false, false, false, false, true, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                        Arrays.asList("Attach"), "com.google.android.gm:id/add_attachment",
+                        false, false, true, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                        Arrays.asList("Continue"), null, false, false, false, false));
+    }
 }
