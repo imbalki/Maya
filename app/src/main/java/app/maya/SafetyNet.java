@@ -252,6 +252,18 @@ final class SafetyNet {
         }
     }
 
+    /**
+     * Phone one-shot card, bound copy and Enter check: the composer the walk decided on
+     * (named or inferred), not the focused field.
+     */
+    static WebDraft phoneComposer(ScreenDecision.Screen scr) {
+        if (scr == null || !scr.composerDecided) return WebDraft.NONE;
+        if (scr.composerUnreadable) {
+            return new WebDraft(WebDraft.CANNOT_READ, "", false, true, false, false);
+        }
+        return WebDraft.pick(1, scr.composerText, false, false, "", "", "", "", false);
+    }
+
     static boolean mayaApp(String pkg) {
         if (pkg == null) return false;
         String p = pkg.trim().toLowerCase(Locale.ROOT);

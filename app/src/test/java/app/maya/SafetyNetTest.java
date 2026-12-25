@@ -182,6 +182,10 @@ public class SafetyNetTest {
         assertEquals("a@example.com", mail.to);
         assertTrue(mail.mail);
 
+        String toolsPhone = toolsSource();
+        assertTrue("phone boundOf uses phoneComposer", toolsPhone.contains("SafetyNet.phoneComposer(scr)"));
+        assertTrue("one-shot card uses cannot-read sentence",
+                toolsPhone.contains("SafetyNet.WebDraft.CANNOT_READ"));
         String browser = browserSource();
         assertTrue("click uses WebDraft", browser.contains("webDraftOf(t)"));
         assertTrue("Enter uses WebDraft", browser.contains("webEnter.quotedOnCard()"));

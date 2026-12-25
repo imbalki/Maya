@@ -102,6 +102,41 @@ public class MustAskTableTest {
                 SafetyNet.ChatAsk.NONE);
         askChat("message/maya-app-not-a-message", true, false, false, false, true, false, true, true,
                 SafetyNet.ChatAsk.NONE);
+        ScreenWalk.Tree unnamedBox = ScreenWalk.Tree.edit("Meet at 5", "", "", "text", 20, 1800, 880, 1920);
+        ScreenWalk.Tree unnamedSend = ScreenWalk.Tree.button("Send", 900, 1800, 1080, 1920);
+        ScreenWalk.Tree unnamedChat = ScreenWalk.Tree.group(0, 0, W, H, unnamedBox, unnamedSend);
+        ScreenWalk.Touch unnamedTap = ScreenWalk.touch(ScreenWalk.Kind.TAP,
+                Collections.singletonList(win(unnamedChat, "org.telegram.messenger")),
+                990, 1860, 990, 1860, W, H, "Asha", false, false, true, false, "org.telegram.messenger");
+        assertTrue("message/tap/unnamed-composer-decided", unnamedTap.screen.composerDecided);
+        assertEquals("Meet at 5", unnamedTap.screen.composerText);
+        SafetyNet.WebDraft unnamedDraft = SafetyNet.phoneComposer(unnamedTap.screen);
+        assertEquals("Meet at 5", unnamedDraft.quotedOnCard());
+        assertNull(unnamedDraft.cardSentence());
+        rows++;
+        ScreenDecision.Control sendCtl = ScreenDecision.control("Send", "send", "button", false, false, false);
+        ScreenDecision.Node emptyNamed = ScreenDecision.Node.group(0, 0, W, H, false,
+                ScreenDecision.Node.edit("", "id/compose_message_text", "Message", 20, 1800, 880, 1920),
+                ScreenDecision.Node.button("Send", 900, 1800, 1080, 1920));
+        ScreenDecision.Screen unreadComposer = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                sendCtl, emptyNamed, 900, 1800, 1080, 1920, H, false, true, "org.telegram.messenger");
+        assertTrue("message/tap/composer-unreadable", unreadComposer.composerDecided);
+        assertTrue(unreadComposer.composerUnreadable);
+        SafetyNet.WebDraft unreadPhone = SafetyNet.phoneComposer(unreadComposer);
+        assertEquals("Maya cannot read the message that would be sent.", unreadPhone.cardSentence());
+        assertEquals("", unreadPhone.quotedOnCard());
+        rows++;
+        ScreenDecision.Bound judgedPhone = ScreenDecision.boundWithText(sendCtl, unnamedTap.screen,
+                "app|Send", "org.telegram.messenger", "Asha", unnamedDraft.boundText(), "Asha", false, false);
+        ScreenDecision.Bound samePhone = ScreenDecision.boundWithText(sendCtl, unnamedTap.screen,
+                "app|Send", "org.telegram.messenger", "Asha", unnamedDraft.boundText(), "Asha", false, false);
+        assertNull("message/tap/unfocused-composer-passes",
+                ScreenDecision.refuseIfChanged(judgedPhone, samePhone, "changed"));
+        ScreenDecision.Bound changedPhone = ScreenDecision.boundWithText(sendCtl, unnamedTap.screen,
+                "app|Send", "org.telegram.messenger", "Asha", "Meet at 6", "Asha", false, false);
+        assertNotNull("message/tap/changed-composer-fails",
+                ScreenDecision.refuseIfChanged(judgedPhone, changedPhone, "changed"));
+        rows++;
         assertTrue(ScreenDecision.isSendLike(ScreenDecision.control("भेजें", "send", "button", false, false, false)));
         assertTrue(ScreenDecision.isSendLike(ScreenDecision.control("அனுப்பு", "send", "button", false, false, false)));
         rows += 2;

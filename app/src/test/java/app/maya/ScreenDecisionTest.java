@@ -991,6 +991,10 @@ public class ScreenDecisionTest {
         ScreenDecision.Screen kb = ScreenDecision.fromTree("Asha", null, null, false, false, false,
                 send, row, 900, 1000, 1080, 1140, 1200, false, true, "com.whatsapp");
         assertTrue(kb.composerSend);
+        assertTrue("inferred composer is decided", kb.composerDecided);
+        assertEquals("hello", kb.composerText);
+        assertFalse(kb.composerUnreadable);
+        assertEquals("hello", SafetyNet.phoneComposer(kb).quotedOnCard());
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, kb));
 
         ScreenDecision.Node hindi = ScreenDecision.Node.group(0, 0, 1080, 1200, false,
@@ -1051,6 +1055,8 @@ public class ScreenDecisionTest {
                 send, row, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "org.telegram.messenger");
         assertTrue(telegram.composerSend);
         assertTrue(telegram.hasMessageBox);
+        assertEquals("hello from Telegram", telegram.composerText);
+        assertTrue(telegram.composerDecided);
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, telegram));
         assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, false, true, true));
 

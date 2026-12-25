@@ -2580,7 +2580,8 @@ final class Tools {
         String who = titleOnScreen();
         String mail = singleMailTo();
         people = mail != null && !mail.isEmpty() ? mail : (who == null ? "" : who);
-        String d = focusedDraft();
+        SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
+        String d = phone.countsAsTyped() ? phone.boundText() : focusedDraft();
         draft = d == null ? "" : d;
         String title = windowTitle();
         posted = title == null ? "" : title;
@@ -2877,7 +2878,11 @@ final class Tools {
         MayaCards.next(MayaCards.Action.MESSAGE);
         String what = label == null || label.trim().isEmpty() ? "Send a message"
                 : "Send \u201c" + label + "\u201d";
-        String r = guardAction(what, in -> chatOnceLine(who), draft, true, false, false);
+        boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(draft)
+                || SafetyNet.WebDraft.CANNOT_TELL.equals(draft);
+        String quoted = status ? "" : draft;
+        java.util.function.Function<String, String> line = status ? in -> draft : in -> chatOnceLine(who);
+        String r = guardAction(what, line, quoted, true, false, false);
         return r == null ? "" : r;
     }
 
@@ -4245,9 +4250,11 @@ final class Tools {
         SendRules.Channel ch = SendRules.channelOf(pkg);
         boolean sendLike = ScreenDecision.isSendLike(ctl)
                 || (!enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))));
-        boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox);
-        String draft = typedComposer ? messageDraft() : null;
-        boolean filled = draft != null && !draft.isEmpty();
+        boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox || scr.composerDecided);
+        SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
+        String draft = phone.countsAsTyped() ? (phone.unread ? phone.boundText() : phone.quotedOnCard())
+                : (typedComposer ? messageDraft() : null);
+        boolean filled = (draft != null && !draft.isEmpty()) || phone.unread;
         if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
             boolean send = enter ? ch != SendRules.Channel.MAIL // (Enter in a mail's field adds a line or a recipient)
                     : Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));

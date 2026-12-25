@@ -332,7 +332,8 @@ final class ScreenDecision {
         final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns, deleteSigns;
         final boolean cutShort, dialog, payCoherent, priceNear, browserPage, accountDelete;
         final boolean totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown;
-        final boolean messaging, hasUnknownBox;
+        final boolean messaging, hasUnknownBox, composerDecided, composerUnreadable;
+        final String composerText;
         final Place place;
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
@@ -385,6 +386,19 @@ final class ScreenDecision {
                boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
                boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
                boolean messaging, boolean hasUnknownBox) {
+            this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
+                    deleteSigns, cutShort, dialog, place, payCoherent, priceNear, browserPage, accountDelete,
+                    totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown,
+                    messaging, hasUnknownBox, "", false, false);
+        }
+
+        Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
+               boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
+               boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
+               boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
+               boolean messaging, boolean hasUnknownBox, String composerText, boolean composerDecided,
+               boolean composerUnreadable) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
@@ -410,6 +424,9 @@ final class ScreenDecision {
             this.placeOrderShown = placeOrderShown;
             this.messaging = messaging;
             this.hasUnknownBox = hasUnknownBox;
+            this.composerText = composerText == null ? "" : composerText;
+            this.composerDecided = composerDecided;
+            this.composerUnreadable = composerUnreadable;
         }
     }
 
@@ -472,7 +489,8 @@ final class ScreenDecision {
     static final class Scene {
         static final Scene NONE = new Scene(false, false, false, "", false, false);
         final boolean composerSend, hasMessageBox, inlineDelete, hasAmount, hasUnknown;
-        final String containerText;
+        final boolean composerDecided, composerUnreadable;
+        final String containerText, composerText;
 
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText) {
             this(composerSend, hasMessageBox, inlineDelete, containerText, false, false);
@@ -485,12 +503,21 @@ final class ScreenDecision {
 
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
               boolean hasAmount, boolean hasUnknown) {
+            this(composerSend, hasMessageBox, inlineDelete, containerText, hasAmount, hasUnknown, "", false, false);
+        }
+
+        Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
+              boolean hasAmount, boolean hasUnknown, String composerText, boolean composerDecided,
+              boolean composerUnreadable) {
             this.composerSend = composerSend;
             this.hasMessageBox = hasMessageBox;
             this.inlineDelete = inlineDelete;
             this.containerText = containerText == null ? "" : containerText;
             this.hasAmount = hasAmount;
             this.hasUnknown = hasUnknown;
+            this.composerText = composerText == null ? "" : composerText;
+            this.composerDecided = composerDecided;
+            this.composerUnreadable = composerUnreadable;
         }
     }
 
@@ -801,7 +828,8 @@ final class ScreenDecision {
         }
         return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
                 place, payCoherent, priceNear, browserPage, accountDel, totalNear, composerSend, scene.hasMessageBox,
-                amountOnScreen, inlineDelete, placeOrderShown, messaging, scene.hasUnknown);
+                amountOnScreen, inlineDelete, placeOrderShown, messaging, scene.hasUnknown,
+                scene.composerText, scene.composerDecided, scene.composerUnreadable);
     }
 
     /**
@@ -946,6 +974,8 @@ final class ScreenDecision {
                          String containerText, boolean containerOk, boolean mailComposeFields,
                          boolean messaging, int screenH) {
         boolean hasBox = false, composer = false, hasAmount = false, hasUnknown = false;
+        EditBox sameRow = null, named = null;
+        int sameRowN = 0, namedN = 0;
         if (edits != null) {
             String[] kinds = new String[edits.size()];
             for (int i = 0; i < edits.size(); i++) {
@@ -973,14 +1003,29 @@ final class ScreenDecision {
                 if (c != null && isSendLike(c) && onSameRow(ctlT, ctlB, e.t, e.b) && message
                         && !hasAmount && !hasUnknown) {
                     composer = true;
+                    sameRowN++;
+                    if (sameRow == null) sameRow = e;
+                }
+                if (message) {
+                    namedN++;
+                    if (named == null) named = e;
                 }
             }
         }
         if (mailComposeFields && c != null && isSendLike(c) && !hasAmount && !hasUnknown) composer = true;
         if (hasAmount || hasUnknown) composer = false;
+        EditBox picked = sameRow != null ? sameRow : named;
+        boolean decided = composer || picked != null;
+        if (sameRowN > 1 || (sameRow == null && namedN > 1)) {
+            decided = composer;
+            if (!composer) picked = null;
+        }
+        String composerText = picked == null || picked.text == null ? "" : picked.text.trim();
+        boolean unreadable = decided && composerText.isEmpty();
         boolean inline = containerOk && containerText != null
                 && (deleteSigns(containerText) || accountDeleteSigns(containerText));
-        return new Scene(composer, hasBox, inline, containerText, hasAmount, hasUnknown);
+        return new Scene(composer, hasBox, inline, containerText, hasAmount, hasUnknown,
+                composerText, decided, unreadable);
     }
 
     /**
@@ -1259,13 +1304,15 @@ final class ScreenDecision {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, false, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
-                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox);
+                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox,
+                    s.composerText, s.composerDecided, s.composerUnreadable);
         }
         if (!s.browserPage) {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, s.readable, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, s.cutShort, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
-                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox);
+                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox,
+                    s.composerText, s.composerDecided, s.composerUnreadable);
         }
         return s;
     }
