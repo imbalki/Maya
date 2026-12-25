@@ -158,10 +158,14 @@ public class BrowserEnterTest {
         assertTrue(js.contains("datetime-local|datetime|month|week|time"));
         assertTrue("textarea or named is strong", js.contains("function isStrongComposer"));
         assertTrue("Send is send-like, Submit is not", js.contains("function isSendLikeLabel"));
-        assertTrue(js.contains("send|भेजें|भेजो|अनुरोध|அனுப்பு|அனுப்பவும்"));
+        assertTrue(js.contains("var MAYA_SEND_WORDS"));
+        assertTrue(js.contains("var MAYA_SEND_IDS"));
+        assertTrue(js.contains("var MAYA_SEND_LIKE"));
+        assertTrue("input type=button is a send control", js.contains("input[type=button]"));
         assertTrue("named wins unnamed in the same area", js.contains("strongPick"));
         assertTrue("unnamed text only when it is the only text field",
                 js.contains("textFieldCount(root) === 1") && js.contains("sendLikeIn(root, el)"));
+        assertTrue(js.contains("cannotTellChat(root)"));
         assertTrue("focused field is a composer when it is the pick", js.contains("focusedIsComposer"));
         assertTrue("Enter uses enterIsMessage", tools.contains("SafetyNet.enterIsMessage(webEnter)"));
         assertTrue("click and Enter share webDraftOf", tools.contains("webDraftOf"));
@@ -219,6 +223,10 @@ public class BrowserEnterTest {
                 SafetyNet.chatAsk(false, false, false, false, true, false, chat.countsAsTyped(),
                         chat.countsAsTyped()));
 
+        SafetyNet.WebDraft sendNow = SafetyNet.WebDraft.pick(1, "hi there", true, false, "hi there",
+                "", "", "", false);
+        assertTrue("Send now is send-like", SafetyNet.enterIsMessage(sendNow));
+
         SafetyNet.WebDraft two = SafetyNet.WebDraft.pick(2, "", true, false, "one",
                 "", "", "", false);
         assertEquals("Maya cannot tell what will be sent.", two.cardSentence());
@@ -250,7 +258,7 @@ public class BrowserEnterTest {
         String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
         int facts = js.indexOf("function messageFacts");
         assertTrue(facts >= 0);
-        String body = js.substring(facts, Math.min(js.length(), facts + 8000));
+        String body = js.substring(facts);
         int inRootAt = body.indexOf("var inRoot = within(n, root);");
         int takeAt = body.indexOf("var takeMail = pageWide || inRoot;");
         int toAt = body.indexOf("if (isRecipientField");
@@ -259,7 +267,7 @@ public class BrowserEnterTest {
         assertTrue(body.contains("if (takeMail && val) to = to ? to + ',' + val : val;"));
         assertTrue(body.contains("if (takeMail && val) subject = val;"));
         assertTrue(body.contains("if (strong && takeMail && val &&"));
-        assertTrue(body.contains("function strongComposerCount"));
+        assertTrue(js.contains("function strongComposerCount"));
         assertTrue(js.contains("focusedMultiline"));
         assertTrue(js.contains("focusedMailField"));
 
@@ -377,6 +385,35 @@ public class BrowserEnterTest {
     }
 
     @Test
+    public void sendWordListsAgreeBetweenGuardScreenDecisionAndBrowserJs() throws Exception {
+        String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
+        String guard = new String(Files.readAllBytes(javaSource("Guard.java")), StandardCharsets.UTF_8);
+        String decision = new String(Files.readAllBytes(javaSource("ScreenDecision.java")), StandardCharsets.UTF_8);
+        assertEquals(javaStringConst(guard, "SEND_WORDS"), jsAssign(js, "MAYA_SEND_WORDS"));
+        assertEquals(javaStringConst(guard, "SEND_ID_WORDS"), jsAssign(js, "MAYA_SEND_IDS"));
+        assertEquals(javaStringConst(decision, "SEND_LIKE_WORDS"), jsAssign(js, "MAYA_SEND_LIKE"));
+        assertTrue("Send now is a send word", Guard.SEND_WORDS.contains("send now"));
+        assertTrue(js.contains("input[type=button]"));
+        assertTrue(js.contains("aria-label"));
+        assertTrue(js.contains("SEND_CONTROLS"));
+    }
+
+    @Test
+    public void unnamedOneLineChatSendLikeAsksAndOrdinaryFormsStaySilent() throws Exception {
+        assertEnterAsks("chat-input-button.field.chat", "input type=button Send");
+        assertEnterAsks("chat-send-now.field.chat", "button type=button Send now");
+        assertEnterAsks("chat-send-hi.field.chat", "Hindi Send");
+        assertEnterAsks("chat-send-ta.field.chat", "Tamil Send");
+        assertEnterAsks("chat-send-id.field.chat", "icon-only send id");
+        assertEnterAsks("chat-icon-unknown.field.chat", "unlabelled icon cannot tell");
+        assertEnterSilent("form-ordinary-enter.field.pin", "pincode");
+        assertEnterSilent("form-ordinary-enter.field.addr", "address");
+        assertEnterSilent("form-ordinary-enter.field.user", "login name");
+        assertEnterSilent("form-ordinary-enter.field.otpphone", "Send OTP beside tel");
+        assertEnterSilent("form-ordinary-enter.field.offers", "Send me offers checkbox");
+    }
+
+    @Test
     public void boundChangeClearsEverySensitiveKind() {
         ScreenDecision.Screen page = ScreenDecision.browserPage("Post", "https://social.example", "", false);
         ScreenDecision.Bound judged = new ScreenDecision.Bound("s|Post", "https://social.example", "Everyone",
@@ -407,6 +444,67 @@ public class BrowserEnterTest {
         p = Paths.get("src/main/assets/browser.js");
         assertTrue("browser.js not found", Files.isRegularFile(p));
         return p;
+    }
+
+    private static Path javaSource(String name) {
+        Path p = Paths.get("app/src/main/java/app/maya/" + name);
+        if (Files.isRegularFile(p)) return p;
+        p = Paths.get("src/main/java/app/maya/" + name);
+        assertTrue(name + " not found", Files.isRegularFile(p));
+        return p;
+    }
+
+    private static String jsAssign(String js, String name) {
+        String needle = "var " + name + " = '";
+        int i = js.indexOf(needle);
+        assertTrue(name + " missing", i >= 0);
+        int start = i + needle.length();
+        int end = js.indexOf("';", start);
+        assertTrue(name + " unclosed", end > start);
+        return js.substring(start, end);
+    }
+
+    private static String javaStringConst(String src, String name) {
+        String needle = "static final String " + name;
+        int i = src.indexOf(needle);
+        assertTrue(name + " missing", i >= 0);
+        int semi = src.indexOf(';', i);
+        assertTrue(name + " unclosed", semi > i);
+        String block = src.substring(i, semi);
+        StringBuilder b = new StringBuilder();
+        int k = 0;
+        while (k < block.length()) {
+            int q = block.indexOf('"', k);
+            if (q < 0) break;
+            int e = q + 1;
+            while (e < block.length()) {
+                char c = block.charAt(e);
+                if (c == '\\' && e + 1 < block.length()) {
+                    b.append(block.charAt(e + 1));
+                    e += 2;
+                    continue;
+                }
+                if (c == '"') break;
+                b.append(c);
+                e++;
+            }
+            k = e + 1;
+        }
+        return b.toString();
+    }
+
+    private static void assertEnterAsks(String name, String why) throws Exception {
+        SafetyNet.WebDraft d = draftFromChrome(chromeJson(name));
+        assertTrue(why, SafetyNet.enterIsMessage(d));
+        assertEquals(why, SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(d)));
+    }
+
+    private static void assertEnterSilent(String name, String why) throws Exception {
+        SafetyNet.WebDraft d = draftFromChrome(chromeJson(name));
+        assertFalse(why, SafetyNet.enterIsMessage(d));
+        assertEquals(why, SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(d)));
     }
 
     private static SafetyNet.WebDraft draftFromChrome(String json) {
