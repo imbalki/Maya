@@ -2250,23 +2250,27 @@ final class Ui {
 
     // ---------------------------------------------------------------- bottom nav
 
-    static final int NAV_CHATS = 0, NAV_SESSIONS = 1, NAV_SETTINGS = 2;
+    static final int NAV_NONE = MayaJoin.NAV_NONE, NAV_CHATS = MayaJoin.NAV_HOME,
+            NAV_SESSIONS = MayaJoin.NAV_ACTIVITY, NAV_SETTINGS = MayaJoin.NAV_YOU;
 
-    /** Chats · Sessions · Settings as a floating pill; the active item is a filled capsule with its label. */
+    /** Home · Activity · You as a floating pill; the active item is a filled capsule with its label. */
     static LinearLayout bottomNav(Activity a, int active, int sessionsBadge) {
         LinearLayout bar = row(a);
         bar.setGravity(Gravity.CENTER);
         bar.setPaddingRelative(dp(a, 6), dp(a, 6), dp(a, 6), dp(a, 6));
         bar.setBackground(DARK ? rounded(a, NAV, 34) : outlined(a, NAV, 34, LINE, 1));
         bar.setElevation(dp(a, DARK ? 8 : 4));
-        Object[][] items = {
-                {R.drawable.ms_chat_bubble, a.getString(R.string.ui_nav_chats), MainActivity.class},
-                {R.drawable.ms_terminal, a.getString(R.string.ui_nav_sessions), MonitorActivity.class},
-                {R.drawable.ms_tune, a.getString(R.string.ui_nav_settings), SetupActivity.class},
-        };
-        for (int i = 0; i < items.length; i++) {
-            final int idx = i;
-            boolean on = i == active;
+        java.util.List<MayaJoin.BarItem> defs = MayaJoin.BAR_ITEMS;
+        for (int i = 0; i < defs.size(); i++) {
+            final MayaJoin.BarItem def = defs.get(i);
+            final int idx = def.index;
+            final Class<?> target = def.tab == MayaJoin.BarTab.HOME ? MainActivity.class
+                    : def.tab == MayaJoin.BarTab.ACTIVITY ? MayaActivityActivity.class : MayaYouActivity.class;
+            int iconRes = def.tab == MayaJoin.BarTab.HOME ? R.drawable.ms_chat_bubble
+                    : def.tab == MayaJoin.BarTab.ACTIVITY ? R.drawable.ms_schedule : R.drawable.ms_person;
+            int labelRes = def.tab == MayaJoin.BarTab.HOME ? R.string.maya_tab_home
+                    : def.tab == MayaJoin.BarTab.ACTIVITY ? R.string.maya_tab_activity : R.string.maya_tab_you;
+            boolean on = idx == active;
             LinearLayout it = row(a);
             it.setGravity(Gravity.CENTER);
             it.setPaddingRelative(dp(a, 8), 0, dp(a, 8), 0);
@@ -2274,14 +2278,14 @@ final class Ui {
             if (on) it.setBackground(rounded(a, Theme.withAlpha(ACCENT, 0x29), 28));
             else it.setBackgroundResource(ripple(a, true));
             FrameLayout iconBox = new FrameLayout(a);
-            iconBox.addView(icon(a, (Integer) items[i][0], on ? TEXT : MUTED, 20),
+            iconBox.addView(icon(a, iconRes, on ? TEXT : MUTED, 20),
                     new FrameLayout.LayoutParams(dp(a, 20), dp(a, 20), Gravity.CENTER));
             it.addView(iconBox, new LinearLayout.LayoutParams(dp(a, 28), dp(a, 28)));
-            TextView label = single(text(a, (String) items[i][1], 14, on ? TEXT : MUTED));
+            TextView label = single(text(a, a.getString(labelRes), 14, on ? TEXT : MUTED));
             label.setTypeface(sans(a, on ? 600 : 500));
             label.setPaddingRelative(dp(a, 6), 0, 0, 0);
             it.addView(label);
-            if (i == NAV_SESSIONS && sessionsBadge > 0) {
+            if (def.showsRunningBadge && sessionsBadge > 0) {
                 TextView b = text(a, String.valueOf(sessionsBadge), 11, ON_ACCENT);
                 b.setTypeface(sans(a, 700));
                 b.setGravity(Gravity.CENTER);
@@ -2294,9 +2298,9 @@ final class Ui {
             }
             it.setSelected(on);
             it.setOnClickListener(v -> {
-                if (idx == active) return;
-                Intent in = new Intent(a, (Class<?>) items[idx][2]).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                // Chats is the root: go back to it instead of stacking another copy
+                if (idx == active && a.getClass() == target) return;
+                Intent in = new Intent(a, target).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                // Home is the root: go back to it instead of stacking another copy
                 if (idx == NAV_CHATS) in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 a.startActivity(in);
                 a.overridePendingTransition(0, 0);

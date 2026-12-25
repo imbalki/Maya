@@ -159,6 +159,7 @@ public class MayaActivityActivity extends Activity {
         listView.setClipToPadding(false);
         listView.setPadding(padH, MayaLook.dp(this, 4), padH, MayaLook.dp(this, 16));
         adapter = new ActivityAdapter();
+        listView.addFooterView(buildLiveSessionsFooter(), null, false);
         listView.setAdapter(adapter);
         feedArea.addView(listView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -199,7 +200,28 @@ public class MayaActivityActivity extends Activity {
                 "mic", v -> openHome());
         empty.addView(ask, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        liveLp.topMargin = MayaLook.dp(this, 16);
+        empty.addView(buildLiveSessionsCard(), liveLp);
         return empty;
+    }
+
+    private View buildLiveSessionsFooter() {
+        LinearLayout wrap = MayaLook.column(this, 0);
+        wrap.setPadding(0, MayaLook.dp(this, 12), 0, MayaLook.dp(this, 8));
+        wrap.addView(buildLiveSessionsCard(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return wrap;
+    }
+
+    private View buildLiveSessionsCard() {
+        View row = MayaLook.listRow(this, style, "term", style.p.blueBg, style.p.blue,
+                getString(R.string.maya_activity_live_sessions),
+                getString(R.string.maya_activity_live_sessions_sub), true,
+                v -> startActivity(new Intent(this, MonitorActivity.class)));
+        row.setContentDescription(getString(R.string.maya_activity_live_sessions_desc));
+        return MayaLook.listCard(this, style, row);
     }
 
     private void buildChips(int waitingCount) {

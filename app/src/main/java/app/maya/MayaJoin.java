@@ -1,0 +1,118 @@
+package app.maya;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Pure-Java wiring shared by the Build 2 join (Buddy's screens + finished Maya screens).
+ * Keeps the bottom bar order/targets and the old-to-Maya screen pair table in one place so the
+ * app and its JVM tests check the exact same definitions. No Android imports.
+ */
+final class MayaJoin {
+    private MayaJoin() {
+    }
+
+    /** Bottom bar index that leaves every item inactive (used by All settings and Live sessions). */
+    static final int NAV_NONE = -1;
+    static final int NAV_HOME = 0;
+    static final int NAV_ACTIVITY = 1;
+    static final int NAV_YOU = 2;
+
+    /** The running count badge sits on Activity (index 1). */
+    static final int BADGE_INDEX = NAV_ACTIVITY;
+
+    enum BarTab { HOME, ACTIVITY, YOU }
+
+    static final class BarItem {
+        final BarTab tab;
+        final int index;
+        final String targetClass;
+        final boolean showsRunningBadge;
+
+        BarItem(BarTab tab, int index, String targetClass, boolean showsRunningBadge) {
+            this.tab = tab;
+            this.index = index;
+            this.targetClass = targetClass;
+            this.showsRunningBadge = showsRunningBadge;
+        }
+    }
+
+    /** Home (Buddy chat list), Activity (MayaActivityActivity), You (MayaYouActivity). */
+    static final List<BarItem> BAR_ITEMS = Collections.unmodifiableList(Arrays.asList(
+            new BarItem(BarTab.HOME, NAV_HOME, "app.maya.MainActivity", false),
+            new BarItem(BarTab.ACTIVITY, NAV_ACTIVITY, "app.maya.MayaActivityActivity", true),
+            new BarItem(BarTab.YOU, NAV_YOU, "app.maya.MayaYouActivity", false)
+    ));
+
+    /** Active bar item for a screen class name; secondary Buddy screens show none active so every tap works. */
+    static int activeForScreen(String className) {
+        if ("app.maya.MainActivity".equals(className)) return NAV_HOME;
+        if ("app.maya.MayaActivityActivity".equals(className)
+                || "app.maya.MayaActivityEmptyActivity".equals(className)) {
+            return NAV_ACTIVITY;
+        }
+        if ("app.maya.MayaYouActivity".equals(className)) return NAV_YOU;
+        return NAV_NONE;
+    }
+
+    /** One comparison row for an old Buddy screen/section and its Maya replacement (Decision 3). */
+    static final class ScreenPair {
+        final String key;
+        final String oldScreen;
+        final String mayaScreen;
+        final boolean routeToMaya;
+        final String reason;
+
+        ScreenPair(String key, String oldScreen, String mayaScreen, boolean routeToMaya, String reason) {
+            this.key = key;
+            this.oldScreen = oldScreen;
+            this.mayaScreen = mayaScreen;
+            this.routeToMaya = routeToMaya;
+            this.reason = reason;
+        }
+
+        String targetScreen() {
+            return routeToMaya && mayaScreen != null && !mayaScreen.isEmpty() ? mayaScreen : oldScreen;
+        }
+    }
+
+    /**
+     * Verified old-to-Maya pair table. Old links move to Maya only when the Maya screen covers
+     * everything the old one does; otherwise the old link stays.
+     */
+    static final List<ScreenPair> PAIRS = Collections.unmodifiableList(Arrays.asList(
+            new ScreenPair("storage", "app.maya.StorageActivity", "app.maya.MayaStorageActivity", false,
+                    "Old Storage has per-chat breakdown, chatSheet/deleteChatSheet, and deleting individual backups/models/projects/agents."),
+            new ScreenPair("browser_settings", "app.maya.SetupActivity#browser", "app.maya.MayaBrowserSettingsActivity", false,
+                    "Embedded inside SetupActivity's background page alongside automation settings; kept in All settings while Open browser routes to MayaBrowserLiveActivity."),
+            new ScreenPair("browser_live", "app.maya.BrowserActivity", "app.maya.MayaBrowserLiveActivity", true,
+                    "MayaBrowserLiveActivity covers live frames, tap, scroll, back, address bar, typing, JS dialogs and marks, plus FLAG_SECURE, protected controls and download confirmation."),
+            new ScreenPair("search", "app.maya.SearchActivity", "app.maya.MayaSearchActivity", false,
+                    "Old Search highlights matches, shows snippet/match count/archived tag, and jumps directly to the matching message in ChatActivity."),
+            new ScreenPair("transcript", "app.maya.TranscriptActivity", "app.maya.MayaTranscriptActivity", false,
+                    "Different job: old Transcript reads a non-Maya CLI session file and can adopt it into Maya."),
+            new ScreenPair("task_and_watch", "app.maya.StepsActivity", "app.maya.MayaTaskActivity", false,
+                    "Old StepsActivity groups every past run with elapsed time, context tokens and full-screen screenshot zoom; MonitorActivity has terminal, outside sessions and process kill."),
+            new ScreenPair("check", "app.maya.CheckActivity", "app.maya.MayaCheckActivity", true,
+                    "Already routed via AndroidManifest.xml activity-alias to MayaCheckActivity (subclass of CheckActivity)."),
+            new ScreenPair("look", "app.maya.SetupActivity#appearance", "app.maya.MayaLookActivity", false,
+                    "Old Appearance sets Buddy Theme accent/surface and custom Birdie face picture/GIF; MayaLookActivity sets only MayaLook mode/text size/light colour."),
+            new ScreenPair("backup", "app.maya.BackupActivity", "", false,
+                    "No MayaBackupActivity exists; MayaAboutActivity and MayaStorageActivity already open BackupActivity."),
+            new ScreenPair("onboarding", "app.maya.OnboardingActivity", "", false,
+                    "No Maya W1-W6 onboarding screens exist on this branch.")
+    ));
+
+    static ScreenPair pair(String key) {
+        for (ScreenPair p : PAIRS) {
+            if (p.key.equals(key)) return p;
+        }
+        return null;
+    }
+
+    static boolean routeToMaya(String key) {
+        ScreenPair p = pair(key);
+        return p != null && p.routeToMaya;
+    }
+}

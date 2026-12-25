@@ -104,6 +104,13 @@ public class MayaYouActivity extends Activity {
         }
         content.addView(card);
 
+        View allSettingsRow = MayaLook.listRow(this, s, "list", s.p.blueBg, s.p.blue,
+                getString(R.string.maya_you_all_settings),
+                getString(R.string.maya_you_all_settings_sub), true,
+                v -> MayaYouUi.open(this, SetupActivity.class));
+        allSettingsRow.setContentDescription(getString(R.string.maya_you_all_settings_desc));
+        content.addView(MayaLook.listCard(this, s, allSettingsRow));
+
         View tabBar = MayaLook.tabBar(this, s, MayaLook.TAB_YOU, this::onTab);
         View root = MayaLook.screen(this, s, content, tabBar);
         setContentView(root);

@@ -53,7 +53,7 @@ public class MonitorActivity extends Screen implements ChatHub.MonitorListener {
         scroll.addView(list);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         navSlot = new FrameLayout(this);
-        navSlot.addView(bottomNav(this, NAV_SESSIONS, hub.runningCount()));
+        navSlot.addView(bottomNav(this, MayaJoin.activeForScreen(MonitorActivity.class.getName()), hub.runningCount()));
         root.addView(navSlot, full());
         setContentView(root);
 
@@ -314,7 +314,7 @@ public class MonitorActivity extends Screen implements ChatHub.MonitorListener {
         int n = sessions.size();
         runCount.setText(n > 0 ? String.valueOf(n) : "");
         navSlot.removeAllViews();
-        navSlot.addView(bottomNav(this, NAV_SESSIONS, n));
+        navSlot.addView(bottomNav(this, MayaJoin.activeForScreen(MonitorActivity.class.getName()), n));
         if (n == 0) {
             runningEmpty.setText(R.string.monitor_nothing_running);
             running.addView(runningEmpty);

@@ -69,7 +69,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         list.setPaddingRelative(0, dp(this, 12), 0, dp(this, 24));
         scroll.addView(list);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        if (page == null) root.addView(bottomNav(this, NAV_SETTINGS, ChatHub.get(this).runningCount()), full());
+        if (page == null) root.addView(bottomNav(this, MayaJoin.activeForScreen(SetupActivity.class.getName()), ChatHub.get(this).runningCount()), full());
         setContentView(root);
     }
 

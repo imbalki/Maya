@@ -49,4 +49,12 @@
     <string name="maya_contact_rules_title">People Maya may contact</string>
     <string name="maya_contact_rules_none">No saved answers yet. Cards for calls, texts and emails offer Always and Never.</string>
     <string name="maya_contact_rules_forget">Forget</string>
+
+    <!-- Build 2 join: reach Buddy's full settings and live sessions from Maya screens -->
+    <string name="maya_you_all_settings">All settings</string>
+    <string name="maya_you_all_settings_sub">Full settings list</string>
+    <string name="maya_you_all_settings_desc">All settings, opens the full settings list</string>
+    <string name="maya_activity_live_sessions">Live sessions</string>
+    <string name="maya_activity_live_sessions_sub">Terminal and running processes</string>
+    <string name="maya_activity_live_sessions_desc">Live sessions, opens terminal and running processes</string>
 </resources>
