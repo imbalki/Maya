@@ -198,13 +198,22 @@ final class Prefs {
         return sp(c).getBoolean("bg_mute_repaired", false);
     }
 
-    /** Maya already asked Android's notification permission prompt at first task / background work. */
+    /** Maya already asked Android's notification permission prompt (at most once overall). */
     static boolean notifyAsked(Context c) {
         return sp(c).getBoolean("notify_asked", false);
     }
 
     static void setNotifyAsked(Context c, boolean asked) {
         sp(c).edit().putBoolean("notify_asked", asked).apply();
+    }
+
+    /** A headless task (bubble, voice, shortcut) started before the notification prompt was asked. */
+    static boolean notifyPending(Context c) {
+        return sp(c).getBoolean("notify_pending", false);
+    }
+
+    static void setNotifyPending(Context c, boolean pending) {
+        sp(c).edit().putBoolean("notify_pending", pending).apply();
     }
 
     static void setMuteRepaired(Context c) {

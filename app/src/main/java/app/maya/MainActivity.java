@@ -124,6 +124,14 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         Waiting.listener = waitingChanged;
         Providers.refresh(this); // fresh model lists before a picker opens (a local server's every time)
         render();
+        if (list != null && !(getIntent() != null && getIntent().getBooleanExtra("askMic", false)
+                && !Voice.micAllowed(this))) {
+            list.post(() -> {
+                if (shown && !isFinishing() && !isDestroyed()) {
+                    NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.DEFERRED_HOME);
+                }
+            });
+        }
         Account.addListener(this);
         Account.CLAUDE.refreshIfStale(this);
         Account.CODEX.refreshIfStale(this);

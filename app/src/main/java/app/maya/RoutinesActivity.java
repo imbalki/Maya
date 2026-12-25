@@ -36,10 +36,25 @@ public class RoutinesActivity extends Screen {
     private final Runnable refresh = this::render;
     /** The launcher can take buttons on the home screen (asked at each render: the launcher may change). */
     private boolean canPin;
+    private String pendingRoutineName;
+    private JSONObject pendingRoutineValues;
+    private boolean pendingRoutinePaused;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) {
+            pendingRoutineName = state.getString("pr_name", null);
+            String vals = state.getString("pr_vals", null);
+            if (vals != null) {
+                try {
+                    pendingRoutineValues = new JSONObject(vals);
+                } catch (Exception ignored) {
+                    pendingRoutineValues = new JSONObject();
+                }
+            }
+            pendingRoutinePaused = state.getBoolean("pr_paused", false);
+        }
         String draft = getIntent().getStringExtra("finish");
         if (draft != null) { // from the "stopped" notification: a new chat with what's left, for an agent
             ChatHub hub = ChatHub.get(this);
@@ -131,16 +146,52 @@ public class RoutinesActivity extends Screen {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (pendingRoutineName != null) {
+            out.putString("pr_name", pendingRoutineName);
+            out.putString("pr_vals", pendingRoutineValues == null ? "{}" : pendingRoutineValues.toString());
+            out.putBoolean("pr_paused", pendingRoutinePaused);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         Routines.Listeners.add(refresh);
         render();
+        if (pendingRoutineName != null && pendingRoutinePaused) flushPendingRoutine();
     }
 
     @Override
     protected void onPause() {
+        if (pendingRoutineName != null) pendingRoutinePaused = true;
         super.onPause();
         Routines.Listeners.remove(refresh);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (pendingRoutineName != null && !isChangingConfigurations()) flushPendingRoutine();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (code == NotifyPrompt.REQUEST_CODE) flushPendingRoutine();
+    }
+
+    private void flushPendingRoutine() {
+        String name = pendingRoutineName;
+        JSONObject values = pendingRoutineValues == null ? new JSONObject() : pendingRoutineValues;
+        pendingRoutineName = null;
+        pendingRoutineValues = null;
+        pendingRoutinePaused = false;
+        if (name == null) return;
+        String say = said(this, runNow(this, name, values), name, false);
+        if (say != null) Toast.makeText(this, say, Toast.LENGTH_LONG).show();
+        render();
     }
 
     private void render() {
@@ -149,7 +200,10 @@ public class RoutinesActivity extends Screen {
         body.addView(text(this, getString(R.string.routines_intro), 13, MUTED), full());
         if (Background.setUp(this)) { // where Run here does them: the user's screen, or a hidden one of their own
             LinearLayout sw = switchRow(this, getString(R.string.routines_hidden), getString(R.string.routines_hidden_info),
-                    Prefs.routinesHidden(this), on -> Prefs.setRoutinesHidden(this, on));
+                    Prefs.routinesHidden(this), on -> {
+                        Prefs.setRoutinesHidden(this, on);
+                        if (on) NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK);
+                    });
             sw.setBackground(outlined(this, CARD, 16, OUTLINE, 1));
             body.addView(sw, gap(14));
         }
@@ -309,6 +363,13 @@ public class RoutinesActivity extends Screen {
 
     /** Runs it now, off the main thread; the notification says how it went. */
     private void start(String name, JSONObject values) {
+        if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) {
+            pendingRoutineName = name;
+            pendingRoutineValues = values == null ? new JSONObject() : values;
+            pendingRoutinePaused = false;
+            NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK);
+            return;
+        }
         String say = said(this, runNow(this, name, values), name, false);
         if (say != null) Toast.makeText(this, say, Toast.LENGTH_LONG).show();
         render();
@@ -322,6 +383,7 @@ public class RoutinesActivity extends Screen {
      * checks and cards, on the hidden screen if the user chose that; the notification says how it went. Main thread.
      */
     static int runNow(Context c, String name, JSONObject values) {
+        NotifyPrompt.markPending(c);
         MayaService svc = MayaService.get();
         if (svc == null || svc.tools() == null) return NO_ACCESS;
         if (!Routines.RUNNING.compareAndSet(null, name)) return BUSY;

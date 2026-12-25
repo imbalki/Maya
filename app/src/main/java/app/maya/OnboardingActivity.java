@@ -430,7 +430,10 @@ public class OnboardingActivity extends Screen implements Account.Listener {
                             : getString(R.string.onboarding_install_agent, acc.name()), first);
                     b.setOnClickListener(v -> {
                         if (installed) startActivity(new Intent(this, SignInActivity.class).putExtra("agent", a));
-                        else acc.install(this);
+                        else {
+                            acc.install(this);
+                            NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.SETUP_DOWNLOAD);
+                        }
                     });
                     card.addView(b, wrap());
                     first = false;

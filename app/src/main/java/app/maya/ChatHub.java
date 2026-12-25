@@ -655,6 +655,7 @@ final class ChatHub {
      * is. files, linux, to: null for none. Returns an error text, or null when sent.
      */
     String sendFromUser(Sessions.Session ses, String text, List<String> files, List<String> linux, java.util.Collection<String> to) {
+        NotifyPrompt.markPending(app);
         Sessions.Session lead = ses.member.isEmpty() ? null : sessions.find(ses.parent);
         Team.Member me = lead == null || lead.team == null ? null : lead.team.byId(ses.member);
         if (me != null) // (files in Linux tools: chips on the message, their paths to its agent, as sendTeam gives them)

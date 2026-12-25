@@ -111,6 +111,76 @@ public class MayaQ1LooksTest {
     }
 
     @Test
+    public void notificationTriggersAndOnlyOnceRuleHold() throws Exception {
+        // Every trigger is blocked when SDK < 33, already granted, or already asked once.
+        for (NotifyPrompt.Trigger t : NotifyPrompt.Trigger.values()) {
+            assertFalse("SDK 32 blocked for " + t,
+                    NotifyPrompt.shouldAsk(32, false, true, false, true, t));
+            assertFalse("Granted blocked for " + t,
+                    NotifyPrompt.shouldAsk(35, true, true, false, true, t));
+            assertFalse("Only once overall for " + t,
+                    NotifyPrompt.shouldAsk(35, false, true, true, true, t));
+        }
+
+        // Cold launch never asks regardless of onboarding or pending flag.
+        assertFalse(NotifyPrompt.shouldAsk(35, false, false, false, false, NotifyPrompt.Trigger.COLD_LAUNCH));
+        assertFalse(NotifyPrompt.shouldAsk(35, false, true, false, true, NotifyPrompt.Trigger.COLD_LAUNCH));
+
+        // Setup download asks after tap even before onboarding finishes.
+        assertTrue(NotifyPrompt.shouldAsk(35, false, false, false, false, NotifyPrompt.Trigger.SETUP_DOWNLOAD));
+        assertTrue(NotifyPrompt.shouldAsk(33, false, true, false, false, NotifyPrompt.Trigger.SETUP_DOWNLOAD));
+
+        // First task and background work ask once when directly triggered on Maya's own screen.
+        assertTrue(NotifyPrompt.shouldAsk(33, false, false, false, false, NotifyPrompt.Trigger.FIRST_TASK));
+        assertTrue(NotifyPrompt.shouldAsk(35, false, true, false, false, NotifyPrompt.Trigger.FIRST_TASK));
+        assertTrue(NotifyPrompt.shouldAsk(33, false, false, false, false, NotifyPrompt.Trigger.BACKGROUND_WORK));
+        assertTrue(NotifyPrompt.shouldAsk(35, false, true, false, false, NotifyPrompt.Trigger.BACKGROUND_WORK));
+
+        // Deferred Home prompt fires ONLY after onboarding is done AND a headless task ran.
+        assertFalse(NotifyPrompt.shouldAsk(35, false, false, false, false, NotifyPrompt.Trigger.DEFERRED_HOME));
+        assertFalse(NotifyPrompt.shouldAsk(35, false, false, false, true, NotifyPrompt.Trigger.DEFERRED_HOME));
+        assertFalse(NotifyPrompt.shouldAsk(35, false, true, false, false, NotifyPrompt.Trigger.DEFERRED_HOME));
+        assertTrue(NotifyPrompt.shouldAsk(35, false, true, false, true, NotifyPrompt.Trigger.DEFERRED_HOME));
+
+        // Headless tasks mark pending only when prompt can still be asked.
+        assertFalse(NotifyPrompt.shouldMarkPending(32, false, false));
+        assertFalse(NotifyPrompt.shouldMarkPending(35, true, false));
+        assertFalse(NotifyPrompt.shouldMarkPending(35, false, true));
+        assertTrue(NotifyPrompt.shouldMarkPending(33, false, false));
+        assertTrue(NotifyPrompt.shouldMarkPending(35, false, false));
+
+        // Source guards: setup downloads, schedule/routine screens, headless starters, and safe send ordering.
+        assertTrue(readSource("OnboardingActivity.java").contains("Trigger.SETUP_DOWNLOAD"));
+        assertTrue(readSource("SignInActivity.java").contains("Trigger.SETUP_DOWNLOAD"));
+        assertTrue(readSource("SchedulesActivity.java").contains("Trigger.BACKGROUND_WORK"));
+        assertTrue(readSource("RoutinesActivity.java").contains("Trigger.BACKGROUND_WORK"));
+        assertTrue(readSource("RoutinesActivity.java").contains("NotifyPrompt.markPending("));
+        assertTrue(readSource("ChatHub.java").contains("NotifyPrompt.markPending("));
+        assertTrue(readSource("CodexLive.java").contains("NotifyPrompt.markPending("));
+
+        String main = readSource("MainActivity.java");
+        assertTrue(main.contains("Trigger.DEFERRED_HOME"));
+        int archIdx = main.indexOf("private void setArchivedView");
+        assertTrue(archIdx >= 0);
+        int archEnd = main.indexOf('}', archIdx);
+        assertFalse("DEFERRED_HOME must not fire in setArchivedView",
+                main.substring(archIdx, archEnd).contains("DEFERRED_HOME"));
+
+        String chat = readSource("ChatActivity.java");
+        assertTrue(chat.contains("Trigger.BACKGROUND_WORK"));
+        int sendIdx = chat.indexOf("private void send() {");
+        assertTrue(sendIdx >= 0);
+        int askIdx = chat.indexOf("NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)", sendIdx);
+        int dispatchIdx = chat.indexOf("hub.sendFromUser(", sendIdx);
+        assertTrue("FIRST_TASK must be asked before dispatching to ChatHub", askIdx > sendIdx && askIdx < dispatchIdx);
+        assertTrue("ChatActivity must flush pending send on permission result",
+                chat.contains("if (code == NotifyPrompt.REQUEST_CODE) flushPendingNotifySend();"));
+        assertTrue("NotifyPrompt clears pending and marks asked before requestPermissions",
+                readSource("NotifyPrompt.java").indexOf("Prefs.setNotifyAsked(activity, true)")
+                        < readSource("NotifyPrompt.java").indexOf("activity.requestPermissions("));
+    }
+
+    @Test
     public void setupStep3ShowsSignInSentenceOnlyWhenAgentNeedsSignIn() throws Exception {
         assertFalse("OpenCode free AI needs no sign-in", MayaJoin.agentNeedsSignIn("opencode", false, false));
         assertFalse("Local model needs no sign-in", MayaJoin.agentNeedsSignIn("opencode", true, false));
