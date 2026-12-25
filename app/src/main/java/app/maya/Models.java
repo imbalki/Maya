@@ -168,7 +168,9 @@ final class Models {
      */
     static boolean handleOpencodePong(android.content.Context c, String omJson, boolean ocOk,
                                       boolean hasNonEmptyList, boolean ocUpdating, long ocSeq, String requestId) {
-        final boolean trustedOk = hasNonEmptyList && !ocUpdating && !OPENCODE_GUARD.isStale(ocSeq);
+        // (a full ping that started later and answered first makes this list the older one of two just fetched: it is
+        //  not written over the newer one, but this check was asked and answered now, so it counts)
+        final boolean trustedOk = hasNonEmptyList && !ocUpdating;
         return PINGS.pong(requestId, trustedOk, () -> {
             if (OPENCODE_GUARD.acceptQuick(ocSeq, ocOk) && omJson != null && c != null) {
                 Prefs.setOpencodeModels(c, omJson);
