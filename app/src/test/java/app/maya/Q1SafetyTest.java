@@ -243,6 +243,13 @@ public class Q1SafetyTest {
         ScreenWalk.Tree shell = ScreenWalk.Tree.webView(0, 80, W, H).add(box);
         win(shell, "com.android.chrome");
         assertNull("a list drawn by the page keeps the finger and its gate", ScreenWalk.scrollPlan(in, "down", W, H));
+        for (String cls : new String[]{"android.widget.ScrollView", "androidx.recyclerview.widget.RecyclerView"}) {
+            ScreenWalk.Tree item = ScreenWalk.Tree.text("Row", 40, 600, 1000, 640);
+            ScreenWalk.Tree quiet = new ScreenWalk.Tree("", "", "", "", "", cls, 0, 500, W, 1300,
+                    false, false, true, true, false).add(item);
+            win(ScreenWalk.Tree.webView(0, 80, W, H).add(quiet), "com.android.chrome");
+            assertNull(cls + " that offers no command keeps the finger", ScreenWalk.scrollPlan(item, "down", W, H));
+        }
     }
 
     @Test

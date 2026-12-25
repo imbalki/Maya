@@ -528,13 +528,13 @@ final class ScreenWalk {
         int want = "down".equals(dir) ? DOWN : "up".equals(dir) ? UP : "left".equals(dir) ? LEFT : RIGHT;
         int back = "down".equals(dir) ? UP : "up".equals(dir) ? DOWN : "left".equals(dir) ? RIGHT : LEFT;
         N ended = null, fits = null;
-        boolean other = false; // something here scrolls in a way the command can't be trusted with
+        boolean other = false; // something here scrolls: the page fitting on the screen isn't the whole story
         int depth = 0;
         for (N n = start; n != null; n = n.parent()) {
             if (++depth > ScreenDecision.MAX_DEPTH + 20) return null;
             if (isMaya(n) || noScrollCommand(n.pkg()) || pickerLike(n)) return null;
             if (webPage(n) && !n.scrollable() && n.scrolls() == 0) fits = n;
-            if (n.scrollable() && !passiveScroller(n)) other = true;
+            if (n.scrollable() || n.scrolls() != 0) other = true;
             if (!scrollsLikeAPage(n, vertical, screenW, screenH)) continue;
             if (!passiveScroller(n)) continue;
             List<String> own = nodeLabels(n);
