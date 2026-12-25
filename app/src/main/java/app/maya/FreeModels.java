@@ -1672,6 +1672,47 @@ final class FreeModels {
         }
     }
 
+    /**
+     * Guards restoring a chat's previous AI after an Auto move when the save before launch fails, or when
+     * Stop or deletion cancels before launch. Restores only if Auto moved the chat AND the chat still holds
+     * the exact AI/route Auto put it on (never undoes a later change by the person).
+     */
+    static final class AutoRollback {
+        private static final int[] AI_INDICES = {0, 1, 2, 14, 15, 16, 17, 18, 19};
+        private final Object[] before;
+        private final Object[] after;
+        private final boolean moved;
+        private boolean done;
+
+        AutoRollback(Object[] before, Object[] after) {
+            this.before = before == null ? null : before.clone();
+            this.after = after == null ? null : after.clone();
+            this.moved = this.before != null && this.after != null && !sameAi(this.before, this.after);
+        }
+
+        synchronized boolean shouldRestore(Object[] current) {
+            if (!moved || done || current == null) return false;
+            return sameAi(after, current);
+        }
+
+        synchronized void finish() {
+            done = true;
+        }
+
+        Object[] before() {
+            return before;
+        }
+
+        static boolean sameAi(Object[] a, Object[] b) {
+            if (a == null || b == null) return false;
+            for (int idx : AI_INDICES) {
+                if (idx >= a.length || idx >= b.length) return false;
+                if (!java.util.Objects.equals(a[idx], b[idx])) return false;
+            }
+            return true;
+        }
+    }
+
     // ------------------------------------------------------------------ single card choice (review-final2 points 1 & 4)
 
     /**
@@ -2188,23 +2229,31 @@ final class FreeModels {
             final String error;
             /** Helper launch action to run strictly AFTER {@link SendState#STARTING} is on disk. */
             final java.util.function.Supplier<String> launcher;
+            /** Optional cleanup (e.g. Auto route rollback) when save fails, or Stop/delete cancels before launch. */
+            final Runnable onAbort;
 
-            private PreparedSend(boolean acceptedNow, String error, java.util.function.Supplier<String> launcher) {
+            private PreparedSend(boolean acceptedNow, String error,
+                                 java.util.function.Supplier<String> launcher, Runnable onAbort) {
                 this.acceptedNow = acceptedNow;
                 this.error = error;
                 this.launcher = launcher;
+                this.onAbort = onAbort;
             }
 
             static PreparedSend accepted() {
-                return new PreparedSend(true, null, null);
+                return new PreparedSend(true, null, null, null);
             }
 
             static PreparedSend refused(String error) {
-                return new PreparedSend(false, error == null ? MSG_CHECK_FAILED : error, null);
+                return new PreparedSend(false, error == null ? MSG_CHECK_FAILED : error, null, null);
             }
 
             static PreparedSend launch(java.util.function.Supplier<String> launcher) {
-                return new PreparedSend(false, null, launcher);
+                return new PreparedSend(false, null, launcher, null);
+            }
+
+            static PreparedSend launch(java.util.function.Supplier<String> launcher, Runnable onAbort) {
+                return new PreparedSend(false, null, launcher, onAbort);
             }
         }
 
@@ -2250,8 +2299,12 @@ final class FreeModels {
                     return;
                 }
                 host.persistStarting(chatId, item.id, saved -> {
-                    if (!host.isStillActive()) return;
+                    if (!host.isStillActive()) {
+                        if (prepared.onAbort != null) prepared.onAbort.run();
+                        return;
+                    }
                     if (!Boolean.TRUE.equals(saved)) {
+                        if (prepared.onAbort != null) prepared.onAbort.run();
                         host.refuse(chatId, item.id, MSG_SAVE_FAILED);
                         onDone.accept(MSG_SAVE_FAILED);
                         return;
@@ -2332,6 +2385,7 @@ final class FreeModels {
             final int token;
             final List<QueuedSend> queue = new ArrayList<>();
             Object timeoutHandle;
+            Runnable pendingAbort;
             boolean checking;
             boolean draining;
             boolean cancelled;
@@ -2545,7 +2599,30 @@ final class FreeModels {
                     i = nextIndex;
                     continue;
                 }
-                PreparedSend prepared = replay.prepareLaunch(chatId, item);
+                PreparedSend rawPrepared = replay.prepareLaunch(chatId, item);
+                final java.util.concurrent.atomic.AtomicBoolean abortRan =
+                        new java.util.concurrent.atomic.AtomicBoolean();
+                final Runnable abortOnce = rawPrepared != null && rawPrepared.onAbort != null
+                        ? () -> { if (abortRan.compareAndSet(false, true)) rawPrepared.onAbort.run(); }
+                        : null;
+                final PreparedSend prepared;
+                if (rawPrepared != null && rawPrepared.launcher != null) {
+                    prepared = PreparedSend.launch(() -> {
+                        synchronized (SendGate.this) {
+                            if (e.pendingAbort == abortOnce) e.pendingAbort = null;
+                        }
+                        return rawPrepared.launcher.get();
+                    }, abortOnce);
+                } else {
+                    prepared = rawPrepared;
+                }
+                if (abortOnce != null) {
+                    synchronized (this) {
+                        if (entries.get(chatId) == e && !e.cancelled) {
+                            e.pendingAbort = abortOnce;
+                        }
+                    }
+                }
                 final boolean[] completedSync = {false};
                 LaunchOrder.Host host = new LaunchOrder.Host() {
                     @Override
@@ -2573,6 +2650,9 @@ final class FreeModels {
                     }
                 };
                 LaunchOrder.execute(chatId, item, prepared, host, err -> {
+                    synchronized (SendGate.this) {
+                        if (e.pendingAbort == abortOnce) e.pendingAbort = null;
+                    }
                     if (err == null) {
                         anyStarted[0] = true;
                     } else {
@@ -2687,6 +2767,7 @@ final class FreeModels {
             final int token;
             final boolean wasDraining;
             final List<QueuedSend> queued;
+            final Runnable pendingAbort;
             synchronized (this) {
                 Entry e = entries.get(chatId);
                 if (e == null || (!e.checking && !e.draining)) return false;
@@ -2694,6 +2775,7 @@ final class FreeModels {
                     token = e.token;
                     wasDraining = false;
                     queued = null;
+                    pendingAbort = null;
                 } else {
                     e.cancelled = true;
                     entries.remove(chatId);
@@ -2701,11 +2783,14 @@ final class FreeModels {
                     wasDraining = true;
                     queued = new ArrayList<>(e.queue);
                     e.queue.clear();
+                    pendingAbort = e.pendingAbort;
+                    e.pendingAbort = null;
                 }
             }
             if (!wasDraining) return abortWithReason(chatId, token, MSG_CHECK_STOPPED, true);
-            // Any entry left STARTING was not launched yet (cancelled before callback ran): mark NOT_SENT with stopped reason.
+            // Any entry left STARTING was not launched yet (cancelled before callback ran): restore Auto (if unchanged) and mark NOT_SENT.
             try {
+                if (pendingAbort != null) pendingAbort.run();
                 List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
                 boolean changed = false;
                 for (int i = 0; i < all.size(); i++) {
@@ -2722,19 +2807,27 @@ final class FreeModels {
             return true;
         }
 
-        /** Chat deleted while checking or draining: drop queued sends and ignore late callbacks. */
-        synchronized void deleted(String chatId) {
-            dropEntryLocked(chatId);
+        /** Chat deleted while checking or draining: run abort cleanup, drop queued sends and ignore late callbacks. */
+        void deleted(String chatId) {
+            final Runnable pendingAbort;
+            synchronized (this) {
+                pendingAbort = dropEntryLocked(chatId);
+            }
+            if (pendingAbort != null) pendingAbort.run();
         }
 
-        private void dropEntryLocked(String chatId) {
+        private Runnable dropEntryLocked(String chatId) {
             Entry e = entries.remove(chatId);
             if (e != null) {
                 e.cancelled = true;
                 if (e.timeoutHandle != null && scheduler != null) {
                     scheduler.cancel(e.timeoutHandle);
                 }
+                Runnable abort = e.pendingAbort;
+                e.pendingAbort = null;
+                return abort;
             }
+            return null;
         }
 
         private boolean abortWithReason(String chatId, int token, String reason, boolean offerRetry) {

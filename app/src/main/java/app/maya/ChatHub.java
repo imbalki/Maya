@@ -1054,6 +1054,7 @@ final class ChatHub {
         final boolean finalBubbleShown = replayingBubbleShown;
         final List<Sessions.Msg> heardSnapshot = new ArrayList<>(heardNow);
         heardNow.clear();
+        final FreeModels.AutoRollback rollback = new FreeModels.AutoRollback(before, autoSnapshot(ses));
         final java.util.function.Supplier<String> launchAction = () -> {
             try {
                 // a rule's run works for someone else's message: no shell, files or web, even with Linux tools on
@@ -1062,9 +1063,10 @@ final class ChatHub {
                         finalRunModel, filesArg, ses.effort, fresh ? "fresh" : "",
                         lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
             } catch (Exception e) {
-                autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
+                autoRestore(ses, rollback); // (refused: the chat stays on the agent it was on, unless changed since)
                 return e.getMessage();
             }
+            rollback.finish();
             // Only consume a saved continuation AFTER the new run has started (and only if it matches or was used).
             if (consumeSessionCont) ses.clearPendingContinuation();
             // (the person's own sends this chat still holds stay: each leaves the saved list only when its own send
@@ -1146,7 +1148,7 @@ final class ChatHub {
             return null;
         };
         if (preparingOut != null) {
-            preparingOut[0] = FreeModels.SendGate.PreparedSend.launch(launchAction);
+            preparingOut[0] = FreeModels.SendGate.PreparedSend.launch(launchAction, () -> autoRestore(ses, rollback));
             return null;
         }
         return launchAction.get();
@@ -1465,12 +1467,25 @@ final class ChatHub {
                 s.userPickedModelKnown, s.handoverUserPickedModelKnown, s.lastModelSwapKey};
     }
 
+    /** Puts back what autoMove changed when an abort occurs before launch, unless the person changed the AI since. */
+    private void autoRestore(Sessions.Session s, FreeModels.AutoRollback rollback) {
+        if (rollback == null || !rollback.shouldRestore(autoSnapshot(s))) return;
+        rollback.finish();
+        applyAutoSnapshot(s, rollback.before());
+        if (!deletingGroup.contains(s) && sessions.all.contains(s)) sessions.save(s);
+    }
+
     /** Puts back what autoMove changed (a message refused after the move). */
     private void autoRestore(Sessions.Session s, Object[] v) {
         if (v[0].equals(s.backend) && v[1].equals(s.model) && v[14].equals(s.autoRoute)
                 && v[15].equals(s.userPickedModel) && v[16].equals(s.handoverUserPickedModel)
                 && v[17].equals(s.userPickedModelKnown) && v[18].equals(s.handoverUserPickedModelKnown)
                 && v[19].equals(s.lastModelSwapKey)) return; // (no move)
+        applyAutoSnapshot(s, v);
+        sessions.save(s);
+    }
+
+    private void applyAutoSnapshot(Sessions.Session s, Object[] v) {
         s.backend = (String) v[0];
         s.model = (String) v[1];
         s.effort = (String) v[2];
@@ -1491,7 +1506,6 @@ final class ChatHub {
         s.userPickedModelKnown = (Boolean) v[17];
         s.handoverUserPickedModelKnown = (Boolean) v[18];
         s.lastModelSwapKey = (String) v[19];
-        sessions.save(s);
     }
 
     private void autoMove(Sessions.Session ses, AutoPlan.Route r) {
