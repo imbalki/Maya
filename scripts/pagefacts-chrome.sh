@@ -40,7 +40,23 @@ snippet = (
     "if(el){el.setAttribute('data-maya-ref','1');if(window.__maya)window.__maya.seq=Math.max(window.__maya.seq||0,1);ref=1;}"
     "var r=window.__maya.pageFacts(ref);"
     "var p=document.createElement('pre');p.id='maya-pagefacts';"
-    "p.textContent=JSON.stringify(r);document.body.appendChild(p);})();</script>\n"
+    "p.textContent=JSON.stringify(r);document.body.appendChild(p);"
+    "var targets={};var tlist=document.querySelectorAll('[data-maya-target]');"
+    "for(var i=0;i<tlist.length;i++){"
+    "var te=tlist[i];var tid=te.getAttribute('data-maya-target')||('t'+i);var tref=10+i;"
+    "te.setAttribute('data-maya-ref',String(tref));"
+    "if(window.__maya)window.__maya.seq=Math.max(window.__maya.seq||0,tref);"
+    "targets[tid]=window.__maya.target(tref);}"
+    "var fields={};var flist=document.querySelectorAll('[data-maya-field]');"
+    "for(var j=0;j<flist.length;j++){"
+    "var fe=flist[j];var fid=fe.getAttribute('data-maya-field')||('f'+j);var fref=50+j;"
+    "fe.setAttribute('data-maya-ref',String(fref));"
+    "if(window.__maya)window.__maya.seq=Math.max(window.__maya.seq||0,fref);"
+    "try{fe.focus();}catch(e){}"
+    "fields[fid]=window.__maya.fieldRead(fref);}"
+    "var x=document.createElement('pre');x.id='maya-targets';"
+    "x.textContent=JSON.stringify({targets:targets,fields:fields});document.body.appendChild(x);"
+    "})();</script>\n"
 )
 lower = html.lower()
 idx = lower.rfind("</body>")
@@ -69,6 +85,32 @@ sys.stdout.write(text)
 PY
 }
 
+extract_targets() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, re, sys
+dump, out_dir, name = sys.argv[1], sys.argv[2], sys.argv[3]
+html = open(dump, encoding="utf-8", errors="replace").read()
+m = re.search(r'<pre id="maya-targets"[^>]*>(.*?)</pre>', html, re.S)
+if not m:
+    sys.exit(0)
+text = m.group(1)
+text = (text.replace("&quot;", '"').replace("&#34;", '"')
+        .replace("&amp;", "&").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">"))
+text = text.strip()
+if not text or text[0] not in "{[":
+    sys.exit(0)
+open("%s/%s.targets.json" % (out_dir, name), "w", encoding="utf-8").write(text)
+try:
+    data = json.loads(text)
+except Exception:
+    sys.exit(0)
+for k, v in (data.get("targets") or {}).items():
+    open("%s/%s.target.%s.json" % (out_dir, name, k), "w", encoding="utf-8").write(json.dumps(v))
+for k, v in (data.get("fields") or {}).items():
+    open("%s/%s.field.%s.json" % (out_dir, name, k), "w", encoding="utf-8").write(json.dumps(v))
+PY
+}
+
 failed=0
 for src in "$PAGES"/*.html; do
   name=$(basename "$src" .html)
@@ -86,5 +128,6 @@ for src in "$PAGES"/*.html; do
     echo "pageFacts output missing for $name" >&2
     failed=1
   fi
+  extract_targets "$dump" "$OUT" "$name" || true
 done
 exit $failed

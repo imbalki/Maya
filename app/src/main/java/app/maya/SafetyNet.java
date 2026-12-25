@@ -190,14 +190,19 @@ final class SafetyNet {
 
         final String quote;
         final String to;
-        final boolean unknown, unread, mail, search, focusedIsComposer;
+        final boolean unknown, unread, mail, search, focusedIsComposer, focusedMultiline, focusedMailField;
 
         WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search) {
-            this(quote, to, unknown, unread, mail, search, false);
+            this(quote, to, unknown, unread, mail, search, false, false, false);
         }
 
         WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search,
                  boolean focusedIsComposer) {
+            this(quote, to, unknown, unread, mail, search, focusedIsComposer, false, false);
+        }
+
+        WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search,
+                 boolean focusedIsComposer, boolean focusedMultiline, boolean focusedMailField) {
             this.quote = quote == null ? "" : quote;
             this.to = to == null ? "" : to;
             this.unknown = unknown;
@@ -205,6 +210,8 @@ final class SafetyNet {
             this.mail = mail;
             this.search = search;
             this.focusedIsComposer = focusedIsComposer;
+            this.focusedMultiline = focusedMultiline;
+            this.focusedMailField = focusedMailField;
         }
 
         /** True when this is a message Maya must show a card for. */
@@ -231,23 +238,35 @@ final class SafetyNet {
 
         /**
          * Enter is a message only when the focused field is the composer (or one of the equal ones).
-         * Search and mail Enter stay as they were: search is never a message, mail Enter adds a line.
+         * Search is never a message. Mail Enter adds a line only in a textarea, an editable area,
+         * or a receiver/subject field. A one-line message box still asks, even with an e-mail
+         * field elsewhere on the page.
          */
         boolean enterIsMessage() {
-            if (search || mail || !countsAsTyped()) return false;
+            if (search || !countsAsTyped()) return false;
+            if (mail && (focusedMultiline || focusedMailField)) return false;
             return focusedIsComposer;
         }
 
         static WebDraft pick(int composerCount, String composerText, boolean focusedIsComposer,
                              boolean focusedIsSearch, String focusedText, String to,
                              String subject, String body, boolean mail) {
+            return pick(composerCount, composerText, focusedIsComposer, focusedIsSearch, focusedText,
+                    to, subject, body, mail, false, false);
+        }
+
+        static WebDraft pick(int composerCount, String composerText, boolean focusedIsComposer,
+                             boolean focusedIsSearch, String focusedText, String to,
+                             String subject, String body, boolean mail,
+                             boolean focusedMultiline, boolean focusedMailField) {
             String rec = nz(to);
             boolean isMail = mail || !nz(subject).isEmpty();
             // A search field is never the draft. Once a composer belongs to the control, this is a
             // message even if a search box is focused.
             boolean search = focusedIsSearch && composerCount == 0 && !isMail;
             if (composerCount > 1) {
-                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, false, focusedIsComposer);
+                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, false, focusedIsComposer,
+                        focusedMultiline, focusedMailField);
             }
             String text;
             if (isMail) {
@@ -260,12 +279,15 @@ final class SafetyNet {
                     text = nz(composerText);
                 }
             } else {
-                return new WebDraft("", rec, false, false, isMail, search, focusedIsComposer);
+                return new WebDraft("", rec, false, false, isMail, search, focusedIsComposer,
+                        focusedMultiline, focusedMailField);
             }
             if (text.isEmpty()) {
-                return new WebDraft(CANNOT_READ, rec, false, true, isMail, false, focusedIsComposer);
+                return new WebDraft(CANNOT_READ, rec, false, true, isMail, false, focusedIsComposer,
+                        focusedMultiline, focusedMailField);
             }
-            return new WebDraft(text, rec, false, false, isMail, false, focusedIsComposer);
+            return new WebDraft(text, rec, false, false, isMail, false, focusedIsComposer,
+                    focusedMultiline, focusedMailField);
         }
 
         static String mailText(String subject, String body) {

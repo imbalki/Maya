@@ -727,7 +727,9 @@
       search: m.search,
       focusedIsComposer: m.focusedIsComposer,
       focusedIsSearch: m.focusedIsSearch,
-      focusedText: m.focusedText
+      focusedText: m.focusedText,
+      focusedMultiline: m.focusedMultiline,
+      focusedMailField: m.focusedMailField
     };
   };
 
@@ -769,6 +771,21 @@
 
   function isStrongComposer(n, blob) {
     return (n.tagName || '').toUpperCase() === 'TEXTAREA' || !!n.isContentEditable || isNamedComposer(blob);
+  }
+
+  // Shown textarea, editable area, or named message field. Receiver and subject are not composers.
+  function isShownStrongComposer(n) {
+    if (!n || !shown(n) || B.sensitive(n) || isSearchField(n) || isNeverComposer(n)) return false;
+    var blob = fieldBlob(n);
+    if (isRecipientField(n, blob) || isSubjectField(blob)) return false;
+    return isStrongComposer(n, blob);
+  }
+
+  function strongComposerCount() {
+    var nodes = document.querySelectorAll('input,textarea,[contenteditable=true]');
+    var n = 0;
+    for (var i = 0; i < nodes.length; i++) if (isShownStrongComposer(nodes[i])) n++;
+    return n;
   }
 
   function isSendLikeLabel(s) {
@@ -837,9 +854,12 @@
   // A composer is a textarea, an editable area, or a named message field. Checkbox, radio, file,
   // button, number, tel, url, password, hidden and date/time inputs never are. An unnamed text
   // input is one only when it is the only text field and the root's button is Send. Named wins
-  // unnamed in the same area. Search is never a composer. Mail keeps to, subject and body.
+  // unnamed in the same area. Search is never a composer. Mail keeps to, subject and body. One
+  // strong composer on the page owns every mail field on the page; more than one keeps only the
+  // fields in this control's form or area.
   function messageFacts(el) {
     var root = composerRoot(el);
+    var pageWide = strongComposerCount() === 1;
     var er = el.getBoundingClientRect();
     var inputs = document.querySelectorAll('input,textarea,[contenteditable=true]');
     var found = [];
@@ -853,12 +873,13 @@
       if (isSearchField(n)) continue;
       var val = fieldValue(n);
       var inRoot = within(n, root);
+      var takeMail = pageWide || inRoot;
       if (isRecipientField(n, blob)) {
-        if (inRoot && val) to = to ? to + ',' + val : val;
+        if (takeMail && val) to = to ? to + ',' + val : val;
         continue;
       }
       if (isSubjectField(blob)) {
-        if (inRoot && val) subject = val;
+        if (takeMail && val) subject = val;
         continue;
       }
       if (isNeverComposer(n)) continue;
@@ -867,7 +888,7 @@
       var strong = isStrongComposer(n, blob);
       if (strong || inRoot || row) {
         found.push({n: n, val: val, named: strong, inRoot: inRoot, row: row, strong: strong});
-        if (strong && inRoot && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
+        if (strong && takeMail && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
       }
     }
     function select(pred) {
@@ -910,14 +931,21 @@
     }
     var focusedIsSearch = isSearchField(active);
     var focusedText = '';
-    if (active && active !== document.body && !B.sensitive(active)) {
-      focusedText = fieldValue(active);
+    var focusedMultiline = false;
+    var focusedMailField = false;
+    if (active && active !== document.body) {
+      var atag = (active.tagName || '').toUpperCase();
+      focusedMultiline = atag === 'TEXTAREA' || !!active.isContentEditable;
+      var ablob = fieldBlob(active);
+      focusedMailField = isRecipientField(active, ablob) || isSubjectField(ablob);
+      if (!B.sensitive(active)) focusedText = fieldValue(active);
     }
     return {
       count: count, draft: draft, to: to, subject: subject, body: body,
       mail: !!(to || subject), search: isSearchField(el),
       focusedIsComposer: focusedIsComposer, focusedIsSearch: focusedIsSearch,
-      focusedText: focusedText
+      focusedText: focusedText, focusedMultiline: focusedMultiline,
+      focusedMailField: focusedMailField
     };
   }
 
@@ -989,7 +1017,7 @@
     }
     var bits = fieldBits(el, r);
     var formBits = bits.form, pay = bits.payForm, del = bits.deleteForm;
-    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: formBits, payForm: pay, deleteForm: del, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText};
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: formBits, payForm: pay, deleteForm: del, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText, focusedMultiline: bits.focusedMultiline, focusedMailField: bits.focusedMailField};
   };
 
   // Same facts as focus, without focusing, selecting, or scrolling.
@@ -1003,7 +1031,7 @@
       return {missing: true, replaced: true, label: label(el), role: r || el.tagName.toLowerCase()};
     }
     var bits = fieldBits(el, r);
-    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText};
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText, focusedMultiline: bits.focusedMultiline, focusedMailField: bits.focusedMailField};
   };
 
   function fieldBits(el, r) {
@@ -1045,7 +1073,8 @@
       search: search || m.search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del,
       value: value, to: to || m.to, subject: m.subject, body: m.body, message: m.draft,
       composerCount: m.count, mail: m.mail, focusedIsComposer: m.focusedIsComposer,
-      focusedIsSearch: m.focusedIsSearch, focusedText: m.focusedText};
+      focusedIsSearch: m.focusedIsSearch, focusedText: m.focusedText,
+      focusedMultiline: m.focusedMultiline, focusedMailField: m.focusedMailField};
   }
 
   // Pick an option of a select by its text or value
