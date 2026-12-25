@@ -2863,17 +2863,42 @@ final class Tools {
 
     /** The card's line for a tap on label (null: a button without one) in the app named app (null: not known). */
     private String tapCard(String label, String app) {
+        return strokeCard(false, label, app);
+    }
+
+    /** Same line for a swipe. Names the app at most once. */
+    private String strokeCard(boolean swipe, String label, String app) {
+        if (swipe) {
+            if (label == null) {
+                return app == null ? svc.getString(R.string.tools_card_swipe_this)
+                        : svc.getString(R.string.tools_card_swipe_this_in, app);
+            }
+            return app == null ? svc.getString(R.string.tools_card_swipe, label)
+                    : svc.getString(R.string.tools_card_swipe_in, label, app);
+        }
         if (label == null) return app == null ? svc.getString(R.string.tools_card_tap_this) : svc.getString(R.string.tools_card_tap_this_in, app);
         return app == null ? svc.getString(R.string.tools_card_tap, label) : svc.getString(R.string.tools_card_tap_in, label, app);
     }
 
-    /** Public-post card: the tap, the text, and where it goes. No Always answer. */
+    /** Public-post card: the action, the text (or that Maya cannot read it), and where it goes. App named once. */
     private String postCard(String label, String app) {
-        String tap = tapCard(label, app);
+        return postCard(false, label, app, SafetyNet.cardDraft(null, focusedDraft()));
+    }
+
+    private String postCard(boolean swipe, String label, String app, String draft) {
+        String tap = strokeCard(swipe, label, null);
         String dest = app != null && !app.trim().isEmpty() ? app : frontName();
         if (dest == null || dest.trim().isEmpty()) dest = titleOnScreen();
-        if (dest == null || dest.trim().isEmpty()) return svc.getString(R.string.maya_public_post_card, tap);
-        return svc.getString(R.string.maya_public_post_card_to, tap, dest);
+        String head = dest == null || dest.trim().isEmpty()
+                ? svc.getString(R.string.maya_public_post_card, tap)
+                : svc.getString(R.string.maya_public_post_card_to, tap, dest);
+        boolean status = draft == null || draft.trim().isEmpty()
+                || SafetyNet.WebDraft.CANNOT_READ.equals(draft)
+                || SafetyNet.WebDraft.CANNOT_TELL.equals(draft);
+        String shown = status
+                ? (draft == null || draft.trim().isEmpty() ? SafetyNet.WebDraft.CANNOT_READ : draft.trim())
+                : svc.getString(R.string.tools_card_quote, draft.trim());
+        return svc.getString(R.string.tools_card_detail, head, shown);
     }
 
     /**
@@ -2884,6 +2909,7 @@ final class Tools {
         MayaCards.next(MayaCards.Action.MESSAGE);
         String what = label == null || label.trim().isEmpty() ? "Send a message"
                 : "Send \u201c" + label + "\u201d";
+        if (draft == null || draft.trim().isEmpty()) draft = SafetyNet.WebDraft.CANNOT_READ;
         boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(draft)
                 || SafetyNet.WebDraft.CANNOT_TELL.equals(draft);
         String quoted = status ? "" : draft;
@@ -3220,18 +3246,23 @@ final class Tools {
         WAITED.set(false);
         forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
+        int[] sz = screenSize();
+        boolean scrolling = ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, wrapWindows(ws),
+                xy[0], xy[1], xy[2], xy[3], sz[0], sz[1]);
         String gated = gateTouch(ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3], "Scroll this");
         if (gated != null) return gated;
         if (at == null) {
             at = Guard.nodeAt(windows(), xy[0], xy[1]);
             if (at == null) return unseenHandsOn("Scroll this");
         }
-        ScreenDecision.Bound judged = boundOf(at, false);
+        ScreenDecision.Bound judged = scrolling ? null : boundOf(at, false);
         String blocked = guardStroke(ws, n, xy);
-        if (blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
+        if (!scrolling && blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
         if (blocked != null) return blocked;
-        String again = lookAgainBeforePress(at, at, new int[]{xy[0], xy[1]}, false, judged, SCREEN_CHANGED_SWIPE);
-        if (again != null) return again;
+        if (!scrolling) {
+            String again = lookAgainBeforePress(at, at, new int[]{xy[0], xy[1]}, false, judged, SCREEN_CHANGED_SWIPE);
+            if (again != null) return again;
+        }
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
         p.lineTo(xy[2], xy[3]);
@@ -3254,6 +3285,9 @@ final class Tools {
         WAITED.set(false);
         forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
+        int[] sz = screenSize();
+        boolean scrolling = !tap && ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wrapWindows(ws),
+                x1, y1, x2, y2, sz[0], sz[1]);
         String gated = gateTouch(tap ? ScreenWalk.Kind.TAP : ScreenWalk.Kind.SWIPE, x1, y1, x2, y2,
                 tap ? "Tap this" : "Swipe this");
         if (gated != null) return gated;
@@ -3261,18 +3295,20 @@ final class Tools {
             at = Guard.nodeAt(windows(), x1, y1);
             if (at == null) return unseenHandsOn(tap ? "Tap this" : "Swipe this");
         }
-        ScreenDecision.Bound judged = boundOf(at, false);
+        ScreenDecision.Bound judged = scrolling ? null : boundOf(at, false);
         String blocked;
         if (tap) {
             blocked = guard(null, at);
         } else {
             blocked = guardStroke(ws, null, x1, y1, x2, y2);
-            if (blocked == null) blocked = swipeGate(ws, x1, y1, x2, y2);
+            if (!scrolling && blocked == null) blocked = swipeGate(ws, x1, y1, x2, y2);
         }
         if (blocked != null) return blocked;
-        String again = lookAgainBeforePress(tap ? null : at, at, new int[]{x1, y1}, false, judged,
-                tap ? SCREEN_CHANGED_TAP : SCREEN_CHANGED_SWIPE);
-        if (again != null) return again;
+        if (!scrolling) {
+            String again = lookAgainBeforePress(tap ? null : at, at, new int[]{x1, y1}, false, judged,
+                    tap ? SCREEN_CHANGED_TAP : SCREEN_CHANGED_SWIPE);
+            if (again != null) return again;
+        }
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
@@ -3338,7 +3374,10 @@ final class Tools {
         if (t.outcome == ScreenDecision.Outcome.UNSEEN) return unseenHandsOn(verb);
         if (t.outcome == ScreenDecision.Outcome.PERSON) {
             MayaCards.next(MayaCards.Action.PAYMENT);
-            return guardAction(verb, in -> tapCard(null, in), null, false, false, true);
+            boolean swipe = kind == ScreenWalk.Kind.SWIPE || kind == ScreenWalk.Kind.SCROLL
+                    || kind == ScreenWalk.Kind.DRAG || kind == ScreenWalk.Kind.GESTURE
+                    || kind == ScreenWalk.Kind.ROUTINE;
+            return guardAction(verb, in -> strokeCard(swipe, null, in), null, false, false, true);
         }
         return null;
     }
@@ -3365,6 +3404,10 @@ final class Tools {
      */
     private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2)
             throws InterruptedException {
+        int[] sz = screenSize();
+        if (ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wrapWindows(windows), x1, y1, x2, y2, sz[0], sz[1])) {
+            return null;
+        }
         String title = windowTitle();
         List<AccessibilityNodeInfo> seen = new ArrayList<>();
         Walk walk = null;
@@ -3405,7 +3448,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.PAYMENT);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             if (ScreenDecision.deleteAsk(ctl, scr)) {
@@ -3413,7 +3456,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.DELETE);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             if (payOut != ScreenDecision.Outcome.NAV) {
@@ -3435,9 +3478,10 @@ final class Tools {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
+                final String postDraft = SafetyNet.cardDraft(scr, focusedDraft());
                 MayaCards.next(MayaCards.Action.PUBLIC_POST);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> postCard(l, in),
-                        focusedDraft(), false, false, true);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
+                        in -> postCard(true, l, in, postDraft), null, false, false, true);
             }
             // 3. paying / deleting / slide-to-* actions
             if (kept != null) {
@@ -3445,7 +3489,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.ofKept(kept));
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             if (slide) {
@@ -3458,7 +3502,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.UNCLEAR);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             // 4. send button dragged across in SMS/WhatsApp/Mail
@@ -3478,7 +3522,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.PAYMENT);
-                return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             }
@@ -3486,7 +3530,7 @@ final class Tools {
             if (swipeLabel == null && !labels.isEmpty()) swipeLabel = labels.get(0);
             final String sl = swipeLabel;
             String net = oldNet(n, n, pkg, "Swipe \u201c" + (sl == null ? "this" : sl) + "\u201d",
-                    in -> tapCard(sl, in), null, false);
+                    in -> strokeCard(true, sl, in), null, false);
             if (net != null) return net;
         }
         return null;
@@ -4252,9 +4296,10 @@ final class Tools {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
+            final String postDraft = SafetyNet.cardDraft(scr, focusedDraft());
             MayaCards.next(MayaCards.Action.PUBLIC_POST);
             String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
-                    in -> postCard(l, in), focusedDraft(), false, false, true);
+                    in -> postCard(false, l, in, postDraft), null, false, false, true);
             return r == null ? "" : r;
         }
         // 3. a text, a WhatsApp message or a mail to a person: the contact's card.
@@ -4294,7 +4339,7 @@ final class Tools {
         if (chat == SafetyNet.ChatAsk.ONCE) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), draft);
+            return chatOnceCard(label, titleOnScreen(), SafetyNet.cardDraft(scr, focusedDraft()));
         }
         // 4. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
         SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
@@ -4306,10 +4351,11 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.of(k, ch));
-                String keptDraft = k == ApprovalRules.Kind.PUBLIC_POST ? focusedDraft() : null;
+                final String keptDraft = k == ApprovalRules.Kind.PUBLIC_POST
+                        ? SafetyNet.cardDraft(scr, focusedDraft()) : null;
                 String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
-                        k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in),
-                        keptDraft, false, false, true);
+                        k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, keptDraft) : in -> tapCard(l, in),
+                        k == ApprovalRules.Kind.PUBLIC_POST ? null : keptDraft, false, false, true);
                 return r == null ? "" : r;
             }
         }
@@ -4327,7 +4373,7 @@ final class Tools {
         if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), draft);
+            return chatOnceCard(label, titleOnScreen(), SafetyNet.cardDraft(scr, focusedDraft()));
         }
         ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
         if (step == ApprovalRules.Step.ASK) {
@@ -4346,11 +4392,12 @@ final class Tools {
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.of(kind, ch));
-            String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST || kind == ApprovalRules.Kind.UNKNOWN
-                    ? focusedDraft() : null;
+            final String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST
+                    ? SafetyNet.cardDraft(scr, focusedDraft())
+                    : (kind == ApprovalRules.Kind.UNKNOWN ? focusedDraft() : null);
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
-                    kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in),
-                    askDraft, false, false, true);
+                    kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, askDraft) : in -> tapCard(l, in),
+                    kind == ApprovalRules.Kind.PUBLIC_POST ? null : askDraft, false, false, true);
             return r == null ? "" : r;
         }
         return null; // ordinary: ask list, floor, risky words still run
@@ -4501,6 +4548,7 @@ final class Tools {
         @Override public boolean scrollable() { return n.isScrollable(); }
         @Override public boolean visible() { return n.isVisibleToUser(); }
         @Override public boolean dialog() { return false; }
+        @Override public boolean ranged() { return n.getRangeInfo() != null; }
 
         @Override public int l() {
             Rect r = new Rect();

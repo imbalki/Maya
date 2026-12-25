@@ -3208,7 +3208,8 @@ final class Bubble implements ChatHub.Listener {
      */
     void askQuestion(String cardId, String question, java.util.List<String> options, String chat, boolean handsOn,
                      ConfirmCallback cb, String key, String from, MayaCards.Action action) {
-        Card c = new Card(cardId, question, options, chat, cb, !handsOn, 0, action);
+        boolean open = !handsOn || action == MayaCards.Action.PAYMENT || action == MayaCards.Action.UNSEEN;
+        Card c = new Card(cardId, question, options, chat, cb, open, 0, action);
         showFrom(c, key, from);
     }
 

@@ -2,6 +2,7 @@ package app.maya;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * One walk and one touch decision for every gesture. Tests and the phone share this: Tools wraps
@@ -29,6 +30,8 @@ final class ScreenWalk {
         boolean scrollable();
         boolean visible();
         boolean dialog();
+        /** True when the node exposes a range (SeekBar / slider), even with no slider class name. */
+        boolean ranged();
         int l();
         int t();
         int r();
@@ -383,6 +386,151 @@ final class ScreenWalk {
     }
 
     /**
+     * True when this stroke only moves a page or a list. Decided from what sits under the start
+     * and along the path, never from page words. A stroke that is only scrolling must not raise a
+     * payment or unread card, even on a checkout page, even when a full walk would run out of time.
+     * False when it might be a slider, a slide-to action, a row swipe, a permission dialog, or
+     * anything else: the caller keeps today's answer.
+     */
+    static boolean onlyScrolling(Kind kind, List<Win> windows, int x1, int y1, int x2, int y2,
+                                 int screenW, int screenH) {
+        if (kind == null || kind == Kind.TAP || kind == Kind.LONG_PRESS) return false;
+        if (windows == null) return false;
+        if (screenW <= 0) screenW = 1080;
+        if (screenH <= 0) screenH = 1920;
+        int adx = Math.abs(x2 - x1), ady = Math.abs(y2 - y1);
+        if (adx < 24 && ady < 24) return false;
+        boolean vertical = ady >= adx;
+        Win top = topWindow(windows, x1, y1);
+        if (top == null || top.root == null) return false;
+        if (top.type == ScreenDecision.WIN_SYSTEM) return false;
+        if (isMaya(top.root) || SafetyNet.decisionApp(top.pkg)) return false;
+        N start = nodeAt(windows, x1, y1);
+        if (start == null || isMaya(start) || SafetyNet.decisionApp(start.pkg())) return false;
+        N scroller = scrollerInDirection(start, vertical, screenW, screenH);
+        if (scroller == null) return false;
+        for (int[] pt : SafetyMode.sampleLine(x1, y1, x2, y2)) {
+            N n = nodeAt(windows, pt[0], pt[1]);
+            if (n == null) return false;
+            if (strokeControl(n, vertical, scroller, screenW, screenH)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Nearest ancestor (or the node itself) that scrolls in this stroke's direction and is large
+     * enough to be a page or list, not a thin slider track.
+     */
+    static N scrollerInDirection(N start, boolean vertical, int screenW, int screenH) {
+        int minLong = Math.max(96, (vertical ? screenH : screenW) / 6);
+        int minCross = Math.max(48, (vertical ? screenW : screenH) / 10);
+        for (N n = start; n != null; n = n.parent()) {
+            if (isSliderLike(n) || isSwitchLike(n) || isDraggable(n)) continue;
+            if (!n.scrollable()) continue;
+            int w = Math.max(0, n.r() - n.l());
+            int h = Math.max(0, n.b() - n.t());
+            int along = vertical ? h : w;
+            int cross = vertical ? w : h;
+            if (along < minLong || cross < minCross) continue;
+            return n;
+        }
+        return null;
+    }
+
+    /**
+     * A control that means this stroke is not only scrolling: slider, switch, draggable, slide-to-*,
+     * pay/delete/call/post words, a clickable list row on a horizontal stroke, or a small unlabeled
+     * track, thumb or button.
+     */
+    static boolean strokeControl(N n, boolean vertical, N scroller, int screenW, int screenH) {
+        if (n == null) return true;
+        if (isSliderLike(n) || isSwitchLike(n) || isDraggable(n)) return true;
+        List<String> labels = nodeLabels(n);
+        if (SafetyMode.slideAction(labels)) return true;
+        if (SafetyMode.keptTap(labels, n.pkg()) != null) return true;
+        if (SendRules.callButton(n.pkg(), labels, n.viewId())) return true;
+        if (!vertical && clickableRow(n, scroller, screenH)) return true;
+        if (smallUnlabeled(n, screenW, screenH)) return true;
+        N p = n.parent();
+        for (int up = 0; p != null && up < 2; up++, p = p.parent()) {
+            if (isSliderLike(p) || isSwitchLike(p) || isDraggable(p)) return true;
+            if (SafetyMode.slideAction(nodeLabels(p))) return true;
+        }
+        return false;
+    }
+
+    static boolean isSliderLike(N n) {
+        return n != null && SafetyMode.sliderNode(n.ranged(), n.className(), n.viewId());
+    }
+
+    static boolean isSwitchLike(N n) {
+        if (n == null) return false;
+        String last = classLast(n.className());
+        return last.equals("switch") || last.equals("switchcompat") || last.equals("switchmaterial")
+                || last.contains("togglebutton");
+    }
+
+    static boolean isDraggable(N n) {
+        if (n == null) return false;
+        String last = classLast(n.className());
+        if (last.contains("drag")) return true;
+        String id = n.viewId() == null ? "" : n.viewId().toLowerCase(Locale.ROOT);
+        return id.contains("drag_thumb") || id.contains("draggable");
+    }
+
+    private static String classLast(String className) {
+        String cls = className == null ? "" : className;
+        int dot = cls.lastIndexOf('.');
+        return (dot >= 0 ? cls.substring(dot + 1) : cls).toLowerCase(Locale.ROOT);
+    }
+
+    private static List<String> nodeLabels(N n) {
+        List<String> out = new ArrayList<>();
+        if (n == null) return out;
+        addLabel(out, n.words());
+        addLabel(out, n.desc());
+        addLabel(out, n.hint());
+        return out;
+    }
+
+    private static void addLabel(List<String> out, String s) {
+        if (s == null) return;
+        String t = s.trim();
+        if (!t.isEmpty() && t.length() <= 60 && !out.contains(t)) out.add(t);
+    }
+
+    /**
+     * A clickable row much shorter than the list: a horizontal stroke here can delete or call.
+     * The large scroller itself is not a row.
+     */
+    static boolean clickableRow(N n, N scroller, int screenH) {
+        if (n == null || !n.clickable()) return false;
+        if (scroller != null && n.sameAs(scroller)) return false;
+        int h = Math.max(0, n.b() - n.t());
+        int scrollerH = scroller == null ? screenH : Math.max(0, scroller.b() - scroller.t());
+        return h > 0 && h <= Math.max(96, scrollerH / 6) && h <= screenH / 5;
+    }
+
+    /**
+     * A small unlabeled track, thumb or button. A page-sized unlabeled WebView is not small.
+     * A web slider with no role and no words is small in at least one axis: both directions
+     * stay with today's answer (not "only scrolling").
+     */
+    static boolean smallUnlabeled(N n, int screenW, int screenH) {
+        if (n == null) return true;
+        if (!nodeWords(n).isEmpty()) return false;
+        int w = Math.max(0, n.r() - n.l());
+        int h = Math.max(0, n.b() - n.t());
+        int a = w * h;
+        int sa = Math.max(1, screenW * screenH);
+        if (a >= sa / 4) return false;
+        boolean thinH = h < Math.max(64, screenH / 12);
+        boolean thinW = w < Math.max(64, screenW / 12);
+        boolean smallButton = w < screenW / 3 && h < screenH / 8;
+        return thinH || thinW || smallButton;
+    }
+
+    /**
      * Every touch: tap, long press, swipe, drag, scroll, a saved routine, any other gesture.
      * No window root or no node: do not touch; the caller reads once, then UNSEEN.
      */
@@ -393,6 +541,9 @@ final class ScreenWalk {
         if (blank != null) return blank;
         N hit = nodeAt(windows, x, y);
         if (hit == null) return Touch.unseenReread();
+        if (onlyScrolling(kind, windows, x, y, x2, y2, screenW, screenH)) {
+            return new Touch(ScreenDecision.Outcome.SILENT, false, hit, unlabeled(hit), null, "");
+        }
         Walk w = collect(windows, hit, screenW, screenH, -1L);
         String container = containerText(hit, screenW, screenH);
         boolean containerOk = !container.isEmpty();
@@ -448,6 +599,7 @@ final class ScreenWalk {
         final String words, desc, hint, viewId, inputType, className;
         String pkg;
         final boolean clickable, editable, scrollable, visible, dialog;
+        boolean ranged;
         final int l, t, r, b;
         final List<Tree> kids;
         Tree parent;
@@ -501,6 +653,7 @@ final class ScreenWalk {
             this.scrollable = src.scrollable;
             this.visible = src.visible;
             this.dialog = src.dialog;
+            this.ranged = src.ranged;
             this.kids = src.kids;
             this.parent = src.parent;
             this.id = src.id;
@@ -558,6 +711,35 @@ final class ScreenWalk {
             return new Tree("", "", "", "", "", "android.webkit.WebView", l, t, r, b, true, false, false, true, false);
         }
 
+        static Tree scrollWeb(int l, int t, int r, int b, Tree... kids) {
+            return new Tree("", "", "", "", "", "android.webkit.WebView", l, t, r, b, true, false, true, true, false)
+                    .add(kids);
+        }
+
+        static Tree list(int l, int t, int r, int b, Tree... kids) {
+            return new Tree("", "", "", "", "", "android.widget.ListView", l, t, r, b, false, false, true, true, false)
+                    .add(kids);
+        }
+
+        static Tree seekBar(String words, int l, int t, int r, int b) {
+            Tree n = new Tree(words, "", "", "", "", "android.widget.SeekBar", l, t, r, b, true, false, false, true, false);
+            n.ranged = true;
+            return n;
+        }
+
+        static Tree unlabeledTrack(int l, int t, int r, int b) {
+            return new Tree("", "", "", "", "", "android.view.View", l, t, r, b, true, false, false, true, false);
+        }
+
+        static Tree toggle(String words, int l, int t, int r, int b) {
+            return new Tree(words, "", "", "", "", "android.widget.Switch", l, t, r, b, true, false, false, true, false);
+        }
+
+        Tree withRange() {
+            ranged = true;
+            return this;
+        }
+
         @Override public String words() { return words; }
         @Override public String desc() { return desc; }
         @Override public String hint() { return hint; }
@@ -570,6 +752,7 @@ final class ScreenWalk {
         @Override public boolean scrollable() { return scrollable; }
         @Override public boolean visible() { return visible; }
         @Override public boolean dialog() { return dialog; }
+        @Override public boolean ranged() { return ranged; }
         @Override public int l() { return l; }
         @Override public int t() { return t; }
         @Override public int r() { return r; }

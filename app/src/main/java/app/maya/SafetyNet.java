@@ -318,6 +318,31 @@ final class SafetyNet {
     }
 
     /**
+     * Text for a public-post or message card: the composer the walk decided on, else the focused
+     * field when that is sure. Several boxes: {@link WebDraft#CANNOT_TELL}. Nothing readable:
+     * {@link WebDraft#CANNOT_READ}. Never a guess.
+     */
+    static String cardDraft(ScreenDecision.Screen scr, String focused) {
+        WebDraft phone = phoneComposer(scr);
+        if (phone.unknown) return WebDraft.CANNOT_TELL;
+        if (phone.unread) return WebDraft.CANNOT_READ;
+        if (phone.countsAsTyped()) return phone.quotedOnCard();
+        if (focused != null) {
+            String t = focused.trim();
+            if (!t.isEmpty()) return t;
+        }
+        return WebDraft.CANNOT_READ;
+    }
+
+    /** Card line for {@link #cardDraft}: the words, or the cannot-read / cannot-tell sentence unquoted. */
+    static String cardDraftLine(String draft) {
+        if (draft == null || draft.trim().isEmpty()) return WebDraft.CANNOT_READ;
+        String t = draft.trim();
+        if (WebDraft.CANNOT_READ.equals(t) || WebDraft.CANNOT_TELL.equals(t)) return t;
+        return "\u201c" + t + "\u201d";
+    }
+
+    /**
      * The card for Enter on a web page. typed is {@link #enterIsMessage}: it is already false where Enter in a
      * mail only adds a line, so a mail field on the page never silences Enter in a one-line message box.
      */

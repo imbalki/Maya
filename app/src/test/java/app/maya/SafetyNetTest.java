@@ -235,6 +235,32 @@ public class SafetyNetTest {
     }
 
     @Test
+    public void publicPostAndMessageCardsUseComposerDraftOrSaySo() {
+        assertEquals("hello test", SafetyNet.cardDraft(null, "hello test"));
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(null, null));
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(null, "  "));
+        ScreenDecision.Screen two = new ScreenDecision.Screen("Feed", "", "", "", false, true, false, false, false, false,
+                false, false, ScreenDecision.Place.ORDINARY, false, false, true, false,
+                false, true, true, false, false, false, false, false,
+                "one", true, false, true);
+        assertEquals("two boxes must not show a guess", SafetyNet.WebDraft.CANNOT_TELL,
+                SafetyNet.cardDraft(two, "hello test"));
+        ScreenDecision.Screen unread = new ScreenDecision.Screen("Feed", "", "", "", false, true, false, false, false, false,
+                false, false, ScreenDecision.Place.ORDINARY, false, false, true, false,
+                false, true, true, false, false, false, false, false,
+                "", true, true, false);
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, "hello test"));
+        ScreenDecision.Screen one = new ScreenDecision.Screen("Feed", "", "", "", false, true, false, false, false, false,
+                false, false, ScreenDecision.Place.ORDINARY, false, false, true, false,
+                false, true, true, false, false, false, false, false,
+                "hello test", true, false, false);
+        assertEquals("hello test", SafetyNet.cardDraft(one, null));
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraftLine(null));
+        assertEquals(SafetyNet.WebDraft.CANNOT_TELL, SafetyNet.cardDraftLine(SafetyNet.WebDraft.CANNOT_TELL));
+        assertEquals("\u201chello test\u201d", SafetyNet.cardDraftLine("hello test"));
+    }
+
+    @Test
     public void toolsReallyCallsStillAskOnTapEnterAndSwipe() throws Exception {
         String src = toolsSource();
         assertTrue("guard uses SafetyNet.stillAsk", src.contains("SafetyNet.stillAsk"));

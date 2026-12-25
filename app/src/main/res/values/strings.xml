@@ -1799,6 +1799,11 @@
     <string name="tools_card_tap_this">Tap “this”</string>
     <!-- For a button without a label: “this” stands for the button. %1$s = the app's name. -->
     <string name="tools_card_tap_this_in">Tap “this” in %1$s</string>
+    <!-- Same lines for a swipe. -->
+    <string name="tools_card_swipe">Swipe “%1$s”</string>
+    <string name="tools_card_swipe_in">Swipe “%1$s” in %2$s</string>
+    <string name="tools_card_swipe_this">Swipe “this”</string>
+    <string name="tools_card_swipe_this_in">Swipe “this” in %1$s</string>
     <!-- The agent typed text and wants to press the keyboard's Enter key to send it. -->
     <string name="tools_card_enter">Press Enter to send</string>
     <!-- Same, %1$s = the app's name. -->
