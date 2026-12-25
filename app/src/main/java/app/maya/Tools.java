@@ -3215,13 +3215,11 @@ final class Tools {
     }
 
     /**
-     * The focused text field, or the only visible text field when nothing has focus.
-     * Chrome web textareas often report FOCUS_INPUT without isEditable(); that focused
-     * node is still the box (the public-post card is shown before Post is tapped).
+     * The focused text field, or the only visible text field when no text field has focus. A focused
+     * button, link or list is never the field: its words would show on a card as the text being sent.
      */
     private AccessibilityNodeInfo findFocusedInput() {
         List<AccessibilityNodeInfo> editable = new ArrayList<>();
-        AccessibilityNodeInfo focused = null;
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
                     || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
@@ -3229,10 +3227,8 @@ final class Tools {
             if (root == null) continue;
             AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
             if (f != null && f.isEditable()) return f;
-            if (f != null && focused == null) focused = f;
             collectEditable(root, editable);
         }
-        if (focused != null) return focused;
         return editable.size() == 1 ? editable.get(0) : null;
     }
 

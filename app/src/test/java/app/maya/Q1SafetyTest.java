@@ -187,7 +187,8 @@ public class Q1SafetyTest {
         assertTrue("public post uses composer draft", tools.contains("SafetyNet.cardDraft(scr, focusedDraft())"));
         assertTrue("one collectWalk retries overtime", tools.contains("ScreenWalk.collectRetrying("));
         assertTrue("Stop still works on the long read", tools.contains("stoppedNow() != null"));
-        assertTrue("web focus is kept without isEditable", tools.contains("if (f != null && focused == null) focused = f"));
+        assertTrue("only a real text field counts as the focused box", tools.contains("if (f != null && f.isEditable()) return f;"));
+        assertFalse("a focused button or link is never the box", tools.contains("if (focused != null) return focused;"));
         String walk = read("app/src/main/java/app/maya/ScreenWalk.java");
         int logAt = walk.indexOf("walk cut cause=");
         assertTrue("cut-short log names cause, ms, visits, window type", logAt > 0);
