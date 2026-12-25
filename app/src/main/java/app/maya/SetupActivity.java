@@ -1630,7 +1630,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
 
     /** The version, the licences and the privacy policy. */
     private void footer() {
-        TextView ver = monoText(this, "maya " + BuildInfo.VERSION + " · " + getPackageName(), 12, MUTED);
+        TextView ver = monoText(this, "Maya " + BuildInfo.VERSION + " · " + getPackageName(), 12, MUTED);
         ver.setGravity(Gravity.CENTER);
         ver.setPaddingRelative(0, dp(this, 24), 0, 0);
         list.addView(ver, full());

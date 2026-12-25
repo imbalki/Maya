@@ -192,7 +192,7 @@ public class MayaYouActivity extends Activity {
         boolean openCode = "opencode".equals(backend);
         boolean installed = SetupState.signedIn(this, backend);
         String effective = Models.agentDefault(backend);
-        boolean blocked = OpenRouterSetup.refusalFor(OpenRouterSetup.on(this), backend, effective);
+        boolean blocked = OpenRouterSetup.on(this) && OpenRouterSetup.refusalFor(true, backend, effective);
         boolean ownAccount = openCode && (Prefs.opencodeAccount(this) || Prefs.opencodeGo(this));
         boolean modelEmpty = effective == null || effective.trim().isEmpty();
         boolean freeModel = !modelEmpty && Models.freeZen(effective);

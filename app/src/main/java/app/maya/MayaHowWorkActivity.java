@@ -60,9 +60,9 @@ public class MayaHowWorkActivity extends Activity {
         content.addView(cards);
         if (asksFirst) {
             // The setting's page: it lives in OnboardingActivity's safety step, which no intent opens on its
-            // own, so the row only says the state (reported: nothing to open).
+            // own, so the row only says the state and where it was chosen.
             content.addView(MayaLook.card(this, s, 0, MayaLook.listRow(this, s, "user", s.p.blueBg, s.p.blue,
-                    getString(R.string.maya_how_asks_first), "", false, null)));
+                    getString(R.string.maya_how_asks_first), getString(R.string.maya_how_asks_first_sub), false, null)));
         }
 
         content.addView(MayaLook.sectionTitle(this, s, getString(R.string.maya_how_stops)));

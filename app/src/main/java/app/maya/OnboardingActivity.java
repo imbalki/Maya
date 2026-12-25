@@ -197,7 +197,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
                 if (!ok) {
                     String agents = Prefs.agents(this);
                     note(Prefs.localSetup(this) ? getString(R.string.onboarding_access_privacy_local)
-                            : "opencode".equals(agents) ? getString(R.string.onboarding_access_privacy_opencode, agentNames())
+                            : "opencode".equals(agents) ? getString(R.string.maya_onboarding_access_privacy_opencode)
                             : "both".equals(agents) ? getString(R.string.onboarding_access_privacy_both)
                             : getString(R.string.onboarding_access_privacy, agentNames(),
                             "codex".equals(agents) ? "OpenAI" : "agy".equals(agents) ? "Google" : "grok".equals(agents) ? "xAI"
@@ -287,11 +287,11 @@ public class OnboardingActivity extends Screen implements Account.Listener {
         header(R.drawable.ms_forum, getString(R.string.onboarding_brain_title), getString(R.string.onboarding_brain_text), false);
         String cur = Prefs.agents(this);
         String[][] opts = {
-                // Maya's default: OpenCode on the user's own OpenRouter key and model (OpenRouterSetup)
+                // Maya's default: OpenCode on free models with no account (E2)
+                {"opencode", "OpenCode", getString(R.string.onboarding_brain_opencode)},
                 {"openrouter", getString(R.string.maya_onboarding_openrouter_title), getString(R.string.maya_onboarding_openrouter)},
                 {"claude", "Claude Code", getString(R.string.onboarding_brain_claude)},
                 {"codex", "Codex", getString(R.string.onboarding_brain_codex)},
-                {"opencode", "OpenCode", getString(R.string.onboarding_brain_opencode)},
                 {"agy", "Antigravity", getString(R.string.onboarding_brain_agy)},
                 {"grok", "Grok", getString(R.string.onboarding_brain_grok)},
                 {"copilot", "Copilot", getString(R.string.onboarding_brain_copilot)},
@@ -335,7 +335,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             t.setPaddingRelative(dp(this, 14), 0, dp(this, 8), 0);
             LinearLayout tr = row(this);
             tr.addView(title(this, o[1], 16));
-            if (openRouter) {
+            if ("opencode".equals(o[0])) {
                 TextView tag = monoText(this, getString(R.string.onboarding_recommended), 11, ACCENT_TEXT);
                 tag.setPaddingRelative(dp(this, 6), dp(this, 1), dp(this, 6), dp(this, 1));
                 tag.setBackground(rounded(this, ACCENT_SOFT, 6));
@@ -578,7 +578,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             p.topMargin = dp(this, 10);
             body.addView(r, p);
         }
-        note(getString(R.string.onboarding_safety_note));
+        note(getString(R.string.maya_onboarding_safety_note));
         primary(getString(R.string.onboarding_continue), v -> go(TRY));
     }
 

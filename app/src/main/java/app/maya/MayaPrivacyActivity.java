@@ -114,7 +114,7 @@ public class MayaPrivacyActivity extends Activity {
         String backend = Prefs.backend(this);
         boolean openCode = "opencode".equals(backend);
         String effective = Models.agentDefault(backend);
-        boolean blocked = OpenRouterSetup.refusalFor(OpenRouterSetup.on(this), backend, effective);
+        boolean blocked = OpenRouterSetup.on(this) && OpenRouterSetup.refusalFor(true, backend, effective);
         boolean modelEmpty = effective == null || effective.trim().isEmpty();
         // a model of another provider connected in OpenCode does not go to the person's OpenCode account
         boolean ownAccount = openCode && (Prefs.opencodeAccount(this) || Prefs.opencodeGo(this))
