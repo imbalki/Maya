@@ -241,22 +241,50 @@ public class Q1SafetyTest {
                     .add(ScreenWalk.Tree.edit(f[0], "", f[1], f[2], 16, 800, 1040, 900));
             assertFalse(f[1] + "/" + f[2], ScreenWalk.unsentWords(Collections.singletonList(win(page, "com.android.chrome")), soon));
         }
-        ScreenWalk.Tree bar = ScreenWalk.Tree.group(0, 0, W, H, ScreenWalk.Tree.edit("notes.example",
-                "com.android.chrome:id/url_bar", "", "uri", 100, 90, 900, 160));
+        String url = "com.android.chrome:id/url_bar";
+        ScreenWalk.Tree bar = ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.edit("notes.example", url, "", "uri", 100, 90, 900, 160));
         assertFalse("the browser's own address bar", ScreenWalk.unsentWords(
                 Collections.singletonList(win(bar, "com.android.chrome")), soon));
+        ScreenWalk.Tree inPage = ScreenWalk.Tree.webView(0, 80, W, H)
+                .add(ScreenWalk.Tree.edit("https://a.example", url, "", "uri", 100, 300, 900, 360));
+        assertTrue("a page can't call its box the address bar", ScreenWalk.unsentWords(
+                Collections.singletonList(win(inPage, "com.android.chrome")), soon));
+        for (String id : new String[]{"com.x:id/link", "com.x:id/url_bar", url, ""}) {
+            ScreenWalk.Tree app = ScreenWalk.Tree.group(0, 0, W, H,
+                    ScreenWalk.Tree.edit("https://a.example", id, "", "uri", 100, 300, 900, 360));
+            assertTrue("a link typed in an app: " + id, ScreenWalk.unsentWords(
+                    Collections.singletonList(win(app, "com.x")), soon));
+        }
+        assertTrue(SafetyNet.addressBar("com.sec.android.app.sbrowser", "com.sec.android.app.sbrowser:id/location_bar_edit_text"));
     }
 
     @Test
     public void okAndSubmitDoNotSayWhatTheyDo() {
-        for (String s : new String[]{"OK", "ok", "Done", "Go", "Submit", "Confirm", "Continue", "Yes", "Done \u2713",
+        for (String s : new String[]{"OK", "ok", "Done", "Go", "Submit", "Confirm", "Continue", "Next", "NEXT >", "Yes", "Share", "Comment", "Done \u2713",
                 "\u0920\u0940\u0915 \u0939\u0948", "\u0b9a\u0bb0\u0bbf"}) {
             assertTrue(s, ApprovalRules.vagueGo(s));
             assertTrue(s, ApprovalRules.vagueGo(java.util.Arrays.asList("Row", s)));
         }
-        for (String s : new String[]{null, "", "Next", "Back", "Cancel", "Search", "Add photo", "Done today", "Settings"}) {
+        for (String s : new String[]{null, "", "Back", "Cancel", "Search", "Add photo", "Save", "Done today", "Share location", "Settings"}) {
             assertFalse(String.valueOf(s), ApprovalRules.vagueGo(s));
         }
+        // the address step of a shop goes on; an id that says "close" or "checkout" on an ordinary page is no pass
+        ScreenDecision.Control next = ScreenDecision.control("Next", "", "button", false, false, false);
+        ScreenDecision.Control ok = ScreenDecision.control("OK", "com.x:id/close_checkout", "button", false, false, false);
+        assertFalse(ScreenDecision.shopNav(next, place(ScreenDecision.Place.ORDINARY)));
+        assertEquals(ScreenDecision.Outcome.NAV, ScreenDecision.decide(ok, place(ScreenDecision.Place.ORDINARY)));
+        assertFalse(ScreenDecision.shopNav(ok, place(ScreenDecision.Place.ORDINARY)));
+        assertFalse(ScreenDecision.shopNav(ok, null));
+        assertTrue(ScreenDecision.shopNav(ScreenDecision.control("Save address", "", "button", false, false, false),
+                place(ScreenDecision.Place.SHOP)));
+    }
+
+    private static ScreenDecision.Screen place(ScreenDecision.Place p) {
+        return new ScreenDecision.Screen("Page", "", "", "", false, true, false, false, false, false,
+                false, false, p, false, false, true, false,
+                false, false, false, false, false, false, false, false,
+                "", false, false, false);
     }
 
     @Test

@@ -296,11 +296,12 @@ public class SafetyNetTest {
         assertTrue("Enter uses oldNet", src.contains("oldNet(target, null, str(target.getPackageName())"));
         assertTrue("swipe uses oldNet", src.contains("oldNet(n, n, pkg,"));
         assertTrue("ordinary NAV continues to old net",
-                src.contains("if (payOut == ScreenDecision.Outcome.NAV && !nameless) return null;"));
+                src.contains("if (payOut == ScreenDecision.Outcome.NAV && !nameless && !vague) return null;"));
         assertTrue("a button with no name asks before NAV or ordinary lets it go",
                 src.contains("if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard("));
-        assertTrue("OK or Submit asks while words wait", src.contains("&& ApprovalRules.vagueGo(labels)\n                && wordsWait())")
-                || src.contains("&& ApprovalRules.vagueGo(labels)\r\n                && wordsWait())"));
+        assertTrue("OK, Next or Submit asks while words wait", src.contains("ApprovalRules.vagueGo(labels)")
+                && src.contains("&& !ScreenDecision.shopNav(ctl, scr) && wordsWait();")
+                && src.contains("if (vague && kind == ApprovalRules.Kind.OTHER) {"));
         assertTrue("ordinary GO continues to old net",
                 src.contains("return null; // ordinary: ask list, floor, risky words still run"));
         assertTrue("approved card is not asked twice", src.contains("return r == null ? \"\" : r;"));

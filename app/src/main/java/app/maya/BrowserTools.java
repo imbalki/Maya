@@ -267,8 +267,8 @@ final class BrowserTools {
         String to = web.to;
         // a button with no name, or just "OK", may send or post what is written, wherever it is on the page
         boolean sendLike = (t.optInt("unsent") > 0 && (t.optBoolean("nameless") || (ApprovalRules.vagueGo(label)
-                && ScreenDecision.decide(ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false),
-                page) != ScreenDecision.Outcome.NAV)))
+                && !ScreenDecision.shopNav(ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false),
+                page))))
                 || Guard.sendsText(label) || ScreenDecision.isSendLike(
                 ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false));
         boolean typed = web.countsAsTyped();

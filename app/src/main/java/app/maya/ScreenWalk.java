@@ -751,7 +751,8 @@ final class ScreenWalk {
                 if (n.editable()) {
                     String t = n.words() == null ? "" : n.words().trim();
                     String hint = n.hint() == null ? "" : n.hint().trim();
-                    if (!t.equals(hint) && SafetyNet.pressMaySend(t, n.desc(), n.viewId(), hint, n.inputType(), inPage)) return true;
+                    if (!t.equals(hint) && SafetyNet.pressMaySend(t, n.desc(), n.viewId(), hint, n.inputType(),
+                            n.pkg(), inPage)) return true;
                 }
                 for (int i = 0; i < n.childCount(); i++) {
                     N c = n.child(i);

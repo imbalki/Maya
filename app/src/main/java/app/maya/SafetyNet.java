@@ -393,15 +393,31 @@ final class SafetyNet {
         return !neverPostField(kind) || name.split("\\s+").length > 2;
     }
 
+    private static final Pattern CHROMIUM = Pattern.compile("com\\.android\\.chrome|com\\.chrome\\.(?:beta|dev|canary)|"
+            + "com\\.brave\\.browser|com\\.microsoft\\.emmx|com\\.vivaldi\\.browser");
+
+    /** The address bar of a browser Maya knows, by that app's own full id. A box in a web page can't be one. */
+    static boolean addressBar(String pkg, String viewId) {
+        if (pkg == null || viewId == null) return false;
+        String bar = CHROMIUM.matcher(pkg).matches() ? "url_bar"
+                : pkg.equals("com.sec.android.app.sbrowser") ? "location_bar_edit_text"
+                : pkg.equals("org.mozilla.firefox") ? "mozac_browser_toolbar_edit_url_view"
+                : pkg.equals("com.opera.browser") ? "url_field"
+                : pkg.equals("com.duckduckgo.mobile.android") ? "omnibarTextInput" : null;
+        return bar != null && viewId.equals(pkg + ":id/" + bar);
+    }
+
     /**
      * Could a button that doesn't say what it does send what is in this filled box? Unlike Enter, a button sends the
-     * whole form: a subject, a receiver, a number or a code counts too. Only a search box, a date and the browser's
-     * own address bar don't.
+     * whole form: a subject, a receiver, a link, a number or a code counts too. Only a search box, a date and a known
+     * browser's own address bar don't.
      */
-    static boolean pressMaySend(String typed, String desc, String viewId, String hint, String inputType, boolean inWebPage) {
+    static boolean pressMaySend(String typed, String desc, String viewId, String hint, String inputType, String pkg,
+                                boolean inWebPage) {
         if (typed == null || typed.trim().isEmpty()) return false;
+        if (!inWebPage && addressBar(pkg, viewId)) return false;
         String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
-        if (in.equals("datetime") || (in.equals("uri") && !inWebPage)) return false;
+        if (in.equals("datetime")) return false;
         if (ScreenDecision.namedMessage(viewId, (desc == null ? "" : desc) + " " + (hint == null ? "" : hint))) return true;
         return !postFieldKind(desc, viewId, hint, inputType).equals("search");
     }

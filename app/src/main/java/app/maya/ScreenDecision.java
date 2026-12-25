@@ -1618,6 +1618,14 @@ final class ScreenDecision {
     }
 
     /**
+     * A step that {@link #decide} lets go on a real shop or checkout screen (its address step). Elsewhere a button
+     * called "OK" isn't navigation just because its id says "close" or "checkout".
+     */
+    static boolean shopNav(Control c, Screen s) {
+        return s != null && (s.place == Place.SHOP || s.place == Place.PAYING) && decide(c, s) == Outcome.NAV;
+    }
+
+    /**
      * Tapping a real empty text field on an ordinary page. Cursor only: not UNSEEN.
      * Empty means no text, or the text equals its own hint while the hint is showing.
      * Needs a real text-input class, editable, no button/link role, no action word, and a

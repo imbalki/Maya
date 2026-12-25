@@ -4490,7 +4490,10 @@ final class Tools {
         // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
         // A button with no name may send or post what is written on the screen, wherever the button is
         boolean nameless = !enter && !SafetyNet.mayaApp(pkg) && namelessMaySend(target, hit);
-        if (payOut == ScreenDecision.Outcome.NAV && !nameless) return null;
+        // "OK", "Next" or "Submit" doesn't say either that it sends what is written
+        boolean vague = !enter && !nameless && !SafetyNet.mayaApp(pkg) && ApprovalRules.vagueGo(labels)
+                && !ScreenDecision.shopNav(ctl, scr) && wordsWait();
+        if (payOut == ScreenDecision.Outcome.NAV && !nameless && !vague) return null;
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
@@ -4498,9 +4501,7 @@ final class Tools {
                 target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
         if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, composerCardDraft(scr, target));
-        // "OK" or "Submit" doesn't say either that it sends what is written
-        if (!enter && kind == ApprovalRules.Kind.OTHER && !SafetyNet.mayaApp(pkg) && ApprovalRules.vagueGo(labels)
-                && wordsWait()) {
+        if (vague && kind == ApprovalRules.Kind.OTHER) {
             String label = Guard.buttonLabel(target);
             return namelessCard(label == null ? labels.get(0) : label, composerCardDraft(scr, target));
         }
