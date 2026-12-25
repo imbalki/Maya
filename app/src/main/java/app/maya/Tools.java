@@ -939,7 +939,9 @@ final class Tools {
         }
         String cmd = a.getString("command").trim();
         if (cmd.isEmpty()) return "Give the command.";
-        if (cmd.length() > 4000) return "That command is too long (4,000 characters at most). Put a script in a file under /sdcard and run that.";
+        if (cmd.length() > 4000) {
+            return "That command is too long (4,000 characters at most). Write a shorter command out plainly.";
+        }
         String refused = SafetyMode.shellRefusal(cmd, BuildInfo.class.getPackage().getName());
         if (refused != null) return refused;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));

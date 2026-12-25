@@ -317,4 +317,74 @@ public class SafetyModeTest {
         assertNull(ordinary);
         assertFalse(SafetyMode.browserMustAsk(ordinary, true, false, false, false));
     }
+
+    @Test
+    public void phoneCommandReaderRefusesHiddenAndKeepsOrdinaryOnTheCard() {
+        String[] hidden = {
+                "in$@put tap 1 2",
+                "/system/bin/inp?t tap 1 2",
+                "in\\\nput tap 1 2",
+                "alias i=input; i tap 1 2",
+                "toybox in$@put tap 1 2",
+                "printf x | sh",
+                "sh -c \"$CMD\"",
+                "sh /sdcard/run",
+                "source /sdcard/run",
+                ". /sdcard/run",
+                "eval input tap 1 2",
+                "exec input tap 1 2",
+                "input `echo tap`",
+                "input $(echo tap 1 2)",
+                "cat <<EOF\ninput tap 1 2\nEOF",
+                "function f { input tap 1 2; }; f",
+                "python -c 'print(1)'",
+                "perl -e '1'",
+                "awk 'BEGIN{system(\"ls\")}'",
+                "xargs input",
+                "env input tap 1 2",
+                "nohup input tap 1 2",
+                "bash -c 'input tap 1 2'",
+                "busybox sh -c 'ls'",
+                "toybox sh -c 'ls'",
+                "./payload",
+                "/sdcard/run"
+        };
+        for (String c : hidden) {
+            String r = SafetyMode.shellRefusal(c, "app.maya");
+            assertNotNull("expected refusal for: " + c, r);
+            assertTrue("refusal must start like the others: " + r, r.startsWith("BLOCKED:"));
+            assertTrue(r, r.contains("Write the command out plainly"));
+            assertNotNull(SafetyMode.computerAdbRefusal("adb shell " + c, "app.maya"));
+        }
+        String[] ordinary = {
+                "ls",
+                "ls -la /sdcard",
+                "getprop",
+                "dumpsys battery",
+                "ls \"/sdcard/My Files\"",
+                "cat /sdcard/notes.txt",
+                "am start -n com.example.notes/.MainActivity",
+                "echo hello world",
+                "pm list packages",
+                "settings get global airplane_mode_on",
+                "logcat -d",
+                "date",
+                "pwd",
+                "id",
+                "uname -a",
+                "df",
+                "ls /sdcard/*.txt",
+                "true"
+        };
+        assertTrue("need ≥15 ordinary commands that still reach the card", ordinary.length >= 15);
+        for (String c : ordinary) {
+            assertNull("ordinary must still reach the card: " + c, SafetyMode.shellRefusal(c, "app.maya"));
+            assertNull(SafetyMode.computerAdbRefusal("adb shell " + c, "app.maya"));
+        }
+        assertTrue(SafetyMode.shellAlwaysAsks());
+        assertNotNull(SafetyMode.computerAdbRefusal("bash -c 'adb shell input tap 1 2'", "app.maya"));
+        String tooLong = new String(new char[40]).replace('\0', 'x');
+        // Tools itself refuses a 4,000+ character line; the reader still has to refuse a hidden one.
+        assertNotNull(SafetyMode.shellRefusal("eval " + tooLong, "app.maya"));
+    }
 }
