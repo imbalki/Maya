@@ -2576,7 +2576,8 @@ final class Tools {
         boolean lookingUp = enter && Guard.searchField(n) && !inWeb(n) && !Guard.browser(svc, pkg);
         boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
         boolean browser = Guard.browser(svc, pkg) || inWeb(n);
-        ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp);
+        ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp,
+                n.isEditable(), ScreenWalk.inputTypeName(n.getInputType()));
         ScreenDecision.Screen scr = screenFor(n, ctl, shop);
         String people = "", draft = "", posted = "";
         String who = titleOnScreen();
@@ -2791,8 +2792,7 @@ final class Tools {
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
-        AccessibilityNodeInfo field = findFocusedInput();
-        CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
+        String draft = focusedDraft();
         String what = "Tap “" + (label == null ? "this" : label) + "”";
         java.util.function.Function<String, String> card = in -> tapCard(label, in);
         // Ordinary (OTHER/NAV): still the person's ask list, Guard.floor and risky words.
@@ -2960,11 +2960,24 @@ final class Tools {
 
     /** Typed text in the focused field, or null. Used so a public-post card can show what will be posted. */
     private String focusedDraft() {
-        AccessibilityNodeInfo field = findFocusedInput();
-        CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
-        if (draft == null) return null;
-        String s = draft.toString().trim();
-        return s.isEmpty() ? null : s;
+        return fieldText(findFocusedInput());
+    }
+
+    /**
+     * Visible typed words, never the hint. Chrome web textareas often keep isShowingHintText after
+     * a paste while getText already holds the body: only drop the text when it equals the hint.
+     */
+    private static String fieldText(AccessibilityNodeInfo field) {
+        if (field == null) return null;
+        CharSequence t = field.getText();
+        if (t == null) return null;
+        String s = t.toString().trim();
+        if (s.isEmpty()) return null;
+        if (field.isShowingHintText()) {
+            CharSequence h = field.getHintText();
+            if (h != null && s.equals(h.toString().trim())) return null;
+        }
+        return s;
     }
 
     private static ApprovalRules.Kind keptKind(SafetyMode.Kept kept) {
@@ -3201,9 +3214,14 @@ final class Tools {
         return target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
     }
 
-    /** The focused text field, or the only visible text field when nothing has focus. */
+    /**
+     * The focused text field, or the only visible text field when nothing has focus.
+     * Chrome web textareas often report FOCUS_INPUT without isEditable(); that focused
+     * node is still the box (the public-post card is shown before Post is tapped).
+     */
     private AccessibilityNodeInfo findFocusedInput() {
         List<AccessibilityNodeInfo> editable = new ArrayList<>();
+        AccessibilityNodeInfo focused = null;
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
                     || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
@@ -3211,8 +3229,10 @@ final class Tools {
             if (root == null) continue;
             AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
             if (f != null && f.isEditable()) return f;
+            if (f != null && focused == null) focused = f;
             collectEditable(root, editable);
         }
+        if (focused != null) return focused;
         return editable.size() == 1 ? editable.get(0) : null;
     }
 
@@ -3425,7 +3445,8 @@ final class Tools {
             boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
             boolean slider = sliderNode(n) || isSliderControl(n);
             boolean browser = Guard.browser(svc, pkg) || inWeb(n);
-            ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, false, slider, false);
+            ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, false, slider, false,
+                    n.isEditable(), ScreenWalk.inputTypeName(n.getInputType()));
             ScreenDecision.Screen scr;
             if (ScreenDecision.needsScreen(ctl, shop, browser)) {
                 if (walk == null) walk = collectWalk(n);
@@ -4251,7 +4272,8 @@ final class Tools {
         boolean slider = !enter && isSliderControl(target);
         boolean lookingUp = enter && Guard.searchField(target) && !inWeb(target) && !Guard.browser(svc, pkg);
         boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
-        ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, enter, slider, lookingUp);
+        ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, enter, slider, lookingUp,
+                target.isEditable(), ScreenWalk.inputTypeName(target.getInputType()));
         ScreenDecision.Screen scr = screenFor(target, ctl, shop);
         ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
@@ -4454,18 +4476,28 @@ final class Tools {
     }
 
     private Walk collectWalk(AccessibilityNodeInfo around) {
-        return collectWalk(around, System.nanoTime() + ScreenDecision.WALK_BUDGET_NS);
-    }
-
-    private Walk collectWalk(AccessibilityNodeInfo around, long deadlineNs) {
         int screenH = 0, screenW = 0;
         try {
             screenH = svc.getResources().getDisplayMetrics().heightPixels;
             screenW = svc.getResources().getDisplayMetrics().widthPixels;
         } catch (Exception ignored) {
         }
-        ScreenWalk.Walk sw = ScreenWalk.collect(wrapWindows(windows()),
-                around == null ? null : new A11yN(around), screenW, screenH, deadlineNs);
+        long start = System.nanoTime();
+        long firstDeadline = start + ScreenDecision.WALK_BUDGET_NS;
+        long totalDeadline = start + ScreenDecision.READ_BUDGET_NS;
+        try {
+            android.os.Looper main = android.os.Looper.getMainLooper();
+            if (main != null && android.os.Looper.myLooper() == main) {
+                totalDeadline = firstDeadline;
+            }
+        } catch (Throwable ignored) {
+        }
+        final AccessibilityNodeInfo aroundNode = around;
+        ScreenWalk.Walk sw = ScreenWalk.collectRetrying(
+                () -> wrapWindows(windows()),
+                aroundNode == null ? null : new A11yN(aroundNode),
+                screenW, screenH, firstDeadline, totalDeadline,
+                () -> Thread.currentThread().isInterrupted() || stoppedNow() != null);
         Walk w = new Walk();
         w.snippets.addAll(sw.snippets);
         w.edits.addAll(sw.edits);
@@ -4473,7 +4505,7 @@ final class Tools {
         w.overtime = sw.overtime;
         w.visits = sw.visits;
         w.deadlineNs = sw.deadlineNs;
-        if (w.overtime) WAITED.set(true);
+        if (w.overtime || sw.retried) WAITED.set(true);
         return w;
     }
 

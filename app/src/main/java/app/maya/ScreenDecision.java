@@ -44,8 +44,10 @@ final class ScreenDecision {
     static final int CALLS_PER_NODE = 7;
     /** Extra {@code getBoundsInScreen} when ranking around-control and bottom. */
     static final int CALLS_BOUNDS = 1;
-    /** Stop the walk if it runs longer than this (80 ms). */
+    /** Stop the first walk if it runs longer than this (80 ms). */
     static final long WALK_BUDGET_NS = 80_000_000L;
+    /** After an overtime first walk, finish the same read with this total budget (~1.5 s). */
+    static final long READ_BUDGET_NS = 1_500_000_000L;
 
     /** Dialogs, then the control's neighbourhood, then the bottom of the screen, then the rest. */
     static final int BAND_DIALOG = 0, BAND_AROUND = 1, BAND_BOTTOM = 2, BAND_REST = 3;
@@ -103,6 +105,26 @@ final class ScreenDecision {
         if (isInstallerPkg(pkg) || isPermissionPkg(pkg) || isPowerPkg(pkg)) return true;
         if (isSystemUiPkg(pkg) && (focused || active) && h >= screenH / 6) return true;
         return focused || active;
+    }
+
+    /**
+     * Status bar, navigation bar, keyboard, and Maya's own bubble can never hold a deciding
+     * word of the page. They must not make a walk unread. A real dialog or sheet still can.
+     */
+    static boolean chromeWindow(int type, String windowPkg, int left, int top, int right, int bottom,
+                                int screenW, int screenH) {
+        if (type == WIN_INPUT_METHOD || type == WIN_A11Y_OVERLAY) return true;
+        String pkg = windowPkg == null ? "" : windowPkg.trim().toLowerCase(Locale.ROOT);
+        if (pkg.equals("app.maya") || pkg.startsWith("app.maya.")) return true;
+        if (screenW <= 0) screenW = 1080;
+        if (screenH <= 0) screenH = 1920;
+        int w = Math.max(0, right - left);
+        int h = Math.max(0, bottom - top);
+        if (type == WIN_SYSTEM) {
+            if (isStatusBar(top, h, w, screenW, screenH)) return true;
+            if (isNavigationBar(bottom, h, w, screenW, screenH)) return true;
+        }
+        return false;
     }
 
     private static boolean isStatusBar(int top, int h, int w, int screenW, int screenH) {
@@ -311,15 +333,21 @@ final class ScreenDecision {
 
     static final class Control {
         final String words, id, type;
-        final boolean slider, search, enter;
+        final boolean slider, search, enter, editable;
 
         Control(String words, String id, String type, boolean slider, boolean search, boolean enter) {
+            this(words, id, type, slider, search, enter, false);
+        }
+
+        Control(String words, String id, String type, boolean slider, boolean search, boolean enter,
+                boolean editable) {
             this.words = words == null ? "" : words.trim();
             this.id = id == null ? "" : id;
             this.type = type == null ? "" : type;
             this.slider = slider;
             this.search = search;
             this.enter = enter;
+            this.editable = editable;
         }
 
         boolean noLabel() {
@@ -622,10 +650,25 @@ final class ScreenDecision {
     }
 
     static Control control(String words, String id, String type, boolean slider, boolean search, boolean enter) {
-        return new Control(words, id, type, slider, search, enter);
+        return new Control(words, id, type, slider, search, enter, false);
+    }
+
+    static Control control(String words, String id, String type, boolean slider, boolean search, boolean enter,
+                           boolean editable) {
+        return new Control(words, id, type, slider, search, enter, editable);
     }
 
     static Control control(List<String> labels, String id, boolean enter, boolean slider, boolean search) {
+        return control(labels, id, enter, slider, search, false, "");
+    }
+
+    static Control control(List<String> labels, String id, boolean enter, boolean slider, boolean search,
+                           boolean editable) {
+        return control(labels, id, enter, slider, search, editable, "");
+    }
+
+    static Control control(List<String> labels, String id, boolean enter, boolean slider, boolean search,
+                           boolean editable, String inputType) {
         StringBuilder b = new StringBuilder();
         if (labels != null) {
             for (String l : labels) {
@@ -634,8 +677,11 @@ final class ScreenDecision {
                 b.append(l.trim());
             }
         }
-        String type = enter ? "enter" : slider ? "slider" : "button";
-        return control(b.toString(), id, type, slider, search, enter);
+        String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
+        String type = enter ? "enter" : slider ? "slider"
+                : "password".equals(in) ? "password"
+                : (editable ? "edit" : "button");
+        return control(b.toString(), id, type, slider, search, enter, editable);
     }
 
     /**
@@ -1430,6 +1476,11 @@ final class ScreenDecision {
             return Outcome.PERSON;
         }
         if (unread && s.browserPage) {
+            // A real empty text box on an ordinary page only puts the cursor there.
+            // Money apps, paying/shop places, card/PIN/UPI/password, and anything not
+            // truly editable keep today's unread answer. A page that fakes isEditable
+            // is treated as a field, so the fake gets this exemption.
+            if (emptyOrdinaryField(c, s)) return Outcome.SILENT;
             if (commit || c.noLabel() || c.enter) {
                 return seenPay(s) ? Outcome.PERSON : Outcome.UNSEEN;
             }
@@ -1457,6 +1508,25 @@ final class ScreenDecision {
         if (s.messaging && (commit || unknown) && s.amountOnScreen && !s.hasMessageBox) return Outcome.PERSON;
         if (isNav(c)) return Outcome.NAV;
         return Outcome.SILENT;
+    }
+
+    /**
+     * Tapping a real empty text field on an ordinary page. Cursor only: not UNSEEN.
+     * {@code isEditable()} is the rule a fake editable also receives.
+     */
+    static boolean emptyOrdinaryField(Control c, Screen s) {
+        if (c == null || s == null || !c.editable) return false;
+        if (c.enter || c.slider) return false;
+        if (s.shopOrPayApp || s.place == Place.PAYING || s.place == Place.SHOP) return false;
+        return !secretField(c);
+    }
+
+    /** Card, PIN, UPI, password: keep today's unread answer even on an ordinary page. */
+    static boolean secretField(Control c) {
+        if (c == null) return false;
+        if ("password".equalsIgnoreCase(c.type)) return true;
+        String blob = ((c.words == null ? "" : c.words) + " " + idLastSegment(c.id)).replace('_', ' ');
+        return PAYMENT_FIELD.matcher(blob).find() || UPI_PIN_FIELD.matcher(blob).find();
     }
 
     /** A total, price beside the button, or payment sign that was seen is a payment, never UNSEEN. */

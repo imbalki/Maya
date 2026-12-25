@@ -71,6 +71,23 @@ final class ScreenWalk {
         boolean overtime;
         int visits;
         long deadlineNs;
+        /** overtime, no_root, empty_dialog, max_visit, no_app, no_windows. First cause only. */
+        String cutCause;
+        /** Accessibility window type of the first cut, else 0. Never a package name. */
+        int cutWinType;
+        /** True when this walk is the second pass after overtime or a cold root. */
+        boolean retried;
+        StopCheck stop;
+    }
+
+    /** Fresh windows on each call so a retry can pick up a root that was null. */
+    interface WindowSource {
+        List<Win> windows();
+    }
+
+    /** Stop during a long read: the Sessions tab or Thread interrupt. */
+    interface StopCheck {
+        boolean stopped();
     }
 
     /**
@@ -249,8 +266,14 @@ final class ScreenWalk {
     }
 
     static Walk collect(List<Win> windows, N around, int screenW, int screenH, long deadlineNs) {
+        return collect(windows, around, screenW, screenH, deadlineNs, null);
+    }
+
+    static Walk collect(List<Win> windows, N around, int screenW, int screenH, long deadlineNs, StopCheck stop) {
+        long started = System.nanoTime();
         Walk w = new Walk();
         w.deadlineNs = deadlineNs;
+        w.stop = stop;
         int cx = 0, cy = 0;
         String controlPkg = "";
         if (around != null) {
@@ -259,7 +282,8 @@ final class ScreenWalk {
             controlPkg = around.pkg() == null ? "" : around.pkg();
         }
         if (windows == null) {
-            w.partMissing = true;
+            cut(w, "no_windows", 0);
+            logCut(w, started);
             return w;
         }
         int usableH = ScreenDecision.usableScreenH(screenH, imeTop(windows, screenH));
@@ -267,24 +291,26 @@ final class ScreenWalk {
             if (overtime(w)) break;
             Win win = windows.get(i);
             if (win == null) continue;
+            if (chromeWindow(win, screenW, screenH)) continue;
             if (!ScreenDecision.countsAsDialog(win.type, win.pkg, win.l, win.t, win.r, win.b,
                     win.focused, win.active, controlPkg, cx, cy, screenW, screenH)) continue;
             if (win.root == null) {
-                w.partMissing = true;
+                cut(w, "no_root", win.type);
                 continue;
             }
             if (isMaya(win.root)) continue;
             int before = w.snippets.size();
             collectSnippets(win.root, w, 0, ScreenDecision.BAND_DIALOG, around, usableH, false);
-            if (w.snippets.size() == before) w.partMissing = true;
+            if (w.snippets.size() == before && !w.overtime) cut(w, "empty_dialog", win.type);
         }
         boolean sawApp = false;
         for (int i = 0; i < windows.size(); i++) {
             if (overtime(w)) break;
             Win win = windows.get(i);
             if (win == null || win.type != ScreenDecision.WIN_APPLICATION) continue;
+            if (chromeWindow(win, screenW, screenH)) continue;
             if (win.root == null) {
-                w.partMissing = true;
+                cut(w, "no_root", win.type);
                 continue;
             }
             if (isMaya(win.root)) continue;
@@ -296,12 +322,63 @@ final class ScreenWalk {
                 if (overtime(w)) break;
                 Win win = windows.get(i);
                 if (win == null || win.type != ScreenDecision.WIN_APPLICATION) continue;
-                if (win.root == null || isMaya(win.root)) continue;
+                if (chromeWindow(win, screenW, screenH) || win.root == null || isMaya(win.root)) continue;
                 collectSnippets(win.root, w, 0, -3, around, usableH, false);
             }
         }
-        if (!sawApp && !w.partMissing) w.partMissing = true;
+        if (!sawApp && !w.partMissing) cut(w, "no_app", ScreenDecision.WIN_APPLICATION);
+        logCut(w, started);
         return w;
+    }
+
+    /**
+     * One place taps, swipes, routines, gestures and Enter share. A timed-out (or cold-root)
+     * first walk is read again with the remaining total budget before answering unread.
+     * Longer read makes the answer better, never looser: only a still-incomplete read is unread.
+     * Stop still works. Callers must not run this on the main thread.
+     */
+    static Walk collectRetrying(WindowSource src, N around, int screenW, int screenH,
+                                long firstDeadlineNs, long totalDeadlineNs, StopCheck stop) {
+        List<Win> first = src == null ? null : src.windows();
+        Walk w = collect(first, around, screenW, screenH, firstDeadlineNs, stop);
+        if (!shouldRetry(w)) return w;
+        if (stopped(stop)) return w;
+        List<Win> again = src == null ? first : src.windows();
+        Walk w2 = collect(again, around, screenW, screenH, totalDeadlineNs, stop);
+        w2.retried = true;
+        return w2;
+    }
+
+    static boolean shouldRetry(Walk w) {
+        if (w == null || !w.partMissing) return false;
+        if (w.overtime) return true;
+        return "no_root".equals(w.cutCause) || "no_windows".equals(w.cutCause);
+    }
+
+    private static boolean chromeWindow(Win win, int screenW, int screenH) {
+        if (win == null) return false;
+        if (isMaya(win.root)) return true;
+        return ScreenDecision.chromeWindow(win.type, win.pkg, win.l, win.t, win.r, win.b, screenW, screenH);
+    }
+
+    private static void cut(Walk w, String cause, int winType) {
+        w.partMissing = true;
+        if (w.cutCause == null) {
+            w.cutCause = cause;
+            w.cutWinType = winType;
+        }
+    }
+
+    /**
+     * QA log of a cut-short read. Cause, milliseconds, nodes visited, window type.
+     * Never page text, labels, addresses, or package names.
+     */
+    static void logCut(Walk w, long startedNs) {
+        if (w == null || !w.partMissing) return;
+        long ms = Math.max(0L, (System.nanoTime() - startedNs) / 1_000_000L);
+        String cause = w.cutCause == null ? (w.overtime ? "overtime" : "unread") : w.cutCause;
+        android.util.Log.i("Maya", "walk cut cause=" + cause + " ms=" + ms + " visits=" + w.visits
+                + " winType=" + w.cutWinType);
     }
 
     private static boolean isMaya(N n) {
@@ -311,12 +388,27 @@ final class ScreenWalk {
     }
 
     static boolean overtime(Walk w) {
+        if (w == null) return false;
+        if (stopped(w.stop) || Thread.currentThread().isInterrupted()) {
+            w.overtime = true;
+            cut(w, "overtime", w.cutWinType);
+            return true;
+        }
         if (w.deadlineNs > 0 && System.nanoTime() >= w.deadlineNs) {
             w.overtime = true;
-            w.partMissing = true;
+            cut(w, "overtime", w.cutWinType);
             return true;
         }
         return w.overtime;
+    }
+
+    private static boolean stopped(StopCheck stop) {
+        if (stop == null) return false;
+        try {
+            return stop.stopped();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     static void collectSnippets(N node, Walk w, int depth, int forceBand, N around, int screenH,
@@ -324,7 +416,7 @@ final class ScreenWalk {
         if (node == null) return;
         if (overtime(w)) return;
         if (w.visits >= ScreenDecision.MAX_VISIT) {
-            w.partMissing = true;
+            cut(w, "max_visit", w.cutWinType);
             return;
         }
         w.visits++;
@@ -352,7 +444,7 @@ final class ScreenWalk {
         if (depth > ScreenDecision.MAX_DEPTH) return;
         for (int i = 0; i < node.childCount(); i++) {
             if (overtime(w) || w.visits >= ScreenDecision.MAX_VISIT) {
-                w.partMissing = true;
+                if (w.visits >= ScreenDecision.MAX_VISIT && !w.overtime) cut(w, "max_visit", w.cutWinType);
                 return;
             }
             collectSnippets(node.child(i), w, depth + 1, forceBand, around, screenH, sheetHere);
@@ -550,7 +642,8 @@ final class ScreenWalk {
         List<String> labels = new ArrayList<>();
         String lw = nodeWords(hit);
         if (!lw.isEmpty()) labels.add(lw);
-        ScreenDecision.Control ctl = ScreenDecision.control(labels, hit.viewId(), false, false, false);
+        ScreenDecision.Control ctl = ScreenDecision.control(labels, hit.viewId(), false, false, false,
+                hit.editable(), hit.inputType());
         boolean mail = ScreenDecision.hasMailFields(w.edits);
         int usableH = ScreenDecision.usableScreenH(screenH, imeTop(windows, screenH));
         ScreenDecision.Scene scene = ScreenDecision.sceneOf(ctl, hit.l(), hit.t(), hit.r(), hit.b(),

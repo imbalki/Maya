@@ -249,7 +249,9 @@ public class SafetyNetTest {
                 false, false, ScreenDecision.Place.ORDINARY, false, false, true, false,
                 false, true, true, false, false, false, false, false,
                 "", true, true, false);
-        assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, "hello test"));
+        assertEquals("focus is still in the box when the card is shown", "hello test",
+                SafetyNet.cardDraft(unread, "hello test"));
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, null));
         ScreenDecision.Screen one = new ScreenDecision.Screen("Feed", "", "", "", false, true, false, false, false, false,
                 false, false, ScreenDecision.Place.ORDINARY, false, false, true, false,
                 false, true, true, false, false, false, false, false,

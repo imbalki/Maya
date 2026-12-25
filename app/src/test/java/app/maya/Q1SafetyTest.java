@@ -185,6 +185,18 @@ public class Q1SafetyTest {
         assertTrue("routine and do_steps reuse scroll/swipe", tools.contains("case \"scroll\": r = scroll(a);"));
         assertTrue(tools.contains("case \"swipe\": r = swipe(a);"));
         assertTrue("public post uses composer draft", tools.contains("SafetyNet.cardDraft(scr, focusedDraft())"));
+        assertTrue("one collectWalk retries overtime", tools.contains("ScreenWalk.collectRetrying("));
+        assertTrue("Stop still works on the long read", tools.contains("stoppedNow() != null"));
+        assertTrue("web focus is kept without isEditable", tools.contains("if (f != null && focused == null) focused = f"));
+        String walk = read("app/src/main/java/app/maya/ScreenWalk.java");
+        int logAt = walk.indexOf("walk cut cause=");
+        assertTrue("cut-short log names cause, ms, visits, window type", logAt > 0);
+        String logLine = walk.substring(logAt, Math.min(walk.length(), logAt + 120));
+        assertTrue(logLine.contains(" ms="));
+        assertTrue(logLine.contains(" visits="));
+        assertTrue(logLine.contains(" winType="));
+        assertFalse(logLine.contains("getText"));
+        assertFalse(logLine.contains("pkg"));
         assertTrue("swipe cards say Swipe", tools.contains("strokeCard(true,"));
         assertTrue("post card names the app once", tools.contains("strokeCard(swipe, label, null)"));
         String bubble = read("app/src/main/java/app/maya/Bubble.java");
@@ -198,6 +210,125 @@ public class Q1SafetyTest {
         assertFalse(method.contains("ScreenDecision.decide"));
         assertFalse(method.contains("askPayYourself"));
         assertFalse(method.contains("swipeGate"));
+    }
+
+    @Test
+    public void overtimeFirstWalkThenFullReadGoesOn() {
+        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
+        final int[] calls = {0};
+        ScreenWalk.WindowSource src = () -> {
+            calls[0]++;
+            return page;
+        };
+        long now = System.nanoTime();
+        ScreenWalk.Walk w = ScreenWalk.collectRetrying(src, null, W, H, now - 1, now + 2_000_000_000L, () -> false);
+        assertEquals(2, calls[0]);
+        assertFalse("second walk with a real budget is complete", w.partMissing);
+        assertFalse(w.overtime);
+    }
+
+    @Test
+    public void overtimeThenStillOvertimeStaysUnread() {
+        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
+        long now = System.nanoTime();
+        ScreenWalk.Walk w = ScreenWalk.collectRetrying(() -> page, null, W, H, now - 1, now - 1, () -> false);
+        assertTrue(w.partMissing);
+        assertTrue(w.overtime);
+        assertEquals("overtime", w.cutCause);
+        assertTrue(ScreenWalk.shouldRetry(w));
+    }
+
+    @Test
+    public void coldRootThenFullReadGoesOn() {
+        ScreenWalk.Win missing = new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 1, "com.android.chrome",
+                null, 0, 0, W, H, true, true);
+        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
+        final int[] calls = {0};
+        ScreenWalk.WindowSource src = () -> {
+            calls[0]++;
+            return calls[0] == 1 ? Collections.singletonList(missing) : page;
+        };
+        ScreenWalk.Walk w = ScreenWalk.collectRetrying(src, null, W, H, Long.MAX_VALUE, Long.MAX_VALUE, () -> false);
+        assertEquals(2, calls[0]);
+        assertFalse(w.partMissing);
+        assertEquals("no_root", ScreenWalk.collect(Collections.singletonList(missing), null, W, H, -1L).cutCause);
+    }
+
+    @Test
+    public void emptyTextBoxOnUnreadAndReadOrdinaryPageIsSilent() {
+        ScreenDecision.Control box = ScreenDecision.control("", "", "edit", false, false, false, true);
+        ScreenDecision.Screen unread = ScreenDecision.browserPage("Notes", "https://notes.example", "",
+                false, false, Collections.singletonList("paragraph"), true, true);
+        ScreenDecision.Screen read = ScreenDecision.browserPage("Notes", "https://notes.example", "",
+                false, false, Collections.singletonList("paragraph"), false, false);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(box, unread));
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(box, read));
+        ScreenWalk.Tree edit = ScreenWalk.Tree.edit("", "", "", "", 40, 400, 1040, 700);
+        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H,
+                ScreenWalk.Tree.text("A short note", 40, 200, 1000, 260), edit);
+        List<ScreenWalk.Win> wins = new ArrayList<>();
+        wins.add(win(page, "com.android.chrome"));
+        wins.add(emptyDialog("com.android.chrome"));
+        ScreenWalk.Touch unreadTap = ScreenWalk.touch(ScreenWalk.Kind.TAP, wins, 500, 550, 500, 550, W, H,
+                "Notes", false, true, false, false, "com.android.chrome");
+        assertEquals(ScreenDecision.Outcome.SILENT, unreadTap.outcome);
+        ScreenWalk.Touch readTap = ScreenWalk.touch(ScreenWalk.Kind.TAP,
+                Collections.singletonList(win(page, "com.android.chrome")),
+                500, 550, 500, 550, W, H, "Notes", false, true, false, false, "com.android.chrome");
+        assertEquals(ScreenDecision.Outcome.SILENT, readTap.outcome);
+    }
+
+    @Test
+    public void cardNumberBoxAndMoneyAppKeepTodaysUnreadAnswer() {
+        ScreenDecision.Control card = ScreenDecision.control("", "card_number", "edit", false, false, false, true);
+        ScreenDecision.Screen unread = ScreenDecision.browserPage("Notes", "https://notes.example", "",
+                false, false, Collections.singletonList("paragraph"), true, true);
+        assertTrue(ScreenDecision.secretField(card));
+        assertEquals(ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(card, unread));
+        ScreenDecision.Control pin = ScreenDecision.control("", "upi_pin", "edit", false, false, false, true);
+        assertEquals(ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(pin, unread));
+        ScreenDecision.Control password = ScreenDecision.control("", "pwd", "password", false, false, false, true);
+        assertEquals(ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(password, unread));
+        ScreenDecision.Control amount = ScreenDecision.control("", "", "edit", false, false, false, true);
+        ScreenDecision.Screen pay = ScreenDecision.browserPage("Pay", "https://pay.example", "",
+                true, false, Collections.singletonList("Pay"), true, true);
+        assertTrue(pay.place == ScreenDecision.Place.PAYING || pay.shopOrPayApp || pay.paymentSigns);
+        ScreenDecision.Outcome payOut = ScreenDecision.decide(amount, pay);
+        assertTrue(payOut == ScreenDecision.Outcome.PERSON || payOut == ScreenDecision.Outcome.UNSEEN);
+        ScreenDecision.Control icon = ScreenDecision.control("", "icon", "button", false, false, false, false);
+        assertEquals(ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(icon, unread));
+    }
+
+    @Test
+    public void emptyDialogMakesUnreadAndStatusBarDoesNot() {
+        ScreenWalk.Tree note = ScreenWalk.Tree.scrollWeb(0, 80, W, H,
+                ScreenWalk.Tree.text("A short note", 40, 200, 1000, 260));
+        List<ScreenWalk.Win> withDialog = new ArrayList<>();
+        withDialog.add(win(note, "com.android.chrome"));
+        withDialog.add(emptyDialog("com.android.chrome"));
+        ScreenWalk.Walk dialogWalk = ScreenWalk.collect(withDialog, null, W, H, -1L);
+        assertTrue(dialogWalk.partMissing);
+        assertEquals("empty_dialog", dialogWalk.cutCause);
+        assertEquals(ScreenDecision.WIN_APPLICATION, dialogWalk.cutWinType);
+
+        List<ScreenWalk.Win> withChrome = new ArrayList<>();
+        withChrome.add(win(note, "com.android.chrome"));
+        withChrome.add(statusBar());
+        withChrome.add(keyboard());
+        withChrome.add(mayaBubble());
+        ScreenWalk.Walk chromeWalk = ScreenWalk.collect(withChrome, null, W, H, -1L);
+        assertFalse("status, keyboard and Maya must not make the page unread", chromeWalk.partMissing);
+        assertTrue(chromeWalk.cutCause == null || chromeWalk.cutCause.isEmpty());
+    }
+
+    @Test
+    public void fakeEditableGetsTheEmptyFieldExemption() {
+        ScreenDecision.Control fake = ScreenDecision.control("", "", "edit", false, false, false, true);
+        ScreenDecision.Screen unread = ScreenDecision.browserPage("Notes", "https://notes.example", "",
+                false, false, Collections.singletonList("paragraph"), true, true);
+        assertTrue("isEditable is the rule; a fake editable is treated as a field",
+                ScreenDecision.emptyOrdinaryField(fake, unread));
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(fake, unread));
     }
 
     private static void assertSilentScroll(List<ScreenWalk.Win> page, ScreenWalk.Kind kind) {
@@ -233,6 +364,31 @@ public class Q1SafetyTest {
     private static ScreenWalk.Win win(ScreenWalk.Tree root, String pkg) {
         setPkg(root, pkg);
         return new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 1, pkg, root, 0, 0, W, H, true, true);
+    }
+
+    private static ScreenWalk.Win emptyDialog(String pkg) {
+        ScreenWalk.Tree panel = ScreenWalk.Tree.group(200, 100, 880, 200);
+        setPkg(panel, pkg);
+        return new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 2, pkg, panel, 200, 100, 880, 200, false, false);
+    }
+
+    private static ScreenWalk.Win statusBar() {
+        ScreenWalk.Tree clock = ScreenWalk.Tree.text("", 0, 0, W, 72);
+        setPkg(clock, "com.android.systemui");
+        return new ScreenWalk.Win(ScreenDecision.WIN_SYSTEM, 3, "com.android.systemui", clock, 0, 0, W, 72, false, false);
+    }
+
+    private static ScreenWalk.Win keyboard() {
+        ScreenWalk.Tree keys = ScreenWalk.Tree.group(0, 1100, W, H);
+        setPkg(keys, "com.google.android.inputmethod.latin");
+        return new ScreenWalk.Win(ScreenDecision.WIN_INPUT_METHOD, 4, "com.google.android.inputmethod.latin",
+                keys, 0, 1100, W, H, true, true);
+    }
+
+    private static ScreenWalk.Win mayaBubble() {
+        ScreenWalk.Tree bubble = ScreenWalk.Tree.group(800, 1600, 1040, 1840);
+        setPkg(bubble, "app.maya");
+        return new ScreenWalk.Win(ScreenDecision.WIN_A11Y_OVERLAY, 5, "app.maya", bubble, 800, 1600, 1040, 1840, true, true);
     }
 
     private static void setPkg(ScreenWalk.Tree n, String pkg) {

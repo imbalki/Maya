@@ -319,18 +319,19 @@ final class SafetyNet {
 
     /**
      * Text for a public-post or message card: the composer the walk decided on, else the focused
-     * field when that is sure. Several boxes: {@link WebDraft#CANNOT_TELL}. Nothing readable:
-     * {@link WebDraft#CANNOT_READ}. Never a guess.
+     * field. The card is shown before Post is tapped, so focus is still in the box: focused words
+     * are used even when the walk marked the composer unread. Several boxes:
+     * {@link WebDraft#CANNOT_TELL}. Nothing readable: {@link WebDraft#CANNOT_READ}. Never a guess.
      */
     static String cardDraft(ScreenDecision.Screen scr, String focused) {
         WebDraft phone = phoneComposer(scr);
         if (phone.unknown) return WebDraft.CANNOT_TELL;
-        if (phone.unread) return WebDraft.CANNOT_READ;
         if (phone.countsAsTyped()) return phone.quotedOnCard();
         if (focused != null) {
             String t = focused.trim();
             if (!t.isEmpty()) return t;
         }
+        if (phone.unread) return WebDraft.CANNOT_READ;
         return WebDraft.CANNOT_READ;
     }
 

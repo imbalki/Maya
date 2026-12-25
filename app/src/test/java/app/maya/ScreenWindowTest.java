@@ -50,6 +50,22 @@ public class ScreenWindowTest {
         assertFalse("split divider", dialog(ScreenDecision.WIN_SPLIT, "", 536, 0, 544, H, false, false, APP, 540, 960));
     }
 
+    @Test
+    public void chromeWindowsNeverHoldADecidingWord() {
+        assertTrue("status bar", ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, UI, 0, 0, W, 72, W, H));
+        assertTrue("navigation bar", ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, UI, 0, 1848, W, H, W, H));
+        assertTrue("keyboard", ScreenDecision.chromeWindow(ScreenDecision.WIN_INPUT_METHOD,
+                "com.google.android.inputmethod.latin", 0, 1100, W, H, W, H));
+        assertTrue("Maya bubble", ScreenDecision.chromeWindow(ScreenDecision.WIN_A11Y_OVERLAY, "app.maya",
+                800, 1600, 1040, 1840, W, H));
+        assertTrue("Maya app window", ScreenDecision.chromeWindow(ScreenDecision.WIN_APPLICATION, "app.maya.debug",
+                0, 0, W, H, W, H));
+        assertFalse("permission dialog", ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM,
+                "com.google.android.permissioncontroller", 120, 560, 960, 1380, W, H));
+        assertFalse("Chrome page", ScreenDecision.chromeWindow(ScreenDecision.WIN_APPLICATION, "com.android.chrome",
+                0, 72, W, 1848, W, H));
+    }
+
     private static boolean dialog(int type, String pkg, int l, int t, int r, int b, boolean focused, boolean active,
                                   String controlPkg, int x, int y) {
         return ScreenDecision.countsAsDialog(type, pkg, l, t, r, b, focused, active, controlPkg, x, y, W, H);
