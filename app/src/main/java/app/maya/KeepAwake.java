@@ -46,8 +46,10 @@ final class KeepAwake {
         main.removeCallbacks(again);
         boolean locked = Triggers.locked(svc), any = false, hidden = false;
         if (!svc.paused() && svc.controlRevoked() == null) {
-            for (Sessions.Session s : ChatHub.get(svc).sessions.all) {
-                if (!s.running || !s.awake) continue;
+            ChatHub hub = ChatHub.get(svc);
+            for (Sessions.Session s : hub.sessions.all) {
+                // (its run, or a check for the message it is about to send: held until that has really ended)
+                if (!hub.busy(s) || !s.awake) continue;
                 any = true;
                 hidden |= s.background;
             }

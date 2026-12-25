@@ -808,7 +808,7 @@ final class Tools {
                 }
                 MayaCards.next(MayaCards.Action.QUESTION);
                 String answer = ask(summary, true, summary);
-                // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
+                // kept as the plan for the smart reviewer; S8 must bind a token to the exact action
                 if (answer.startsWith("APPROVED")) Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
                 return text(answer);
             }
@@ -1242,26 +1242,24 @@ final class Tools {
         }
         if (Triggers.userAnswered(chat)) return answeredItself(n);
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
-        // like a tap on Send (in a rule's run, where Trust doesn't apply): the confirm just before covers it, or a card
-        // asks now; if the user doesn't answer in time, the reply waits in their list and the run ends
-        if (!Guard.takeApproval(true, text)) { // an approval covers this reply only if it was for this very text
-            final String forChat = chat;
-            MayaCards.next(MayaCards.Action.MESSAGE);
-            String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
-                    () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
-            if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
-            if (answer.startsWith(MayaService.LATER)) {
-                Triggers.later(svc, chat, text, answer.substring(MayaService.LATER.length()));
-                noteInChat(chat, svc.getString(R.string.card_note_later));
-                return "Not sent yet: the user didn't answer in time, so Maya keeps your reply in their Waiting list, "
-                        + "where they'll send, change or skip it. Don't call reply_notification again; end the run and say "
-                        + "in one line that your reply is waiting for them.";
-            }
-            if (answer.startsWith("CHANGES")) return "Not sent: the user wants changes first. " + answer;
-            if (!answer.startsWith("APPROVED")) return "Not sent. " + answer;
-            String revoked = svc.controlRevoked(); // Stop while the card was up
-            if (revoked != null) return "Not sent. " + revoked;
+        // S8 must bind an approval to the exact action, app, receiver and text. Until then every
+        // reply that needs a card shows its own; a stored confirm is never spent here.
+        final String forChat = chat;
+        MayaCards.next(MayaCards.Action.MESSAGE);
+        String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
+                () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
+        if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
+        if (answer.startsWith(MayaService.LATER)) {
+            Triggers.later(svc, chat, text, answer.substring(MayaService.LATER.length()));
+            noteInChat(chat, svc.getString(R.string.card_note_later));
+            return "Not sent yet: the user didn't answer in time, so Maya keeps your reply in their Waiting list, "
+                    + "where they'll send, change or skip it. Don't call reply_notification again; end the run and say "
+                    + "in one line that your reply is waiting for them.";
         }
+        if (answer.startsWith("CHANGES")) return "Not sent: the user wants changes first. " + answer;
+        if (!answer.startsWith("APPROVED")) return "Not sent. " + answer;
+        String revoked = svc.controlRevoked(); // Stop while the card was up
+        if (revoked != null) return "Not sent. " + revoked;
         if (Triggers.userAnswered(chat)) return answeredItself(n); // they may have, while the card waited
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
         if (!Triggers.sendReply(svc, n.reply, text)) {
@@ -1918,8 +1916,10 @@ final class Tools {
 
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
-        // a rule's run works for someone else's message: a link could carry the user's data away
-        if (ruleRun() && !Guard.takeApproval(false, url)) {
+        // a rule's run works for someone else's message: a link could carry the user's data away.
+        // S8 must bind an approval to the exact action, app, receiver and text; a stored confirm
+        // is never spent here.
+        if (ruleRun()) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_open_url, url), false);
             if (!answer.startsWith("APPROVED")) return "Not opened. " + answer;
         }
@@ -2582,7 +2582,8 @@ final class Tools {
         String who = titleOnScreen();
         String mail = singleMailTo();
         people = mail != null && !mail.isEmpty() ? mail : (who == null ? "" : who);
-        String d = focusedDraft();
+        SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
+        String d = phone.countsAsTyped() ? phone.boundText() : focusedDraft();
         draft = d == null ? "" : d;
         String title = windowTitle();
         posted = title == null ? "" : title;
@@ -2790,7 +2791,6 @@ final class Tools {
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
-        if (!already && !ruleRun() && Guard.listed(svc, "allow", label, pkg)) return null;
         AccessibilityNodeInfo field = findFocusedInput();
         CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
         String what = "Tap “" + (label == null ? "this" : label) + "”";
@@ -2813,12 +2813,15 @@ final class Tools {
         boolean floorH = hit != null && Guard.floor(str(hit.getPackageName()), hit);
         boolean riskyT = Guard.riskyLabel(target) != null;
         boolean riskyH = hit != null && Guard.riskyLabel(hit) != null;
-        if (!SafetyNet.stillAsk(already, userAsks, floorT, floorH, Prefs.guardBuiltin(svc), riskyT, riskyH)) {
+        boolean allowListed = Guard.listed(svc, "allow", label, pkg);
+        if (!SafetyNet.stillAsk(already, userAsks, floorT, floorH, Prefs.guardBuiltin(svc), riskyT, riskyH,
+                allowListed)) {
             return null;
         }
         boolean send = Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
         boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
-        boolean byRule = !userAsks && Guard.sends(svc, target)
+        boolean byRule = SafetyNet.ruleMaySkip(MayaCards.peek(), userAsks, floorT || floorH)
+                && Guard.sends(svc, target)
                 && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
         return guardAction(what, card, draft, send, byRule, other);
     }
@@ -2881,7 +2884,11 @@ final class Tools {
         MayaCards.next(MayaCards.Action.MESSAGE);
         String what = label == null || label.trim().isEmpty() ? "Send a message"
                 : "Send \u201c" + label + "\u201d";
-        String r = guardAction(what, in -> chatOnceLine(who), draft, true, false, false);
+        boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(draft)
+                || SafetyNet.WebDraft.CANNOT_TELL.equals(draft);
+        String quoted = status ? "" : draft;
+        java.util.function.Function<String, String> line = status ? in -> draft : in -> chatOnceLine(who);
+        String r = guardAction(what, line, quoted, true, false, false);
         return r == null ? "" : r;
     }
 
@@ -2977,12 +2984,9 @@ final class Tools {
             CARD_SHOWN.set(true);
             return svc.askUnseenYourself(summary);
         }
-        // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
-        if (Guard.takeApproval(send, send ? detail : null, otherRisk)) {
-            MayaCards.takeNext();
-            return null;
-        }
-        if (byRule) {
+        // S8 must bind an approval to the exact action, app, receiver and text. A stored confirm
+        // is never spent here; every action that needs a card shows its own.
+        if (byRule && SafetyNet.ruleMaySkip(MayaCards.peek(), false, false)) {
             MayaCards.takeNext();
             noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
             return null;
@@ -3115,8 +3119,7 @@ final class Tools {
             // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
             boolean search = lookingUp && ("hard".equals(mode) || "smart".equals(mode))
                     && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()));
-            // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
-            if (lookingUp) Guard.afterSearch();
+            // a search Enter is not a send; S8 must bind any leftover approval to the exact action
             // "Routine allowed" doesn't cover Enter on a web page or in a browser: there Maya can't tell a message
             // box from a checkout form. An app the user put on the chat's own list keeps its rule
             final AccessibilityNodeInfo field = target;
@@ -4260,9 +4263,12 @@ final class Tools {
         SendRules.Channel ch = SendRules.channelOf(pkg);
         boolean sendLike = ScreenDecision.isSendLike(ctl)
                 || (!enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))));
-        boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox);
-        String draft = typedComposer ? messageDraft() : null;
-        boolean filled = draft != null && !draft.isEmpty();
+        boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox || scr.composerDecided);
+        SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
+        String draft = phone.countsAsTyped()
+                ? ((phone.unread || phone.unknown) ? phone.boundText() : phone.quotedOnCard())
+                : (typedComposer ? messageDraft() : null);
+        boolean filled = (draft != null && !draft.isEmpty()) || phone.unread || phone.unknown;
         boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
         boolean onPicker = ComposerSend.sharePicker(realWindowTitle(), conversationTitleOnScreen());
         boolean inList = onPicker && inList(target);

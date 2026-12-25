@@ -461,6 +461,6 @@ final class SafetyMode {
     static boolean browserMustAsk(Kept kept, boolean allowListed, boolean guardBuiltin, boolean askListed,
                                   boolean otherRisky) {
         if (kept != null) return true;
-        return !allowListed && (askListed || (guardBuiltin && otherRisky));
+        return SafetyNet.stillAsk(false, askListed, false, false, guardBuiltin, otherRisky, false, allowListed);
     }
 }

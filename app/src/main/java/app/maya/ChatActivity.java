@@ -1863,16 +1863,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 }
             }
             for (Team.Member m : team.members) {
-                Team.Member old = was.byId(m.id), cur = out.byId(m.id);
-                if (old == null) { // added by the user: an id after the team's own (the leader may have used the sheet's)
-                    out.add(m.name, m.agent, m.model, m.goal);
-                    continue;
-                }
-                if (cur == null) continue; // the leader removed it meanwhile
-                if (!m.name.equals(old.name)) cur.name = m.name;
-                if (!m.agent.equals(old.agent)) cur.agent = m.agent;
-                if (!m.model.equals(old.model)) cur.model = m.model;
-                if (!m.goal.equals(old.goal)) cur.goal = m.goal;
+                Team.mergeEditedMember(out, was, m);
             }
             final Team team2 = out;
             boolean busy = Team.working(hub, ses);
@@ -2924,7 +2915,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         addToGroup(this, gChat, iconSwitchRow(this, R.drawable.bd_incognito, chat, getString(R.string.chat_incognito),
                 getString(R.string.chat_incognito_info), ses.incognito, on -> {
-                    hub.setIncognito(ses, on);
+                    String err = hub.setIncognito(ses, on);
+                    if (err != null) { // (it is still working, or still checking its message: said, not done)
+                        Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                        if (sheet[0] != null) sheet[0].dismiss();
+                        return;
+                    }
                     KEPT.resave(); // (a draft already on disk goes with the switch, not at its next change)
                 }), 62);
         if (ses.parent.isEmpty() && Linux.installed(this) && (linuxFiles() || LinuxFiles.dir(this, ses.id).isDirectory())) {
@@ -4152,8 +4148,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         final String cardId = ask == null ? null : svc.bubble().pendingCardId();
         java.util.List<String> options = ask == null ? null : svc.bubble().pendingOptions();
         long[] countdown = ask == null ? new long[]{0, 0} : svc.bubble().countdown();
+        MayaCards.Action kind = ask == null ? null : svc.bubble().pendingAction();
         Waiting.Item waiting = ask == null ? waiting() : null; // no card now: its reply may wait in the list
-        String key = ask != null ? (cardId == null ? "" : cardId) + "\u0003" + ask + (options == null ? "" : "\u0000" + options) + (countdown[0] > 0 ? "\u0001" : "")
+        String key = ask != null ? VoiceAnswers.chatApprovalKey(cardId, ask, options, countdown[0] > 0, kind)
                 : waiting != null ? "\u0002" + waiting.at + Waiting.state(waiting) : null;
         if (key == null ? shownApproval == null : key.equals(shownApproval)) return;
         shownApproval = key;
@@ -4199,17 +4196,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         deny.setTextColor(ERR);
         deny.setBackground(rounded(this, ERR_SOFT, 12));
         Button change = button(this, getString(R.string.chat_change), false);
-        Button ok = button(this, getString(R.string.chat_approve), true);
         btns.addView(deny, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
         cp.setMarginStart(dp(this, 10));
         btns.addView(change, cp);
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
-        op.setMarginStart(dp(this, 10));
-        btns.addView(ok, op);
+        boolean offersApprove = VoiceAnswers.offersApprove(kind, VoiceAnswers.Place.CHAT);
+        if (offersApprove) {
+            Button ok = button(this, getString(R.string.chat_approve), true);
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
+            op.setMarginStart(dp(this, 10));
+            btns.addView(ok, op);
+            ok.setOnClickListener(v -> answer(cardId, true));
+        }
         card.addView(btns, full());
         deny.setOnClickListener(v -> answer(cardId, false));
-        ok.setOnClickListener(v -> answer(cardId, true));
         change.setOnClickListener(v -> askChange(card, btns, cardId));
         approval.addView(card, full());
     }
@@ -5027,7 +5027,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         yes.setOnClickListener(v -> {
             String t = et.getText().toString().trim();
             if (t.isEmpty()) return;
-            if (ses.running) { // (it started working meanwhile: a message can't be asked again now)
+            if (hub.busy(ses)) { // (it started working, or is still checking its message: can't be asked again now)
                 Toast.makeText(this, R.string.chat_edit_running, Toast.LENGTH_LONG).show();
                 return;
             }

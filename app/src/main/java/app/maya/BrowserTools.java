@@ -262,20 +262,20 @@ final class BrowserTools {
         boolean askListed = Guard.listed(svc, "ask", label, null);
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
         // Ordinary clicks still pass the person's ask list and built-in risky words (SafetyNet).
-        String draft = t.optString("draft", "");
-        if (draft.isEmpty()) draft = t.optString("message", "");
-        String to = t.optString("to", "");
+        SafetyNet.WebDraft web = webDraftOf(t);
+        String draft = web.quotedOnCard();
+        String to = web.to;
         boolean sendLike = Guard.sendsText(label) || ScreenDecision.isSendLike(
                 ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false));
-        boolean typed = !draft.isEmpty();
-        boolean mail = !to.isEmpty();
+        boolean typed = web.countsAsTyped();
+        boolean mail = web.mail || !to.isEmpty();
         SafetyNet.ChatAsk chat = kept != null ? SafetyNet.ChatAsk.NONE
-                : SafetyNet.chatAsk(false, t.optBoolean("search"), mail, mail, sendLike, false, typed, typed);
-        ScreenDecision.Bound bound = boundOf(t, page, pageUrl, draft);
+                : SafetyNet.chatAsk(false, web.search, mail, mail, sendLike, false, typed, typed);
+        ScreenDecision.Bound bound = boundOf(t, page, pageUrl, web.boundText());
         if (chat != SafetyNet.ChatAsk.NONE) {
             MayaCards.Action action = chat == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
                     : MayaCards.Action.MESSAGE;
-            String card = chatLine(to);
+            String card = web.cardSentence() != null ? web.cardSentence() : chatLine(to);
             String blocked = approve("Send a message", card, draft, true, true, false, action);
             if (blocked != null) return blocked;
             approved = true;
@@ -390,8 +390,9 @@ final class BrowserTools {
         String formBits = !read0.form.isEmpty() ? read0.form : f.optString("form", "");
         boolean payForm = read0.hasPayForm ? read0.payForm : f.optBoolean("payForm");
         boolean deleteForm = read0.hasDeleteForm ? read0.deleteForm : f.optBoolean("deleteForm");
-        String whole = read0.value;
-        if (whole.isEmpty()) whole = text;
+        SafetyNet.WebDraft webEnter = read0.web;
+        String whole = webEnter.countsAsTyped() ? webEnter.quotedOnCard() : read0.value;
+        if (whole.isEmpty()) whole = webEnter.unread || webEnter.unknown ? webEnter.boundText() : text;
         ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, formBits, payForm, deleteForm);
         SafetyMode.Kept kept = (read0.search || f.optBoolean("search")) ? null
                 : SafetyMode.browserKeptSubmit(sendLabel, formBits, pageUrl, payForm, deleteForm);
@@ -405,23 +406,20 @@ final class BrowserTools {
         ScreenDecision.Bound bound = boundFromFieldRead(read0, page, pageUrl, sendLabel);
         boolean allowEnter = Guard.listed(svc, "allow", sendLabel, null);
         boolean askEnter = Guard.listed(svc, "ask", sendLabel, null);
-        boolean searchEnter = read0.search || f.optBoolean("search");
+        boolean searchEnter = read0.search || f.optBoolean("search") || webEnter.search;
         boolean sendLikeEnter = Guard.sendsText(sendLabel) || ScreenDecision.isSendLike(
                 ScreenDecision.control(sendLabel, !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""),
                         "enter", false, false, true));
-        boolean composerField = ScreenDecision.namedMessage(
-                !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""),
-                !read0.label.isEmpty() ? read0.label : f.optString("label", ""))
-                || (page != null && (page.composerSend || page.hasMessageBox));
-        boolean typedEnter = !whole.isEmpty() && composerField;
-        boolean mailEnter = !(read0.to == null || read0.to.isEmpty());
+        boolean typedEnter = SafetyNet.enterIsMessage(webEnter);
+        boolean mailEnter = webEnter.mail || !(read0.to == null || read0.to.isEmpty());
         SafetyNet.ChatAsk chatEnter = kept != null ? SafetyNet.ChatAsk.NONE
                 : SafetyNet.chatAsk(false, searchEnter, mailEnter, mailEnter, sendLikeEnter, true,
                 false, typedEnter);
         if (chatEnter != SafetyNet.ChatAsk.NONE) {
             MayaCards.Action action = chatEnter == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
                     : MayaCards.Action.MESSAGE;
-            String blocked = approve("Press Enter to send", chatLine(read0.to), whole, true, true, false, action);
+            String enterCard = webEnter.cardSentence() != null ? webEnter.cardSentence() : chatLine(webEnter.to.isEmpty() ? read0.to : webEnter.to);
+            String blocked = approve("Press Enter to send", enterCard, webEnter.quotedOnCard(), true, true, false, action);
             if (blocked != null) return result + " Not sent: " + blocked;
             approved = true;
         } else if (kept != null) {
@@ -576,10 +574,8 @@ final class BrowserTools {
         if (action == MayaCards.Action.UNSEEN) {
             return svc.askUnseenYourself(summary);
         }
-        if (!forceAsk && Guard.takeApproval(send)) {
-            MayaCards.takeNext();
-            return null;
-        }
+        // S8 must bind an approval to the exact action, app, receiver and text. A stored confirm
+        // is never spent here; every action that needs a card shows its own.
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
         String answer = phoneOnly || WebDevices.money(what) || WebDevices.money(summary)
                 ? WebDevices.askOnPhone(svc, summary)
@@ -958,10 +954,19 @@ final class BrowserTools {
     static final class FieldRead {
         final boolean missing, replaced, search, payForm, deleteForm, hasPayForm, hasDeleteForm, multiline;
         final String value, to, ids, label, form, submitLabel;
+        final SafetyNet.WebDraft web;
 
         FieldRead(boolean missing, boolean replaced, boolean search, boolean payForm, boolean deleteForm,
                   boolean hasPayForm, boolean hasDeleteForm, boolean multiline,
                   String value, String to, String ids, String label, String form, String submitLabel) {
+            this(missing, replaced, search, payForm, deleteForm, hasPayForm, hasDeleteForm, multiline,
+                    value, to, ids, label, form, submitLabel, SafetyNet.WebDraft.NONE);
+        }
+
+        FieldRead(boolean missing, boolean replaced, boolean search, boolean payForm, boolean deleteForm,
+                  boolean hasPayForm, boolean hasDeleteForm, boolean multiline,
+                  String value, String to, String ids, String label, String form, String submitLabel,
+                  SafetyNet.WebDraft web) {
             this.missing = missing;
             this.replaced = replaced;
             this.search = search;
@@ -976,6 +981,7 @@ final class BrowserTools {
             this.label = label == null ? "" : label;
             this.form = form == null ? "" : form;
             this.submitLabel = submitLabel == null ? "" : submitLabel;
+            this.web = web == null ? SafetyNet.WebDraft.NONE : web;
         }
 
         static FieldRead missing() {
@@ -1000,8 +1006,24 @@ final class BrowserTools {
                     o.optBoolean("deleteForm"), o.has("payForm"), o.has("deleteForm"),
                     o.optBoolean("multiline"), o.optString("value", ""), o.optString("to", ""),
                     o.optString("ids", ""), o.optString("label", ""), o.optString("form", ""),
-                    o.optString("submitLabel", ""));
+                    o.optString("submitLabel", ""), webDraftOf(o));
         }
+    }
+
+    /**
+     * The same WebDraft BrowserTools.click and type use for the card, the bound copy, and the
+     * reread. Facts come from messageFacts in browser.js.
+     */
+    static SafetyNet.WebDraft webDraftOf(JSONObject t) {
+        if (t == null) return SafetyNet.WebDraft.NONE;
+        String message = t.optString("message", "");
+        int count = t.has("composerCount") ? t.optInt("composerCount") : (message.isEmpty() ? 0 : 1);
+        return SafetyNet.WebDraft.pick(count, message,
+                t.optBoolean("focusedIsComposer"),
+                t.optBoolean("focusedIsSearch") || t.optBoolean("search"),
+                t.optString("focusedText", ""), t.optString("to", ""),
+                t.optString("subject", ""), t.optString("body", ""),
+                t.optBoolean("mail"));
     }
 
     static ScreenDecision.Bound boundFromFieldRead(FieldRead read, ScreenDecision.Screen page, String pageUrl,
@@ -1009,8 +1031,9 @@ final class BrowserTools {
         String label = sendLabel == null || sendLabel.isEmpty()
                 ? (read == null ? "" : read.submitLabel) : sendLabel;
         String ids = read == null ? "" : read.ids;
-        String people = read == null ? "" : read.to;
-        String value = read == null ? "" : read.value;
+        SafetyNet.WebDraft web = read == null ? SafetyNet.WebDraft.NONE : read.web;
+        String people = !web.to.isEmpty() ? web.to : (read == null ? "" : read.to);
+        String value = web.countsAsTyped() ? web.boundText() : (read == null ? "" : read.value);
         ScreenDecision.Control ctl = ScreenDecision.control(label, ids, "enter", false, false, true);
         boolean shop = page != null && (page.place == ScreenDecision.Place.SHOP
                 || page.place == ScreenDecision.Place.PAYING);
@@ -1038,7 +1061,7 @@ final class BrowserTools {
         String pageTitle = now == null ? "" : now[1];
         ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, t.optString("form", ""),
                 t.optBoolean("payForm"), t.optBoolean("deleteForm"));
-        ScreenDecision.Bound fresh = boundOf(t, page, pageUrl, t.optString("draft", bound.draft));
+        ScreenDecision.Bound fresh = boundOf(t, page, pageUrl, webDraftOf(t).boundText());
         return ScreenDecision.refuseIfChanged(bound, fresh, PAGE_CHANGED);
     }
 

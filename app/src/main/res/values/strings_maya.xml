@@ -12,6 +12,19 @@
     <string name="maya_onboarding_openrouter_sign_in">Sign in with OpenRouter</string>
     <string name="maya_onboarding_openrouter_choose">Choose the model</string>
     <string name="maya_openrouter_needed">Maya has no OpenRouter model to use yet. Add your OpenRouter key and pick a model in Settings → Agents and models, then send this again.</string>
+    <string name="maya_model_needed">No AI model is selected for OpenCode. Maya stopped instead of picking a model on its own. Try later or use your own account.</string>
+    <string name="maya_try_again">Try again</string>
+    <string name="maya_send_again">Send again</string>
+    <string name="maya_dont_send">Don\'t send</string>
+    <string name="maya_send_uncertain">Maya was closed while sending this. It may have gone through. Check first.</string>
+    <string name="maya_unsent_kept">Your message is still here until Try again works or this chat is deleted.</string>
+    <string name="maya_unsent_kept_many">Your messages are still here until Try again works or this chat is deleted.</string>
+    <string name="maya_save_failed">Your phone could not save this message. Free up some space, then tap Try again.</string>
+    <string name="maya_messages_waiting">%1$d messages are waiting.</string>
+    <string name="maya_opencode_updating">OpenCode is being updated right now. Try again when it finishes.</string>
+    <string name="maya_stopped_after_action">Maya stopped so nothing is done twice. Tap Continue to carry on without repeating those steps.</string>
+    <!-- a chat that is working, or still checking the message it is about to send, can't be changed yet -->
+    <string name="maya_chat_busy_change">This chat is still working, or still checking the message it is about to send. Change it when that is done.</string>
 
     <!-- send approvals per contact -->
     <string name="maya_contact_card_call">Call %1$s?</string>

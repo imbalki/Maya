@@ -415,9 +415,11 @@ final class ScreenWalk {
     }
 
     static boolean webViewClass(N n) {
-        if (n == null) return false;
-        String cls = n.className() == null ? "" : n.className();
-        return cls.contains("WebView");
+        for (; n != null; n = n.parent()) {
+            String cls = n.className() == null ? "" : n.className();
+            if (cls.contains("WebView")) return true;
+        }
+        return false;
     }
 
     /**

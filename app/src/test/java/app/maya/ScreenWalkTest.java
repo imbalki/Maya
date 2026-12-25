@@ -70,6 +70,10 @@ public class ScreenWalkTest {
         assertTrue(ScreenWalk.ordinaryMediaSurface(photo, "com.google.android.apps.photos"));
         assertFalse(ScreenWalk.ordinaryMediaSurface(ScreenWalk.Tree.webView(0, 0, W, H),
                 "com.google.android.apps.maps"));
+        ScreenWalk.Tree inner = ScreenWalk.Tree.canvas(10, 10, 200, 200);
+        ScreenWalk.Tree.webView(0, 0, W, H).add(inner);
+        assertTrue("webViewClass looks at parents", ScreenWalk.webViewClass(inner));
+        assertFalse(ScreenWalk.ordinaryMediaSurface(inner, "com.google.android.apps.maps"));
     }
 
     @Test

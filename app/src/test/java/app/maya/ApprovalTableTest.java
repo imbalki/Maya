@@ -164,6 +164,91 @@ public class ApprovalTableTest {
     }
 
     @Test
+    public void everyKindAgainstEveryPlaceOffersApproveOrNot() throws Exception {
+        for (MayaCards.Action action : MayaCards.Action.values()) {
+            boolean handsOn = action == MayaCards.Action.PAYMENT || action == MayaCards.Action.UNSEEN;
+            boolean bubble = VoiceAnswers.offersApprove(action, VoiceAnswers.Place.BUBBLE);
+            boolean chat = VoiceAnswers.offersApprove(action, VoiceAnswers.Place.CHAT);
+            boolean web = VoiceAnswers.offersApprove(action, VoiceAnswers.Place.WEB);
+            boolean note = VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, 31);
+            boolean waiting = VoiceAnswers.offersApprove(action, VoiceAnswers.Place.WAITING);
+            assertEquals(action + " bubble", VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), bubble);
+            assertEquals(action + " chat", VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), chat);
+            assertEquals(action + " web", VoiceAnswers.originMayApprove(action, CardAnswer.Origin.REMOTE, true), web);
+            assertEquals(action + " notification", VoiceAnswers.notificationMayOfferApprove(action, 31), note);
+            assertFalse(action + " waiting list never Approve", waiting);
+            if (handsOn) {
+                assertFalse(action + " bubble", bubble);
+                assertFalse(action + " chat", chat);
+                assertFalse(action + " web", web);
+                assertFalse(action + " notification", note);
+            } else if (action != MayaCards.Action.QUESTION) {
+                assertTrue(action + " bubble offers Approve", bubble);
+                assertTrue(action + " chat offers Approve", chat);
+                assertTrue(action + " web offers Approve", web);
+                assertTrue(action + " notification sdk 31", note);
+            }
+            assertFalse(action + " notification sdk 30",
+                    VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, 30));
+            assertTrue(action + " deny still allowed on TAP",
+                    VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, false));
+            assertTrue(action + " deny still allowed on REMOTE",
+                    VoiceAnswers.originMayApprove(action, CardAnswer.Origin.REMOTE, false));
+            if (handsOn) {
+                assertEquals(VoiceAnswers.WEB_ON_PHONE, VoiceAnswers.webAnswerError(action, true, false));
+                assertEquals("applied is success, whatever card comes next",
+                        "", VoiceAnswers.webAnswerError(action, true, true));
+                assertEquals("", VoiceAnswers.webAnswerError(action, false, true));
+            } else {
+                assertEquals("", VoiceAnswers.webAnswerError(action, true, true));
+                assertEquals(VoiceAnswers.CARD_GONE, VoiceAnswers.webAnswerError(action, true, false));
+                assertEquals("", VoiceAnswers.webAnswerError(action, false, true));
+            }
+        }
+        String payKey = VoiceAnswers.chatApprovalKey("c1", "pay", null, false, MayaCards.Action.PAYMENT);
+        String msgKey = VoiceAnswers.chatApprovalKey("c1", "pay", null, false, MayaCards.Action.MESSAGE);
+        assertTrue(payKey.contains("PAYMENT"));
+        assertTrue(msgKey.contains("MESSAGE"));
+        assertFalse(payKey.equals(msgKey));
+
+        String chatSrc = source("app/src/main/java/app/maya/ChatActivity.java");
+        assertTrue(chatSrc.contains("VoiceAnswers.offersApprove(kind, VoiceAnswers.Place.CHAT)"));
+        assertTrue(chatSrc.contains("VoiceAnswers.chatApprovalKey"));
+        assertTrue(chatSrc.contains("pendingAction()"));
+        assertTrue("Deny stays on a hands-on card", chatSrc.contains("chat_deny"));
+        assertTrue("Change stays on a hands-on card", chatSrc.contains("chat_change"));
+        String bubbleSrc = source("app/src/main/java/app/maya/Bubble.java");
+        assertTrue(bubbleSrc.contains("VoiceAnswers.offersApprove(card.action, VoiceAnswers.Place.BUBBLE)"));
+        String webSrc = source("app/src/main/java/app/maya/WebDevices.java");
+        assertTrue(webSrc.contains("VoiceAnswers.offersApprove(bubble.pendingAction(), VoiceAnswers.Place.WEB)"));
+        assertTrue(webSrc.contains("VoiceAnswers.webAnswerError"));
+        assertTrue("answer captures pending before apply",
+                webSrc.contains("MayaCards.Action pending = b.pendingAction();"));
+        assertTrue("captured pending is used for the answer",
+                webSrc.contains("VoiceAnswers.webAnswerError(pending, wantApprove, applied)"));
+        int captureAt = webSrc.indexOf("MayaCards.Action pending = b.pendingAction();");
+        int applyAt = webSrc.indexOf("b.answerFromRemote(cardId, wantApprove)");
+        assertTrue("pending is read once before the answer is applied",
+                captureAt >= 0 && applyAt > captureAt);
+        String html = source("app/src/main/assets/web/index.html");
+        assertTrue(html.contains("card.approve !== false"));
+        assertTrue(html.contains("card.approve === false"));
+        assertTrue(html.contains("T.web_on_phone"));
+        String noteSrc = source("app/src/main/java/app/maya/Triggers.java");
+        assertTrue(noteSrc.contains("VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION"));
+        String waitSrc = source("app/src/main/java/app/maya/WaitingActivity.java");
+        assertFalse("waiting list has no Approve", waitSrc.contains("chat_approve") || waitSrc.contains("card_approve"));
+        assertTrue(waitSrc.contains("waiting_skip"));
+        assertTrue(waitSrc.contains("waiting_send"));
+    }
+
+    private static String source(String path) throws Exception {
+        Path p = Paths.get(path);
+        if (!Files.isRegularFile(p) && path.startsWith("app/")) p = Paths.get(path.substring(4));
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+    }
+
+    @Test
     public void alwaysNeedsTwoPhysicalTapsAndNeverSpoken() {
         assertTrue(ApprovalRules.canConfirmAlways(CardAnswer.Origin.TAP));
         for (CardAnswer.Origin o : CardAnswer.Origin.values()) {

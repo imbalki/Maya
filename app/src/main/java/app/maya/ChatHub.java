@@ -190,22 +190,27 @@ final class ChatHub {
         changed();
     }
 
-    /** After a cut-off run: the agent checks what's done and goes on. */
+    /** After a cut-off run or STOP_AFTER_ACTION: the agent checks what's done and goes on. */
     String resume(Sessions.Session ses) {
+        if (ses.pendingFreeCheckFailed && ses.hasPendingFreeCheck()) {
+            return retryPendingFreeCheck(ses);
+        }
         boolean was = userSend;
+        FreeModels.ContinuationRecord prevCont = sendingContinuation;
         userSend = true; // (the user's tap: in a chat set to Auto, Auto picks the route, and a limit hands it on)
         resuming = true;
-        // (lite: the agent starts a conversation of its own, with no record of the task: it is told the task again)
-        boolean lite = Lite.on(ses) && !ses.liteAsk.isEmpty();
+        FreeModels.ContinuationRecord sessionCont = ses.hasPendingContinuation()
+                ? new FreeModels.ContinuationRecord(ses.pendingContModel, ses.pendingContDone, ses.pendingContPrompt)
+                : null;
+        FreeModels.ContinuePlan plan = FreeModels.ContinuePlan.build(sessionCont, Lite.on(ses), ses.liteAsk);
+        sendingContinuation = plan.continuation;
         try {
-            return send(ses, app.getString(R.string.hub_resume_message), null, "(From Maya, not the user) Android closed Maya "
-                    + "in the middle of your last task, and stopped you with it. Check what is already done (the screen, the "
-                    + (lite ? "files" : "files, the conversation so far") + "), then carry on from where you stopped. Don't "
-                    + "redo steps that already happened, such as sending a message again."
-                    + (lite ? "\n\nThe task you were doing:\n\n" + ses.liteAsk : ""), false, false);
+            return sendWithKind(FreeModels.SendGate.SenderKind.CONTINUE, ses,
+                    app.getString(R.string.hub_resume_message), null, plan.prompt, false, false);
         } finally {
             userSend = was;
             resuming = false;
+            sendingContinuation = prevCont;
         }
     }
 
@@ -382,6 +387,13 @@ final class ChatHub {
         final boolean all = withFolder || s.incognito;
         final String rel = s.folder;
         savedFiles.remove(s.id);
+        sendGate.deleted(s.id);
+        clearGateFailures(s.id);
+        FreeModels.cancelPendingCheck(s.id);
+        ruleRuns.remove(s.id);
+        s.clearPendingFreeCheck();
+        s.clearPendingContinuation();
+        FreeModels.clearChat(s.id);
         if (s.running) { // (stopped below; its end won't be heard of for a chat that's gone: over now, its screen with it)
             s.running = false;
             Prefs.setBusy(app, s.id, false);
@@ -469,6 +481,22 @@ final class ChatHub {
     String send(final Sessions.Session ses, String text, List<String> files, List<String> linux) {
         if (linux == null || linux.isEmpty()) return send(ses, text, files);
         if (ses.running) return app.getString(R.string.hub_still_working_attachments);
+        // A free-AI check is already running: queue this send whole, with the same prompt it would have had
+        // (a /skill's instructions included) and its Linux paths, so replaying it is the exact same send.
+        if (!replayingFromGate && sendGate.isChecking(ses.id)) {
+            String skill = Skills.prompt(app, ses.backend, text);
+            String forAgent = (skill != null ? skill : text.isEmpty() ? "Have a look at these files." : text)
+                    + "\n\nFiles in Linux tools:\n" + android.text.TextUtils.join("\n", linux);
+            sendingLinux = linux;
+            boolean was = userSend;
+            userSend = true;
+            try {
+                return send(ses, text, files, forAgent, false, false);
+            } finally {
+                sendingLinux = null;
+                userSend = was;
+            }
+        }
         switchNow(ses, false);
         String skill = Skills.prompt(app, ses.backend, text);
         String forAgent = (skill != null ? skill : text.isEmpty() ? "Have a look at these files." : text)
@@ -485,10 +513,31 @@ final class ChatHub {
     }
 
     private List<String> sendingLinux;
+    private FreeModels.SendGate.SenderKind sendingKind;
+    private boolean sendingQuiet;
+    private boolean replayingFromGate;
+    private boolean replayingBubbleShown;
+    private FreeModels.SendGate.SenderKind replayingKind;
+    private FreeModels.ContinuationRecord sendingContinuation;
+    private FreeModels.ContinuationRecord replayingContinuation;
+    /** Non-null only while {@link SendGate.Replay#prepareLaunch} is validating a saved send before persisting STARTING. */
+    private FreeModels.SendGate.PreparedSend[] preparingOut;
+    private final java.util.Set<String> ruleRuns = new java.util.HashSet<>();
+
+    private String sendWithKind(FreeModels.SendGate.SenderKind kind, Sessions.Session ses, String text,
+                                List<String> files, String prompt, boolean scheduled, boolean rule) {
+        FreeModels.SendGate.SenderKind prev = sendingKind;
+        sendingKind = kind;
+        try {
+            return send(ses, text, files, prompt, scheduled, rule);
+        } finally {
+            sendingKind = prev;
+        }
+    }
 
     /** A notification rule's run (see Triggers): the chat shows a short line, the agent gets the whole prompt. */
     String sendFromRule(Sessions.Session ses, String shown, String prompt) {
-        return send(ses, shown, null, prompt, false);
+        return sendWithKind(FreeModels.SendGate.SenderKind.RULE, ses, shown, null, prompt, false, true);
     }
 
     /**
@@ -496,7 +545,7 @@ final class ChatHub {
      * without shell, files or web like a rule's.
      */
     String sendRecheck(Sessions.Session ses, String shown, String prompt) {
-        return send(ses, shown, null, prompt, false, true);
+        return sendWithKind(FreeModels.SendGate.SenderKind.RECHECK, ses, shown, null, prompt, false, true);
     }
 
     /**
@@ -505,12 +554,12 @@ final class ChatHub {
      */
     String sendScheduled(Sessions.Session ses, String text, String prompt) {
         if (ses.running) return app.getString(R.string.schedule_skip_running);
-        return send(ses, text, null, prompt, true);
+        return sendWithKind(FreeModels.SendGate.SenderKind.SCHEDULED, ses, text, null, prompt, true, false);
     }
 
     /** A helper's one run (see Helpers): the chat shows its task, the agent gets it with the helper's rules. */
     String sendHelper(Sessions.Session ses, String shown, String prompt) {
-        return send(ses, shown, null, prompt, false, false);
+        return sendWithKind(FreeModels.SendGate.SenderKind.HELPER, ses, shown, null, prompt, false, false);
     }
 
     /** A team's member is told something (see Team.tell): its chat shows the words, its agent gets them with who they are from. */
@@ -521,10 +570,12 @@ final class ChatHub {
     /** linux: files in Linux tools, chips on the member's message (the prompt has their paths). */
     String sendMember(Sessions.Session ses, String shown, List<String> files, String prompt, List<String> linux) {
         if (ses.running) return addNote(ses, shown); // (it gets it with its next step, as any chat does)
-        if (linux == null || linux.isEmpty()) return send(ses, shown, files, prompt, false, false);
+        if (linux == null || linux.isEmpty()) {
+            return sendWithKind(FreeModels.SendGate.SenderKind.MEMBER, ses, shown, files, prompt, false, false);
+        }
         sendingLinux = linux;
         try {
-            return send(ses, shown, files, prompt, false, false);
+            return sendWithKind(FreeModels.SendGate.SenderKind.MEMBER, ses, shown, files, prompt, false, false);
         } finally {
             sendingLinux = null;
         }
@@ -696,12 +747,15 @@ final class ChatHub {
         // (a scheduled run's turn: scheduled still, with its wait for an unlock and its end told when it is over)
         boolean scheduled = ses.carryScheduled, quiet = ses.carryQuiet;
         ses.carryScheduled = false;
+        boolean prevQuiet = sendingQuiet;
         sendingOwn = true;
+        sendingQuiet = quiet;
         String err;
         try {
-            err = send(ses, line, null, prompt, scheduled, false);
+            err = sendWithKind(FreeModels.SendGate.SenderKind.CARRY_ON, ses, line, null, prompt, scheduled, false);
         } finally {
             sendingOwn = false;
+            sendingQuiet = prevQuiet;
         }
         if (err != null) {
             note(ses, Bubble.Kind.ERROR, err);
@@ -764,6 +818,8 @@ final class ChatHub {
             if (!h.running) {
                 if (!m.agent.equals(h.backend)) switchAgent(h, m.agent); // (the new agent gets the chat so far)
                 h.model = m.model;
+                h.userPickedModel = m.userPickedModel && !h.model.isEmpty();
+                h.userPickedModelKnown = m.userPickedModelKnown;
             }
             sessions.save(h);
         }
@@ -793,7 +849,42 @@ final class ChatHub {
             ses.editCopy = false;
             sessions.save(ses);
         }
+        if (!replayingFromGate && sendGate.isChecking(ses.id)) {
+            boolean hasFilesNow = files != null && !files.isEmpty();
+            boolean hasLinuxNow = sendingLinux != null && !sendingLinux.isEmpty();
+            if (text.isEmpty() && !hasFilesNow && !hasLinuxNow) return null;
+            FreeModels.SendGate.QueuedSend queued = buildQueuedSend(ses, text, files, prompt, scheduled, rule);
+            sendGate.enqueue(ses.id, queued);
+            return null;
+        }
         if (ses.running) {
+            if (replayingFromGate) {
+                boolean hasFilesNow = files != null && !files.isEmpty();
+                boolean hasLinuxNow = sendingLinux != null && !sendingLinux.isEmpty();
+                if (replayingKind == FreeModels.SendGate.SenderKind.USER && !hasFilesNow && !hasLinuxNow
+                        && !ruleRuns.contains(ses.id)) {
+                    String err = replayingBubbleShown ? addNoteQuietly(ses, text) : addNote(ses, text);
+                    if (preparingOut != null) {
+                        preparingOut[0] = err == null ? FreeModels.SendGate.PreparedSend.accepted()
+                                : FreeModels.SendGate.PreparedSend.refused(err);
+                    }
+                    return err;
+                }
+                if (replayingKind == FreeModels.SendGate.SenderKind.MEMBER && !hasFilesNow && !hasLinuxNow) {
+                    return addNote(ses, text);
+                }
+                if (replayingKind == FreeModels.SendGate.SenderKind.SCHEDULED) {
+                    return app.getString(R.string.schedule_skip_running);
+                }
+                if (replayingKind == FreeModels.SendGate.SenderKind.CARRY_ON) {
+                    if (scheduled) KeepAwake.notifyEnded(app, ses);
+                    return null;
+                }
+                // (the way a message takes in a busy chat: its attachments can't go with a note, so it is refused
+                // and said, and it stays saved as not sent, never lost)
+                if (hasFilesNow || hasLinuxNow) return app.getString(R.string.hub_still_working_attachments);
+                return "Maya was busy with another message.";
+            }
             if (files != null && !files.isEmpty()) return app.getString(R.string.hub_still_working_attachments);
             return addNote(ses, text);
         }
@@ -815,7 +906,16 @@ final class ChatHub {
             List<AutoPlan.Route> routes = Auto.routes(app, ses);
             boolean any = false;
             for (AutoPlan.Route r : routes) any |= r.on && r.ready;
-            if (!any) return app.getString(R.string.auto_none_set_up);
+            if (!any) {
+                boolean ocMissingFreshList = SetupState.signedIn(app, "opencode")
+                        && !ses.autoOff.contains("opencode")
+                        && (!FreeModels.catalogSnapshot(app).trusted()
+                        || FreeModels.liveIds(app).isEmpty());
+                if (ocMissingFreshList && !replayingFromGate) {
+                    return queueThroughSendGate(ses, text, files, prompt, scheduled, rule);
+                }
+                return app.getString(R.string.auto_none_set_up);
+            }
             java.util.Map<String, AutoPlan.Mark> marks = Auto.marks(app);
             long now = System.currentTimeMillis();
             // (Continue: the agent that was cut off carries on with its own work, unless it is out now)
@@ -849,9 +949,28 @@ final class ChatHub {
         }
         Providers.P service = Providers.of(ses.model); // the chat's own pick: said, not quietly swapped for another model
         if (!auto && service != null && service.off) return app.getString(R.string.hub_service_off, service.name);
-        // Maya: OpenCode runs on the user's own OpenRouter model, never quietly on another one (OpenRouterSetup)
-        String noModel = auto ? null : OpenRouterSetup.refusal(app, ses.backend, Models.effective(ses));
-        if (noModel != null) return noModel;
+        // E2: Single gatekeeper for OpenCode (default, Auto, helpers, team, schedules, rules, retries).
+        // Never treats an Auto-assigned model as the user's own explicit choice, and always names the model.
+        FreeModels.Selection ocSel = "opencode".equals(ses.backend)
+                ? resolveOpenCodeBeforeStart(ses, auto && route != null, route != null ? route.model : "")
+                : null;
+        if (ocSel != null && !ocSel.allowed()) {
+            // Finding 1: when the free model list is missing or stale (never for the user's own model),
+            // keep the message in the chat, check list & prices off the main thread with no throttle,
+            // and send that message exactly once when the check completes.
+            if (!ocSel.isUserChoice && ocSel.stopKind == FreeModels.StopKind.LIST_UNAVAILABLE && !replayingFromGate) {
+                autoRestore(ses, before);
+                return queueThroughSendGate(ses, text, files, prompt, scheduled, rule);
+            }
+            autoRestore(ses, before);
+            return ocSel.reason;
+        }
+        String runModel = ocSel != null ? ocSel.model : model(app, ses);
+        String noModel = OpenRouterSetup.refusal(app, ses.backend, runModel);
+        if (noModel != null) {
+            autoRestore(ses, before);
+            return noModel;
+        }
         String forAgent = prompt != null ? prompt : text.isEmpty() && hasFiles ? "Have a look at what I attached." : text;
         if (auto) { // what Auto hands on if this route hits its limit (before the hand-over and the chat so far)
             endWait(ses); // (a new message ends a wait: it goes now, or waits anew)
@@ -877,6 +996,7 @@ final class ChatHub {
             java.util.Map<String, AutoPlan.Mark> marks = Auto.marks(app);
             startWait(ses, AutoPlan.waiting(Auto.routes(app, ses), marks, System.currentTimeMillis()), marks);
             changed();
+            if (preparingOut != null) preparingOut[0] = FreeModels.SendGate.PreparedSend.accepted();
             return null;
         }
         // the chat was switched to this agent: it begins anew, with the chat so far (before this message is added)
@@ -911,64 +1031,127 @@ final class ChatHub {
         if (svc != null && prompt == null) svc.allowControl();
         if (!sendingOwn) ses.carriedOn = 0; // (the user's word: the leader may carry on by itself again)
         final int[] run = {-1}; // this run's id, once it has started
-        try {
-            // a rule's run works for someone else's message: no shell, files or web, even with Linux tools on
-            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
-                    "ask", ses.id, ses.backend, rule ? "rule" : devArg(ses), forAgent,
-                    model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
-                    lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
-        } catch (Exception e) {
-            heardNow.clear();
-            autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
-            return e.getMessage();
-        }
-        if (!lite) {
-            ses.liteAsk = "";
-            ses.liteEarlier = "";
-        } else if (!resuming && !sendingOwn) { // (Continue's own text says the task, from this)
-            ses.liteAsk = ask;
-            ses.liteEarlier = earlier;
-        }
-        for (Sessions.Msg m : heardNow) m.heard = true; // (the leader has them now)
+        final String filesArg = hasFiles ? android.text.TextUtils.join(",", files) : "";
+        final String dev = rule ? "rule" : devArg(ses);
+        final String rawRequest = ask;
+        final FreeModels.ContinuationRecord sendCont = replayingFromGate ? replayingContinuation : sendingContinuation;
+        final FreeModels.ContinuationRecord sessionCont = ses.hasPendingContinuation()
+                ? new FreeModels.ContinuationRecord(ses.pendingContModel, ses.pendingContDone, ses.pendingContPrompt)
+                : null;
+        final FreeModels.ContinuePlan.LaunchPrompt launchPrompt =
+                FreeModels.ContinuePlan.applyAtLaunch(sendCont, sessionCont, resuming, forAgent);
+        forAgent = launchPrompt.prompt;
+        final boolean consumeSessionCont = launchPrompt.consumeSessionContinuation;
+        final String finalForAgent = forAgent;
+        final String finalRunModel = runModel;
+        final FreeModels.Selection finalOcSel = ocSel;
+        final String finalText = text;
+        final List<String> finalFiles = files == null ? null : new ArrayList<>(files);
+        final List<String> finalSendingLinux = sendingLinux == null ? null : new ArrayList<>(sendingLinux);
+        final boolean finalSendingOwn = sendingOwn;
+        final boolean finalResuming = resuming;
+        final String finalSendingTo = sendingTo;
+        final boolean finalBubbleShown = replayingBubbleShown;
+        final List<Sessions.Msg> heardSnapshot = new ArrayList<>(heardNow);
         heardNow.clear();
-        ses.interrupted = false;
-        // the user writing in an archived chat brings it back (not a sub-agent's: its parent's chat lists it)
-        if (!scheduled && !rule && !sendingOwn && ses.parent.isEmpty()) ses.archived = false;
-        sessions.add(ses, sendingOwn ? Bubble.Kind.NOTE : Bubble.Kind.USER, text, hasFiles ? new ArrayList<>(files) : null);
-        if (!sendingOwn) ses.said++; // (a message that starts its agent's run: a helper's turn, see Helpers; not a note or a member's message)
-        if (!scheduled && !rule && !sendingOwn) SpeechPause.sent(app);
-        Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
-        if (auto) ses.autoMsgAt = ses.messages.size() - 1;
-        if (sendingOwn) um.turn = true;
-        if (team != null) {
-            if (!sendingOwn) um.to = sendingTo != null ? sendingTo : app.getString(R.string.team_leader);
-            ses.teamAt = ses.messages.size(); // the leader has had word of everything up to here
-            sessions.save(ses);
+        final FreeModels.AutoRollback rollback = new FreeModels.AutoRollback(before, autoSnapshot(ses));
+        final java.util.function.Supplier<String> launchAction = () -> {
+            try {
+                // a rule's run works for someone else's message: no shell, files or web, even with Linux tools on
+                Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
+                        "ask", ses.id, ses.backend, dev, finalForAgent,
+                        finalRunModel, filesArg, ses.effort, fresh ? "fresh" : "",
+                        lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
+            } catch (Exception e) {
+                autoRestore(ses, rollback); // (refused: the chat stays on the agent it was on, unless changed since)
+                return e.getMessage();
+            }
+            rollback.finish();
+            // Only consume a saved continuation AFTER the new run has started (and only if it matches or was used).
+            if (consumeSessionCont) ses.clearPendingContinuation();
+            // (the person's own sends this chat still holds stay: each leaves the saved list only when its own send
+            // has been accepted, which the gate does. A new message never clears or silently sends them.)
+            if ("opencode".equals(ses.backend) && finalOcSel != null) {
+                String swapNote = FreeModels.takeModelSwapNotice(ses, finalOcSel);
+                if (swapNote != null) add(ses, Bubble.Kind.NOTE, swapNote);
+                java.util.Set<String> tried = new java.util.HashSet<>();
+                tried.add(finalRunModel);
+                FreeModels.recordRun(ses.id, new FreeModels.RunState(finalRunModel, finalOcSel.isUserChoice,
+                        rawRequest, filesArg, dev, ses.effort, lite, ses.folder, ses.incognito, tried, 0));
+            } else {
+                FreeModels.clearChat(ses.id);
+            }
+            if (!lite) {
+                ses.liteAsk = "";
+                ses.liteEarlier = "";
+            } else if (!finalResuming && !finalSendingOwn) { // (Continue's own text says the task, from this)
+                ses.liteAsk = ask;
+                ses.liteEarlier = earlier;
+            }
+            for (Sessions.Msg m : heardSnapshot) m.heard = true; // (the leader has them now)
+            ses.interrupted = false;
+            // the user writing in an archived chat brings it back (not a sub-agent's: its parent's chat lists it)
+            if (!scheduled && !rule && !finalSendingOwn && ses.parent.isEmpty()) ses.archived = false;
+            if (!finalBubbleShown) {
+                sessions.add(ses, finalSendingOwn ? Bubble.Kind.NOTE : Bubble.Kind.USER, finalText,
+                        hasFiles ? new ArrayList<>(finalFiles) : null);
+                if (!finalSendingOwn) ses.said++; // (a message that starts its agent's run: a helper's turn, see Helpers; not a note or a member's message)
+                if (!scheduled && !rule && !finalSendingOwn) SpeechPause.sent(app);
+                Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
+                if (auto) ses.autoMsgAt = ses.messages.size() - 1;
+                if (finalSendingOwn) um.turn = true;
+                if (team != null) {
+                    if (!finalSendingOwn) um.to = finalSendingTo != null ? finalSendingTo : app.getString(R.string.team_leader);
+                    ses.teamAt = ses.messages.size(); // the leader has had word of everything up to here
+                    sessions.save(ses);
+                }
+                if (finalSendingLinux != null) {
+                    um.linux.addAll(finalSendingLinux);
+                    // (a chat that starts with only a file is named after it, as one that starts with an attachment is)
+                    if (ses.title.isEmpty()) ses.title = Sessions.autoTitle(finalSendingLinux.get(0).substring(finalSendingLinux.get(0).lastIndexOf('/') + 1), null);
+                    sessions.save(ses);
+                }
+                if (scheduled && !finalSendingOwn) {
+                    um.scheduled = true;
+                    sessions.save(ses);
+                }
+                if (rule) { // (its line holds someone else's message: a lite chat's history leaves it out)
+                    um.rule = true;
+                    sessions.save(ses);
+                }
+                for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, um);
+            } else {
+                // Replaying a queued USER/CONTINUE whose bubble was already shown during the check.
+                if (auto) {
+                    for (int i = ses.messages.size() - 1; i >= 0; i--) {
+                        if (ses.messages.get(i).kind == Bubble.Kind.USER) {
+                            ses.autoMsgAt = i;
+                            break;
+                        }
+                    }
+                }
+                if (team != null) {
+                    ses.teamAt = ses.messages.size();
+                    sessions.save(ses);
+                }
+            }
+            startRun(ses);
+            if (rule) ruleRuns.add(ses.id);
+            else ruleRuns.remove(ses.id);
+            ses.autoRun = auto;
+            if (auto) sessions.save(ses);
+            ses.scheduledRun = scheduled;
+            ses.status = app.getString(R.string.hub_thinking);
+            changed();
+            run[0] = ses.runId;
+            watch(ses);
+            return null;
+        };
+        if (preparingOut != null) {
+            preparingOut[0] = FreeModels.SendGate.PreparedSend.launch(launchAction, () -> autoRestore(ses, rollback));
+            return null;
         }
-        if (sendingLinux != null) {
-            um.linux.addAll(sendingLinux);
-            // (a chat that starts with only a file is named after it, as one that starts with an attachment is)
-            if (ses.title.isEmpty()) ses.title = Sessions.autoTitle(sendingLinux.get(0).substring(sendingLinux.get(0).lastIndexOf('/') + 1), null);
-            sessions.save(ses);
-        }
-        if (scheduled && !sendingOwn) {
-            um.scheduled = true;
-            sessions.save(ses);
-        }
-        if (rule) { // (its line holds someone else's message: a lite chat's history leaves it out)
-            um.rule = true;
-            sessions.save(ses);
-        }
-        for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, um);
-        startRun(ses);
-        ses.autoRun = auto;
-        if (auto) sessions.save(ses);
-        ses.scheduledRun = scheduled;
-        ses.status = app.getString(R.string.hub_thinking);
-        changed();
-        run[0] = ses.runId;
-        watch(ses);
-        return null;
+        return launchAction.get();
     }
 
     /** The working line shows a wait. Only a timeout belongs in the conversation. */
@@ -1063,6 +1246,9 @@ final class ChatHub {
         }
         if (ses.outcome == null) ses.outcome = "failed";
         boolean handed = autoEnd(ses);
+        if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend)) {
+            handed = handleFreeFailure(ses);
+        }
         runEnded(ses, handed);
         settleNotes(ses, handed);
         if (!ses.member.isEmpty()) Team.reported(this, ses);
@@ -1091,6 +1277,9 @@ final class ChatHub {
     void setModel(Sessions.Session ses, String model) {
         leaveAuto(ses); // (a model picked by hand: the chat isn't on Auto any more)
         ses.model = model == null ? "" : model.trim();
+        ses.userPickedModel = !ses.model.isEmpty();
+        ses.userPickedModelKnown = true;
+        ses.lastModelSwapKey = "";
         // (no line in the chat: it showed up as "1 tool call", and the chip in the message box says the model and effort)
         sessions.save(ses);
         changed();
@@ -1104,11 +1293,16 @@ final class ChatHub {
      */
     void switchAgent(Sessions.Session ses, String backend) {
         // (not a sub-agent's chat; a team's member may move to another agent, see setTeam)
-        if (ses.running || backend == null || backend.equals(ses.backend) || (!ses.parent.isEmpty() && ses.member.isEmpty())) return;
+        // (nor while a send of this chat is still waiting on a check: it would be sent on another agent than it was
+        //  made for, and its files and prompt were built for this one)
+        if (busy(ses) || backend == null || backend.equals(ses.backend) || (!ses.parent.isEmpty() && ses.member.isEmpty())) return;
         leaveAuto(ses); // (an agent picked by hand, or the team's: the chat isn't on Auto any more)
         if (backend.equals(ses.handover)) { // straight back, before the other agent answered: as if never switched
             ses.backend = backend; // its own conversation is still there, with its steps and files
             ses.model = ses.handoverModel;
+            ses.userPickedModel = ses.handoverUserPickedModel && !ses.model.isEmpty();
+            ses.userPickedModelKnown = ses.handoverUserPickedModelKnown;
+            ses.lastModelSwapKey = "";
             ses.effort = ses.handoverEffort;
             ses.actualModel = ses.handoverActual;
             ses.ctxUsed = ses.handoverCtxUsed;
@@ -1128,6 +1322,8 @@ final class ChatHub {
         if (ses.handover == null) {
             ses.handover = ses.backend;
             ses.handoverModel = ses.model;
+            ses.handoverUserPickedModel = ses.userPickedModel;
+            ses.handoverUserPickedModelKnown = ses.userPickedModelKnown;
             ses.handoverEffort = ses.effort;
             ses.handoverActual = ses.actualModel;
             ses.handoverCtxUsed = ses.ctxUsed;
@@ -1136,6 +1332,9 @@ final class ChatHub {
         }
         ses.backend = backend;
         ses.model = "";
+        ses.userPickedModel = false;
+        ses.userPickedModelKnown = true;
+        ses.lastModelSwapKey = "";
         ses.effort = "";
         ses.actualModel = "";
         ses.ctxUsed = 0;
@@ -1194,7 +1393,8 @@ final class ChatHub {
      * leader carries on by itself then, and the work isn't done); the user's own message doesn't wait for that.
      */
     void switchNow(Sessions.Session ses, boolean wait) {
-        if (ses.nextAgent.isEmpty() || ses.running || !sessions.all.contains(ses)) return;
+        // (nor while a send of this chat is still waiting on a check: it goes to the agent it was made for)
+        if (ses.nextAgent.isEmpty() || busy(ses) || !sessions.all.contains(ses)) return;
         if (wait && (Team.working(this, ses) || Team.moreToCome(this, ses)
                 || ses.carrySoonUntil > android.os.SystemClock.elapsedRealtime())) return;
         String agent = ses.nextAgent, model = ses.nextModel;
@@ -1263,12 +1463,29 @@ final class ChatHub {
     private static Object[] autoSnapshot(Sessions.Session s) {
         return new Object[]{s.backend, s.model, s.effort, s.actualModel, s.ctxUsed, s.ctxWindow, s.cut, s.handover,
                 s.handoverModel, s.handoverEffort, s.handoverActual, s.handoverCtxUsed, s.handoverCtxWindow,
-                s.handoverCut, s.autoRoute};
+                s.handoverCut, s.autoRoute, s.userPickedModel, s.handoverUserPickedModel,
+                s.userPickedModelKnown, s.handoverUserPickedModelKnown, s.lastModelSwapKey};
+    }
+
+    /** Puts back what autoMove changed when an abort occurs before launch, unless the person changed the AI since. */
+    private void autoRestore(Sessions.Session s, FreeModels.AutoRollback rollback) {
+        if (rollback == null || !rollback.shouldRestore(autoSnapshot(s))) return;
+        rollback.finish();
+        applyAutoSnapshot(s, rollback.before());
+        if (!deletingGroup.contains(s) && sessions.all.contains(s)) sessions.save(s);
     }
 
     /** Puts back what autoMove changed (a message refused after the move). */
     private void autoRestore(Sessions.Session s, Object[] v) {
-        if (v[0].equals(s.backend) && v[1].equals(s.model) && v[14].equals(s.autoRoute)) return; // (no move)
+        if (v[0].equals(s.backend) && v[1].equals(s.model) && v[14].equals(s.autoRoute)
+                && v[15].equals(s.userPickedModel) && v[16].equals(s.handoverUserPickedModel)
+                && v[17].equals(s.userPickedModelKnown) && v[18].equals(s.handoverUserPickedModelKnown)
+                && v[19].equals(s.lastModelSwapKey)) return; // (no move)
+        applyAutoSnapshot(s, v);
+        sessions.save(s);
+    }
+
+    private void applyAutoSnapshot(Sessions.Session s, Object[] v) {
         s.backend = (String) v[0];
         s.model = (String) v[1];
         s.effort = (String) v[2];
@@ -1284,7 +1501,11 @@ final class ChatHub {
         s.handoverCtxWindow = (Long) v[12];
         s.handoverCut = (Boolean) v[13];
         s.autoRoute = (String) v[14];
-        sessions.save(s);
+        s.userPickedModel = (Boolean) v[15];
+        s.handoverUserPickedModel = (Boolean) v[16];
+        s.userPickedModelKnown = (Boolean) v[17];
+        s.handoverUserPickedModelKnown = (Boolean) v[18];
+        s.lastModelSwapKey = (String) v[19];
     }
 
     private void autoMove(Sessions.Session ses, AutoPlan.Route r) {
@@ -1293,6 +1514,8 @@ final class ChatHub {
             if (ses.handover == null || ses.handover.equals(r.agent)) {
                 ses.handover = ses.backend;
                 ses.handoverModel = ses.model;
+                ses.handoverUserPickedModel = ses.userPickedModel;
+                ses.handoverUserPickedModelKnown = ses.userPickedModelKnown;
                 ses.handoverEffort = ses.effort;
                 ses.handoverActual = ses.actualModel;
                 ses.handoverCtxUsed = ses.ctxUsed;
@@ -1308,6 +1531,10 @@ final class ChatHub {
         }
         if (!r.model.equals(ses.model)) ses.actualModel = "";
         ses.model = r.model;
+        // Auto's chosen model is NEVER a user-picked model (Finding 2).
+        ses.userPickedModel = false;
+        ses.userPickedModelKnown = true;
+        ses.lastModelSwapKey = "";
         ses.autoRoute = r.key;
         sessions.save(ses);
     }
@@ -1318,7 +1545,8 @@ final class ChatHub {
         ses.autoWaitAt = ses.autoTriedAt = 0;
         Auto.cancel(app, ses.id);
         // the message Auto carried won't go on: what was allowed without asking for it ends here (as a run's end does)
-        if (!ses.running && ses.schedule == null) ses.allowed.clear();
+        // (not while a send of this chat is still waiting on a check: that send is about to run with these)
+        if (!busy(ses) && ses.schedule == null) ses.allowed.clear();
         sessions.save(ses);
     }
 
@@ -1328,7 +1556,8 @@ final class ChatHub {
      * and someone who isn't looking is told, as at any run's end.
      */
     private void autoGaveUp(Sessions.Session ses, boolean tell) {
-        if (ses.running) return;
+        // (not while a send of this chat is still waiting on a check: it hasn't had its chance yet)
+        if (busy(ses)) return;
         if (ses.schedule == null) ses.allowed.clear();
         if (!tell) return;
         CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
@@ -1470,7 +1699,8 @@ final class ChatHub {
     /** The message Auto carries goes to the route r now (no second bubble). hold: a try while waiting. */
     private void autoResend(Sessions.Session ses, AutoPlan.Route r, boolean hold) {
         // (a run of the chat's own: a message of the user's ended the hand-over already; or the chat is deleted)
-        if (ses.running || !sessions.all.contains(ses)) return;
+        // (nor while a send of this chat is still waiting on a check: it goes first, in its own order)
+        if (busy(ses) || !sessions.all.contains(ses)) return;
         if (!Auto.applies(app, ses) || ses.archived || ses.autoPrompt.isEmpty()) {
             if (hold) endWait(ses);
             else autoGaveUp(ses, false); // (the user did this, and is looking)
@@ -1508,17 +1738,32 @@ final class ChatHub {
     /** Starts the chat's agent on Auto's text, as a message does, without a bubble of the user's. Null when it went. */
     private String autoLaunch(final Sessions.Session ses, String forAgent, boolean fresh, boolean hold) {
         if (AgentUpdates.updating(ses.backend)) return app.getString(R.string.agent_being_updated, Account.nameOf(ses.backend));
+        FreeModels.Selection ocSel = "opencode".equals(ses.backend)
+                ? resolveOpenCodeBeforeStart(ses, true, ses.model) : null;
+        if (ocSel != null && !ocSel.allowed()) return ocSel.reason;
+        String runModel = ocSel != null ? ocSel.model : model(app, ses);
+        String noModel = OpenRouterSetup.refusal(app, ses.backend, runModel);
+        if (noModel != null) return noModel;
         final int[] run = {-1};
+        String filesArg = android.text.TextUtils.join(",", ses.autoFiles);
+        String dev = devArg(ses);
+        boolean lite = Lite.on(ses);
         try {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
-                    "ask", ses.id, ses.backend, devArg(ses), forAgent, model(ses),
-                    android.text.TextUtils.join(",", ses.autoFiles), ses.effort, fresh ? "fresh" : "",
-                    Lite.on(ses) ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
+                    "ask", ses.id, ses.backend, dev, forAgent, runModel,
+                    filesArg, ses.effort, fresh ? "fresh" : "",
+                    lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
         } catch (Exception e) {
             return e.getMessage();
         }
-        ses.liteAsk = Lite.on(ses) ? ses.autoPrompt : ""; // (the user's message Auto carries: see liteBefore)
-        ses.liteEarlier = Lite.on(ses) ? liteHistory(ses, autoAt(ses), null) : ""; // (the words autoText gave with it)
+        if ("opencode".equals(ses.backend) && ocSel != null) {
+            java.util.Set<String> tried = new java.util.HashSet<>();
+            tried.add(runModel);
+            FreeModels.recordRun(ses.id, new FreeModels.RunState(runModel, ocSel.isUserChoice,
+                    ses.autoPrompt, filesArg, dev, ses.effort, lite, ses.folder, ses.incognito, tried, 0));
+        }
+        ses.liteAsk = lite ? ses.autoPrompt : ""; // (the user's message Auto carries: see liteBefore)
+        ses.liteEarlier = lite ? liteHistory(ses, autoAt(ses), null) : ""; // (the words autoText gave with it)
         ses.interrupted = false;
         startRun(ses);
         ses.autoRun = true;
@@ -1612,7 +1857,8 @@ final class ChatHub {
         long now = System.currentTimeMillis();
         MayaService svc = MayaService.get();
         // (the chat works meanwhile: a scheduled run, Auto's own try, or a note sent as a message; again once it's done)
-        if (ses.running || svc == null || Schedules.busy(this, svc)) {
+        // (or a send of this chat is still waiting on a check: that one goes first)
+        if (busy(ses) || svc == null || Schedules.busy(this, svc)) {
             ses.autoWaitAt = now + 5 * 60_000L;
             sessions.save(ses);
             Auto.arm(app, ses);
@@ -1748,7 +1994,9 @@ final class ChatHub {
      * model and Linux tools, and nothing approved or pending. Null when it can't be made.
      */
     Sessions.Session fork(Sessions.Session ses, int index) {
-        if (!ses.parent.isEmpty() || index < 0 || index >= ses.messages.size()) return null;
+        // (not while a send of this chat is still waiting on a check: the copy would show a message that was never
+        //  sent, with nothing of it to send)
+        if (busy(ses) || !ses.parent.isEmpty() || index < 0 || index >= ses.messages.size()) return null;
         Sessions.Session f = sessions.copy(ses, index + 1, app.getString(R.string.chat_fork_title, ses.label()));
         if (f == null) return null;
         sessions.add(f, Bubble.Kind.NOTE, app.getString(R.string.chat_forked_from, ses.label()), null);
@@ -1764,7 +2012,8 @@ final class ChatHub {
      */
     String edit(Sessions.Session ses, int index, String text) {
         // (members too: an answer of one that ends later would land in the chat cut short)
-        if (Team.working(this, ses)) return app.getString(R.string.chat_edit_running);
+        // (nor while a send of this chat is still waiting on a check: asking again would cut the chat under it)
+        if (busy(ses) || Team.working(this, ses)) return app.getString(R.string.chat_edit_running);
         if (!ses.parent.isEmpty() || index < 0 || index >= ses.messages.size()
                 || !ses.messages.get(index).editable() || text.trim().isEmpty()) {
             return app.getString(R.string.chat_edit_failed); // (the message isn't there any more): said, not dropped
@@ -1847,14 +2096,18 @@ final class ChatHub {
      */
     void setSchedule(Sessions.Session ses, Schedules.Plan plan) {
         ses.schedule = plan;
-        if (plan == null && !ses.running) ses.allowed.clear();
+        // (not while a send of this chat is still waiting on a check: it is about to run with what it was allowed)
+        if (plan == null && !busy(ses)) ses.allowed.clear();
         sessions.save(ses);
         Schedules.set(app, ses);
         changed();
     }
 
     /** Long-task mode for a chat: the screen stays on while it works (see KeepAwake); a running one gets it at once. */
-    void setIncognito(Sessions.Session ses, boolean on) {
+    String setIncognito(Sessions.Session ses, boolean on) {
+        // (not while a send of this chat is still waiting on a check: an incognito chat keeps nothing of it, so that
+        //  send would be lost if Maya were closed before it went)
+        if (busy(ses)) return app.getString(R.string.maya_chat_busy_change);
         // the chat and its team's members and helpers alike: they work for it, and keep what it keeps (a member made
         // later takes it from the chat, see Team)
         java.util.Set<Sessions.Session> all = new java.util.HashSet<>();
@@ -1865,6 +2118,7 @@ final class ChatHub {
             sessions.save(h);
         }
         changed();
+        return null;
     }
 
     /** Chat options → Tools: this chat's own on or off for a tool (null: as in Settings again). */
@@ -1996,7 +2250,8 @@ final class ChatHub {
         String f = folder == null ? "" : folder;
         if (!f.isEmpty() && !FilePlaces.validProject(f)) return app.getString(R.string.files_outside);
         if (f.equals(ses.folder) && !(f.isEmpty() && ses.wantsOwn)) return null;
-        if (ses.running) return app.getString(R.string.chat_folder_busy);
+        // (nor while a send of this chat is still waiting on a check: its prompt and files were made for this folder)
+        if (busy(ses)) return app.getString(R.string.chat_folder_busy);
         leaveOwn(ses);
         ses.folder = f;
         ses.ownFolder = ses.wantsOwn = false; // the user's choice: a project, or the whole workspace
@@ -2025,7 +2280,8 @@ final class ChatHub {
     /** The chat goes back to a folder of its own (chat options): made now when it has messages, else with its first. */
     String setOwnFolder(Sessions.Session ses) {
         if (ses.ownFolder || (ses.wantsOwn && ses.folder.isEmpty())) return null;
-        if (ses.running) return app.getString(R.string.chat_folder_busy);
+        // (nor while a send of this chat is still waiting on a check: its prompt and files were made for this folder)
+        if (busy(ses)) return app.getString(R.string.chat_folder_busy);
         if (ses.messages.isEmpty()) {
             ses.folder = "";
             ses.wantsOwn = true;
@@ -2279,6 +2535,10 @@ final class ChatHub {
             // (and its leader doesn't carry on by itself, also when it wasn't working: until the user writes again)
             if (ses.team != null) ses.carriedOn = Team.MAX_CARRY_ON;
         }
+        if (sendGate.stop(ses.id)) {
+            FreeModels.cancelPendingCheck(ses.id);
+            return;
+        }
         if (!ses.running) return;
         MayaService svc = MayaService.get();
         if (svc != null) svc.stopPaused();
@@ -2435,6 +2695,11 @@ final class ChatHub {
                             ses.cmd = null;
                         }
                         String full = step == null ? null : describeTool(c.optString("name"), c.optJSONObject("input"), true);
+                        // Finding 4: record EVERY tool call for OpenCode BEFORE display deduplication or BOOKKEEPING skip
+                        // (team, team_change, sub-agents, unknown tools).
+                        if ("opencode".equals(ses.backend)) {
+                            FreeModels.recordToolCall(ses.id, tn, full != null ? full : tn);
+                        }
                         boolean teamStep = tn.equals(TOOL_PREFIX + "team") || tn.equals(TOOL_PREFIX + "team_change");
                         if (full != null && teamStep && ses.stepsShown.remove(full)) {
                             // (Maya showed it when the call came in: not twice)
@@ -2570,6 +2835,12 @@ final class ChatHub {
                 if (ev.optLong("window") > 0) ses.ctxWindow = ev.optLong("window");
                 sessions.save(ses);
                 break;
+            case "maya_action": // Finding 4: opaque OpenCode tool (e.g. execute) kept as an action marker without UI clutter
+                if ("opencode".equals(ses.backend)) {
+                    String tool = ev.optString("tool", "execute");
+                    FreeModels.recordToolCall(ses.id, tool, "Ran " + tool + " tool");
+                }
+                break;
             case "maya_step": // a line from the helper under the steps (Antigravity: a refused step)
                 foldThought(ses);
                 add(ses, Bubble.Kind.STEP, ev.optString("text"));
@@ -2582,6 +2853,9 @@ final class ChatHub {
                     List<String> left0 = savedFiles.remove(ses.id); // saved, but no reply came to show them under
                     if (left0 != null && !left0.isEmpty()) add(ses, Bubble.Kind.MAYA, "", left0);
                     boolean handed = autoEnd(ses);
+                    if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend)) {
+                        handed = handleFreeFailure(ses);
+                    }
                     runEnded(ses, handed);
                     if (!ses.member.isEmpty()) Team.reported(this, ses); // a team's member: its answer, in the team's chat
                     if (!ses.lastReply.isEmpty()) {
@@ -2601,6 +2875,57 @@ final class ChatHub {
 
     int runningCount() {
         return sessions.runningCount();
+    }
+
+    /**
+     * One meaning of busy (E2 review-final finding 1): a chat is busy while its agent runs, or while a free-AI
+     * check is going on for a send that waits. Everything that owns a job, and everything that must not happen
+     * while a send is waiting, asks this and not {@code ses.running}.
+     */
+    boolean busy(Sessions.Session ses) {
+        return ses != null && FreeModels.Busy.isBusy(ses.running, sendGate.isChecking(ses.id));
+    }
+
+    /** True while a free-AI check is going on for a send of this chat that waits. */
+    boolean checking(Sessions.Session ses) {
+        return ses != null && sendGate.isChecking(ses.id);
+    }
+
+    /**
+     * What the owner of a job of this kind in this chat hears now: still going (its run, or a check for a send that
+     * waits), really over, or never begun because its check failed or its send was refused. Never "done" for that.
+     */
+    FreeModels.Busy.End jobEnd(Sessions.Session ses, FreeModels.SendGate.SenderKind kind) {
+        if (ses == null) return FreeModels.Busy.End.OVER;
+        return FreeModels.Busy.end(busy(ses), hasGateFailure(ses.id, kind));
+    }
+
+    /** The one step from a check to running, or to failed: nothing is told to anyone while it is under way. */
+    private final FreeModels.Busy.Step gateStep = new FreeModels.Busy.Step();
+
+    /** Why a waiting send of this chat that was not the person's own could not go; its owner reports it as failed. */
+    private final java.util.Map<String, String> gateFailures = new java.util.HashMap<>();
+
+    private static String gateFailureKey(String chatId, FreeModels.SendGate.SenderKind kind) {
+        return chatId + "|" + kind;
+    }
+
+    /** True when a send of this kind in this chat failed before it began. */
+    boolean hasGateFailure(String chatId, FreeModels.SendGate.SenderKind kind) {
+        return chatId != null && kind != null && gateFailures.containsKey(gateFailureKey(chatId, kind));
+    }
+
+    /** Why it failed, taken once (its owner reports it as failed, never as done). */
+    String takeGateFailure(String chatId, FreeModels.SendGate.SenderKind kind) {
+        return chatId == null || kind == null ? null : gateFailures.remove(gateFailureKey(chatId, kind));
+    }
+
+    /** What this chat's owners are no longer waiting for (a new check, or the chat going). */
+    private void clearGateFailures(String chatId) {
+        if (chatId == null) return;
+        for (java.util.Iterator<String> it = gateFailures.keySet().iterator(); it.hasNext(); ) {
+            if (it.next().startsWith(chatId + "|")) it.remove();
+        }
     }
 
     /**
@@ -2676,6 +3001,28 @@ final class ChatHub {
         return null;
     }
 
+    /** Queues a note whose USER bubble was already displayed while waiting on SendGate. */
+    private String addNoteQuietly(Sessions.Session ses, String text) {
+        text = text == null ? "" : text.trim();
+        if (text.isEmpty() || !ses.running) return null;
+        ses.carriedOn = 0;
+        Sessions.Msg note = null;
+        for (int i = ses.messages.size() - 1; i >= 0; i--) {
+            if (ses.messages.get(i).kind == Bubble.Kind.USER) {
+                note = ses.messages.get(i);
+                break;
+            }
+        }
+        synchronized (ses.notes) {
+            ses.notes.add(text);
+            if (note != null) ses.noteMsgs.add(note);
+        }
+        add(ses, Bubble.Kind.STEP, noteLine(ses));
+        if (note != null) note.noteLine = ses.messages.get(ses.messages.size() - 1);
+        changed();
+        return null;
+    }
+
     /** The chat's line under a note added while it works ("Added while working: …"); the bubble says it too. */
     String noteLine(Sessions.Session ses) {
         return app.getString(R.string.hub_note_added, ses.brainName());
@@ -2725,15 +3072,477 @@ final class ChatHub {
         return ses.dev ? "1" : "0";
     }
 
-    private static String model(Sessions.Session ses) {
-        String eff = Models.effective(ses); // the chat's pick, or a service the agent uses by default
-        if (!eff.isEmpty() || !"opencode".equals(ses.backend)) return eff;
-        String plan = Account.OPENCODE.plan;
-        // the quick free model (OpenCode's own free default took 36 s for a "Hi"), while OpenCode still lists it. An
-        // OpenCode account or Go key isn't in plan, on purpose: it changes nothing here (OpenCode's own default could
-        // then be a Zen model billed to the account), and the user picks Go's or Zen's models in the model menu
-        return (plan.isEmpty() || plan.equals("free models")) && Models.has("opencode", "opencode/big-pickle")
-                ? "opencode/big-pickle" : "";
+    private static String model(Context app, Sessions.Session ses) {
+        if (!"opencode".equals(ses.backend)) return Models.effective(ses);
+        FreeModels.Selection sel = FreeModels.resolveForRun(app, ses);
+        return sel.allowed() ? sel.model : "";
+    }
+
+    /** Single gatekeeper check right before any OpenCode start (default, Auto, helpers, team, schedules, rules, retries). */
+    private FreeModels.Selection resolveOpenCodeBeforeStart(Sessions.Session ses, boolean isAutoRoute,
+                                                            String routeModel) {
+        if (isAutoRoute && routeModel != null && routeModel.startsWith("opencode/")) {
+            return FreeModels.resolveAutoFreeRoute(app, routeModel);
+        }
+        if (Auto.applies(app, ses)) {
+            return FreeModels.resolveAutoFreeRoute(app, "");
+        }
+        return FreeModels.resolveForRun(app, ses);
+    }
+
+    private void startFreeCheckRefresh(FreeModels.SendGate.RefreshDone onDone) {
+        FreeModels.refreshAllForCheck(app,
+                (liveOk, catOk) -> main.post(() -> onDone.done(liveOk, catOk)));
+    }
+
+    /** Replaces {@code s.pendingSends} and keeps retry card flags in sync (does not save by itself). */
+    private static void applyPendingSends(Sessions.Session s, List<FreeModels.SavedSend> sends) {
+        s.pendingSends.clear();
+        if (sends != null) s.pendingSends.addAll(sends);
+        s.pendingFreeCheckFailed = FreeModels.SavedSend.hasRetryable(s.pendingSends);
+        s.pendingFreeCheckError = FreeModels.SavedSend.firstRetryReason(s.pendingSends);
+    }
+
+    private static List<String> sendIdsOf(List<FreeModels.SavedSend> sends) {
+        List<String> ids = new ArrayList<>();
+        if (sends == null) return ids;
+        for (FreeModels.SavedSend s : sends) {
+            if (s != null && s.id != null && !s.id.isEmpty()) ids.add(s.id);
+        }
+        return ids;
+    }
+
+    private final FreeModels.SendGate sendGate = new FreeModels.SendGate(
+            new FreeModels.SendGate.Store() {
+                @Override
+                public boolean chatExists(String chatId) {
+                    return sessions.find(chatId) != null;
+                }
+
+                @Override
+                public String backendOf(String chatId) {
+                    Sessions.Session s = sessions.find(chatId);
+                    return s == null ? "" : s.backend;
+                }
+
+                @Override
+                public List<FreeModels.SavedSend> savedSends(String chatId) {
+                    Sessions.Session s = sessions.find(chatId);
+                    return s == null ? new ArrayList<FreeModels.SavedSend>() : new ArrayList<>(s.pendingSends);
+                }
+
+                @Override
+                public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) return;
+                    applyPendingSends(s, sends);
+                    sessions.save(s);
+                }
+            },
+            (chatId, token, onDone) -> startFreeCheckRefresh(onDone),
+            new FreeModels.SendGate.Scheduler() {
+                @Override
+                public Object schedule(long delayMs, Runnable task) {
+                    main.postDelayed(task, delayMs);
+                    return task;
+                }
+
+                @Override
+                public void cancel(Object handle) {
+                    if (handle instanceof Runnable) main.removeCallbacks((Runnable) handle);
+                }
+            },
+            new FreeModels.SendGate.Replay() {
+                @Override
+                public FreeModels.Selection resolveNow(String chatId) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) {
+                        return new FreeModels.Selection(null, false, false, false,
+                                FreeModels.StopKind.NO_APPROVED_MODEL, "Chat not found.");
+                    }
+                    return resolveOpenCodeBeforeStart(s, false, "");
+                }
+
+                @Override
+                public void onChecking(String chatId, String status) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) return;
+                    clearGateFailures(chatId); // (a new check: what failed before it is over)
+                    s.pendingFreeCheck = true;
+                    s.outcome = null;
+                    s.status = status;
+                    add(s, Bubble.Kind.NOTE, status);
+                    changed();
+                }
+
+                @Override
+                public void onCheckSettled(String chatId) {
+                    // Nothing is told here: the send that starts, or the failure below, is the one step from
+                    // checking to running or to failed, so no listener ever hears a chat that is neither.
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) return;
+                    s.pendingFreeCheck = false;
+                    if (!s.running) s.status = "";
+                    gateStep.begin();
+                }
+
+                @Override
+                public void onDrainEnd(String chatId) {
+                    gateStep.end();
+                    changed(); // (the step is over: its run has started, or its failure is in the chat)
+                }
+
+                @Override
+                public void onQueuedUserBubbleAndSave(String chatId, FreeModels.SendGate.QueuedSend item,
+                                                      List<FreeModels.SavedSend> sends) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null || item == null) return;
+                    boolean hasFiles = !item.files.isEmpty();
+                    boolean hasLinux = !item.linux.isEmpty();
+                    settleOwn(s, item.text, item.files);
+                    if (s.parent.isEmpty()) s.archived = false;
+                    s.interrupted = false;
+                    Sessions.Msg um = new Sessions.Msg(Bubble.Kind.USER, item.text,
+                            hasFiles ? new ArrayList<>(item.files) : null);
+                    if (item.sendingTo != null) {
+                        um.to = item.sendingTo;
+                        um.toLeader = item.sendingToLeader;
+                    }
+                    if (hasLinux) um.linux.addAll(item.linux);
+                    s.said++;
+                    SpeechPause.sent(app);
+                    // Update pendingSends BEFORE sessions.add so bubble + saved send hit disk in ONE save.
+                    // Observe completion asynchronously (no new waiting step) so a failed save warns the person.
+                    applyPendingSends(s, sends);
+                    final String savedId = item.id;
+                    final List<String> savedIds = sendIdsOf(sends);
+                    sessions.add(s, um, ok -> {
+                        if (Boolean.TRUE.equals(ok)) {
+                            main.post(() -> sendGate.onSaveSucceeded(chatId, savedIds));
+                        } else {
+                            main.post(() -> sendGate.onSaveFailed(chatId, savedId));
+                        }
+                    });
+                    for (Listener l : new ArrayList<>(listeners)) l.onMessage(s, um);
+                    changed();
+                }
+
+                @Override
+                public void saveSendsAndWait(String chatId, List<FreeModels.SavedSend> sends,
+                                             java.util.function.Consumer<Boolean> onDone) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) {
+                        if (onDone != null) onDone.accept(false);
+                        return;
+                    }
+                    applyPendingSends(s, sends);
+                    final List<String> savedIds = sendIdsOf(sends);
+                    sessions.saveThen(s, ok -> {
+                        main.post(() -> {
+                            if (Boolean.TRUE.equals(ok)) sendGate.onSaveSucceeded(chatId, savedIds);
+                            if (onDone != null) onDone.accept(ok);
+                        });
+                    });
+                }
+
+                @Override
+                public FreeModels.SendGate.PreparedSend prepareLaunch(String chatId, FreeModels.SendGate.QueuedSend item) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) return FreeModels.SendGate.PreparedSend.refused("Chat not found.");
+                    boolean prevReplay = replayingFromGate;
+                    boolean prevShown = replayingBubbleShown;
+                    FreeModels.SendGate.SenderKind prevKind = replayingKind;
+                    boolean prevUserSend = userSend;
+                    boolean prevResuming = resuming;
+                    boolean prevOwn = sendingOwn;
+                    boolean prevQuiet = sendingQuiet;
+                    List<String> prevLinux = sendingLinux;
+                    String prevTo = sendingTo;
+                    String prevAlso = sendingAlso;
+                    boolean prevToLeader = sendingToLeader;
+                    FreeModels.ContinuationRecord prevRepCont = replayingContinuation;
+                    FreeModels.SendGate.PreparedSend[] prevOut = preparingOut;
+                    FreeModels.SendGate.PreparedSend[] out = {null};
+                    replayingFromGate = true;
+                    replayingBubbleShown = item.bubbleAlreadyShown;
+                    replayingKind = item.kind;
+                    userSend = item.isUserSend();
+                    resuming = item.resuming;
+                    sendingOwn = item.sendingOwn;
+                    sendingQuiet = item.quiet;
+                    sendingLinux = item.linux.isEmpty() ? null : new ArrayList<>(item.linux);
+                    sendingTo = item.sendingTo;
+                    sendingAlso = item.sendingAlso;
+                    sendingToLeader = item.sendingToLeader;
+                    replayingContinuation = item.continuation;
+                    preparingOut = out;
+                    try {
+                        String err;
+                        if (item.kind == FreeModels.SendGate.SenderKind.LATE_NOTE) {
+                            sendNoteAsMessage(s, item.text);
+                            return FreeModels.SendGate.PreparedSend.accepted();
+                        }
+                        if (item.kind == FreeModels.SendGate.SenderKind.USER
+                                && !item.linux.isEmpty() && item.prompt == null) {
+                            err = send(s, item.text, item.files, item.linux);
+                        } else {
+                            err = send(s, item.text, item.files, item.prompt, item.scheduled, item.rule);
+                        }
+                        if (out[0] != null) return out[0];
+                        return err == null ? FreeModels.SendGate.PreparedSend.accepted()
+                                : FreeModels.SendGate.PreparedSend.refused(err);
+                    } finally {
+                        replayingFromGate = prevReplay;
+                        replayingBubbleShown = prevShown;
+                        replayingKind = prevKind;
+                        userSend = prevUserSend;
+                        resuming = prevResuming;
+                        sendingOwn = prevOwn;
+                        sendingQuiet = prevQuiet;
+                        sendingLinux = prevLinux;
+                        sendingTo = prevTo;
+                        sendingAlso = prevAlso;
+                        sendingToLeader = prevToLeader;
+                        replayingContinuation = prevRepCont;
+                        preparingOut = prevOut;
+                    }
+                }
+
+                @Override
+                public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) return "Chat not found.";
+                    boolean prevReplay = replayingFromGate;
+                    boolean prevShown = replayingBubbleShown;
+                    FreeModels.SendGate.SenderKind prevKind = replayingKind;
+                    boolean prevUserSend = userSend;
+                    boolean prevResuming = resuming;
+                    boolean prevOwn = sendingOwn;
+                    boolean prevQuiet = sendingQuiet;
+                    List<String> prevLinux = sendingLinux;
+                    String prevTo = sendingTo;
+                    String prevAlso = sendingAlso;
+                    boolean prevToLeader = sendingToLeader;
+                    replayingFromGate = true;
+                    replayingBubbleShown = item.bubbleAlreadyShown;
+                    replayingKind = item.kind;
+                    userSend = item.isUserSend();
+                    resuming = item.resuming;
+                    sendingOwn = item.sendingOwn;
+                    sendingQuiet = item.quiet;
+                    sendingLinux = item.linux.isEmpty() ? null : new ArrayList<>(item.linux);
+                    sendingTo = item.sendingTo;
+                    sendingAlso = item.sendingAlso;
+                    sendingToLeader = item.sendingToLeader;
+                    try {
+                        if (item.kind == FreeModels.SendGate.SenderKind.LATE_NOTE) {
+                            sendNoteAsMessage(s, item.text);
+                            return null;
+                        }
+                        if (item.kind == FreeModels.SendGate.SenderKind.USER
+                                && !item.linux.isEmpty() && item.prompt == null) {
+                            return send(s, item.text, item.files, item.linux);
+                        }
+                        String err = send(s, item.text, item.files, item.prompt, item.scheduled, item.rule);
+                        if (err == null && item.kind == FreeModels.SendGate.SenderKind.CARRY_ON && item.scheduled) {
+                            s.quietRun = item.quiet;
+                            Schedules.carriedOn(app, s);
+                        }
+                        return err;
+                    } finally {
+                        replayingFromGate = prevReplay;
+                        replayingBubbleShown = prevShown;
+                        replayingKind = prevKind;
+                        userSend = prevUserSend;
+                        resuming = prevResuming;
+                        sendingOwn = prevOwn;
+                        sendingQuiet = prevQuiet;
+                        sendingLinux = prevLinux;
+                        sendingTo = prevTo;
+                        sendingAlso = prevAlso;
+                        sendingToLeader = prevToLeader;
+                    }
+                }
+
+                @Override
+                public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                                         String error, boolean offerRetry) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) return;
+                    if (!s.running) s.outcome = "failed";
+                    s.interrupted = offerRetry;
+                    String why = error == null ? FreeModels.MSG_CHECK_FAILED : error;
+                    // (one line for the failure, however many sends waited on it; the card follows the saved list)
+                    Sessions.Msg last = s.messages.isEmpty() ? null : s.messages.get(s.messages.size() - 1);
+                    if (last == null || last.kind != Bubble.Kind.NOTE || !why.equals(last.text)) {
+                        add(s, Bubble.Kind.NOTE, why);
+                    }
+                    sessions.save(s);
+                    changed();
+                }
+
+                @Override
+                public String unavailableReason(String chatId) {
+                    return Models.opencodeUpdating()
+                            ? app.getString(R.string.maya_opencode_updating)
+                            : FreeModels.MSG_CHECK_FAILED;
+                }
+
+                @Override
+                public void onSavedReasonChanged(String chatId) {
+                    changed();
+                }
+
+                @Override
+                public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item, String error) {
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) return;
+                    String why = error == null ? FreeModels.MSG_CHECK_FAILED : error;
+                    // (its owner must hear that it failed, never that it is done: see Triggers and Schedules)
+                    gateFailures.put(gateFailureKey(chatId, item.kind), why);
+                    add(s, Bubble.Kind.ERROR, why);
+                    if (item.kind == FreeModels.SendGate.SenderKind.CARRY_ON && item.scheduled) {
+                        KeepAwake.notifyEnded(app, s);
+                    }
+                    changed();
+                }
+            }
+    );
+
+    private FreeModels.SendGate.QueuedSend buildQueuedSend(Sessions.Session ses, String text,
+                                                           List<String> files, String prompt,
+                                                           boolean scheduled, boolean rule) {
+        FreeModels.SendGate.SenderKind kind = sendingKind;
+        if (kind == null) {
+            if (rule) kind = FreeModels.SendGate.SenderKind.RULE;
+            else if (scheduled) kind = FreeModels.SendGate.SenderKind.SCHEDULED;
+            else if (sendingOwn) kind = FreeModels.SendGate.SenderKind.CARRY_ON;
+            else if (resuming) kind = FreeModels.SendGate.SenderKind.CONTINUE;
+            else kind = FreeModels.SendGate.SenderKind.USER;
+        }
+        return new FreeModels.SendGate.QueuedSend(FreeModels.newSendId(), kind, text, prompt, files, sendingLinux,
+                scheduled, rule, sendingOwn, resuming, sendingQuiet,
+                sendingTo, sendingAlso, sendingToLeader, false, sendingContinuation);
+    }
+
+    /**
+     * Finding 1 (E2 review-3): puts the send through {@link #sendGate} instead of a copied send
+     * path. Checking is its own state (never {@code ses.running}).
+     */
+    private String queueThroughSendGate(Sessions.Session ses, String text, List<String> files,
+                                        String prompt, boolean scheduled, boolean rule) {
+        FreeModels.SendGate.QueuedSend q = buildQueuedSend(ses, text, files, prompt, scheduled, rule);
+        sendGate.beginCheck(ses.id, q);
+        return null;
+    }
+
+    /** "Try again": the check is repeated for ONLY the NOT_SENT sends in order, with no second bubble. */
+    String retryPendingFreeCheck(Sessions.Session ses) {
+        if (ses == null || !ses.hasPendingFreeCheck()) return "Nothing to retry.";
+        if (busy(ses)) return null; // (its run, or a check already going on: the card isn't shown then)
+        if (MayaService.get() == null) {
+            MayaService.restoreAccess(app);
+            return app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
+                    : R.string.hub_accessibility_off);
+        }
+        sendGate.retry(ses.id);
+        return null;
+    }
+
+    /** "Send again" on one UNCERTAIN entry: checks and sends ONLY that entry. */
+    String sendUncertainAgain(Sessions.Session ses, String sendId) {
+        if (ses == null || sendId == null || sendId.isEmpty()) return "Nothing to retry.";
+        if (busy(ses)) return null;
+        if (MayaService.get() == null) {
+            MayaService.restoreAccess(app);
+            return app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
+                    : R.string.hub_accessibility_off);
+        }
+        sendGate.retryUncertain(ses.id, sendId);
+        return null;
+    }
+
+    /**
+     * "Don't send" on one UNCERTAIN entry: removes only that entry from the saved list; its bubble stays in the chat.
+     * When the declined entry is a saved Continue, also clears the chat's pending continuation so "Maya stopped so
+     * nothing is done twice" does not come up for work that may already have been done.
+     */
+    void dontSendUncertain(Sessions.Session ses, String sendId) {
+        if (ses == null || sendId == null || sendId.isEmpty()) return;
+        FreeModels.SavedSend.DeclineResult res = FreeModels.SavedSend.declineUncertain(ses.pendingSends, sendId);
+        if (!res.removed) return;
+        applyPendingSends(ses, res.kept);
+        if (res.clearPendingContinuation) {
+            ses.clearPendingContinuation();
+            FreeModels.takeContinuationPrompt(ses.id, "");
+        }
+        if (!ses.pendingFreeCheckFailed && !ses.hasPendingContinuation() && !ses.running) {
+            ses.interrupted = false;
+        }
+        sessions.save(ses);
+        changed();
+    }
+
+    /** Handles a failed non-Auto OpenCode run according to FreeModels' failure table. Main thread. */
+    private boolean handleFreeFailure(Sessions.Session ses) {
+        FreeModels.RunState state = FreeModels.runState(ses.id);
+        if (state == null) return false;
+        StringBuilder errs = new StringBuilder();
+        for (String e : ses.runErrors) {
+            if (e == null || e.trim().isEmpty()) continue;
+            if (errs.length() > 0) errs.append('\n');
+            errs.append(e.trim());
+        }
+        if (errs.length() == 0) errs.append(lastError(ses));
+        FreeModels.FailureDecision d = FreeModels.handleRunFailure(app, ses.id, errs.toString());
+        if (d == null) return false;
+        switch (d.action) {
+            case STOP_AFTER_ACTION:
+                ses.pendingContModel = state.model == null ? "" : state.model;
+                ses.pendingContDone = FreeModels.actionSummary(ses.id);
+                ses.pendingContPrompt = state.prompt == null ? "" : state.prompt;
+                ses.interrupted = true;
+                add(ses, Bubble.Kind.NOTE, d.message);
+                sessions.save(ses);
+                return false;
+            case SHOW_NO_INTERNET:
+            case ASK_DATA_RETENTION:
+            case OFFER_LATER_OR_ACCOUNT:
+                add(ses, Bubble.Kind.NOTE, d.message);
+                return false;
+            case SWITCH_FREE: {
+                if (d.nextModel == null || d.nextModel.isEmpty()) return false;
+                // Re-check the single gatekeeper right before launching the retry.
+                if (!FreeModels.isFreeModelAllowed(app, d.nextModel)) {
+                    add(ses, Bubble.Kind.NOTE, FreeModels.MSG_CHECK_FAILED);
+                    return false;
+                }
+                add(ses, Bubble.Kind.NOTE, d.message);
+                java.util.Set<String> tried = new java.util.HashSet<>(state.tried);
+                tried.add(d.nextModel);
+                FreeModels.recordRun(ses.id, new FreeModels.RunState(d.nextModel, false,
+                        state.prompt, state.filesArg, state.devArg, state.effort, state.lite,
+                        state.folder, state.incognito, tried, state.switchesDone + 1));
+                final int[] run = {-1};
+                try {
+                    Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
+                            "ask", ses.id, ses.backend, state.devArg, state.prompt, d.nextModel,
+                            state.filesArg, state.effort, "", state.lite ? "lite" : "",
+                            state.folder, state.incognito ? "incognito" : "");
+                } catch (Exception e) {
+                    add(ses, Bubble.Kind.ERROR, e.getMessage());
+                    return false;
+                }
+                startRun(ses);
+                run[0] = ses.runId;
+                ses.status = app.getString(R.string.hub_thinking);
+                sessions.save(ses);
+                watch(ses);
+                return true;
+            }
+            default:
+                return false;
+        }
     }
 
     /**
@@ -2779,16 +3588,59 @@ final class ChatHub {
             }
             earlier = liteHistory(ses, msgs.size(), notes);
         }
+        FreeModels.Selection noteSel = "opencode".equals(ses.backend)
+                ? resolveOpenCodeBeforeStart(ses, false, "") : null;
+        if (noteSel != null && !noteSel.allowed()) {
+            // Keep late note instead of losing it when the free-AI list is missing/old (Can wait #1).
+            if (!noteSel.isUserChoice && noteSel.stopKind == FreeModels.StopKind.LIST_UNAVAILABLE
+                    && !replayingFromGate) {
+                heardNow.clear();
+                FreeModels.SendGate.QueuedSend late = new FreeModels.SendGate.QueuedSend(
+                        FreeModels.SendGate.SenderKind.LATE_NOTE, text, null, null, null,
+                        false, false, false, false, false, null, null, true, true);
+                if (sendGate.isChecking(ses.id)) sendGate.enqueue(ses.id, late);
+                else sendGate.beginCheck(ses.id, late);
+                return;
+            }
+            heardNow.clear();
+            add(ses, Bubble.Kind.ERROR, noteSel.reason);
+            return;
+        }
+        String noteModel = noteSel != null ? noteSel.model : model(app, ses);
+        String noteNoModel = OpenRouterSetup.refusal(app, ses.backend, noteModel);
+        if (noteNoModel != null) {
+            heardNow.clear();
+            add(ses, Bubble.Kind.ERROR, noteNoModel);
+            return;
+        }
+        String noteRaw = "(Added while you were working; if it asks something, answer it:) " + text;
+        String notePrompt = (team ? Team.brief(ses.team, ses) + earlier + Team.digest(ses, heardNow) : earlier)
+                + noteRaw;
+        FreeModels.ContinuationRecord noteCont = ses.hasPendingContinuation()
+                ? new FreeModels.ContinuationRecord(ses.pendingContModel, ses.pendingContDone, ses.pendingContPrompt)
+                : null;
+        FreeModels.ContinuePlan.LaunchPrompt noteLp =
+                FreeModels.ContinuePlan.applyAtLaunch(null, noteCont, false, notePrompt);
+        notePrompt = noteLp.prompt;
+        String noteDev = devArg(ses);
+        boolean noteLite = Lite.on(ses);
         try {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
-                    "ask", ses.id, ses.backend, devArg(ses),
-                    (team ? Team.brief(ses.team, ses) + earlier + Team.digest(ses, heardNow) : earlier)
-                            + "(Added while you were working; if it asks something, answer it:) " + text, model(ses), "", ses.effort,
-                    "", Lite.on(ses) ? "lite" : "", ses.folder, ses.incognito ? "incognito" : ""); // (in its project folder, as its other runs)
+                    "ask", ses.id, ses.backend, noteDev, notePrompt, noteModel, "", ses.effort,
+                    "", noteLite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : ""); // (in its project folder, as its other runs)
         } catch (Exception e) {
             heardNow.clear();
             add(ses, Bubble.Kind.ERROR, e.getMessage());
             return;
+        }
+        if (noteLp.consumeSessionContinuation) ses.clearPendingContinuation();
+        if ("opencode".equals(ses.backend) && noteSel != null) {
+            String swapNote = FreeModels.takeModelSwapNotice(ses, noteSel);
+            if (swapNote != null) add(ses, Bubble.Kind.NOTE, swapNote);
+            java.util.Set<String> tried = new java.util.HashSet<>();
+            tried.add(noteModel);
+            FreeModels.recordRun(ses.id, new FreeModels.RunState(noteModel, noteSel.isUserChoice,
+                    noteRaw, "", noteDev, ses.effort, noteLite, ses.folder, ses.incognito, tried, 0));
         }
         for (Sessions.Msg m : heardNow) m.heard = true;
         heardNow.clear();
@@ -2816,9 +3668,16 @@ final class ChatHub {
         watch(ses); // (an agent that stops answering is given up on, as in send)
     }
 
-    /** The user dismissed the offer to continue a cut-off run. */
+    /** The user dismissed the offer to continue a cut-off run, or STOP_AFTER_ACTION. Refused while any saved send is unsent, uncertain or starting. */
     void dismissInterrupted(Sessions.Session ses) {
+        if (!FreeModels.CardState.canDismiss(ses.pendingSends)) {
+            changed();
+            return;
+        }
         ses.interrupted = false;
+        ses.clearPendingContinuation();
+        FreeModels.cancelPendingCheck(ses.id);
+        FreeModels.clearChat(ses.id);
         sessions.save(ses);
         changed();
     }
@@ -3112,6 +3971,7 @@ final class ChatHub {
      * end isn't the task's, so what was allowed without asking stays, and nothing says it ended.
      */
     private void runEnded(Sessions.Session ses, boolean handed) {
+        ruleRuns.remove(ses.id);
         Prefs.setBusy(app, ses.id, false);
         stepsOver(ses, "stopped".equals(ses.outcome) || "failed".equals(ses.outcome));
         boolean hasStep = false;
@@ -3464,9 +4324,9 @@ final class ChatHub {
 
     private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files) {
         if (text == null) return;
-        if (kind == Bubble.Kind.ERROR && ses.autoRun) {
-            ses.runErrors.add(text); // (what Auto reads for a limit when the run is over)
-            if (ses.autoHold) { // a try while Auto waits: shown only once it is known not to be the limit again
+        if (kind == Bubble.Kind.ERROR && (ses.autoRun || "opencode".equals(ses.backend))) {
+            ses.runErrors.add(text); // (what Auto or FreeModels reads for a limit/busy/gone error)
+            if (ses.autoRun && ses.autoHold) { // a try while Auto waits: shown only once it is known not to be the limit again
                 ses.heldErrors.add(text);
                 return;
             }
@@ -3595,6 +4455,9 @@ final class ChatHub {
     }
 
     void changed() {
+        // (the one step from a check to running, or to failed: nobody is told a chat that is neither; told once, at
+        // the end of the step)
+        if (gateStep.quiet()) return;
         CodexLive.refresh(); // a live call's status follows the chat (Working on it…)
         boolean now = runningCount() > 0;
         if (wasRunning && !now) {
@@ -3666,6 +4529,7 @@ final class ChatHub {
         String full = describeTool(TOOL_PREFIX + tool, in, true);
         if (full == null) return;
         if (s.stepsReported.remove(full)) return; // (the agent said it already)
+        if ("opencode".equals(s.backend)) FreeModels.recordToolCall(s.id, TOOL_PREFIX + tool, full);
         addStep(s, full, Work.of(TOOL_PREFIX + tool, in, ""));
         s.status = describeTool(TOOL_PREFIX + tool, in);
         s.stepsShown.add(full);

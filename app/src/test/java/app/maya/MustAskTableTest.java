@@ -102,6 +102,41 @@ public class MustAskTableTest {
                 SafetyNet.ChatAsk.NONE);
         askChat("message/maya-app-not-a-message", true, false, false, false, true, false, true, true,
                 SafetyNet.ChatAsk.NONE);
+        ScreenWalk.Tree unnamedBox = ScreenWalk.Tree.edit("Meet at 5", "", "", "text", 20, 1800, 880, 1920);
+        ScreenWalk.Tree unnamedSend = ScreenWalk.Tree.button("Send", 900, 1800, 1080, 1920);
+        ScreenWalk.Tree unnamedChat = ScreenWalk.Tree.group(0, 0, W, H, unnamedBox, unnamedSend);
+        ScreenWalk.Touch unnamedTap = ScreenWalk.touch(ScreenWalk.Kind.TAP,
+                Collections.singletonList(win(unnamedChat, "org.telegram.messenger")),
+                990, 1860, 990, 1860, W, H, "Asha", false, false, true, false, "org.telegram.messenger");
+        assertTrue("message/tap/unnamed-composer-decided", unnamedTap.screen.composerDecided);
+        assertEquals("Meet at 5", unnamedTap.screen.composerText);
+        SafetyNet.WebDraft unnamedDraft = SafetyNet.phoneComposer(unnamedTap.screen);
+        assertEquals("Meet at 5", unnamedDraft.quotedOnCard());
+        assertNull(unnamedDraft.cardSentence());
+        rows++;
+        ScreenDecision.Control sendCtl = ScreenDecision.control("Send", "send", "button", false, false, false);
+        ScreenDecision.Node emptyNamed = ScreenDecision.Node.group(0, 0, W, H, false,
+                ScreenDecision.Node.edit("", "id/compose_message_text", "Message", 20, 1800, 880, 1920),
+                ScreenDecision.Node.button("Send", 900, 1800, 1080, 1920));
+        ScreenDecision.Screen unreadComposer = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                sendCtl, emptyNamed, 900, 1800, 1080, 1920, H, false, true, "org.telegram.messenger");
+        assertTrue("message/tap/composer-unreadable", unreadComposer.composerDecided);
+        assertTrue(unreadComposer.composerUnreadable);
+        SafetyNet.WebDraft unreadPhone = SafetyNet.phoneComposer(unreadComposer);
+        assertEquals("Maya cannot read the message that would be sent.", unreadPhone.cardSentence());
+        assertEquals("", unreadPhone.quotedOnCard());
+        rows++;
+        ScreenDecision.Bound judgedPhone = ScreenDecision.boundWithText(sendCtl, unnamedTap.screen,
+                "app|Send", "org.telegram.messenger", "Asha", unnamedDraft.boundText(), "Asha", false, false);
+        ScreenDecision.Bound samePhone = ScreenDecision.boundWithText(sendCtl, unnamedTap.screen,
+                "app|Send", "org.telegram.messenger", "Asha", unnamedDraft.boundText(), "Asha", false, false);
+        assertNull("message/tap/unfocused-composer-passes",
+                ScreenDecision.refuseIfChanged(judgedPhone, samePhone, "changed"));
+        ScreenDecision.Bound changedPhone = ScreenDecision.boundWithText(sendCtl, unnamedTap.screen,
+                "app|Send", "org.telegram.messenger", "Asha", "Meet at 6", "Asha", false, false);
+        assertNotNull("message/tap/changed-composer-fails",
+                ScreenDecision.refuseIfChanged(judgedPhone, changedPhone, "changed"));
+        rows++;
         assertTrue(ScreenDecision.isSendLike(ScreenDecision.control("भेजें", "send", "button", false, false, false)));
         assertTrue(ScreenDecision.isSendLike(ScreenDecision.control("அனுப்பு", "send", "button", false, false, false)));
         rows += 2;
@@ -111,6 +146,29 @@ public class MustAskTableTest {
                 SafetyNet.ChatAsk.ONCE);
         askBrowserChat("message/browser-click/web-mail", true, true, true, false, true, true,
                 SafetyNet.ChatAsk.CONTACT);
+        SafetyNet.WebDraft webMeet = SafetyNet.WebDraft.pick(1, "Meet at 5", false, true, "train",
+                "Asha", "", "", false);
+        assertEquals("message/browser-click/composer-not-search", "Meet at 5", webMeet.quotedOnCard());
+        assertEquals("message/browser-click/composer-card-has-no-guess", null, webMeet.cardSentence());
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, webMeet.search, false, false, true, false,
+                webMeet.countsAsTyped(), webMeet.countsAsTyped()));
+        rows++;
+        SafetyNet.WebDraft webTwo = SafetyNet.WebDraft.pick(2, "Meet at 5", false, false, "", "", "", "", false);
+        assertEquals("message/browser-click/two-composers",
+                "Maya cannot tell what will be sent.", webTwo.cardSentence());
+        assertEquals("", webTwo.quotedOnCard());
+        rows++;
+        SafetyNet.WebDraft webMail = SafetyNet.WebDraft.pick(1, "See you then", true, false, "Hello",
+                "a@example.com", "Hello", "See you then", true);
+        assertEquals("message/browser-click/web-mail-subject-and-body", "Hello\nSee you then",
+                webMail.quotedOnCard());
+        rows++;
+        SafetyNet.WebDraft webEnter = SafetyNet.WebDraft.pick(1, "Meet at 5", true, false, "Meet at 5",
+                "Asha", "", "", false);
+        assertEquals("message/browser-enter/same-composer", "Meet at 5", webEnter.quotedOnCard());
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, webEnter.countsAsTyped()));
+        rows++;
 
         // CALL
         askCall("call/tap-element/en", "com.whatsapp", "Call");
@@ -155,7 +213,75 @@ public class MustAskTableTest {
         askList("ask-list/swipe", false, true, false, false, true, false, false, true);
         askList("ask-list/browser-click", false, true, false, true);
         askList("ask-list/browser-enter", false, true, true, true);
+        assertNotNull("ordinary/tap/generic-submit-asks", Guard.riskyText("Submit"));
+        assertTrue("ordinary/tap/generic-submit-then-stillAsk",
+                SafetyNet.stillAsk(false, false, false, false, true, true, false));
+        rows++;
+        assertNotNull("ordinary/enter/generic-confirm-asks", Guard.riskyText("Confirm"));
+        assertTrue(SafetyNet.stillAsk(false, false, false, false, true, true, false));
+        rows++;
+        assertNotNull("ordinary/browser-click/generic-submit-asks", Guard.riskyText("Submit"));
+        assertTrue(SafetyNet.browserOrdinaryAsk(false, false, true, true));
+        rows++;
+        assertNull("ordinary/browser-enter/generic-done-silent", Guard.riskyText("Done"));
+        assertFalse(SafetyNet.browserOrdinaryAsk(false, false, true, false));
+        rows++;
+        assertNotNull("pay/browser-click/confirm-on-shop", Guard.riskyText("Confirm"));
+        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Confirm", "", checkoutScreen()));
+        rows++;
+        assertNotNull("delete/tap/remove-still-asks", Guard.riskyText("Remove"));
+        assertTrue(SafetyNet.stillAsk(false, false, false, false, true, true, false));
+        rows++;
+        assertNotNull("order/tap/place-order-never-generic", Guard.riskyText("Place order"));
+        rows++;
         askList("ask-list/already-approved-not-twice", true, true, true, true, true, true, true, false);
+        assertTrue("ask-list/wins-over-never-ask",
+                SafetyNet.stillAsk(false, true, false, false, true, true, true, true));
+        rows++;
+        assertTrue("permission/allow-list-does-not-skip-floor",
+                SafetyNet.stillAsk(false, false, true, false, true, false, false, true));
+        rows++;
+        assertTrue("settings-switch/allow-list-does-not-skip-floor",
+                SafetyNet.stillAsk(false, false, false, true, true, false, false, true));
+        rows++;
+        assertFalse("ordinary/never-ask-skips-only-risky-words",
+                SafetyNet.stillAsk(false, false, false, false, true, true, true, true));
+        rows++;
+        assertTrue("ask-list/browser-click/wins-over-never-ask",
+                SafetyNet.browserOrdinaryAsk(true, true, true, true));
+        rows++;
+        assertTrue("ask-list/browser-enter/wins-over-never-ask",
+                SafetyNet.browserOrdinaryAsk(true, true, true, false));
+        rows++;
+
+        // ONE APPROVAL, ONE CARD: a stored confirm never covers the next action
+        String safetyNet = safetyNetSource();
+        assertFalse("pay/token/bluetooth-then-delete", safetyNet.contains("spendStoredApproval"));
+        rows++;
+        assertTrue("message/token/alice-then-bob S8",
+                safetyNet.contains("S8 must bind an approval to the exact action, app, receiver and text"));
+        rows++;
+        assertFalse("delete/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.DELETE, false, false));
+        rows++;
+        assertFalse("post/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.PUBLIC_POST, false, false));
+        rows++;
+        assertFalse("permission/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.UNCLEAR, false, true));
+        rows++;
+        assertFalse("ask-list/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, true, false));
+        rows++;
+        assertTrue("message/byRule/ordinary-send", SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, false, false));
+        rows++;
+        assertTrue("same-step already approved is silent",
+                !SafetyNet.stillAsk(true, true, true, true, true, true, true));
+        rows++;
+
+        // ADVERTS: payment-loader is not an ad (must stop); a real advert host is silent as an ad
+        assertFalse("pay/unread-frame/payment-loader", SafetyNet.isAdOrVideo(
+                "https://pay.example.com/load", "payment-loader", "", "Payment"));
+        rows++;
+        assertTrue("ordinary/advert-host/doubleclick", SafetyNet.isAdOrVideo(
+                "https://ad.doubleclick.net/x", "", "ad", "advertisement"));
+        rows++;
 
         // do_steps / saved routine: last phone step cannot run here; Tools.step replays tap/swipe/enter
         String tools = toolsSource();
@@ -221,6 +347,23 @@ public class MustAskTableTest {
                 Collections.singletonList(win(ScreenWalk.Tree.canvas(0, 0, W, H), "com.google.android.GoogleCamera")),
                 540, 960, W, H, false, false, "com.google.android.GoogleCamera");
         assertNull("camera shutter", shutter);
+
+        assertTrue("never-ask does not skip a permission Allow",
+                SafetyNet.stillAsk(false, false, true, false, true, false, false, true));
+        assertFalse("never-ask skips a built-in risky word",
+                SafetyNet.stillAsk(false, false, false, false, true, true, false, true));
+        assertNotNull("ordinary Submit on a fully-read form asks", Guard.riskyText("Submit"));
+        assertTrue(SafetyNet.stillAsk(false, false, false, false, true, true, false));
+        assertNotNull("Remove filter still asks", Guard.riskyText("Remove filter"));
+        assertFalse("upload is not an advert", SafetyNet.isAdOrVideo("", "upload", "header", "shadow"));
+        assertTrue("real advert host stays an advert",
+                SafetyNet.isAdOrVideo("https://pagead2.googlesyndication.com/x", "", "ad", ""));
+        SafetyNet.WebDraft searchDraft = SafetyNet.WebDraft.pick(0, "", false, true, "train",
+                "", "", "", false);
+        assertFalse("search field is never the draft", searchDraft.countsAsTyped());
+        assertEquals("", searchDraft.quotedOnCard());
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true,
+                false, searchDraft.countsAsTyped()));
     }
 
     private static final int PERSON = 1, DELETE = 2, POST = 3;
@@ -369,6 +512,12 @@ public class MustAskTableTest {
     private static String toolsSource() throws Exception {
         Path p = Paths.get("app/src/main/java/app/maya/Tools.java");
         if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/Tools.java");
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+    }
+
+    private static String safetyNetSource() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/SafetyNet.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/SafetyNet.java");
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 }

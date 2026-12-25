@@ -251,6 +251,19 @@ public class BrowserPageFactsTest {
     }
 
     @Test
+    public void paymentLoaderFrameOnAShopPageIsUnreadNotAnAd() throws Exception {
+        String json = pageFacts("payment-loader");
+        assertTrue("payment-loader is reported unread: " + json, BrowserTools.hasUnreadList(json));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Blue shirt",
+                "https://unknown-shop.example/product/shirt", "", false, false, json);
+        assertTrue(s.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Confirm", "btn", "button", false, false, false), s));
+        assertFalse("payment-loader is not classified as an advert",
+                SafetyNet.isAdOrVideo("https://pay.example.com/load", "payment-loader", "", "Payment"));
+    }
+
+    @Test
     public void ordinaryPageWithAdvertFrameStaysSilent() throws Exception {
         String json = pageFacts("advert");
         assertFalse("an advert frame on an ordinary page is not cut-short: " + json,
@@ -359,6 +372,45 @@ public class BrowserPageFactsTest {
         assertTrue(s.cutShort);
         assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
                 ScreenDecision.control("Confirm", "btn", "button", false, false, false), s));
+    }
+
+    @Test
+    public void wholePageFormConfirmWithPayableIsPayment() {
+        String json = "{\"texts\":[{\"t\":\"Total payable 42.00\",\"band\":\"around\"},"
+                + "{\"t\":\"Confirm\",\"band\":\"around\"}],\"truncated\":false,\"missing\":false,"
+                + "\"title\":\"Pay\",\"edits\":[],\"unread\":[]}";
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Pay",
+                "https://merchant.example/invoice", "", false, false, json);
+        assertTrue("Total payable without a currency sign is coherent pay", s.payCoherent);
+        ScreenDecision.Control confirm = ScreenDecision.control("Confirm", "btn", "button",
+                false, false, false);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(confirm, s));
+        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Confirm", "btn", s));
+        assertFalse("payment cards hide Approve",
+                VoiceAnswers.offersApprove(MayaCards.Action.PAYMENT, VoiceAnswers.Place.WEB));
+    }
+
+    @Test
+    public void wholePageFormFromChromeGuardsConfirm() throws Exception {
+        String json = pageFacts("whole-page-form");
+        assertTrue("around includes the payable total: " + json,
+                aroundText(json).toLowerCase().contains("total payable"));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Pay",
+                "https://merchant.example/invoice", "", false, false, json);
+        assertTrue(s.payCoherent);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Confirm", "btn", "button", false, false, false), s));
+        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Confirm", "btn", s));
+        assertFalse(VoiceAnswers.offersApprove(MayaCards.Action.PAYMENT, VoiceAnswers.Place.WEB));
+    }
+
+    @Test
+    public void lookalikeAdserviceHostFrameIsUnread() throws Exception {
+        assertFalse(SafetyNet.adOrVideoHost("adservice.google.evil.example"));
+        assertFalse(SafetyNet.isAdOrVideo("https://adservice.google.evil.example/frame", "", "", ""));
+        String json = pageFacts("adservice-evil");
+        assertTrue("lookalike advert host is an unread frame: " + json, BrowserTools.hasUnreadList(json));
+        assertTrue(json.contains("\"unread\""));
     }
 
     @Test

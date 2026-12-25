@@ -991,7 +991,8 @@ final class WebDevices {
                         .put("text", bubble.pendingConfirmText())
                         .put("remaining", Math.max(0L, timer[0] - android.os.SystemClock.elapsedRealtime()))
                         .put("duration", timer[1])
-                        .put("options", opts == null ? JSONObject.NULL : new JSONArray(opts)));
+                        .put("options", opts == null ? JSONObject.NULL : new JSONArray(opts))
+                        .put("approve", VoiceAnswers.offersApprove(bubble.pendingAction(), VoiceAnswers.Place.WEB)));
             }
             return o;
         });
@@ -1209,11 +1210,19 @@ final class WebDevices {
             Bubble b = svc == null ? null : svc.bubble();
             String cardId = b == null ? null : b.pendingCardId();
             if (b == null || !CardAnswer.matchesWebAnswer(cardId, sentId, b.pendingConfirmText(), shown)
-                    || hidden(b)) return "that card isn't waiting any more";
+                    || hidden(b)) return VoiceAnswers.CARD_GONE;
             if (in.optBoolean("stopCountdown")) b.stopCountdown();
-            else if (in.has("option")) return b.pickFromRemote(cardId, in.getString("option")) ? "" : "that card isn't waiting any more";
-            else if (in.has("change")) return b.changeFromRemote(cardId, in.getString("change")) ? "" : "that card isn't waiting any more";
-            else return b.answerFromRemote(cardId, in.optBoolean("approve")) ? "" : "that card isn't waiting any more";
+            else if (in.has("option")) return b.pickFromRemote(cardId, in.getString("option")) ? "" : VoiceAnswers.CARD_GONE;
+            else if (in.has("change")) return b.changeFromRemote(cardId, in.getString("change")) ? "" : VoiceAnswers.CARD_GONE;
+            else {
+                MayaCards.Action pending = b.pendingAction();
+                boolean wantApprove = in.optBoolean("approve");
+                boolean applied = false;
+                if (!(wantApprove && !VoiceAnswers.offersApprove(pending, VoiceAnswers.Place.WEB))) {
+                    applied = b.answerFromRemote(cardId, wantApprove);
+                }
+                return VoiceAnswers.webAnswerError(pending, wantApprove, applied);
+            }
             return "";
         });
         JSONObject o = new JSONObject();

@@ -12,8 +12,9 @@ import java.util.regex.Pattern;
  * The hard limit behind "Maya asks before anything risky", for the apps the user puts on it (Settings →
  * App permissions; trusted apps leave asking to the agent). Enforced here, in Maya: before a tap lands on a
  * send / pay / delete / … button (by its text, icon description or id), or text is typed with "submit", the
- * user must have approved it: either through the agent's own confirm call just
- * before (one approval covers one action), or on a card Maya shows right then. The agent can't tap Maya's
+ * user must have approved it on a card Maya shows right then. A stored confirm never covers a later
+ * tap, send, reply or link (S8 must bind an approval to the exact action, app, receiver and text).
+ * The agent can't tap Maya's
  * own bubble or approval card, so it can't approve for the user.
  */
 final class Guard {
@@ -102,24 +103,15 @@ final class Guard {
     private static final Pattern RISKY_ID = Pattern.compile("(?i)[:/_](send|send_button|sendbutton|btn_send|delete|pay|buy|post|submit|add-to-cart|add_to_cart|addtocart)\\b");
     // long enough for a slow multi-step task between the plan's approval and its risky tap
     private static final long APPROVAL_VALID_MS = 600_000;
-    private static boolean approvedSendOnly;
-    /** How long an approval waits for its action: the agent asks just before it acts, so minutes later it is stale. */
-    private static final long APPROVAL_USE_MS = 300_000;
 
-    private static long approvedAt, planAt;
-    /** The pending approval came from a rule's countdown, not from the user: it covers sending only. */
-    private static boolean approvedAuto;
+    private static long planAt;
     /** The last approved confirm's text: the plan the user OK'd, for the smart reviewer. */
     private static String plan;
     /**
-     * The chat whose confirm the approval and the plan were (null: a session outside Maya): they cover that chat's
-     * actions only, never another agent's, least of all a notification rule's run for someone else's message.
+     * The chat whose plan this was (null: a session outside Maya): it covers that chat's reviewer
+     * only, never another agent's.
      */
-    private static String approvedFor, planFor;
-    /** The run the pending approval was given to (McpServer.CALLER_RUN): the chat's next run has to ask again. */
-    private static String approvedRun;
-    /** What the pending approval's confirm said: a message whose text is known must be that one (see takeApproval). */
-    private static String approvedText;
+    private static String planFor;
 
     /** Apps that start on "hard limit": messaging, email, social, calls, shopping, payments, banking. */
     private static final java.util.Set<String> HARD_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -401,39 +393,21 @@ final class Guard {
         }
     }
 
-    /** The agent's confirm was approved: that covers the next risky action. */
+    /** The agent's confirm was approved: kept as the plan for the smart reviewer, never as a token for a later tap. */
     static synchronized void approved(String summary) {
         approved(summary, false);
     }
 
     /**
-     * auto: a notification rule's countdown approved it, not the user. Then it covers the next action only if that
-     * sends something, and it isn't a plan the user OK'd (the smart reviewer doesn't get it as one).
+     * auto: a notification rule's countdown, not the user. S8 must bind that approval to the exact
+     * action, app, receiver and text; until then it covers nothing.
      */
     static synchronized void approved(String summary, boolean auto) {
-        approvedAt = System.currentTimeMillis();
-        approvedAuto = auto;
-        // what the user approved says what it covers: an OK for sending a message (its text says send, and nothing
-        // in it pays, buys, deletes or installs) isn't spent on a Pay, Buy or Delete button or a Settings switch that
-        // comes after (see takeApproval). An OK for anything else ("Turn on Bluetooth") covers the tap it was for
-        approvedSendOnly = routineText(summary) && saysSend(summary);
-        approvedFor = who();
-        approvedRun = McpServer.CALLER_RUN.get();
-        approvedText = summary;
+        // S8 must bind an approval to the exact action, app, receiver and text.
         if (auto) return;
-        planAt = approvedAt;
+        planAt = System.currentTimeMillis();
         plan = summary;
-        planFor = approvedFor;
-    }
-
-    /**
-     * The agent pressed Enter in a search field, which went ahead without a card: an approval still pending for the
-     * chat was not given for that, so from here it covers only what a countdown's would, a send (of the approved
-     * text, see takeApproval). The message the user approved before the agent looked up the contact still goes; a
-     * Buy or Delete button after an approved search asks.
-     */
-    static synchronized void afterSearch() {
-        if (approvedAt != 0 && java.util.Objects.equals(approvedFor, who())) approvedAuto = true;
+        planFor = who();
     }
 
     /**
@@ -456,49 +430,7 @@ final class Guard {
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */
     static synchronized void forget(String chat) {
-        if (java.util.Objects.equals(approvedFor, chat)) approvedAt = 0;
         if (java.util.Objects.equals(planFor, chat)) plan = null;
-    }
-
-    /** Use the pending approval, if any (one approval, one action). */
-    static synchronized boolean takeApproval() {
-        return takeApproval(true);
-    }
-
-    /**
-     * As above; send: the action sends something (a countdown's approval covers nothing else). Only the chat that
-     * got the approval can use it: another chat's attempt leaves it in place.
-     */
-    static synchronized boolean takeApproval(boolean send) {
-        return takeApproval(send, null);
-    }
-
-    /**
-     * As above, for an action whose content Maya knows (a reply's text, a link): the approval covers it only if
-     * the approved confirm named exactly that, so an OK for one message never sends another. Used up either way.
-     */
-    static synchronized boolean takeApproval(boolean send, String content) {
-        return takeApproval(send, content, false);
-    }
-
-    /**
-     * As above; otherRisk: the action is a risky button that doesn't send (Pay, Buy, Delete, a switch in Settings).
-     * An approval whose text was only about sending doesn't cover it, and stays for the send it was given for.
-     */
-    static synchronized boolean takeApproval(boolean send, String content, boolean otherRisk) {
-        if (otherRisk && approvedSendOnly && approvedAt != 0) return false;
-        if (approvedAt == 0 || !java.util.Objects.equals(approvedFor, who())
-                || !java.util.Objects.equals(approvedRun, McpServer.CALLER_RUN.get())) return false;
-        boolean ok = System.currentTimeMillis() - approvedAt < APPROVAL_USE_MS && (send || !approvedAuto)
-                && (content == null || approvedText != null && plain(approvedText).contains(plain(content)));
-        approvedAt = 0;
-        return ok;
-    }
-
-    /** For comparing what was approved with what's sent: case, spacing and quote styles don't matter. */
-    private static String plain(String s) {
-        return s.toLowerCase(java.util.Locale.ROOT).replaceAll("[\u201c\u201d\u201e\u00ab\u00bb\u2018\u2019\"']", "")
-                .replaceAll("\\s+", " ").trim();
     }
 
     /**

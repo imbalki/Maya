@@ -2371,8 +2371,14 @@ final class Bubble implements ChatHub.Listener {
         Sessions.Session ses = sessions.current;
         boolean recheck = Triggers.canRecheck(svc, ses);
         StringBuilder key = new StringBuilder(ses.id).append('|').append(recheck).append('|').append(ses.interrupted)
-                .append('|').append(ses.running).append('|').append(ses.brainName()).append('|').append(ses.autoWaitAt)
+                .append('|').append(ses.running).append('|').append(ses.pendingFreeCheck)
+                .append('|').append(ses.pendingFreeCheckFailed).append('|').append(ses.pendingFreeCheckError)
+                .append('|').append(ses.hasPendingContinuation()).append('|').append(ses.pendingSends.size())
+                .append('|').append(ses.brainName()).append('|').append(ses.autoWaitAt)
                 .append('|').append(ses.autoTriedAt).append('|').append(ses.autoWaitAt != 0 && Auto.applies(svc, ses));
+        for (FreeModels.SavedSend ps : ses.pendingSends) {
+            key.append('|').append(ps.id).append(':').append(ps.state.wire()).append(':').append(ps.reason);
+        }
         for (Schedules.Later l : ses.later) key.append('|').append(l.id).append('@').append(l.at);
         if (!key.toString().equals(stateKey)) {
             stateKey = key.toString();
@@ -3289,7 +3295,7 @@ final class Bubble implements ChatHub.Listener {
         confirmDeny.setTextColor(asking ? Ui.TEXT : Ui.ERR);
         confirmDeny.setBackground(rounded(asking ? Ui.CARD : Ui.ERR_SOFT, 16, 0, 0));
         confirmChange.setVisibility(asking ? View.GONE : View.VISIBLE);
-        boolean offersApprove = !asking && VoiceAnswers.originMayApprove(card.action, CardAnswer.Origin.TAP, true);
+        boolean offersApprove = !asking && VoiceAnswers.offersApprove(card.action, VoiceAnswers.Place.BUBBLE);
         confirmApprove.setVisibility(offersApprove ? View.VISIBLE : View.GONE);
         if (asking) confirmRow.setPaddingRelative(0, dp(8), 0, 0);
         else confirmRow.setPaddingRelative(0, 0, 0, 0);

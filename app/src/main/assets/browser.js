@@ -315,9 +315,55 @@
       var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
       return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
     }
+    function wholeWords(s) {
+      s = String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+      return s.split(/[^a-z]+/).filter(Boolean);
+    }
+    function payCheckoutOrderTotal(s) {
+      var p = wholeWords(s), i;
+      for (i = 0; i < p.length; i++) {
+        if (p[i] === 'payment' || p[i] === 'checkout' || p[i] === 'order' || p[i] === 'total' || p[i] === 'pay') return true;
+      }
+      return false;
+    }
+    function adOrVideoToken(s) {
+      var p = wholeWords(s), i;
+      for (i = 0; i < p.length; i++) {
+        if (p[i] === 'ad' || p[i] === 'ads' || p[i] === 'advert' || p[i] === 'advertisement'
+            || p[i] === 'video' || p[i] === 'player') return true;
+      }
+      return false;
+    }
+    function adOrVideoHost(host) {
+      host = String(host || '').toLowerCase();
+      if (host.indexOf('www.') === 0) host = host.slice(4);
+      if (!host) return false;
+      if (/^(?:.+\.)?adservice\.google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(host)) return true;
+      var names = ['doubleclick.net','googlesyndication.com','googleadservices.com','googletagservices.com',
+        '2mdn.net','adnxs.com','adsrvr.org','advertising.com','criteo.com','taboola.com','outbrain.com',
+        'youtube.com','youtube-nocookie.com','youtu.be','vimeo.com','dailymotion.com'];
+      for (var i = 0; i < names.length; i++) {
+        if (host === names[i] || host.length > names[i].length && host.slice(-names[i].length - 1) === '.' + names[i]) return true;
+      }
+      return false;
+    }
     function isAdOrVideo(el) {
-      var src = (el.src || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.id || '') + ' ' + (el.className || '');
-      return /ads?|doubleclick|googlesyndication|adservice|youtube|vimeo|player|advert/i.test(src);
+      var src = el.src || (el.getAttribute && el.getAttribute('src')) || '';
+      var id = el.id || '';
+      var cls = (el.className && el.className.baseVal === undefined) ? String(el.className) : '';
+      var title = (el.getAttribute && (el.getAttribute('title') || el.getAttribute('aria-label'))) || '';
+      var host = '', path = src;
+      try {
+        if (src) {
+          var u = new URL(src, location.href);
+          host = u.hostname || '';
+          path = u.pathname || '';
+        }
+      } catch (e) {}
+      if (payCheckoutOrderTotal(id) || payCheckoutOrderTotal(cls) || payCheckoutOrderTotal(title)
+          || payCheckoutOrderTotal(path) || payCheckoutOrderTotal(src)) return false;
+      if (adOrVideoHost(host)) return true;
+      return adOrVideoToken(id) || adOrVideoToken(cls) || adOrVideoToken(title) || adOrVideoToken(path);
     }
     function deepText(root) {
       var parts = [];
@@ -662,6 +708,7 @@
       for (var i = 0; i < fs.length; i++) if (B.sensitive(fs[i]) === 'payment') pay = true;
       if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
     }
+    var m = messageFacts(el);
     return {
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
@@ -669,54 +716,209 @@
       submits: submits, payForm: pay, deleteForm: del, form: formBits,
       href: el.getAttribute('href') || '',
       disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-busy') === 'true'),
-      // what's typed in the field that has the focus (a comment about to be posted), for the approval card
-      draft: (function (a) {
-        if (!a || a === document.body || a === el) return '';
-        return clean(a.isContentEditable ? a.innerText : /^(INPUT|TEXTAREA)$/.test(a.tagName) && !B.sensitive(a) ? a.value : '', 300);
-      })(document.activeElement),
-      message: (function () {
-        var m = messageFacts(el);
-        return m.draft;
-      })(),
-      to: (function () {
-        var m = messageFacts(el);
-        return m.to;
-      })(),
-      search: false
+      // composer that belongs to this control — never the focused search field
+      draft: m.draft,
+      message: m.draft,
+      to: m.to,
+      subject: m.subject,
+      body: m.body,
+      composerCount: m.count,
+      mail: m.mail,
+      search: m.search,
+      focusedIsComposer: m.focusedIsComposer,
+      focusedIsSearch: m.focusedIsSearch,
+      focusedText: m.focusedText
     };
   };
 
-  // Typed text in a nearby message box (and To/recipient fields for web mail), so a Send click
-  // still shows the draft after the composer loses focus.
+  function fieldBlob(n) {
+    return ((n.name || '') + ' ' + (n.id || '') + ' ' + (n.getAttribute('placeholder') || '') + ' '
+      + (n.getAttribute('aria-label') || '') + ' ' + (n.getAttribute('autocomplete') || '')).toLowerCase();
+  }
+
+  function isSearchField(n) {
+    if (!n || n === document.body) return false;
+    var blob = fieldBlob(n);
+    return n.getAttribute('role') === 'searchbox' || (n.type || '').toLowerCase() === 'search'
+      || /search|query|^q$|suche|recherche|buscar/i.test(blob);
+  }
+
+  function isRecipientField(n, blob) {
+    return /^(to|cc|bcc|recipient|email)$/i.test((n.name || n.id || '').trim())
+      || /(?:^|[_:.-])(?:to|cc|bcc|recipient|email)(?:$|[_:.-])/i.test(blob)
+      || (n.type || '').toLowerCase() === 'email';
+  }
+
+  function isSubjectField(blob) {
+    return /(?:^|[_:.-])subject(?:$|[_:.-])/.test(blob) || /\bsubject\b/.test(blob);
+  }
+
+  function isNamedComposer(blob) {
+    return /message|compose|caption|reply|chat|sms|type a message|संदेश|செய்தி|body/.test(blob);
+  }
+
+  // Checkbox, radio, file, button, submit, image, range, color, date/time, number, tel, url,
+  // password and hidden are never a composer. A textarea or editable area always is.
+  function isNeverComposer(n) {
+    var tag = (n.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' || n.isContentEditable) return false;
+    if (tag !== 'INPUT') return true;
+    var t = (n.type || 'text').toLowerCase();
+    return /^(checkbox|radio|file|button|submit|image|range|color|hidden|password|number|tel|url|date|datetime-local|datetime|month|week|time)$/.test(t);
+  }
+
+  function isStrongComposer(n, blob) {
+    return (n.tagName || '').toUpperCase() === 'TEXTAREA' || !!n.isContentEditable || isNamedComposer(blob);
+  }
+
+  function isSendLikeLabel(s) {
+    return /^\s*(send|भेजें|भेजो|अनुरोध|அனுப்பு|அனுப்பவும்)\s*$/i.test(s || '');
+  }
+
+  function sendLikeIn(root, el) {
+    if (isSendLikeLabel(label(el))) return true;
+    if (!root || !root.querySelectorAll) return false;
+    var bs = root.querySelectorAll('button,input[type=submit],input[type=image],[role=button]');
+    for (var i = 0; i < bs.length; i++) {
+      if (isSendLikeLabel(label(bs[i]))) return true;
+    }
+    return false;
+  }
+
+  function isTextComposerField(n) {
+    if (!n || !shown(n) || isNeverComposer(n) || isSearchField(n)) return false;
+    var blob = fieldBlob(n);
+    if (isRecipientField(n, blob) || isSubjectField(blob)) return false;
+    var tag = (n.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' || n.isContentEditable) return true;
+    if (tag !== 'INPUT') return false;
+    var t = (n.type || 'text').toLowerCase();
+    return t === 'text' || t === '';
+  }
+
+  function textFieldCount(root) {
+    if (!root || !root.querySelectorAll) return 0;
+    var nodes = root.querySelectorAll('input,textarea,[contenteditable=true]');
+    var n = 0;
+    for (var i = 0; i < nodes.length; i++) if (isTextComposerField(nodes[i])) n++;
+    return n;
+  }
+
+  function areaPageLike(n) {
+    if (!n || n === document.body || n === document.documentElement) return true;
+    var tag = (n.tagName || '').toUpperCase();
+    if (tag === 'ARTICLE' || tag === 'MAIN' || tag === 'SECTION' || tag === 'HTML' || tag === 'BODY') return true;
+    var role = (n.getAttribute && n.getAttribute('role') || '').toLowerCase();
+    if (role === 'main' || role === 'article' || role === 'document') return true;
+    try {
+      var r = n.getBoundingClientRect();
+      var ah = window.innerHeight || 0, aw = window.innerWidth || 0;
+      if (ah && r.height >= ah * 0.7) return true;
+      if (ah && aw && r.width * r.height >= (aw * ah * 7) / 10) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function composerRoot(el) {
+    var form = el.form || (el.closest && el.closest('form'));
+    if (form && !areaPageLike(form)) return form;
+    for (var n = el.parentElement; n; n = n.parentElement) {
+      if (areaPageLike(n)) continue;
+      return n;
+    }
+    return el.parentElement || el;
+  }
+
+  function fieldValue(n) {
+    var val = n.isContentEditable ? (n.innerText || '') : (n.value || '');
+    return val.replace(/\s+/g, ' ').trim();
+  }
+
+  // A composer is a textarea, an editable area, or a named message field. Checkbox, radio, file,
+  // button, number, tel, url, password, hidden and date/time inputs never are. An unnamed text
+  // input is one only when it is the only text field and the root's button is Send. Named wins
+  // unnamed in the same area. Search is never a composer. Mail keeps to, subject and body.
   function messageFacts(el) {
-    var draft = '', to = '';
+    var root = composerRoot(el);
     var er = el.getBoundingClientRect();
     var inputs = document.querySelectorAll('input,textarea,[contenteditable=true]');
+    var found = [];
+    var to = '', subject = '', body = '';
+    var active = document.activeElement;
     for (var i = 0; i < inputs.length; i++) {
       var n = inputs[i];
       if (!shown(n)) continue;
-      var blob = ((n.name || '') + ' ' + (n.id || '') + ' ' + (n.getAttribute('placeholder') || '') + ' '
-        + (n.getAttribute('aria-label') || '') + ' ' + (n.getAttribute('autocomplete') || '')).toLowerCase();
       if (B.sensitive(n)) continue;
-      if (n.getAttribute('role') === 'searchbox' || (n.type || '').toLowerCase() === 'search'
-        || /search|query|^q$|suche|recherche|buscar/i.test(blob)) continue;
-      var val = n.isContentEditable ? (n.innerText || '') : (n.value || '');
-      val = val.replace(/\s+/g, ' ').trim();
-      if (!val) continue;
-      if (/^(to|cc|bcc|recipient|email)$/i.test((n.name || n.id || '').trim())
-        || /(?:^|[_:.-])(?:to|cc|bcc|recipient|email)(?:$|[_:.-])/i.test(blob)
-        || (n.type || '').toLowerCase() === 'email') {
-        to = to ? to + ',' + val : val;
+      var blob = fieldBlob(n);
+      if (isSearchField(n)) continue;
+      var val = fieldValue(n);
+      var inRoot = within(n, root);
+      if (isRecipientField(n, blob)) {
+        if (inRoot && val) to = to ? to + ',' + val : val;
         continue;
       }
+      if (isSubjectField(blob)) {
+        if (inRoot && val) subject = val;
+        continue;
+      }
+      if (isNeverComposer(n)) continue;
       var nr = n.getBoundingClientRect();
-      var sameRow = nr.bottom >= er.top - Math.max(er.height, 48) && nr.top <= er.bottom + Math.max(er.height, 48);
-      var named = /message|compose|caption|reply|chat|sms|type a message|संदेश|செய்தி/.test(blob);
-      if (named || sameRow) {
-        if (!draft || sameRow) draft = clean(val, 300);
+      var row = nr.bottom >= er.top - Math.max(er.height, 48) && nr.top <= er.bottom + Math.max(er.height, 48);
+      var strong = isStrongComposer(n, blob);
+      if (strong || inRoot || row) {
+        found.push({n: n, val: val, named: strong, inRoot: inRoot, row: row, strong: strong});
+        if (strong && inRoot && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
       }
     }
-    return {draft: draft, to: to};
+    function select(pred) {
+      var out = [];
+      for (var j = 0; j < found.length; j++) if (pred(found[j])) out.push(found[j]);
+      return out;
+    }
+    var pick = select(function (c) { return c.inRoot && c.row; });
+    if (!pick.length) pick = select(function (c) { return c.inRoot; });
+    if (!pick.length) pick = select(function (c) { return c.named; });
+    if (!pick.length) pick = select(function (c) { return c.row; });
+    var strongPick = select(function (c) {
+      for (var s = 0; s < pick.length; s++) if (pick[s] === c && c.strong) return true;
+      return false;
+    });
+    if (strongPick.length) pick = strongPick;
+    else {
+      var only = pick.length === 1 && textFieldCount(root) === 1 && sendLikeIn(root, el);
+      if (!only) pick = [];
+    }
+    var filled = [];
+    for (var k = 0; k < pick.length; k++) if (pick[k].val) filled.push(pick[k]);
+    var count, draft, chosen = null;
+    if (filled.length === 1) {
+      count = 1; chosen = filled[0]; draft = filled[0].val;
+    } else if (filled.length > 1) {
+      count = filled.length; draft = '';
+    } else if (pick.length === 1) {
+      count = 1; chosen = pick[0]; draft = '';
+    } else {
+      count = pick.length; draft = '';
+    }
+    if (chosen && !body) body = chosen.val || '';
+    var focusedIsComposer = false;
+    if (active) {
+      if (chosen && active === chosen.n) focusedIsComposer = true;
+      else {
+        for (var f = 0; f < pick.length; f++) if (pick[f].n === active) { focusedIsComposer = true; break; }
+      }
+    }
+    var focusedIsSearch = isSearchField(active);
+    var focusedText = '';
+    if (active && active !== document.body && !B.sensitive(active)) {
+      focusedText = fieldValue(active);
+    }
+    return {
+      count: count, draft: draft, to: to, subject: subject, body: body,
+      mail: !!(to || subject), search: isSearchField(el),
+      focusedIsComposer: focusedIsComposer, focusedIsSearch: focusedIsSearch,
+      focusedText: focusedText
+    };
   }
 
   // Did the next click reach the item? A page that re-draws under the pointer between the press and the release (a
@@ -787,7 +989,7 @@
     }
     var bits = fieldBits(el, r);
     var formBits = bits.form, pay = bits.payForm, del = bits.deleteForm;
-    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: formBits, payForm: pay, deleteForm: del, value: bits.value, to: bits.to};
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: formBits, payForm: pay, deleteForm: del, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText};
   };
 
   // Same facts as focus, without focusing, selecting, or scrolling.
@@ -801,7 +1003,7 @@
       return {missing: true, replaced: true, label: label(el), role: r || el.tagName.toLowerCase()};
     }
     var bits = fieldBits(el, r);
-    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to};
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText};
   };
 
   function fieldBits(el, r) {
@@ -838,7 +1040,12 @@
       to = parts.join(',');
     }
     var ids = clean((el.id || '') + ' ' + (el.getAttribute('name') || '') + ' ' + (el.className || ''), 120);
-    return {label: label(el), ids: ids, multiline: el.tagName === 'TEXTAREA' || el.isContentEditable, search: search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del, value: value, to: to};
+    var m = messageFacts(el);
+    return {label: label(el), ids: ids, multiline: el.tagName === 'TEXTAREA' || el.isContentEditable,
+      search: search || m.search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del,
+      value: value, to: to || m.to, subject: m.subject, body: m.body, message: m.draft,
+      composerCount: m.count, mail: m.mail, focusedIsComposer: m.focusedIsComposer,
+      focusedIsSearch: m.focusedIsSearch, focusedText: m.focusedText};
   }
 
   // Pick an option of a select by its text or value

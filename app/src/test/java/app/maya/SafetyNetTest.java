@@ -9,6 +9,8 @@ import java.nio.file.Paths;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -54,11 +56,16 @@ public class SafetyNetTest {
     public void browserOrdinaryKeepsAskListAndRiskyAndHonoursAllow() {
         assertTrue(SafetyNet.browserOrdinaryAsk(false, true, false, false));
         assertTrue(SafetyNet.browserOrdinaryAsk(false, false, true, true));
-        assertFalse(SafetyNet.browserOrdinaryAsk(true, true, true, true));
+        // Changed: always-ask wins over never-ask. Allow skips only built-in risky words.
+        assertTrue("always-ask wins over never-ask", SafetyNet.browserOrdinaryAsk(true, true, true, true));
+        assertFalse("allow skips only builtin risky", SafetyNet.browserOrdinaryAsk(true, false, true, true));
         assertFalse(SafetyNet.browserOrdinaryAsk(false, false, true, false));
         assertTrue(SafetyMode.browserMustAsk(null, false, true, true, false));
         assertTrue(SafetyMode.browserMustAsk(null, false, true, false, true));
-        assertFalse(SafetyMode.browserMustAsk(null, true, true, true, true));
+        assertTrue("always-ask wins over never-ask in browserMustAsk",
+                SafetyMode.browserMustAsk(null, true, true, true, true));
+        assertFalse("allow still skips a risky word with no ask list",
+                SafetyMode.browserMustAsk(null, true, true, false, true));
         assertTrue(SafetyMode.shellAlwaysAsks());
     }
 
@@ -90,6 +97,144 @@ public class SafetyNetTest {
     }
 
     @Test
+    public void genericSubmitWordsAskAgainOnOrdinaryForm() throws Exception {
+        assertNotNull("Submit", Guard.riskyText("Submit"));
+        assertNotNull("Confirm", Guard.riskyText("Confirm"));
+        assertNotNull("Hindi confirm", Guard.riskyText("पुष्टि करें"));
+        assertNull("Tamil உறுதி is not a Buddy risky whole-label", Guard.riskyText("உறுதி"));
+        assertTrue("Submit asks", SafetyNet.stillAsk(false, false, false, false, true, true, false));
+        assertTrue("Confirm asks on the web", SafetyNet.browserOrdinaryAsk(false, false, true, true));
+        assertNull("Done is not on Buddy's risky list", Guard.riskyText("Done"));
+        assertFalse("Done stays ordinary", SafetyNet.browserOrdinaryAsk(false, false, true, false));
+        assertNotNull("place order still asks", Guard.riskyText("Place order"));
+        assertNotNull("remove still asks", Guard.riskyText("Remove"));
+        assertNotNull(Guard.riskyText("Delete"));
+        assertNotNull(Guard.riskyText("Block"));
+        assertNotNull(Guard.riskyText("Report"));
+        assertNotNull(Guard.riskyText("Sign out"));
+        assertNotNull(Guard.riskyText("Subscribe"));
+        String src = safetyNetSource();
+        assertFalse("genericSubmit is gone", src.contains("genericSubmitSilent") || src.contains("GENERIC_SUBMIT"));
+        String tools = toolsSource();
+        String browser = browserSource();
+        assertFalse(tools.contains("genericSubmitSilent"));
+        assertFalse(browser.contains("genericSubmitSilent"));
+    }
+
+    @Test
+    public void storedConfirmNeverCoversALaterAction() throws Exception {
+        String tools = toolsSource();
+        assertFalse("guardAction does not spend a stored confirm",
+                tools.contains("Guard.takeApproval"));
+        assertTrue("S8 bind comment in guardAction",
+                tools.contains("S8 must bind an approval to the exact action, app, receiver and text"));
+        String browser = browserSource();
+        assertFalse("approve does not spend a stored confirm",
+                browser.contains("Guard.takeApproval"));
+        assertTrue(browser.contains("S8 must bind an approval to the exact action, app, receiver and text"));
+        assertFalse("reply_notification does not spend a stored confirm",
+                tools.contains("takeApproval(true, text)"));
+        assertFalse("open_url in a rule run does not spend a stored confirm",
+                tools.contains("takeApproval(false, url)"));
+        assertFalse("spendStoredApproval is gone", tools.contains("SafetyNet.spendStoredApproval"));
+        assertFalse(browser.contains("SafetyNet.spendStoredApproval"));
+    }
+
+    @Test
+    public void runRuleDoesNotSkipDeletePostFloorOrAskList() {
+        assertTrue("ordinary send", SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, false, false));
+        assertTrue("mail send", SafetyNet.ruleMaySkip(MayaCards.Action.MAIL, false, false));
+        assertFalse("delete", SafetyNet.ruleMaySkip(MayaCards.Action.DELETE, false, false));
+        assertFalse("public post", SafetyNet.ruleMaySkip(MayaCards.Action.PUBLIC_POST, false, false));
+        assertFalse("permission/install/Settings floor",
+                SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, false, true));
+        assertFalse("person's always-ask list",
+                SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, true, false));
+        assertFalse("payment", SafetyNet.ruleMaySkip(MayaCards.Action.PAYMENT, false, false));
+        assertTrue("same-step card already approved stays silent",
+                !SafetyNet.stillAsk(true, true, true, true, true, true, true));
+    }
+
+    @Test
+    public void adOrVideoIsHostOrWholeWordAndPaymentIsNeverAnAd() {
+        assertFalse("payment-loader", SafetyNet.isAdOrVideo("https://pay.example.com/load",
+                "payment-loader", "", "Payment"));
+        assertFalse("/load alone", SafetyNet.isAdOrVideo("https://cdn.example.com/load", "", "", ""));
+        assertFalse("header", SafetyNet.isAdOrVideo("", "header", "shadow", "upload"));
+        assertFalse("download thread", SafetyNet.isAdOrVideo("/download/thread", "", "", ""));
+        assertTrue("doubleclick host", SafetyNet.isAdOrVideo("https://ad.doubleclick.net/x", "", "", ""));
+        assertTrue("subdomain", SafetyNet.isAdOrVideo("https://pagead2.googlesyndication.com/x", "", "", ""));
+        assertTrue("youtube host", SafetyNet.isAdOrVideo("https://www.youtube.com/embed/1", "", "", ""));
+        assertTrue("class ad", SafetyNet.isAdOrVideo("", "", "ad", ""));
+        assertTrue("camelCase adBanner", SafetyNet.isAdOrVideo("", "adBanner", "", ""));
+        assertTrue("banner-ad splits to ad", SafetyNet.isAdOrVideo("", "banner-ad", "", ""));
+        assertTrue("title advertisement", SafetyNet.isAdOrVideo("", "", "", "advertisement"));
+        assertTrue("path /video/player", SafetyNet.isAdOrVideo("https://cdn.example.com/video/player", "", "", ""));
+        assertFalse("payment wins over class ad", SafetyNet.isAdOrVideo("https://ad.doubleclick.net/x",
+                "payment-loader", "ad", ""));
+        assertFalse("upload is not ad", SafetyNet.adOrVideoToken("upload"));
+        assertFalse("loader is not ad", SafetyNet.adOrVideoToken("payment-loader"));
+        assertTrue("adservice.google.com", SafetyNet.adOrVideoHost("adservice.google.com"));
+        assertTrue("adservice.google.co.uk", SafetyNet.adOrVideoHost("adservice.google.co.uk"));
+        assertTrue("adservice.google.de", SafetyNet.adOrVideoHost("adservice.google.de"));
+        assertTrue("pagead.adservice.google.com", SafetyNet.adOrVideoHost("pagead.adservice.google.com"));
+        assertFalse("lookalike adservice.google.evil.example",
+                SafetyNet.adOrVideoHost("adservice.google.evil.example"));
+        assertFalse("lookalike is not an advert frame",
+                SafetyNet.isAdOrVideo("https://adservice.google.evil.example/frame", "", "", ""));
+    }
+
+    @Test
+    public void webMessageCardUsesComposerNotFocusedSearch() throws Exception {
+        SafetyNet.WebDraft meet = SafetyNet.WebDraft.pick(1, "Meet at 5", false, true, "train",
+                "Asha", "", "", false);
+        assertEquals("Meet at 5", meet.quotedOnCard());
+        assertEquals("Meet at 5", meet.boundText());
+        assertEquals("Asha", meet.to);
+        assertEquals(null, meet.cardSentence());
+        assertTrue(meet.countsAsTyped());
+        assertFalse(meet.search);
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, meet.search, false, false, true, false,
+                meet.countsAsTyped(), meet.countsAsTyped()));
+
+        SafetyNet.WebDraft searchOnly = SafetyNet.WebDraft.pick(0, "", false, true, "train",
+                "", "", "", false);
+        assertEquals("", searchOnly.quotedOnCard());
+        assertFalse("search is never the draft", searchOnly.countsAsTyped());
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, false,
+                searchOnly.countsAsTyped(), searchOnly.countsAsTyped()));
+
+        SafetyNet.WebDraft two = SafetyNet.WebDraft.pick(2, "Meet at 5", false, false, "",
+                "", "", "", false);
+        assertEquals(SafetyNet.WebDraft.CANNOT_TELL, two.cardSentence());
+        assertEquals("", two.quotedOnCard());
+        assertEquals("Maya cannot tell what will be sent.", two.boundText());
+        assertTrue(two.countsAsTyped());
+
+        SafetyNet.WebDraft unread = SafetyNet.WebDraft.pick(1, "", false, false, "", "", "", "", false);
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, unread.cardSentence());
+        assertEquals("", unread.quotedOnCard());
+        assertTrue(unread.countsAsTyped());
+
+        SafetyNet.WebDraft mail = SafetyNet.WebDraft.pick(1, "See you then", false, false, "Hello",
+                "a@example.com", "Hello", "See you then", true);
+        assertEquals("Hello\nSee you then", mail.quotedOnCard());
+        assertEquals("a@example.com", mail.to);
+        assertTrue(mail.mail);
+
+        String toolsPhone = toolsSource();
+        assertTrue("phone boundOf uses phoneComposer", toolsPhone.contains("SafetyNet.phoneComposer(scr)"));
+        assertTrue("one-shot card uses cannot-read sentence",
+                toolsPhone.contains("SafetyNet.WebDraft.CANNOT_READ"));
+        String browser = browserSource();
+        assertTrue("click uses WebDraft", browser.contains("webDraftOf(t)"));
+        assertTrue("Enter uses WebDraft", browser.contains("webEnter.quotedOnCard()"));
+        assertTrue("reread uses WebDraft", browser.contains("webDraftOf(t).boundText()"));
+        assertFalse("click does not prefer focused draft over message",
+                browser.contains("if (draft.isEmpty()) draft = t.optString(\"message\""));
+    }
+
+    @Test
     public void toolsReallyCallsStillAskOnTapEnterAndSwipe() throws Exception {
         String src = toolsSource();
         assertTrue("guard uses SafetyNet.stillAsk", src.contains("SafetyNet.stillAsk"));
@@ -105,9 +250,20 @@ public class SafetyNetTest {
                 src.contains("Smart-mode reviewer and Buddy's longer questions stay out"));
         assertTrue("mayaGate uses chatAsk", src.contains("SafetyNet.chatAsk"));
         assertTrue("one-shot chat card", src.contains("chatOnceCard("));
+        assertFalse("guardAction does not spend a stored confirm", src.contains("SafetyNet.spendStoredApproval"));
+        assertTrue("oldNet uses ruleMaySkip", src.contains("SafetyNet.ruleMaySkip"));
+        assertTrue("oldNet passes allowListed into stillAsk", src.contains("allowListed"));
+        assertFalse("guard does not return early on the never-ask list",
+                src.contains("if (!already && !ruleRun() && Guard.listed(svc, \"allow\""));
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));
+        assertFalse("browser approve does not spend a stored confirm",
+                browser.contains("SafetyNet.spendStoredApproval"));
+        assertTrue("browser Enter uses enterIsMessage", browser.contains("SafetyNet.enterIsMessage"));
+        assertFalse("tap no longer silences generic submit", src.contains("genericSubmitSilent"));
+        assertFalse("browser click no longer silences generic submit", browser.contains("genericSubmitSilent"));
+        assertFalse("browser Enter no longer silences generic submit", browser.contains("genericSubmitSilent"));
     }
 
     private static String browserSource() throws Exception {
@@ -119,6 +275,12 @@ public class SafetyNetTest {
     private static String toolsSource() throws Exception {
         Path p = Paths.get("app/src/main/java/app/maya/Tools.java");
         if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/Tools.java");
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+    }
+
+    private static String safetyNetSource() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/SafetyNet.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/SafetyNet.java");
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 }

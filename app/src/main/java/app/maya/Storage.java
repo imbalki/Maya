@@ -468,7 +468,8 @@ final class Storage {
      * open (npm could be running in it), or a backup or restore runs. Main thread.
      */
     static boolean busy(ChatHub hub) {
-        for (Sessions.Session s : hub.sessions.all) if (s.running) return true;
+        // (a send still waiting on a check is kept in its chat: Clear and Wipe would take it away unsent)
+        for (Sessions.Session s : hub.sessions.all) if (hub.busy(s)) return true;
         for (Account a : Account.ALL) if (a.busy()) return true;
         return !TermSession.all.isEmpty() || Backup.running();
     }
