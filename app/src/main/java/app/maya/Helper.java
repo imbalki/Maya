@@ -99,6 +99,8 @@ final class Helper {
         if (!Linux.installed(app)) {
             throw new IllegalStateException(app.getString(R.string.helper_linux_missing)); // shown to the user
         }
+        String keyErr = Linux.isolateAdb(app);
+        if (keyErr != null) throw new IllegalStateException(keyErr);
         final String[] cmd = new String[args.length + 3];
         cmd[0] = "/bin/bash";
         cmd[1] = "/root/bin/maya-run";

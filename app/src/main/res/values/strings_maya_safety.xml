@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maya safety cards (S3). English here; Hindi and Tamil wording is N14. -->
+<resources>
+    <string name="maya_please_tap">Please tap to confirm</string>
+    <string name="maya_public_post_card">%1$s as a public post, story, status, comment or review?</string>
+    <string name="maya_public_post_card_to">%1$s as a public post, story, status, comment or review on %2$s?</string>
+    <string name="maya_pay_yourself">This payment is ready. You pay in the store app — Maya never pays. Press it yourself, then tap Done.\n\n%1$s</string>
+    <string name="maya_pay_done">Done</string>
+    <string name="maya_pay_not">That\'s not paying</string>
+    <string name="maya_unseen_yourself">Maya can\'t read what is here. Please tap it yourself, then Maya carries on.</string>
+    <string name="maya_unseen_done">Done</string>
+    <string name="rules_not_yet">Notification rules are not available yet.</string>
+    <string name="maya_key_unsafe">Could not move the pairing key safely, so pair the phone again.</string>
+</resources>

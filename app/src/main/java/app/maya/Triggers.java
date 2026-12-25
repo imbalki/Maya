@@ -284,6 +284,7 @@ final class Triggers implements ChatHub.Listener {
     }
 
     void fire(Rules.Rule rule, Note note) {
+        if (!Rules.ready()) return;
         final String key = rule.id + "|" + note.pkg + "|" + note.who();
         if (note.sig().equals(lastSig.get(key))) return; // the same notification again (updated, or re-posted)
         lastSig.put(key, note.sig());
@@ -424,6 +425,7 @@ final class Triggers implements ChatHub.Listener {
     }
 
     private void start(Job j) {
+        if (!Rules.ready()) return;
         Rules.Rule r = Rules.find(app, j.rule.id); // it may have changed, or been switched off, meanwhile
         if (r == null || !r.on || !Prefs.rulesOn(app)) return;
         j.rule = r;
@@ -747,7 +749,7 @@ final class Triggers implements ChatHub.Listener {
 
     /** Can this chat "Check again"? It's a notification rule's chat, its rule still exists and rules are on. */
     static boolean canRecheck(Context c, Sessions.Session ses) {
-        return ses != null && !ses.running && Prefs.rulesOn(c) && conversation(c, ses.id) != null;
+        return Rules.ready() && ses != null && !ses.running && Prefs.rulesOn(c) && conversation(c, ses.id) != null;
     }
 
     /**
@@ -844,12 +846,14 @@ final class Triggers implements ChatHub.Listener {
 
     /** The countdown (seconds) for approval cards in this chat's rule run, or 0 for a card that waits for the user. */
     static int countdown(String chat) {
+        if (!Rules.ready()) return 0;
         Job j = chat == null ? null : active.get(chat);
         return j != null && j.rule.countdown() ? Math.max(5, j.rule.seconds) : 0;
     }
 
     /** Does this chat's rule run send messages without a card (the rule's "Don't ask")? */
     static boolean instant(String chat) {
+        if (!Rules.ready()) return false;
         Job j = chat == null ? null : active.get(chat);
         return j != null && j.rule.now();
     }
@@ -990,12 +994,18 @@ final class Triggers implements ChatHub.Listener {
     static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
                               java.util.List<String> options) {
         // a paired computer asks: named (read on the asking thread)
-        approvalShown(c, cardId, chat, summary, seconds, approval, options, McpServer.CALLER_REMOTE.get());
+        approvalShown(c, cardId, chat, summary, seconds, approval, options, McpServer.CALLER_REMOTE.get(), null);
     }
 
     /** As above; from: the paired computer that asks, or null. */
     static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
                               java.util.List<String> options, String from) {
+        approvalShown(c, cardId, chat, summary, seconds, approval, options, from, null);
+    }
+
+    /** As above; action: the card's kind, so Approve is offered only when the phone can require its own unlock. */
+    static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
+                              java.util.List<String> options, String from, MayaCards.Action action) {
         if (!locked(c)) return;
         new Handler(Looper.getMainLooper()).post(() -> { // chats are read on the main thread
             Job j = chat == null ? null : active.get(chat);
@@ -1021,7 +1031,7 @@ final class Triggers implements ChatHub.Listener {
                     .setAutoCancel(true);
             if (cardId != null && !cardId.isEmpty()) {
                 if (approval) {
-                    if (Build.VERSION.SDK_INT >= 31) {
+                    if (VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, Build.VERSION.SDK_INT)) {
                         b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_approve),
                                 cardAnswer(c, cardId, chat, summary, true))
                                 .setAuthenticationRequired(true).build());

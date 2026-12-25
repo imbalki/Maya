@@ -1,12 +1,298 @@
 package app.maya;
 
-/** S0 compile stub; piece S3 fills in spoken yes/no/once words and the approval rules for both live voices. */
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/**
+ * Spoken yes / no / once for Maya's cards (S3). A spoken yes approves only a message, mail or call, this once
+ * (on a contact card it picks This time). Everything else stays open and asks for a tap. A spoken no always works.
+ * Ordinary questions can be answered aloud.
+ *
+ * TODO(fluent-speaker-check): English, Hindi and Tamil yes/no/once words (native script and common Latin spellings).
+ * Verify wording, false positives and mixed-language speech with fluent Hindi and Tamil speakers before release.
+ */
 final class VoiceAnswers {
     private VoiceAnswers() {
     }
 
-    /** Fail safe: the empty base lets no spoken yes approve a card, including sends and calls. */
+    /** What the person said, after punctuation is stripped. */
+    enum Heard { YES, NO, ONCE, NOT_A_YES, NONE }
+
+    /**
+     * What to do with a spoken answer on a card. TAP_REQUIRED leaves the card open; the voice path must not say
+     * the step was approved.
+     */
+    enum Result { APPROVE_ONCE, PICK_THIS_TIME, DENY, TAP_REQUIRED, NONE }
+
+    static final String TAP_PLEASE = "Please tap to confirm";
+
+    // TODO(fluent-speaker-check): Hindi & Tamil yes (native + Latin).
+    private static final String[] YES_PHRASES = {
+            "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "approve", "approved", "confirm", "confirmed",
+            "go ahead", "do it",
+            "haan", "haa", "ha", "ji", "ji haan", "ji haanji",
+            "हाँ", "हां", "जी", "जी हाँ", "जी हां",
+            "aam", "aama", "ama", "sari",
+            "ஆம்", "ஆமா", "ஆமாம்", "சரி"
+    };
+
+    // TODO(fluent-speaker-check): Hindi & Tamil "this time" / once (native + Latin).
+    private static final String[] ONCE_PHRASES = {
+            "once", "this time", "just this time", "this once", "just once",
+            "is baar", "is bar", "ek baar", "sirf is baar", "sirf is bar",
+            "इस बार", "इसी बार", "एक बार", "सिर्फ इस बार", "केवल इस बार",
+            "intha murai", "inda murai", "oru murai", "intha thadavai",
+            "இந்த முறை", "இந்த தடவை", "ஒரு முறை"
+    };
+
+    /** One polite word may sit before or after a yes / this-time phrase. */
+    private static final String[] POLITE = {"please", "maya", "ji", "जी"};
+
+    // TODO(fluent-speaker-check): Hindi & Tamil no (native + Latin). A no may stay generous.
+    private static final Pattern NO = Pattern.compile(
+            "(?:^| )(?:no|nope|nah|not|never|dont|do not|cancel|deny|stop|"
+                    + "nahi|nahin|naa|na|mat|"
+                    + "नहीं|नही|ना|मत|"
+                    + "illai|illa|vendam|vendaam|"
+                    + "இல்லை|வேண்டாம்|வேண்டா)(?: |$)");
+
+    /** Any negation in the utterance means it is never a yes or a this-time. */
+    private static final Pattern NEGATION = Pattern.compile(
+            "(?:^| )(?:not|no|nope|nah|never|dont|do not|nahi|nahin|naa|na|mat|"
+                    + "नहीं|नही|ना|मत|"
+                    + "illai|illa|vendam|vendaam|"
+                    + "இல்லை|வேண்டாம்|வேண்டா|"
+                    + "but|except|however|lekin|magar|aanaal|aanaalum|"
+                    + "लेकिन|मगर|ஆனால்|ஆனா)(?: |$)");
+
+    private static final String[][] ORDINALS = {
+            {"first", "1", "one", "1st", "the first", "the first one"},
+            {"second", "2", "two", "2nd", "the second", "the second one"},
+            {"third", "3", "three", "3rd", "the third", "the third one"},
+            {"fourth", "4", "four", "4th", "the fourth", "the fourth one"}
+    };
+
     static boolean spokenYesAllowed(MayaCards.Action action) {
+        return MayaCards.allowsAlways(MayaCards.orUnclear(action));
+    }
+
+    /** Lowercase, strip punctuation, collapse spaces. Apostrophes drop so "don't" is "dont". */
+    static String clean(String words) {
+        if (words == null) return "";
+        return words.toLowerCase(Locale.ROOT).replace("'", "").replace("’", "")
+                .replaceAll("[\\p{Punct}¿¡。、！？，]+", " ").replaceAll("\\s+", " ").trim();
+    }
+
+    private static boolean wholePhrase(String cleaned, String[] phrases) {
+        if (cleaned.isEmpty()) return false;
+        for (String p : phrases) {
+            if (cleaned.equals(p)) return true;
+            for (String polite : POLITE) {
+                if (cleaned.equals(polite + " " + p) || cleaned.equals(p + " " + polite)) return true;
+            }
+        }
         return false;
+    }
+
+    private static boolean containsPhrase(String cleaned, String[] phrases) {
+        if (cleaned.isEmpty()) return false;
+        String w = " " + cleaned + " ";
+        for (String p : phrases) {
+            if (w.contains(" " + p + " ")) return true;
+        }
+        return false;
+    }
+
+    static Heard parse(String words) {
+        String cleaned = clean(words);
+        if (cleaned.isEmpty()) return Heard.NONE;
+        String padded = " " + cleaned + " ";
+        boolean negation = NEGATION.matcher(padded).find();
+        boolean no = NO.matcher(padded).find();
+        boolean wholeYes = wholePhrase(cleaned, YES_PHRASES);
+        boolean wholeOnce = wholePhrase(cleaned, ONCE_PHRASES);
+        if (negation) {
+            if (no) return Heard.NO;
+            return Heard.NOT_A_YES;
+        }
+        if (wholeYes) return Heard.YES;
+        if (wholeOnce) return Heard.ONCE;
+        if (no) return Heard.NO;
+        if (containsPhrase(cleaned, YES_PHRASES) || containsPhrase(cleaned, ONCE_PHRASES)) return Heard.NOT_A_YES;
+        return Heard.NONE;
+    }
+
+    /**
+     * The option whose words are the whole utterance, or a whole-utterance ordinal (first, 1, …).
+     * Option words inside a sentence never count. Null when none or more than one match.
+     */
+    static String matchingOption(List<String> options, String words) {
+        if (options == null || options.isEmpty()) return null;
+        String cleaned = clean(words);
+        if (cleaned.isEmpty()) return null;
+        String found = null;
+        int n = 0;
+        for (String o : options) {
+            if (o == null) continue;
+            String oc = clean(o);
+            if (oc.isEmpty()) continue;
+            if (cleaned.equals(oc)) {
+                found = o;
+                n++;
+            }
+        }
+        if (n == 1) return found;
+        if (n > 1) return null;
+        for (int i = 0; i < ORDINALS.length && i < options.size(); i++) {
+            for (String ord : ORDINALS[i]) {
+                if (cleaned.equals(ord)) return options.get(i);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * How a spoken answer meets a card. options: the question's buttons, or null for a yes/no approval.
+     * A spoken yes on a message, mail or call with buttons picks This time; on a bare approval it goes once.
+     */
+    static Result decide(MayaCards.Action action, List<String> options, String words) {
+        Heard heard = parse(words);
+        MayaCards.Action kind = MayaCards.orUnclear(action);
+        boolean question = options != null && !options.isEmpty();
+        if (heard == Heard.NO) return Result.DENY;
+        if (heard == Heard.YES || heard == Heard.ONCE) {
+            if (spokenYesAllowed(kind)) {
+                return question ? Result.PICK_THIS_TIME : Result.APPROVE_ONCE;
+            }
+            // Ordinary questions are answered aloud by naming an option or speaking the answer; a bare yes on
+            // a yes/no question goes through. Paying never has an Approve to tap: the person pays themself.
+            // Deleting, public posts, commands and unclear steps need a tap.
+            if (kind == MayaCards.Action.QUESTION) {
+                return question ? Result.NONE : Result.APPROVE_ONCE;
+            }
+            if (kind == MayaCards.Action.PAYMENT || kind == MayaCards.Action.UNSEEN) return Result.NONE;
+            return Result.TAP_REQUIRED;
+        }
+        return Result.NONE;
+    }
+
+    /**
+     * Whether this origin may approve this kind. Paying never: Maya never presses pay, from a tap included.
+     * Spoken yes only for message, mail or call. Automatic only for a message or mail (a notification rule's
+     * countdown). Typed never approves (it is a change or the person's own words). A refusal (approved false)
+     * is always allowed.
+     */
+    static boolean originMayApprove(MayaCards.Action action, CardAnswer.Origin origin, boolean approved) {
+        if (!approved) return true;
+        MayaCards.Action kind = MayaCards.orUnclear(action);
+        if (kind == MayaCards.Action.PAYMENT || kind == MayaCards.Action.UNSEEN) return false;
+        CardAnswer.Origin from = origin == null ? CardAnswer.Origin.UNKNOWN : origin;
+        switch (from) {
+            case TAP:
+                return true;
+            case SPOKEN:
+                return spokenYesAllowed(kind) || kind == MayaCards.Action.QUESTION;
+            case AUTOMATIC:
+                return kind == MayaCards.Action.MESSAGE || kind == MayaCards.Action.MAIL;
+            case TYPED:
+                return kind == MayaCards.Action.QUESTION;
+            case NOTIFICATION:
+                return true;
+            case REMOTE:
+                return true;
+            case UNKNOWN:
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * A notification rule's countdown may approve this card only when the person set that countdown, it is
+     * still running, and the kind is one Automatic may approve (a message or mail). An ordinary chat's
+     * message card cannot approve itself.
+     */
+    static boolean countdownMayApprove(MayaCards.Action action, int countdownSeconds, boolean ruleRun) {
+        if (!ruleRun || countdownSeconds <= 0) return false;
+        return originMayApprove(action, CardAnswer.Origin.AUTOMATIC, true);
+    }
+
+    /**
+     * The lock-screen notification may offer Approve only when Android can require the phone's own unlock
+     * (API 31 / Android 12) and this origin may approve the kind. Paying never. Before Android 12 there is
+     * no way to demand the fingerprint or PIN, so Approve stays off the notification.
+     */
+    static boolean notificationMayOfferApprove(MayaCards.Action action, int sdk) {
+        if (sdk < 31) return false;
+        return originMayApprove(action, CardAnswer.Origin.NOTIFICATION, true);
+    }
+
+    /** Where a card can show Approve. The waiting list never does. */
+    enum Place { BUBBLE, CHAT, WEB, NOTIFICATION, WAITING }
+
+    /**
+     * Whether this place offers Approve for this kind. Bubble and chat use TAP; the web page uses REMOTE;
+     * the lock-screen notification uses NOTIFICATION (and Android 12+); the waiting list never offers it.
+     * Paying and unseen never, from any place.
+     */
+    static boolean offersApprove(MayaCards.Action action, Place place) {
+        return offersApprove(action, place, 31);
+    }
+
+    static boolean offersApprove(MayaCards.Action action, Place place, int sdk) {
+        if (place == null || place == Place.WAITING) return false;
+        if (place == Place.NOTIFICATION) return notificationMayOfferApprove(action, sdk);
+        CardAnswer.Origin origin = place == Place.WEB ? CardAnswer.Origin.REMOTE : CardAnswer.Origin.TAP;
+        return originMayApprove(action, origin, true);
+    }
+
+    /**
+     * ChatActivity redraw key: card id, text, options, countdown, and the kind, so a PAYMENT or UNSEEN
+     * card is drawn without Approve when the kind is known.
+     */
+    static String chatApprovalKey(String cardId, String ask, List<String> options, boolean countdown,
+                                  MayaCards.Action action) {
+        return (cardId == null ? "" : cardId) + "\u0003" + (ask == null ? "" : ask)
+                + (options == null ? "" : "\u0000" + options)
+                + (countdown ? "\u0001" : "")
+                + "\u0004" + MayaCards.orUnclear(action).name();
+    }
+
+    static final String WEB_ON_PHONE = "Do this on the phone.";
+    static final String CARD_GONE = "that card isn't waiting any more";
+
+    /**
+     * Answer from the web page. An old page that still sends Approve for a card that cannot be approved
+     * gets the on-phone sentence, not {@link #CARD_GONE}. Empty means the answer was applied.
+     */
+    static String webAnswerError(MayaCards.Action action, boolean approveRequested, boolean applied) {
+        if (approveRequested && !offersApprove(action, Place.WEB)) return WEB_ON_PHONE;
+        return applied ? "" : CARD_GONE;
+    }
+
+    /** The This time / Just this time button on a contact or Always-confirm card, or null. */
+    static String thisTimeOption(List<String> options) {
+        if (options == null) return null;
+        for (String o : options) {
+            if (o == null) continue;
+            String n = o.trim().toLowerCase(Locale.ROOT);
+            if (n.equals("this time") || n.equals("just this time") || n.equals("once")
+                    || n.contains("this time") || n.contains("just this")) return o;
+        }
+        return null;
+    }
+
+    /** The Don't / Never / Don't send button, or null. */
+    static String denyOption(List<String> options) {
+        if (options == null) return null;
+        for (String o : options) {
+            if (o == null) continue;
+            String n = o.trim().toLowerCase(Locale.ROOT).replace("'", "");
+            if (n.equals("dont") || n.equals("don't") || n.equals("never") || n.equals("dont send")
+                    || n.equals("don't send") || n.equals("cancel") || n.startsWith("dont")
+                    || n.startsWith("don't") || n.equals("no") || n.contains("not paying")) return o;
+        }
+        return null;
     }
 }

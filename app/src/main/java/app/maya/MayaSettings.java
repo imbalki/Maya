@@ -32,7 +32,7 @@ final class MayaSettings {
     enum Row {
         BRAIN, VOICE, SAVED_CHOICES, SHOW_ME_HOW,
         HEADER_EXTRAS, BACKGROUND, MEMORY, MINI_APPS, ON_PHONE, MORE_AGENTS,
-        HEADER_CHECKS, FEWER_CHECKS, ADVANCED,
+        HEADER_CHECKS, ADVANCED,
         ADVANCED_SETTINGS, ABOUT
     }
 
@@ -70,7 +70,6 @@ final class MayaSettings {
         r.add(Row.HEADER_EXTRAS);
         r.addAll(extras);
         r.add(Row.HEADER_CHECKS);
-        r.add(Row.FEWER_CHECKS);
         r.add(Row.ADVANCED);
         r.add(Row.ADVANCED_SETTINGS);
         r.add(Row.ABOUT);

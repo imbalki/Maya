@@ -1,0 +1,379 @@
+package app.maya;
+
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/**
+ * The old Buddy checks that still run after Maya's own rules call a step ordinary: the person's
+ * always-ask list, Guard.floor (permission / installer / a Settings switch), and built-in risky
+ * words. The Smart-mode reviewer and Buddy's longer Hard questions stay out. Tools calls this
+ * from tap (element and coordinates), Enter, swipe/scroll (and so do_steps and saved routines).
+ * Browser click already used the same ask-list and risky-word test; browser Enter does too.
+ * phone_shell always has a command card. Tests run the same methods.
+ */
+final class SafetyNet {
+    private SafetyNet() {
+    }
+
+    private static final Pattern DECISION_APP = Pattern.compile("(?i)(permission|installer)");
+    private static final Pattern SETTINGS_APP = Pattern.compile("(?i)(settings|security)");
+
+    /** Permission dialogs and installers: every tap is a decision (Allow, Install). */
+    static boolean decisionApp(String pkg) {
+        return pkg != null && DECISION_APP.matcher(pkg).find();
+    }
+
+    /** Settings and security apps: a switch or a row that holds one asks. */
+    static boolean settingsApp(String pkg) {
+        return pkg != null && SETTINGS_APP.matcher(pkg).find();
+    }
+
+    /**
+     * Floor from facts the phone walk already has. A permission or installer package always asks.
+     * In Settings, a switch or a clickable row that holds one asks; a heading or a plain list row
+     * does not.
+     */
+    static boolean floor(String pkg, boolean checkable, boolean clickableRowHasSwitch, boolean reachedList) {
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        if (decisionApp(pkg)) return true;
+        if (!settingsApp(pkg)) return false;
+        if (reachedList) return false;
+        return checkable || clickableRowHasSwitch;
+    }
+
+    /**
+     * After Maya called the step ordinary (OTHER or NAV): always-ask, then Guard.floor, and only
+     * then the never-ask list, which skips nothing but the built-in risky words. An already-approved
+     * card is not asked twice. Tools and BrowserTools both call this.
+     */
+    static boolean stillAsk(boolean alreadyApproved, boolean userAsks, boolean floorTarget, boolean floorHit,
+                            boolean builtin, boolean riskyTarget, boolean riskyHit) {
+        return stillAsk(alreadyApproved, userAsks, floorTarget, floorHit, builtin, riskyTarget, riskyHit, false);
+    }
+
+    static boolean stillAsk(boolean alreadyApproved, boolean userAsks, boolean floorTarget, boolean floorHit,
+                            boolean builtin, boolean riskyTarget, boolean riskyHit, boolean allowListed) {
+        if (alreadyApproved) return false;
+        if (userAsks || floorTarget || floorHit) return true;
+        if (allowListed) return false;
+        return builtin && (riskyTarget || riskyHit);
+    }
+
+    /**
+     * A chat's run rule may cover an ordinary send. It must not skip a card for a delete, a public
+     * post, a payment, an unseen surface, a command, a permission, an install, a Settings switch,
+     * or a button on the person's always-ask list.
+     * S8 must bind an approval to the exact action, app, receiver and text.
+     */
+    static boolean ruleMaySkip(MayaCards.Action action, boolean userAsks, boolean floor) {
+        if (userAsks || floor) return false;
+        if (action == MayaCards.Action.DELETE || action == MayaCards.Action.PUBLIC_POST
+                || action == MayaCards.Action.PAYMENT || action == MayaCards.Action.UNSEEN
+                || action == MayaCards.Action.COMMAND) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * A stored confirm never covers a later tap, send, reply or link. S8 must bind an approval to
+     * the exact action, app, receiver and text.
+     */
+    static boolean spendStoredApproval() {
+        return false;
+    }
+
+    private static final String[] AD_VIDEO_HOSTS = {
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
+            "2mdn.net", "adnxs.com", "adsrvr.org", "advertising.com", "criteo.com", "taboola.com",
+            "outbrain.com", "youtube.com", "youtube-nocookie.com", "youtu.be", "vimeo.com",
+            "dailymotion.com"
+    };
+
+    /**
+     * Advert and video frames: known hosts (and their subdomains), or whole words in id, class,
+     * title and address path. Split at non-letters and camelCase. A payment, checkout, order or
+     * total word means it is never an advert. Same rules as browser.js isAdOrVideo.
+     */
+    static boolean isAdOrVideo(String address, String id, String className, String title) {
+        String path = addressPath(address);
+        if (payCheckoutOrderTotal(id) || payCheckoutOrderTotal(className) || payCheckoutOrderTotal(title)
+                || payCheckoutOrderTotal(path) || payCheckoutOrderTotal(address)) {
+            return false;
+        }
+        if (adOrVideoHost(addressHost(address))) return true;
+        return adOrVideoToken(id) || adOrVideoToken(className) || adOrVideoToken(title) || adOrVideoToken(path);
+    }
+
+    static boolean adOrVideoHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        if (h.startsWith("www.")) h = h.substring(4);
+        if (h.startsWith("adservice.google.")) return true;
+        for (int i = 0; i < AD_VIDEO_HOSTS.length; i++) {
+            String n = AD_VIDEO_HOSTS[i];
+            if (h.equals(n) || h.endsWith("." + n)) return true;
+        }
+        return false;
+    }
+
+    static boolean adOrVideoToken(String s) {
+        String[] parts = wholeWords(s);
+        for (int i = 0; i < parts.length; i++) {
+            String t = parts[i];
+            if (t.equals("ad") || t.equals("ads") || t.equals("advert") || t.equals("advertisement")
+                    || t.equals("video") || t.equals("player")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean payCheckoutOrderTotal(String s) {
+        String[] parts = wholeWords(s);
+        for (int i = 0; i < parts.length; i++) {
+            String t = parts[i];
+            if (t.equals("payment") || t.equals("checkout") || t.equals("order") || t.equals("total")
+                    || t.equals("pay")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Split at anything that is not a letter, and at camelCase. */
+    static String[] wholeWords(String s) {
+        if (s == null || s.isEmpty()) return new String[0];
+        String camel = s.replaceAll("([a-z])([A-Z])", "$1 $2");
+        return camel.toLowerCase(Locale.ROOT).split("[^a-z]+");
+    }
+
+    static String addressHost(String address) {
+        if (address == null || address.isEmpty()) return "";
+        try {
+            String h = new java.net.URI(address).getHost();
+            return h == null ? "" : h;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static String addressPath(String address) {
+        if (address == null || address.isEmpty()) return "";
+        try {
+            String p = new java.net.URI(address).getPath();
+            return p == null ? "" : p;
+        } catch (Exception e) {
+            int slash = address.indexOf('/');
+            return slash >= 0 ? address.substring(slash) : address;
+        }
+    }
+
+    /** Ordinary web click: always-ask, then never-ask (which skips only built-in risky words). */
+    static boolean browserOrdinaryAsk(boolean allowListed, boolean askListed, boolean builtin, boolean risky) {
+        return stillAsk(false, askListed, false, false, builtin, risky, false, allowListed);
+    }
+
+    /**
+     * One source for a web message card, the bound copy, and the check before the press or Enter:
+     * the composer that belongs to the control, its receivers, and for mail the subject AND the body.
+     * The focused field counts only when it is that composer. A search field is never the draft.
+     */
+    static final class WebDraft {
+        static final String CANNOT_TELL = "Maya cannot tell what will be sent.";
+        static final String CANNOT_READ = "Maya cannot read the message that would be sent.";
+        static final WebDraft NONE = pick(0, "", false, false, "", "", "", "", false);
+
+        final String quote;
+        final String to;
+        final boolean unknown, unread, mail, search;
+
+        WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search) {
+            this.quote = quote == null ? "" : quote;
+            this.to = to == null ? "" : to;
+            this.unknown = unknown;
+            this.unread = unread;
+            this.mail = mail;
+            this.search = search;
+        }
+
+        /** True when this is a message Maya must show a card for. */
+        boolean countsAsTyped() {
+            return unknown || unread || (!quote.isEmpty() && !unknown && !unread);
+        }
+
+        /** Text quoted on the card. Empty when the card is the cannot-tell / cannot-read sentence. */
+        String quotedOnCard() {
+            return unknown || unread ? "" : quote;
+        }
+
+        /** Bound copy and the reread check: the status sentence or the composer text, never a guess. */
+        String boundText() {
+            return quote;
+        }
+
+        /** Card body when Maya cannot name the draft; null means use the usual chat line. */
+        String cardSentence() {
+            if (unknown) return CANNOT_TELL;
+            if (unread) return CANNOT_READ;
+            return null;
+        }
+
+        static WebDraft pick(int composerCount, String composerText, boolean focusedIsComposer,
+                             boolean focusedIsSearch, String focusedText, String to,
+                             String subject, String body, boolean mail) {
+            String rec = nz(to);
+            boolean isMail = mail || !nz(subject).isEmpty();
+            // A search field is never the draft. Once a composer belongs to the control, this is a
+            // message even if a search box is focused.
+            boolean search = focusedIsSearch && composerCount == 0 && !isMail;
+            if (composerCount > 1) {
+                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, false);
+            }
+            String text;
+            if (isMail) {
+                text = mailText(subject, body);
+                if (text.isEmpty()) text = nz(composerText);
+            } else if (composerCount == 1) {
+                if (focusedIsComposer && !focusedIsSearch && !nz(focusedText).isEmpty()) {
+                    text = nz(focusedText);
+                } else {
+                    text = nz(composerText);
+                }
+            } else {
+                return new WebDraft("", rec, false, false, isMail, search);
+            }
+            if (text.isEmpty()) {
+                return new WebDraft(CANNOT_READ, rec, false, true, isMail, false);
+            }
+            return new WebDraft(text, rec, false, false, isMail, false);
+        }
+
+        static String mailText(String subject, String body) {
+            String s = nz(subject), b = nz(body);
+            if (s.isEmpty()) return b;
+            if (b.isEmpty()) return s;
+            return s + "\n" + b;
+        }
+
+        private static String nz(String s) {
+            return s == null ? "" : s.trim();
+        }
+    }
+
+    /**
+     * Phone one-shot card, bound copy and Enter check: the composer the walk decided on
+     * (named or inferred), not the focused field.
+     */
+    static WebDraft phoneComposer(ScreenDecision.Screen scr) {
+        if (scr == null || !scr.composerDecided) return WebDraft.NONE;
+        if (scr.composerUnreadable) {
+            return new WebDraft(WebDraft.CANNOT_READ, "", false, true, false, false);
+        }
+        return WebDraft.pick(1, scr.composerText, false, false, "", "", "", "", false);
+    }
+
+    /**
+     * Whole-label generic submit/confirm/validate/apply/done (and Buddy's translations, including
+     * Hindi and Tamil). "place order" is never generic.
+     */
+    private static final Pattern GENERIC_SUBMIT = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:submit|confirm|validate|apply|done|"
+                    + "valider|confirmer|"
+                    + "bestätigen|"
+                    + "conferma|"
+                    + "confirmar|"
+                    + "bevestigen|"
+                    + "potwierdź|"
+                    + "подтвердить|"
+                    + "підтвердити|"
+                    + "onayla|"
+                    + "पुष्टि करें|"
+                    + "உறுதி|சமர்ப்பி|"
+                    + "konfirmasi|"
+                    + "確定(?:する)?|"
+                    + "확인|"
+                    + "确认|"
+                    + "تأكيد|"
+                    + "xác nhận"
+                    + ")[^\\p{L}]*$");
+
+    static boolean genericSubmit(String label) {
+        if (label == null) return false;
+        String s = label.trim();
+        if (s.isEmpty() || s.length() > 30) return false;
+        if (s.toLowerCase(Locale.ROOT).contains("place order") || s.toLowerCase(Locale.ROOT).contains("placeorder")) {
+            return false;
+        }
+        return GENERIC_SUBMIT.matcher(s).matches();
+    }
+
+    /**
+     * A generic submit is silent on a completely-read ordinary screen or page: Maya's rules already
+     * called the step ordinary, and there is no money, total, order, delete, account closing,
+     * message, public post or selling/unread place near it. Used by tap, Enter, browser click and
+     * browser Enter.
+     */
+    static boolean genericSubmitSilent(String label, ScreenDecision.Screen scr) {
+        if (!genericSubmit(label)) return false;
+        if (scr == null) return false;
+        if (scr.cutShort || !scr.readable) return false;
+        if (scr.text == null || scr.text.trim().isEmpty()) return false;
+        if (scr.place == ScreenDecision.Place.SHOP || scr.place == ScreenDecision.Place.PAYING) return false;
+        if (scr.shopOrPayApp || scr.checkoutPage || scr.paymentSigns || scr.totalNear || scr.placeOrderShown) {
+            return false;
+        }
+        if (scr.amountOnScreen || scr.priceNear || scr.payCoherent) return false;
+        if (scr.deleteSigns || scr.accountDelete || scr.inlineDelete) return false;
+        if (scr.composerSend || scr.hasMessageBox) return false;
+        return true;
+    }
+
+    static boolean mayaApp(String pkg) {
+        if (pkg == null) return false;
+        String p = pkg.trim().toLowerCase(Locale.ROOT);
+        return p.equals("app.maya") || p.startsWith("app.maya.");
+    }
+
+    /**
+     * A message to a person asks. Search boxes and Maya's own app are not messages.
+     * SMS, WhatsApp and mail keep the contact card (Always). Every other app's Send,
+     * or Enter that sends, beside typed text uses a one-shot card (text and receiver,
+     * no Always), whether or not the app is on Buddy's chat list.
+     */
+    enum ChatAsk { NONE, CONTACT, ONCE }
+
+    static boolean contactChannel(SendRules.Channel ch) {
+        return ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL;
+    }
+
+    /** Always is only for the contact card, never for a one-shot chat card. */
+    static boolean allowsAlways(ChatAsk ask) {
+        return ask == ChatAsk.CONTACT;
+    }
+
+    /**
+     * @param mayaApp Maya itself (never a message to a person)
+     * @param search a search box (Enter searches; Send beside search is not a message)
+     * @param contactChannel SMS, WhatsApp or mail
+     * @param mail mail specifically: Enter adds a line, it does not send
+     * @param sendLike the control is Send (label, Enter, or a send id)
+     * @param enter IME Enter
+     * @param besideFilled Send sits beside a filled message box
+     * @param typedComposer a named or inferred message box holds typed text
+     */
+    static ChatAsk chatAsk(boolean mayaApp, boolean search, boolean contactChannel, boolean mail,
+                           boolean sendLike, boolean enter, boolean besideFilled, boolean typedComposer) {
+        if (mayaApp || search) return ChatAsk.NONE;
+        boolean sending;
+        if (enter) {
+            if (mail) return ChatAsk.NONE;
+            if (contactChannel) sending = true;
+            else sending = typedComposer;
+        } else {
+            sending = sendLike && (besideFilled || typedComposer);
+        }
+        if (!sending) return ChatAsk.NONE;
+        return contactChannel ? ChatAsk.CONTACT : ChatAsk.ONCE;
+    }
+}

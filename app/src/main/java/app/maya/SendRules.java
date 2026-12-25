@@ -76,6 +76,19 @@ final class SendRules {
         return null;
     }
 
+    /** Messaging and mail apps Buddy already knows, including Telegram, Signal, Messenger, Instagram, Discord. */
+    private static final java.util.Set<String> CHAT_APPS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "org.telegram.messenger", "org.thoughtcrime.securesms", "com.facebook.orca",
+            "com.instagram.android", "com.snapchat.android", "com.twitter.android",
+            "com.zhiliaoapp.musically", "com.linkedin.android", "com.discord", "com.slack", "com.viber.voip"));
+
+    /** True for SMS, WhatsApp, mail, and the other chat apps Buddy knows. */
+    static boolean messaging(String pkg) {
+        Channel ch = channelOf(pkg);
+        if (ch == Channel.SMS || ch == Channel.WHATSAPP || ch == Channel.MAIL) return true;
+        return pkg != null && CHAT_APPS.contains(pkg.trim().toLowerCase(Locale.ROOT));
+    }
+
     /** Apps where no tap places a call (notes, calculator, clock, camera, gallery, files): phone test 24. */
     private static final java.util.Set<String> NO_CALL_APPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "com.google.android.keep", "com.google.android.calculator", "com.coloros.calculator", "com.oplus.calculator",

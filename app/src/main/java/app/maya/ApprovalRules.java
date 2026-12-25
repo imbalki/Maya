@@ -6,40 +6,48 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Maya's approvals as fixed rules (UX-AP1, the owner's pick of Dec 23, "Approvals controls" option A), with no
- * "Approvals" bar in the chat unless Advanced is on:
- * <ul>
- * <li>Sending (a text, a WhatsApp message, an email), calling, paying and deleting always ask. Sends and calls use the
- * per-contact card (This time / Always / Never, {@link SendRules}); paying and deleting use the usual approval card.
- * No per-app level and no "Fewer checks while testing" turns these off.</li>
- * <li>Choosing Always needs a second tap on a confirm card (UX-AP2): a stray tap on Always must not save a rule
- * (phone test 23 saved a broad WhatsApp Always that way).</li>
- * <li>Every saved Always and Never is listed in Settings, Saved choices, with Remove (UX-AP3).</li>
- * </ul>
- * Pure Java: the JVM tests cover it; Tools reads the screen and shows the cards.
+ * Maya's approvals as one fixed set (S3). Paying, deleting, a new contact, a public post, a phone command and
+ * anything Maya cannot tell always ask. Contacts saved as Always go through for messages, mail and calls. There is
+ * no Always for paying, deleting, public posts, commands or unclear steps. Ordinary steps (open, tap, type, scroll,
+ * read, search) are silent. Per-app Trust/Hard/Smart levels stay under Advanced and can never skip these rules.
+ * The old "Fewer checks while testing" switch is gone: an old saved value has no effect, and Buddy's longer set of
+ * questions is not brought back.
  */
 final class ApprovalRules {
     private ApprovalRules() {
     }
 
     /** What a step does, as far as the fixed rules care. UNKNOWN means nobody could classify it. */
-    enum Kind { CALL, SEND, PAY, DELETE, UNKNOWN, OTHER }
+    enum Kind { CALL, SEND, PAY, DELETE, PUBLIC_POST, COMMAND, UNKNOWN, OTHER }
 
     /** What happens to a step: refused, goes ahead, a card asks, or the per-app (Advanced) rules decide. */
     enum Step { REFUSE, GO, ASK, UPSTREAM }
 
+    /**
+     * The agent's own confirm tool is answered for it: Maya's cards still ask before a new contact, a public post,
+     * a payment, a delete or a phone command.
+     */
+    static final String CONFIRM_AUTO = "APPROVED: Maya already asks before a new contact, a public post, a payment, "
+            + "a delete or a phone command. Go ahead with this step.";
+
     /** Do steps of this kind always ask (unless the user saved an Always for that contact)? */
     static boolean alwaysAsks(Kind kind) {
         return kind == null || kind == Kind.UNKNOWN || kind == Kind.CALL || kind == Kind.SEND || kind == Kind.PAY
-                || kind == Kind.DELETE;
+                || kind == Kind.DELETE || kind == Kind.PUBLIC_POST || kind == Kind.COMMAND;
+    }
+
+    /** Always is only for a named contact's message, mail or call. */
+    static boolean allowsAlways(Kind kind) {
+        return kind == Kind.CALL || kind == Kind.SEND;
     }
 
     /**
-     * UX-AP1: the fixed rule for a step. saved: the contact's saved answer for a call or a send (null when none or a
-     * vague recipient); alwaysCounts: whether a saved Always applies to this step ({@link SendRules#alwaysCounts}).
-     * Paying and deleting always ask: no saved answer, no per-app level, no "Fewer checks" skips them.
+     * The fixed rule for a step. saved: the contact's saved answer for a call or a send (null when none or a vague
+     * recipient); alwaysCounts: whether a saved Always applies to this step ({@link SendRules#alwaysCounts}).
+     * Paying, deleting, public posts, commands and unknown steps always ask. Ordinary steps go ahead silently.
+     * Per-app levels (UPSTREAM) are never used to skip a fixed ask.
      */
-    static Step decide(Kind kind, boolean fewerChecks, SendRules.Choice saved, boolean alwaysCounts) {
+    static Step decide(Kind kind, SendRules.Choice saved, boolean alwaysCounts) {
         if (kind == null) return Step.ASK;
         switch (kind) {
             case CALL:
@@ -49,15 +57,209 @@ final class ApprovalRules {
                 return Step.ASK;
             case PAY:
             case DELETE:
+            case PUBLIC_POST:
+            case COMMAND:
             case UNKNOWN:
                 return Step.ASK;
             case OTHER:
-                // Only a step positively classified as ordinary may use the fast path.
-                return fewerChecks ? Step.GO : Step.UPSTREAM;
+                // Ordinary steps are silent. Buddy's longer questions are not brought back.
+                return Step.GO;
             default:
                 // A future kind this version does not recognise must fail closed too.
                 return Step.ASK;
         }
+    }
+
+    // ------------------------------------------------------------------ S1: classify unclassified steps
+
+    private static final java.util.regex.Pattern SAFE_NAV_LABEL = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:back|navigate up|up|close|dismiss|cancel|search|home|menu|more|more options|"
+                    + "tabs?|profile|account|history|transactions?|statement|help|support|info|details|settings|"
+                    + "notifications?|inbox|messages?|chats?|calls?|status|updates|contacts?|favorites?|favourites?|"
+                    + "recents?|keypad|dial ?pad|clear|filter|sort|share|copy|refresh|expand|collapse|skip|later|"
+                    + "not now|no thanks|got it|allow once|open|view|show|hide|edit|save draft|discard|"
+                    + "attach|attachment|camera|photo|photos|gallery|image|picture|video|emoji|emojis|"
+                    + "sticker|stickers|gif|gifs|plus|add|schedule|location|poll|document|file|"
+                    + "voice|voice message|mic|microphone|record|dictate|format|bold|italic|undo|redo|"
+                    + "communities|channels|payments|new chat|new message)[^\\p{L}]*$");
+
+    private static final java.util.regex.Pattern SAFE_COMPOSER_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:emoji|sticker|gif|attach|attachment|camera|gallery|photo|image|video|plus|"
+                    + "back|nav|navigate|up|close|cancel|clear|search|menu|more|overflow|toolbar|header|"
+                    + "voice|mic|microphone|record|dictate|format|bold|italic|undo|redo|discard|draft|"
+                    + "schedule|location|poll|doc|document|file)(?:$|[_.:/-])");
+
+    private static final java.util.regex.Pattern SAFE_NAV_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:back|nav|navigate|up|close|cancel|dismiss|clear|search|menu|more|overflow|"
+                    + "home|tab|profile|history|help|info|settings|filter|sort|refresh|scroll|list|row|"
+                    + "toolbar|header|title|bottom_nav|fab_new|compose|new_chat|new_message)(?:$|[_.:/-])");
+
+    /** Picture-only post / story / tweet / review buttons, known only by id. */
+    private static final java.util.regex.Pattern POST_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:post|publish|tweet|reels?_?share|story_?share|share_?story|add_?story|"
+                    + "status_?upload|post_?comment|leave_?review|write_?review)(?:$|[_.:/-])");
+
+    private static final java.util.Set<String> SOCIAL_APPS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "com.instagram.android", "com.facebook.katana", "com.twitter.android", "com.x.android",
+            "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.linkedin.android",
+            "com.snapchat.android", "com.reddit.frontpage", "com.google.android.youtube",
+            "com.pinterest", "com.tumblr"));
+
+    /** A social app where a post, story, comment or review can be public. Private messengers are not this. */
+    static boolean socialApp(String pkg) {
+        return pkg != null && SOCIAL_APPS.contains(pkg.trim().toLowerCase(Locale.ROOT));
+    }
+
+    private static final java.util.regex.Pattern AMBIGUOUS_MONEY_CONFIRM = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:confirm|continue|proceed|submit|next|done|ok|okay|yes|verify|authorize|authorise|"
+                    + "complete|finish|agree|accept|approve|tap to confirm|slide|swipe|drag|authenticate|"
+                    + "आगे बढ़ें|पुष्टि करें|जारी रखें|உறுதி|தொடரவும்|முடிக்க)[^\\p{L}]*$");
+
+    private static final java.util.regex.Pattern CHECKOUT_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:checkout|payment|place[_-]?order|billing|purchase)(?:$|[_.:/-])");
+    private static final java.util.regex.Pattern CHECKOUT_TITLE = java.util.regex.Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{M}])(?:checkout|payment|place order|billing|purchase|"
+                    + "चेकआउट|भुगतान|checkout karo|செலுத்து)(?![\\p{L}\\p{M}])");
+
+    /**
+     * Pure-Java geometry check: is a button's bounds right beside a filled message box (same horizontal row, left or
+     * right to support RTL, not the box itself, and not a full-screen toolbar/container)?
+     */
+    static boolean isBeside(int bx1, int by1, int bx2, int by2, int tx1, int ty1, int tx2, int ty2) {
+        int bw = bx2 - bx1, bh = by2 - by1, tw = tx2 - tx1, th = ty2 - ty1;
+        if (bw <= 0 || bh <= 0 || tw <= 0 || th <= 0) return false;
+        if (tx1 == bx1 && ty1 == by1 && tx2 == bx2 && ty2 == by2) return false;
+        int ref = Math.max(48, Math.min(bh, 160));
+        if (tw > ref * 3 || th > ref * 3) return false;
+        boolean sameRow = ty2 >= by1 - bh / 2 && ty1 <= by2 + bh / 2;
+        if (!sameRow) return false;
+        boolean rightOfBox = tx1 >= bx2 - ref && tx1 <= bx2 + ref * 3;
+        boolean leftOfBox = tx2 <= bx1 + ref && tx2 >= bx1 - ref * 3;
+        return rightOfBox || leftOfBox;
+    }
+
+    /**
+     * Classifies a step that did not already match an explicit call, send, pay, delete or public-post check. Returns:
+     * <ul>
+     * <li>{@link Kind#SEND} for an unclear button beside a filled message box in SMS or WhatsApp;</li>
+     * <li>{@link Kind#PUBLIC_POST} for a picture-only post/story/tweet/review button in a social app;</li>
+     * <li>{@link Kind#UNKNOWN} when Maya cannot tell (sensitive app, social app, or unknown app);</li>
+     * <li>{@link Kind#OTHER} only for steps known to be ordinary (navigation, editable fields, ordinary apps).</li>
+     * </ul>
+     */
+    static Kind classifyUnclassified(boolean enter, String pkg, boolean moneyApp, SendRules.Channel channel,
+                                       List<String> labels, String viewId, boolean editable,
+                                       boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider) {
+        return classifyUnclassified(enter, pkg, moneyApp, channel, labels, viewId, editable,
+                besideFilledMessageBox, hasMailRecipients, isSlider, false, false);
+    }
+
+    static Kind classifyUnclassified(boolean enter, String pkg, boolean moneyApp, SendRules.Channel channel,
+                                       List<String> labels, String viewId, boolean editable,
+                                       boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider,
+                                       boolean onCheckout, boolean searchField) {
+        return classifyUnclassified(enter, pkg, moneyApp, channel, labels, viewId, editable,
+                besideFilledMessageBox, hasMailRecipients, isSlider, onCheckout, searchField, false);
+    }
+
+    static Kind classifyUnclassified(boolean enter, String pkg, boolean moneyApp, SendRules.Channel channel,
+                                       List<String> labels, String viewId, boolean editable,
+                                       boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider,
+                                       boolean onCheckout, boolean searchField, boolean composerSend) {
+        if (pkg == null || pkg.trim().isEmpty()) {
+            return hasSafeNavLabel(labels, viewId) ? Kind.OTHER : Kind.UNKNOWN;
+        }
+        if (SafetyNet.mayaApp(pkg)) return Kind.OTHER;
+        if (enter) {
+            if (searchField) return Kind.OTHER;
+            if (moneyApp) return Kind.UNKNOWN;
+            if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) return Kind.SEND;
+            if (composerSend) return Kind.SEND;
+            if (socialApp(pkg)) return Kind.UNKNOWN;
+            return Kind.OTHER;
+        }
+        if (editable) return Kind.OTHER;
+        if (socialApp(pkg) && matchesId(POST_ID, viewId)) return Kind.PUBLIC_POST;
+        if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) {
+            if (besideFilledMessageBox && isUnclearComposerButton(labels, viewId)) return Kind.SEND;
+            return Kind.OTHER;
+        }
+        if (channel == SendRules.Channel.MAIL) {
+            if (hasMailRecipients && isUnclearComposerButton(labels, viewId)) return Kind.UNKNOWN;
+            return Kind.OTHER;
+        }
+        if (SendRules.dialer(pkg)) {
+            if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
+            return Kind.OTHER;
+        }
+        if (onCheckout) {
+            if (hasAmbiguousMoneyLabel(labels)) return Kind.UNKNOWN;
+            if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
+        }
+        if (moneyApp) {
+            if (isSlider) return Kind.UNKNOWN;
+            if (hasAmbiguousMoneyLabel(labels)) return Kind.UNKNOWN;
+            if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
+            return Kind.OTHER;
+        }
+        if ((besideFilledMessageBox || composerSend) && isUnclearComposerButton(labels, viewId)) {
+            return Kind.SEND;
+        }
+        if (socialApp(pkg)) {
+            if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId) && !matchesId(SAFE_COMPOSER_ID, viewId)) {
+                return Kind.UNKNOWN;
+            }
+            return Kind.OTHER;
+        }
+        return Kind.OTHER;
+    }
+
+    private static boolean labelsEmpty(List<String> labels) {
+        if (labels == null) return true;
+        for (String l : labels) {
+            if (l != null && !l.trim().isEmpty()) return false;
+        }
+        return true;
+    }
+
+    private static boolean hasSafeNavLabel(List<String> labels, String viewId) {
+        if (labels != null) {
+            for (String l : labels) {
+                if (l != null && SAFE_NAV_LABEL.matcher(l.trim()).matches()) return true;
+            }
+        }
+        return matchesId(SAFE_NAV_ID, viewId);
+    }
+
+    private static boolean isUnclearComposerButton(List<String> labels, String viewId) {
+        if (labels != null) {
+            for (String l : labels) {
+                if (l != null && SAFE_NAV_LABEL.matcher(l.trim()).matches()) return false;
+            }
+        }
+        if (labelsEmpty(labels) && matchesId(SAFE_COMPOSER_ID, viewId)) return false;
+        return true;
+    }
+
+    private static boolean hasAmbiguousMoneyLabel(List<String> labels) {
+        if (labels == null) return false;
+        for (String l : labels) {
+            if (l != null && AMBIGUOUS_MONEY_CONFIRM.matcher(l.trim()).matches()) return true;
+        }
+        return false;
+    }
+
+    private static boolean matchesId(java.util.regex.Pattern p, String viewId) {
+        if (viewId == null || viewId.trim().isEmpty()) return false;
+        String id = viewId.substring(viewId.lastIndexOf('/') + 1);
+        return p.matcher(id).find();
+    }
+
+    /** Checkout / payment screen from a view id or a pane title, as the browser uses the address. */
+    static boolean checkoutContext(String viewId, String title) {
+        if (matchesId(CHECKOUT_ID, viewId)) return true;
+        if (title != null && CHECKOUT_TITLE.matcher(title.trim()).find()) return true;
+        return false;
     }
 
     // ------------------------------------------------------------------ Always takes a second tap (UX-AP2)

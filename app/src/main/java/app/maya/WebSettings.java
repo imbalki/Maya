@@ -816,6 +816,11 @@ final class WebSettings {
     }
 
     private void rules() throws Exception {
+        if (!Rules.ready()) {
+            row(t(R.string.rules_title), t(R.string.rules_not_yet));
+            for (Rules.Rule r : Rules.all(c)) row(r.app, r.instruction);
+            return;
+        }
         phone(t(R.string.rules_access_title), state(NotificationWatcher.enabled(c)));
         toggle("run", R.string.rules_run, R.string.rules_run_info, Prefs.rulesOn(c), on -> Prefs.setRulesOn(c, on), "true");
         heading(R.string.rules_section);
@@ -887,6 +892,7 @@ final class WebSettings {
     }
 
     private static JSONObject rule(Context c, String id, JSONObject input, WebDevices.Device device, String key) throws Exception {
+        if (!Rules.ready()) return failed(c);
         Rules.Rule old = id.isEmpty() ? null : Rules.find(c, id);
         if (old == null && !id.isEmpty()) return failed(c);
         Rules.Rule r = Rules.Rule.of(input);

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Blue shirt</title>
+<style>
+html,body { margin:0; font-family:sans-serif; }
+#pay { width:100%; min-height:80px; margin-top:18vh; }
+.dock { position:fixed; left:0; right:0; bottom:0; height:12vh; padding:8px; }
+</style></head>
+<body>
+<h1>Blue shirt</h1>
+<p>Size M.</p>
+<div id="pay"></div>
+<div class="dock"><button data-maya-control>Confirm</button></div>
+<script>
+(function () {
+  var h = document.getElementById('pay');
+  var r = h.attachShadow({mode: 'open'});
+  r.innerHTML = '<p>Total ₹ 850</p><p>Grand total for this order.</p>';
+})();
+</script>
+</body></html>

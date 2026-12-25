@@ -1,0 +1,187 @@
+package app.maya;
+
+import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * Enter revalidation and confirm-dialog inherit: both sides of the comparison come from
+ * {@code fieldRead}, and a delete page without an unchanged DELETE approval is a DELETE card.
+ */
+public class BrowserEnterTest {
+
+    @Test
+    public void fieldReadIsNonMutatingInBrowserJs() throws Exception {
+        String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
+        int read = js.indexOf("B.fieldRead = function");
+        assertTrue(read >= 0);
+        int next = js.indexOf("\n  B.", read + 1);
+        if (next < 0) next = js.indexOf("\n  function fieldBits", read + 1);
+        String body = js.substring(read, next > read ? next : js.length());
+        assertFalse("fieldRead must not focus", body.contains("el.focus()"));
+        assertFalse("fieldRead must not select", body.contains("el.select()"));
+        assertTrue(body.contains("value"));
+        assertTrue(body.contains("submitLabel"));
+        assertTrue(body.contains("missing"));
+        assertTrue("Send click reads a nearby typed message", js.contains("function messageFacts"));
+        assertTrue(js.contains("message:"));
+        assertTrue("contenteditable values are stored", js.contains("inp.isContentEditable"));
+    }
+
+    @Test
+    public void appendBindsTheWholeFieldValueFromTheRead() throws Exception {
+        BrowserTools.FieldRead first = read("hello world extra", "a@example", "msg", "body", "Send");
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Mail", "https://mail.example/compose",
+                "compose", false);
+        ScreenDecision.Bound bound = BrowserTools.boundFromFieldRead(first, page, "https://mail.example/compose",
+                "Send");
+        assertEquals("hello world extra", bound.draft);
+        assertEquals("a@example", bound.people);
+        BrowserTools.FieldRead again = read("hello world extra", "a@example", "msg", "body", "Send");
+        assertNull(BrowserTools.refuseEnterRead(first, again, false, page, "https://mail.example/compose", bound));
+    }
+
+    @Test
+    public void missingReplacedTouchedOrChangedDraftStopsEnter() throws Exception {
+        BrowserTools.FieldRead first = read("hello", "", "msg", "body", "Send");
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Notes", "https://notes.example", "", false);
+        ScreenDecision.Bound bound = BrowserTools.boundFromFieldRead(first, page, "https://notes.example", "Send");
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                BrowserTools.refuseEnterRead(first, BrowserTools.FieldRead.missing(), false, page,
+                        "https://notes.example", bound));
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                BrowserTools.refuseEnterRead(first, BrowserTools.FieldRead.replaced(), false, page,
+                        "https://notes.example", bound));
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                BrowserTools.refuseEnterRead(first, first, true, page, "https://notes.example", bound));
+        BrowserTools.FieldRead edited = read("hello there", "", "msg", "body", "Send");
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                BrowserTools.refuseEnterRead(first, edited, false, page, "https://notes.example", bound));
+        BrowserTools.FieldRead otherTo = read("hello", "b@example", "msg", "body", "Send");
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                BrowserTools.refuseEnterRead(first, otherTo, false, page, "https://notes.example", bound));
+        BrowserTools.FieldRead otherSubmit = read("hello", "", "msg", "body", "Place order");
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                BrowserTools.refuseEnterRead(first, otherSubmit, false, page, "https://notes.example", bound));
+    }
+
+    @Test
+    public void deleteConfirmWithoutPriorApprovalIsADeleteCard() {
+        ScreenDecision.Screen del = ScreenDecision.browserPage("Delete this account?",
+                "https://notes.example/account/delete", "", false, false,
+                java.util.Arrays.asList("This cannot be undone", "Delete this account?"), false, false);
+        BrowserTools.DialogAnswer none = BrowserTools.dialogAnswer("Are you sure?", del, false, null, null, null);
+        assertFalse(none.pay);
+        assertFalse(none.ok);
+        assertTrue(none.ask);
+        assertEquals(SafetyMode.Kept.DELETE, none.kept);
+
+        ScreenDecision.Bound judged = new ScreenDecision.Bound("notes|Delete", "https://notes.example/account/delete",
+                "", "", "Delete this account?", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, true, true, false, false, false);
+        ScreenDecision.Bound same = new ScreenDecision.Bound("notes|Delete", "https://notes.example/account/delete",
+                "", "", "Delete this account?", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, true, true, false, false, false);
+        BrowserTools.DialogAnswer inherit = BrowserTools.dialogAnswer("Are you sure?", del, true,
+                SafetyMode.Kept.DELETE, judged, same);
+        assertTrue(inherit.ok);
+        assertFalse(inherit.ask);
+
+        ScreenDecision.Bound changed = new ScreenDecision.Bound("notes|Delete", "https://notes.example/account/delete",
+                "", "other", "Delete this account?", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, true, true, false, false, false);
+        BrowserTools.DialogAnswer afterChange = BrowserTools.dialogAnswer("Are you sure?", del, true,
+                SafetyMode.Kept.DELETE, judged, changed);
+        assertFalse(afterChange.ok);
+        assertTrue(afterChange.ask);
+        assertEquals(SafetyMode.Kept.DELETE, afterChange.kept);
+
+        BrowserTools.DialogAnswer otherKind = BrowserTools.dialogAnswer("Are you sure?", del, true,
+                SafetyMode.Kept.PUBLIC_POST, judged, same);
+        assertFalse(otherKind.ok);
+        assertTrue(otherKind.ask);
+    }
+
+    @Test
+    public void unfocusedComposerPassesAndChangedTextFailsAndTwoComposersCannotTell() {
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Chat", "https://chat.example", "", false);
+        ScreenDecision.Control send = ScreenDecision.control("Send", "send", "button", false, false, false);
+        SafetyNet.WebDraft meet = SafetyNet.WebDraft.pick(1, "Meet at 5", false, true, "train",
+                "Asha", "", "", false);
+        assertEquals("Meet at 5", meet.quotedOnCard());
+        ScreenDecision.Bound judged = ScreenDecision.boundWithText(send, page, "chat|Send",
+                "https://chat.example", meet.to, meet.boundText(), "https://chat.example", false, true);
+        ScreenDecision.Bound same = ScreenDecision.boundWithText(send, page, "chat|Send",
+                "https://chat.example", meet.to, meet.boundText(), "https://chat.example", false, true);
+        assertNull("unfocused filled composer must pass after approval",
+                ScreenDecision.refuseIfChanged(judged, same, BrowserTools.PAGE_CHANGED));
+        SafetyNet.WebDraft edited = SafetyNet.WebDraft.pick(1, "Meet at 6", false, true, "train",
+                "Asha", "", "", false);
+        ScreenDecision.Bound changed = ScreenDecision.boundWithText(send, page, "chat|Send",
+                "https://chat.example", edited.to, edited.boundText(), "https://chat.example", false, true);
+        assertEquals("changed text must fail", BrowserTools.PAGE_CHANGED,
+                ScreenDecision.refuseIfChanged(judged, changed, BrowserTools.PAGE_CHANGED));
+
+        SafetyNet.WebDraft two = SafetyNet.WebDraft.pick(2, "Meet at 5", false, false, "", "", "", "", false);
+        assertEquals("Maya cannot tell what will be sent.", two.cardSentence());
+        assertEquals("", two.quotedOnCard());
+        BrowserTools.FieldRead first = new BrowserTools.FieldRead(false, false, false, false, false, false, false,
+                false, "Meet at 5", "Asha", "msg", "body", "chat", "Send", meet);
+        ScreenDecision.Bound enterBound = BrowserTools.boundFromFieldRead(first, page, "https://chat.example", "Send");
+        assertEquals("Meet at 5", enterBound.draft);
+        BrowserTools.FieldRead again = new BrowserTools.FieldRead(false, false, false, false, false, false, false,
+                false, "Meet at 5", "Asha", "msg", "body", "chat", "Send", meet);
+        assertNull(BrowserTools.refuseEnterRead(first, again, false, page, "https://chat.example", enterBound));
+        BrowserTools.FieldRead editedRead = new BrowserTools.FieldRead(false, false, false, false, false, false,
+                false, false, "Meet at 6", "Asha", "msg", "body", "chat", "Send", edited);
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                BrowserTools.refuseEnterRead(first, editedRead, false, page, "https://chat.example", enterBound));
+    }
+
+    @Test
+    public void webChatEnterAsksAndSearchStaysSilent() {
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true, false, true));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true, false, true));
+        assertEquals(SafetyNet.ChatAsk.CONTACT, SafetyNet.chatAsk(false, false, true, true, true, false, true, true));
+        assertFalse(SafetyNet.allowsAlways(SafetyNet.ChatAsk.ONCE));
+        assertTrue(ScreenDecision.namedMessage("compose_message_text", "Type a message"));
+        assertTrue(ScreenDecision.namedMessage("id/chat", "संदेश"));
+        assertTrue(ScreenDecision.namedMessage("id/body", "செய்தி"));
+        assertFalse(ScreenDecision.namedMessage("q", "Search"));
+    }
+
+    @Test
+    public void boundChangeClearsEverySensitiveKind() {
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Post", "https://social.example", "", false);
+        ScreenDecision.Bound judged = new ScreenDecision.Bound("s|Post", "https://social.example", "Everyone",
+                "hello", "Feed", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        ScreenDecision.Bound changed = new ScreenDecision.Bound("s|Post", "https://social.example", "Everyone",
+                "edited", "Feed", ScreenDecision.Place.ORDINARY, ScreenDecision.Outcome.SILENT,
+                false, false, false, false, false, false, false);
+        BrowserTools.DialogAnswer a = BrowserTools.dialogAnswer("Post this?", page, true,
+                SafetyMode.Kept.PUBLIC_POST, judged, changed);
+        assertFalse(a.ok);
+    }
+
+    private static BrowserTools.FieldRead read(String value, String to, String ids, String form, String submit) {
+        return new BrowserTools.FieldRead(false, false, false, false, false, false, false, false,
+                value, to, ids, "body", form, submit);
+    }
+
+    private static Path browserJs() {
+        Path p = Paths.get("app/src/main/assets/browser.js");
+        if (Files.isRegularFile(p)) return p;
+        p = Paths.get("src/main/assets/browser.js");
+        assertTrue("browser.js not found", Files.isRegularFile(p));
+        return p;
+    }
+}

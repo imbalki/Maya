@@ -40,6 +40,11 @@ public class MayaSettingsTest {
         assertEquals(MayaSettings.Row.ON_PHONE, rows.get(first + 3));
         assertEquals(MayaSettings.Row.MORE_AGENTS, rows.get(first + 4));
         assertEquals(MayaSettings.Row.HEADER_CHECKS, rows.get(first + 5));
+        assertEquals(MayaSettings.Row.ADVANCED, rows.get(first + 6));
+        // Fewer checks while testing was removed (S3): the row is gone.
+        for (MayaSettings.Row row : rows) {
+            assertFalse(row.name().contains("FEWER"));
+        }
     }
 
     @Test

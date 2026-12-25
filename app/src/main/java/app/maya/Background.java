@@ -42,8 +42,12 @@ final class Background {
     static final int PORT = 8771;
     /** Where the helper's own output goes (the shell user's folder): read back when it doesn't start. */
     private static final String LOG = "/data/local/tmp/maya-helper.log";
-    /** Maya's adb keeps a server of its own: another app's (Termux's) on the usual port has other keys. */
-    private static final String ADB = "export HOME=/root ANDROID_ADB_SERVER_PORT=5138; ";
+    /**
+     * Maya's adb keeps a server of its own: another app's (Termux's) on the usual port has other keys.
+     * HOME and PATH point at {@link Linux#ADB_MOUNT}, which only this exec bind-mounts; the AI's Linux cannot read them.
+     */
+    private static final String ADB = "export HOME=" + Linux.ADB_MOUNT + " ANDROID_ADB_HOME=" + Linux.ADB_MOUNT
+            + "/.android ANDROID_ADB_SERVER_PORT=5138 PATH=" + Linux.ADB_MOUNT + "/bin:$PATH; ";
     private static final String SECURE = "android.permission.WRITE_SECURE_SETTINGS";
 
     /** Set up, step by step; the screen shows it. */
@@ -931,15 +935,41 @@ final class Background {
 
     /** Maya started after an update: an earlier version's helper hands over to this one's, by itself. */
     static void afterUpdate(final Context c) {
+        // Move the pairing key out of Alpine before any Linux process; then stop a leftover adb server so it
+        // cannot keep the key in memory or serve the AI. An older helper is replaced by handOver.
+        String moved = Linux.isolateAdb(c);
+        if (moved != null) {
+            tellAdb(c, moved, true);
+            return;
+        }
         if (!setUp(c)) return;
         new Thread(() -> {
             synchronized (starting) {
+                // Only Maya's own leftover adb is stopped. If the look could not tell, do not start
+                // the helper (or later the AI's Linux). The same sentence reaches the person once.
+                String stop = Linux.stopMayaAdb();
+                if (stop != null) {
+                    tellAdb(c, stop, stop.equals(Linux.PAIR_AGAIN) || stop.equals(Linux.KEY_UNSAFE));
+                    return;
+                }
                 if (!alive(c)) handOver(c);
             }
         }, "helper-handover").start();
     }
 
+    static void tellAdb(Context c, String sentence, boolean pair) {
+        if (sentence == null || sentence.isEmpty()) return;
+        Prefs.setBackgroundWhy(c, sentence, pair);
+        try {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                    android.widget.Toast.makeText(c, sentence, android.widget.Toast.LENGTH_LONG).show());
+        } catch (Exception ignored) {
+        }
+    }
+
     private static String launch(Context c, List<Integer> ports) {
+        String moved = Linux.isolateAdb(c);
+        if (moved != null) return moved;
         StringBuilder list = new StringBuilder();
         for (int p : ports) list.append(' ').append(p);
         // an old helper goes first (see helperLine)
@@ -960,7 +990,7 @@ final class Background {
                 + "adb -s $d shell \"tail -c 1500 " + LOG + "\" 2>&1; break; fi; "
                 + "adb disconnect $d >/dev/null 2>&1; done; [ -n \"$ok\" ] && break; done; adb kill-server >/dev/null 2>&1";
         try {
-            String out = Linux.exec(c, script, 150);
+            String out = Linux.execAdb(c, script, 150);
             Matcher m = Pattern.compile("PORT=(\\d+)").matcher(out);
             if (m.find()) Prefs.setBackgroundAdbPort(c, Integer.parseInt(m.group(1)));
             return out;
@@ -1390,16 +1420,27 @@ final class Background {
                     fail(svc.getString(R.string.background_needs_linux), pairWanted());
                     return;
                 }
-                String out = Linux.exec(svc, "command -v adb >/dev/null && echo ADB_OK && exit 0; "
-                        + "grep -q '^@edge .*/edge/community' /etc/apk/repositories || "
-                        + "echo '@edge " + Mirrors.alpine(svc) + "/edge/community' >>/etc/apk/repositories; "
-                        + "grep -q '^@edge .*/edge/main' /etc/apk/repositories || "
-                        + "echo '@edge " + Mirrors.alpine(svc) + "/edge/main' >>/etc/apk/repositories; "
-                        + Linux.apk(240) + "update -q 2>&1 | tail -2; " + Linux.apk(240) + "add -q android-tools-adb@edge 2>&1 | tail -3; "
-                        + "command -v adb >/dev/null && echo ADB_OK", 900);
-                if (!out.contains("ADB_OK")) {
-                    fail(Linux.lockNote(svc, out.trim()), pairWanted());
+                String moved = Linux.isolateAdb(svc);
+                if (moved != null) {
+                    fail(moved, pairWanted());
                     return;
+                }
+                if (!Linux.adbReady(svc)) {
+                    String out = Linux.exec(svc, "grep -q '^@edge .*/edge/community' /etc/apk/repositories || "
+                            + "echo '@edge " + Mirrors.alpine(svc) + "/edge/community' >>/etc/apk/repositories; "
+                            + "grep -q '^@edge .*/edge/main' /etc/apk/repositories || "
+                            + "echo '@edge " + Mirrors.alpine(svc) + "/edge/main' >>/etc/apk/repositories; "
+                            + Linux.apk(240) + "update -q 2>&1 | tail -2; " + Linux.apk(240) + "add -q android-tools-adb@edge 2>&1 | tail -3; "
+                            + "command -v adb >/dev/null && echo ADB_OK", 900);
+                    String movedAgain = Linux.isolateAdb(svc);
+                    if (movedAgain != null) {
+                        fail(movedAgain, pairWanted());
+                        return;
+                    }
+                    if (!Linux.adbReady(svc)) {
+                        fail(Linux.lockNote(svc, out.trim()), pairWanted());
+                        return;
+                    }
                 }
                 // (Settings.Global.DEVELOPMENT_SETTINGS_ENABLED isn't asked: a Pixel on Android 17 answers 0 with
                 // Developer options on, issue #29. Whether they're on shows when Maya opens them.)
@@ -1468,7 +1509,7 @@ final class Background {
                     return;
                 }
                 // (on the phone's own address, then its Wi-Fi one, as for connecting: issue #79)
-                String paired = Linux.exec(svc, ADB + "adb start-server >/dev/null 2>&1; ok=''; for p in" + tryPorts + "; do "
+                String paired = Linux.execAdb(svc, ADB + "adb start-server >/dev/null 2>&1; ok=''; for p in" + tryPorts + "; do "
                         + "for h in " + hosts() + "; do "
                         + "r=$(timeout 15 adb pair $h:$p " + found[0] + " 2>&1 | tail -2); echo \"$h:$p: $r\"; "
                         + "case \"$r\" in *'Successfully paired'*) ok=1; break;; esac; done; [ -n \"$ok\" ] && break; done; "
@@ -1508,6 +1549,7 @@ final class Background {
                 call(c, "quit");
             } catch (IOException ignored) {
             }
+            Linux.clearAdbKeys(c);
             try {
                 Linux.exec(c, "rm -f /root/.android/adbkey /root/.android/adbkey.pub", 30);
             } catch (Exception ignored) {

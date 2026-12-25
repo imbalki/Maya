@@ -129,10 +129,11 @@ final class Bubble implements ChatHub.Listener {
         final ConfirmCallback cb;
         final boolean open;
         final int countdown;
+        final MayaCards.Action action;
         long shownAt;
 
         Card(String id, String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open,
-             int countdown) {
+             int countdown, MayaCards.Action action) {
             this.id = id;
             this.text = text;
             this.options = options;
@@ -140,6 +141,7 @@ final class Bubble implements ChatHub.Listener {
             this.cb = cb;
             this.open = open;
             this.countdown = countdown;
+            this.action = MayaCards.orUnclear(action);
         }
     }
 
@@ -2972,6 +2974,11 @@ final class Bubble implements ChatHub.Listener {
         return pendingConfirm == null || shownCard == null ? null : shownCard.id;
     }
 
+    /** What the showing card is for (message, payment, …); UNCLEAR when none is showing. */
+    MayaCards.Action pendingAction() {
+        return pendingConfirm == null || shownCard == null ? MayaCards.Action.UNCLEAR : shownCard.action;
+    }
+
     /** An answer picked on the chat screen's inline question card. */
     boolean pickFromApp(String cardId, String option) {
         return pendingConfirm != null && asking && answerOption(cardId, option, CardAnswer.Origin.TAP);
@@ -3083,8 +3090,9 @@ final class Bubble implements ChatHub.Listener {
      * countdown: seconds after which the card approves itself unless the user stops it (0: it waits for the user);
      * key, from: see Card.
      */
-    void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from) {
-        Card c = new Card(cardId, summary, null, chat, cb, true, countdown);
+    void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
+                    MayaCards.Action action) {
+        Card c = new Card(cardId, summary, null, chat, cb, true, countdown, action);
         showFrom(c, key, from);
     }
 
@@ -3172,6 +3180,11 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void autoApprove() {
+        MayaCards.Action action = shownCard == null ? MayaCards.Action.UNCLEAR : shownCard.action;
+        if (!VoiceAnswers.originMayApprove(action, CardAnswer.Origin.AUTOMATIC, true)) {
+            stopCountdown();
+            return;
+        }
         ConfirmCallback cb = pendingConfirm;
         pendingConfirm = null;
         endCountdown();
@@ -3194,8 +3207,8 @@ final class Bubble implements ChatHub.Listener {
      * and opens when they tap it. key, from: see Card.
      */
     void askQuestion(String cardId, String question, java.util.List<String> options, String chat, boolean handsOn,
-                     ConfirmCallback cb, String key, String from) {
-        Card c = new Card(cardId, question, options, chat, cb, !handsOn, 0);
+                     ConfirmCallback cb, String key, String from, MayaCards.Action action) {
+        Card c = new Card(cardId, question, options, chat, cb, !handsOn, 0, action);
         showFrom(c, key, from);
     }
 
@@ -3282,7 +3295,8 @@ final class Bubble implements ChatHub.Listener {
         confirmDeny.setTextColor(asking ? Ui.TEXT : Ui.ERR);
         confirmDeny.setBackground(rounded(asking ? Ui.CARD : Ui.ERR_SOFT, 16, 0, 0));
         confirmChange.setVisibility(asking ? View.GONE : View.VISIBLE);
-        confirmApprove.setVisibility(asking ? View.GONE : View.VISIBLE);
+        boolean offersApprove = !asking && VoiceAnswers.offersApprove(card.action, VoiceAnswers.Place.BUBBLE);
+        confirmApprove.setVisibility(offersApprove ? View.VISIBLE : View.GONE);
         if (asking) confirmRow.setPaddingRelative(0, dp(8), 0, 0);
         else confirmRow.setPaddingRelative(0, 0, 0, 0);
         confirmText.setText(text);
@@ -3360,21 +3374,46 @@ final class Bubble implements ChatHub.Listener {
             public void onFinal(String text) {
                 // cut off (the panel closed, the chat left) and half heard: no answer, the card waits for one by hand
                 if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc)) return;
-                String heard = " " + text.toLowerCase(Ui.locale(svc)).replaceAll("[\\p{Punct}¿¡。、，！？]+", " ").replaceAll("\\s+", " ").trim() + " ";
-                if (card.options != null) { // an option by its words, or what was said as the user's own answer
-                    for (String o : card.options) {
-                        String opt = " " + o.toLowerCase(Ui.locale(svc)).replaceAll("[\\p{Punct}]+", " ").replaceAll("\\s+", " ").trim() + " ";
-                        if (opt.trim().length() > 0 && heard.contains(opt)) {
-                            answerOption(card.id, o, CardAnswer.Origin.SPOKEN);
+                VoiceAnswers.Result r = VoiceAnswers.decide(card.action, card.options, text);
+                if (r == VoiceAnswers.Result.TAP_REQUIRED) {
+                    Voice.speak(svc, svc.getString(R.string.maya_please_tap));
+                    return;
+                }
+                if (r == VoiceAnswers.Result.DENY) {
+                    if (card.options != null) {
+                        String deny = VoiceAnswers.denyOption(card.options);
+                        if (deny != null) {
+                            answerOption(card.id, deny, CardAnswer.Origin.SPOKEN);
                             return;
                         }
+                    } else {
+                        answerConfirm(card.id, false, CardAnswer.Origin.SPOKEN);
+                        return;
+                    }
+                }
+                if (r == VoiceAnswers.Result.PICK_THIS_TIME) {
+                    String once = VoiceAnswers.thisTimeOption(card.options);
+                    if (once != null) {
+                        answerOption(card.id, once, CardAnswer.Origin.SPOKEN);
+                        return;
+                    }
+                    Voice.speak(svc, svc.getString(R.string.maya_please_tap));
+                    return;
+                }
+                if (r == VoiceAnswers.Result.APPROVE_ONCE) {
+                    answerConfirm(card.id, true, CardAnswer.Origin.SPOKEN);
+                    return;
+                }
+                if (card.options != null) { // an option only when the whole utterance is that option's words
+                    String pick = VoiceAnswers.matchingOption(card.options, text);
+                    if (pick != null) {
+                        answerOption(card.id, pick, CardAnswer.Origin.SPOKEN);
+                        return;
                     }
                     answerOption(card.id, text.trim(), CardAnswer.Origin.SPOKEN);
                     return;
                 }
-                boolean yes = heardOne(heard, R.string.voice_card_yes), no = heardOne(heard, R.string.voice_card_no);
-                if (yes != no) answerConfirm(card.id, yes, CardAnswer.Origin.SPOKEN);
-                else if (tries < 2) { // neither, or both: asked once more, never guessed
+                if (tries < 2) { // neither, or both: asked once more, never guessed
                     Voice.speak(svc, svc.getString(R.string.voice_card_hint));
                     root.postDelayed(new Runnable() {
                         @Override
@@ -3393,14 +3432,7 @@ final class Bubble implements ChatHub.Listener {
         });
     }
 
-    /** Is one of the words or phrases of that list (comma-separated, in the app's language) in what was heard? */
-    private boolean heardOne(String heard, int list) {
-        for (String w : svc.getString(list).split(",")) {
-            String x = w.trim().toLowerCase(Ui.locale(svc));
-            if (!x.isEmpty() && heard.contains(" " + x + " ")) return true;
-        }
-        return false;
-    }
+
 
     /** The card was answered or taken down: the next waiting one, if any, shows (a deleted chat's is denied). */
     private void showNext() {
@@ -3566,12 +3598,13 @@ final class Bubble implements ChatHub.Listener {
     void noticeWaitingCard() {
         if (pendingConfirm == null || shownCard == null) return;
         Triggers.approvalShown(svc, shownCard.id, shownCard.chat, shownCard.text, 0, !asking && shownCard.open,
-                asking && shownCard.open ? askOptions : null, shownCard.from); // (the main thread: no caller here)
+                asking && shownCard.open ? askOptions : null, shownCard.from, shownCard.action); // (the main thread: no caller here)
     }
 
     private boolean answerConfirm(String cardId, boolean approved, CardAnswer.Origin origin) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
+        if (!VoiceAnswers.originMayApprove(card.action, origin, approved)) return false;
         ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();

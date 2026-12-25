@@ -209,6 +209,10 @@
         cur += n.nodeValue;
         return;
       }
+      if (n.nodeType === 11) {
+        for (var s = n.firstChild; s; s = s.nextSibling) walk(s, depth + 1);
+        return;
+      }
       if (n.nodeType !== 1) return;
       if (SKIP[n.tagName.toUpperCase()]) {
         // a bare icon that's clicked (an <svg> with a handler) is an item; other drawings say nothing
@@ -266,7 +270,388 @@
     return out.join('\n');
   };
 
-  // What the page asks for: a sign-in, a bot check
+  // Screen facts for paying/deleting: title, visible dialogs, around the control, the visible
+  // bottom of the window now, then the rest. Cut short only when a deciding band was not read.
+  // A long page, many headings, a shortened long text, or a hidden dialog is not that.
+  B.pageFacts = function (ref) {
+    var MAX_NODES = 350, MAX_CHARS = 20000, MAX_HEADS = 24, MAX_BOTTOM = 40;
+    var texts = [], chars = 0, truncated = false, missing = false, edits = [], unread = [];
+    var SIGN_RE = /(?:pay|paid|payment|total|amount|order|checkout|upi|₹|rs\.?|card|cvv|\bpin\b|delete|unsubscribe|purchase|\bbuy\b|wallet|grand total|complete order|place order|रकम|राशि|தொகை)/ig;
+    function add(s, band) {
+      s = (s || '').replace(/\s+/g, ' ').trim();
+      if (!s) return false;
+      if (texts.length >= MAX_NODES || chars >= MAX_CHARS) return false;
+      if (chars + s.length > MAX_CHARS) s = s.slice(0, MAX_CHARS - chars);
+      if (!s) return false;
+      texts.push({text: s, band: band || 'rest'});
+      chars += s.length;
+      return true;
+    }
+    function signBits(full) {
+      var bits = [], seen = {};
+      if (!full) return '';
+      SIGN_RE.lastIndex = 0;
+      var m;
+      while ((m = SIGN_RE.exec(full))) {
+        var i = Math.max(0, m.index - 32);
+        var j = Math.min(full.length, m.index + m[0].length + 32);
+        var w = full.slice(i, j).replace(/\s+/g, ' ').trim();
+        if (w && !seen[w]) { seen[w] = 1; bits.push(w); }
+        if (bits.length >= 16) break;
+      }
+      return bits.join(' ');
+    }
+    function addBand(full, band) {
+      full = (full || '').replace(/\s+/g, ' ').trim();
+      if (!full) return false;
+      var signs = signBits(full);
+      if (signs) add(signs, band);
+      var pass = full.length > 400 ? full.slice(0, 400) : full;
+      return add(pass, band) || !!signs;
+    }
+    function onScreen(node) {
+      if (!node || !shown(node)) return false;
+      var r = node.getBoundingClientRect();
+      var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
+      return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+    }
+    function wholeWords(s) {
+      s = String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+      return s.split(/[^a-z]+/).filter(Boolean);
+    }
+    function payCheckoutOrderTotal(s) {
+      var p = wholeWords(s), i;
+      for (i = 0; i < p.length; i++) {
+        if (p[i] === 'payment' || p[i] === 'checkout' || p[i] === 'order' || p[i] === 'total' || p[i] === 'pay') return true;
+      }
+      return false;
+    }
+    function adOrVideoToken(s) {
+      var p = wholeWords(s), i;
+      for (i = 0; i < p.length; i++) {
+        if (p[i] === 'ad' || p[i] === 'ads' || p[i] === 'advert' || p[i] === 'advertisement'
+            || p[i] === 'video' || p[i] === 'player') return true;
+      }
+      return false;
+    }
+    function adOrVideoHost(host) {
+      host = String(host || '').toLowerCase();
+      if (host.indexOf('www.') === 0) host = host.slice(4);
+      if (!host) return false;
+      if (host.indexOf('adservice.google.') === 0 || host.indexOf('.adservice.google.') !== -1) return true;
+      var names = ['doubleclick.net','googlesyndication.com','googleadservices.com','googletagservices.com',
+        '2mdn.net','adnxs.com','adsrvr.org','advertising.com','criteo.com','taboola.com','outbrain.com',
+        'youtube.com','youtube-nocookie.com','youtu.be','vimeo.com','dailymotion.com'];
+      for (var i = 0; i < names.length; i++) {
+        if (host === names[i] || host.length > names[i].length && host.slice(-names[i].length - 1) === '.' + names[i]) return true;
+      }
+      return false;
+    }
+    function isAdOrVideo(el) {
+      var src = el.src || (el.getAttribute && el.getAttribute('src')) || '';
+      var id = el.id || '';
+      var cls = (el.className && el.className.baseVal === undefined) ? String(el.className) : '';
+      var title = (el.getAttribute && (el.getAttribute('title') || el.getAttribute('aria-label'))) || '';
+      var host = '', path = src;
+      try {
+        if (src) {
+          var u = new URL(src, location.href);
+          host = u.hostname || '';
+          path = u.pathname || '';
+        }
+      } catch (e) {}
+      if (payCheckoutOrderTotal(id) || payCheckoutOrderTotal(cls) || payCheckoutOrderTotal(title)
+          || payCheckoutOrderTotal(path) || payCheckoutOrderTotal(src)) return false;
+      if (adOrVideoHost(host)) return true;
+      return adOrVideoToken(id) || adOrVideoToken(cls) || adOrVideoToken(title) || adOrVideoToken(path);
+    }
+    function deepText(root) {
+      var parts = [];
+      function walk(node) {
+        if (!node) return;
+        if (node.nodeType === 3) { parts.push(node.nodeValue); return; }
+        if (node.nodeType === 11) {
+          for (var s = node.firstChild; s; s = s.nextSibling) walk(s);
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        var tag = node.tagName;
+        if (SKIP[tag]) return;
+        if (node.shadowRoot) walk(node.shadowRoot);
+        if (tag === 'IFRAME' || tag === 'FRAME') {
+          var before = parts.length;
+          try {
+            var d = node.contentDocument;
+            if (d && d.body) walk(d.body);
+          } catch (e) {}
+          if (parts.length === before) {
+            var sd = srcdocText(node);
+            if (sd) parts.push(sd);
+          }
+          return;
+        }
+        for (var c = node.firstChild; c; c = c.nextSibling) walk(c);
+      }
+      walk(root);
+      return parts.join(' ').replace(/\s+/g, ' ').trim();
+    }
+    function frameDoc(iframe) {
+      try { return iframe.contentDocument || null; } catch (e) { return null; }
+    }
+    /** Same-site srcdoc (and a file:// capture where contentDocument is empty) still holds totals. */
+    function srcdocText(iframe) {
+      var sd = iframe && iframe.getAttribute && iframe.getAttribute('srcdoc');
+      if (!sd) return '';
+      try {
+        var d = document.implementation.createHTMLDocument('');
+        d.documentElement.innerHTML = sd;
+        return deepText(d.body || d.documentElement);
+      } catch (e) {
+        return String(sd).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      }
+    }
+    function frameText(iframe) {
+      try {
+        var d = frameDoc(iframe);
+        if (d && d.body) {
+          var t = deepText(d.body);
+          if (t) return t;
+        }
+      } catch (e) {}
+      return srcdocText(iframe);
+    }
+    function closedShadow(el) {
+      if (!el || el.shadowRoot) return false;
+      var tag = (el.tagName || '');
+      if (tag.indexOf('-') < 0 && !el.getAttribute('is')) return false;
+      if (el.childElementCount > 0) return false;
+      var r = el.getBoundingClientRect();
+      return r.width >= 24 && r.height >= 24 && onScreen(el);
+    }
+    function rectOf(el) {
+      try { return el.getBoundingClientRect(); } catch (e) { return {left:0,top:0,right:0,bottom:0,width:0,height:0}; }
+    }
+    function nearRect(a, b, pad) {
+      pad = pad || 80;
+      return a.left < b.right + pad && b.left < a.right + pad && a.top < b.bottom + pad && b.top < a.bottom + pad;
+    }
+    function atBottom(r, vh) {
+      return r.top >= vh * 0.7 && r.bottom > vh * 0.7;
+    }
+    function inDialog(el) {
+      for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
+        if (n.getAttribute && (n.getAttribute('role') === 'dialog' || n.getAttribute('aria-modal') === 'true' || n.tagName === 'DIALOG')) return true;
+      }
+      return false;
+    }
+    var el = null;
+    if (ref != null && ref >= 0) {
+      el = B.find(ref);
+      if (!el) missing = true;
+    }
+    var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
+    var elRect = el ? rectOf(el) : null;
+
+    function bandOf(node) {
+      var r = rectOf(node);
+      if (inDialog(node) || (el && (node === el || (node.contains && node.contains(el))))) return 'dialog';
+      if (elRect && nearRect(r, elRect, Math.max(80, elRect.width || 80))) return 'around';
+      if (atBottom(r, vh)) return 'bottom';
+      return 'rest';
+    }
+    function reportUnread(node, why) {
+      if (!node || !onScreen(node)) return false;
+      if (isAdOrVideo(node)) return false;
+      var band = bandOf(node);
+      unread.push({why: why, band: band});
+      if (band !== 'rest') truncated = true;
+      return true;
+    }
+    function forEachDeep(fn) {
+      function walk(root) {
+        if (!root || !root.querySelectorAll) return;
+        var all = root.querySelectorAll('*');
+        for (var i = 0; i < all.length; i++) {
+          fn(all[i]);
+          if (all[i].shadowRoot) walk(all[i].shadowRoot);
+        }
+      }
+      walk(document);
+    }
+
+    forEachDeep(function (n) {
+      var tag = n.tagName || '';
+      if (tag === 'CANVAS') reportUnread(n, 'canvas');
+      else if (closedShadow(n)) reportUnread(n, 'shadow');
+      else if (tag === 'IFRAME' || tag === 'FRAME') {
+        if (!onScreen(n)) return;
+        var ft = frameText(n);
+        var band = bandOf(n);
+        if (ft) addBand(ft, band);
+        else reportUnread(n, 'frame');
+      }
+    });
+
+    var dialogs = document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog');
+    for (var i = 0; i < dialogs.length; i++) {
+      if (!onScreen(dialogs[i])) continue;
+      var dtxt = deepText(dialogs[i]);
+      if (dtxt) {
+        if (!addBand(dtxt, 'dialog')) truncated = true;
+      } else {
+        truncated = true;
+      }
+    }
+    function pageLikeAround(n) {
+      if (!n || n === document.body || n === document.documentElement) return true;
+      var tag = (n.tagName || '').toUpperCase();
+      if (tag === 'ARTICLE' || tag === 'MAIN' || tag === 'SECTION' || tag === 'HTML' || tag === 'BODY') return true;
+      var role = (n.getAttribute && n.getAttribute('role') || '').toLowerCase();
+      if (role === 'main' || role === 'article' || role === 'document') return true;
+      try {
+        var r = n.getBoundingClientRect();
+        var ah = window.innerHeight || 0, aw = window.innerWidth || 0;
+        if (ah && r.height >= ah * 0.7) return true;
+        if (ah && aw && r.width * r.height >= (aw * ah * 7) / 10) return true;
+        if (elRect) {
+          var ca = Math.max(1, elRect.width * elRect.height);
+          var ch = Math.max(1, elRect.height);
+          if (r.width * r.height >= ca * 8 && r.height >= ch * 4) return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+    function aroundSkip(el) {
+      var skip = [el];
+      var p = el.parentElement;
+      if (p) {
+        for (var si = 0; si < p.children.length; si++) {
+          var k = p.children[si];
+          if (k === el) continue;
+          var kr = role(k);
+          if (kr === 'button' || kr === 'link' || k.tagName === 'BUTTON'
+              || (k.tagName === 'A' && k.getAttribute('href'))) skip.push(k);
+        }
+      }
+      return skip;
+    }
+    function extraAround(node, skip) {
+      var parts = [];
+      function skipped(n) {
+        for (var i = 0; i < skip.length; i++) if (skip[i] === n) return true;
+        return false;
+      }
+      function walk(n) {
+        if (!n || skipped(n)) return;
+        if (n.nodeType === 3) { parts.push(n.nodeValue); return; }
+        if (n.nodeType === 11) {
+          for (var s = n.firstChild; s; s = s.nextSibling) walk(s);
+          return;
+        }
+        if (n.nodeType !== 1) return;
+        if (SKIP[n.tagName]) return;
+        if (n.shadowRoot) walk(n.shadowRoot);
+        for (var c = n.firstChild; c; c = c.nextSibling) walk(c);
+      }
+      walk(node);
+      return parts.join(' ').replace(/\s+/g, ' ').trim();
+    }
+    function aroundRoot(el) {
+      if (!el) return null;
+      var form = el.closest && el.closest('form');
+      if (form && form !== document.body && form !== document.documentElement && !pageLikeAround(form)) return form;
+      var skip = aroundSkip(el);
+      for (var n = el.parentElement; n; n = n.parentElement) {
+        if (pageLikeAround(n)) continue;
+        if (extraAround(n, skip)) return n;
+      }
+      return el.parentElement || el;
+    }
+    if (el) {
+      var box = aroundRoot(el);
+      var aroundTxt = box ? extraAround(box, aroundSkip(el)) : '';
+      if (!aroundTxt && box) aroundTxt = deepText(box);
+      if (aroundTxt) {
+        if (!addBand(aroundTxt, 'around')) truncated = true;
+      }
+    }
+    var bottomHas = false, bottomOk = false, bottomAllSigns = true;
+    if (vh && document.body) {
+      var nodes = document.body.querySelectorAll('button,a,span,p,label,li,h1,h2,h3,div');
+      var cand = [];
+      for (var j = 0; j < nodes.length; j++) {
+        if (!shown(nodes[j])) continue;
+        var r = nodes[j].getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        // Overlaps the bottom 30%. Skip a full-page wrapper that starts in the top quarter
+        // (a min-height article is not a pay dock). A sticky or fixed dock still starts low.
+        if (r.bottom <= vh * 0.7 || r.top >= vh || r.top < vh * 0.25) continue;
+        cand.push(nodes[j]);
+      }
+      var bits = [];
+      var leaf = [];
+      for (var a = 0; a < cand.length; a++) {
+        var node = cand[a], inner = false;
+        for (var b = 0; b < cand.length; b++) {
+          if (a !== b && node.contains(cand[b])) { inner = true; break; }
+        }
+        if (inner) continue;
+        leaf.push(node);
+      }
+      for (var li = 0; li < leaf.length; li++) {
+        var node = leaf[li];
+        var wfull = deepText(node);
+        if (!wfull) {
+          var own = '';
+          for (var c = node.firstChild; c; c = c.nextSibling) {
+            if (c.nodeType === 3) own += c.nodeValue;
+          }
+          wfull = own.replace(/\s+/g, ' ').trim();
+        }
+        var extra = signBits(wfull);
+        if (wfull && !extra && wfull.length > 80 && leaf.length > MAX_BOTTOM) bottomAllSigns = false;
+        var w = wfull;
+        if (w.length > 80) {
+          if (extra) bits.push(extra);
+          w = w.slice(0, 80);
+        }
+        if (w && bits.length < MAX_BOTTOM) bits.push(w);
+        else if (wfull && bits.length >= MAX_BOTTOM) {
+          if (!extra) bottomAllSigns = false;
+        }
+      }
+      if (cand.length) bottomHas = true;
+      if (bits.length) bottomOk = add(bits.join(' '), 'bottom');
+      if (leaf.length > MAX_BOTTOM && !bottomAllSigns) truncated = true;
+    }
+    if (bottomHas && !bottomOk) truncated = true;
+    var heads = document.querySelectorAll('h1,h2,h3,[role=heading]');
+    for (var h = 0; h < heads.length && h < MAX_HEADS; h++) add(heads[h].innerText, 'rest');
+    var raw = document.body ? deepText(document.body) : '';
+    var rawFlat = raw.replace(/\s+/g, ' ').trim();
+    var restSigns = signBits(rawFlat);
+    if (restSigns) add(restSigns, 'rest');
+    add(rawFlat, 'rest');
+    var inputs = document.querySelectorAll('input,textarea,[contenteditable=true]');
+    for (var ei = 0; ei < inputs.length; ei++) {
+      var inp = inputs[ei];
+      if (!onScreen(inp)) continue;
+      var ty = (inp.getAttribute('type') || inp.type || (inp.isContentEditable ? 'text' : 'text')).toLowerCase();
+      if (ty === 'hidden' || ty === 'submit' || ty === 'button' || ty === 'reset' || ty === 'image' || ty === 'checkbox' || ty === 'radio') continue;
+      if (ty === 'tel') ty = 'phone';
+      if (ty === 'number') ty = inp.getAttribute('inputmode') === 'decimal' || inp.step && String(inp.step).indexOf('.') >= 0 ? 'decimal' : 'number';
+      edits.push({
+        type: ty,
+        name: inp.getAttribute('name') || '',
+        id: inp.id || '',
+        hint: inp.getAttribute('placeholder') || inp.getAttribute('aria-label') || '',
+        value: inp.isContentEditable ? (inp.innerText || '') : (inp.value || '')
+      });
+    }
+    if (!document.body) missing = true;
+    return {texts: texts, truncated: truncated, missing: missing, title: document.title || '', edits: edits, unread: unread};
+  };
+
   B.signals = function () {
     var pw = false, f = document.querySelectorAll('input[type=password]');
     for (var i = 0; i < f.length; i++) if (shown(f[i]) && f[i].getBoundingClientRect().width > 0) pw = true;
@@ -316,25 +701,160 @@
     var form = el.form || el.closest('form');
     var submits = el.tagName === 'BUTTON' ? (el.type || 'submit').toLowerCase() === 'submit' && !!form
       : el.tagName === 'INPUT' && /^(submit|image)$/i.test(el.type);
-    var pay = false;
+    var pay = false, del = false, formBits = '';
     if (form) {
+      formBits = clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200);
       var fs = form.querySelectorAll('input,select');
       for (var i = 0; i < fs.length; i++) if (B.sensitive(fs[i]) === 'payment') pay = true;
+      if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
     }
+    var m = messageFacts(el);
     return {
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
-      submits: submits, payForm: pay, form: form ? clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200) : '',
+      submits: submits, payForm: pay, deleteForm: del, form: formBits,
       href: el.getAttribute('href') || '',
       disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-busy') === 'true'),
-      // what's typed in the field that has the focus (a comment about to be posted), for the approval card
-      draft: (function (a) {
-        if (!a || a === document.body || a === el) return '';
-        return clean(a.isContentEditable ? a.innerText : /^(INPUT|TEXTAREA)$/.test(a.tagName) && !B.sensitive(a) ? a.value : '', 300);
-      })(document.activeElement)
+      // composer that belongs to this control — never the focused search field
+      draft: m.draft,
+      message: m.draft,
+      to: m.to,
+      subject: m.subject,
+      body: m.body,
+      composerCount: m.count,
+      mail: m.mail,
+      search: m.search,
+      focusedIsComposer: m.focusedIsComposer,
+      focusedIsSearch: m.focusedIsSearch,
+      focusedText: m.focusedText
     };
   };
+
+  function fieldBlob(n) {
+    return ((n.name || '') + ' ' + (n.id || '') + ' ' + (n.getAttribute('placeholder') || '') + ' '
+      + (n.getAttribute('aria-label') || '') + ' ' + (n.getAttribute('autocomplete') || '')).toLowerCase();
+  }
+
+  function isSearchField(n) {
+    if (!n || n === document.body) return false;
+    var blob = fieldBlob(n);
+    return n.getAttribute('role') === 'searchbox' || (n.type || '').toLowerCase() === 'search'
+      || /search|query|^q$|suche|recherche|buscar/i.test(blob);
+  }
+
+  function isRecipientField(n, blob) {
+    return /^(to|cc|bcc|recipient|email)$/i.test((n.name || n.id || '').trim())
+      || /(?:^|[_:.-])(?:to|cc|bcc|recipient|email)(?:$|[_:.-])/i.test(blob)
+      || (n.type || '').toLowerCase() === 'email';
+  }
+
+  function isSubjectField(blob) {
+    return /(?:^|[_:.-])subject(?:$|[_:.-])/.test(blob) || /\bsubject\b/.test(blob);
+  }
+
+  function isNamedComposer(blob) {
+    return /message|compose|caption|reply|chat|sms|type a message|संदेश|செய்தி|body/.test(blob);
+  }
+
+  function areaPageLike(n) {
+    if (!n || n === document.body || n === document.documentElement) return true;
+    var tag = (n.tagName || '').toUpperCase();
+    if (tag === 'ARTICLE' || tag === 'MAIN' || tag === 'SECTION' || tag === 'HTML' || tag === 'BODY') return true;
+    var role = (n.getAttribute && n.getAttribute('role') || '').toLowerCase();
+    if (role === 'main' || role === 'article' || role === 'document') return true;
+    try {
+      var r = n.getBoundingClientRect();
+      var ah = window.innerHeight || 0, aw = window.innerWidth || 0;
+      if (ah && r.height >= ah * 0.7) return true;
+      if (ah && aw && r.width * r.height >= (aw * ah * 7) / 10) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function composerRoot(el) {
+    var form = el.form || (el.closest && el.closest('form'));
+    if (form && !areaPageLike(form)) return form;
+    for (var n = el.parentElement; n; n = n.parentElement) {
+      if (areaPageLike(n)) continue;
+      return n;
+    }
+    return el.parentElement || el;
+  }
+
+  function fieldValue(n) {
+    var val = n.isContentEditable ? (n.innerText || '') : (n.value || '');
+    return val.replace(/\s+/g, ' ').trim();
+  }
+
+  // The composer that belongs to this control (same form or nearest shared area, then the same
+  // row), its receivers, and for mail the subject and the body. Search is never a composer.
+  function messageFacts(el) {
+    var root = composerRoot(el);
+    var er = el.getBoundingClientRect();
+    var inputs = document.querySelectorAll('input,textarea,[contenteditable=true]');
+    var found = [];
+    var to = '', subject = '', body = '';
+    var active = document.activeElement;
+    for (var i = 0; i < inputs.length; i++) {
+      var n = inputs[i];
+      if (!shown(n)) continue;
+      if (B.sensitive(n)) continue;
+      var blob = fieldBlob(n);
+      if (isSearchField(n)) continue;
+      var val = fieldValue(n);
+      if (isRecipientField(n, blob)) {
+        if (val) to = to ? to + ',' + val : val;
+        continue;
+      }
+      if (isSubjectField(blob)) {
+        if (val) subject = val;
+        continue;
+      }
+      var nr = n.getBoundingClientRect();
+      var row = nr.bottom >= er.top - Math.max(er.height, 48) && nr.top <= er.bottom + Math.max(er.height, 48);
+      var named = isNamedComposer(blob);
+      var inRoot = within(n, root);
+      if (named || inRoot || row) {
+        found.push({n: n, val: val, named: named, inRoot: inRoot, row: row});
+        if (named && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
+      }
+    }
+    function select(pred) {
+      var out = [];
+      for (var j = 0; j < found.length; j++) if (pred(found[j])) out.push(found[j]);
+      return out;
+    }
+    var pick = select(function (c) { return c.inRoot && c.row; });
+    if (!pick.length) pick = select(function (c) { return c.inRoot; });
+    if (!pick.length) pick = select(function (c) { return c.named; });
+    if (!pick.length) pick = select(function (c) { return c.row; });
+    var filled = [];
+    for (var k = 0; k < pick.length; k++) if (pick[k].val) filled.push(pick[k]);
+    var count, draft, chosen = null;
+    if (filled.length === 1) {
+      count = 1; chosen = filled[0]; draft = clean(filled[0].val, 300);
+    } else if (filled.length > 1) {
+      count = filled.length; draft = '';
+    } else if (pick.length === 1) {
+      count = 1; chosen = pick[0]; draft = '';
+    } else {
+      count = pick.length; draft = '';
+    }
+    if (chosen && !body) body = chosen.val || '';
+    var focusedIsComposer = !!(chosen && active === chosen.n);
+    var focusedIsSearch = isSearchField(active);
+    var focusedText = '';
+    if (active && active !== document.body && !B.sensitive(active)) {
+      focusedText = clean(fieldValue(active), 300);
+    }
+    return {
+      count: count, draft: draft, to: to, subject: subject, body: body,
+      mail: !!(to || subject), search: isSearchField(el),
+      focusedIsComposer: focusedIsComposer, focusedIsSearch: focusedIsSearch,
+      focusedText: focusedText
+    };
+  }
 
   // Did the next click reach the item? A page that re-draws under the pointer between the press and the release (a
   // text box losing its focus re-renders the form) loses the click: no click event reaches the item.
@@ -402,8 +922,32 @@
     } else {
       try { el.select(); } catch (e) {}
     }
-    var form = el.form || el.closest('form'), btn = null;
+    var bits = fieldBits(el, r);
+    var formBits = bits.form, pay = bits.payForm, del = bits.deleteForm;
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: formBits, payForm: pay, deleteForm: del, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText};
+  };
+
+  // Same facts as focus, without focusing, selecting, or scrolling.
+  B.fieldRead = function (ref) {
+    var el = B.find(ref);
+    if (!el) return {missing: true};
+    var r = role(el);
+    var editable = el.tagName === 'TEXTAREA' || el.isContentEditable
+      || (el.tagName === 'INPUT' && !/^(checkbox|radio|submit|button|file|range|image|reset|hidden)$/i.test(el.type));
+    if (r !== 'textbox' && r !== 'searchbox' && !editable) {
+      return {missing: true, replaced: true, label: label(el), role: r || el.tagName.toLowerCase()};
+    }
+    var bits = fieldBits(el, r);
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText};
+  };
+
+  function fieldBits(el, r) {
+    var form = el.form || el.closest('form'), btn = null, pay = false, del = false, formBits = '';
     if (form) {
+      formBits = clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200);
+      var fs = form.querySelectorAll('input,select,textarea');
+      for (var i = 0; i < fs.length; i++) if (B.sensitive(fs[i]) === 'payment') pay = true;
+      if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
       var bs = form.querySelectorAll('button,input[type=submit],input[type=image],[role=button]');
       for (var i = 0; i < bs.length; i++) {
         var b = bs[i];
@@ -414,8 +958,30 @@
     }
     var search = r === 'searchbox' || el.getAttribute('role') === 'searchbox' || /search|query|^q$|suche|recherche|buscar/i.test((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('placeholder') || ''))
       || !!(form && /search/i.test(form.getAttribute('role') || form.getAttribute('action') || ''));
-    return {ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable, search: search, submitLabel: btn};
-  };
+    var value = el.isContentEditable ? (el.innerText || '') : (el.value || '');
+    var to = '';
+    if (form) {
+      var rec = form.querySelectorAll('input,textarea,[contenteditable=true]');
+      var parts = [];
+      for (var j = 0; j < rec.length; j++) {
+        var n = rec[j];
+        var blob = ((n.name || '') + ' ' + (n.id || '') + ' ' + (n.getAttribute('autocomplete') || '') + ' ' + (n.getAttribute('aria-label') || '') + ' ' + (n.type || '')).toLowerCase();
+        if (n === el) continue;
+        if (/^(to|cc|bcc|recipient|email)$/i.test((n.name || n.id || '').trim()) || /(?:^|[_:.-])(?:to|cc|bcc|recipient|email)(?:$|[_:.-])/i.test(blob) || (n.type || '').toLowerCase() === 'email') {
+          var v = n.isContentEditable ? (n.innerText || '') : (n.value || '');
+          if (v) parts.push(v.replace(/\s+/g, ' ').trim());
+        }
+      }
+      to = parts.join(',');
+    }
+    var ids = clean((el.id || '') + ' ' + (el.getAttribute('name') || '') + ' ' + (el.className || ''), 120);
+    var m = messageFacts(el);
+    return {label: label(el), ids: ids, multiline: el.tagName === 'TEXTAREA' || el.isContentEditable,
+      search: search || m.search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del,
+      value: value, to: to || m.to, subject: m.subject, body: m.body, message: m.draft,
+      composerCount: m.count, mail: m.mail, focusedIsComposer: m.focusedIsComposer,
+      focusedIsSearch: m.focusedIsSearch, focusedText: m.focusedText};
+  }
 
   // Pick an option of a select by its text or value
   B.choose = function (ref, want) {

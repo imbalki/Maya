@@ -14,9 +14,13 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
 import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
@@ -233,31 +237,498 @@ final class Linux {
         if (!staging.renameTo(root)) throw new IOException(c.getString(R.string.linux_move_failed));
     }
 
-    /** The proot command line for running {@code cmd} inside Alpine. */
+    /**
+     * Maya's private adb (the program and the pairing keys). Sibling of {@code linux/}, never inside Alpine, so the
+     * AI's Linux cannot read it unless this directory is bind-mounted. Only Background's adb exec bind-mounts it.
+     */
+    static final String ADB_MOUNT = "/maya-adb";
+
+    /** Where Maya keeps adb and its keys, outside the Alpine root the AI can see. */
+    static File adbHome(Context c) {
+        return adbHome(c.getFilesDir());
+    }
+
+    static File adbHome(File filesDir) {
+        return new File(filesDir, "adb");
+    }
+
+    static String adbBind(File adbHome) {
+        return adbHome.getAbsolutePath() + ":" + ADB_MOUNT;
+    }
+
+    /** True when Maya's private adb binary is in place (pairing can use it). */
+    static boolean adbReady(File adbHome) {
+        return new File(new File(adbHome, "bin"), "adb").isFile();
+    }
+
+    static boolean adbReady(Context c) {
+        return adbReady(adbHome(c));
+    }
+
+    /** One plain sentence when the pairing key cannot be moved out of Alpine. Never includes the key. */
+    static final String KEY_UNSAFE = "Could not move the pairing key safely, so pair the phone again.";
+    /** No complete valid pairing key: Maya asks to pair again. Never includes the key. */
+    static final String PAIR_AGAIN = "Pair the phone again: Maya could not find a working pairing key.";
+
+    /**
+     * Move Alpine's adb binary and {@code /root/.android} keys into {@link #adbHome}, then delete them from Alpine.
+     * Copy goes to a sibling temp file, is flushed and compared, then renamed; the source is deleted only after that
+     * and must be gone. A leftover destination is compared, never trusted because it exists. Null on success.
+     */
+    static String isolateAdb(Context c) {
+        return isolateAdb(root(c), adbHome(c));
+    }
+
+    static String isolateAdb(File alpineRoot, File adbHome) {
+        try {
+            File binDir = new File(adbHome, "bin"), androidDir = new File(adbHome, ".android");
+            if (!binDir.mkdirs() && !binDir.isDirectory()) return KEY_UNSAFE;
+            if (!androidDir.mkdirs() && !androidDir.isDirectory()) return KEY_UNSAFE;
+            File destAdb = new File(binDir, "adb");
+            String err = moveChecked(new File(alpineRoot, "usr/bin/adb"), destAdb, 0755);
+            if (err != null) return err;
+            err = moveChecked(new File(alpineRoot, "usr/local/bin/adb"), destAdb, 0755);
+            if (err != null) return err;
+            File srcAndroid = new File(alpineRoot, "root/.android");
+            err = moveChecked(new File(srcAndroid, "adbkey"), new File(androidDir, "adbkey"), 0600);
+            if (err != null) return err;
+            return moveChecked(new File(srcAndroid, "adbkey.pub"), new File(androidDir, "adbkey.pub"), 0644);
+        } catch (Exception e) {
+            return KEY_UNSAFE;
+        }
+    }
+
+    /** Forget the pairing keys. The adb program stays for the next pair. */
+    static void clearAdbKeys(Context c) {
+        clearAdbKeys(adbHome(c));
+    }
+
+    static void clearAdbKeys(File adbHome) {
+        File dir = new File(adbHome, ".android");
+        new File(dir, "adbkey").delete();
+        new File(dir, "adbkey.pub").delete();
+    }
+
+    /**
+     * Copy {@code src} to {@code dest} through a flushed temp file, or keep an already-complete dest. When dest
+     * already holds a different file, the Alpine source is moved aside under another name in the same private
+     * folder (checked the same way) and only then deleted there. Nothing is thrown away. Exactly one valid key
+     * is used; both valid keeps the private dest; none means pair again. A retry with no source still finds a
+     * kept {@code .moved} copy.
+     */
+    static String moveChecked(File src, File dest, int mode) {
+        if (src == null || !src.isFile()) return recoverKeptKey(dest, mode);
+        try {
+            if (dest.isFile() && sameBytes(src, dest)) return deleteSource(src);
+            if (dest.isFile() && dest.length() > 0 && !prefixOf(dest, src)) {
+                return moveAsideDifferent(src, dest, mode);
+            }
+            String err = copyChecked(src, dest, mode);
+            if (err != null) return err;
+            err = deleteSource(src);
+            if (err != null) return err;
+            if (dest.getName().equals("adbkey") && !completeValidKey(dest)) return PAIR_AGAIN;
+            return null;
+        } catch (Exception e) {
+            return KEY_UNSAFE;
+        }
+    }
+
+    /**
+     * Dest already holds a different file. Copy Alpine {@code src} to a sibling {@code .moved} name, then
+     * delete {@code src}. Exactly one valid key is used. Both valid: keep the private dest. None valid:
+     * pair again. Alpine no longer holds the key.
+     */
+    private static String moveAsideDifferent(File src, File dest, int mode) throws IOException {
+        File parent = dest.getParentFile();
+        File aside = uniqueSibling(parent, dest.getName() + ".moved");
+        String err = copyChecked(src, aside, mode);
+        if (err != null) return err;
+        err = deleteSource(src);
+        if (err != null) return err;
+        boolean keyFile = dest.getName().equals("adbkey");
+        if (!keyFile) return null;
+        boolean destOk = completeValidKey(dest);
+        boolean asideOk = completeValidKey(aside);
+        if (destOk) return null;
+        if (asideOk) {
+            File stale = uniqueSibling(parent, dest.getName() + ".stale");
+            if (dest.exists() && !dest.renameTo(stale) && dest.exists()) return KEY_UNSAFE;
+            if (!aside.renameTo(dest) || !dest.isFile()) return KEY_UNSAFE;
+            chmod(dest, mode);
+            return null;
+        }
+        return PAIR_AGAIN;
+    }
+
+    /** Retry after a mid-move: src is gone, dest or {@code .moved} still holds the kept copy. */
+    static String recoverKeptKey(File dest, int mode) {
+        if (dest == null || !dest.getName().equals("adbkey")) return null;
+        File parent = dest.getParentFile();
+        File moved = parent == null ? null : new File(parent, dest.getName() + ".moved");
+        boolean destOk = completeValidKey(dest);
+        boolean movedOk = moved != null && completeValidKey(moved);
+        if (destOk) return null;
+        if (movedOk) {
+            try {
+                File stale = uniqueSibling(parent, dest.getName() + ".stale");
+                if (dest.exists() && !dest.renameTo(stale) && dest.exists()) return KEY_UNSAFE;
+                if (!moved.renameTo(dest) || !completeValidKey(dest)) return KEY_UNSAFE;
+                chmod(dest, mode);
+                return null;
+            } catch (Exception e) {
+                return KEY_UNSAFE;
+            }
+        }
+        if (dest.isFile() || (moved != null && moved.isFile())) return PAIR_AGAIN;
+        return null;
+    }
+
+    private static File uniqueSibling(File parent, String name) {
+        File f = new File(parent, name);
+        if (!f.exists()) return f;
+        return new File(parent, name + "-" + System.nanoTime());
+    }
+
+    /** Copy {@code src} onto {@code dest} through a flushed temp file. Does not delete {@code src}. */
+    static String copyChecked(File src, File dest, int mode) {
+        try {
+            File tmp = new File(dest.getParentFile(), dest.getName() + ".tmp");
+            if (tmp.exists() && !tmp.delete() && tmp.exists()) return KEY_UNSAFE;
+            copyFlushed(src, tmp);
+            if (!sameBytes(src, tmp)) {
+                tmp.delete();
+                return KEY_UNSAFE;
+            }
+            chmod(tmp, mode);
+            if (dest.exists() && !dest.delete() && dest.exists()) {
+                tmp.delete();
+                return KEY_UNSAFE;
+            }
+            if (!tmp.renameTo(dest)) {
+                tmp.delete();
+                return KEY_UNSAFE;
+            }
+            if (!dest.isFile() || !sameBytes(src, dest)) return KEY_UNSAFE;
+            chmod(dest, mode);
+            return null;
+        } catch (Exception e) {
+            return KEY_UNSAFE;
+        }
+    }
+
+    /** True only when the file parses as the private-key format adb writes (PEM / PKCS#8 / RSA). */
+    static boolean completeValidKey(File f) {
+        if (f == null || !f.isFile()) return false;
+        try {
+            return parseAdbPrivateKey(java.nio.file.Files.readAllBytes(f.toPath())) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static PrivateKey parseAdbPrivateKey(byte[] raw) {
+        if (raw == null || raw.length == 0) return null;
+        byte[] der = pemToPkcs8(raw);
+        if (der == null) der = raw;
+        try {
+            return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static byte[] pemToPkcs8(byte[] raw) {
+        String s = new String(raw, StandardCharsets.US_ASCII);
+        int start = indexOfPem(s, "-----BEGIN PRIVATE KEY-----");
+        int end = indexOfPem(s, "-----END PRIVATE KEY-----");
+        boolean rsa = false;
+        if (start < 0 || end < 0 || end <= start) {
+            start = indexOfPem(s, "-----BEGIN RSA PRIVATE KEY-----");
+            end = indexOfPem(s, "-----END RSA PRIVATE KEY-----");
+            rsa = true;
+        }
+        if (start < 0 || end < 0 || end <= start) return null;
+        int headerEnd = s.indexOf('\n', start);
+        if (headerEnd < 0 || headerEnd > end) headerEnd = start;
+        String b64 = s.substring(headerEnd, end).replaceAll("\\s+", "");
+        if (b64.isEmpty()) return null;
+        byte[] der;
+        try {
+            der = Base64.getDecoder().decode(b64);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        return rsa ? wrapPkcs1(der) : der;
+    }
+
+    private static int indexOfPem(String s, String marker) {
+        return s.indexOf(marker);
+    }
+
+    /** PKCS#1 RSA body wrapped as PKCS#8 so {@link KeyFactory} can parse it. */
+    private static byte[] wrapPkcs1(byte[] pkcs1) {
+        if (pkcs1 == null || pkcs1.length == 0) return null;
+        byte[] alg = {0x30, 0x0d, 0x06, 0x09, 0x2a, (byte) 0x86, 0x48, (byte) 0x86, (byte) 0xf7, 0x0d, 0x01, 0x01, 0x01,
+                0x05, 0x00};
+        byte[] octet = derOctet(pkcs1);
+        byte[] version = {0x02, 0x01, 0x00};
+        byte[] body = new byte[version.length + alg.length + octet.length];
+        System.arraycopy(version, 0, body, 0, version.length);
+        System.arraycopy(alg, 0, body, version.length, alg.length);
+        System.arraycopy(octet, 0, body, version.length + alg.length, octet.length);
+        return derSeq(body);
+    }
+
+    private static byte[] derOctet(byte[] v) {
+        byte[] len = derLen(v.length);
+        byte[] out = new byte[1 + len.length + v.length];
+        out[0] = 0x04;
+        System.arraycopy(len, 0, out, 1, len.length);
+        System.arraycopy(v, 0, out, 1 + len.length, v.length);
+        return out;
+    }
+
+    private static byte[] derSeq(byte[] v) {
+        byte[] len = derLen(v.length);
+        byte[] out = new byte[1 + len.length + v.length];
+        out[0] = 0x30;
+        System.arraycopy(len, 0, out, 1, len.length);
+        System.arraycopy(v, 0, out, 1 + len.length, v.length);
+        return out;
+    }
+
+    private static byte[] derLen(int n) {
+        if (n < 128) return new byte[]{(byte) n};
+        if (n < 256) return new byte[]{(byte) 0x81, (byte) n};
+        return new byte[]{(byte) 0x82, (byte) (n >> 8), (byte) n};
+    }
+
+    private static String deleteSource(File src) {
+        src.delete();
+        return src.isFile() ? KEY_UNSAFE : null;
+    }
+
+    private static void copyFlushed(File src, File dst) throws IOException {
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.mkdirs() && !parent.isDirectory()) throw new IOException();
+        try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+            out.getFD().sync();
+        }
+    }
+
+    private static boolean sameBytes(File a, File b) throws IOException {
+        if (a.length() != b.length()) return false;
+        return Arrays.equals(java.nio.file.Files.readAllBytes(a.toPath()),
+                java.nio.file.Files.readAllBytes(b.toPath()));
+    }
+
+    /** True when dest is a strict prefix of src: an interrupted copy, not a finished different key. */
+    private static boolean prefixOf(File dest, File src) throws IOException {
+        if (!dest.isFile() || dest.length() == 0 || dest.length() >= src.length()) return false;
+        byte[] d = java.nio.file.Files.readAllBytes(dest.toPath());
+        byte[] s = java.nio.file.Files.readAllBytes(src.toPath());
+        for (int i = 0; i < d.length; i++) if (d[i] != s[i]) return false;
+        return true;
+    }
+
+    /** One plain sentence when Maya's own leftover adb cannot be stopped. Never includes a key. */
+    static final String ADB_STILL_RUNNING = "Restart the phone: Maya's old pairing server is still running.";
+    /** Could not tell whether a leftover adb is still running. Restarting the phone would not help. */
+    static final String ADB_UNREADABLE = "Maya could not tell whether the old pairing server is still running. Open Maya again in a moment.";
+
+    enum AdbLook { FOUND, NONE, UNKNOWN }
+
+    /**
+     * Stop adb processes that belong to Maya's own user, then confirm they are gone. adb of another app
+     * is not ours and is not stopped. Null when none remain; {@link #ADB_STILL_RUNNING} when ours cannot
+     * be stopped; {@link #ADB_UNREADABLE} when the look could not tell.
+     */
+    static String stopMayaAdb() {
+        return stopMayaAdb(android.os.Process.myUid(), new File("/proc"));
+    }
+
+    static String stopMayaAdb(int uid, File proc) {
+        AdbLook look = lookMayaAdb(uid, proc);
+        if (look == AdbLook.UNKNOWN) return ADB_UNREADABLE;
+        if (look == AdbLook.NONE) return null;
+        List<Integer> pids = findMayaAdb(uid, proc);
+        for (int pid : pids) {
+            try {
+                android.os.Process.killProcess(pid);
+            } catch (Exception ignored) {
+            }
+            try {
+                Os.kill(pid, 9);
+            } catch (Exception ignored) {
+            }
+        }
+        AdbLook after = lookMayaAdb(uid, proc);
+        if (after == AdbLook.UNKNOWN) return ADB_UNREADABLE;
+        if (after == AdbLook.FOUND) return ADB_STILL_RUNNING;
+        return null;
+    }
+
+    /**
+     * Three answers: found, none, could not tell. A process that vanished during the look is gone.
+     * One that still exists and belongs to Maya's user, or whose owner cannot be read, is unknown.
+     * Another app's adb is ignored.
+     */
+    static AdbLook lookMayaAdb(int uid, File proc) {
+        File[] dirs = proc == null ? null : proc.listFiles();
+        if (dirs == null) return AdbLook.UNKNOWN;
+        AdbLook found = AdbLook.NONE;
+        for (File d : dirs) {
+            if (!d.getName().matches("\\d+")) continue;
+            if (!d.exists()) continue;
+            int procUid = uidOf(new File(d, "status"));
+            String cmd = cmdlineOf(new File(d, "cmdline"));
+            if (!d.exists()) continue;
+            if (procUid >= 0 && procUid != uid) continue;
+            boolean adb = cmdLooksLikeAdb(cmd);
+            if (procUid < 0) {
+                if (adb || cmd == null || cmd.isEmpty()) return AdbLook.UNKNOWN;
+                continue;
+            }
+            if (adb) found = AdbLook.FOUND;
+            else if (cmd == null || cmd.isEmpty()) return AdbLook.UNKNOWN;
+        }
+        return found;
+    }
+
+    static boolean cmdLooksLikeAdb(String cmdline) {
+        if (cmdline == null || cmdline.isEmpty()) return false;
+        String c = cmdline.replace('\0', ' ').trim();
+        if (c.equals("adb") || c.endsWith("/adb") || c.endsWith("\\adb")) return true;
+        return c.contains("adb fork-server") || c.contains("fork-server server");
+    }
+
+    static List<Integer> findMayaAdb(int uid, File proc) {
+        List<Integer> out = new ArrayList<>();
+        File[] dirs = proc == null ? null : proc.listFiles();
+        if (dirs == null) return out;
+        for (File d : dirs) {
+            if (!d.getName().matches("\\d+")) continue;
+            int pid;
+            try {
+                pid = Integer.parseInt(d.getName());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            int procUid = uidOf(new File(d, "status"));
+            String cmd = cmdlineOf(new File(d, "cmdline"));
+            if (isMayaAdbProcess(uid, procUid, cmd)) out.add(pid);
+        }
+        return out;
+    }
+
+    static boolean isMayaAdbProcess(int ourUid, int procUid, String cmdline) {
+        if (procUid != ourUid) return false;
+        if (cmdline == null || cmdline.isEmpty()) return false;
+        String c = cmdline.replace('\0', ' ').trim();
+        if (c.equals("adb") || c.endsWith("/adb") || c.endsWith("\\adb")) return true;
+        return c.contains("adb fork-server") || c.contains("fork-server server");
+    }
+
+    private static int uidOf(File status) {
+        try {
+            String s = new String(java.nio.file.Files.readAllBytes(status.toPath()), StandardCharsets.UTF_8);
+            for (String line : s.split("\n")) {
+                if (line.startsWith("Uid:")) {
+                    String[] p = line.substring(4).trim().split("\\s+");
+                    return Integer.parseInt(p[0]);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    private static String cmdlineOf(File cmdline) {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(cmdline.toPath()), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * proot {@code -b} mounts. {@code adbHomeOrNull} is bind-mounted only for Background's adb; the AI's Linux passes
+     * null, so it cannot read the key or the program.
+     */
+    static List<String> prootBinds(File alpineRoot, File adbHomeOrNull) {
+        List<String> a = new ArrayList<>(Arrays.asList(
+                "-b", "/dev", "-b", "/proc", "-b", "/sys",
+                "-b", alpineRoot.getAbsolutePath() + "/etc/maya/asound-cards:/proc/asound/cards"));
+        if (new File("/system/fonts").isDirectory()) {
+            a.addAll(Arrays.asList("-b", "/system/fonts:/usr/share/fonts/android"));
+        }
+        if (adbHomeOrNull != null) a.addAll(Arrays.asList("-b", adbBind(adbHomeOrNull)));
+        return a;
+    }
+
+    static boolean bindMountsAdb(List<String> argv, File adbHome) {
+        if (argv == null || adbHome == null) return false;
+        String want = adbBind(adbHome);
+        for (int i = 0; i < argv.size() - 1; i++) {
+            if ("-b".equals(argv.get(i)) && want.equals(argv.get(i + 1))) return true;
+        }
+        return false;
+    }
+
+    /** The proot command line for running {@code cmd} inside Alpine (the AI's Linux: no private adb). */
     static List<String> command(Context c, String... cmd) {
+        return command(c, false, cmd);
+    }
+
+    /**
+     * The proot command line. {@code adbPrivate} bind-mounts {@link #adbHome} at {@link #ADB_MOUNT} and puts it on
+     * PATH and HOME, so only Background can run the paired adb.
+     */
+    static List<String> command(Context c, boolean adbPrivate, String... cmd) {
+        String err = isolateAdb(c);
+        if (err != null) throw new IllegalStateException(err);
+        if (!adbPrivate) {
+            String stop = stopMayaAdb();
+            if (stop != null) throw new IllegalStateException(stop);
+        }
         String lib = c.getApplicationInfo().nativeLibraryDir;
+        File alpine = root(c);
         List<String> a = new ArrayList<>(Arrays.asList(lib + "/libproot.so",
                 "--kill-on-exit", "--link2symlink", "-0",
-                "-r", root(c).getAbsolutePath(),
-                "-b", "/dev", "-b", "/proc", "-b", "/sys",
-                // one sound card, "Maya microphone" (Android hides its own): programs then try to record, and
-                // recording goes through Maya's stand-in arecord/rec (MicServer)
-                "-b", root(c).getAbsolutePath() + "/etc/maya/asound-cards:/proc/asound/cards",
-                "-w", "/root"));
-        // the phone's own fonts, for every script and emoji: the background browser shows pages in any language
-        // without a big font download (Alpine's Chromium only brings a Latin one)
-        if (new File("/system/fonts").isDirectory()) a.addAll(Arrays.asList("-b", "/system/fonts:/usr/share/fonts/android"));
-        a.addAll(Arrays.asList("/usr/bin/env", "-i", "HOME=/root", "LANG=C.UTF-8", "TERM=xterm-256color", "COLORTERM=truecolor",
-                "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"));
+                "-r", alpine.getAbsolutePath()));
+        a.addAll(prootBinds(alpine, adbPrivate ? adbHome(c) : null));
+        a.addAll(Arrays.asList("-w", "/root"));
+        String home = adbPrivate ? "HOME=" + ADB_MOUNT : "HOME=/root";
+        String path = adbPrivate
+                ? "PATH=" + ADB_MOUNT + "/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                : "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        List<String> env = new ArrayList<>(Arrays.asList("/usr/bin/env", "-i", home, "LANG=C.UTF-8",
+                "TERM=xterm-256color", "COLORTERM=truecolor", path));
+        if (adbPrivate) env.add("ANDROID_ADB_HOME=" + ADB_MOUNT + "/.android");
+        a.addAll(env);
         a.addAll(Arrays.asList(cmd));
         return a;
     }
 
     static ProcessBuilder builder(Context c, String... cmd) {
+        return builder(c, false, cmd);
+    }
+
+    static ProcessBuilder builder(Context c, boolean adbPrivate, String... cmd) {
         String lib = c.getApplicationInfo().nativeLibraryDir;
         File tmp = new File(c.getCacheDir(), "proot");
         tmp.mkdirs();
-        ProcessBuilder pb = new ProcessBuilder(command(c, cmd));
+        if (adbPrivate) {
+            File home = adbHome(c);
+            new File(home, "bin").mkdirs();
+            new File(home, ".android").mkdirs();
+        }
+        ProcessBuilder pb = new ProcessBuilder(command(c, adbPrivate, cmd));
         pb.environment().put("PROOT_LOADER", lib + "/libproot-loader.so");
         pb.environment().put("PROOT_TMP_DIR", tmp.getAbsolutePath());
         pb.environment().put("LD_LIBRARY_PATH", lib);
@@ -278,7 +749,21 @@ final class Linux {
     }
 
     static String exec(Context c, String shell, int timeoutSec) throws Exception {
-        return execCancellable(c, shell, timeoutSec, null, null);
+        return exec(c, false, shell, timeoutSec);
+    }
+
+    /**
+     * Run a shell command with Maya's private adb visible. Callers that pair or start the helper use this; the AI's
+     * Linux tools use {@link #exec} and cannot see the key.
+     */
+    static String execAdb(Context c, String shell, int timeoutSec) throws Exception {
+        String err = isolateAdb(c);
+        if (err != null) throw new IOException(err);
+        return exec(c, true, shell, timeoutSec);
+    }
+
+    private static String exec(Context c, boolean adbPrivate, String shell, int timeoutSec) throws Exception {
+        return execCancellable(c, adbPrivate, shell, timeoutSec, null, null);
     }
 
     /**
@@ -326,10 +811,16 @@ final class Linux {
     /** Same as {@link #exec} but exposes the running process so callers can stop it immediately (e.g. Wi-Fi dropped). */
     static String execCancellable(Context c, String shell, int timeoutSec,
                                   CancelCheck cancel, ProcessHolder holder) throws Exception {
+        return execCancellable(c, false, shell, timeoutSec, cancel, holder);
+    }
+
+    /** adbPrivate: only for Maya's own phone-command runs, which alone see the pairing key (see execAdb). */
+    private static String execCancellable(Context c, boolean adbPrivate, String shell, int timeoutSec,
+                                          CancelCheck cancel, ProcessHolder holder) throws Exception {
         if ((cancel != null && cancel.cancelled()) || (holder != null && holder.isCancelled())) {
             throw new IOException("Cancelled");
         }
-        final Process p = builder(c, "/bin/sh", "-c", shell).start();
+        final Process p = builder(c, adbPrivate, "/bin/sh", "-c", shell).start();
         ProcessLike adapter = new ProcessLike() {
             @Override
             public boolean waitFor(long timeoutMs) throws InterruptedException {

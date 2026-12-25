@@ -107,6 +107,12 @@ public class SendRulesTest {
         assertEquals(SendRules.Channel.MAIL, SendRules.channelOf("com.google.android.gm"));
         assertEquals(SendRules.Channel.CALL, SendRules.channelOf("com.google.android.dialer"));
         assertNull(SendRules.channelOf("com.android.chrome"));
+        assertTrue(SendRules.messaging("com.whatsapp"));
+        assertTrue(SendRules.messaging("org.telegram.messenger"));
+        assertTrue(SendRules.messaging("org.thoughtcrime.securesms"));
+        assertTrue(SendRules.messaging("com.facebook.orca"));
+        assertFalse(SendRules.messaging("com.android.chrome"));
+        assertFalse(SendRules.messaging("com.phonepe.app"));
     }
 
     @Test

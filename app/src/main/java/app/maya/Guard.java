@@ -12,8 +12,9 @@ import java.util.regex.Pattern;
  * The hard limit behind "Maya asks before anything risky", for the apps the user puts on it (Settings →
  * App permissions; trusted apps leave asking to the agent). Enforced here, in Maya: before a tap lands on a
  * send / pay / delete / … button (by its text, icon description or id), or text is typed with "submit", the
- * user must have approved it: either through the agent's own confirm call just
- * before (one approval covers one action), or on a card Maya shows right then. The agent can't tap Maya's
+ * user must have approved it on a card Maya shows right then. A stored confirm never covers a later
+ * tap, send, reply or link (S8 must bind an approval to the exact action, app, receiver and text).
+ * The agent can't tap Maya's
  * own bubble or approval card, so it can't approve for the user.
  */
 final class Guard {
@@ -47,8 +48,24 @@ final class Guard {
             + "додати до кошика|видалити|підтвердити|переказати|підписатися|заблокувати|поскаржитися|вийти|зателефонувати|"
             + "gönder|paylaş|yayınla|öde|şimdi öde|satın al|hemen al|sipariş ver|siparişi tamamla|sepete ekle|sil|"
             + "kaldır|onayla|abone ol|engelle|şikayet et|çıkış yap|"
-            + "भेजें|पोस्ट करें|भुगतान करें|खरीदें|अभी खरीदें|ऑर्डर करें|कार्ट में जोड़ें|हटाएं|हटाएँ|मिटाएं|"
-            + "पुष्टि करें|कॉल करें|"
+            // TODO(fluent-speaker-check): Hindi & Tamil safety words (native + Latin transliteration); verify before release.
+            + "भेजें|भेजो|भेजना|सेंड|सेंड करें|मैसेज भेजें|संदेश भेजें|ईमेल भेजें|जवाब दें|पोस्ट करें|"
+            + "भुगतान|भुगतान करें|भुगतान करो|अभी भुगतान करें|पे करें|पेमेंट करें|पेमेंट करो|पैसे भेजें|रुपये भेजें|ट्रांसफर करें|ट्रांसफर करो|"
+            + "खरीदें|अभी खरीदें|खरीदना|ऑर्डर करें|आर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|चेकआउट|कार्ट में जोड़ें|"
+            + "हटाएं|हटाएँ|हटाओ|हटा दें|डिलीट|डिलीट करें|डिलीट करो|मिटाएं|मिटाएँ|मिटाओ|अनइंस्टॉल|अनइंस्टॉल करें|"
+            + "डेटा साफ़ करें|स्टोरेज साफ़ करें|पुष्टि करें|कॉल करें|"
+            + "bhejo|bhejein|bhejna|bhej do|bhej den|send karo|send karein|message bhejo|msg bhejo|sandesh bhejo|email bhejo|mail bhejo|"
+            + "bhugtan|bhugtan karein|bhugtan karo|bhugtaan|paise bhejo|paise bhejein|paise bhejna|rupaye bhejo|"
+            + "khareedo|khareedein|kharido|kharidein|kharidna|order karo|order karein|order place karo|payment karo|payment karein|pay karo|pay karein|"
+            + "hatao|hatayein|hataen|hata do|hata den|delete karo|delete karein|mitao|mitayein|mitaen|mita do|uninstall karo|uninstall karein|data saaf karo|storage saaf karo|"
+            + "அனுப்பு|அனுப்புக|அனுப்பவும்|அனுப்புங்கள்|செய்தி அனுப்பு|மின்னஞ்சல் அனுப்பு|பதில் அனுப்பு|"
+            + "பணம் செலுத்து|பணம் செலுத்துக|பணம் செலுத்தவும்|செலுத்து|செலுத்துக|செலுத்தவும்|பணம் அனுப்பு|பணம் அனுப்பவும்|"
+            + "வாங்கு|வாங்கவும்|இப்போதே வாங்கு|ஆர்டர் செய்|ஆர்டர் செய்யவும்|ஆர்டர் இடு|ஆர்டர் உறுதி|கார்ட்டில் சேர்|கூடையில் சேர்|"
+            + "நீக்கு|நீக்கவும்|நீக்குக|அழி|அழிக்கவும்|அழிக்க|முழுமையாக நீக்கு|நிரந்தரமாக நீக்கு|நிறுவல் நீக்கு|நிறுவல் நீக்கவும்|தரவை அழி|"
+            + "anuppu|anuppavum|anuppungal|anupunga|send pannu|send seyyavum|msg anuppu|message anuppu|seithi anuppu|mail anuppu|email anuppu|"
+            + "panam seluthu|panam seluththu|seluthu|seluththu|seluthavum|panam anuppu|panam anuppavum|vaangu|vaangavum|vangu|"
+            + "order podu|order sei|order seiyavum|order seiyungal|cartil ser|koodaiyil ser|"
+            + "neekku|neekkavum|neekka|azhi|azhikkavum|azhikka|niruval neekku|tharavai azhi|delete pannu|delete seyyavum|uninstall pannu|uninstall seyyavum|"
             + "kirim|bayar|bayar sekarang|beli|beli sekarang|pesan sekarang|buat pesanan|tambah ke keranjang|"
             + "masukkan keranjang|hapus|konfirmasi|berlangganan|blokir|laporkan|telepon|"
             + "送信|送信する|投稿|投稿する|支払う|支払い|購入|購入する|今すぐ購入|注文|注文する|注文を確定する|"
@@ -63,7 +80,7 @@ final class Guard {
             + "gửi|gửi đi|đăng(?! nhập| ký| xuất)|đăng bài|chia sẻ ngay|thanh toán|thanh toán ngay|mua|mua ngay|mua hàng|đặt hàng|đặt mua|"
             + "thêm vào giỏ|thêm vào giỏ hàng|xóa|xoá|gỡ|gỡ bỏ|gỡ cài đặt|xác nhận|chuyển tiền|chuyển khoản|đăng ký|"
             + "hủy đăng ký|huỷ đăng ký|chặn|báo cáo|đăng xuất|gọi|gọi điện"
-            + ")(?![\\p{L}])");
+            + ")(?![\\p{L}\\p{M}])");
     /** Of those, the ones that send or post a message, in each of Maya's languages: a notification rule's countdown
      * may approve these (see Triggers), never paying, buying, deleting and the rest. */
     private static final Pattern SEND = Pattern.compile("(?iu)^[^\\p{L}]*("
@@ -71,33 +88,30 @@ final class Guard {
             + "envoyer|envoi|publier|partager maintenant|répondre|répondre à tous|senden|absenden|posten|veröffentlichen|antworten|"
             + "enviar|publicar|responder|inviare|invia|pubblica|rispondi|verzenden|versturen|verstuur|plaatsen|publiceren|"
             + "beantwoorden|wyślij|opublikuj|odpowiedz|отправить|опубликовать|ответить|надіслати|відправити|опублікувати|"
-            + "відповісти|gönder|paylaş|yayınla|yanıtla|भेजें|पोस्ट करें|जवाब दें|kirim|balas|送信|送信する|投稿|投稿する|返信|"
+            + "відповісти|gönder|paylaş|yayınla|yanıtla|"
+            // TODO(fluent-speaker-check): Hindi & Tamil send words (native + Latin transliteration); verify before release.
+            + "भेजें|भेजो|भेजना|सेंड|सेंड करें|मैसेज भेजें|संदेश भेजें|ईमेल भेजें|पोस्ट करें|जवाब दें|"
+            + "bhejo|bhejein|bhejna|bhej do|bhej den|send karo|send karein|message bhejo|msg bhejo|sandesh bhejo|email bhejo|mail bhejo|"
+            + "அனுப்பு|அனுப்புக|அனுப்பவும்|அனுப்புங்கள்|செய்தி அனுப்பு|மின்னஞ்சல் அனுப்பு|பதில் அனுப்பு|"
+            + "anuppu|anuppavum|anuppungal|anupunga|send pannu|send seyyavum|msg anuppu|message anuppu|seithi anuppu|mail anuppu|email anuppu|"
+            + "kirim|balas|送信|送信する|投稿|投稿する|返信|"
             + "보내기|전송|게시|답장|发送|发布|回复|إرسال|ارسال|أرسل|رد|gửi|gửi đi|đăng(?! nhập| ký| xuất)|đăng bài|trả lời"
-            + ")(?![\\p{L}])");
+            + ")(?![\\p{L}\\p{M}])");
     /** A send button known only by its id (see RISKY_ID), as riskyLabel words it ("send", "btn send", "send button"). */
     private static final Pattern SEND_ID = Pattern.compile("(?i)(^|\\s)(send|sendbutton|post|reply)(\\s|$)");
     /** Resource ids of send buttons that only have an icon (e.g. WhatsApp's "send"). */
     private static final Pattern RISKY_ID = Pattern.compile("(?i)[:/_](send|send_button|sendbutton|btn_send|delete|pay|buy|post|submit|add-to-cart|add_to_cart|addtocart)\\b");
     // long enough for a slow multi-step task between the plan's approval and its risky tap
     private static final long APPROVAL_VALID_MS = 600_000;
-    private static boolean approvedSendOnly;
-    /** How long an approval waits for its action: the agent asks just before it acts, so minutes later it is stale. */
-    private static final long APPROVAL_USE_MS = 300_000;
 
-    private static long approvedAt, planAt;
-    /** The pending approval came from a rule's countdown, not from the user: it covers sending only. */
-    private static boolean approvedAuto;
+    private static long planAt;
     /** The last approved confirm's text: the plan the user OK'd, for the smart reviewer. */
     private static String plan;
     /**
-     * The chat whose confirm the approval and the plan were (null: a session outside Maya): they cover that chat's
-     * actions only, never another agent's, least of all a notification rule's run for someone else's message.
+     * The chat whose plan this was (null: a session outside Maya): it covers that chat's reviewer
+     * only, never another agent's.
      */
-    private static String approvedFor, planFor;
-    /** The run the pending approval was given to (McpServer.CALLER_RUN): the chat's next run has to ask again. */
-    private static String approvedRun;
-    /** What the pending approval's confirm said: a message whose text is known must be that one (see takeApproval). */
-    private static String approvedText;
+    private static String planFor;
 
     /** Apps that start on "hard limit": messaging, email, social, calls, shopping, payments, banking. */
     private static final java.util.Set<String> HARD_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -109,7 +123,7 @@ final class Guard {
             "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.oneplus.dialer",
             "com.android.vending"));
     private static final Pattern HARD_NAME = Pattern.compile(
-            "(?i)(bank|banking|pay|wallet|finance|credit|crypto|trading|broker)");
+            "(?i)(bank|banking|pay|wallet|finance|credit|crypto|trading|broker|phonepe|paytm|bhim|(?<![a-z])upi(?:app|[^a-z]|$))");
 
     // ------------------------------------------------------------------ the user's button lists
 
@@ -379,39 +393,21 @@ final class Guard {
         }
     }
 
-    /** The agent's confirm was approved: that covers the next risky action. */
+    /** The agent's confirm was approved: kept as the plan for the smart reviewer, never as a token for a later tap. */
     static synchronized void approved(String summary) {
         approved(summary, false);
     }
 
     /**
-     * auto: a notification rule's countdown approved it, not the user. Then it covers the next action only if that
-     * sends something, and it isn't a plan the user OK'd (the smart reviewer doesn't get it as one).
+     * auto: a notification rule's countdown, not the user. S8 must bind that approval to the exact
+     * action, app, receiver and text; until then it covers nothing.
      */
     static synchronized void approved(String summary, boolean auto) {
-        approvedAt = System.currentTimeMillis();
-        approvedAuto = auto;
-        // what the user approved says what it covers: an OK for sending a message (its text says send, and nothing
-        // in it pays, buys, deletes or installs) isn't spent on a Pay, Buy or Delete button or a Settings switch that
-        // comes after (see takeApproval). An OK for anything else ("Turn on Bluetooth") covers the tap it was for
-        approvedSendOnly = routineText(summary) && saysSend(summary);
-        approvedFor = who();
-        approvedRun = McpServer.CALLER_RUN.get();
-        approvedText = summary;
+        // S8 must bind an approval to the exact action, app, receiver and text.
         if (auto) return;
-        planAt = approvedAt;
+        planAt = System.currentTimeMillis();
         plan = summary;
-        planFor = approvedFor;
-    }
-
-    /**
-     * The agent pressed Enter in a search field, which went ahead without a card: an approval still pending for the
-     * chat was not given for that, so from here it covers only what a countdown's would, a send (of the approved
-     * text, see takeApproval). The message the user approved before the agent looked up the contact still goes; a
-     * Buy or Delete button after an approved search asks.
-     */
-    static synchronized void afterSearch() {
-        if (approvedAt != 0 && java.util.Objects.equals(approvedFor, who())) approvedAuto = true;
+        planFor = who();
     }
 
     /**
@@ -434,49 +430,7 @@ final class Guard {
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */
     static synchronized void forget(String chat) {
-        if (java.util.Objects.equals(approvedFor, chat)) approvedAt = 0;
         if (java.util.Objects.equals(planFor, chat)) plan = null;
-    }
-
-    /** Use the pending approval, if any (one approval, one action). */
-    static synchronized boolean takeApproval() {
-        return takeApproval(true);
-    }
-
-    /**
-     * As above; send: the action sends something (a countdown's approval covers nothing else). Only the chat that
-     * got the approval can use it: another chat's attempt leaves it in place.
-     */
-    static synchronized boolean takeApproval(boolean send) {
-        return takeApproval(send, null);
-    }
-
-    /**
-     * As above, for an action whose content Maya knows (a reply's text, a link): the approval covers it only if
-     * the approved confirm named exactly that, so an OK for one message never sends another. Used up either way.
-     */
-    static synchronized boolean takeApproval(boolean send, String content) {
-        return takeApproval(send, content, false);
-    }
-
-    /**
-     * As above; otherRisk: the action is a risky button that doesn't send (Pay, Buy, Delete, a switch in Settings).
-     * An approval whose text was only about sending doesn't cover it, and stays for the send it was given for.
-     */
-    static synchronized boolean takeApproval(boolean send, String content, boolean otherRisk) {
-        if (otherRisk && approvedSendOnly && approvedAt != 0) return false;
-        if (approvedAt == 0 || !java.util.Objects.equals(approvedFor, who())
-                || !java.util.Objects.equals(approvedRun, McpServer.CALLER_RUN.get())) return false;
-        boolean ok = System.currentTimeMillis() - approvedAt < APPROVAL_USE_MS && (send || !approvedAuto)
-                && (content == null || approvedText != null && plain(approvedText).contains(plain(content)));
-        approvedAt = 0;
-        return ok;
-    }
-
-    /** For comparing what was approved with what's sent: case, spacing and quote styles don't matter. */
-    private static String plain(String s) {
-        return s.toLowerCase(java.util.Locale.ROOT).replaceAll("[\u201c\u201d\u201e\u00ab\u00bb\u2018\u2019\"']", "")
-                .replaceAll("\\s+", " ").trim();
     }
 
     /**
@@ -498,6 +452,13 @@ final class Guard {
         return l != null && !SEND.matcher(l.trim()).find() && !SEND_ID.matcher(l.trim()).find();
     }
 
+    /** Pure-Java check for payment, banking, wallet or crypto apps by package name or label. */
+    static boolean moneyAppName(String pkg, CharSequence label) {
+        if (pkg == null) return true;
+        if (HARD_NAME.matcher(pkg).find()) return true;
+        return label != null && HARD_NAME.matcher(label).find();
+    }
+
     /** A payment, banking or crypto app by its name (or one Maya can't tell). */
     static boolean moneyApp(android.content.Context c, CharSequence pkg) {
         if (pkg == null) return true;
@@ -506,7 +467,7 @@ final class Guard {
         try {
             android.content.pm.PackageManager pm = c.getPackageManager();
             CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(p, 0));
-            return label != null && HARD_NAME.matcher(label).find();
+            return moneyAppName(p, label);
         } catch (Exception e) {
             return false;
         }
@@ -518,29 +479,26 @@ final class Guard {
     private static final Pattern NEVER_ALLOWED = Pattern.compile(
             "(?i)(settings|permission|security|installer|vending|store|market|fdroid|droidify|obtainium|aptoide|apkpure"
                     + "|uptodown|^com\\.google\\.android\\.gms$)");
-    private static final Pattern DECISION_APP = Pattern.compile("(?i)(permission|installer)");
-    private static final Pattern SETTINGS_APP = Pattern.compile("(?i)(settings|security)");
-
     /**
-     * A tap that asks whatever its label says, in an app that isn't on Trust: anything in a permission dialog or an
-     * installer (their buttons are the decision: Allow, Install), and a switch or checkbox in Settings (accessibility
-     * services, unknown sources, a lock). The built-in words don't know "Allow" or "Install" in every language, and a
-     * switch has no word at all. Moving around in Settings stays free: headings, plain rows.
+     * A tap that asks whatever its label says: anything in a permission dialog or an installer (Allow,
+     * Install), and a switch or checkbox in Settings. Moving around in Settings stays free: headings,
+     * plain rows. {@link SafetyNet#floor} is the same decision tests run.
      */
     static boolean floor(String pkg, AccessibilityNodeInfo n) {
         if (pkg == null || n == null) return false;
-        if (DECISION_APP.matcher(pkg).find()) return true;
-        if (!SETTINGS_APP.matcher(pkg).find()) return false;
+        if (SafetyNet.decisionApp(pkg)) return SafetyNet.floor(pkg, false, false, false);
+        if (!SafetyNet.settingsApp(pkg)) return false;
         // the row this tap is in: the tapped node or the nearest clickable thing around it (not the list itself)
         AccessibilityNodeInfo row = n;
         for (int i = 0; row != null && i < 8; i++, row = row.getParent()) {
-            if (row.isCheckable()) return true; // the switch itself, or a row that is one
+            if (row.isCheckable()) return SafetyNet.floor(pkg, true, false, false);
             if (row.isClickable()) break;
-            if (row.isScrollable()) return false; // reached the list: a heading, plain text
+            if (row.isScrollable()) return SafetyNet.floor(pkg, false, false, true);
         }
         // a row with a switch inside. That also asks for a row that opens a page and has its switch beside it
         // (Wi-Fi): Maya can't tell from outside which of the two a tap on the row does, and asking is the safe side
-        return row != null && row.isClickable() && hasCheckable(row, 4);
+        boolean rowSwitch = row != null && row.isClickable() && hasCheckable(row, 4);
+        return SafetyNet.floor(pkg, false, rowSwitch, false);
     }
 
     private static boolean hasCheckable(AccessibilityNodeInfo n, int depth) {

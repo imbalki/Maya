@@ -85,6 +85,16 @@ final class CardAnswer {
         return shownId != null && shownId.equals(answeredId);
     }
 
+    /**
+     * A paired browser must send back the exact card ID (and matching text) of the card showing now, so an old browser
+     * tab showing a previous card with the same text cannot answer its replacement.
+     */
+    static boolean matchesWebAnswer(String shownId, String sentId, String shownText, String sentText) {
+        return shownId != null && !shownId.isEmpty()
+                && shownId.equals(sentId)
+                && shownText != null && shownText.equals(sentText);
+    }
+
     /** Ignore the second half of a double tap after a new card replaces the one that was tapped. */
     static boolean tapAllowed(long shownAt, long now) {
         return now >= shownAt && now - shownAt >= TAP_GUARD_MS;

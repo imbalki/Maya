@@ -156,7 +156,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         // background mode's helper, when the phone was restarted and the user asked for that (not right away: the
         // phone is still busy starting up, and Wi-Fi may not be there yet)
         main.postDelayed(() -> Background.afterRestart(this), 20_000);
-        // after an update: the earlier version's helper, still running, starts this one's (issue #79)
+        // after an update: move the pairing key out of Alpine first, then the earlier helper hands over (issue #79)
+        Linux.isolateAdb(this);
         main.postDelayed(() -> Background.afterUpdate(this), 5000);
         // the helper's answer refreshes Codex's model list
         main.postDelayed(() -> {
@@ -1256,11 +1257,46 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     }
 
     /**
+     * Maya never pays. The person pays in the store app. A hands-on question waits while they press it themselves;
+     * Maya does not press, swipe, type a PIN or submit. Their touches while it waits are not an interruption.
+     */
+    String askPayYourself(String summary) throws InterruptedException {
+        final String chat = McpServer.CALLER_CHAT.get();
+        if (Helpers.lookOnly(this, chat)) {
+            return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
+        }
+        MayaCards.next(MayaCards.Action.PAYMENT);
+        String shown = summary == null ? "" : summary.trim();
+        String question = getString(R.string.maya_pay_yourself, shown);
+        java.util.List<String> options = java.util.Arrays.asList(
+                getString(R.string.maya_pay_done), getString(R.string.maya_pay_not));
+        String answer = WebDevices.questionOnPhone(this, question, options, true, null);
+        return SafetyMode.payStopped(answer);
+    }
+
+    /**
+     * Maya could not read what is here. The person taps it. No Approve: Maya does not press.
+     */
+    String askUnseenYourself(String summary) throws InterruptedException {
+        final String chat = McpServer.CALLER_CHAT.get();
+        if (Helpers.lookOnly(this, chat)) {
+            return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
+        }
+        MayaCards.next(MayaCards.Action.UNSEEN);
+        String question = getString(R.string.maya_unseen_yourself);
+        java.util.List<String> options = java.util.Arrays.asList(getString(R.string.maya_unseen_done));
+        WebDevices.questionOnPhone(this, question, options, true, null);
+        return SafetyMode.unseenStopped();
+    }
+
+    /**
      * As above. canAuto: the card may approve itself when its chat is a notification rule's run with a countdown
      * (sending a message may; paying, buying or deleting never does). In a rule's run the card waits a minute at most
      * after its countdown, and not at all while the phone is locked: then the answer is NOT_NOW.
      */
     String askConfirm(final String summary, boolean canAuto) throws InterruptedException {
+        if (MayaCards.peek() == MayaCards.Action.PAYMENT) return askPayYourself(summary);
+        if (MayaCards.peek() == MayaCards.Action.UNSEEN) return askUnseenYourself(summary);
         final String chat = McpServer.CALLER_CHAT.get();
         // a helper only looks things up: no card for it, whatever the step
         if (Helpers.lookOnly(this, chat)) return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
@@ -1328,6 +1364,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     private String card(String text, String chat, int countdown, long waitMs, java.util.function.BooleanSupplier stale)
             throws InterruptedException {
+        if (MayaCards.peek() == MayaCards.Action.PAYMENT) {
+            return askPayYourself(text);
+        }
+        if (MayaCards.peek() == MayaCards.Action.UNSEEN) {
+            return askUnseenYourself(text);
+        }
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Boolean> answer = new AtomicReference<>();
         final AtomicReference<String> change = new AtomicReference<>();
@@ -1353,8 +1395,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String run = McpServer.CALLER_RUN.get(); // (a card never outlives the run that asks)
         final boolean phoneOnly = WebDevices.cardShown(text); // (before it shows: a paired browser never sees it)
         final String cardId = CardAnswer.newCardId();
-        main.post(() -> bubble.askConfirm(cardId, text, chat, countdown, cb, key, from));
-        Triggers.approvalShown(this, cardId, chat, text, countdown, true, null);
+        final MayaCards.Action action = MayaCards.takeNext();
+        final int cd = VoiceAnswers.countdownMayApprove(action, countdown, Triggers.ruleRun(chat)) ? countdown : 0;
+        main.post(() -> bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action));
+        Triggers.approvalShown(this, cardId, chat, text, cd,
+                VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), null, from, action);
         cardsOpen(chat, 1);
         String ended = null;
         try {
@@ -1435,8 +1480,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
         final String cardId = CardAnswer.newCardId();
-        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from));
-        Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options);
+        final MayaCards.Action action = MayaCards.takeNext();
+        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action));
+        Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options, from, action);
         cardsOpen(chat, 1);
         boolean answered;
         try {

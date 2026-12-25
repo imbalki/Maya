@@ -6,6 +6,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -245,28 +246,68 @@ final class BrowserTools {
                     + "banner or a pop-up, say), then try again.";
         }
         String[] before = Browser.page(key);
+        String pageUrl = before == null ? "" : before[0];
+        String pageTitle = before == null ? "" : before[1];
         String host = host(key);
         boolean approved = false;
-        String risky = riskyTap(t, before == null ? "" : before[0]);
+        SafetyMode.Kept approvedKept = null;
+        String risky = riskyTap(t, pageUrl);
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, t.optString("form", ""),
+                t.optBoolean("payForm"), t.optBoolean("deleteForm"));
+        if (risky != null && SafetyNet.genericSubmitSilent(label, page)) risky = null;
+        SafetyMode.Kept kept = SafetyMode.browserKept(label, t.optString("title", ""), t.optString("ids", ""),
+                pageUrl, t.optString("form", ""), t.optBoolean("submits"), t.optBoolean("payForm"),
+                t.optBoolean("deleteForm"), pageTitle);
+        kept = keepWithPage(kept, label, t.optString("ids", ""), page);
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
-        if (!allow && (Guard.listed(svc, "ask", label, null) || (Prefs.guardBuiltin(svc) && risky != null))) {
-            String name = label.isEmpty() ? risky : label;
-            String blocked = approve("Tap “" + name + "”", svc.getString(R.string.browser_card_tap, name, host),
-                    t.optString("draft", ""), Guard.sendsText(name));
+        boolean askListed = Guard.listed(svc, "ask", label, null);
+        // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
+        // Ordinary clicks still pass the person's ask list and built-in risky words (SafetyNet).
+        SafetyNet.WebDraft web = webDraftOf(t);
+        String draft = web.quotedOnCard();
+        String to = web.to;
+        boolean sendLike = Guard.sendsText(label) || ScreenDecision.isSendLike(
+                ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false));
+        boolean typed = web.countsAsTyped();
+        boolean mail = web.mail || !to.isEmpty();
+        SafetyNet.ChatAsk chat = kept != null ? SafetyNet.ChatAsk.NONE
+                : SafetyNet.chatAsk(false, web.search, mail, mail, sendLike, false, typed, typed);
+        ScreenDecision.Bound bound = boundOf(t, page, pageUrl, web.boundText());
+        if (chat != SafetyNet.ChatAsk.NONE) {
+            MayaCards.Action action = chat == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
+                    : MayaCards.Action.MESSAGE;
+            String card = web.cardSentence() != null ? web.cardSentence() : chatLine(to);
+            String blocked = approve("Send a message", card, draft, true, true, false, action);
             if (blocked != null) return blocked;
             approved = true;
+        } else if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc), askListed, risky != null)
+                || (kept == null && SafetyNet.browserOrdinaryAsk(allow, askListed, Prefs.guardBuiltin(svc),
+                risky != null))) {
+            String name = label.isEmpty() ? (risky != null ? risky : keptName(kept)) : label;
+            String card = kept == SafetyMode.Kept.UNSEEN ? ScreenDecision.UNSEEN_CARD
+                    : svc.getString(R.string.browser_card_tap, name, host);
+            String blocked = approve("Tap \u201c" + name + "\u201d", card,
+                    draft, kept == null && Guard.sendsText(name), kept != null,
+                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
+            if (blocked != null) return blocked;
+            approved = true;
+            approvedKept = kept;
         }
+        String againNow = lookAgainBrowser(key, ref, bound);
+        if (againNow != null) return againNow;
         step(key, label.isEmpty() ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, label));
         Browser.eval(key, "__maya.armClick(" + ref + ")");
         Browser.click(key, t.getDouble("x"), t.getDouble("y"));
         Thread.sleep(500);
-        String dialog = pendingDialog(key, approved), again = "";
+        String dialog = pendingDialog(key, approved, approvedKept, bound), again = "";
         if (dialog == null && lostClick(key, before)) {
             // the page re-drew under the pointer (a text box losing its focus re-renders the form), so the item never
             // got the click: once more where it is now (drawn again as a new element, it's the one with the same role
             // and label), unless it changed (disabled, busy, gone or covered)
             Browser.eval(key, "__maya.adopt(" + ref + ", " + JSONObject.quote(t.optString("role")) + ", " + JSONObject.quote(label) + ")");
+            againNow = lookAgainBrowser(key, ref, bound);
+            if (againNow != null) return againNow;
             Object o2 = Browser.eval(key, "__maya.target(" + ref + ")");
             JSONObject t2 = o2 instanceof JSONObject ? (JSONObject) o2 : null;
             if (t2 != null && !t2.optBoolean("missing") && !t2.optBoolean("disabled")
@@ -274,7 +315,7 @@ final class BrowserTools {
                 Browser.eval(key, "__maya.armClick(" + ref + ")");
                 Browser.click(key, t2.getDouble("x"), t2.getDouble("y"));
                 Thread.sleep(500);
-                dialog = pendingDialog(key, approved);
+                dialog = pendingDialog(key, approved, approvedKept, bound);
                 again = dialog == null && lostClick(key, before)
                         ? " The tap didn't reach it, twice (the page moved under it); take a browser_screenshot to see why."
                         : " (The first tap didn't reach it, as the page moved under it, so Maya tapped once more.)";
@@ -339,16 +380,75 @@ final class BrowserTools {
                 + (f.optString("label").isEmpty() ? "" : " “" + f.optString("label") + "”") + ".";
         if (!submit) return result;
         // Enter in a search box only searches; in a message box or a form sent by a risky button it sends
-        String sendLabel = f.optString("submitLabel", "");
-        boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
-        if (risky && Prefs.guardBuiltin(svc)) {
-            String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), text, true);
-            if (blocked != null) return result + " Not sent: " + blocked;
+        FieldRead read0 = fieldRead(key, ref);
+        if (read0.missing || read0.replaced) {
+            return result + " " + PAGE_CHANGED;
         }
         String[] before = Browser.page(key);
+        String pageUrl = before == null ? "" : before[0];
+        String pageTitle = before == null ? "" : before[1];
+        String sendLabel = !read0.submitLabel.isEmpty() ? read0.submitLabel : f.optString("submitLabel", "");
+        String formBits = !read0.form.isEmpty() ? read0.form : f.optString("form", "");
+        boolean payForm = read0.hasPayForm ? read0.payForm : f.optBoolean("payForm");
+        boolean deleteForm = read0.hasDeleteForm ? read0.deleteForm : f.optBoolean("deleteForm");
+        SafetyNet.WebDraft webEnter = read0.web;
+        String whole = webEnter.countsAsTyped() ? webEnter.quotedOnCard() : read0.value;
+        if (whole.isEmpty()) whole = webEnter.unread || webEnter.unknown ? webEnter.boundText() : text;
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, formBits, payForm, deleteForm);
+        SafetyMode.Kept kept = (read0.search || f.optBoolean("search")) ? null
+                : SafetyMode.browserKeptSubmit(sendLabel, formBits, pageUrl, payForm, deleteForm);
+        if (kept != null || !(read0.search || f.optBoolean("search"))) {
+            kept = keepWithPage(kept, sendLabel, !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""), page);
+        }
+        boolean risky = !(read0.search || f.optBoolean("search"))
+                && (read0.multiline || f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
+        if (risky && SafetyNet.genericSubmitSilent(sendLabel, page)) risky = false;
+        boolean approved = false;
+        SafetyMode.Kept approvedKept = null;
+        ScreenDecision.Bound bound = boundFromFieldRead(read0, page, pageUrl, sendLabel);
+        boolean allowEnter = Guard.listed(svc, "allow", sendLabel, null);
+        boolean askEnter = Guard.listed(svc, "ask", sendLabel, null);
+        boolean searchEnter = read0.search || f.optBoolean("search") || webEnter.search;
+        boolean sendLikeEnter = Guard.sendsText(sendLabel) || ScreenDecision.isSendLike(
+                ScreenDecision.control(sendLabel, !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""),
+                        "enter", false, false, true));
+        boolean composerField = ScreenDecision.namedMessage(
+                !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""),
+                !read0.label.isEmpty() ? read0.label : f.optString("label", ""))
+                || (page != null && (page.composerSend || page.hasMessageBox))
+                || webEnter.countsAsTyped();
+        boolean typedEnter = webEnter.countsAsTyped() || (!whole.isEmpty() && composerField);
+        boolean mailEnter = webEnter.mail || !(read0.to == null || read0.to.isEmpty());
+        SafetyNet.ChatAsk chatEnter = kept != null ? SafetyNet.ChatAsk.NONE
+                : SafetyNet.chatAsk(false, searchEnter, mailEnter, mailEnter, sendLikeEnter, true,
+                false, typedEnter);
+        if (chatEnter != SafetyNet.ChatAsk.NONE) {
+            MayaCards.Action action = chatEnter == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
+                    : MayaCards.Action.MESSAGE;
+            String enterCard = webEnter.cardSentence() != null ? webEnter.cardSentence() : chatLine(webEnter.to.isEmpty() ? read0.to : webEnter.to);
+            String blocked = approve("Press Enter to send", enterCard, webEnter.quotedOnCard(), true, true, false, action);
+            if (blocked != null) return result + " Not sent: " + blocked;
+            approved = true;
+        } else if (kept != null) {
+            String enterCard = kept == SafetyMode.Kept.UNSEEN ? ScreenDecision.UNSEEN_CARD
+                    : svc.getString(R.string.browser_card_enter, host(key));
+            String blocked = approve("Press Enter to " + enterWhat(kept),
+                    enterCard, whole, false, true,
+                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
+            if (blocked != null) return result + " Not sent: " + blocked;
+            approved = true;
+            approvedKept = kept;
+        } else if (SafetyNet.browserOrdinaryAsk(allowEnter, askEnter, Prefs.guardBuiltin(svc), risky)) {
+            String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), whole,
+                    true, false, false, MayaCards.Action.MESSAGE);
+            if (blocked != null) return result + " Not sent: " + blocked;
+            approved = true;
+        }
+        String againEnter = lookAgainEnter(key, ref, read0, bound);
+        if (againEnter != null) return result + " " + againEnter;
         Browser.key(key, "Enter");
         Thread.sleep(500);
-        String dialog = pendingDialog(key, risky);
+        String dialog = pendingDialog(key, approved, approvedKept, bound);
         if (dialog == null) Browser.settle(key, 10_000);
         return after(key, result + " Pressed Enter.", before) + (dialog == null ? "" : "\n" + dialog);
     }
@@ -457,17 +557,39 @@ final class BrowserTools {
         }
     }
 
+    /** One-shot chat/mail card: the receiver when known, never Always. */
+    private String chatLine(String who) {
+        if (who == null || who.trim().isEmpty() || SendRules.vague(who)) {
+            return svc.getString(R.string.maya_chat_card);
+        }
+        return svc.getString(R.string.maya_chat_card_to, who.trim());
+    }
+
     /**
-     * A risky action needs the user's OK: the agent's confirm just before, or a card now. Null when it may go ahead,
-     * otherwise the tool's answer. what: the action in English, for the agent; card: the card's line; draft: text it
-     * would send, shown on the card (may be empty).
+     * A risky action needs the user's OK: the agent's confirm just before (unless forceAsk is true, e.g. paying or
+     * deleting), or a card now. Null when it may go ahead, otherwise the tool's answer.
      */
-    private String approve(String what, String card, String draft, boolean send) throws InterruptedException {
-        if (Guard.takeApproval(send)) return null;
+    private String approve(String what, String card, String draft, boolean send, boolean forceAsk, boolean phoneOnly,
+                           MayaCards.Action action)
+            throws InterruptedException {
+        MayaCards.next(action);
         String summary = draft == null || draft.trim().isEmpty() ? card
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
+        if (action == MayaCards.Action.PAYMENT) {
+            return svc.askPayYourself(summary);
+        }
+        if (action == MayaCards.Action.UNSEEN) {
+            return svc.askUnseenYourself(summary);
+        }
+        // S8 must bind an approval to the exact action, app, receiver and text. A stored confirm
+        // is never spent here; every action that needs a card shows its own.
+        if (!forceAsk && SafetyNet.spendStoredApproval()) {
+            MayaCards.takeNext();
+            return null;
+        }
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
-        String answer = WebDevices.money(what) || WebDevices.money(summary) ? WebDevices.askOnPhone(svc, summary)
+        String answer = phoneOnly || WebDevices.money(what) || WebDevices.money(summary)
+                ? WebDevices.askOnPhone(svc, summary)
                 : svc.askConfirm(summary, false);
         if (answer.startsWith("APPROVED")) return null;
         if (answer.startsWith("CHANGES")) return "Not done: the user wants changes first. " + answer;
@@ -480,6 +602,11 @@ final class BrowserTools {
      * approved. What happened, or null for none.
      */
     private String pendingDialog(String key, boolean approved) throws Exception {
+        return pendingDialog(key, approved, null, null);
+    }
+
+    private String pendingDialog(String key, boolean approved, SafetyMode.Kept approvedKept,
+                                 ScreenDecision.Bound bound) throws Exception {
         JSONObject d = Browser.dialog(key);
         if (d == null) return null;
         String type = d.optString("type"), msg = ChatHub.clip(d.optString("message", ""), 300);
@@ -506,13 +633,501 @@ final class BrowserTools {
             Browser.answerDialog(key, false);
             return "The page asked for text in a dialog (“" + msg + "”); Maya cancelled it. Ask the user if it's needed.";
         }
-        boolean ok = approved || !RISKY_DIALOG.matcher(msg).find();
-        if (!ok) {
+        String[] nowPage = Browser.page(key);
+        String pageUrl = nowPage == null ? "" : nowPage[0];
+        String pageTitle = nowPage == null ? "" : nowPage[1];
+        ScreenDecision.Screen on = pageScreen(key, -1, pageTitle, pageUrl, "", false, false);
+        ScreenDecision.Bound fresh = bound == null ? null : boundOf(new JSONObject(), on, pageUrl, bound.draft);
+        DialogAnswer ans = dialogAnswer(msg, on, approved, approvedKept, bound, fresh);
+        if (ans.pay) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
-            String answer = WebDevices.money(msg) ? WebDevices.askOnPhone(svc, ask) : svc.askConfirm(ask, false);
+            MayaCards.next(MayaCards.Action.PAYMENT);
+            String answer = svc.askPayYourself(ask);
+            Browser.answerDialog(key, false);
+            return "The page asked “" + msg + "”: Maya cancelled it. " + answer;
+        }
+        boolean ok = ans.ok;
+        if (!ok && ans.ask) {
+            String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
+            MayaCards.next(MayaCards.ofKept(ans.kept == null ? SafetyMode.Kept.DELETE : ans.kept));
+            String answer = svc.askConfirm(ask, false);
             ok = answer.startsWith("APPROVED");
         }
         Browser.answerDialog(key, ok);
         return "The page asked “" + msg + "”: Maya answered " + (ok ? "OK" : "Cancel (the user didn't approve)") + ".";
+    }
+
+    /**
+     * What a confirm dialog should do. Any Bound change clears an earlier approval for every
+     * sensitive kind. A delete/close/erase page or dialog needs an unchanged DELETE approval;
+     * otherwise a DELETE card.
+     */
+    static final class DialogAnswer {
+        final boolean pay, ok, ask;
+        final SafetyMode.Kept kept;
+        DialogAnswer(boolean pay, boolean ok, boolean ask, SafetyMode.Kept kept) {
+            this.pay = pay;
+            this.ok = ok;
+            this.ask = ask;
+            this.kept = kept;
+        }
+    }
+
+    static DialogAnswer dialogAnswer(String msg, ScreenDecision.Screen on, boolean approved,
+                                     SafetyMode.Kept approvedKept, ScreenDecision.Bound bound,
+                                     ScreenDecision.Bound fresh) {
+        boolean changed = bound != null && fresh != null
+                && ScreenDecision.refuseIfChanged(bound, fresh, PAGE_CHANGED) != null;
+        if (changed) approved = false;
+        SafetyMode.Kept dialogKept = SafetyMode.keptDialog(msg);
+        if (ScreenDecision.paymentDialog(msg, on) || dialogKept == SafetyMode.Kept.PAY || WebDevices.money(msg)) {
+            return new DialogAnswer(true, false, false, SafetyMode.Kept.PAY);
+        }
+        if (deleteDialogContext(msg, on)) {
+            boolean inherit = approved && approvedKept == SafetyMode.Kept.DELETE && !changed;
+            if (inherit) return new DialogAnswer(false, true, false, SafetyMode.Kept.DELETE);
+            return new DialogAnswer(false, false, true, SafetyMode.Kept.DELETE);
+        }
+        boolean ok = dialogKept != null
+                ? approved && ScreenDecision.inheritDialogApproval(msg, on, approvedKept)
+                : approved || !RISKY_DIALOG.matcher(msg).find();
+        if (ok) return new DialogAnswer(false, true, false, dialogKept);
+        return new DialogAnswer(false, false, true, dialogKept);
+    }
+
+    static boolean deleteDialogContext(String msg, ScreenDecision.Screen on) {
+        if (on != null && (on.accountDelete || on.deleteSigns || on.inlineDelete)) return true;
+        if (msg != null && (ScreenDecision.deleteSigns(msg) || ScreenDecision.accountDeleteSigns(msg))) return true;
+        ScreenDecision.Control ok = ScreenDecision.control("OK", "", "button", false, false, false);
+        return on != null && ScreenDecision.deleteAsk(ok, on);
+    }
+
+    /** Tab url and title as screen facts, for dialogs that were not opened by a classified click. */
+    static ScreenDecision.Screen pageOf(String url, String title) {
+        return ScreenDecision.browserPage(title, url, "", false);
+    }
+
+    /**
+     * Page facts for a click or Enter: title, form, visible text, and whether the read was cut short.
+     * {@code ref} is the item number from browser_read, or -1 when there is no element.
+     */
+    private ScreenDecision.Screen pageScreen(String key, int ref, String pageTitle, String pageUrl, String form,
+                                             boolean payForm, boolean deleteForm) {
+        JSONObject facts = null;
+        try {
+            Object o = Browser.eval(key, "__maya.pageFacts(" + ref + ")");
+            if (o instanceof JSONObject) facts = (JSONObject) o;
+        } catch (Exception ignored) {
+        }
+        if (facts == null) {
+            return ScreenDecision.browserPage(pageTitle, pageUrl, form, payForm, deleteForm, (List<String>) null,
+                    false, true);
+        }
+        return pageFactsToScreen(pageTitle, pageUrl, form, payForm, deleteForm, facts.toString());
+    }
+
+    /**
+     * Production conversion of {@code __maya.pageFacts} JSON into a screen. Each text keeps its band.
+     * Empty output is missing: tests fail when Chrome did not return pageFacts.
+     */
+    static ScreenDecision.Screen pageFactsToScreen(String pageTitle, String pageUrl, String form,
+                                                   boolean payForm, boolean deleteForm, String factsJson) {
+        if (factsJson == null || factsJson.trim().isEmpty()) {
+            throw new IllegalStateException("pageFacts output missing");
+        }
+        List<ScreenDecision.Snippet> snips = snippetsFromFactsJson(factsJson);
+        List<ScreenDecision.EditBox> edits = editsFromFactsJson(factsJson);
+        boolean cut = jsonFlag(factsJson, "truncated");
+        boolean miss = jsonFlag(factsJson, "missing");
+        boolean unreadAnywhere = hasUnreadList(factsJson);
+        String title = jsonString(factsJson, "title");
+        if (pageTitle == null || pageTitle.isEmpty()) pageTitle = title == null ? "" : title;
+        ScreenDecision.Scene scene = ScreenDecision.sceneOf(null, 0, 0, 0, 0, edits, "", false,
+                ScreenDecision.hasMailFields(edits), false, 0);
+        return ScreenDecision.browserPageSnippets(pageTitle, pageUrl, form, payForm, deleteForm, snips, cut, miss,
+                scene, unreadAnywhere);
+    }
+
+    static List<ScreenDecision.Snippet> snippetsFromFactsJson(String json) {
+        List<ScreenDecision.Snippet> out = new ArrayList<>();
+        if (json == null) return out;
+        int key = indexOfJsonKey(json, "texts");
+        if (key < 0) return out;
+        int lb = json.indexOf('[', key);
+        if (lb < 0) return out;
+        int depth = 0;
+        for (int p = lb; p < json.length(); p++) {
+            char c = json.charAt(p);
+            if (c == '"') {
+                int end = skipJsonString(json, p);
+                if (depth == 1) {
+                    String t = unescapeJson(json.substring(p + 1, end));
+                    if (!t.isEmpty()) out.add(new ScreenDecision.Snippet(t, 0, ScreenDecision.BAND_REST));
+                }
+                p = end;
+                continue;
+            }
+            if (c == '[') depth++;
+            else if (c == ']') {
+                depth--;
+                if (depth == 0) break;
+            } else if (c == '{' && depth == 1) {
+                int end = skipJsonObject(json, p);
+                String obj = json.substring(p, end + 1);
+                String text = jsonString(obj, "text");
+                if (text == null || text.isEmpty()) text = jsonString(obj, "t");
+                String band = jsonString(obj, "band");
+                if (text != null && !text.isEmpty()) {
+                    out.add(new ScreenDecision.Snippet(text, 0, ScreenDecision.bandName(band)));
+                }
+                p = end;
+            }
+        }
+        return out;
+    }
+
+    static List<ScreenDecision.EditBox> editsFromFactsJson(String json) {
+        List<ScreenDecision.EditBox> out = new ArrayList<>();
+        if (json == null) return out;
+        int key = indexOfJsonKey(json, "edits");
+        if (key < 0) return out;
+        int lb = json.indexOf('[', key);
+        if (lb < 0) return out;
+        int depth = 0;
+        for (int p = lb; p < json.length(); p++) {
+            char c = json.charAt(p);
+            if (c == '"') {
+                p = skipJsonString(json, p);
+                continue;
+            }
+            if (c == '[') depth++;
+            else if (c == ']') {
+                depth--;
+                if (depth == 0) break;
+            } else if (c == '{' && depth == 1) {
+                int end = skipJsonObject(json, p);
+                String obj = json.substring(p, end + 1);
+                String type = jsonString(obj, "type");
+                String name = jsonString(obj, "name");
+                String id = jsonString(obj, "id");
+                String hint = jsonString(obj, "hint");
+                String value = jsonString(obj, "value");
+                String kind = ScreenDecision.editKind(value, id == null ? name : id, hint, type);
+                out.add(new ScreenDecision.EditBox(value == null ? "" : value, kind, 0, 0, 0, 0, true,
+                        type == null ? "" : type));
+                p = end;
+            }
+        }
+        return out;
+    }
+
+    private static int skipJsonObject(String json, int brace) {
+        int depth = 0;
+        for (int i = brace; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c == '"') {
+                i = skipJsonString(json, i);
+                continue;
+            }
+            if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) return i;
+            }
+        }
+        return json.length() - 1;
+    }
+
+    static boolean jsonFlag(String json, String name) {
+        String v = jsonRaw(json, name);
+        return "true".equals(v);
+    }
+
+    /** True when pageFacts reported at least one visible unreadable frame, canvas or closed shadow. */
+    static boolean hasUnreadList(String json) {
+        if (json == null) return false;
+        int k = indexOfJsonKey(json, "unread");
+        if (k < 0) return false;
+        int lb = json.indexOf('[', k);
+        if (lb < 0) return false;
+        for (int i = lb + 1; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (Character.isWhitespace(c)) continue;
+            return c != ']';
+        }
+        return false;
+    }
+
+    static String jsonString(String json, String name) {
+        String v = jsonRaw(json, name);
+        if (v == null || v.length() < 2 || v.charAt(0) != '"') return v;
+        return unescapeJson(v.substring(1, v.length() - 1));
+    }
+
+    private static String jsonRaw(String json, String name) {
+        int k = indexOfJsonKey(json, name);
+        if (k < 0) return null;
+        int colon = json.indexOf(':', k);
+        if (colon < 0) return null;
+        int i = colon + 1;
+        while (i < json.length() && Character.isWhitespace(json.charAt(i))) i++;
+        if (i >= json.length()) return null;
+        if (json.charAt(i) == '"') {
+            int end = skipJsonString(json, i);
+            return json.substring(i, end + 1);
+        }
+        int j = i;
+        while (j < json.length() && ",}]".indexOf(json.charAt(j)) < 0) j++;
+        return json.substring(i, j).trim();
+    }
+
+    private static int indexOfJsonKey(String json, String name) {
+        String needle = "\"" + name + "\"";
+        int from = 0;
+        while (from < json.length()) {
+            int i = json.indexOf(needle, from);
+            if (i < 0) return -1;
+            int after = i + needle.length();
+            while (after < json.length() && Character.isWhitespace(json.charAt(after))) after++;
+            if (after < json.length() && json.charAt(after) == ':') return i;
+            from = i + 1;
+        }
+        return -1;
+    }
+
+    private static int skipJsonString(String json, int quote) {
+        for (int i = quote + 1; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c == '\\') {
+                i++;
+                continue;
+            }
+            if (c == '"') return i;
+        }
+        return json.length() - 1;
+    }
+
+    private static String unescapeJson(String s) {
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != '\\' || i + 1 >= s.length()) {
+                b.append(c);
+                continue;
+            }
+            char n = s.charAt(++i);
+            if (n == 'n') b.append('\n');
+            else if (n == 't') b.append('\t');
+            else if (n == 'r') b.append('\r');
+            else if (n == 'u' && i + 4 < s.length()) {
+                try {
+                    b.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+                    i += 4;
+                } catch (NumberFormatException e) {
+                    b.append(n);
+                }
+            } else b.append(n);
+        }
+        return b.toString();
+    }
+
+    /** Paying and deleting from the whole page win over a label-only guess; a public post stays a public post. */
+    static SafetyMode.Kept keepWithPage(SafetyMode.Kept kept, String label, String ids, ScreenDecision.Screen page) {
+        if (kept == SafetyMode.Kept.PUBLIC_POST) return kept;
+        ScreenDecision.Control ctl = ScreenDecision.control(label == null ? "" : label, ids, "button", false, false, false);
+        if (ScreenDecision.deleteAsk(ctl, page)) return SafetyMode.Kept.DELETE;
+        ScreenDecision.Outcome o = ScreenDecision.decide(ctl, page);
+        if (o == ScreenDecision.Outcome.UNSEEN) return SafetyMode.Kept.UNSEEN;
+        if (o == ScreenDecision.Outcome.PERSON) return SafetyMode.Kept.PAY;
+        return kept;
+    }
+
+    static final String PAGE_CHANGED =
+            "Not tapped: the page changed while Maya was asking, so this tap would land on something else. "
+                    + "Call browser_read and do the step again (Maya asks again if it needs to).";
+
+    static ScreenDecision.Bound boundOf(JSONObject t, ScreenDecision.Screen page, String pageUrl, String draft) {
+        String label = t == null ? "" : t.optString("label", "");
+        String ids = t == null ? "" : t.optString("ids", "");
+        boolean enter = t != null && t.optBoolean("submits");
+        ScreenDecision.Control ctl = ScreenDecision.control(label, ids, enter ? "enter" : "button", false, false, enter);
+        String people = t == null ? "" : t.optString("to", "");
+        String d = draft == null ? "" : draft;
+        boolean shop = page != null && (page.place == ScreenDecision.Place.SHOP || page.place == ScreenDecision.Place.PAYING);
+        return ScreenDecision.boundWithText(ctl, page, ScreenDecision.buttonKey(pageUrl, label),
+                pageUrl == null ? "" : pageUrl, people, d, pageUrl == null ? "" : pageUrl, shop, true);
+    }
+
+    /**
+     * Plain snapshot of a field. Production fills it from {@code __maya.fieldRead}; tests construct
+     * it without {@code org.json.JSONObject}, whose Android stubs return null from {@code put}.
+     */
+    static final class FieldRead {
+        final boolean missing, replaced, search, payForm, deleteForm, hasPayForm, hasDeleteForm, multiline;
+        final String value, to, ids, label, form, submitLabel;
+        final SafetyNet.WebDraft web;
+
+        FieldRead(boolean missing, boolean replaced, boolean search, boolean payForm, boolean deleteForm,
+                  boolean hasPayForm, boolean hasDeleteForm, boolean multiline,
+                  String value, String to, String ids, String label, String form, String submitLabel) {
+            this(missing, replaced, search, payForm, deleteForm, hasPayForm, hasDeleteForm, multiline,
+                    value, to, ids, label, form, submitLabel, SafetyNet.WebDraft.NONE);
+        }
+
+        FieldRead(boolean missing, boolean replaced, boolean search, boolean payForm, boolean deleteForm,
+                  boolean hasPayForm, boolean hasDeleteForm, boolean multiline,
+                  String value, String to, String ids, String label, String form, String submitLabel,
+                  SafetyNet.WebDraft web) {
+            this.missing = missing;
+            this.replaced = replaced;
+            this.search = search;
+            this.payForm = payForm;
+            this.deleteForm = deleteForm;
+            this.hasPayForm = hasPayForm;
+            this.hasDeleteForm = hasDeleteForm;
+            this.multiline = multiline;
+            this.value = value == null ? "" : value;
+            this.to = to == null ? "" : to;
+            this.ids = ids == null ? "" : ids;
+            this.label = label == null ? "" : label;
+            this.form = form == null ? "" : form;
+            this.submitLabel = submitLabel == null ? "" : submitLabel;
+            this.web = web == null ? SafetyNet.WebDraft.NONE : web;
+        }
+
+        static FieldRead missing() {
+            return new FieldRead(true, false, false, false, false, false, false, false,
+                    "", "", "", "", "", "");
+        }
+
+        static FieldRead replaced() {
+            return new FieldRead(true, true, false, false, false, false, false, false,
+                    "", "", "", "", "", "");
+        }
+
+        static FieldRead of(JSONObject o) {
+            if (o == null) return missing();
+            boolean miss = o.optBoolean("missing");
+            boolean repl = o.optBoolean("replaced");
+            if (miss || repl) {
+                return new FieldRead(miss, repl, false, false, false, false, false, false,
+                        "", "", "", "", "", "");
+            }
+            return new FieldRead(false, false, o.optBoolean("search"), o.optBoolean("payForm"),
+                    o.optBoolean("deleteForm"), o.has("payForm"), o.has("deleteForm"),
+                    o.optBoolean("multiline"), o.optString("value", ""), o.optString("to", ""),
+                    o.optString("ids", ""), o.optString("label", ""), o.optString("form", ""),
+                    o.optString("submitLabel", ""), webDraftOf(o));
+        }
+    }
+
+    /**
+     * The same WebDraft BrowserTools.click and type use for the card, the bound copy, and the
+     * reread. Facts come from messageFacts in browser.js.
+     */
+    static SafetyNet.WebDraft webDraftOf(JSONObject t) {
+        if (t == null) return SafetyNet.WebDraft.NONE;
+        String message = t.optString("message", "");
+        int count = t.has("composerCount") ? t.optInt("composerCount") : (message.isEmpty() ? 0 : 1);
+        return SafetyNet.WebDraft.pick(count, message,
+                t.optBoolean("focusedIsComposer"),
+                t.optBoolean("focusedIsSearch") || t.optBoolean("search"),
+                t.optString("focusedText", ""), t.optString("to", ""),
+                t.optString("subject", ""), t.optString("body", ""),
+                t.optBoolean("mail"));
+    }
+
+    static ScreenDecision.Bound boundFromFieldRead(FieldRead read, ScreenDecision.Screen page, String pageUrl,
+                                                   String sendLabel) {
+        String label = sendLabel == null || sendLabel.isEmpty()
+                ? (read == null ? "" : read.submitLabel) : sendLabel;
+        String ids = read == null ? "" : read.ids;
+        SafetyNet.WebDraft web = read == null ? SafetyNet.WebDraft.NONE : read.web;
+        String people = !web.to.isEmpty() ? web.to : (read == null ? "" : read.to);
+        String value = web.countsAsTyped() ? web.boundText() : (read == null ? "" : read.value);
+        ScreenDecision.Control ctl = ScreenDecision.control(label, ids, "enter", false, false, true);
+        boolean shop = page != null && (page.place == ScreenDecision.Place.SHOP
+                || page.place == ScreenDecision.Place.PAYING);
+        return ScreenDecision.boundWithText(ctl, page, ScreenDecision.buttonKey(pageUrl, label),
+                pageUrl == null ? "" : pageUrl, people, value, pageUrl == null ? "" : pageUrl, shop, true);
+    }
+
+    private static FieldRead fieldRead(String key, int ref) {
+        try {
+            Object o = Browser.eval(key, "__maya.fieldRead(" + ref + ")");
+            if (o instanceof JSONObject) return FieldRead.of((JSONObject) o);
+        } catch (Exception ignored) {
+        }
+        return FieldRead.missing();
+    }
+
+    private String lookAgainBrowser(String key, int ref, ScreenDecision.Bound bound) throws Exception {
+        if (bound == null) return null;
+        if (Browser.takeTouched(key)) return PAGE_CHANGED;
+        Object o = Browser.eval(key, "__maya.target(" + ref + ")");
+        if (!(o instanceof JSONObject) || ((JSONObject) o).optBoolean("missing")) return PAGE_CHANGED;
+        JSONObject t = (JSONObject) o;
+        String[] now = Browser.page(key);
+        String pageUrl = now == null ? "" : now[0];
+        String pageTitle = now == null ? "" : now[1];
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, t.optString("form", ""),
+                t.optBoolean("payForm"), t.optBoolean("deleteForm"));
+        ScreenDecision.Bound fresh = boundOf(t, page, pageUrl, webDraftOf(t).boundText());
+        return ScreenDecision.refuseIfChanged(bound, fresh, PAGE_CHANGED);
+    }
+
+    private String lookAgainEnter(String key, int ref, FieldRead first, ScreenDecision.Bound bound) throws Exception {
+        if (bound == null) return null;
+        boolean touched = Browser.takeTouched(key);
+        FieldRead again = fieldRead(key, ref);
+        String[] now = Browser.page(key);
+        String pageUrl = now == null ? "" : now[0];
+        String pageTitle = now == null ? "" : now[1];
+        String form = !again.form.isEmpty() ? again.form : (first == null ? "" : first.form);
+        boolean payForm = again.hasPayForm ? again.payForm : first != null && first.payForm;
+        boolean deleteForm = again.hasDeleteForm ? again.deleteForm : first != null && first.deleteForm;
+        ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, form, payForm, deleteForm);
+        return refuseEnterRead(first, again, touched, page, pageUrl, bound);
+    }
+
+    /**
+     * Both sides of the Enter comparison come from non-mutating field reads. A missing or replaced
+     * field, a live-view touch, or a change of value/recipients/submit/form means Maya does not press.
+     */
+    static String refuseEnterRead(FieldRead first, FieldRead again, boolean touched,
+                                  ScreenDecision.Screen page, String pageUrl, ScreenDecision.Bound judged) {
+        if (touched) return PAGE_CHANGED;
+        if (again == null || again.missing || again.replaced) return PAGE_CHANGED;
+        if (first != null && !sameFieldRead(first, again)) return PAGE_CHANGED;
+        ScreenDecision.Bound fresh = boundFromFieldRead(again, page, pageUrl, again.submitLabel);
+        return ScreenDecision.refuseIfChanged(judged, fresh, PAGE_CHANGED);
+    }
+
+    static boolean sameFieldRead(FieldRead a, FieldRead b) {
+        if (a == null || b == null) return false;
+        if (b.missing || b.replaced) return false;
+        return a.ids.equals(b.ids) && a.label.equals(b.label) && a.form.equals(b.form)
+                && a.submitLabel.equals(b.submitLabel);
+    }
+
+    private ScreenDecision.Screen pageOf(String key) {
+        String[] p = Browser.page(key);
+        String url = p == null ? "" : p[0], title = p == null ? "" : p[1];
+        return pageScreen(key, -1, title, url, "", false, false);
+    }
+
+    private static String keptName(SafetyMode.Kept kept) {
+        if (kept == SafetyMode.Kept.PAY) return "Pay";
+        if (kept == SafetyMode.Kept.DELETE) return "Delete";
+        if (kept == SafetyMode.Kept.PUBLIC_POST) return "Post";
+        if (kept == SafetyMode.Kept.UNSEEN) return "this";
+        return "this";
+    }
+
+    private static String enterWhat(SafetyMode.Kept kept) {
+        if (kept == SafetyMode.Kept.PAY) return "pay or order";
+        if (kept == SafetyMode.Kept.DELETE) return "delete";
+        if (kept == SafetyMode.Kept.PUBLIC_POST) return "post";
+        return "continue";
     }
 }

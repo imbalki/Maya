@@ -4148,8 +4148,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         final String cardId = ask == null ? null : svc.bubble().pendingCardId();
         java.util.List<String> options = ask == null ? null : svc.bubble().pendingOptions();
         long[] countdown = ask == null ? new long[]{0, 0} : svc.bubble().countdown();
+        MayaCards.Action kind = ask == null ? null : svc.bubble().pendingAction();
         Waiting.Item waiting = ask == null ? waiting() : null; // no card now: its reply may wait in the list
-        String key = ask != null ? (cardId == null ? "" : cardId) + "\u0003" + ask + (options == null ? "" : "\u0000" + options) + (countdown[0] > 0 ? "\u0001" : "")
+        String key = ask != null ? VoiceAnswers.chatApprovalKey(cardId, ask, options, countdown[0] > 0, kind)
                 : waiting != null ? "\u0002" + waiting.at + Waiting.state(waiting) : null;
         if (key == null ? shownApproval == null : key.equals(shownApproval)) return;
         shownApproval = key;
@@ -4195,17 +4196,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         deny.setTextColor(ERR);
         deny.setBackground(rounded(this, ERR_SOFT, 12));
         Button change = button(this, getString(R.string.chat_change), false);
-        Button ok = button(this, getString(R.string.chat_approve), true);
         btns.addView(deny, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
         cp.setMarginStart(dp(this, 10));
         btns.addView(change, cp);
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
-        op.setMarginStart(dp(this, 10));
-        btns.addView(ok, op);
+        boolean offersApprove = VoiceAnswers.offersApprove(kind, VoiceAnswers.Place.CHAT);
+        if (offersApprove) {
+            Button ok = button(this, getString(R.string.chat_approve), true);
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
+            op.setMarginStart(dp(this, 10));
+            btns.addView(ok, op);
+            ok.setOnClickListener(v -> answer(cardId, true));
+        }
         card.addView(btns, full());
         deny.setOnClickListener(v -> answer(cardId, false));
-        ok.setOnClickListener(v -> answer(cardId, true));
         change.setOnClickListener(v -> askChange(card, btns, cardId));
         approval.addView(card, full());
     }

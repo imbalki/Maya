@@ -128,7 +128,7 @@ final class Tools {
                         + "market:// the Play Store). Nothing is sent or called by opening a link. For public web pages "
                         + "you only need to read, the browser_* tools work without taking over the screen. Returns "
                         + "\"Opened\"; call read_screen to see it.",
-                props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:+491234")), "url"));
+                props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:12345")), "url"));
         t.put(tool("screenshot",
                 "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs). "
                         + "The reply says how to convert image coordinates to screen pixels.",
@@ -786,9 +786,9 @@ final class Tools {
                 return text("Waited " + ms + " ms.");
             }
             case "confirm": {
-                // Maya, fewer checks while testing: no card for the agent's own question; Maya's own cards still ask
-                // before a delete, a payment, or a call, text or mail to someone (mayaGate). No approval is kept.
-                if (SafetyMode.fewerChecks() && !ruleRun()) return text(SafetyMode.AUTO_OK);
+                // The agent's own "may I?" is answered for it. Maya's cards still ask before a new contact, a public
+                // post, a payment, a delete or a phone command (mayaGate). No approval is kept.
+                if (!ruleRun()) return text(ApprovalRules.CONFIRM_AUTO);
                 final String front = frontPkg(); // (asked once: it can change, or be unknown for a moment)
                 if (front != null && "trust".equals(mode(front))) { // (never in a rule's run, see mode)
                     // no card in an app the user trusts; not counted as approval for a tap in another app
@@ -806,12 +806,14 @@ final class Tools {
                             + "passwords, security settings), is in another app or the background browser, or is one "
                             + "they set to always ask.");
                 }
+                MayaCards.next(MayaCards.Action.QUESTION);
                 String answer = ask(summary, true, summary);
-                // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
+                // kept as the plan for the smart reviewer; S8 must bind a token to the exact action
                 if (answer.startsWith("APPROVED")) Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
                 return text(answer);
             }
             case "ask": {
+                MayaCards.next(MayaCards.Action.QUESTION);
                 JSONArray o = a.optJSONArray("options");
                 java.util.List<String> options = new java.util.ArrayList<>();
                 for (int i = 0; o != null && i < o.length(); i++) {
@@ -922,30 +924,6 @@ final class Tools {
                 + "updates itself), or get Maya from F-Droid.";
     }
 
-    /**
-     * Commands that touch the screen or Maya itself: the phone tools do the first with Maya's checks (a raw touch
-     * could tap an approval card), and the second is the user's alone. A tripwire for the plain cases, not a wall:
-     * a command line can hide what it does, which is why each one goes to the user first unless they turned that off.
-     */
-    private static final java.util.regex.Pattern SHELL_NO = java.util.regex.Pattern.compile(
-            "(?:^|[\\s;&|(`])(?:/system/bin/)?(?:input|sendevent|monkey|uiautomator)(?:\\s|$)|cmd\\s+input"
-                    + "|app\\.maya\\.assistant|enabled_accessibility_services|accessibility_enabled");
-
-    /**
-     * Does a phone command of this chat ask first: the chat's own choice (its options, issue #101; a team member goes
-     * by its team's chat), else Settings → Background mode's switch.
-     */
-    private boolean shellAsk(String chat) {
-        Sessions.Session s = chat == null ? null : ChatHub.get(svc).sessions.find(chat);
-        if (s != null && !s.parent.isEmpty()) {
-            Sessions.Session p = ChatHub.get(svc).sessions.find(s.parent);
-            if (p != null) s = p;
-        }
-        if (s != null && "ask".equals(s.shellAsk)) return true;
-        if (s != null && "never".equals(s.shellAsk)) return false;
-        return Prefs.phoneShellAsk(svc);
-    }
-
     /** phone_shell (issue #22): a command line on the phone itself, through background mode's helper. */
     private String phoneShell(JSONObject a) throws Exception {
         String chat = McpServer.CALLER_CHAT.get();
@@ -961,17 +939,15 @@ final class Tools {
         }
         String cmd = a.getString("command").trim();
         if (cmd.isEmpty()) return "Give the command.";
-        if (cmd.length() > 4000) return "That command is too long (4,000 characters at most). Put a script in a file under /sdcard and run that.";
-        if (SHELL_NO.matcher(cmd).find()) {
-            return "BLOCKED: phone commands don't touch the screen or Maya itself. For taps, typing and swipes use the "
-                    + "phone tools, which ask the user where they should; Maya's own settings are the user's.";
+        if (cmd.length() > 4000) {
+            return "That command is too long (4,000 characters at most). Write a shorter command out plainly.";
         }
+        String refused = SafetyMode.shellRefusal(cmd, BuildInfo.class.getPackage().getName());
+        if (refused != null) return refused;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
-        // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
-        boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        // Maya: a command that deletes code, files or an app always asks; with fewer checks on, only those (and remote)
-        boolean ask = SafetyMode.deleteCommand(cmd) || remote || (!SafetyMode.fewerChecks() && shellAsk(chat));
-        if (ask && !Guard.takeApproval(false, cmd)) {
+        // Every phone command not refused above asks on its own card (no Always answer).
+        if (SafetyMode.shellAlwaysAsks()) {
+            MayaCards.next(MayaCards.Action.COMMAND);
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
@@ -1242,43 +1218,6 @@ final class Tools {
         return opens;
     }
 
-    /** Apps the first-use question was put for since Maya started: skipped or unanswered, it isn't put again. */
-    private static final java.util.Set<String> FIRST_ASKED = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    /**
-     * The agent is about to tap or type in an app the user has set no mode for: Maya asks, once, whether it works
-     * there on its own (Trust) or asks first (Hard), and keeps the answer as the app's setting in App permissions.
-     * Only where the choice is the user's to make and they are there to make it: a chat on "Ask" (the other two
-     * choices already say how the chat asks), not a sub-agent, a notification rule's or a scheduled task's run, not
-     * with the phone locked, and never for money apps, Settings and stores, which stay on asking (Guard.allowable).
-     * Unanswered, the app keeps its default mode.
-     */
-    private void firstUse(String pkg) throws InterruptedException {
-        if (pkg == null || !Prefs.askNewApps(svc) || Prefs.appSafety(svc, pkg) != null || FIRST_ASKED.contains(pkg)) return;
-        String chat = McpServer.CALLER_CHAT.get();
-        if (ruleRun() || Helpers.is(svc, chat) || !ChatHub.get(svc).approvalsFor(chat).isEmpty()) return;
-        if (!Guard.allowable(svc, pkg) || !launchable(pkg) || Triggers.locked(svc)) return;
-        Sessions.Session ses = chat == null ? null : ChatHub.get(svc).sessions.find(chat);
-        if (ses != null && ses.scheduledRun) return;
-        if (!FIRST_ASKED.add(pkg)) return; // another chat is asking about it right now
-        String name = pkg;
-        try {
-            android.content.pm.PackageManager pm = svc.getPackageManager();
-            name = String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
-        } catch (Exception ignored) {
-        }
-        String trust = svc.getString(R.string.first_app_trust, svc.getString(R.string.perms_mode_trust));
-        String hard = svc.getString(R.string.first_app_hard, svc.getString(R.string.perms_mode_hard));
-        // what the app would get anyway comes first
-        boolean trusted = "trust".equals(Guard.mode(svc, pkg, name));
-        CARD_SHOWN.set(true);
-        String answer = WebDevices.questionOnPhone(svc, svc.getString(R.string.first_app_question, name, svc.getString(R.string.perms_title)),
-                java.util.Arrays.asList(trusted ? trust : hard, trusted ? hard : trust), false, null);
-        if (!answer.startsWith("ANSWER: ")) return; // skipped, typed or timed out: nothing is set
-        if (answer.contains("\u201c" + trust + "\u201d")) Prefs.setAppSafety(svc, pkg, "trust");
-        else if (answer.contains("\u201c" + hard + "\u201d")) Prefs.setAppSafety(svc, pkg, "hard");
-    }
-
     private static JSONObject text(String s) throws JSONException {
         return new JSONObject().put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", s)));
     }
@@ -1301,25 +1240,24 @@ final class Tools {
         }
         if (Triggers.userAnswered(chat)) return answeredItself(n);
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
-        // like a tap on Send (in a rule's run, where Trust doesn't apply): the confirm just before covers it, or a card
-        // asks now; if the user doesn't answer in time, the reply waits in their list and the run ends
-        if (!Guard.takeApproval(true, text)) { // an approval covers this reply only if it was for this very text
-            final String forChat = chat;
-            String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
-                    () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
-            if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
-            if (answer.startsWith(MayaService.LATER)) {
-                Triggers.later(svc, chat, text, answer.substring(MayaService.LATER.length()));
-                noteInChat(chat, svc.getString(R.string.card_note_later));
-                return "Not sent yet: the user didn't answer in time, so Maya keeps your reply in their Waiting list, "
-                        + "where they'll send, change or skip it. Don't call reply_notification again; end the run and say "
-                        + "in one line that your reply is waiting for them.";
-            }
-            if (answer.startsWith("CHANGES")) return "Not sent: the user wants changes first. " + answer;
-            if (!answer.startsWith("APPROVED")) return "Not sent. " + answer;
-            String revoked = svc.controlRevoked(); // Stop while the card was up
-            if (revoked != null) return "Not sent. " + revoked;
+        // S8 must bind an approval to the exact action, app, receiver and text. Until then every
+        // reply that needs a card shows its own; a stored confirm is never spent here.
+        final String forChat = chat;
+        MayaCards.next(MayaCards.Action.MESSAGE);
+        String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
+                () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
+        if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
+        if (answer.startsWith(MayaService.LATER)) {
+            Triggers.later(svc, chat, text, answer.substring(MayaService.LATER.length()));
+            noteInChat(chat, svc.getString(R.string.card_note_later));
+            return "Not sent yet: the user didn't answer in time, so Maya keeps your reply in their Waiting list, "
+                    + "where they'll send, change or skip it. Don't call reply_notification again; end the run and say "
+                    + "in one line that your reply is waiting for them.";
         }
+        if (answer.startsWith("CHANGES")) return "Not sent: the user wants changes first. " + answer;
+        if (!answer.startsWith("APPROVED")) return "Not sent. " + answer;
+        String revoked = svc.controlRevoked(); // Stop while the card was up
+        if (revoked != null) return "Not sent. " + revoked;
         if (Triggers.userAnswered(chat)) return answeredItself(n); // they may have, while the card waited
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
         if (!Triggers.sendReply(svc, n.reply, text)) {
@@ -1976,8 +1914,10 @@ final class Tools {
 
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
-        // a rule's run works for someone else's message: a link could carry the user's data away
-        if (ruleRun() && !Guard.takeApproval(false, url)) {
+        // a rule's run works for someone else's message: a link could carry the user's data away.
+        // S8 must bind an approval to the exact action, app, receiver and text; a stored confirm
+        // is never spent here.
+        if (ruleRun()) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_open_url, url), false);
             if (!answer.startsWith("APPROVED")) return "Not opened. " + answer;
         }
@@ -1995,6 +1935,9 @@ final class Tools {
         }
         String command = a.optString("command").trim();
         if (command.isEmpty()) return "Say which command to run.";
+        String refused = SafetyMode.computerAdbRefusal(command, BuildInfo.class.getPackage().getName());
+        if (refused != null) return refused;
+        if (SafetyMode.adbShellInner(command) != null) MayaCards.next(MayaCards.Action.COMMAND);
         String answer = svc.askConfirm(svc.getString(R.string.tools_card_computer, m.name, command), false); // every one
         if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         svc.showActivity(svc.getString(R.string.activity_computer, m.name), pictureKey());
@@ -2568,12 +2511,116 @@ final class Tools {
      */
     private static String sameButton(AccessibilityNodeInfo n) {
         if (n == null) return null;
-        String label = Guard.buttonLabel(n);
-        return str(n.getPackageName()) + "|" + (label == null ? "" : label.replaceAll("\\p{Nd}+", "#"));
+        return ScreenDecision.buttonKey(str(n.getPackageName()), Guard.buttonLabel(n));
     }
 
     /** This thread's tap put a card (or a first-use question) in front of the user: the screen may have moved on. */
     private static final ThreadLocal<Boolean> CARD_SHOWN = ThreadLocal.withInitial(() -> false);
+    /** A reviewer, countdown or other wait happened: look again before pressing, even if no card showed. */
+    private static final ThreadLocal<Boolean> WAITED = ThreadLocal.withInitial(() -> false);
+    /**
+     * boundOf's walk, reused by the gate on the same control when nothing has happened in between.
+     * The last look before the press always forgets this and walks again.
+     */
+    private static final ThreadLocal<WalkReuse> WALK_REUSE = new ThreadLocal<>();
+
+    private static final class WalkReuse {
+        final AccessibilityNodeInfo node;
+        final ScreenDecision.Control ctl;
+        final boolean shop;
+        final ScreenDecision.Screen screen;
+
+        WalkReuse(AccessibilityNodeInfo node, ScreenDecision.Control ctl, boolean shop,
+                  ScreenDecision.Screen screen) {
+            this.node = node;
+            this.ctl = ctl;
+            this.shop = shop;
+            this.screen = screen;
+        }
+    }
+
+    private static void forgetWalk() {
+        WALK_REUSE.remove();
+    }
+
+    private static boolean sameControl(ScreenDecision.Control a, ScreenDecision.Control b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.words.equals(b.words) && a.id.equals(b.id) && a.type.equals(b.type)
+                && a.enter == b.enter && a.slider == b.slider && a.search == b.search;
+    }
+
+    private static final String SCREEN_CHANGED_TAP =
+            "Not tapped: the screen changed while Maya was asking, so this tap would land on something "
+                    + "else. Call read_screen and do the step again (Maya asks again if it needs to).";
+    private static final String SCREEN_CHANGED_ENTER =
+            "Not sent: the screen changed while Maya was asking. Call read_screen and do the step again.";
+    private static final String SCREEN_CHANGED_SWIPE =
+            "Not swiped: the screen changed while Maya was asking. Call read_screen and do the step again.";
+
+    private ScreenDecision.Bound boundOf(AccessibilityNodeInfo n, boolean enter) {
+        if (n == null) {
+            return ScreenDecision.Bound.of(null, null, "", "", "", "", "");
+        }
+        List<String> labels = new ArrayList<>();
+        if (!enter) addLabels(labels, n);
+        else {
+            for (CharSequence cs : new CharSequence[]{n.getHintText(), n.getContentDescription()}) {
+                if (cs != null && cs.length() > 0 && cs.length() <= 60) labels.add(cs.toString());
+            }
+        }
+        String pkg = str(n.getPackageName());
+        boolean slider = !enter && isSliderControl(n);
+        boolean lookingUp = enter && Guard.searchField(n) && !inWeb(n) && !Guard.browser(svc, pkg);
+        boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+        boolean browser = Guard.browser(svc, pkg) || inWeb(n);
+        ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp);
+        ScreenDecision.Screen scr = screenFor(n, ctl, shop);
+        String people = "", draft = "", posted = "";
+        String who = titleOnScreen();
+        String mail = singleMailTo();
+        people = mail != null && !mail.isEmpty() ? mail : (who == null ? "" : who);
+        SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
+        String d = phone.countsAsTyped() ? phone.boundText() : focusedDraft();
+        draft = d == null ? "" : d;
+        String title = windowTitle();
+        posted = title == null ? "" : title;
+        return ScreenDecision.boundWithText(ctl, scr, sameButton(n), pkg == null ? "" : pkg,
+                people, draft, posted, shop, browser);
+    }
+
+    /**
+     * Right before every press: fetch the control, people, draft, place and safety facts again and
+     * compare with the bound approval. If they changed, do not press. A slow read counts as a wait.
+     * When the aimed-at element moved, {@code xy} is updated to its new centre.
+     */
+    private String lookAgainBeforePress(AccessibilityNodeInfo n, AccessibilityNodeInfo hit, int[] xy, boolean enter,
+                                        ScreenDecision.Bound judged, String changed) throws InterruptedException {
+        if (judged == null) return null;
+        forgetWalk();
+        if (CARD_SHOWN.get()) Thread.sleep(300);
+        AccessibilityNodeInfo now;
+        if (n != null) {
+            String was = sameButton(n);
+            if (!n.refresh() || !n.isVisibleToUser() || !java.util.Objects.equals(was, sameButton(n))) return changed;
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            if (r.isEmpty()) return changed;
+            if (xy != null && xy.length >= 2) {
+                xy[0] = r.centerX();
+                xy[1] = r.centerY();
+            }
+            if (!enter && coveredBy(n, r.centerX(), r.centerY()) != null) return changed;
+            now = n;
+        } else {
+            int x = xy[0], y = xy[1];
+            now = Guard.nodeAt(windows(), x, y);
+            if (now != null && Guard.offLimits(svc, now)) now = hit;
+            if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
+        }
+        ScreenDecision.Bound fresh = boundOf(now != null ? now : hit, enter);
+        return ScreenDecision.refuseIfChanged(judged, fresh, changed);
+    }
 
     private String tap(JSONObject a, boolean longPress) throws Exception {
         AccessibilityNodeInfo n = node(a);
@@ -2584,8 +2631,14 @@ final class Tools {
             x = r.centerX();
             y = r.centerY();
             if (!n.isVisibleToUser() || r.isEmpty()) {
+                CARD_SHOWN.set(false);
+                WAITED.set(false);
+                forgetWalk();
+                ScreenDecision.Bound judged = boundOf(n, false);
                 String blocked = guard(n, n);
                 if (blocked != null) return blocked;
+                String again = lookAgainBeforePress(n, n, new int[]{x, y}, false, judged, SCREEN_CHANGED_TAP);
+                if (again != null) return again;
                 used(n.getPackageName());
                 // Off-screen or stale: fall back to an accessibility click.
                 AccessibilityNodeInfo target = clickableAncestor(n, longPress);
@@ -2605,30 +2658,24 @@ final class Tools {
                     + "there on purpose, give x and y.";
         }
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
+        String gated = gateTouch(longPress ? ScreenWalk.Kind.LONG_PRESS : ScreenWalk.Kind.TAP, x, y, x, y,
+                "Tap this");
+        if (gated != null) return gated;
+        if (n == null && hit == null) {
+            hit = Guard.nodeAt(windows(), x, y);
+            if (hit == null) return unseenHandsOn("Tap this");
+        }
         CARD_SHOWN.set(false);
+        WAITED.set(false);
+        forgetWalk();
+        ScreenDecision.Bound judged = boundOf(n != null ? n : hit, false);
         String blocked = guard(n, hit);
         if (blocked != null) return blocked;
-        // the user answered a card: what was approved must still be what's under the finger. An app that
-        // moved on meanwhile would get the tap on something else
-        if (CARD_SHOWN.get()) { // (not after a reviewer's look, which shows nothing and takes its seconds every time)
-            Thread.sleep(300); // the card's panel closes first
-            String changed = "Not tapped: the screen changed while Maya was asking, so this tap would land on something "
-                    + "else. Call read_screen and do the step again (Maya asks again if it needs to).";
-            if (n != null) { // aimed at an element: it may have moved (the keyboard closed), the tap follows it
-                String was = sameButton(n);
-                Rect r = new Rect();
-                if (!n.refresh() || !n.isVisibleToUser() || !java.util.Objects.equals(was, sameButton(n))) return changed;
-                n.getBoundsInScreen(r);
-                if (r.isEmpty()) return changed;
-                x = r.centerX();
-                y = r.centerY();
-                if (coveredBy(n, x, y) != null) return changed;
-            } else {
-                AccessibilityNodeInfo now = Guard.nodeAt(windows(), x, y);
-                if (now != null && Guard.offLimits(svc, now)) now = hit; // Maya's own panel still in the way: no verdict
-                if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
-            }
-        }
+        int[] xy = {x, y};
+        String again = lookAgainBeforePress(n, hit, xy, false, judged, SCREEN_CHANGED_TAP);
+        if (again != null) return again;
+        x = xy[0];
+        y = xy[1];
         if (n != null || hit != null) used((n != null ? n : hit).getPackageName());
         String label = Guard.buttonLabel(n != null ? n : hit);
         svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
@@ -2732,37 +2779,53 @@ final class Tools {
         AccessibilityNodeInfo target = element != null ? element : hit;
         if (target == null) return null;
         String pkg = str(target.getPackageName());
-        // Maya: calls only when asked, per-contact send cards, delete and pay always ask, fewer checks while testing
+        // Maya: calls only when asked; per-contact send cards; pay, delete and public posts always ask
         String gate = mayaGate(target, hit, pkg, false);
-        if (gate != null) return gate.isEmpty() ? null : gate;
-        firstUse(pkg);
-        String mode = mode(pkg);
-        if ("trust".equals(mode)) return null;
+        if (gate != null && !gate.isEmpty()) return gate;
+        boolean already = gate != null; // "": a card just approved this step; do not ask twice
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
-        if (!ruleRun() && Guard.listed(svc, "allow", label, pkg)) return null; // the user said: never ask for this one
         AccessibilityNodeInfo field = findFocusedInput();
         CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
-        String what = "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
-        java.util.function.Function<String, String> card = in -> tapCard(label, in); // the same, on the user's card
+        String what = "Tap “" + (label == null ? "this" : label) + "”";
+        java.util.function.Function<String, String> card = in -> tapCard(label, in);
+        // Ordinary (OTHER/NAV): still the person's ask list, Guard.floor and risky words.
+        // Smart-mode reviewer and Buddy's longer questions stay out.
+        return oldNet(target, hit, pkg, what, card, draft == null ? null : draft.toString(), already);
+    }
+
+    /**
+     * Old Buddy checks after Maya called a step ordinary. already: a card just approved this step.
+     */
+    private String oldNet(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, String what,
+                          java.util.function.Function<String, String> card, String draft, boolean already)
+            throws InterruptedException {
+        if (target == null) return null;
+        String label = Guard.buttonLabel(target);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
-        boolean ask = userAsks || Guard.floor(pkg, target) || (hit != null && Guard.floor(str(hit.getPackageName()), hit))
-                || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)));
-        // the run rule covers a button that only sends, and not one the user listed as always asking
-        boolean byRule = !userAsks && Guard.sends(svc, target)
-                && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
-        if (ask) {
-            boolean send = Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
-            // what an OK given only for sending isn't spent on: a button whose own word pays, buys, deletes… Not a
-            // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
-            // switch or a button on the user's list, which have no such word
-            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
-            return guardAction(what, card, draft == null ? null : draft.toString(), send, byRule, other);
+        boolean floorT = Guard.floor(pkg, target);
+        boolean floorH = hit != null && Guard.floor(str(hit.getPackageName()), hit);
+        boolean riskyT = Guard.riskyLabel(target) != null;
+        boolean riskyH = hit != null && Guard.riskyLabel(hit) != null;
+        WalkReuse reuse = WALK_REUSE.get();
+        ScreenDecision.Screen scr = reuse == null ? null : reuse.screen;
+        if (riskyT && SafetyNet.genericSubmitSilent(label, scr)) riskyT = false;
+        if (riskyH) {
+            String hitLabel = Guard.buttonLabel(hit);
+            if (SafetyNet.genericSubmitSilent(hitLabel != null ? hitLabel : "", scr)) riskyH = false;
         }
-        if (!"smart".equals(mode)) return null;
-        return review(what, card, target, draft == null ? null : draft.toString(),
-                () -> Guard.runRule(svc, str(target.getPackageName())));
+        boolean allowListed = Guard.listed(svc, "allow", label, pkg);
+        if (!SafetyNet.stillAsk(already, userAsks, floorT, floorH, Prefs.guardBuiltin(svc), riskyT, riskyH,
+                allowListed)) {
+            return null;
+        }
+        boolean send = Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
+        boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
+        boolean byRule = SafetyNet.ruleMaySkip(MayaCards.peek(), userAsks, floorT || floorH)
+                && Guard.sends(svc, target)
+                && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
+        return guardAction(what, card, draft, send, byRule, other);
     }
 
     /**
@@ -2787,6 +2850,7 @@ final class Tools {
         svc.runOnMain(() -> {
             if (svc.bubble() != null) svc.bubble().setStatus(svc.getString(R.string.tools_status_checking_tap), chat);
         });
+        WAITED.set(true); // the reviewer takes seconds even when it returns Allow with no card
         Reviewer.Decision d = Reviewer.review(svc, harness, cx == null ? null : cx[1], cx == null ? null : cx[2],
                 what + (app == null ? "" : " in " + app), Reviewer.screen(windows(), target));
         if ("allow".equals(d.decision)) return null;
@@ -2803,6 +2867,86 @@ final class Tools {
     private String tapCard(String label, String app) {
         if (label == null) return app == null ? svc.getString(R.string.tools_card_tap_this) : svc.getString(R.string.tools_card_tap_this_in, app);
         return app == null ? svc.getString(R.string.tools_card_tap, label) : svc.getString(R.string.tools_card_tap_in, label, app);
+    }
+
+    /** Public-post card: the tap, the text, and where it goes. No Always answer. */
+    private String postCard(String label, String app) {
+        String tap = tapCard(label, app);
+        String dest = app != null && !app.trim().isEmpty() ? app : frontName();
+        if (dest == null || dest.trim().isEmpty()) dest = titleOnScreen();
+        if (dest == null || dest.trim().isEmpty()) return svc.getString(R.string.maya_public_post_card, tap);
+        return svc.getString(R.string.maya_public_post_card_to, tap, dest);
+    }
+
+    /**
+     * One-shot message card for every app that is not SMS, WhatsApp or mail: the typed text and,
+     * when known, the receiver. No Always.
+     */
+    private String chatOnceCard(String label, String who, String draft) throws InterruptedException {
+        MayaCards.next(MayaCards.Action.MESSAGE);
+        String what = label == null || label.trim().isEmpty() ? "Send a message"
+                : "Send \u201c" + label + "\u201d";
+        boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(draft)
+                || SafetyNet.WebDraft.CANNOT_TELL.equals(draft);
+        String quoted = status ? "" : draft;
+        java.util.function.Function<String, String> line = status ? in -> draft : in -> chatOnceLine(who);
+        String r = guardAction(what, line, quoted, true, false, false);
+        return r == null ? "" : r;
+    }
+
+    private String chatOnceLine(String who) {
+        if (who == null || who.trim().isEmpty() || SendRules.vague(who)) {
+            return svc.getString(R.string.maya_chat_card);
+        }
+        return svc.getString(R.string.maya_chat_card_to, who.trim());
+    }
+
+    /** Typed text in a message box, for the one-shot chat card. */
+    private String messageDraft() {
+        String d = focusedDraft();
+        if (d != null) return d;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            String found = firstFilledMessage(root, 0);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static String firstFilledMessage(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 40 || !n.isVisibleToUser()) return null;
+        if (n.isEditable() && !n.isShowingHintText()) {
+            CharSequence t = n.getText();
+            if (t != null && t.toString().trim().length() > 0) {
+                String kind = ScreenDecision.editKind(t.toString(), n.getViewIdResourceName(),
+                        n.getHintText() == null ? "" : n.getHintText().toString(),
+                        ScreenWalk.inputTypeName(n.getInputType()));
+                if ("message".equals(kind) || "body".equals(kind)) return t.toString().trim();
+            }
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            String found = firstFilledMessage(n.getChild(i), depth + 1);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    /** Typed text in the focused field, or null. Used so a public-post card can show what will be posted. */
+    private String focusedDraft() {
+        AccessibilityNodeInfo field = findFocusedInput();
+        CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
+        if (draft == null) return null;
+        String s = draft.toString().trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    private static ApprovalRules.Kind keptKind(SafetyMode.Kept kept) {
+        if (kept == SafetyMode.Kept.PAY) return ApprovalRules.Kind.PAY;
+        if (kept == SafetyMode.Kept.DELETE) return ApprovalRules.Kind.DELETE;
+        if (kept == SafetyMode.Kept.PUBLIC_POST) return ApprovalRules.Kind.PUBLIC_POST;
+        return ApprovalRules.Kind.UNKNOWN;
     }
 
     /**
@@ -2829,16 +2973,33 @@ final class Tools {
     /** otherRisk: a risky button that doesn't send, which an approval given only for sending doesn't cover. */
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk) throws InterruptedException {
-        // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
-        if (Guard.takeApproval(send, send ? detail : null, otherRisk)) return null;
         String app = frontName();
-        if (byRule) {
-            noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
-            return null;
-        }
         String summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
                 : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
                 ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
+        // Maya never pays: no leftover approval, run rule or card Approve may press it. The person pays in the store.
+        if (MayaCards.peek() == MayaCards.Action.PAYMENT) {
+            CARD_SHOWN.set(true);
+            return svc.askPayYourself(summary);
+        }
+        if (MayaCards.peek() == MayaCards.Action.UNSEEN) {
+            CARD_SHOWN.set(true);
+            return svc.askUnseenYourself(summary);
+        }
+        // S8 must bind an approval to the exact action, app, receiver and text. A stored confirm
+        // is never spent here; every action that needs a card shows its own.
+        if (SafetyNet.spendStoredApproval()) {
+            MayaCards.takeNext();
+            return null;
+        }
+        if (byRule && SafetyNet.ruleMaySkip(MayaCards.peek(), false, false)) {
+            MayaCards.takeNext();
+            noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
+            return null;
+        }
+        if (!MayaCards.hasNext()) {
+            MayaCards.next(send ? MayaCards.Action.MESSAGE : MayaCards.Action.UNCLEAR);
+        }
         CARD_SHOWN.set(true);
         String answer = ask(summary, send, what);
         if (answer.startsWith("APPROVED")) return null;
@@ -2915,7 +3076,6 @@ final class Tools {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
                     + "with this field in highlight so they enter it themselves, then go on.";
         }
-        firstUse(str(target.getPackageName()));
         REC_NODE.set(target);
         if (!target.isFocused()) target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         String value = text;
@@ -2952,28 +3112,36 @@ final class Tools {
             java.util.function.Function<String, String> card = in -> in == null ? svc.getString(R.string.tools_card_enter)
                     : svc.getString(R.string.tools_card_enter_in, in);
             // Hard always asks; Smart lets the reviewer decide, as for a tap the rules don't catch. Not for a search
-            // field: Enter there looks something up, it sends nothing (in a money app it asks all the same)
-            boolean send = !Guard.moneyApp(svc, target.getPackageName());
+            // field: Enter there looks something up, it sends nothing (including in a money app)
+            boolean web = inWeb(target);
+            boolean lookingUp = !web && !Guard.browser(svc, target.getPackageName()) && !ruleRun()
+                    && Guard.searchField(target);
+            boolean send = !Guard.moneyApp(svc, target.getPackageName()) && !lookingUp;
             // only an app's own field in the user's own run: a web page writes its fields' ids and hints itself, a
             // browser's address bar goes anywhere, and a notification rule's run asks before every Enter
             // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
-            boolean web = inWeb(target);
-            boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun() && !web
-                    && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && Guard.searchField(target) && !Guard.browser(svc, target.getPackageName());
-            // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
-            if (search) Guard.afterSearch();
+            boolean search = lookingUp && ("hard".equals(mode) || "smart".equals(mode))
+                    && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()));
+            // a search Enter is not a send; S8 must bind any leftover approval to the exact action
             // "Routine allowed" doesn't cover Enter on a web page or in a browser: there Maya can't tell a message
             // box from a checkout form. An app the user put on the chat's own list keeps its rule
             final AccessibilityNodeInfo field = target;
             java.util.function.BooleanSupplier byRule = () -> send && !field.isPassword() && Guard.runRule(svc,
                     str(field.getPackageName()), web || Guard.browser(svc, field.getPackageName()));
-            String gate = search ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
+            CARD_SHOWN.set(false);
+            WAITED.set(false);
+            forgetWalk();
+            ScreenDecision.Bound judged = lookingUp ? null : boundOf(target, true);
+            String gate = lookingUp ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
             if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
-            String blocked = search || gate != null ? null
-                    : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean())
-                    : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
+            boolean already = gate != null; // "": a card just approved this Enter
+            String blocked = already ? null
+                    : oldNet(target, null, str(target.getPackageName()), "Press Enter to send", card, text, false);
             if (blocked != null) return result + " Not sent: " + blocked;
+            if (judged != null) {
+                String again = lookAgainBeforePress(target, target, new int[]{0, 0}, true, judged, SCREEN_CHANGED_ENTER);
+                if (again != null) return result + " " + again;
+            }
             Thread.sleep(150);
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
             if (sent) used(target.getPackageName());
@@ -3050,8 +3218,23 @@ final class Tools {
             case "left": xy = new int[]{cx - dx, cy, cx + dx, cy}; break;
             default: throw new IllegalArgumentException("direction must be up, down, left or right");
         }
-        String blocked = guardStroke(n, xy);
+        List<AccessibilityWindowInfo> ws = windows();
+        CARD_SHOWN.set(false);
+        WAITED.set(false);
+        forgetWalk();
+        AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
+        String gated = gateTouch(ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3], "Scroll this");
+        if (gated != null) return gated;
+        if (at == null) {
+            at = Guard.nodeAt(windows(), xy[0], xy[1]);
+            if (at == null) return unseenHandsOn("Scroll this");
+        }
+        ScreenDecision.Bound judged = boundOf(at, false);
+        String blocked = guardStroke(ws, n, xy);
+        if (blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
         if (blocked != null) return blocked;
+        String again = lookAgainBeforePress(at, at, new int[]{xy[0], xy[1]}, false, judged, SCREEN_CHANGED_SWIPE);
+        if (again != null) return again;
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
         p.lineTo(xy[2], xy[3]);
@@ -3069,8 +3252,30 @@ final class Tools {
         // A stroke too short to scroll anything lands as a tap, so it gets every check a tap gets
         int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
-        String blocked = tap ? guard(null, Guard.nodeAt(windows(), x1, y1)) : guardStroke(null, x1, y1, x2, y2);
+        List<AccessibilityWindowInfo> ws = windows();
+        CARD_SHOWN.set(false);
+        WAITED.set(false);
+        forgetWalk();
+        AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
+        String gated = gateTouch(tap ? ScreenWalk.Kind.TAP : ScreenWalk.Kind.SWIPE, x1, y1, x2, y2,
+                tap ? "Tap this" : "Swipe this");
+        if (gated != null) return gated;
+        if (at == null) {
+            at = Guard.nodeAt(windows(), x1, y1);
+            if (at == null) return unseenHandsOn(tap ? "Tap this" : "Swipe this");
+        }
+        ScreenDecision.Bound judged = boundOf(at, false);
+        String blocked;
+        if (tap) {
+            blocked = guard(null, at);
+        } else {
+            blocked = guardStroke(ws, null, x1, y1, x2, y2);
+            if (blocked == null) blocked = swipeGate(ws, x1, y1, x2, y2);
+        }
         if (blocked != null) return blocked;
+        String again = lookAgainBeforePress(tap ? null : at, at, new int[]{x1, y1}, false, judged,
+                tap ? SCREEN_CHANGED_TAP : SCREEN_CHANGED_SWIPE);
+        if (again != null) return again;
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
@@ -3082,16 +3287,251 @@ final class Tools {
 
     /**
      * The checks every touch gets, for a scroll or swipe (element: what it was aimed at, may be null; then the
-     * points it touches): no touching while a card waits, and never on Maya's own screens. null when it may go.
+     * points it touches): no touching while a card waits, and never on Maya's own screens (checked along the entire
+     * path, not only the endpoints). null when it may go.
      */
     private String guardStroke(AccessibilityNodeInfo element, int... xy) {
+        return guardStroke(windows(), element, xy);
+    }
+
+    private String guardStroke(List<AccessibilityWindowInfo> windows, AccessibilityNodeInfo element, int... xy) {
         if (svc.bubble() != null && svc.bubble().confirming()) {
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't touch the screen.";
         }
         boolean off = element != null && Guard.offLimits(svc, element);
-        List<AccessibilityWindowInfo> windows = windows();
-        for (int i = 0; !off && i + 1 < xy.length; i += 2) off = Guard.offLimits(svc, Guard.nodeAt(windows, xy[i], xy[i + 1]));
+        for (int i = 0; !off && i + 1 < xy.length; i += 2) {
+            if (i + 3 < xy.length) {
+                for (int[] pt : SafetyMode.sampleLine(xy[i], xy[i + 1], xy[i + 2], xy[i + 3])) {
+                    if (Guard.offLimits(svc, Guard.nodeAt(windows, pt[0], pt[1]))) {
+                        off = true;
+                        break;
+                    }
+                }
+            } else {
+                off = Guard.offLimits(svc, Guard.nodeAt(windows, xy[i], xy[i + 1]));
+            }
+        }
         return off ? ownScreen("touches") : null;
+    }
+
+    /**
+     * Every gesture goes through {@link ScreenWalk#missingOrBlank} first: no root, no node, or a large
+     * unlabeled surface. A missing node is re-read once, then UNSEEN. A shop/money swipe over a blank
+     * surface is the person's; an ordinary app's is silent.
+     */
+    private String gateTouch(ScreenWalk.Kind kind, int x, int y, int x2, int y2, String verb)
+            throws InterruptedException {
+        int[] sz = screenSize();
+        List<ScreenWalk.Win> wins = wrapWindows(windows());
+        ScreenWalk.N at = ScreenWalk.nodeAt(wins, x, y);
+        String pkg = at != null ? at.pkg() : "";
+        boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+        boolean money = Guard.moneyApp(svc, pkg);
+        ScreenWalk.Touch t = ScreenWalk.missingOrBlank(kind, wins, x, y, sz[0], sz[1], shop, money, pkg);
+        if (t != null && t.rereadThenUnseen) {
+            wins = wrapWindows(windows());
+            at = ScreenWalk.nodeAt(wins, x, y);
+            pkg = at != null ? at.pkg() : "";
+            shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+            money = Guard.moneyApp(svc, pkg);
+            t = ScreenWalk.missingOrBlank(kind, wins, x, y, sz[0], sz[1], shop, money, pkg);
+            if (t != null && t.rereadThenUnseen) return unseenHandsOn(verb);
+        }
+        if (t == null) return null;
+        if (t.outcome == ScreenDecision.Outcome.UNSEEN) return unseenHandsOn(verb);
+        if (t.outcome == ScreenDecision.Outcome.PERSON) {
+            MayaCards.next(MayaCards.Action.PAYMENT);
+            return guardAction(verb, in -> tapCard(null, in), null, false, false, true);
+        }
+        return null;
+    }
+
+    private String unseenHandsOn(String verb) throws InterruptedException {
+        MayaCards.next(MayaCards.Action.UNSEEN);
+        String r = guardAction(verb, in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
+        return r == null ? "" : r;
+    }
+
+    private int[] screenSize() {
+        try {
+            DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+            return new int[]{dm.widthPixels, dm.heightPixels};
+        } catch (Exception e) {
+            return new int[]{1080, 1920};
+        }
+    }
+
+    /**
+     * S1: inspects what sits under the start AND along the path of a swipe/drag. A "Slide to pay", "Swipe to buy",
+     * "Drag to delete", "Slide to send", or a slider inside a payment/banking app gets the same card as a tap.
+     * Ordinary swipes (feeds, carousels, maps, pull-to-refresh, archive) stay silent.
+     */
+    private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2)
+            throws InterruptedException {
+        String title = windowTitle();
+        List<AccessibilityNodeInfo> seen = new ArrayList<>();
+        Walk walk = null;
+        for (int[] pt : SafetyMode.sampleLine(x1, y1, x2, y2)) {
+            AccessibilityNodeInfo n = Guard.nodeAt(windows, pt[0], pt[1]);
+            if (n == null || seen.contains(n)) continue;
+            seen.add(n);
+            String pkg = str(n.getPackageName());
+            List<String> labels = new ArrayList<>();
+            collectControlLabels(labels, n);
+            String viewId = n.getViewIdResourceName();
+            boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+            boolean slider = sliderNode(n) || isSliderControl(n);
+            boolean browser = Guard.browser(svc, pkg) || inWeb(n);
+            ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, false, slider, false);
+            ScreenDecision.Screen scr;
+            if (ScreenDecision.needsScreen(ctl, shop, browser)) {
+                if (walk == null) walk = collectWalk(n);
+                scr = ScreenDecision.gather(title, walk.snippets, null, null, shop, false, false, ctl,
+                        walk.partMissing || walk.overtime, ScreenDecision.WALK_BUDGET_NS, browser,
+                        SendRules.messaging(pkg), pkg);
+            } else {
+                scr = ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
+            }
+            ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
+            if (payOut == ScreenDecision.Outcome.UNSEEN) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.UNSEEN);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
+                        in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
+            }
+            if (payOut == ScreenDecision.Outcome.PERSON) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.PAYMENT);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            if (ScreenDecision.deleteAsk(ctl, scr)) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.DELETE);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            if (payOut != ScreenDecision.Outcome.NAV) {
+            // 1. calls via swipe/slide
+            if (SendRules.callButton(pkg, labels, viewId)) {
+                String task = taskWords();
+                String no = SendRules.callRefusal(task);
+                if (no != null) return no;
+                String who = SendRules.dialer(pkg) ? SendRules.dialerContact(labels) : null;
+                if (who == null) who = titleOnScreen();
+                String r = contactCard(SendRules.Channel.CALL, who, task);
+                return r.isEmpty() ? null : r;
+            }
+            SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
+            boolean slide = SafetyMode.slideAction(labels);
+            SendRules.Channel ch = SendRules.channelOf(pkg);
+            // 2. public posts (stories, statuses, comments, reviews): always ask, no Always
+            if (SafetyMode.publicPostTap(labels) || kept == SafetyMode.Kept.PUBLIC_POST) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.PUBLIC_POST);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> postCard(l, in),
+                        focusedDraft(), false, false, true);
+            }
+            // 3. paying / deleting / slide-to-* actions
+            if (kept != null) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.ofKept(kept));
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            if (slide) {
+                if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
+                    String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
+                    String r = contactCard(ch, who, null);
+                    return r.isEmpty() ? null : r;
+                }
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.UNCLEAR);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            // 4. send button dragged across in SMS/WhatsApp/Mail
+            if ((ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL)
+                    && Guard.sends(svc, n)) {
+                String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
+                String r = contactCard(ch, who, null);
+                return r.isEmpty() ? null : r;
+            }
+            // 5. slider / SeekBar in a money app (cannot tell what sliding commits): the person does it
+            if (isSliderControl(n) && Guard.moneyApp(svc, pkg)) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.PAYMENT);
+                return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
+                        false, false, true);
+            }
+            }
+            String swipeLabel = Guard.buttonLabel(n);
+            if (swipeLabel == null && !labels.isEmpty()) swipeLabel = labels.get(0);
+            final String sl = swipeLabel;
+            String net = oldNet(n, n, pkg, "Swipe \u201c" + (sl == null ? "this" : sl) + "\u201d",
+                    in -> tapCard(sl, in), null, false);
+            if (net != null) return net;
+        }
+        return null;
+    }
+
+    /** True if the node or its immediate parent is a slider/SeekBar/range control, not an ordinary list. */
+    private static boolean isSliderControl(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo cur = n;
+        for (int i = 0; cur != null && i < 3; i++, cur = cur.getParent()) {
+            if (sliderNode(cur)) return true;
+            if (cur.isScrollable()) return false;
+        }
+        return false;
+    }
+
+    private static boolean sliderNode(AccessibilityNodeInfo n) {
+        return n != null && SafetyMode.sliderNode(n.getRangeInfo() != null, String.valueOf(n.getClassName()),
+                n.getViewIdResourceName());
+    }
+
+    /**
+     * Labels of the control under the finger and, if it is a thumb, of its slider track. Neighbour widgets (a Buy now
+     * or Delete in the same row) are ignored, so scrolling past them does not ask.
+     */
+    private static void collectControlLabels(List<String> out, AccessibilityNodeInfo n) {
+        addOwnLabels(out, n);
+        AccessibilityNodeInfo p = n == null ? null : n.getParent();
+        for (int up = 0; p != null && up < 2; up++, p = p.getParent()) {
+            if (sliderNode(p)) {
+                addOwnLabels(out, p);
+                break;
+            }
+            if (p.isScrollable()) break;
+        }
+    }
+
+    private static void addOwnLabels(List<String> out, AccessibilityNodeInfo n) {
+        if (n == null) return;
+        for (CharSequence cs : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) {
+                out.add(cs.toString());
+            }
+        }
+    }
+
+    private String singleMailTo() {
+        List<String> to = mailTo();
+        return to.size() == 1 ? to.get(0) : to.isEmpty() ? null : android.text.TextUtils.join(", ", to);
     }
 
     /** A finger's path that also remembers its points: the helper of background mode takes points, not a Path. */
@@ -3188,6 +3628,7 @@ final class Tools {
      * switch on in Notification rules.
      */
     private String addRule(JSONObject a) throws Exception {
+        if (!Rules.ready()) return Rules.NOT_YET;
         String chat = McpServer.CALLER_CHAT.get();
         if (chat == null) return "Only in Maya's own chats: the rule brings its notifications into the chat it was added from.";
         if (ruleRun()) return "Not available in a notification rule's run.";
@@ -3738,18 +4179,60 @@ final class Tools {
     }
 
     /**
-     * Maya's own rules for a tap (enter false) or an Enter in a field (enter true), before the upstream ones:
-     * null: carry on with the upstream rules; "": it may go ahead now (no more checks); else why it didn't happen.
+     * Maya's own rules for a tap (enter false) or an Enter in a field (enter true), before the old net:
+     * null: ordinary (OTHER/NAV) — still the person's ask list, Guard.floor and risky words;
+     * "": a card already approved this step, so do not ask twice; else why it didn't happen.
      */
     private String mayaGate(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, boolean enter)
             throws InterruptedException {
-        if (ruleRun()) return null; // a notification rule's run keeps the upstream rules (it may run with no one there)
         List<String> labels = new ArrayList<>();
         if (!enter) {
             addLabels(labels, target);
             if (hit != null && hit != target) addLabels(labels, hit);
+        } else {
+            // For Enter, inspect hint/description only (never the user's typed message body).
+            for (CharSequence cs : new CharSequence[]{target.getHintText(), target.getContentDescription()}) {
+                if (cs != null && cs.length() > 0 && cs.length() <= 60 && !labels.contains(cs.toString())) {
+                    labels.add(cs.toString());
+                }
+            }
         }
-        String viewId = enter ? null : target.getViewIdResourceName();
+        String viewId = target.getViewIdResourceName();
+        boolean slider = !enter && isSliderControl(target);
+        boolean lookingUp = enter && Guard.searchField(target) && !inWeb(target) && !Guard.browser(svc, pkg);
+        boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+        ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, enter, slider, lookingUp);
+        ScreenDecision.Screen scr = screenFor(target, ctl, shop);
+        ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
+        // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
+        // A committing control on a checkout or payment screen is the person's, never an Approve card.
+        if (payOut == ScreenDecision.Outcome.UNSEEN) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            MayaCards.next(MayaCards.Action.UNSEEN);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l)
+                    + "\u201d", in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
+            return r == null ? "" : r;
+        }
+        if (payOut == ScreenDecision.Outcome.PERSON) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            MayaCards.next(MayaCards.Action.PAYMENT);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    in -> tapCard(l, in), null, false, false, true);
+            return r == null ? "" : r;
+        }
+        if (ScreenDecision.deleteAsk(ctl, scr)) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            MayaCards.next(MayaCards.Action.DELETE);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    in -> tapCard(l, in), null, false, false, true);
+            return r == null ? "" : r;
+        }
         // 1. calls: never in a task that doesn't ask for one; else the contact's card
         if (!enter && (SendRules.callButton(pkg, labels, viewId) || SendRules.dialerTapMayCall(pkg, labels, target.isEditable()))) {
             String task = taskWords();
@@ -3759,34 +4242,353 @@ final class Tools {
             if (who == null) who = titleOnScreen();
             return contactCard(SendRules.Channel.CALL, who, task);
         }
-        // 2. a text, a WhatsApp message or a mail to a person: the contact's card
+        // 2. public posts (stories, statuses, comments, reviews): always ask, show text and destination, no Always
+        if (!enter && SafetyMode.publicPostTap(labels)) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            MayaCards.next(MayaCards.Action.PUBLIC_POST);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    in -> postCard(l, in), focusedDraft(), false, false, true);
+            return r == null ? "" : r;
+        }
+        // 3. a text, a WhatsApp message or a mail to a person: the contact's card.
+        // Every other app (on the chat list or not): Send or Enter that sends beside typed
+        // text is a one-shot card with the draft and receiver, no Always.
         SendRules.Channel ch = SendRules.channelOf(pkg);
+        boolean sendLike = ScreenDecision.isSendLike(ctl)
+                || (!enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))));
+        boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox || scr.composerDecided);
+        SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
+        String draft = phone.countsAsTyped() ? (phone.unread ? phone.boundText() : phone.quotedOnCard())
+                : (typedComposer ? messageDraft() : null);
+        boolean filled = (draft != null && !draft.isEmpty()) || phone.unread;
         if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
             boolean send = enter ? ch != SendRules.Channel.MAIL // (Enter in a mail's field adds a line or a recipient)
                     : Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
             if (send) {
-                String who;
-                if (ch == SendRules.Channel.MAIL) {
-                    List<String> to = mailTo();
-                    who = to.size() == 1 ? to.get(0) : to.isEmpty() ? null : android.text.TextUtils.join(", ", to);
-                } else who = titleOnScreen();
+                String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
                 return contactCard(ch, who, null);
             }
         }
-        // 3. deleting and paying: the usual card, in every app and mode (ApprovalRules: always ask)
-        SafetyMode.Kept kept = enter ? null : SafetyMode.keptTap(labels, pkg);
-        if (kept != null && ApprovalRules.decide(kept == SafetyMode.Kept.PAY ? ApprovalRules.Kind.PAY
-                : ApprovalRules.Kind.DELETE, SafetyMode.fewerChecks(), null, false) == ApprovalRules.Step.ASK) {
+        SafetyNet.ChatAsk chat = SafetyNet.chatAsk(SafetyNet.mayaApp(pkg), lookingUp,
+                SafetyNet.contactChannel(ch), ch == SendRules.Channel.MAIL, sendLike, enter,
+                !enter && filled && isBesideFilledMessageBox(target, hit), filled && typedComposer);
+        if (chat == SafetyNet.ChatAsk.ONCE) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            return chatOnceCard(label, titleOnScreen(), draft);
+        }
+        // 4. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
+        SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
+        boolean slide = !enter && SafetyMode.slideAction(labels);
+        if (kept != null || slide) {
+            ApprovalRules.Kind k = kept == null ? ApprovalRules.Kind.UNKNOWN : keptKind(kept);
+            if (ApprovalRules.decide(k, null, false) == ApprovalRules.Step.ASK) {
+                String label = Guard.buttonLabel(target);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.of(k, ch));
+                String keptDraft = k == ApprovalRules.Kind.PUBLIC_POST ? focusedDraft() : null;
+                String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                        k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in),
+                        keptDraft, false, false, true);
+                return r == null ? "" : r;
+            }
+        }
+        // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
+        if (payOut == ScreenDecision.Outcome.NAV) return null;
+        boolean moneyApp = Guard.moneyApp(svc, pkg);
+        boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
+        boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
+        boolean checkout = checkoutContext(target, hit);
+        ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
+                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer);
+        if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
+            return contactCard(ch, titleOnScreen(), null);
+        }
+        if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            return chatOnceCard(label, titleOnScreen(), draft);
+        }
+        ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
+        if (step == ApprovalRules.Step.ASK) {
+            // Approve on an unclear card must never release a control on a checkout or payment screen.
+            if ((checkout || moneyApp) && ScreenDecision.canCommit(ctl)
+                    && kind != ApprovalRules.Kind.PUBLIC_POST && kind != ApprovalRules.Kind.SEND) {
+                String label = Guard.buttonLabel(target);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.PAYMENT);
+                String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l)
+                        + "\u201d", in -> tapCard(l, in), null, false, false, true);
+                return r == null ? "" : r;
+            }
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
-            String r = guardAction("Tap \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
-                    false, false, true);
+            MayaCards.next(MayaCards.of(kind, ch));
+            String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST || kind == ApprovalRules.Kind.UNKNOWN
+                    ? focusedDraft() : null;
+            String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                    kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in),
+                    askDraft, false, false, true);
             return r == null ? "" : r;
         }
-        // 4. anything else: no card while fewer checks are on, else the per-app (Advanced) rules (ApprovalRules)
-        return ApprovalRules.decide(ApprovalRules.Kind.OTHER, SafetyMode.fewerChecks(), null, false)
-                == ApprovalRules.Step.GO ? "" : null;
+        return null; // ordinary: ask list, floor, risky words still run
+    }
+
+    /**
+     * Screen facts for a tap. Ordinary Play / Settings / Add to cart skip the walk. A commit, pay or
+     * delete tap reads dialogs, the control's neighbourhood and the bottom first. A cut-short read is
+     * recorded (limit, time, or a window that returned nothing).
+     */
+    private ScreenDecision.Screen screenFor(AccessibilityNodeInfo target, ScreenDecision.Control ctl, boolean shop) {
+        String title = windowTitle();
+        String pkg = target == null ? null : str(target.getPackageName());
+        boolean browser = Guard.browser(svc, pkg) || (target != null && inWeb(target));
+        if (!ScreenDecision.needsScreen(ctl, shop, browser)) {
+            return ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
+        }
+        WalkReuse reuse = WALK_REUSE.get();
+        if (reuse != null && reuse.node == target && reuse.shop == shop && sameControl(reuse.ctl, ctl)) {
+            return reuse.screen;
+        }
+        Walk w = collectWalk(target);
+        long left = w.overtime ? -1L
+                : (w.deadlineNs > 0 ? Math.max(1L, w.deadlineNs - System.nanoTime()) : ScreenDecision.WALK_BUDGET_NS);
+        Rect control = new Rect();
+        if (target != null) target.getBoundsInScreen(control);
+        int screenH = 0, screenW = 0;
+        try {
+            screenH = svc.getResources().getDisplayMetrics().heightPixels;
+            screenW = svc.getResources().getDisplayMetrics().widthPixels;
+        } catch (Exception ignored) {
+        }
+        String container = inlineContainerText(target, screenW, screenH);
+        boolean containerOk = container != null && !container.isEmpty();
+        boolean mail = ScreenDecision.hasMailFields(w.edits);
+        boolean messaging = SendRules.messaging(pkg);
+        int usableH = ScreenDecision.usableScreenH(screenH, ScreenWalk.imeTop(wrapWindows(windows()), screenH));
+        ScreenDecision.Scene scene = ScreenDecision.sceneOf(ctl, control.left, control.top, control.right,
+                control.bottom, w.edits, containerOk ? container : "", containerOk, mail, messaging, usableH);
+        ScreenDecision.Screen scr = ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
+                w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg), pkg, scene);
+        WALK_REUSE.set(new WalkReuse(target, ctl, shop, scr));
+        return scr;
+    }
+
+    private static final class Walk {
+        final List<ScreenDecision.Snippet> snippets = new ArrayList<>();
+        final List<ScreenDecision.EditBox> edits = new ArrayList<>();
+        boolean partMissing;
+        boolean overtime;
+        int visits;
+        long deadlineNs;
+    }
+
+    private Walk collectWalk(AccessibilityNodeInfo around) {
+        return collectWalk(around, System.nanoTime() + ScreenDecision.WALK_BUDGET_NS);
+    }
+
+    private Walk collectWalk(AccessibilityNodeInfo around, long deadlineNs) {
+        int screenH = 0, screenW = 0;
+        try {
+            screenH = svc.getResources().getDisplayMetrics().heightPixels;
+            screenW = svc.getResources().getDisplayMetrics().widthPixels;
+        } catch (Exception ignored) {
+        }
+        ScreenWalk.Walk sw = ScreenWalk.collect(wrapWindows(windows()),
+                around == null ? null : new A11yN(around), screenW, screenH, deadlineNs);
+        Walk w = new Walk();
+        w.snippets.addAll(sw.snippets);
+        w.edits.addAll(sw.edits);
+        w.partMissing = sw.partMissing;
+        w.overtime = sw.overtime;
+        w.visits = sw.visits;
+        w.deadlineNs = sw.deadlineNs;
+        if (w.overtime) WAITED.set(true);
+        return w;
+    }
+
+    /**
+     * Nearest ancestor that holds the control and some text, but not a scrolling list or the whole window.
+     * Same climb as {@link ScreenWalk#containerText}.
+     */
+    private String inlineContainerText(AccessibilityNodeInfo target, int screenW, int screenH) {
+        if (target == null) return "";
+        return ScreenWalk.containerText(new A11yN(target), screenW, screenH);
+    }
+
+    private List<ScreenWalk.Win> wrapWindows(List<AccessibilityWindowInfo> wins) {
+        List<ScreenWalk.Win> out = new ArrayList<>();
+        if (wins == null) return out;
+        for (int i = 0; i < wins.size(); i++) {
+            AccessibilityWindowInfo w = wins.get(i);
+            if (w == null) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            Rect r = new Rect();
+            w.getBoundsInScreen(r);
+            String pkg = root == null ? "" : str(root.getPackageName());
+            out.add(new ScreenWalk.Win(w.getType(), w.getLayer(), pkg, root == null ? null : new A11yN(root),
+                    r.left, r.top, r.right, r.bottom, w.isFocused(), w.isActive()));
+        }
+        return out;
+    }
+
+    /** Accessibility node as {@link ScreenWalk.N} so the phone walk is the same as the tests. */
+    private static final class A11yN implements ScreenWalk.N {
+        final AccessibilityNodeInfo n;
+
+        A11yN(AccessibilityNodeInfo n) {
+            this.n = n;
+        }
+
+        @Override public String words() {
+            CharSequence t = n.getText();
+            return t == null ? "" : t.toString();
+        }
+
+        @Override public String desc() {
+            CharSequence d = n.getContentDescription();
+            return d == null ? "" : d.toString();
+        }
+
+        @Override public String hint() {
+            CharSequence h = n.getHintText();
+            return h == null ? "" : h.toString();
+        }
+
+        @Override public String viewId() {
+            String id = n.getViewIdResourceName();
+            return id == null ? "" : id;
+        }
+
+        @Override public String pkg() {
+            CharSequence p = n.getPackageName();
+            return p == null ? "" : p.toString();
+        }
+
+        @Override public String inputType() {
+            return ScreenWalk.inputTypeName(n.getInputType());
+        }
+
+        @Override public String className() {
+            CharSequence c = n.getClassName();
+            return c == null ? "" : c.toString();
+        }
+
+        @Override public boolean clickable() { return n.isClickable(); }
+        @Override public boolean editable() { return n.isEditable(); }
+        @Override public boolean scrollable() { return n.isScrollable(); }
+        @Override public boolean visible() { return n.isVisibleToUser(); }
+        @Override public boolean dialog() { return false; }
+
+        @Override public int l() {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            return r.left;
+        }
+
+        @Override public int t() {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            return r.top;
+        }
+
+        @Override public int r() {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            return r.right;
+        }
+
+        @Override public int b() {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            return r.bottom;
+        }
+
+        @Override public int childCount() { return n.getChildCount(); }
+
+        @Override public ScreenWalk.N child(int i) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            return c == null ? null : new A11yN(c);
+        }
+
+        @Override public ScreenWalk.N parent() {
+            AccessibilityNodeInfo p = n.getParent();
+            return p == null ? null : new A11yN(p);
+        }
+
+        @Override public boolean sameAs(ScreenWalk.N other) {
+            if (other == this) return true;
+            if (!(other instanceof A11yN)) return false;
+            AccessibilityNodeInfo b = ((A11yN) other).n;
+            if (n == null || b == null) return n == b;
+            return n.equals(b);
+        }
+    }
+
+    /** The front application's window title, else the conversation title on screen. */
+    private String windowTitle() {
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            CharSequence t = w.getTitle();
+            if (t != null && t.length() > 0) {
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root != null && Guard.isMaya(root)) continue;
+                return t.toString();
+            }
+        }
+        return titleOnScreen();
+    }
+
+    /** Checkout / payment screen from this control or a close ancestor (id or title), not a full extra screen walk. */
+    private static boolean checkoutContext(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
+        AccessibilityNodeInfo cur = hit != null ? hit : target;
+        for (int i = 0; cur != null && i < 8; i++, cur = cur.getParent()) {
+            String title = null;
+            CharSequence t = cur.getText(), d = cur.getContentDescription();
+            if (t != null && t.length() > 0 && t.length() <= 60) title = t.toString();
+            else if (d != null && d.length() > 0 && d.length() <= 60) title = d.toString();
+            if (ApprovalRules.checkoutContext(cur.getViewIdResourceName(), title)) return true;
+        }
+        return false;
+    }
+
+    /** True if the target/hit sits beside a non-empty, non-hint editable message box in the current app window. */
+    private boolean isBesideFilledMessageBox(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
+        Rect tr = new Rect();
+        (hit != null ? hit : target).getBoundsInScreen(tr);
+        if (tr.isEmpty()) target.getBoundsInScreen(tr);
+        if (tr.isEmpty()) return false;
+        List<Rect> filledBoxes = new ArrayList<>();
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            collectFilledEditableBounds(root, filledBoxes, 0);
+        }
+        for (Rect br : filledBoxes) {
+            if (ApprovalRules.isBeside(br.left, br.top, br.right, br.bottom, tr.left, tr.top, tr.right, tr.bottom)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void collectFilledEditableBounds(AccessibilityNodeInfo n, List<Rect> out, int depth) {
+        if (n == null || depth > 40 || out.size() > 20 || !n.isVisibleToUser()) return;
+        if (n.isEditable() && !n.isShowingHintText()) {
+            CharSequence t = n.getText();
+            if (t != null && t.toString().trim().length() > 0) {
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                if (!r.isEmpty()) out.add(r);
+            }
+        }
+        for (int i = 0; i < n.getChildCount(); i++) collectFilledEditableBounds(n.getChild(i), out, depth + 1);
     }
 
     private static void addLabels(List<String> out, AccessibilityNodeInfo n) {
@@ -3824,15 +4626,13 @@ final class Tools {
             boolean counts = saved == SendRules.Choice.ALWAYS && SendRules.alwaysCounts(ch, task == null
                     && ch == SendRules.Channel.CALL ? taskWords() : task, who);
             ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL
-                    : ApprovalRules.Kind.SEND, SafetyMode.fewerChecks(), saved, counts);
+                    : ApprovalRules.Kind.SEND, saved, counts);
             if (step == ApprovalRules.Step.REFUSE) {
                 return "BLOCKED by Maya: the user said never to send a " + what + " to " + who + " (Settings keeps that "
                         + "answer). Nothing was sent. Don't try another way; tell the user.";
             }
             if (step == ApprovalRules.Step.GO) return "";
         }
-        // with the upstream rules on (fewer checks off), the agent's confirm the user just approved covers this send
-        if (!SafetyMode.fewerChecks() && Guard.takeApproval(true)) return "";
         String q = vague ? svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_unknown_call
                 : R.string.maya_contact_card_unknown_send)
                 : svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_call : ch == SendRules.Channel.SMS
@@ -3846,6 +4646,8 @@ final class Tools {
                     : SendRules.NEVER.equals(o) ? svc.getString(R.string.maya_contact_never) : svc.getString(R.string.maya_contact_dont));
         }
         CARD_SHOWN.set(true);
+        MayaCards.next(ch == SendRules.Channel.CALL ? MayaCards.Action.CALL
+                : ch == SendRules.Channel.MAIL ? MayaCards.Action.MAIL : MayaCards.Action.MESSAGE);
         MayaService.QuestionAnswer first = svc.askQuestionWithOrigin(q, shown, false, null);
         String answer = first.text;
         String picked = SendRules.picked(answer);
@@ -3866,6 +4668,8 @@ final class Tools {
                         : ApprovalRules.JUST_THIS_TIME.equals(o) ? svc.getString(R.string.maya_always_confirm_once)
                         : svc.getString(R.string.maya_always_confirm_dont));
             }
+            MayaCards.next(ch == SendRules.Channel.CALL ? MayaCards.Action.CALL
+                    : ch == SendRules.Channel.MAIL ? MayaCards.Action.MAIL : MayaCards.Action.MESSAGE);
             MayaService.QuestionAnswer second = svc.askQuestionWithOrigin(c2, shown2, false, null);
             String answer2 = second.text;
             String picked2 = SendRules.picked(answer2);

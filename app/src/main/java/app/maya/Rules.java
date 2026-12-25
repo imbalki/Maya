@@ -14,6 +14,17 @@ import java.util.Locale;
  * from someone or with some words in it, the rule's instruction goes to an agent (see {@link Triggers}).
  */
 final class Rules {
+    /**
+     * One gate until S8. While this is false no rule runs, counts down or adds itself, whatever {@code rules_on} or a
+     * saved rule says. Saved rules stay on the phone.
+     */
+    static final boolean READY = false;
+    static final String NOT_YET = "Notification rules are not available yet.";
+
+    static boolean ready() {
+        return READY;
+    }
+
     /** Countdown lengths the editor offers, in seconds. */
     static final int[] SECONDS = {10, 30, 60, 300};
     /** Hourly limits the editor offers (runs for one conversation); 0 is no limit. */

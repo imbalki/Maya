@@ -56,9 +56,11 @@ public class RulesActivity extends Screen {
         String edit = getIntent().getStringExtra("edit");
         if (edit != null) {
             Rules.Rule r = edit.isEmpty() ? null : Rules.find(this, edit);
-            isNew = r == null;
-            draft = r == null ? new Rules.Rule() : r;
-            if (isNew) draft.backend = Account.of(Prefs.backend(this)).runsRules() ? Prefs.backend(this) : "claude";
+            if (r != null || Rules.ready()) {
+                isNew = r == null;
+                draft = r == null ? new Rules.Rule() : r;
+                if (isNew) draft.backend = Account.of(Prefs.backend(this)).runsRules() ? Prefs.backend(this) : "claude";
+            }
         }
         LinearLayout root = column(this);
         root.setBackgroundColor(BG);
@@ -108,6 +110,15 @@ public class RulesActivity extends Screen {
 
     private void renderList() {
         body.removeAllViews();
+        if (!Rules.ready()) {
+            body.addView(text(this, getString(R.string.rules_not_yet), 13, MUTED), full());
+            List<Rules.Rule> saved = Rules.all(this);
+            if (!saved.isEmpty()) {
+                body.addView(label(getString(R.string.rules_section)), gap(12));
+                for (Rules.Rule r : saved) body.addView(ruleRow(r), full());
+            }
+            return;
+        }
         body.addView(text(this, getString(R.string.rules_intro), 13, MUTED), full());
 
         if (!NotificationWatcher.enabled(this)) {
