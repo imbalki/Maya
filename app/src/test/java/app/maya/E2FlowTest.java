@@ -2473,4 +2473,258 @@ public class E2FlowTest {
         assertEquals(expectBackend, current[0][0]);
         assertEquals(expectModel, current[0][1]);
     }
+
+    @Test
+    public void lateFailedSaveAfterCheckEndedLaunchAndRemovalAndRecoveryOnGoodSave() {
+        final SavedList saved = new SavedList();
+        final List<FreeModels.SendGate.RefreshDone> cbs = new ArrayList<>();
+        final AtomicInteger reasonChanged = new AtomicInteger();
+        final List<java.util.function.Consumer<Boolean>> flushCbs = new ArrayList<>();
+        final AtomicBoolean allowLaunch = new AtomicBoolean();
+        FreeModels.SendGate gate = new FreeModels.SendGate(
+                new FreeModels.SendGate.Store() {
+                    @Override public boolean chatExists(String chatId) { return true; }
+                    @Override public String backendOf(String chatId) { return "opencode"; }
+                    @Override public List<FreeModels.SavedSend> savedSends(String chatId) { return saved.copy(); }
+                    @Override public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        if (sends != null) saved.sends.addAll(sends);
+                    }
+                },
+                (chatId, token, onDone) -> cbs.add(onDone),
+                null,
+                new FreeModels.SendGate.Replay() {
+                    @Override public FreeModels.Selection resolveNow(String chatId) {
+                        return allowLaunch.get()
+                                ? new FreeModels.Selection(DEEPSEEK, false, true, false, FreeModels.StopKind.NONE, "")
+                                : new FreeModels.Selection(null, false, false, false,
+                                        FreeModels.StopKind.LIST_UNAVAILABLE, FreeModels.MSG_CHECK_TIMEOUT);
+                    }
+                    @Override public void onChecking(String chatId, String status) {}
+                    @Override public void onCheckSettled(String chatId) {}
+                    @Override public void onDrainEnd(String chatId) {}
+                    @Override public void onQueuedUserBubbleAndSave(String chatId,
+                            FreeModels.SendGate.QueuedSend item, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        saved.sends.addAll(sends);
+                    }
+                    @Override public void saveSendsAndWait(String chatId, List<FreeModels.SavedSend> sends,
+                            java.util.function.Consumer<Boolean> onDone) {
+                        saved.sends.clear();
+                        saved.sends.addAll(sends);
+                        flushCbs.add(onDone);
+                    }
+                    @Override public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) {
+                        return null;
+                    }
+                    @Override public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error, boolean offerRetry) {}
+                    @Override public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error) {}
+                    @Override public void onSavedReasonChanged(String chatId) {
+                        reasonChanged.incrementAndGet();
+                    }
+                }
+        );
+
+        // Case 1: Late failed save after the check ended with two NOT_SENT entries.
+        gate.beginCheck("c1", user("First", null, null));
+        gate.enqueue("c1", user("Second", null, null));
+        String firstId = saved.at(0).id;
+        String secondId = saved.at(1).id;
+        cbs.get(0).done(false, true);
+        assertFalse(gate.isChecking("c1"));
+        assertEquals(FreeModels.SendState.NOT_SENT, saved.at(0).state);
+        assertEquals(FreeModels.MSG_CHECK_FAILED, saved.at(0).reason);
+        assertEquals(FreeModels.MSG_CHECK_FAILED, saved.at(1).reason);
+
+        assertTrue("Late save failure must reach NOT_SENT entry", gate.onSaveFailed("c1", firstId));
+        assertFalse("Late save failure must not start a waiting step", gate.isChecking("c1"));
+        assertEquals(1, reasonChanged.get());
+        assertEquals(FreeModels.MSG_SAVE_FAILED, saved.at(0).reason);
+        assertEquals("Only the failed entry's reason may change",
+                FreeModels.MSG_CHECK_FAILED, saved.at(1).reason);
+
+        FreeModels.CardState failedCard = FreeModels.CardState.choose(
+                false, false, true, false, saved.copy(), "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_NOT_SENT, failedCard.kind);
+        assertTrue(failedCard.body.contains(FreeModels.MSG_SAVE_FAILED));
+        assertTrue(failedCard.body.contains("2 messages are waiting."));
+        assertFalse(failedCard.body.contains(FreeModels.MSG_UNSENT_KEPT));
+        assertFalse(failedCard.body.contains(FreeModels.MSG_UNSENT_KEPT_MANY));
+
+        // Case 2: A later save that succeeds with this entry in it takes the wrong sentence away.
+        assertTrue(gate.onSaveSucceeded("c1", Collections.singletonList(firstId)));
+        assertEquals(2, reasonChanged.get());
+        assertEquals(FreeModels.MSG_CHECK_FAILED, saved.at(0).reason);
+        FreeModels.CardState recoveredCard = FreeModels.CardState.choose(
+                false, false, true, false, saved.copy(), "stopped", "interrupted");
+        assertFalse(recoveredCard.body.contains(FreeModels.MSG_SAVE_FAILED));
+        assertTrue(recoveredCard.body.contains(FreeModels.MSG_UNSENT_KEPT_MANY));
+
+        // Case 2b: Prior specific reason (MSG_CHECK_TIMEOUT) is restored on later save success.
+        saved.sends.set(0, saved.at(0).notSentWith(FreeModels.MSG_CHECK_TIMEOUT));
+        assertTrue(gate.onSaveFailed("c1", firstId));
+        assertEquals(FreeModels.MSG_SAVE_FAILED, saved.at(0).reason);
+        assertTrue(gate.onSaveSucceeded("c1", Collections.singletonList(firstId)));
+        assertEquals(FreeModels.MSG_CHECK_TIMEOUT, saved.at(0).reason);
+
+        // Case 2c: When onSaveFailed aborted during checking (no prior reason), a later good save clears it.
+        saved.sends.clear();
+        gate.beginCheck("c1", user("Abort me", null, null));
+        String abortId = saved.at(0).id;
+        assertTrue(gate.onSaveFailed("c1", abortId));
+        assertEquals(FreeModels.MSG_SAVE_FAILED, saved.at(0).reason);
+        assertTrue(gate.onSaveSucceeded("c1", Collections.singletonList(abortId)));
+        assertEquals(FreeModels.MSG_CHECK_FAILED, saved.at(0).reason);
+        FreeModels.CardState clearedCard = FreeModels.CardState.choose(
+                false, false, true, false, saved.copy(), "stopped", "interrupted");
+        assertFalse(clearedCard.body.contains(FreeModels.MSG_SAVE_FAILED));
+        assertTrue(clearedCard.body.contains(FreeModels.MSG_UNSENT_KEPT));
+
+        // Case 3: Late failed save after launch started (STARTING or UNCERTAIN) changes nothing.
+        saved.sends.clear();
+        allowLaunch.set(true);
+        int changesBefore = reasonChanged.get();
+        gate.beginCheck("c1", user("Launch me", null, null));
+        String launchId = saved.at(0).id;
+        cbs.get(cbs.size() - 1).done(true, true);
+        assertEquals(FreeModels.SendState.STARTING, saved.at(0).state);
+        assertFalse("Must ignore late save failure while STARTING", gate.onSaveFailed("c1", launchId));
+        assertEquals(FreeModels.SendState.STARTING, saved.at(0).state);
+        assertEquals("", saved.at(0).reason);
+        assertEquals(changesBefore, reasonChanged.get());
+
+        // Case 4: Late failed save after entry was removed (sent/accepted) changes nothing.
+        flushCbs.get(flushCbs.size() - 1).accept(true);
+        assertEquals(0, saved.size());
+        assertFalse("Must ignore late save failure after removal", gate.onSaveFailed("c1", launchId));
+        assertEquals(0, saved.size());
+        assertEquals(changesBefore, reasonChanged.get());
+
+        // UNCERTAIN entry is also untouched by a late failed save.
+        FreeModels.SavedSend uncertain = new FreeModels.SavedSend("u1", FreeModels.SendGate.SenderKind.USER,
+                "Uncertain", null, null, null, false, null, null, true,
+                FreeModels.SendState.UNCERTAIN, FreeModels.MSG_CHECK_UNCERTAIN);
+        saved.sends.add(uncertain);
+        assertFalse(gate.onSaveFailed("c1", "u1"));
+        assertEquals(FreeModels.SendState.UNCERTAIN, saved.at(0).state);
+        assertEquals(FreeModels.MSG_CHECK_UNCERTAIN, saved.at(0).reason);
+        assertEquals(changesBefore, reasonChanged.get());
+        assertNotNull(secondId);
+    }
+
+    @Test
+    public void dontSendUncertainContinueVsOrdinaryWithAndWithoutPendingContinuation() {
+        FreeModels.ContinuationRecord contRec =
+                new FreeModels.ContinuationRecord("opencode/" + DEEPSEEK, "Edited notes", "Finish task");
+        FreeModels.SavedSend uncertainCont = new FreeModels.SavedSend("cont1",
+                FreeModels.SendGate.SenderKind.CONTINUE, "Continue", null, null, null,
+                true, null, null, true, FreeModels.SendState.UNCERTAIN,
+                FreeModels.MSG_CHECK_UNCERTAIN, contRec);
+        FreeModels.SavedSend uncertainUser = new FreeModels.SavedSend("user1",
+                FreeModels.SendGate.SenderKind.USER, "Hello", null, null, null,
+                false, null, null, true, FreeModels.SendState.UNCERTAIN,
+                FreeModels.MSG_CHECK_UNCERTAIN);
+        FreeModels.SavedSend waitingNotSent = new FreeModels.SavedSend("n1",
+                FreeModels.SendGate.SenderKind.USER, "Later", null, null, null,
+                false, null, null, true, FreeModels.SendState.NOT_SENT,
+                FreeModels.MSG_CHECK_TIMEOUT);
+
+        // 1. Continue WITH pending continuation -> clears pending continuation; card is NONE.
+        boolean hasCont = true;
+        FreeModels.SavedSend.DeclineResult r1 =
+                FreeModels.SavedSend.declineUncertain(Collections.singletonList(uncertainCont), "cont1");
+        assertTrue(r1.removed);
+        assertTrue(r1.clearPendingContinuation);
+        assertTrue(r1.kept.isEmpty());
+        hasCont = !r1.clearPendingContinuation && hasCont;
+        assertFalse(hasCont);
+        FreeModels.CardState c1 = FreeModels.CardState.choose(
+                false, false, hasCont, hasCont, r1.kept, "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.NONE, c1.kind);
+
+        // 2. Continue WITHOUT pending continuation -> removed, clearPendingContinuation=true, card is NONE.
+        FreeModels.SavedSend.DeclineResult r2 =
+                FreeModels.SavedSend.declineUncertain(Collections.singletonList(uncertainCont), "cont1");
+        assertTrue(r2.removed);
+        assertTrue(r2.clearPendingContinuation);
+        assertTrue(r2.kept.isEmpty());
+        assertEquals(FreeModels.CardState.Kind.NONE,
+                FreeModels.CardState.choose(false, false, false, false, r2.kept, "stopped", "interrupted").kind);
+
+        // 3. Ordinary message WITH pending continuation -> keeps pending continuation; STOPPED_AFTER_ACTION stays.
+        boolean hasCont3 = true;
+        FreeModels.SavedSend.DeclineResult r3 =
+                FreeModels.SavedSend.declineUncertain(Collections.singletonList(uncertainUser), "user1");
+        assertTrue(r3.removed);
+        assertFalse(r3.clearPendingContinuation);
+        assertTrue(r3.kept.isEmpty());
+        if (r3.clearPendingContinuation) hasCont3 = false;
+        assertTrue(hasCont3);
+        FreeModels.CardState c3 = FreeModels.CardState.choose(
+                false, false, hasCont3, hasCont3, r3.kept, "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.STOPPED_AFTER_ACTION, c3.kind);
+
+        // 4. Ordinary message WITHOUT pending continuation -> removed, card is NONE.
+        FreeModels.SavedSend.DeclineResult r4 =
+                FreeModels.SavedSend.declineUncertain(Collections.singletonList(uncertainUser), "user1");
+        assertTrue(r4.removed);
+        assertFalse(r4.clearPendingContinuation);
+        assertTrue(r4.kept.isEmpty());
+        assertEquals(FreeModels.CardState.Kind.NONE,
+                FreeModels.CardState.choose(false, false, false, false, r4.kept, "stopped", "interrupted").kind);
+
+        // 5. Continue with another NOT_SENT message waiting -> only Continue removed, NOT_SENT card appears next.
+        FreeModels.SavedSend.DeclineResult r5 =
+                FreeModels.SavedSend.declineUncertain(Arrays.asList(uncertainCont, waitingNotSent), "cont1");
+        assertTrue(r5.removed);
+        assertTrue(r5.clearPendingContinuation);
+        assertEquals(1, r5.kept.size());
+        assertEquals("n1", r5.kept.get(0).id);
+        assertEquals(FreeModels.CardState.Kind.RETRY_NOT_SENT,
+                FreeModels.CardState.choose(false, false, false, false, r5.kept, "stopped", "interrupted").kind);
+
+        // 6. Declining a NOT_SENT entry or unknown id changes nothing.
+        FreeModels.SavedSend.DeclineResult r6 =
+                FreeModels.SavedSend.declineUncertain(Collections.singletonList(waitingNotSent), "n1");
+        assertFalse(r6.removed);
+        assertFalse(r6.clearPendingContinuation);
+        assertEquals(1, r6.kept.size());
+    }
+
+    @Test
+    public void opencodeListGuardBeforeAndAfterReset() {
+        FreeModels.OpencodeListGuard guard = new FreeModels.OpencodeListGuard();
+        long epoch0 = guard.epoch();
+        assertTrue(guard.acceptQuick(epoch0, 5L, true));
+        assertEquals(5L, guard.lastSeq());
+        assertFalse("Before reset, lower sequence must be rejected", guard.acceptQuick(epoch0, 1L, true));
+        assertFalse("Before reset, older full ping must be rejected", guard.acceptFullPing(epoch0, 3L, true));
+
+        // Linux reinstalled with a fresh home directory: counter restarts at 1.
+        guard.reset();
+        assertEquals(0L, guard.lastSeq());
+        long epoch1 = guard.epoch();
+        assertTrue(epoch1 > epoch0);
+
+        // A delayed pre-reset answer must NOT raise lastSeq again.
+        assertFalse("Pre-reset quick answer must be ignored", guard.acceptQuick(epoch0, 42L, true));
+        assertFalse("Pre-reset full ping must be ignored", guard.acceptFullPing(epoch0, 99L, true));
+        assertEquals(0L, guard.lastSeq());
+
+        // First answer from the fresh counter is accepted.
+        assertTrue("First answer after reset must be accepted", guard.acceptQuick(epoch1, 1L, true));
+        assertEquals(1L, guard.lastSeq());
+
+        // Even after seq 1 arrives, a still-late pre-reset answer cannot raise lastSeq.
+        assertFalse(guard.acceptQuick(epoch0, 50L, true));
+        assertFalse(guard.acceptFullPing(epoch0, 50L, true));
+        assertEquals(1L, guard.lastSeq());
+
+        // Subsequent newer post-reset answers work normally.
+        assertTrue(guard.acceptFullPing(epoch1, 2L, true));
+        assertEquals(2L, guard.lastSeq());
+        assertFalse(guard.acceptQuick(epoch1, 1L, true));
+    }
 }
