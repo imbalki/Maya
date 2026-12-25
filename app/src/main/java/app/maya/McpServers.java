@@ -12,6 +12,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -95,25 +96,258 @@ final class McpServers {
         return url.startsWith("https://") || url.startsWith("http://") && Providers.isLocal(url);
     }
 
-    /** Adds or updates a server. key: null keeps the saved one, "" removes it. */
+    /**
+     * Adds or updates a server. key: null keeps the saved one, "" removes it.
+     * All or nothing: when anything throws, the key, the list in memory, Prefs and the
+     * helper file are as they were before the call. When putting that state back fails
+     * too, the thrown error says so.
+     */
     static synchronized void save(Context c, S s, String key) throws Exception {
-        if (key != null) {
-            if (key.trim().isEmpty()) Secrets.remove(c, secretName(s.id));
-            else Secrets.put(c, secretName(s.id), key.trim());
-        }
-        if (find(s.id) == null) all().add(s);
-        store(c);
+        saveWith(androidBackend(c), s, key);
     }
 
+    /** Buddy's remove still swallows store failures. Maya's screen uses {@link #removeChecked}. */
     static synchronized void remove(Context c, String id) {
-        S s = find(id);
-        if (s == null) return;
-        all().remove(s);
-        Secrets.remove(c, secretName(id));
         try {
-            store(c);
+            removeChecked(c, id);
         } catch (Exception ignored) {
         }
+    }
+
+    static synchronized void removeChecked(Context c, String id) throws Exception {
+        removeWith(androidBackend(c), id);
+    }
+
+    /** Persistence steps a save touches, so tests can fail each one (and putting it back). */
+    interface StoreBackend {
+        boolean hasKey(String name);
+        String getKey(String name);
+        void putKey(String name, String value) throws Exception;
+        void removeKey(String name) throws Exception;
+        String prefsJson();
+        void writePrefs(String json) throws Exception;
+        boolean linuxInstalled();
+        boolean helperExists();
+        String readHelper() throws Exception;
+        void writeHelper(String json) throws Exception;
+        void deleteHelper() throws Exception;
+    }
+
+    static final class RestoreFailedException extends Exception {
+        RestoreFailedException(Throwable cause) {
+            super("Could not save that change, and putting the previous state back also failed.", cause);
+        }
+    }
+
+    private static final class Snapshot {
+        final boolean wasNew;
+        final String id;
+        final String oldPrefs;
+        final boolean hadKey;
+        final String oldKey;
+        final boolean linuxInstalled;
+        final boolean helperExisted;
+        final String oldHelper;
+
+        Snapshot(boolean wasNew, String id, String oldPrefs, boolean hadKey, String oldKey,
+                 boolean linuxInstalled, boolean helperExisted, String oldHelper) {
+            this.wasNew = wasNew;
+            this.id = id;
+            this.oldPrefs = oldPrefs == null ? "[]" : oldPrefs;
+            this.hadKey = hadKey;
+            this.oldKey = oldKey;
+            this.linuxInstalled = linuxInstalled;
+            this.helperExisted = helperExisted;
+            this.oldHelper = oldHelper;
+        }
+    }
+
+    static synchronized void saveWith(StoreBackend b, S s, String key) throws Exception {
+        if (b == null || s == null) throw new Exception("missing server");
+        boolean wasNew = find(s.id) == null;
+        Snapshot snap = capture(b, s.id, wasNew);
+        try {
+            if (key != null) {
+                if (key.trim().isEmpty()) b.removeKey(secretName(s.id));
+                else b.putKey(secretName(s.id), key.trim());
+            }
+            if (wasNew) all().add(s);
+            store(b);
+        } catch (Exception e) {
+            throw finishFailed(b, snap, s, e);
+        }
+    }
+
+    static synchronized void removeWith(StoreBackend b, String id) throws Exception {
+        if (b == null || id == null) return;
+        S s = find(id);
+        if (s == null) return;
+        Snapshot snap = capture(b, id, false);
+        try {
+            all().remove(s);
+            b.removeKey(secretName(id));
+            store(b);
+        } catch (Exception e) {
+            throw finishFailed(b, snap, s, e);
+        }
+    }
+
+    /** Test-only: replace the in-memory list so JVM tests can drive save/remove. */
+    static synchronized void resetCacheForTest(List<S> servers) {
+        cache = new ArrayList<>();
+        if (servers != null) cache.addAll(servers);
+    }
+
+    private static Snapshot capture(StoreBackend b, String id, boolean wasNew) throws Exception {
+        String prefs = b.prefsJson();
+        boolean hadKey = b.hasKey(secretName(id));
+        String oldKey = hadKey ? b.getKey(secretName(id)) : null;
+        boolean linux = b.linuxInstalled();
+        boolean helperExisted = linux && b.helperExists();
+        String oldHelper = helperExisted ? b.readHelper() : null;
+        return new Snapshot(wasNew, id, prefs, hadKey, oldKey, linux, helperExisted, oldHelper);
+    }
+
+    private static Exception finishFailed(StoreBackend b, Snapshot snap, S s, Exception cause) {
+        boolean restoreOk = true;
+        try {
+            restoreMemory(snap, s);
+        } catch (Exception e) {
+            restoreOk = false;
+        }
+        try {
+            restoreKey(b, snap);
+        } catch (Exception e) {
+            restoreOk = false;
+        }
+        try {
+            b.writePrefs(snap.oldPrefs);
+        } catch (Exception e) {
+            restoreOk = false;
+        }
+        try {
+            restoreHelper(b, snap);
+        } catch (Exception e) {
+            restoreOk = false;
+        }
+        return restoreOk ? cause : new RestoreFailedException(cause);
+    }
+
+    private static void restoreMemory(Snapshot snap, S s) throws Exception {
+        if (snap.wasNew) {
+            all().remove(s);
+            return;
+        }
+        S old = parseFind(snap.oldPrefs, snap.id);
+        if (old == null) {
+            all().remove(s);
+            return;
+        }
+        s.url = old.url;
+        s.on = old.on;
+        s.tools = old.tools;
+        if (find(s.id) == null) all().add(s);
+    }
+
+    private static S parseFind(String prefsJson, String id) throws Exception {
+        JSONArray a = new JSONArray(prefsJson == null ? "[]" : prefsJson);
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            if (!id.equals(o.optString("id"))) continue;
+            S s = new S(id);
+            s.url = o.optString("url");
+            s.on = o.optBoolean("on", true);
+            JSONArray t = o.optJSONArray("tools");
+            if (t != null) s.tools = t;
+            return s;
+        }
+        return null;
+    }
+
+    private static void restoreKey(StoreBackend b, Snapshot snap) throws Exception {
+        String name = secretName(snap.id);
+        if (snap.hadKey) {
+            if (snap.oldKey == null) throw new Exception("could not read the previous key");
+            b.putKey(name, snap.oldKey);
+        } else {
+            b.removeKey(name);
+        }
+    }
+
+    private static void restoreHelper(StoreBackend b, Snapshot snap) throws Exception {
+        if (!snap.linuxInstalled) return;
+        if (snap.helperExisted) {
+            b.writeHelper(snap.oldHelper == null ? "[]" : snap.oldHelper);
+        } else if (b.helperExists()) {
+            b.deleteHelper();
+        }
+    }
+
+    private static StoreBackend androidBackend(Context c) {
+        final Context app = c.getApplicationContext();
+        return new StoreBackend() {
+            private File helperFile() {
+                return new File(Linux.root(app), "root/.maya/mcp-servers.json");
+            }
+
+            @Override
+            public boolean hasKey(String name) {
+                return Secrets.has(app, name);
+            }
+
+            @Override
+            public String getKey(String name) {
+                return Secrets.get(app, name);
+            }
+
+            @Override
+            public void putKey(String name, String value) throws Exception {
+                Secrets.put(app, name, value);
+            }
+
+            @Override
+            public void removeKey(String name) {
+                Secrets.remove(app, name);
+            }
+
+            @Override
+            public String prefsJson() {
+                return Prefs.mcpServers(app);
+            }
+
+            @Override
+            public void writePrefs(String json) {
+                Prefs.setMcpServers(app, json);
+            }
+
+            @Override
+            public boolean linuxInstalled() {
+                return Linux.installed(app);
+            }
+
+            @Override
+            public boolean helperExists() {
+                return helperFile().exists();
+            }
+
+            @Override
+            public String readHelper() throws Exception {
+                File f = helperFile();
+                if (!f.exists()) return null;
+                return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            }
+
+            @Override
+            public void writeHelper(String json) throws Exception {
+                Linux.write(helperFile(), json == null ? "" : json);
+            }
+
+            @Override
+            public void deleteHelper() {
+                File f = helperFile();
+                if (f.exists() || Linux.isLink(f)) f.delete();
+            }
+        };
     }
 
     static synchronized void setOn(Context c, S s, boolean on) {
@@ -137,6 +371,10 @@ final class McpServers {
      * builds each agent's settings from it). No address and no key goes there: an agent only ever talks to Maya.
      */
     private static synchronized void store(Context c) throws Exception {
+        store(androidBackend(c));
+    }
+
+    private static synchronized void store(StoreBackend b) throws Exception {
         JSONArray a = new JSONArray(), on = new JSONArray();
         for (S s : all()) {
             a.put(new JSONObject().put("id", s.id).put("url", s.url).put("on", s.on).put("tools", s.tools));
@@ -150,9 +388,9 @@ final class McpServers {
             }
             on.put(new JSONObject().put("name", s.id).put("tools", names).put("sigs", sigs.toString()));
         }
-        Prefs.setMcpServers(c, a.toString());
-        if (!Linux.installed(c)) return;
-        Linux.write(new File(Linux.root(c), "root/.maya/mcp-servers.json"), on.toString());
+        b.writePrefs(a.toString());
+        if (!b.linuxInstalled()) return;
+        b.writeHelper(on.toString());
     }
 
     /**
@@ -430,18 +668,32 @@ final class McpServers {
      * as a command on a computer, one with an address Maya doesn't connect to, or a name already taken is skipped.
      */
     static synchronized int[] imported(Context c, String json) throws Exception {
+        MayaToolsLogic.ImportReport r = importedNamed(c, json);
+        return new int[]{r.added.size(), r.skipped + r.notAdded.size()};
+    }
+
+    /**
+     * Same as {@link #imported}, but names only: which servers were added and which were not.
+     * A save failure on one server does not throw; that name goes in notAdded. Parse errors still throw.
+     */
+    static synchronized MayaToolsLogic.ImportReport importedNamed(Context c, String json) throws Exception {
+        return importedNamedWith(androidBackend(c), json);
+    }
+
+    static synchronized MayaToolsLogic.ImportReport importedNamedWith(StoreBackend b, String json) throws Exception {
+        MayaToolsLogic.ImportReport report = new MayaToolsLogic.ImportReport();
         JSONObject root = new JSONObject(json.trim());
         JSONObject servers = root.optJSONObject("mcpServers");
         if (servers == null) servers = root.optJSONObject("servers");
         if (servers == null) servers = root;
-        int added = 0, skipped = 0;
         for (java.util.Iterator<String> it = servers.keys(); it.hasNext(); ) {
             String name = it.next();
             JSONObject o = servers.optJSONObject(name);
             String url = o == null ? "" : o.optString("url", o.optString("serverUrl", o.optString("httpUrl"))).trim();
             String id = slug(name);
+            String display = (name == null || name.trim().isEmpty()) ? id : name.trim();
             if (o == null || url.isEmpty() || !addressOk(url) || !free(id)) {
-                skipped++;
+                report.skipped++;
                 continue;
             }
             S s = new S(id);
@@ -452,9 +704,16 @@ final class McpServers {
                 String hn = hs.keys().next();
                 key = hn.equalsIgnoreCase("Authorization") ? hs.optString(hn) : hn + ": " + hs.optString(hn);
             }
-            save(c, s, key);
-            added++;
+            try {
+                saveWith(b, s, key);
+                report.added.add(display);
+            } catch (RestoreFailedException e) {
+                report.notAdded.add(display);
+                report.restoreFailed = true;
+            } catch (Exception e) {
+                report.notAdded.add(display);
+            }
         }
-        return new int[]{added, skipped};
+        return report;
     }
 }
