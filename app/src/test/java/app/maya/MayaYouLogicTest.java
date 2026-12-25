@@ -295,7 +295,10 @@ public class MayaYouLogicTest {
         assertTrue(xml.contains("maya_privacy_ai_unknown"));
         assertTrue(xml.contains("maya_privacy_ai_rules_made"));
         assertTrue(xml.contains("maya_privacy_ai_rules_if"));
-        assertTrue(xml.contains("Maya never types your passwords"));
+        // Corrected (N4 review finding 1): the old sentence "Maya never types your passwords" promised an
+        // absolute that the phone_shell input path could bypass; the note now states only what the typing
+        // tools themselves enforce.
+        assertTrue(xml.contains("own typing stops at password fields"));
         // An unknown speech service is named unknown.
         assertTrue(xml.contains("maya_privacy_speech_service_unknown"));
     }
