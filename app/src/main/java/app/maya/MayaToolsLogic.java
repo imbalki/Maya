@@ -883,8 +883,12 @@ final class MayaToolsLogic {
         private boolean error = false;
         private boolean primaryEnabled = true;
         private boolean dismissOnSuccess = false;
+        private int lastOpId = 0;
+        private int opId = 0;
 
-        synchronized void start(Kind kind, String subjectId, String runningText) {
+        /** Starts an operation and returns its own number; a result for an older number is ignored. */
+        synchronized int start(Kind kind, String subjectId, String runningText) {
+            this.opId = ++lastOpId;
             this.kind = kind == null ? Kind.NONE : kind;
             this.phase = Phase.RUNNING;
             this.subjectId = subjectId == null ? "" : subjectId;
@@ -892,9 +896,15 @@ final class MayaToolsLogic {
             this.error = false;
             this.primaryEnabled = false;
             this.dismissOnSuccess = false;
+            return this.opId;
         }
 
         synchronized void succeed(String text, boolean dismiss) {
+            succeed(opId, text, dismiss);
+        }
+
+        synchronized void succeed(int forOpId, String text, boolean dismiss) {
+            if (forOpId == 0 || forOpId != opId) return;
             this.phase = Phase.SUCCESS;
             this.statusText = text == null ? "" : text;
             this.error = false;
@@ -903,6 +913,11 @@ final class MayaToolsLogic {
         }
 
         synchronized void fail(String text) {
+            fail(opId, text);
+        }
+
+        synchronized void fail(int forOpId, String text) {
+            if (forOpId == 0 || forOpId != opId) return;
             this.phase = Phase.FAILURE;
             this.statusText = text == null ? "" : text;
             this.error = true;
@@ -911,6 +926,7 @@ final class MayaToolsLogic {
         }
 
         synchronized void clear() {
+            opId = 0;
             kind = Kind.NONE;
             phase = Phase.IDLE;
             subjectId = "";
@@ -921,10 +937,20 @@ final class MayaToolsLogic {
         }
 
         synchronized Snapshot snapshot() {
-            return new Snapshot(kind, phase, subjectId, statusText, error, primaryEnabled, dismissOnSuccess);
+            return new Snapshot(opId, kind, phase, subjectId, statusText, error, primaryEnabled, dismissOnSuccess);
+        }
+
+        /** True only when this operation belongs to the dialog with the same kind and subject. */
+        static boolean matches(Kind opKind, String opSubjectId, Kind dialogKind, String dialogSubjectId) {
+            Kind ok = opKind == null ? Kind.NONE : opKind;
+            Kind dk = dialogKind == null ? Kind.NONE : dialogKind;
+            String os = opSubjectId == null ? "" : opSubjectId;
+            String ds = dialogSubjectId == null ? "" : dialogSubjectId;
+            return ok == dk && os.equals(ds);
         }
 
         static final class Snapshot {
+            final int opId;
             final Kind kind;
             final Phase phase;
             final String subjectId;
@@ -933,8 +959,9 @@ final class MayaToolsLogic {
             final boolean primaryEnabled;
             final boolean dismissOnSuccess;
 
-            Snapshot(Kind kind, Phase phase, String subjectId, String statusText,
+            Snapshot(int opId, Kind kind, Phase phase, String subjectId, String statusText,
                      boolean error, boolean primaryEnabled, boolean dismissOnSuccess) {
+                this.opId = opId;
                 this.kind = kind;
                 this.phase = phase;
                 this.subjectId = subjectId == null ? "" : subjectId;
@@ -942,6 +969,10 @@ final class MayaToolsLogic {
                 this.error = error;
                 this.primaryEnabled = primaryEnabled;
                 this.dismissOnSuccess = dismissOnSuccess;
+            }
+
+            boolean belongsTo(Kind dialogKind, String dialogSubjectId) {
+                return DialogOpState.matches(kind, subjectId, dialogKind, dialogSubjectId);
             }
 
             boolean isIdle() {

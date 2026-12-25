@@ -70,6 +70,7 @@ public class MayaSkillsActivity extends Activity {
     private int dialogGen = 0;
     private int scrollY = 0;
     private AlertDialog activeDialog = null;
+    private String skillDialogName = null;
     private TextView writeStatusView = null;
     private Button writeSaveBtn = null;
     private TextView skillBodyView = null;
@@ -377,13 +378,14 @@ public class MayaSkillsActivity extends Activity {
                 .setView(sv)
                 .setNegativeButton(getString(R.string.maya_tools_close), null)
                 .create();
+        skillDialogName = spec.name;
         showProtectedDialog(dialog, sv);
         skillBodyView = bodyTv;
         if (!startRead) {
             applySkillReadSnapshot();
             return;
         }
-        SKILL_READ_OP.start(MayaToolsLogic.DialogOpState.Kind.SKILL_READ, spec.name,
+        final int opId = SKILL_READ_OP.start(MayaToolsLogic.DialogOpState.Kind.SKILL_READ, spec.name,
                 getString(R.string.maya_tools_checking));
         applySkillReadSnapshot();
         final String tooLargeText = getString(R.string.maya_skills_too_large);
@@ -404,11 +406,11 @@ public class MayaSkillsActivity extends Activity {
                 raw = "";
             }
             if (tooLarge) {
-                SKILL_READ_OP.fail(tooLargeText);
+                SKILL_READ_OP.fail(opId, tooLargeText);
             } else {
                 String safe = MayaToolsLogic.plainSkillText(raw, MayaToolsLogic.MAX_SKILL_BODY_CHARS);
-                if (safe.isEmpty()) SKILL_READ_OP.succeed(noBodyText, false);
-                else SKILL_READ_OP.succeed(safe, false);
+                if (safe.isEmpty()) SKILL_READ_OP.succeed(opId, noBodyText, false);
+                else SKILL_READ_OP.succeed(opId, safe, false);
             }
             MAIN.post(this::applySkillReadSnapshot);
         }, "maya-skill-read").start();
@@ -636,6 +638,7 @@ public class MayaSkillsActivity extends Activity {
             if (activeDialog == dialog) {
                 activeDialog = null;
                 dialogGen++;
+                skillDialogName = null;
                 writeStatusView = null;
                 writeSaveBtn = null;
                 skillBodyView = null;
@@ -648,6 +651,7 @@ public class MayaSkillsActivity extends Activity {
 
     private void dismissActiveDialog() {
         dialogGen++;
+        skillDialogName = null;
         writeStatusView = null;
         writeSaveBtn = null;
         skillBodyView = null;
@@ -681,6 +685,7 @@ public class MayaSkillsActivity extends Activity {
     private void applySkillReadSnapshot() {
         MayaToolsLogic.DialogOpState.Snapshot snap = SKILL_READ_OP.snapshot();
         if (snap.isIdle() || skillBodyView == null) return;
+        if (!snap.belongsTo(MayaToolsLogic.DialogOpState.Kind.SKILL_READ, skillDialogName)) return;
         skillBodyView.setText(snap.statusText);
         try {
             MayaLook.Style s = MayaLook.style(this);

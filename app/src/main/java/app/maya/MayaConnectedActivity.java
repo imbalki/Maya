@@ -74,6 +74,8 @@ public class MayaConnectedActivity extends Activity {
     private int dialogGen = 0;
     private int scrollY = 0;
     private AlertDialog activeDialog = null;
+    private MayaToolsLogic.DialogOpState.Kind dialogOpKind = MayaToolsLogic.DialogOpState.Kind.NONE;
+    private String dialogOpSubjectId = "";
     private Button dialogPrimaryBtn = null;
     private TextView dialogStatusView = null;
     private LinearLayout dialogToolsHolder = null;
@@ -550,6 +552,8 @@ public class MayaConnectedActivity extends Activity {
     private void openServerDialog(final McpServers.S server) {
         dismissActiveDialog();
         final int myDialogGen = ++dialogGen;
+        dialogOpKind = MayaToolsLogic.DialogOpState.Kind.TEST;
+        dialogOpSubjectId = server.id == null ? "" : server.id;
         MayaLook.Style s = MayaLook.style(this);
         ScrollView sv = new ScrollView(this);
         LinearLayout body = MayaLook.column(this, 12);
@@ -644,7 +648,7 @@ public class MayaConnectedActivity extends Activity {
         SERVER_OPS.markTesting(server.id, true);
         SERVER_OPS.markCheckFailed(server.id, false);
         FEEDBACK_SLOT.beginWork();
-        DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.TEST, server.id,
+        final int opId = DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.TEST, server.id,
                 getString(R.string.maya_conn_server_testing));
         applyDialogSnapshot();
         render();
@@ -667,7 +671,7 @@ public class MayaConnectedActivity extends Activity {
                 SERVER_OPS.markTesting(server.id, false);
                 SERVER_OPS.markCheckFailed(server.id, true);
                 String failText = app.getString(R.string.maya_conn_server_test_failed, err == null ? "" : err);
-                DIALOG_OP.fail(failText);
+                DIALOG_OP.fail(opId, failText);
                 postFeedback(failText, true, true);
                 MAIN.post(this::applyDialogSnapshot);
                 return;
@@ -685,16 +689,16 @@ public class MayaConnectedActivity extends Activity {
                                     : list.length() == 1
                                     ? app.getString(R.string.maya_conn_server_test_one)
                                     : app.getString(R.string.maya_conn_server_test_ok, list.length());
-                            DIALOG_OP.succeed(okText, false);
+                            DIALOG_OP.succeed(opId, okText, false);
                             postFeedback("", false, true);
                         } else if (res.status == MayaToolsLogic.ServerOpStatus.ERROR) {
                             SERVER_OPS.markCheckFailed(server.id, true);
                             String failText = saveErrorMessage(app, res.error);
-                            DIALOG_OP.fail(failText);
+                            DIALOG_OP.fail(opId, failText);
                             postFeedback(failText, true, true);
                         } else {
                             String stale = app.getString(R.string.maya_conn_server_stale);
-                            DIALOG_OP.fail(stale);
+                            DIALOG_OP.fail(opId, stale);
                             postFeedback(stale, true, true);
                         }
                         MAIN.post(() -> {
@@ -719,6 +723,7 @@ public class MayaConnectedActivity extends Activity {
                     FEEDBACK_SLOT.beginWork();
                     SERVER_OPS.remove(mcpStore(app), server.id, server, res -> {
                         if (res.succeeded()) {
+                            DIALOG_OP.clear();
                             postFeedback(app.getString(R.string.maya_conn_server_removed, server.id), false, true);
                         } else if (res.status == MayaToolsLogic.ServerOpStatus.ERROR) {
                             postFeedback(saveErrorMessage(app, res.error), true, true);
@@ -735,6 +740,8 @@ public class MayaConnectedActivity extends Activity {
         dismissActiveDialog();
         dialogGen++;
         final boolean adding = existing == null;
+        dialogOpKind = MayaToolsLogic.DialogOpState.Kind.EDIT;
+        dialogOpSubjectId = adding || existing.id == null ? "" : existing.id;
         MayaLook.Style s = MayaLook.style(this);
 
         ScrollView sv = new ScrollView(this);
@@ -810,7 +817,8 @@ public class MayaConnectedActivity extends Activity {
             final Context app = getApplicationContext();
             final int startVersion = SERVER_OPS.currentVersion(id);
             FEEDBACK_SLOT.beginWork();
-            DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.EDIT, id,
+            dialogOpSubjectId = id == null ? "" : id;
+            final int opId = DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.EDIT, id,
                     getString(R.string.maya_conn_server_testing));
             applyDialogSnapshot();
 
@@ -832,7 +840,7 @@ public class MayaConnectedActivity extends Activity {
                     final String err = discoverErr;
                     String failText = app.getString(R.string.maya_conn_server_test_failed,
                             err == null ? "" : err);
-                    DIALOG_OP.fail(failText);
+                    DIALOG_OP.fail(opId, failText);
                     postFeedback("", false, true);
                     MAIN.post(this::applyDialogSnapshot);
                     return;
@@ -843,22 +851,23 @@ public class MayaConnectedActivity extends Activity {
                 final String usedKey = useKey;
                 MayaToolsLogic.Callback<MayaToolsLogic.ServerOpResult> done = res -> {
                     if (res.succeeded()) {
+                        SERVER_OPS.markCheckFailed(id, false);
                         String msg = list.length() == 1
                                 ? app.getString(R.string.maya_conn_saved_one, id)
                                 : app.getString(R.string.maya_conn_saved, id, list.length());
-                        DIALOG_OP.succeed(msg, true);
+                        DIALOG_OP.succeed(opId, msg, true);
                         postFeedback(msg, false, true);
                     } else if (res.status == MayaToolsLogic.ServerOpStatus.DROPPED_NAME_TAKEN) {
                         String msg = app.getString(R.string.maya_conn_name_taken);
-                        DIALOG_OP.fail(msg);
+                        DIALOG_OP.fail(opId, msg);
                         postFeedback(msg, true, true);
                     } else if (res.status == MayaToolsLogic.ServerOpStatus.DROPPED_STALE) {
                         String msg = app.getString(R.string.maya_conn_server_stale);
-                        DIALOG_OP.fail(msg);
+                        DIALOG_OP.fail(opId, msg);
                         postFeedback(msg, true, true);
                     } else {
                         String msg = saveErrorMessage(app, res.error);
-                        DIALOG_OP.fail(msg);
+                        DIALOG_OP.fail(opId, msg);
                         postFeedback(msg, true, true);
                     }
                     MAIN.post(this::applyDialogSnapshot);
@@ -878,6 +887,8 @@ public class MayaConnectedActivity extends Activity {
     private void openImportDialog() {
         dismissActiveDialog();
         dialogGen++;
+        dialogOpKind = MayaToolsLogic.DialogOpState.Kind.IMPORT;
+        dialogOpSubjectId = "";
         MayaLook.Style s = MayaLook.style(this);
 
         ScrollView sv = new ScrollView(this);
@@ -935,7 +946,7 @@ public class MayaConnectedActivity extends Activity {
             }
             final Context app = getApplicationContext();
             FEEDBACK_SLOT.beginWork();
-            DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.IMPORT, "",
+            final int opId = DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.IMPORT, "",
                     getString(R.string.maya_tools_checking));
             applyDialogSnapshot();
             SERVER_OPS.submit(() -> {
@@ -965,7 +976,7 @@ public class MayaConnectedActivity extends Activity {
 
                 if (failed || report == null) {
                     String failText = app.getString(MayaToolsLogic.importErrorRes(null));
-                    DIALOG_OP.fail(failText);
+                    DIALOG_OP.fail(opId, failText);
                     postFeedback(failText, true, true);
                     MAIN.post(this::applyDialogSnapshot);
                     return;
@@ -988,7 +999,7 @@ public class MayaConnectedActivity extends Activity {
                     banner = app.getString(R.string.maya_conn_imported_none, res.skipped);
                     error = false;
                 }
-                DIALOG_OP.succeed(banner, true);
+                DIALOG_OP.succeed(opId, banner, true);
                 postFeedback(banner, error, true);
                 MAIN.post(this::applyDialogSnapshot);
                 if (!res.added.isEmpty()) {
@@ -1276,6 +1287,8 @@ public class MayaConnectedActivity extends Activity {
             if (activeDialog == dialog) {
                 activeDialog = null;
                 dialogGen++;
+                dialogOpKind = MayaToolsLogic.DialogOpState.Kind.NONE;
+                dialogOpSubjectId = "";
                 dialogPrimaryBtn = null;
                 dialogStatusView = null;
                 dialogToolsHolder = null;
@@ -1291,6 +1304,8 @@ public class MayaConnectedActivity extends Activity {
         dialogGen++;
         AlertDialog d = activeDialog;
         activeDialog = null;
+        dialogOpKind = MayaToolsLogic.DialogOpState.Kind.NONE;
+        dialogOpSubjectId = "";
         dialogPrimaryBtn = null;
         dialogStatusView = null;
         dialogToolsHolder = null;
@@ -1334,11 +1349,17 @@ public class MayaConnectedActivity extends Activity {
     private void applyDialogSnapshot() {
         MayaToolsLogic.DialogOpState.Snapshot snap = DIALOG_OP.snapshot();
         if (snap.isIdle()) return;
+        boolean matchesDialog = snap.belongsTo(dialogOpKind, dialogOpSubjectId);
         if (snap.phase == MayaToolsLogic.DialogOpState.Phase.SUCCESS && snap.dismissOnSuccess) {
-            if (activeDialog != null) dismissActiveDialog();
-            DIALOG_OP.clear();
+            if (matchesDialog) {
+                if (activeDialog != null) dismissActiveDialog();
+                DIALOG_OP.clear();
+            } else if (activeDialog == null) {
+                DIALOG_OP.clear();
+            }
             return;
         }
+        if (!matchesDialog) return;
         if (dialogStatusView != null) {
             dialogStatusView.setVisibility(View.VISIBLE);
             dialogStatusView.setText(snap.statusText);

@@ -998,6 +998,75 @@ public class MayaToolsLogicTest {
     }
 
     @Test
+    public void dialogOpAppliesOnlyToItsOwnDialogKindAndSubject() {
+        MayaToolsLogic.DialogOpState op = new MayaToolsLogic.DialogOpState();
+        op.start(MayaToolsLogic.DialogOpState.Kind.TEST, "notes", "Testing connection…");
+        MayaToolsLogic.DialogOpState.Snapshot running = op.snapshot();
+        assertTrue(running.belongsTo(MayaToolsLogic.DialogOpState.Kind.TEST, "notes"));
+        assertFalse(running.belongsTo(MayaToolsLogic.DialogOpState.Kind.EDIT, "notes"));
+        assertFalse(running.belongsTo(MayaToolsLogic.DialogOpState.Kind.TEST, "other"));
+        assertFalse(running.belongsTo(MayaToolsLogic.DialogOpState.Kind.NONE, ""));
+    }
+
+    @Test
+    public void removedServerLateTestDoesNotShowInLaterAddDialog() {
+        MayaToolsLogic.DialogOpState op = new MayaToolsLogic.DialogOpState();
+        int testOp = op.start(MayaToolsLogic.DialogOpState.Kind.TEST, "notes", "Testing connection…");
+        op.clear();
+        op.fail(testOp, "That server changed or was removed.");
+        assertTrue(op.snapshot().isIdle());
+        int addOp = op.start(MayaToolsLogic.DialogOpState.Kind.EDIT, "notes", "Checking…");
+        op.fail(testOp, "That server changed or was removed.");
+        MayaToolsLogic.DialogOpState.Snapshot add = op.snapshot();
+        assertTrue(add.isRunning());
+        assertEquals(MayaToolsLogic.DialogOpState.Kind.EDIT, add.kind);
+        assertEquals("Checking…", add.statusText);
+        assertFalse(add.error);
+        assertTrue(add.belongsTo(MayaToolsLogic.DialogOpState.Kind.EDIT, "notes"));
+        assertFalse(add.belongsTo(MayaToolsLogic.DialogOpState.Kind.TEST, "notes"));
+        op.succeed(addOp, "Saved notes", true);
+        assertTrue(op.snapshot().dismissOnSuccess);
+    }
+
+    @Test
+    public void lateResultFromOldStartDoesNotEndOrFailNewStart() {
+        MayaToolsLogic.DialogOpState op = new MayaToolsLogic.DialogOpState();
+        int testOp = op.start(MayaToolsLogic.DialogOpState.Kind.TEST, "notes", "Testing connection…");
+        int editOp = op.start(MayaToolsLogic.DialogOpState.Kind.EDIT, "notes", "Checking…");
+        op.fail(testOp, "Old test failed");
+        op.succeed(testOp, "Old test passed", true);
+        MayaToolsLogic.DialogOpState.Snapshot edit = op.snapshot();
+        assertTrue(edit.isRunning());
+        assertEquals(MayaToolsLogic.DialogOpState.Kind.EDIT, edit.kind);
+        assertEquals("Checking…", edit.statusText);
+        assertFalse(edit.error);
+        assertFalse(edit.primaryEnabled);
+        assertTrue(edit.belongsTo(MayaToolsLogic.DialogOpState.Kind.EDIT, "notes"));
+        op.succeed(editOp, "Saved notes", true);
+        MayaToolsLogic.DialogOpState.Snapshot saved = op.snapshot();
+        assertEquals(MayaToolsLogic.DialogOpState.Phase.SUCCESS, saved.phase);
+        assertEquals("Saved notes", saved.statusText);
+        assertTrue(saved.dismissOnSuccess);
+        assertTrue(saved.primaryEnabled);
+    }
+
+    @Test
+    public void sameDialogStillMatchesAfterLeaving() {
+        MayaToolsLogic.DialogOpState op = new MayaToolsLogic.DialogOpState();
+        int opId = op.start(MayaToolsLogic.DialogOpState.Kind.TEST, "notes", "Testing connection…");
+        MayaToolsLogic.DialogOpState.Snapshot away = op.snapshot();
+        assertTrue(away.isRunning());
+        assertTrue(away.belongsTo(MayaToolsLogic.DialogOpState.Kind.TEST, "notes"));
+        assertEquals("Testing connection…", away.statusText);
+        assertFalse(away.primaryEnabled);
+        op.succeed(opId, "Connected · found 3 tools", false);
+        MayaToolsLogic.DialogOpState.Snapshot back = op.snapshot();
+        assertTrue(back.isFinished());
+        assertTrue(back.belongsTo(MayaToolsLogic.DialogOpState.Kind.TEST, "notes"));
+        assertEquals("Connected · found 3 tools", back.statusText);
+    }
+
+    @Test
     public void failedImportCheckUsesCheckFailedKey() {
         MayaToolsLogic.ServerCoordinator ops = new MayaToolsLogic.ServerCoordinator(new ManualQueue());
         ops.markCheckFailed("notes", true);
