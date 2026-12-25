@@ -446,7 +446,8 @@ final class ScreenWalk {
         if (node.editable()) {
             String kind = ScreenDecision.editKind(node.words(), node.viewId(), node.hint(), node.inputType(), node.desc());
             w.edits.add(new ScreenDecision.EditBox(node.words() == null ? "" : node.words(), kind,
-                    node.l(), node.t(), node.r(), node.b(), true, node.inputType()));
+                    node.l(), node.t(), node.r(), node.b(), true, node.inputType(),
+                    SafetyNet.secretBox(node.desc(), node.viewId(), node.hint(), node.inputType())));
         }
         if (!words.isEmpty()) {
             int ctlL = 0, ctlT = 0, ctlR = 0, ctlB = 0;
@@ -737,8 +738,21 @@ final class ScreenWalk {
         return filled == null || !filled.isEmpty();
     }
 
-    /** The words in those boxes, up to max of them; null when the screen could not be read to the end before that. */
+    /** The words in those boxes ("" for one about a card or a code), up to max of them; null when the screen could not be read to the end before that. */
     static List<String> filledBoxes(List<Win> windows, long deadlineNs, int max) {
+        return filledBoxes(windows, deadlineNs, max, true);
+    }
+
+    /**
+     * A mark of every filled box, to notice that one changed while Maya was asking, also when the card could not
+     * show its words. A number, never the words.
+     */
+    static String filledMark(List<Win> windows, long deadlineNs) {
+        List<String> all = filledBoxes(windows, deadlineNs, Integer.MAX_VALUE, false);
+        return all == null ? "unread" : all.size() + ":" + all.hashCode();
+    }
+
+    private static List<String> filledBoxes(List<Win> windows, long deadlineNs, int max, boolean forCard) {
         if (windows == null || windows.isEmpty()) return null;
         List<String> out = new ArrayList<>();
         int seen = 0;
@@ -760,7 +774,7 @@ final class ScreenWalk {
                     String hint = n.hint() == null ? "" : n.hint().trim();
                     if (!t.equals(hint) && SafetyNet.pressMaySend(t, n.desc(), n.viewId(), hint, n.inputType(),
                             n.pkg(), inPage)) {
-                        out.add(t);
+                        out.add(forCard && SafetyNet.secretBox(n.desc(), n.viewId(), hint, n.inputType()) ? "" : t);
                         if (out.size() >= max) return out;
                     }
                 }

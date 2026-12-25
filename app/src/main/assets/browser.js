@@ -712,7 +712,7 @@
     // (only a button that doesn't say what it does needs them: no name, or a short word such as "OK")
     var noName = nameless(el), words = noName || label(el).replace(/[^\p{L}]/gu, '').length <= 24 ? unsentWords() : [];
     return {
-      nameless: noName, unsent: words.length, unsentText: words.length === 1 ? words[0] : '',
+      nameless: noName, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: words.mark || '',
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
@@ -865,7 +865,7 @@
 
   // The words waiting in the page's own writing boxes, inside web components and same-site frames too
   function unsentWords() {
-    var out = [];
+    var out = [], mark = 7;
     (function deep(root) {
       if (!root || !root.querySelectorAll) return;
       Array.prototype.forEach.call(root.querySelectorAll('*'), function (n) {
@@ -878,9 +878,14 @@
         if (!mayHoldAPost(n)) return;
         var v = fieldValue(n);
         // a box about a card or a code may still be a chat: it counts, its words are never shown
-        if (v) out.push(B.sensitive(n) ? '' : v);
+        if (!v) return;
+        out.push(B.sensitive(n) ? '' : v);
+        for (var i = 0; i < v.length; i++) mark = (mark * 31 + v.charCodeAt(i)) | 0;
+        mark = (mark * 31 + 1) | 0;
       });
     })(document);
+    // a number, never the words: did a box change while Maya was asking?
+    out.mark = out.length ? '#' + out.length + ':' + mark : '';
     return out;
   }
 

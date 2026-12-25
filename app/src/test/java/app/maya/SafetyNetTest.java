@@ -299,9 +299,9 @@ public class SafetyNetTest {
                 src.contains("if (payOut == ScreenDecision.Outcome.NAV && !nameless && !vague) return null;"));
         assertTrue("a button with no name asks before NAV or ordinary lets it go",
                 src.contains("if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard("));
-        assertTrue("OK, Next or Submit asks while words wait", src.contains("ApprovalRules.vagueGo(labels)")
-                && src.contains("&& !ScreenDecision.addressStep(ctl, scr) && wordsWait();")
+        assertTrue("OK, Next or Submit asks while words wait", src.contains("&& ApprovalRules.vagueGo(labels) && wordsWait();")
                 && src.contains("if (vague && kind == ApprovalRules.Kind.OTHER) {"));
+        assertTrue("filled boxes are compared again before the press", src.contains("(pkg == null ? \"\" : pkg) + mark,"));
         String gate = src.substring(src.indexOf("private String mayaGate("), src.indexOf("private ScreenDecision.Screen screenFor("));
         assertFalse("every tap card in the gate checks for other filled boxes", gate.contains("composerCardDraft("));
         assertTrue("ordinary GO continues to old net",

@@ -269,34 +269,6 @@ public class Q1SafetyTest {
         for (String s : new String[]{null, "", "Back", "Cancel", "Search", "Add photo", "Save", "Done today", "Share location", "Settings"}) {
             assertFalse(String.valueOf(s), ApprovalRules.vagueGo(s));
         }
-        // only a checkout's address step goes on; an id is no pass, on an ordinary page or in a shop
-        ScreenDecision.Control next = ScreenDecision.control("Next", "", "button", false, false, false);
-        ScreenDecision.Control ok = ScreenDecision.control("OK", "com.x:id/close_checkout", "button", false, false, false);
-        ScreenDecision.Control navNext = ScreenDecision.control("Next", "nav_next", "button", false, false, false);
-        assertEquals(ScreenDecision.Outcome.NAV, ScreenDecision.decide(ok, place(ScreenDecision.Place.ORDINARY, false, false, false)));
-        assertEquals("a shop's review page", ScreenDecision.Outcome.NAV,
-                ScreenDecision.decide(navNext, place(ScreenDecision.Place.SHOP, false, false, false)));
-        for (ScreenDecision.Place p : ScreenDecision.Place.values()) {
-            for (ScreenDecision.Control c : new ScreenDecision.Control[]{next, ok, navNext}) {
-                assertFalse(p + " " + c.words, ScreenDecision.addressStep(c, place(p, false, false, false)));
-            }
-        }
-        assertFalse(ScreenDecision.addressStep(next, null));
-        assertTrue("the address step", ScreenDecision.addressStep(next, place(ScreenDecision.Place.PAYING, true, false, false)));
-        assertFalse("OK is not one of its words", ScreenDecision.addressStep(ok, place(ScreenDecision.Place.PAYING, true, false, false)));
-        assertFalse("a shop page that only mentions an address",
-                ScreenDecision.addressStep(navNext, place(ScreenDecision.Place.SHOP, true, false, false)));
-        assertFalse("a message is written there too",
-                ScreenDecision.addressStep(next, place(ScreenDecision.Place.PAYING, true, true, false)));
-        assertFalse("not read to the end",
-                ScreenDecision.addressStep(next, place(ScreenDecision.Place.PAYING, true, false, true)));
-    }
-
-    private static ScreenDecision.Screen place(ScreenDecision.Place p, boolean address, boolean message, boolean cut) {
-        return new ScreenDecision.Screen("Page", "", "", "", false, true, false, false, address, false,
-                cut, false, p, false, false, true, false,
-                false, false, message, false, false, false, false, false,
-                "", false, false, false);
     }
 
     /** Review of 735fa08: a note in one form, a link in the other; the button with no name sends the link. */
@@ -319,6 +291,33 @@ public class Q1SafetyTest {
         assertEquals("line breaks are no difference", "a\nb", SafetyNet.unclearDraft("a\nb", Collections.singletonList("a b")));
         assertEquals(SafetyNet.WebDraft.CANNOT_READ,
                 SafetyNet.unclearDraft(SafetyNet.WebDraft.CANNOT_READ, Collections.singletonList("1234")));
+        assertEquals("cleared since: the old words are not shown", SafetyNet.WebDraft.CANNOT_READ,
+                SafetyNet.unclearDraft("my note", Collections.<String>emptyList()));
+    }
+
+    /** Review of e042d68: a message box about a card asks, and its words are on no card. */
+    @Test
+    public void wordsInABoxAboutACardAreNeverQuoted() {
+        long soon = System.nanoTime() + 60_000_000_000L;
+        ScreenWalk.Tree page = ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.edit("4111", "", "Message about your card", "text", 40, 300, 1040, 500));
+        java.util.List<String> filled = ScreenWalk.filledBoxes(Collections.singletonList(win(page, "com.x")), soon, 2);
+        assertEquals("it counts, without its words", Collections.singletonList(""), filled);
+        assertFalse(SafetyNet.unclearDraft("4111", filled).contains("4111"));
+        String mark = ScreenWalk.filledMark(Collections.singletonList(win(page, "com.x")), soon);
+        assertFalse(mark.contains("4111"));
+        ScreenWalk.Tree edited = ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.edit("4112", "", "Message about your card", "text", 40, 300, 1040, 500));
+        assertFalse("a change while Maya was asking is still noticed",
+                mark.equals(ScreenWalk.filledMark(Collections.singletonList(win(edited, "com.x")), soon)));
+        ScreenDecision.Control send = ScreenDecision.control("Send", "", "button", false, false, false);
+        for (boolean secret : new boolean[]{true, false}) {
+            ScreenDecision.Scene s = ScreenDecision.sceneOf(send, 900, 300, 1040, 500, Collections.singletonList(
+                    new ScreenDecision.EditBox("4111", "message", 40, 300, 880, 500, true, "text", secret)), "", false, false);
+            assertTrue(s.composerDecided);
+            assertEquals(secret ? "" : "4111", s.composerText);
+            assertEquals("so the card says it can't read it", secret, s.composerUnreadable);
+        }
     }
 
     @Test

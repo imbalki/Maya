@@ -544,6 +544,9 @@ public class BrowserEnterTest {
             assertTrue(b, SafetyNet.namelessDraft(draftFromChrome(json), BrowserTools.jsonFlag(json, "nameless")
                     || ApprovalRules.vagueGo(BrowserTools.jsonString(json, "label")), 2, "").unknown);
         }
+        String mark = BrowserTools.jsonString(chromeJson("post-picture-two-forms.target.pic"), "unsentMark");
+        assertTrue(mark, mark.startsWith("#2:") && !mark.contains("note"));
+        assertEquals("nothing written, no mark", "", nz(BrowserTools.jsonString(quiet, "unsentMark")));
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));

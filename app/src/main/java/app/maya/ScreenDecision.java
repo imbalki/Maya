@@ -578,12 +578,20 @@ final class ScreenDecision {
         final String text, kind, inputType;
         final int l, t, r, b;
         final boolean editable;
+        /** It is, or may be, about a card or a code ({@link SafetyNet#secretBox}): it counts, its words are never quoted. */
+        final boolean secret;
 
         EditBox(String text, String kind, int l, int t, int r, int b, boolean editable) {
             this(text, kind, l, t, r, b, editable, "");
         }
 
         EditBox(String text, String kind, int l, int t, int r, int b, boolean editable, String inputType) {
+            this(text, kind, l, t, r, b, editable, inputType, false);
+        }
+
+        EditBox(String text, String kind, int l, int t, int r, int b, boolean editable, String inputType,
+                boolean secret) {
+            this.secret = secret;
             this.text = text == null ? "" : text;
             this.kind = kind == null ? "other" : kind;
             this.l = l;
@@ -1208,7 +1216,7 @@ final class ScreenDecision {
                 composerUnknown = decided;
             }
         }
-        String composerText = picked == null || picked.text == null ? "" : picked.text.trim();
+        String composerText = picked == null || picked.text == null || picked.secret ? "" : picked.text.trim();
         boolean unreadable = decided && !composerUnknown && composerText.isEmpty();
         boolean inline = containerOk && containerText != null
                 && (deleteSigns(containerText) || accountDeleteSigns(containerText));
@@ -1615,16 +1623,6 @@ final class ScreenDecision {
         if (s.messaging && (commit || unknown) && s.amountOnScreen && !s.hasMessageBox) return Outcome.PERSON;
         if (isNav(c)) return Outcome.NAV;
         return Outcome.SILENT;
-    }
-
-    /**
-     * The one place where "Next" or "Continue" may go on with words written on the screen: a checkout's address step,
-     * read to the end, with no message box on it. The button's own words decide, never its id: a shop's review page
-     * has "Next" buttons too.
-     */
-    static boolean addressStep(Control c, Screen s) {
-        return s != null && s.readable && !s.cutShort && !s.hasMessageBox && !s.composerSend
-                && addressStepAllowed(c, s);
     }
 
     /**

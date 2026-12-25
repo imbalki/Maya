@@ -2588,9 +2588,15 @@ final class Tools {
         SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
         String d = phone.countsAsTyped() ? phone.boundText() : focusedDraft();
         draft = d == null ? "" : d;
+        // words the card could not show still have to be the same when it is pressed (kept with the app's name, which
+        // is compared for every control)
+        String mark = "";
+        if (phone.unknown || phone.unread || (!enter && (ApprovalRules.vagueGo(labels) || ScreenWalk.nameless(new A11yN(n))))) {
+            mark = "\n" + ScreenWalk.filledMark(wrapWindows(windows()), System.nanoTime() + ScreenDecision.READ_BUDGET_NS);
+        }
         String title = windowTitle();
         posted = title == null ? "" : title;
-        return ScreenDecision.boundWithText(ctl, scr, sameButton(n), pkg == null ? "" : pkg,
+        return ScreenDecision.boundWithText(ctl, scr, sameButton(n), (pkg == null ? "" : pkg) + mark,
                 people, draft, posted, shop, browser);
     }
 
@@ -2795,7 +2801,7 @@ final class Tools {
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
-        String draft = focusedDraft();
+        String draft = shownFocusedDraft();
         String what = "Tap “" + (label == null ? "this" : label) + "”";
         java.util.function.Function<String, String> card = in -> tapCard(label, in);
         // Ordinary (OTHER/NAV): still the person's ask list, Guard.floor and risky words.
@@ -2971,6 +2977,13 @@ final class Tools {
     /** Typed text in the focused field, or null. Used so a public-post card can show what will be posted. */
     private String focusedDraft() {
         return fieldText(findFocusedInput());
+    }
+
+    /** The focused words for a card, never those of a box about a card or a code. */
+    private String shownFocusedDraft() {
+        AccessibilityNodeInfo f = findFocusedInput();
+        return f == null || SafetyNet.secretBox(descOf(f), f.getViewIdResourceName(), hintOf(f),
+                ScreenWalk.inputTypeName(f.getInputType())) ? null : fieldText(f);
     }
 
     /**
@@ -4504,8 +4517,7 @@ final class Tools {
         // A button with no name may send or post what is written on the screen, wherever the button is
         boolean nameless = !enter && !SafetyNet.mayaApp(pkg) && namelessMaySend(target, hit);
         // "OK", "Next" or "Submit" doesn't say either that it sends what is written
-        boolean vague = !enter && !nameless && !SafetyNet.mayaApp(pkg) && ApprovalRules.vagueGo(labels)
-                && !ScreenDecision.addressStep(ctl, scr) && wordsWait();
+        boolean vague = !enter && !nameless && !SafetyNet.mayaApp(pkg) && ApprovalRules.vagueGo(labels) && wordsWait();
         if (payOut == ScreenDecision.Outcome.NAV && !nameless && !vague) return null;
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
@@ -4552,7 +4564,7 @@ final class Tools {
             final String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST
                     ? pressDraft(scr, target, hit, labels, enter)
                     : (kind != ApprovalRules.Kind.UNKNOWN ? null : !enter
-                    ? (nameless || vague ? pressDraft(scr, target, hit, labels, false) : focusedDraft())
+                    ? (nameless || vague ? pressDraft(scr, target, hit, labels, false) : shownFocusedDraft())
                     : SafetyNet.secretBox(descOf(target), viewId, hintOf(target),
                     ScreenWalk.inputTypeName(target.getInputType())) ? null : fieldText(target));
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",

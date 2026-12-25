@@ -360,7 +360,8 @@ final class SafetyNet {
      */
     static String unclearDraft(String composer, List<String> filled) {
         if (filled == null || filled.size() > 1) return WebDraft.CANNOT_TELL;
-        if (filled.isEmpty() || composer == null || WebDraft.CANNOT_READ.equals(composer)) return composer;
+        // (nothing filled any more: the words read a moment ago are old)
+        if (filled.isEmpty() || composer == null || WebDraft.CANNOT_READ.equals(composer)) return WebDraft.CANNOT_READ;
         return squash(composer).equals(squash(filled.get(0))) ? composer : WebDraft.CANNOT_TELL;
     }
 

@@ -266,20 +266,22 @@ final class BrowserTools {
         String draft = web.quotedOnCard();
         String to = web.to;
         // a button with no name, or just "OK", may send or post what is written, wherever it is on the page
-        boolean sendLike = (t.optInt("unsent") > 0 && (t.optBoolean("nameless") || (ApprovalRules.vagueGo(label)
-                && !(t.optString("message", "").isEmpty() && t.optInt("composerCount") <= 1 && ScreenDecision.addressStep(
-                ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false), page)))))
-                || Guard.sendsText(label) || ScreenDecision.isSendLike(
+        boolean unclear = t.optInt("unsent") > 0 && (t.optBoolean("nameless") || ApprovalRules.vagueGo(label));
+        boolean sendLike = unclear || Guard.sendsText(label) || ScreenDecision.isSendLike(
                 ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false));
         boolean typed = web.countsAsTyped();
         boolean mail = web.mail || !to.isEmpty();
         SafetyNet.ChatAsk chat = kept != null ? SafetyNet.ChatAsk.NONE
                 : SafetyNet.chatAsk(false, web.search, mail, mail, sendLike, false, typed, typed);
-        ScreenDecision.Bound bound = boundOf(t, page, pageUrl, web.boundText());
+        ScreenDecision.Bound bound = boundOf(t, page, pageUrl, web.boundText() + t.optString("unsentMark", ""));
         if (chat != SafetyNet.ChatAsk.NONE) {
             MayaCards.Action action = chat == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
                     : MayaCards.Action.MESSAGE;
             String card = web.cardSentence() != null ? web.cardSentence() : chatLine(to);
+            if (unclear) { // (what is written may not be what it sends: a photo button, say)
+                card = svc.getString(t.optBoolean("nameless") ? R.string.maya_nameless_card : R.string.maya_vague_card)
+                        + (web.cardSentence() == null ? "" : " " + web.cardSentence());
+            }
             String blocked = approve("Send a message", card, draft, true, true, false, action);
             if (blocked != null) return blocked;
             approved = true;
@@ -1067,7 +1069,8 @@ final class BrowserTools {
         String pageTitle = now == null ? "" : now[1];
         ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, t.optString("form", ""),
                 t.optBoolean("payForm"), t.optBoolean("deleteForm"));
-        ScreenDecision.Bound fresh = boundOf(t, page, pageUrl, webDraftOf(t).boundText());
+        ScreenDecision.Bound fresh = boundOf(t, page, pageUrl,
+                webDraftOf(t).boundText() + t.optString("unsentMark", ""));
         return ScreenDecision.refuseIfChanged(bound, fresh, PAGE_CHANGED);
     }
 
