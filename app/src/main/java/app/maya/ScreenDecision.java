@@ -1426,6 +1426,15 @@ final class ScreenDecision {
     }
 
     /**
+     * Known camera, gallery, video, music and maps packages. A wordless tap there is ordinary
+     * unless the surface is a WebView. Exact package names, one short list.
+     */
+    static boolean ordinaryMediaApp(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        return eqAny(pkg.trim().toLowerCase(Locale.ROOT), MEDIA_PKGS);
+    }
+
+    /**
      * Known pay packages (exact): com.phonepe.app, net.one97.paytm,
      * com.google.android.apps.nbu.paisa.user, com.mobikwik_new, com.freecharge.android,
      * in.org.npci.upiapp, com.paypal.android.p2pmobile.
@@ -1715,6 +1724,17 @@ final class ScreenDecision {
             "com.phonepe.app", "net.one97.paytm", "com.google.android.apps.nbu.paisa.user",
             "com.mobikwik_new", "com.freecharge.android", "in.org.npci.upiapp",
             "com.paypal.android.p2pmobile"
+    };
+    /** Camera, gallery, video, music, maps. Keep this list short and tested. */
+    private static final String[] MEDIA_PKGS = {
+            "com.google.android.googlecamera", "com.android.camera2", "com.android.camera",
+            "com.sec.android.app.camera",
+            "com.google.android.apps.photos", "com.android.gallery3d", "com.sec.android.gallery3d",
+            "com.miui.gallery",
+            "com.google.android.youtube", "com.netflix.mediaclient", "com.google.android.videos",
+            "org.videolan.vlc",
+            "com.spotify.music", "com.google.android.apps.youtube.music",
+            "com.google.android.apps.maps", "com.waze"
     };
     private static final String[] PAY_SEGMENTS = {
             "phonepe", "paytm", "mobikwik", "freecharge", "razorpay", "bhim", "paypal", "stripe",

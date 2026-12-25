@@ -371,6 +371,7 @@ final class ScreenWalk {
         N hit = nodeAt(windows, x, y);
         if (hit == null) return Touch.unseenReread();
         if (tapLike && largeBlank(hit, screenW, screenH)) {
+            if (ordinaryMediaSurface(hit, pkg)) return null;
             return new Touch(ScreenDecision.Outcome.UNSEEN, false, hit, unlabeled(hit), null, "");
         }
         if (swipeLike && largeBlank(hit, screenW, screenH)) {
@@ -411,6 +412,20 @@ final class ScreenWalk {
 
     private static ScreenDecision.Control unlabeled(N hit) {
         return ScreenDecision.control("", hit == null ? "" : hit.viewId(), "button", false, false, false);
+    }
+
+    static boolean webViewClass(N n) {
+        if (n == null) return false;
+        String cls = n.className() == null ? "" : n.className();
+        return cls.contains("WebView");
+    }
+
+    /**
+     * A wordless tap in a known camera, gallery, video, music or maps app is ordinary unless the
+     * surface is a WebView.
+     */
+    static boolean ordinaryMediaSurface(N hit, String pkg) {
+        return ScreenDecision.ordinaryMediaApp(pkg) && !webViewClass(hit);
     }
 
     static Win topWindow(List<Win> windows, int x, int y) {
@@ -519,6 +534,10 @@ final class ScreenWalk {
 
         static Tree map(int l, int t, int r, int b) {
             return new Tree("", "", "", "", "", "MapView", l, t, r, b, true, false, false, true, false);
+        }
+
+        static Tree webView(int l, int t, int r, int b) {
+            return new Tree("", "", "", "", "", "android.webkit.WebView", l, t, r, b, true, false, false, true, false);
         }
 
         @Override public String words() { return words; }

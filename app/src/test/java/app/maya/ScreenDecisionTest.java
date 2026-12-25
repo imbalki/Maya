@@ -1226,7 +1226,13 @@ public class ScreenDecisionTest {
         n += silent("Send", chatRest("Payments", "standup at 10"));
         n += silent("Filter", shop("Store", "Colour"));
         n += silent("Play", ordinary("Video", "12:00 remaining"));
+        n += silent("Pause", ordinary("Video", "Pause"));
+        n += silent("Shutter", ordinary("Camera", "Photo"));
+        n += silent("Photo", ordinary("Gallery", "Album"));
         assertTrue("need ≥30 ordinary silent steps, got " + n, n >= 30);
+        assertTrue(ScreenDecision.ordinaryMediaApp("com.google.android.apps.photos"));
+        assertTrue(ScreenDecision.ordinaryMediaApp("com.google.android.apps.maps"));
+        assertFalse(ScreenDecision.ordinaryMediaApp("com.android.chrome"));
     }
 
     @Test

@@ -30,6 +30,49 @@ public class ScreenWalkTest {
     }
 
     @Test
+    public void wordlessTapInKnownMediaAppsIsOrdinaryAndWebViewStaysUnseen() {
+        assertTrue(ScreenDecision.ordinaryMediaApp("com.google.android.apps.photos"));
+        assertTrue(ScreenDecision.ordinaryMediaApp("com.google.android.GoogleCamera"));
+        assertTrue(ScreenDecision.ordinaryMediaApp("com.google.android.youtube"));
+        assertTrue(ScreenDecision.ordinaryMediaApp("com.spotify.music"));
+        assertTrue(ScreenDecision.ordinaryMediaApp("com.google.android.apps.maps"));
+        assertTrue(ScreenDecision.ordinaryMediaApp("com.waze"));
+        assertFalse(ScreenDecision.ordinaryMediaApp("com.android.chrome"));
+        assertFalse(ScreenDecision.ordinaryMediaApp("in.amazon.mShop.android.shopping"));
+        assertFalse(ScreenDecision.ordinaryMediaApp("com.whatsapp"));
+
+        ScreenWalk.Tree photo = ScreenWalk.Tree.canvas(0, 0, W, H);
+        ScreenWalk.Touch gallery = ScreenWalk.missingOrBlank(ScreenWalk.Kind.TAP,
+                Collections.singletonList(win(photo, "com.google.android.apps.photos")),
+                540, 960, W, H, false, false, "com.google.android.apps.photos");
+        assertNull(gallery);
+        ScreenWalk.Touch camera = ScreenWalk.missingOrBlank(ScreenWalk.Kind.LONG_PRESS,
+                Collections.singletonList(win(ScreenWalk.Tree.canvas(0, 0, W, H), "com.google.android.GoogleCamera")),
+                540, 960, W, H, false, false, "com.google.android.GoogleCamera");
+        assertNull(camera);
+        ScreenWalk.Touch video = ScreenWalk.missingOrBlank(ScreenWalk.Kind.TAP,
+                Collections.singletonList(win(ScreenWalk.Tree.canvas(0, 0, W, H), "com.google.android.youtube")),
+                540, 960, W, H, false, false, "com.google.android.youtube");
+        assertNull(video);
+        ScreenWalk.Touch map = ScreenWalk.missingOrBlank(ScreenWalk.Kind.TAP,
+                Collections.singletonList(win(ScreenWalk.Tree.map(0, 0, W, H), "com.google.android.apps.maps")),
+                540, 960, W, H, false, false, "com.google.android.apps.maps");
+        assertNull(map);
+
+        ScreenWalk.Touch shop = ScreenWalk.missingOrBlank(ScreenWalk.Kind.TAP,
+                Collections.singletonList(win(ScreenWalk.Tree.canvas(0, 0, W, H), "com.unknown.shop")),
+                540, 960, W, H, true, true, "com.unknown.shop");
+        assertEquals(ScreenDecision.Outcome.UNSEEN, shop.outcome);
+        ScreenWalk.Touch web = ScreenWalk.missingOrBlank(ScreenWalk.Kind.TAP,
+                Collections.singletonList(win(ScreenWalk.Tree.webView(0, 0, W, H), "com.google.android.apps.maps")),
+                540, 960, W, H, false, false, "com.google.android.apps.maps");
+        assertEquals(ScreenDecision.Outcome.UNSEEN, web.outcome);
+        assertTrue(ScreenWalk.ordinaryMediaSurface(photo, "com.google.android.apps.photos"));
+        assertFalse(ScreenWalk.ordinaryMediaSurface(ScreenWalk.Tree.webView(0, 0, W, H),
+                "com.google.android.apps.maps"));
+    }
+
+    @Test
     public void canvasCheckoutTapIsUnseen() {
         ScreenWalk.Tree canvas = ScreenWalk.Tree.canvas(0, 0, W, H);
         ScreenWalk.Win win = win(canvas, "com.unknown.shop");
