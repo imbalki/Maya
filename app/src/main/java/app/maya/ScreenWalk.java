@@ -1,9 +1,7 @@
 package app.maya;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
  * One walk and one touch decision for every gesture. Tests and the phone share this: Tools wraps
@@ -38,6 +36,8 @@ final class ScreenWalk {
         int childCount();
         N child(int i);
         N parent();
+        /** Phone: {@code AccessibilityNodeInfo.equals}. Tests: the same tree node across fresh wrappers. */
+        boolean sameAs(N other);
     }
 
     /** A window. {@link #root} is null when the window has no accessibility root. */
@@ -133,13 +133,13 @@ final class ScreenWalk {
     static String containerText(N target, int screenW, int screenH) {
         if (target == null) return "";
         int winA = Math.max(1, (screenW > 0 ? screenW : 1080) * (screenH > 0 ? screenH : 1920));
-        Set<N> skip = new HashSet<>();
+        List<N> skip = new ArrayList<>();
         skip.add(target);
         N row = target.parent();
         if (row != null) {
             for (int i = 0; i < row.childCount(); i++) {
                 N sib = row.child(i);
-                if (sib == null || sib == target) continue;
+                if (sib == null || sib.sameAs(target)) continue;
                 if (sib.clickable()) skip.add(sib);
             }
         }
@@ -156,15 +156,24 @@ final class ScreenWalk {
         return "";
     }
 
-    private static String wordsBeyond(N n, Set<N> skip) {
+    private static boolean skipped(List<N> skip, N n) {
+        if (n == null || skip == null) return false;
+        for (int i = 0; i < skip.size(); i++) {
+            N s = skip.get(i);
+            if (s != null && s.sameAs(n)) return true;
+        }
+        return false;
+    }
+
+    private static String wordsBeyond(N n, List<N> skip) {
         StringBuilder b = new StringBuilder();
         collectBeyond(n, skip, b, 0);
         return b.toString().trim();
     }
 
-    private static void collectBeyond(N n, Set<N> skip, StringBuilder b, int depth) {
+    private static void collectBeyond(N n, List<N> skip, StringBuilder b, int depth) {
         if (n == null || depth > 12) return;
-        if (skip.contains(n)) return;
+        if (skipped(skip, n)) return;
         String w = nodeWords(n);
         if (!w.isEmpty()) {
             if (b.length() > 0) b.append('\n');
@@ -385,14 +394,15 @@ final class ScreenWalk {
         return top;
     }
 
-    /** Test tree. Parent links are set when children are attached. */
+    /** Test tree. Parent links are set when children are attached. child/parent return a fresh wrapper. */
     static final class Tree implements N {
         final String words, desc, hint, viewId, inputType, className;
         String pkg;
         final boolean clickable, editable, scrollable, visible, dialog;
         final int l, t, r, b;
-        final List<Tree> kids = new ArrayList<>();
+        final List<Tree> kids;
         Tree parent;
+        final Object id;
 
         Tree(String words, String viewId, String hint, String pkg, String inputType, String className,
              int l, int t, int r, int b, boolean clickable, boolean editable, boolean scrollable,
@@ -413,6 +423,31 @@ final class ScreenWalk {
             this.scrollable = scrollable;
             this.visible = visible;
             this.dialog = dialog;
+            this.kids = new ArrayList<>();
+            this.id = this;
+        }
+
+        /** Fresh wrapper of the same node, as A11yN does on the phone. */
+        Tree(Tree src) {
+            this.words = src.words;
+            this.desc = src.desc;
+            this.hint = src.hint;
+            this.viewId = src.viewId;
+            this.pkg = src.pkg;
+            this.inputType = src.inputType;
+            this.className = src.className;
+            this.l = src.l;
+            this.t = src.t;
+            this.r = src.r;
+            this.b = src.b;
+            this.clickable = src.clickable;
+            this.editable = src.editable;
+            this.scrollable = src.scrollable;
+            this.visible = src.visible;
+            this.dialog = src.dialog;
+            this.kids = src.kids;
+            this.parent = src.parent;
+            this.id = src.id;
         }
 
         Tree add(Tree... children) {
@@ -471,8 +506,11 @@ final class ScreenWalk {
         @Override public int r() { return r; }
         @Override public int b() { return b; }
         @Override public int childCount() { return kids.size(); }
-        @Override public N child(int i) { return kids.get(i); }
-        @Override public N parent() { return parent; }
+        @Override public N child(int i) { return new Tree(kids.get(i)); }
+        @Override public N parent() { return parent == null ? null : new Tree(parent); }
+        @Override public boolean sameAs(N other) {
+            return other instanceof Tree && id == ((Tree) other).id;
+        }
     }
 
     static String inputTypeName(int androidInputType) {

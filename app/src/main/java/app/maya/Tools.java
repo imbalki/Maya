@@ -4432,6 +4432,14 @@ final class Tools {
             AccessibilityNodeInfo p = n.getParent();
             return p == null ? null : new A11yN(p);
         }
+
+        @Override public boolean sameAs(ScreenWalk.N other) {
+            if (other == this) return true;
+            if (!(other instanceof A11yN)) return false;
+            AccessibilityNodeInfo b = ((A11yN) other).n;
+            if (n == null || b == null) return n == b;
+            return n.equals(b);
+        }
     }
 
     /** The front application's window title, else the conversation title on screen. */

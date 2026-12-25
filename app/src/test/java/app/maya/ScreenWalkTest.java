@@ -67,6 +67,56 @@ public class ScreenWalkTest {
         ScreenWalk.N hit = ScreenWalk.nodeAt(Collections.singletonList(win(root, "com.whatsapp")), 500, 950);
         assertNotNull(hit);
         assertEquals("OK", hit.words());
+        // Fresh wrappers, as A11yN on the phone: skip cannot use object identity.
+        ScreenWalk.N again = hit.parent().child(0);
+        assertTrue(hit.sameAs(again));
+        assertFalse(hit == again);
+    }
+
+    @Test
+    public void deleteDialogIsFoundWhenAComposerSitsBehindIt() {
+        ScreenWalk.Tree ok = ScreenWalk.Tree.button("OK", 400, 900, 680, 1000);
+        ScreenWalk.Tree cancel = ScreenWalk.Tree.button("Cancel", 700, 900, 980, 1000);
+        ScreenWalk.Tree row = ScreenWalk.Tree.group(80, 880, 1000, 1080, ok, cancel);
+        ScreenWalk.Tree panel = ScreenWalk.Tree.group(80, 700, 1000, 1100,
+                ScreenWalk.Tree.text("Delete this message?", 100, 720, 980, 800), row);
+        ScreenWalk.Tree box = ScreenWalk.Tree.edit("hello", "id/compose_message_text", "Message", "text",
+                20, 1800, 880, 1920);
+        ScreenWalk.Tree send = ScreenWalk.Tree.button("Send", 900, 1800, 1080, 1920);
+        ScreenWalk.Tree root = ScreenWalk.Tree.group(0, 0, W, H, box, send, panel);
+        setPkg(root, "com.whatsapp");
+        String c = ScreenWalk.containerText(new ScreenWalk.Tree(ok), W, H);
+        assertTrue("nested delete behind a composer: " + c, c.contains("Delete this message?"));
+        ScreenWalk.Touch t = ScreenWalk.touch(ScreenWalk.Kind.TAP, Collections.singletonList(win(root, "com.whatsapp")),
+                540, 950, 540, 950, W, H, "Asha", false, false, true, false, "com.whatsapp");
+        assertTrue(ScreenDecision.deleteAsk(t.control, t.screen) || t.screen.inlineDelete);
+        assertTrue(t.screen.hasMessageBox || t.screen.composerSend || t.containerText.contains("Delete"));
+    }
+
+    @Test
+    public void childAndParentAlwaysReturnNewObjects() {
+        ScreenWalk.Tree child = ScreenWalk.Tree.button("OK", 10, 10, 80, 80);
+        ScreenWalk.Tree root = ScreenWalk.Tree.group(0, 0, W, H, child);
+        ScreenWalk.N a = root.child(0);
+        ScreenWalk.N b = root.child(0);
+        assertFalse(a == b);
+        assertTrue(a.sameAs(b));
+        ScreenWalk.N p1 = a.parent();
+        ScreenWalk.N p2 = b.parent();
+        assertFalse(p1 == p2);
+        assertTrue(p1.sameAs(p2));
+        assertTrue(p1.sameAs(root));
+    }
+
+    @Test
+    public void a11yNDeclaresSameAsOnThePhoneWrapper() throws Exception {
+        java.nio.file.Path p = java.nio.file.Paths.get("app/src/main/java/app/maya/Tools.java");
+        if (!java.nio.file.Files.isRegularFile(p)) {
+            p = java.nio.file.Paths.get("src/main/java/app/maya/Tools.java");
+        }
+        String src = new String(java.nio.file.Files.readAllBytes(p), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(src.contains("return n.equals(b)"));
+        assertTrue(src.contains("public boolean sameAs(ScreenWalk.N other)"));
     }
 
     @Test
