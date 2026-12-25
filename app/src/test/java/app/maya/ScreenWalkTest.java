@@ -224,7 +224,7 @@ public class ScreenWalkTest {
         assertTrue(src.contains("gateTouch(longPress ? ScreenWalk.Kind.LONG_PRESS : ScreenWalk.Kind.TAP"));
         assertTrue(src.contains("gateTouch(ScreenWalk.Kind.SCROLL"));
         assertTrue(src.contains("gateTouch(tap ? ScreenWalk.Kind.TAP : ScreenWalk.Kind.SWIPE"));
-        assertTrue(src.contains("ScreenWalk.onlyScrolling"));
+        assertFalse("a finger swipe has no scrolling exception", src.contains("onlyScrolling"));
         assertTrue("phone scene uses the usable height above the keyboard",
                 src.contains("usableScreenH"));
     }

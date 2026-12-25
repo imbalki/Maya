@@ -13,185 +13,212 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * QA C4: an ordinary scroll or vertical swipe on a list must not raise UNSEEN or PERSON.
- * Production {@link ScreenWalk#onlyScrolling} and {@link ScreenWalk#touch}.
+ * QA C4: an ordinary scroll must not be stopped. It uses Android's own scroll command, which has no finger
+ * ({@link ScreenWalk#scrollPlan}); every finger swipe keeps the full gate, with no exception for scrolling.
  */
 public class Q1SafetyTest {
 
     private static final int W = 1080, H = 1920;
 
+    private static final int ALL_WAYS = ScreenWalk.DOWN | ScreenWalk.UP;
+
     @Test
-    public void scrollAndVerticalSwipeOnAListAreSilent() {
-        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
-        assertSilentScroll(page, ScreenWalk.Kind.SCROLL);
-        assertSilentScroll(page, ScreenWalk.Kind.SWIPE);
-        assertSilentScroll(page, ScreenWalk.Kind.ROUTINE);
-        assertSilentScroll(page, ScreenWalk.Kind.GESTURE);
-        assertTrue(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, page, 540, 1400, 540, 800, W, H));
-        assertTrue(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, page, 255, 1600, 255, 1000, W, H));
+    public void scrollSendsAndroidsOwnCommandToThePage() {
+        ScreenWalk.Tree row = ScreenWalk.Tree.text("Colour 30", 40, 900, 1000, 924);
+        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, ScreenWalk.Tree.group(0, 80, W, H, row))
+                .offers(ALL_WAYS);
+        win(page, "com.android.chrome");
+        assertPlan(page, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(row, "down", W, H));
+        assertPlan(page, ScreenWalk.UP, false, ScreenWalk.scrollPlan(row, "up", W, H));
+        assertNull("a page that only moves up and down is not scrolled sideways",
+                ScreenWalk.scrollPlan(row, "left", W, H));
+        assertNull(ScreenWalk.scrollPlan(row, "sideways", W, H));
+        assertNull(ScreenWalk.scrollPlan(null, "down", W, H));
     }
 
     @Test
-    public void listScrollStaysSilentWhenAFullWalkWouldBeCutShort() {
-        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
-        ScreenDecision.Control unlabeled = ScreenDecision.control("", "", "button", false, false, false);
-        ScreenDecision.Screen cut = ScreenDecision.browserPage("checkout", "https://shop.example/pay",
-                "", false, false, null, true, true);
-        ScreenDecision.Outcome walked = ScreenDecision.decide(unlabeled, cut);
-        assertTrue("today's unread unlabeled browser control is UNSEEN or PERSON, not silent",
-                walked == ScreenDecision.Outcome.UNSEEN || walked == ScreenDecision.Outcome.PERSON);
-        ScreenWalk.Touch t = ScreenWalk.touch(ScreenWalk.Kind.SCROLL, page, 540, 1400, 540, 800, W, H,
-                "checkout", false, true, false, false, "com.android.chrome");
-        assertEquals(ScreenDecision.Outcome.SILENT, t.outcome);
-        assertFalse(t.rereadThenUnseen);
+    public void scrollOnACheckoutPageMovesThePageAndNeverTheButton() {
+        ScreenWalk.Tree next = ScreenWalk.Tree.button("Continue", 40, 200, 1040, 1700);
+        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, next).offers(ALL_WAYS);
+        win(page, "com.android.chrome");
+        assertPlan(page, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(next, "down", W, H));
     }
 
     @Test
-    public void listScrollOnACheckoutPageIsSilent() {
-        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
-        ScreenWalk.Touch scroll = ScreenWalk.touch(ScreenWalk.Kind.SCROLL, page, 540, 1400, 540, 800, W, H,
-                "Test Shop checkout", false, true, false, false, "com.android.chrome");
-        assertEquals(ScreenDecision.Outcome.SILENT, scroll.outcome);
-        ScreenWalk.Touch swipe = ScreenWalk.touch(ScreenWalk.Kind.SWIPE, page, 540, 1600, 540, 1000, W, H,
-                "Test Shop checkout", true, true, false, true, "com.android.chrome");
-        assertEquals(ScreenDecision.Outcome.SILENT, swipe.outcome);
-        ScreenWalk.Tree pay = ScreenWalk.Tree.button("Pay \u20b9 850", 40, 200, 500, 300);
-        ScreenWalk.Tree root = ScreenWalk.Tree.scrollWeb(0, 80, W, H, pay, colours(400));
-        ScreenWalk.Touch tapPay = ScreenWalk.touch(ScreenWalk.Kind.TAP,
-                Collections.singletonList(win(root, "com.android.chrome")),
-                200, 250, 200, 250, W, H, "Test Shop checkout", false, true, false, false, "com.android.chrome");
-        assertEquals(ScreenDecision.Outcome.PERSON, tapPay.outcome);
+    public void aSwipeOverATallButtonOnACheckoutPageHasNoScrollingException() {
+        ScreenWalk.Tree next = ScreenWalk.Tree.button("Continue", 40, 200, 1040, 1700);
+        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, next,
+                ScreenWalk.Tree.text("Payment method UPI", 40, 100, 1000, 140),
+                ScreenWalk.Tree.text("Total \u20b9 850", 40, 150, 1000, 190)).offers(ALL_WAYS);
+        for (ScreenWalk.Kind k : new ScreenWalk.Kind[]{ScreenWalk.Kind.SWIPE, ScreenWalk.Kind.SCROLL,
+                ScreenWalk.Kind.DRAG, ScreenWalk.Kind.GESTURE, ScreenWalk.Kind.ROUTINE}) {
+            ScreenWalk.Touch t = ScreenWalk.touch(k, Collections.singletonList(win(page, "com.android.chrome")),
+                    540, 1400, 540, 800, W, H, "Test Shop checkout", true, true, false, false, "com.android.chrome");
+            assertEquals(k.name(), ScreenDecision.Outcome.PERSON, t.outcome);
+        }
     }
 
     @Test
-    public void slideToPayBuySendDeleteCallPostStayStrict() {
-        assertNotOnlyScrolling(labeledStroke("Slide to pay", 40, 1600, 1040, 1720));
-        assertNotOnlyScrolling(labeledStroke("Swipe to buy", 40, 1600, 1040, 1720));
-        assertNotOnlyScrolling(labeledStroke("Slide to send", 40, 1600, 1040, 1720));
-        assertNotOnlyScrolling(labeledStroke("Swipe to delete", 40, 1600, 1040, 1720));
-        assertNotOnlyScrolling(labeledStroke("Swipe to call", 40, 1600, 1040, 1720));
-        assertNotOnlyScrolling(labeledStroke("Slide to post", 40, 1600, 1040, 1720));
+    public void innerListAtItsEndHandsOverToThePageAndTheEndIsSaid() {
+        ScreenWalk.Tree row = ScreenWalk.Tree.text("Last", 40, 900, 1000, 940);
+        ScreenWalk.Tree inner = ScreenWalk.Tree.list(0, 500, W, 1300, row).offers(ScreenWalk.UP);
+        ScreenWalk.Tree outer = ScreenWalk.Tree.list(0, 80, W, H, inner).offers(ALL_WAYS);
+        win(outer, "com.notes");
+        assertPlan(outer, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(row, "down", W, H));
+        assertPlan(inner, ScreenWalk.UP, false, ScreenWalk.scrollPlan(row, "up", W, H));
+        outer.offers(ScreenWalk.UP);
+        assertPlan(inner, 0, true, ScreenWalk.scrollPlan(row, "down", W, H));
+        outer.offers(0);
+        inner.offers(0);
+        assertNull("a list that takes no command needs the finger and its gate",
+                ScreenWalk.scrollPlan(row, "down", W, H));
     }
 
     @Test
-    public void seekBarAndMoneySliderStayStrict() {
-        ScreenWalk.Tree seek = ScreenWalk.Tree.seekBar("Amount", 40, 900, 1040, 980);
-        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, seek);
-        List<ScreenWalk.Win> chrome = Collections.singletonList(win(page, "com.android.chrome"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, chrome, 80, 940, 900, 940, W, H));
-        List<ScreenWalk.Win> bank = Collections.singletonList(win(page, "com.phonepe.app"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, bank, 80, 940, 900, 940, W, H));
-        ScreenWalk.Touch t = ScreenWalk.touch(ScreenWalk.Kind.SWIPE, bank, 80, 940, 900, 940, W, H,
+    public void forwardAndBackwardOnlyMoveAnUpAndDownList() {
+        int plain = ScreenWalk.FORWARD | ScreenWalk.BACKWARD;
+        ScreenWalk.Tree card = ScreenWalk.Tree.text("Card", 40, 800, 400, 1200);
+        ScreenWalk.Tree row = ScreenWalk.Tree.list(0, 700, W, 1300, card).offers(plain).runsSideways();
+        ScreenWalk.Tree page = ScreenWalk.Tree.list(0, 80, W, H, row).offers(plain);
+        win(page, "com.notes");
+        assertPlan(page, ScreenWalk.FORWARD, false, ScreenWalk.scrollPlan(card, "down", W, H));
+        assertPlan(page, ScreenWalk.BACKWARD, false, ScreenWalk.scrollPlan(card, "up", W, H));
+        assertNull("forward does not say it means sideways", ScreenWalk.scrollPlan(card, "right", W, H));
+        ScreenWalk.Tree pager = new ScreenWalk.Tree("", "", "", "", "", "androidx.viewpager.widget.ViewPager",
+                0, 80, W, H, false, false, true, true, false).add(ScreenWalk.Tree.text("Tab", 40, 800, 400, 900))
+                .offers(plain);
+        win(pager, "com.notes");
+        assertNull(ScreenWalk.scrollPlan(pager, "down", W, H));
+        pager.offers(ScreenWalk.LEFT | ScreenWalk.RIGHT | plain);
+        assertPlan(pager, ScreenWalk.RIGHT, false, ScreenWalk.scrollPlan(pager, "right", W, H));
+        assertNull(ScreenWalk.scrollPlan(pager, "down", W, H));
+    }
+
+    @Test
+    public void slidersSwitchesPickersAndSlideToPayNeverGetTheCommand() {
+        int every = 63;
+        ScreenWalk.Tree seek = new ScreenWalk.Tree("Amount", "", "", "", "", "android.widget.SeekBar",
+                0, 80, W, H, true, false, true, true, false).offers(every);
+        win(seek, "com.phonepe.app");
+        ScreenWalk.Tree ranged = ScreenWalk.Tree.list(0, 80, W, H).withRange().offers(every);
+        ScreenWalk.Tree sw = new ScreenWalk.Tree("Wi-Fi", "", "", "", "", "android.widget.Switch",
+                0, 80, W, H, true, false, true, true, false).offers(every);
+        ScreenWalk.Tree thumb = new ScreenWalk.Tree("", "id/drag_thumb", "", "", "", "android.view.View",
+                0, 80, W, H, true, false, true, true, false).offers(every);
+        ScreenWalk.Tree thin = ScreenWalk.Tree.list(0, 900, W, 980).offers(every);
+        ScreenWalk.Tree slide = new ScreenWalk.Tree("Slide to pay", "", "", "", "", "android.view.View",
+                0, 80, W, H, true, false, true, true, false).offers(every);
+        for (ScreenWalk.Tree t : new ScreenWalk.Tree[]{seek, ranged, sw, thumb, thin, slide}) {
+            for (String dir : new String[]{"down", "up", "left", "right"}) {
+                assertNull(t.className + " " + dir, ScreenWalk.scrollPlan(t, dir, W, H));
+            }
+        }
+        ScreenWalk.Tree wheel = new ScreenWalk.Tree("5", "", "", "", "", "android.widget.NumberPicker",
+                300, 600, 700, 1200, true, false, true, true, false).offers(every);
+        ScreenWalk.Tree page = ScreenWalk.Tree.list(0, 80, W, H, wheel).offers(every);
+        assertNull("a wheel changes a value: finger and full gate", ScreenWalk.scrollPlan(wheel, "down", W, H));
+        ScreenWalk.Tree track = ScreenWalk.Tree.list(0, 80, W, H,
+                ScreenWalk.Tree.group(40, 900, 1040, 1000, ScreenWalk.Tree.text("Slide to pay", 60, 910, 900, 990)))
+                .offers(every);
+        assertNull("sideways, a slide-to-pay inside a scroller", ScreenWalk.scrollPlan(track, "right", W, H));
+        assertPlan(track, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(track, "down", W, H));
+        assertNotNull(page);
+    }
+
+    @Test
+    public void dialerPermissionInstallerSettingsAndMayaKeepTheFingerAndItsGate() {
+        for (String pkg : new String[]{"app.maya", "com.android.dialer", "com.android.incallui",
+                "com.android.server.telecom", "com.google.android.permissioncontroller",
+                "com.google.android.packageinstaller", "com.android.settings"}) {
+            ScreenWalk.Tree list = ScreenWalk.Tree.list(0, 80, W, H).offers(63);
+            win(list, pkg);
+            assertNull(pkg, ScreenWalk.scrollPlan(list, "down", W, H));
+        }
+    }
+
+    @Test
+    public void slideWordsAndMoneySlidersStayThePersonsOnASwipe() {
+        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, ScreenWalk.Tree.seekBar("Amount", 40, 900, 1040, 980))
+                .offers(ALL_WAYS);
+        ScreenWalk.Touch t = ScreenWalk.touch(ScreenWalk.Kind.SWIPE,
+                Collections.singletonList(win(page, "com.phonepe.app")), 80, 940, 900, 940, W, H,
                 "Pay", true, false, false, true, "com.phonepe.app");
-        assertTrue("money slider is not silent scrolling",
-                t.outcome == ScreenDecision.Outcome.PERSON || t.outcome == ScreenDecision.Outcome.UNSEEN);
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, bank, 80, 940, 900, 940, W, H));
-    }
-
-    @Test
-    public void unlabeledWebSliderIsNotOnlyScrollingInEitherDirection() {
-        ScreenWalk.Tree track = ScreenWalk.Tree.unlabeledTrack(40, 900, 1040, 960);
-        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, track);
-        List<ScreenWalk.Win> wins = Collections.singletonList(win(page, "com.android.chrome"));
-        assertFalse("horizontal over unlabeled track",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wins, 80, 930, 900, 930, W, H));
-        assertFalse("vertical over unlabeled track",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wins, 540, 1400, 540, 400, W, H));
-        ScreenWalk.Tree vtrack = ScreenWalk.Tree.unlabeledTrack(1000, 200, 1060, 1600);
-        List<ScreenWalk.Win> vpage = Collections.singletonList(win(ScreenWalk.Tree.scrollWeb(0, 80, W, H, vtrack),
-                "com.android.chrome"));
-        assertFalse("horizontal over unlabeled vertical track",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, vpage, 80, 900, 1040, 900, W, H));
-        assertFalse("vertical over unlabeled vertical track",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, vpage, 1030, 1400, 1030, 400, W, H));
-    }
-
-    @Test
-    public void horizontalStrokeOverSmallUnlabeledThumbOrButtonStaysStrict() {
-        ScreenWalk.Tree thumb = ScreenWalk.Tree.unlabeledTrack(200, 900, 280, 980);
-        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, thumb);
-        List<ScreenWalk.Win> wins = Collections.singletonList(win(page, "com.android.chrome"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wins, 220, 940, 800, 940, W, H));
-        ScreenWalk.Tree btn = new ScreenWalk.Tree("", "", "", "", "", "android.widget.Button",
-                40, 900, 200, 980, true, false, false, true, false);
-        List<ScreenWalk.Win> withBtn = Collections.singletonList(win(ScreenWalk.Tree.scrollWeb(0, 80, W, H, btn),
-                "com.android.chrome"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, withBtn, 80, 940, 700, 940, W, H));
-    }
-
-    @Test
-    public void swipeOnAListRowThatCanDeleteOrCallStaysStrict() {
-        ScreenWalk.Tree row = ScreenWalk.Tree.button("Asha", 20, 800, 1060, 920);
-        ScreenWalk.Tree list = ScreenWalk.Tree.list(0, 80, W, H, row,
-                ScreenWalk.Tree.button("Ben", 20, 940, 1060, 1060));
-        List<ScreenWalk.Win> wins = Collections.singletonList(win(list, "com.whatsapp"));
-        assertFalse("horizontal row swipe",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wins, 200, 860, 900, 860, W, H));
-        assertTrue("vertical scroll on the same list is only scrolling",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, wins, 200, 1400, 200, 800, W, H));
-    }
-
-    @Test
-    public void permissionDialogAndMayaScreensAreNotOnlyScrolling() {
-        ScreenWalk.Tree allow = ScreenWalk.Tree.button("Allow", 200, 900, 500, 1000);
-        ScreenWalk.Tree panel = ScreenWalk.Tree.group(40, 700, 1040, 1200,
-                ScreenWalk.Tree.text("Allow contacts?", 80, 740, 1000, 820), allow);
-        ScreenWalk.Win sys = new ScreenWalk.Win(ScreenDecision.WIN_SYSTEM, 2,
-                "com.google.android.permissioncontroller", panel, 0, 400, W, 1400, true, true);
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, Collections.singletonList(sys),
-                300, 950, 300, 700, W, H));
-        ScreenWalk.Tree maya = ScreenWalk.Tree.list(0, 80, W, H, ScreenWalk.Tree.text("Chats", 40, 200, 400, 260));
-        List<ScreenWalk.Win> own = Collections.singletonList(win(maya, "app.maya"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, own, 200, 1400, 200, 800, W, H));
-    }
-
-    @Test
-    public void switchOnThePathIsNotOnlyScrolling() {
-        ScreenWalk.Tree sw = ScreenWalk.Tree.toggle("Wi-Fi", 800, 900, 1000, 980);
-        ScreenWalk.Tree page = ScreenWalk.Tree.list(0, 80, W, H, sw);
-        List<ScreenWalk.Win> wins = Collections.singletonList(win(page, "com.android.settings"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wins, 900, 940, 900, 400, W, H));
-    }
-
-    @Test
-    public void blankShopSurfaceStaysThePersonsAndAShortStrokeKeepsTapChecks() {
+        assertTrue(t.outcome == ScreenDecision.Outcome.PERSON || t.outcome == ScreenDecision.Outcome.UNSEEN);
         ScreenWalk.Tree canvas = ScreenWalk.Tree.canvas(0, 0, W, H);
         ScreenWalk.Touch shop = ScreenWalk.touch(ScreenWalk.Kind.SWIPE,
                 Collections.singletonList(win(canvas, "com.unknown.shop")),
                 200, 800, 200, 400, W, H, "Checkout", true, false, false, true, "com.unknown.shop");
         assertEquals(ScreenDecision.Outcome.PERSON, shop.outcome);
-        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
-        assertFalse("short stroke is a tap",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, page, 540, 900, 540, 908, W, H));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.TAP, page, 540, 900, 540, 900, W, H));
-        ScreenWalk.Tree post = ScreenWalk.Tree.button("Post", 40, 200, 300, 280);
-        ScreenWalk.Touch tapPost = ScreenWalk.touch(ScreenWalk.Kind.TAP,
-                Collections.singletonList(win(ScreenWalk.Tree.scrollWeb(0, 80, W, H, post), "com.android.chrome")),
-                120, 240, 120, 240, W, H, "Post", false, true, false, false, "com.android.chrome");
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.TAP,
-                Collections.singletonList(win(ScreenWalk.Tree.scrollWeb(0, 80, W, H, post), "com.android.chrome")),
-                120, 240, 120, 240, W, H));
-        assertNotNull(tapPost);
+    }
+
+    @Test
+    public void focusedWordsAreThePostOnlyInTheOnlyWritingBox() {
+        ScreenWalk.Tree post = ScreenWalk.Tree.edit("hello test", "", "Post text", "textMultiLine", 40, 400, 1040, 700);
+        ScreenWalk.Tree bar = ScreenWalk.Tree.edit("notes.example", "com.android.chrome:id/url_bar",
+                "Search or type web address", "uri", 100, 90, 900, 160);
+        ScreenWalk.Tree page = ScreenWalk.Tree.group(0, 0, W, H, bar, ScreenWalk.Tree.group(0, 200, W, H, post));
+        List<ScreenWalk.Win> one = Collections.singletonList(win(page, "com.android.chrome"));
+        assertTrue("QA page: the address bar is not a place to write a post",
+                ScreenWalk.onlyWritingBox(one, 40, 400, 1040, 700));
+        assertFalse("another box is focused", ScreenWalk.onlyWritingBox(one, 100, 90, 900, 160));
+        page.add(ScreenWalk.Tree.edit("", "", "", "text", 40, 800, 1040, 900));
+        assertFalse("two boxes: no guess", ScreenWalk.onlyWritingBox(
+                Collections.singletonList(win(page, "com.android.chrome")), 40, 400, 1040, 700));
+        List<ScreenWalk.Win> unread = new ArrayList<>();
+        ScreenWalk.Tree alone = ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.edit("hello test", "", "Post text", "textMultiLine", 40, 400, 1040, 700));
+        unread.add(win(alone, "com.android.chrome"));
+        assertTrue(ScreenWalk.onlyWritingBox(unread, 40, 400, 1040, 700));
+        unread.add(new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 2, "com.x", null, 0, 0, W, H, true, true));
+        assertFalse("a window that could not be read may hold another box",
+                ScreenWalk.onlyWritingBox(unread, 40, 400, 1040, 700));
+        ScreenWalk.Tree secret = ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.edit("1234", "", "", "password", 40, 400, 1040, 700));
+        assertFalse("a password is never shown as the post", ScreenWalk.onlyWritingBox(
+                Collections.singletonList(win(secret, "com.x")), 40, 400, 1040, 700));
+        assertFalse(ScreenWalk.onlyWritingBox(null, 0, 0, 0, 0));
+    }
+
+    private static void assertPlan(ScreenWalk.Tree node, int action, boolean atEnd, ScreenWalk.ScrollPlan plan) {
+        assertNotNull(plan);
+        assertTrue("sent to the right list", node.sameAs(plan.node));
+        assertEquals(action, plan.action);
+        assertEquals(atEnd, plan.atEnd);
     }
 
     @Test
     public void phoneAndBrowserPathsCallTheSameRule() throws Exception {
         String tools = read("app/src/main/java/app/maya/Tools.java");
-        assertTrue(tools.contains("ScreenWalk.proveScrolling(ScreenWalk.Kind.SCROLL"));
-        assertTrue(tools.contains("ScreenWalk.proveScrolling(ScreenWalk.Kind.SWIPE"));
-        assertTrue("windows are read again before the gesture", tools.contains("confirmScrollingBeforeGesture("));
-        assertTrue("stillScrolling is the recheck", tools.contains("ScreenWalk.stillScrolling("));
-        assertTrue("a failed recheck takes the full gate without the shortcut",
-                tools.contains("swipeGate(windows(), x1, y1, x2, y2, true)"));
+        String scroll = method(tools, "    private String scroll(JSONObject a)");
+        int command = scroll.indexOf("scrollCommand(ws, n, cx, cy, dir)");
+        int gate = scroll.indexOf("swipeGate(ws, xy[0], xy[1], xy[2], xy[3])");
+        int again = scroll.indexOf("lookAgainBeforePress(");
+        int finger = scroll.indexOf("gesture(p, 350)");
+        assertTrue("the command first, then a gated finger", command > 0 && command < gate && gate < again && again < finger);
+        String sent = method(tools, "    private String scrollCommand(");
+        assertFalse("the command path never moves a finger", sent.contains("gesture("));
+        int stop = sent.lastIndexOf("stopNow()"), act = sent.indexOf("list.performAction(");
+        assertTrue("card and Stop are looked at right before the command",
+                sent.lastIndexOf("guardStroke(ws, list)") < stop && stop < act);
+        String swipe = method(tools, "    private String swipe(JSONObject a)");
+        assertTrue(swipe.indexOf("swipeGate(ws, x1, y1, x2, y2)") < swipe.indexOf("lookAgainBeforePress("));
+        assertTrue(swipe.indexOf("lookAgainBeforePress(") < swipe.indexOf("gesture(p, d)"));
+        assertFalse("no scrolling exception for a finger", tools.contains("onlyScrolling"));
+        String gesture = method(tools, "    private boolean gesture(Stroke path");
+        assertTrue("Stop is looked at before any finger moves, hidden screen included",
+                gesture.indexOf("stopNow()") < gesture.indexOf("Background.gesture("));
+        assertTrue(gesture.lastIndexOf("stopNow()") < gesture.indexOf("svc.dispatchGesture("));
+        assertTrue("Stop in a Maya chat counts too", tools.contains("McpServer.over(McpServer.CALLER_RUN.get())"));
         assertTrue("routine and do_steps reuse scroll/swipe", tools.contains("case \"scroll\": r = scroll(a);"));
         assertTrue(tools.contains("case \"swipe\": r = swipe(a);"));
         assertTrue("public post uses composer draft only when focus is that composer",
                 tools.contains("composerCardDraft(scr)"));
         assertTrue("one collectWalk retries overtime", tools.contains("ScreenWalk.collectRetrying("));
-        assertTrue("Stop still works on the long read", tools.contains("stoppedNow() != null"));
+        assertTrue("Stop still works on the long read", tools.contains("this::stopNow"));
         assertTrue("only a real text field counts as the focused box", tools.contains("if (f != null && f.isEditable()) return f;"));
         assertFalse("a focused button or link is never the box", tools.contains("if (focused != null) return focused;"));
         String walk = read("app/src/main/java/app/maya/ScreenWalk.java");
@@ -341,67 +368,6 @@ public class Q1SafetyTest {
     }
 
     @Test
-    public void onlyScrollingIsVerticalAndStaysInTheStartScroller() {
-        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
-        assertFalse("a pager swiped sideways always takes the full gate",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, page, 80, 940, 900, 940, W, H));
-        ScreenWalk.Tree pager = new ScreenWalk.Tree("", "", "", "", "", "androidx.viewpager.widget.ViewPager",
-                0, 80, W, H, false, false, true, true, false).add(colours(200));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE,
-                Collections.singletonList(win(pager, "com.android.chrome")), 80, 900, 1000, 900, W, H));
-
-        ScreenWalk.Tree allow = ScreenWalk.Tree.button("Allow", 200, 500, 500, 600);
-        ScreenWalk.Tree panel = ScreenWalk.Tree.group(80, 400, 1000, 900,
-                ScreenWalk.Tree.text("Install?", 80, 420, 1000, 480), allow);
-        ScreenWalk.Win app = win(colourPage(), "com.android.chrome");
-        ScreenWalk.Win dialog = new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 4, "com.android.chrome",
-                panel, 80, 400, 1000, 900, false, false);
-        List<ScreenWalk.Win> withDialog = new ArrayList<>();
-        withDialog.add(app);
-        withDialog.add(dialog);
-        assertFalse("a vertical stroke that ends on a dialog is not only scrolling",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, withDialog, 540, 1400, 540, 500, W, H));
-
-        ScreenWalk.ScrollLock first = ScreenWalk.proveScrolling(ScreenWalk.Kind.SCROLL, page, 540, 1400, 540, 800, W, H);
-        assertTrue(first.ok);
-        assertFalse("window changed between check and gesture",
-                ScreenWalk.stillScrolling(first, ScreenWalk.Kind.SCROLL, withDialog, 540, 1400, 540, 800, W, H));
-        assertTrue("the same windows still prove scrolling",
-                ScreenWalk.stillScrolling(first, ScreenWalk.Kind.SCROLL, page, 540, 1400, 540, 800, W, H));
-
-        ScreenWalk.Tree mid = ScreenWalk.Tree.unlabeledTrack(500, 1288, 580, 1312);
-        List<ScreenWalk.Win> withCtl = Collections.singletonList(
-                win(ScreenWalk.Tree.scrollWeb(0, 80, W, H, colours(200), mid), "com.android.chrome"));
-        assertFalse("a 24 dp control between the old 80 px samples is not only scrolling",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, withCtl, 540, 1400, 540, 800, W, H));
-        int[][] pts = ScreenWalk.sampleStroke(540, 1400, 540, 800);
-        for (int i = 1; i < pts.length; i++) {
-            double gap = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-            assertTrue("sample gap " + gap, gap <= 24.0001);
-        }
-
-        List<ScreenWalk.Win> dialer = Collections.singletonList(win(colourPage(), "com.android.dialer"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, dialer, 540, 1400, 540, 800, W, H));
-        List<ScreenWalk.Win> inCall = Collections.singletonList(win(colourPage(), "com.android.incallui"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, inCall, 540, 1400, 540, 800, W, H));
-        List<ScreenWalk.Win> incoming = Collections.singletonList(win(colourPage(), "com.android.server.telecom"));
-        assertFalse("incoming-call is never only scrolling",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, incoming, 540, 1400, 540, 800, W, H));
-        List<ScreenWalk.Win> installer = Collections.singletonList(win(colourPage(),
-                "com.google.android.packageinstaller"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, installer, 540, 1400, 540, 800, W, H));
-        List<ScreenWalk.Win> settings = Collections.singletonList(win(colourPage(), "com.android.settings"));
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, settings, 540, 1400, 540, 800, W, H));
-
-        ScreenWalk.Win ime = keyboard();
-        List<ScreenWalk.Win> withIme = new ArrayList<>();
-        withIme.add(win(colourPage(), "com.android.chrome"));
-        withIme.add(ime);
-        assertFalse("keyboard on the path is not only scrolling",
-                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, withIme, 540, 900, 540, 1400, W, H));
-    }
-
-    @Test
     public void emptyOrdinaryFieldRequiresARealEmptyPlainTextBox() {
         ScreenDecision.Screen unread = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Collections.singletonList("paragraph"), true, true);
@@ -468,21 +434,12 @@ public class Q1SafetyTest {
                 hint, "", "android.widget.EditText", inputType, showingHint, near);
     }
 
-    private static void assertSilentScroll(List<ScreenWalk.Win> page, ScreenWalk.Kind kind) {
-        ScreenWalk.Touch t = ScreenWalk.touch(kind, page, 540, 1400, 540, 800, W, H,
-                "Test Shop checkout", false, true, false, false, "com.android.chrome");
-        assertEquals(kind.name(), ScreenDecision.Outcome.SILENT, t.outcome);
-        assertFalse(t.rereadThenUnseen);
-    }
-
-    private static void assertNotOnlyScrolling(List<ScreenWalk.Win> wins) {
-        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wins, 80, 1660, 900, 1660, W, H));
-    }
-
-    private static List<ScreenWalk.Win> labeledStroke(String words, int l, int t, int r, int b) {
-        ScreenWalk.Tree ctl = ScreenWalk.Tree.button(words, l, t, r, b);
-        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, ctl);
-        return Collections.singletonList(win(page, "com.android.chrome"));
+    /** The source of one method: from its first line to the next line that closes it. */
+    private static String method(String src, String start) {
+        String s = src.replace("\r\n", "\n");
+        int i = s.indexOf(start);
+        assertTrue(start, i > 0);
+        return s.substring(i, s.indexOf("\n    }\n", i));
     }
 
     private static ScreenWalk.Tree colourPage() {
@@ -568,5 +525,16 @@ public class Q1SafetyTest {
         assertTrue(SafetyNet.neverPostField(SafetyNet.postFieldKind("Subject", "", "", "text")));
         String tools = read("app/src/main/java/app/maya/Tools.java");
         assertFalse(tools.contains("postFieldKind(str(f.getText())"));
+        assertEquals("unknown", ScreenDecision.editKind("Subject to change. To: everyone", "", "Post text", "textMultiLine"));
+        assertEquals("message", ScreenDecision.editKind("the subject is trains", "id/message", "Message", "textMultiLine"));
+        assertEquals("subject", ScreenDecision.editKind("", "id/subject", "", "text"));
+        assertEquals("subject", ScreenDecision.editKind("", "", "", "text", "Subject"));
+        assertEquals("recipient", ScreenDecision.editKind("", "", "To", "text"));
+        ScreenWalk.Tree msg = ScreenWalk.Tree.edit("Subject: trains", "id/message", "Message", "textMultiLine",
+                40, 1500, 900, 1600);
+        ScreenWalk.Tree send = ScreenWalk.Tree.button("Send", 920, 1500, 1040, 1600);
+        ScreenWalk.Walk w = ScreenWalk.collect(Collections.singletonList(win(
+                ScreenWalk.Tree.group(0, 0, W, H, msg, send), "com.chat")), null, W, H, -1L);
+        assertEquals("message", w.edits.get(0).kind);
     }
 }

@@ -319,9 +319,9 @@ final class SafetyNet {
 
     /**
      * Text for a public-post or message card: the composer the walk decided on, else the focused
-     * field when that field is the composer. If the walk chose a composer it could not read,
-     * focused words are used only when the focused field is that composer (same window and same
-     * bounds, or the same node). A focused search, address, To or Subject box never appears as
+     * field's words, only when that field is proven to be the composer: the box the walk chose but
+     * could not read (same bounds, or the same node), or, when the walk chose none, the only box
+     * to write in on a screen read to the end ({@link ScreenWalk#onlyWritingBox}). A focused search, address, To or Subject box never appears as
      * the post or message. Several boxes: {@link WebDraft#CANNOT_TELL}. Nothing readable:
      * {@link WebDraft#CANNOT_READ}. Never a guess.
      */
@@ -338,20 +338,9 @@ final class SafetyNet {
         WebDraft phone = phoneComposer(scr);
         if (phone.unknown) return WebDraft.CANNOT_TELL;
         if (phone.countsAsTyped() && !phone.unread) return phone.quotedOnCard();
-        boolean forbidden = neverPostField(focusedKind);
-        if (phone.unread) {
-            if (focusedIsComposer && !forbidden) {
-                String t = focused == null ? "" : focused.trim();
-                if (!t.isEmpty()) return t;
-            }
-            return WebDraft.CANNOT_READ;
-        }
-        if (forbidden) return WebDraft.CANNOT_READ;
-        if (focused != null) {
-            String t = focused.trim();
-            if (!t.isEmpty()) return t;
-        }
-        return WebDraft.CANNOT_READ;
+        if (!focusedIsComposer || neverPostField(focusedKind)) return WebDraft.CANNOT_READ;
+        String t = focused == null ? "" : focused.trim();
+        return t.isEmpty() ? WebDraft.CANNOT_READ : t;
     }
 
     /**
@@ -385,7 +374,7 @@ final class SafetyNet {
         String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
         if (in.equals("search") || blob.contains("search")) return "search";
         if (in.equals("address") || blob.contains("address")) return "address";
-        return ScreenDecision.editKind(desc, viewId, hint, inputType);
+        return ScreenDecision.editKind("", viewId, hint, inputType, desc);
     }
 
     /** Card line for {@link #cardDraft}: the words, or the cannot-read / cannot-tell sentence unquoted. */

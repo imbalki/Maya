@@ -1320,10 +1320,19 @@ final class ScreenDecision {
     }
 
     static String editKind(String words, String viewId, String hint, String inputType) {
+        return editKind(words, viewId, hint, inputType, "");
+    }
+
+    /**
+     * Subject, recipient, amount or message from the box's own names (id, hint, description) and input type. Words
+     * typed in it never make it a Subject or To box: a post that says "subject" is still a post. A box holding just
+     * an amount stays an amount.
+     */
+    static String editKind(String words, String viewId, String hint, String inputType, String desc) {
         String type = inputType == null ? "" : inputType.toLowerCase(Locale.ROOT);
         if (isNumericType(type) || "phone".equals(type)) return "amount";
         if (namedAmount(viewId, hint)) return "amount";
-        String blob = ((words == null ? "" : words) + " " + (viewId == null ? "" : viewId)
+        String blob = ((desc == null ? "" : desc) + " " + (viewId == null ? "" : viewId)
                 + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
         if (blob.contains("subject") || blob.contains("विषय") || blob.contains("பொருள்")) return "subject";
         if (MAIL_TO_HINT.matcher(blob).find()) return "recipient";

@@ -236,7 +236,11 @@ public class SafetyNetTest {
 
     @Test
     public void publicPostAndMessageCardsUseComposerDraftOrSaySo() {
-        assertEquals("hello test", SafetyNet.cardDraft(null, "hello test"));
+        assertEquals("no box chosen and nothing proves the focused one: say so, never guess",
+                SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(null, "hello test"));
+        assertEquals("the only box to write in, proven by the caller",
+                "hello test", SafetyNet.cardDraft(null, "hello test", true));
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(null, "trains", true, "search"));
         assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(null, null));
         assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(null, "  "));
         ScreenDecision.Screen two = new ScreenDecision.Screen("Feed", "", "", "", false, true, false, false, false, false,

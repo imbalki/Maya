@@ -92,7 +92,7 @@ final class Tools {
                         .put("submit", boolProp("Press the IME enter/send action after typing")),
                 "text"));
         t.put(tool("scroll",
-                "Scroll a list or page by about a third of its height or width, to reach content that isn't on "
+                "Scroll a list or page by about a screenful, to reach content that isn't on "
                         + "screen yet: 'down' shows what's further down (like reading on), 'up' goes back, 'left'/'right' "
                         + "for carousels and tabs. Without element it scrolls the middle of the screen; give the id of a "
                         + "scrollable element (marked scroll in read_screen) to scroll just that list. Returns "
@@ -101,7 +101,8 @@ final class Tools {
                         .put("element", intProp("Optional: id of the scrollable element from read_screen")),
                 "direction"));
         t.put(tool("swipe",
-                "Drag a finger in a straight line from (x1, y1) to (x2, y2), in screen pixels. Use it for gestures "
+                "Drag a finger in a straight line from (x1, y1) to (x2, y2), in screen pixels. To move a page or list, "
+                        + "use scroll: a swipe gets the same checks as a tap and may be stopped. Use it for gestures "
                         + "scroll doesn't cover: moving a slider, swiping a card or a message aside, pulling down to "
                         + "refresh, dragging on a map. A very short swipe counts as a tap. Returns \"Swiped\"; call "
                         + "read_screen to see the result.",
@@ -2948,7 +2949,7 @@ final class Tools {
             if (t != null && t.toString().trim().length() > 0) {
                 String kind = ScreenDecision.editKind(t.toString(), n.getViewIdResourceName(),
                         n.getHintText() == null ? "" : n.getHintText().toString(),
-                        ScreenWalk.inputTypeName(n.getInputType()));
+                        ScreenWalk.inputTypeName(n.getInputType()), descOf(n));
                 if ("message".equals(kind) || "body".equals(kind)) return t.toString().trim();
             }
         }
@@ -2966,7 +2967,8 @@ final class Tools {
 
     /**
      * Draft for a post or message card: focused words only when that field is the composer the walk
-     * chose. A focused search, address, To or Subject box never appears as the post.
+     * chose or, when it chose none, the only box to write in. Anything else says it can't be read. A focused
+     * search, address, To or Subject box never appears as the post.
      */
     private String composerCardDraft(ScreenDecision.Screen scr) {
         AccessibilityNodeInfo f = findFocusedInput();
@@ -2976,7 +2978,9 @@ final class Tools {
         if (f != null) {
             Rect box = new Rect();
             f.getBoundsInScreen(box);
-            same = SafetyNet.focusedIsComposer(scr, box.left, box.top, box.right, box.bottom, false);
+            same = scr != null && scr.composerDecided
+                    ? SafetyNet.focusedIsComposer(scr, box.left, box.top, box.right, box.bottom, false)
+                    : ScreenWalk.onlyWritingBox(wrapWindows(windows()), box.left, box.top, box.right, box.bottom);
             CharSequence hint = f.getHintText();
             kind = SafetyNet.postFieldKind(descOf(f), f.getViewIdResourceName(),
                     hint == null ? "" : hint.toString(), ScreenWalk.inputTypeName(f.getInputType()));
@@ -3295,30 +3299,23 @@ final class Tools {
         CARD_SHOWN.set(false);
         WAITED.set(false);
         forgetWalk();
+        // Android's own scroll command first: no finger, so nothing on the page can be pressed or slid by it.
+        String moved = scrollCommand(ws, n, cx, cy, dir);
+        if (moved != null) return moved;
+        // The list offers no such command: a finger gesture, with the full gate every swipe gets.
         AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
-        int[] sz = screenSize();
-        ScreenWalk.ScrollLock lock = ScreenWalk.proveScrolling(ScreenWalk.Kind.SCROLL, wrapWindows(ws),
-                xy[0], xy[1], xy[2], xy[3], sz[0], sz[1]);
-        boolean scrolling = lock.ok;
         String gated = gateTouch(ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3], "Scroll this");
         if (gated != null) return gated;
         if (at == null) {
             at = Guard.nodeAt(windows(), xy[0], xy[1]);
             if (at == null) return unseenHandsOn("Scroll this");
         }
-        ScreenDecision.Bound judged = scrolling ? null : boundOf(at, false);
+        ScreenDecision.Bound judged = boundOf(at, false);
         String blocked = guardStroke(ws, n, xy);
-        if (!scrolling && blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
+        if (blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
         if (blocked != null) return blocked;
-        if (!scrolling) {
-            String again = lookAgainBeforePress(at, at, new int[]{xy[0], xy[1]}, false, judged, SCREEN_CHANGED_SWIPE);
-            if (again != null) return again;
-        }
-        if (lock.ok) {
-            String late = confirmScrollingBeforeGesture(lock, ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3],
-                    at, judged);
-            if (late != null) return late;
-        }
+        String again = lookAgainBeforePress(at, at, new int[]{xy[0], xy[1]}, false, judged, SCREEN_CHANGED_SWIPE);
+        if (again != null) return again;
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
         p.lineTo(xy[2], xy[3]);
@@ -3326,9 +3323,64 @@ final class Tools {
         boolean ok = gesture(p, 350);
         Thread.sleep(400);
         if (!ok) return "Scroll was cancelled.";
-        String after = afterAction(before, 500);
+        return scrolled(dir, afterAction(before, 500));
+    }
+
+    private static String scrolled(String dir, String after) {
         return "Scrolled " + dir + "." + (after.isEmpty() ? " Call read_screen to see the new content."
                 : after.contains(NOTHING_CHANGED) ? " " + NOTHING_CHANGED + ": this is probably the end of the list, or that spot doesn't scroll." : after);
+    }
+
+    /**
+     * Scrolls with the accessibility scroll command of the list or page under the element (else the middle of the
+     * screen). The command goes to that one node, so a page that was replaced meanwhile just doesn't take it. Null:
+     * nothing here takes it, use the gesture and its gate.
+     */
+    private String scrollCommand(List<AccessibilityWindowInfo> ws, AccessibilityNodeInfo element, int cx, int cy,
+                                 String dir) throws InterruptedException {
+        AccessibilityNodeInfo from = element != null ? element : Guard.nodeAt(ws, cx, cy);
+        if (from == null || !inAppWindow(from)) return null;
+        int[] sz = screenSize();
+        ScreenWalk.ScrollPlan plan = ScreenWalk.scrollPlan(new A11yN(from), dir, sz[0], sz[1]);
+        if (plan == null) return null;
+        AccessibilityNodeInfo list = ((A11yN) plan.node).n;
+        Rect r = new Rect();
+        list.getBoundsInScreen(r);
+        String blocked = guardStroke(ws, list, r.centerX(), r.centerY());
+        if (blocked != null) return blocked;
+        if (plan.atEnd) {
+            return scrolled(dir, NOTHING_CHANGED);
+        }
+        String before = beforeAction();
+        // Last look: a card, Stop or the user's own hand since this call began
+        blocked = guardStroke(ws, list);
+        if (blocked != null) return blocked;
+        if (stopNow() || svc.paused()) return "Scroll was cancelled.";
+        if (!list.performAction(scrollAction(plan.action))) return null;
+        Thread.sleep(400);
+        return scrolled(dir, afterAction(before, 500));
+    }
+
+    private static boolean inAppWindow(AccessibilityNodeInfo n) {
+        AccessibilityWindowInfo w = n.getWindow();
+        return w != null && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION;
+    }
+
+    private static int scrollAction(int command) {
+        switch (command) {
+            case ScreenWalk.DOWN: return AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.getId();
+            case ScreenWalk.UP: return AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.getId();
+            case ScreenWalk.LEFT: return AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId();
+            case ScreenWalk.RIGHT: return AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId();
+            case ScreenWalk.FORWARD: return AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+            default: return AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+        }
+    }
+
+    /** The user pressed Stop (in a Maya chat or for an outside session), or this call's thread was told to end. */
+    private boolean stopNow() {
+        return Thread.currentThread().isInterrupted() || stoppedNow() != null
+                || McpServer.over(McpServer.CALLER_RUN.get());
     }
 
     private String swipe(JSONObject a) throws Exception {
@@ -3341,11 +3393,6 @@ final class Tools {
         WAITED.set(false);
         forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
-        int[] sz = screenSize();
-        ScreenWalk.ScrollLock lock = tap ? ScreenWalk.ScrollLock.none()
-                : ScreenWalk.proveScrolling(ScreenWalk.Kind.SWIPE, wrapWindows(ws),
-                x1, y1, x2, y2, sz[0], sz[1]);
-        boolean scrolling = lock.ok;
         String gated = gateTouch(tap ? ScreenWalk.Kind.TAP : ScreenWalk.Kind.SWIPE, x1, y1, x2, y2,
                 tap ? "Tap this" : "Swipe this");
         if (gated != null) return gated;
@@ -3353,24 +3400,18 @@ final class Tools {
             at = Guard.nodeAt(windows(), x1, y1);
             if (at == null) return unseenHandsOn(tap ? "Tap this" : "Swipe this");
         }
-        ScreenDecision.Bound judged = scrolling ? null : boundOf(at, false);
+        ScreenDecision.Bound judged = boundOf(at, false);
         String blocked;
         if (tap) {
             blocked = guard(null, at);
         } else {
             blocked = guardStroke(ws, null, x1, y1, x2, y2);
-            if (!scrolling && blocked == null) blocked = swipeGate(ws, x1, y1, x2, y2);
+            if (blocked == null) blocked = swipeGate(ws, x1, y1, x2, y2);
         }
         if (blocked != null) return blocked;
-        if (!scrolling) {
-            String again = lookAgainBeforePress(tap ? null : at, at, new int[]{x1, y1}, false, judged,
-                    tap ? SCREEN_CHANGED_TAP : SCREEN_CHANGED_SWIPE);
-            if (again != null) return again;
-        }
-        if (!tap && lock.ok) {
-            String late = confirmScrollingBeforeGesture(lock, ScreenWalk.Kind.SWIPE, x1, y1, x2, y2, at, judged);
-            if (late != null) return late;
-        }
+        String again = lookAgainBeforePress(tap ? null : at, at, new int[]{x1, y1}, false, judged,
+                tap ? SCREEN_CHANGED_TAP : SCREEN_CHANGED_SWIPE);
+        if (again != null) return again;
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
@@ -3460,42 +3501,12 @@ final class Tools {
     }
 
     /**
-     * Directly before the gesture, read the windows afresh. If it is no longer only scrolling, or
-     * the start's window, package or scroller changed, take the full gate as if the shortcut did not exist.
-     */
-    private String confirmScrollingBeforeGesture(ScreenWalk.ScrollLock lock, ScreenWalk.Kind kind,
-                                                 int x1, int y1, int x2, int y2, AccessibilityNodeInfo at,
-                                                 ScreenDecision.Bound judged) throws InterruptedException {
-        int[] sz = screenSize();
-        List<ScreenWalk.Win> now = wrapWindows(windows());
-        if (ScreenWalk.stillScrolling(lock, kind, now, x1, y1, x2, y2, sz[0], sz[1])) return null;
-        String blocked = swipeGate(windows(), x1, y1, x2, y2, true);
-        if (blocked != null) return blocked;
-        ScreenDecision.Bound again = judged != null ? judged : boundOf(at, false);
-        return lookAgainBeforePress(at, at, new int[]{x1, y1}, false, again, SCREEN_CHANGED_SWIPE);
-    }
-
-    /**
      * S1: inspects what sits under the start AND along the path of a swipe/drag. A "Slide to pay", "Swipe to buy",
      * "Drag to delete", "Slide to send", or a slider inside a payment/banking app gets the same card as a tap.
      * Ordinary swipes (feeds, carousels, maps, pull-to-refresh, archive) stay silent.
      */
     private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2)
             throws InterruptedException {
-        return swipeGate(windows, x1, y1, x2, y2, false);
-    }
-
-    /**
-     * @param skipOnlyScrolling true when the pre-gesture recheck already failed: take the full
-     *                          gate even if a different scroller would still look like only scrolling.
-     */
-    private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2,
-                             boolean skipOnlyScrolling) throws InterruptedException {
-        int[] sz = screenSize();
-        if (!skipOnlyScrolling
-                && ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wrapWindows(windows), x1, y1, x2, y2, sz[0], sz[1])) {
-            return null;
-        }
         String title = windowTitle();
         List<AccessibilityNodeInfo> seen = new ArrayList<>();
         Walk walk = null;
@@ -3689,6 +3700,7 @@ final class Tools {
     }
 
     private boolean gesture(Stroke path, long durationMs) throws InterruptedException {
+        if (stopNow()) return false; // Stop came while the screen was being read
         if (background()) { // the helper touches the chat's display; nothing of the real screen is in the way
             boolean ok = Background.gesture(svc, screenKey(), path.points, durationMs);
             Thread.sleep(250);
@@ -3700,7 +3712,7 @@ final class Tools {
             final boolean[] ok = {false};
             GestureDescription g = new GestureDescription.Builder()
                     .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs)).build();
-            if (svc.paused()) return false; // the user took the phone since this call began
+            if (svc.paused() || stopNow()) return false; // the user took the phone, or pressed Stop, since this call began
             svc.autoPauser().ownGesture(durationMs); // Maya's own touch: not the user taking the phone
             boolean dispatched = svc.dispatchGesture(g, new AccessibilityService.GestureResultCallback() {
                 @Override
@@ -4566,7 +4578,7 @@ final class Tools {
                 () -> wrapWindows(windows()),
                 aroundNode == null ? null : new A11yN(aroundNode),
                 screenW, screenH, firstDeadline, totalDeadline,
-                () -> Thread.currentThread().isInterrupted() || stoppedNow() != null);
+                this::stopNow);
         Walk w = new Walk();
         w.snippets.addAll(sw.snippets);
         w.edits.addAll(sw.edits);
@@ -4651,6 +4663,20 @@ final class Tools {
         @Override public boolean visible() { return n.isVisibleToUser(); }
         @Override public boolean dialog() { return false; }
         @Override public boolean ranged() { return n.getRangeInfo() != null; }
+
+        @Override public int scrolls() {
+            int can = 0;
+            for (AccessibilityNodeInfo.AccessibilityAction a : n.getActionList()) {
+                int id = a.getId();
+                for (int c = ScreenWalk.DOWN; c <= ScreenWalk.BACKWARD; c <<= 1) if (id == scrollAction(c)) can |= c;
+            }
+            return can;
+        }
+
+        @Override public boolean sideways() {
+            AccessibilityNodeInfo.CollectionInfo c = n.getCollectionInfo();
+            return c != null && c.getRowCount() == 1 && c.getColumnCount() != 1;
+        }
 
         @Override public int l() {
             Rect r = new Rect();

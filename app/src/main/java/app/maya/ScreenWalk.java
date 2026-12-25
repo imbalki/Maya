@@ -32,6 +32,10 @@ final class ScreenWalk {
         boolean dialog();
         /** True when the node exposes a range (SeekBar / slider), even with no slider class name. */
         boolean ranged();
+        /** The scroll commands this node offers now: {@link #DOWN}, {@link #UP}, {@link #LEFT}, ... */
+        int scrolls();
+        /** True when the node says it is a single row that runs sideways. */
+        boolean sideways();
         int l();
         int t();
         int r();
@@ -433,7 +437,7 @@ final class ScreenWalk {
         boolean sheetHere = onSheet || ScreenDecision.largeLowerSheet(node.l(), node.t(), node.r(), node.b(), screenH);
         String words = nodeWords(node);
         if (node.editable()) {
-            String kind = ScreenDecision.editKind(node.words(), node.viewId(), node.hint(), node.inputType());
+            String kind = ScreenDecision.editKind(node.words(), node.viewId(), node.hint(), node.inputType(), node.desc());
             w.edits.add(new ScreenDecision.EditBox(node.words() == null ? "" : node.words(), kind,
                     node.l(), node.t(), node.r(), node.b(), true, node.inputType()));
         }
@@ -486,181 +490,139 @@ final class ScreenWalk {
         return null;
     }
 
-    /**
-     * True when this stroke only moves a page or a list. Vertical strokes only: a sideways stroke
-     * always takes the full swipe gate. Every sampled point must sit in the start's window with the
-     * same vertical scroller as ancestor. Overlay, dialog, keyboard, another window, or a missing
-     * node on the path is not only scrolling. Dialer, in-call, incoming-call, permission, installer,
-     * settings-decision and system windows never use the shortcut.
-     */
-    static boolean onlyScrolling(Kind kind, List<Win> windows, int x1, int y1, int x2, int y2,
-                                 int screenW, int screenH) {
-        return proveScrolling(kind, windows, x1, y1, x2, y2, screenW, screenH).ok;
-    }
+    /** Android's own scroll commands a node offers, see {@link N#scrolls()}. */
+    static final int DOWN = 1, UP = 2, LEFT = 4, RIGHT = 8, FORWARD = 16, BACKWARD = 32;
 
-    /**
-     * Identity of a vertical only-scrolling proof, so the caller can read the windows again
-     * immediately before the gesture. If the proof no longer holds, or the start window, package
-     * or scroller changed, take the full gate as if the shortcut did not exist.
-     */
-    static final class ScrollLock {
-        final boolean ok;
-        final int winType, winLayer, winL, winT, winR, winB;
-        final String pkg;
-        final int scrollerL, scrollerT, scrollerR, scrollerB;
+    /** Which node to send which scroll command; {@code atEnd}: it scrolls that way but is already at its end. */
+    static final class ScrollPlan {
+        final N node;
+        final int action;
+        final boolean atEnd;
 
-        ScrollLock(boolean ok, Win win, String pkg, N scroller) {
-            this.ok = ok;
-            this.winType = win == null ? 0 : win.type;
-            this.winLayer = win == null ? 0 : win.layer;
-            this.winL = win == null ? 0 : win.l;
-            this.winT = win == null ? 0 : win.t;
-            this.winR = win == null ? 0 : win.r;
-            this.winB = win == null ? 0 : win.b;
-            this.pkg = pkg == null ? "" : pkg;
-            this.scrollerL = scroller == null ? 0 : scroller.l();
-            this.scrollerT = scroller == null ? 0 : scroller.t();
-            this.scrollerR = scroller == null ? 0 : scroller.r();
-            this.scrollerB = scroller == null ? 0 : scroller.b();
+        ScrollPlan(N node, int action, boolean atEnd) {
+            this.node = node;
+            this.action = action;
+            this.atEnd = atEnd;
         }
-
-        static ScrollLock none() {
-            return new ScrollLock(false, null, "", null);
-        }
-
-        boolean sameContext(ScrollLock o) {
-            if (o == null || !ok || !o.ok) return false;
-            if (winType != o.winType || winLayer != o.winLayer) return false;
-            if (winL != o.winL || winT != o.winT || winR != o.winR || winB != o.winB) return false;
-            if (!pkg.equals(o.pkg)) return false;
-            return scrollerL == o.scrollerL && scrollerT == o.scrollerT
-                    && scrollerR == o.scrollerR && scrollerB == o.scrollerB;
-        }
-    }
-
-    static ScrollLock proveScrolling(Kind kind, List<Win> windows, int x1, int y1, int x2, int y2,
-                                     int screenW, int screenH) {
-        if (kind == null || kind == Kind.TAP || kind == Kind.LONG_PRESS) return ScrollLock.none();
-        if (windows == null) return ScrollLock.none();
-        if (screenW <= 0) screenW = 1080;
-        if (screenH <= 0) screenH = 1920;
-        int adx = Math.abs(x2 - x1), ady = Math.abs(y2 - y1);
-        if (adx < 24 && ady < 24) return ScrollLock.none();
-        boolean vertical = ady >= adx;
-        if (!vertical) return ScrollLock.none();
-        Win top = windowAt(windows, x1, y1);
-        if (top == null || top.root == null) return ScrollLock.none();
-        if (top.type != ScreenDecision.WIN_APPLICATION) return ScrollLock.none();
-        if (isMaya(top.root) || gatedScrollPkg(top.pkg)) return ScrollLock.none();
-        N start = nodeInWindow(top, x1, y1);
-        if (start == null || isMaya(start) || gatedScrollPkg(start.pkg())) return ScrollLock.none();
-        N scroller = scrollerInDirection(start, true, screenW, screenH);
-        if (scroller == null) return ScrollLock.none();
-        for (int[] pt : sampleStroke(x1, y1, x2, y2)) {
-            Win w = windowAt(windows, pt[0], pt[1]);
-            if (w == null || !sameWindow(top, w)) return ScrollLock.none();
-            if (w.type == ScreenDecision.WIN_INPUT_METHOD || w.type == ScreenDecision.WIN_A11Y_OVERLAY
-                    || w.type == ScreenDecision.WIN_SYSTEM) {
-                return ScrollLock.none();
-            }
-            N n = nodeInWindow(w, pt[0], pt[1]);
-            if (n == null) return ScrollLock.none();
-            if (!hasAncestor(n, scroller)) return ScrollLock.none();
-            if (strokeControl(n, true, scroller, screenW, screenH)) return ScrollLock.none();
-        }
-        String pkg = start.pkg() == null || start.pkg().isEmpty() ? top.pkg : start.pkg();
-        return new ScrollLock(true, top, pkg, scroller);
     }
 
     /**
-     * Read the windows again just before the gesture. False when it is no longer only scrolling,
-     * or the start window, package or scroller changed.
+     * The list or page that Android's own scroll command moves, from this node outwards, or null when there is
+     * none and the caller must use a finger gesture with the full gate. A scroll command has no finger: it cannot
+     * press, slide or drag what is on the page. It is still never sent to a slider, switch, picker or draggable
+     * thing, to Maya's screens, or to a dialer, call, permission, installer or settings app.
      */
-    static boolean stillScrolling(ScrollLock first, Kind kind, List<Win> now, int x1, int y1, int x2, int y2,
-                                  int screenW, int screenH) {
-        if (first == null || !first.ok) return false;
-        ScrollLock again = proveScrolling(kind, now, x1, y1, x2, y2, screenW, screenH);
-        return first.sameContext(again);
-    }
-
-    /**
-     * Sample points along a stroke, always including both ends, spaced so a control of 24 dp
-     * (tests use 1 px = 1 dp) cannot fall between two of them.
-     */
-    static int[][] sampleStroke(int x1, int y1, int x2, int y2) {
-        double dist = Math.hypot(x2 - x1, y2 - y1);
-        int segments = dist <= 1.0 ? 0 : Math.max(1, (int) Math.ceil(dist / 24.0));
-        if (segments == 0) return new int[][]{{x1, y1}};
-        int[][] out = new int[segments + 1][2];
-        for (int i = 0; i <= segments; i++) {
-            out[i][0] = Math.round(x1 + (x2 - x1) * (i / (float) segments));
-            out[i][1] = Math.round(y1 + (y2 - y1) * (i / (float) segments));
-        }
-        return out;
-    }
-
-    private static boolean gatedScrollPkg(String pkg) {
-        if (pkg == null || pkg.trim().isEmpty()) return false;
-        if (SendRules.dialer(pkg)) return true;
-        if (SafetyNet.decisionApp(pkg) || SafetyNet.settingsApp(pkg)) return true;
-        return false;
-    }
-
-    static boolean sameWindow(Win a, Win b) {
-        if (a == b) return true;
-        if (a == null || b == null) return false;
-        return a.type == b.type && a.layer == b.layer && a.l == b.l && a.t == b.t && a.r == b.r && a.b == b.b
-                && (a.pkg == null ? "" : a.pkg).equals(b.pkg == null ? "" : b.pkg);
-    }
-
-    static boolean hasAncestor(N n, N ancestor) {
-        if (n == null || ancestor == null) return false;
-        for (N p = n; p != null; p = p.parent()) {
-            if (p.sameAs(ancestor)) return true;
-        }
-        return false;
-    }
-
-    /**
-     * Nearest ancestor (or the node itself) that scrolls in this stroke's direction and is large
-     * enough to be a page or list, not a thin slider track.
-     */
-    static N scrollerInDirection(N start, boolean vertical, int screenW, int screenH) {
-        int minLong = Math.max(96, (vertical ? screenH : screenW) / 6);
-        int minCross = Math.max(48, (vertical ? screenW : screenH) / 10);
+    static ScrollPlan scrollPlan(N start, String dir, int screenW, int screenH) {
+        boolean vertical = "down".equals(dir) || "up".equals(dir);
+        boolean ahead = "down".equals(dir) || "right".equals(dir);
+        if (!vertical && !"left".equals(dir) && !"right".equals(dir)) return null;
+        int want = "down".equals(dir) ? DOWN : "up".equals(dir) ? UP : "left".equals(dir) ? LEFT : RIGHT;
+        int back = "down".equals(dir) ? UP : "up".equals(dir) ? DOWN : "left".equals(dir) ? RIGHT : LEFT;
+        N ended = null;
+        int depth = 0;
         for (N n = start; n != null; n = n.parent()) {
-            if (isSliderLike(n) || isSwitchLike(n) || isDraggable(n)) continue;
-            if (!n.scrollable()) continue;
-            int w = Math.max(0, n.r() - n.l());
-            int h = Math.max(0, n.b() - n.t());
-            int along = vertical ? h : w;
-            int cross = vertical ? w : h;
-            if (along < minLong || cross < minCross) continue;
-            return n;
+            if (++depth > ScreenDecision.MAX_DEPTH + 20) return null;
+            if (isMaya(n) || noScrollCommand(n.pkg()) || pickerLike(n)) return null;
+            if (!scrollsLikeAPage(n, vertical, screenW, screenH)) continue;
+            if (SafetyMode.slideAction(nodeLabels(n))) return null;
+            if (!vertical && slideWordsInside(n)) return null;
+            int can = n.scrolls();
+            boolean named = (can & (DOWN | UP | LEFT | RIGHT)) != 0;
+            if ((can & want) != 0) return new ScrollPlan(n, want, false);
+            if ((can & back) != 0) {
+                if (ended == null) ended = n;
+                continue;
+            }
+            // Forward and backward do not say which way: only an up-and-down list, never a sideways one.
+            if (!vertical || named || sidewaysList(n)) continue;
+            int plain = ahead ? FORWARD : BACKWARD, other = ahead ? BACKWARD : FORWARD;
+            if ((can & plain) != 0) return new ScrollPlan(n, plain, false);
+            if ((can & other) != 0 && ended == null) ended = n;
         }
-        return null;
+        return ended == null ? null : new ScrollPlan(ended, 0, true);
+    }
+
+    /** Dialer, call, permission, installer and settings screens keep the finger gesture and its full gate. */
+    private static boolean noScrollCommand(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        return SendRules.dialer(pkg) || SafetyNet.decisionApp(pkg) || SafetyNet.settingsApp(pkg);
+    }
+
+    /** Scrolls, is visible, and is large enough to be a page or list, not a slider track. */
+    private static boolean scrollsLikeAPage(N n, boolean vertical, int screenW, int screenH) {
+        if (!n.scrollable() || !n.visible() || isSliderLike(n) || isSwitchLike(n) || isDraggable(n)) return false;
+        int w = Math.max(0, n.r() - n.l());
+        int h = Math.max(0, n.b() - n.t());
+        int along = vertical ? h : w;
+        int cross = vertical ? w : h;
+        return along >= Math.max(96, (vertical ? screenH : screenW) / 6)
+                && cross >= Math.max(48, (vertical ? screenW : screenH) / 10);
+    }
+
+    /** A wheel that picks a number, date or time: scrolling it changes the value. */
+    private static boolean pickerLike(N n) {
+        String last = classLast(n.className());
+        String id = n.viewId() == null ? "" : n.viewId().toLowerCase(Locale.ROOT);
+        return last.contains("picker") || last.contains("wheel") || last.equals("spinner")
+                || id.contains("picker") || id.contains("wheel");
+    }
+
+    private static boolean sidewaysList(N n) {
+        String last = classLast(n.className());
+        return n.sideways() || last.contains("horizontal") || last.contains("viewpager") || last.contains("carousel");
+    }
+
+    /** "Slide to pay" and the like anywhere inside a sideways scroller; too much to read counts as yes. */
+    private static boolean slideWordsInside(N root) {
+        List<N> todo = new ArrayList<>();
+        todo.add(root);
+        for (int seen = 0; !todo.isEmpty(); seen++) {
+            if (seen >= 200) return true;
+            N n = todo.remove(todo.size() - 1);
+            if (isSliderLike(n) || SafetyMode.slideAction(nodeLabels(n))) return true;
+            for (int i = 0; i < n.childCount(); i++) {
+                N c = n.child(i);
+                if (c == null) return true;
+                todo.add(c);
+            }
+        }
+        return false;
     }
 
     /**
-     * A control that means this stroke is not only scrolling: slider, switch, draggable, slide-to-*,
-     * pay/delete/call/post words, a clickable list row on a horizontal stroke, or a small unlabeled
-     * track, thumb or button.
+     * True when the box at these bounds is the only box on screen that words could be written in, on windows that
+     * could be read to the end. Search and address boxes don't count; a To or Subject box does.
      */
-    static boolean strokeControl(N n, boolean vertical, N scroller, int screenW, int screenH) {
-        if (n == null) return true;
-        if (isSliderLike(n) || isSwitchLike(n) || isDraggable(n)) return true;
-        List<String> labels = nodeLabels(n);
-        if (SafetyMode.slideAction(labels)) return true;
-        if (SafetyMode.keptTap(labels, n.pkg()) != null) return true;
-        if (SendRules.callButton(n.pkg(), labels, n.viewId())) return true;
-        if (!vertical && clickableRow(n, scroller, screenH)) return true;
-        if (smallUnlabeled(n, screenW, screenH)) return true;
-        N p = n.parent();
-        for (int up = 0; p != null && up < 2; up++, p = p.parent()) {
-            if (isSliderLike(p) || isSwitchLike(p) || isDraggable(p)) return true;
-            if (SafetyMode.slideAction(nodeLabels(p))) return true;
+    static boolean onlyWritingBox(List<Win> windows, int l, int t, int r, int b) {
+        if (windows == null) return false;
+        int seen = 0, found = 0;
+        boolean here = false;
+        for (Win win : windows) {
+            if (win == null || win.type != ScreenDecision.WIN_APPLICATION) continue;
+            if (win.root == null) return false;
+            if (isMaya(win.root)) continue;
+            List<N> todo = new ArrayList<>();
+            todo.add(win.root);
+            while (!todo.isEmpty()) {
+                if (++seen > ScreenDecision.MAX_VISIT) return false;
+                N n = todo.remove(todo.size() - 1);
+                if (!n.visible()) continue;
+                if (n.editable()) {
+                    String kind = SafetyNet.postFieldKind(n.desc(), n.viewId(), n.hint(), n.inputType());
+                    if (!"search".equals(kind) && !"address".equals(kind)) {
+                        if (++found > 1) return false;
+                        here = n.l() == l && n.t() == t && n.r() == r && n.b() == b
+                                && !"amount".equals(kind) && !"password".equals(n.inputType());
+                    }
+                }
+                for (int i = 0; i < n.childCount(); i++) {
+                    N c = n.child(i);
+                    if (c == null) return false;
+                    todo.add(c);
+                }
+            }
         }
-        return false;
+        return found == 1 && here;
     }
 
     static boolean isSliderLike(N n) {
@@ -704,37 +666,6 @@ final class ScreenWalk {
     }
 
     /**
-     * A clickable row much shorter than the list: a horizontal stroke here can delete or call.
-     * The large scroller itself is not a row.
-     */
-    static boolean clickableRow(N n, N scroller, int screenH) {
-        if (n == null || !n.clickable()) return false;
-        if (scroller != null && n.sameAs(scroller)) return false;
-        int h = Math.max(0, n.b() - n.t());
-        int scrollerH = scroller == null ? screenH : Math.max(0, scroller.b() - scroller.t());
-        return h > 0 && h <= Math.max(96, scrollerH / 6) && h <= screenH / 5;
-    }
-
-    /**
-     * A small unlabeled track, thumb or button. A page-sized unlabeled WebView is not small.
-     * A web slider with no role and no words is small in at least one axis: both directions
-     * stay with today's answer (not "only scrolling").
-     */
-    static boolean smallUnlabeled(N n, int screenW, int screenH) {
-        if (n == null) return true;
-        if (!nodeWords(n).isEmpty()) return false;
-        int w = Math.max(0, n.r() - n.l());
-        int h = Math.max(0, n.b() - n.t());
-        int a = w * h;
-        int sa = Math.max(1, screenW * screenH);
-        if (a >= sa / 4) return false;
-        boolean thinH = h < Math.max(64, screenH / 12);
-        boolean thinW = w < Math.max(64, screenW / 12);
-        boolean smallButton = w < screenW / 3 && h < screenH / 8;
-        return thinH || thinW || smallButton;
-    }
-
-    /**
      * Every touch: tap, long press, swipe, drag, scroll, a saved routine, any other gesture.
      * No window root or no node: do not touch; the caller reads once, then UNSEEN.
      */
@@ -745,9 +676,6 @@ final class ScreenWalk {
         if (blank != null) return blank;
         N hit = nodeAt(windows, x, y);
         if (hit == null) return Touch.unseenReread();
-        if (onlyScrolling(kind, windows, x, y, x2, y2, screenW, screenH)) {
-            return new Touch(ScreenDecision.Outcome.SILENT, false, hit, unlabeled(hit), null, "");
-        }
         Walk w = collect(windows, hit, screenW, screenH, -1L);
         String container = containerText(hit, screenW, screenH);
         boolean containerOk = !container.isEmpty();
@@ -789,48 +717,16 @@ final class ScreenWalk {
     }
 
     static Win topWindow(List<Win> windows, int x, int y) {
-        return windowAt(windows, x, y, false);
-    }
-
-    /**
-     * Topmost window at this point, including overlays, the keyboard and system windows.
-     * A path check that skipped those would miss a dialog or IME sitting on the stroke.
-     */
-    static Win windowAt(List<Win> windows, int x, int y) {
-        return windowAt(windows, x, y, true);
-    }
-
-    static Win windowAt(List<Win> windows, int x, int y, boolean includeOverlay) {
         if (windows == null) return null;
         Win top = null;
         for (int i = 0; i < windows.size(); i++) {
             Win w = windows.get(i);
             if (w == null) continue;
-            if (!includeOverlay && w.type == ScreenDecision.WIN_A11Y_OVERLAY) continue;
+            if (w.type == ScreenDecision.WIN_A11Y_OVERLAY) continue;
             if (x < w.l || x >= w.r || y < w.t || y >= w.b) continue;
             if (top == null || w.layer > top.layer) top = w;
         }
         return top;
-    }
-
-    static N nodeInWindow(Win win, int x, int y) {
-        if (win == null || win.root == null) return null;
-        if (x < win.l || x >= win.r || y < win.t || y >= win.b) return null;
-        N n = win.root;
-        for (int depth = 0; depth < 60; depth++) {
-            N next = null;
-            for (int i = n.childCount() - 1; i >= 0; i--) {
-                N ch = n.child(i);
-                if (ch == null || !ch.visible()) continue;
-                if (x >= ch.l() && x < ch.r() && y >= ch.t() && y < ch.b()) {
-                    next = ch;
-                    break;
-                }
-            }
-            if (next == null) break;
-            n = next;
-        }
-        return n;
     }
 
     /** Test tree. Parent links are set when children are attached. child/parent return a fresh wrapper. */
@@ -838,7 +734,8 @@ final class ScreenWalk {
         final String words, desc, hint, viewId, inputType, className;
         String pkg;
         final boolean clickable, editable, scrollable, visible, dialog;
-        boolean ranged;
+        boolean ranged, sideways;
+        int scrolls;
         final int l, t, r, b;
         final List<Tree> kids;
         Tree parent;
@@ -893,6 +790,8 @@ final class ScreenWalk {
             this.visible = src.visible;
             this.dialog = src.dialog;
             this.ranged = src.ranged;
+            this.scrolls = src.scrolls;
+            this.sideways = src.sideways;
             this.kids = src.kids;
             this.parent = src.parent;
             this.id = src.id;
@@ -979,6 +878,16 @@ final class ScreenWalk {
             return new Tree(words, "", "", "", "", "android.widget.Switch", l, t, r, b, true, false, false, true, false);
         }
 
+        Tree offers(int commands) {
+            scrolls = commands;
+            return this;
+        }
+
+        Tree runsSideways() {
+            sideways = true;
+            return this;
+        }
+
         Tree withRange() {
             ranged = true;
             return this;
@@ -997,6 +906,8 @@ final class ScreenWalk {
         @Override public boolean visible() { return visible; }
         @Override public boolean dialog() { return dialog; }
         @Override public boolean ranged() { return ranged; }
+        @Override public int scrolls() { return scrolls; }
+        @Override public boolean sideways() { return sideways; }
         @Override public int l() { return l; }
         @Override public int t() { return t; }
         @Override public int r() { return r; }
