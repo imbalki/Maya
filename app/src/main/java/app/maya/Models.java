@@ -125,17 +125,37 @@ final class Models {
     }
 
     private static volatile long opencodeListOkAt;
-    private static android.content.Context pingApp;
-    /** The pings asked for and the one in flight: a pong counts only for the request it answers (finding 6). */
-    private static final FreeModels.PingBook PINGS = new FreeModels.PingBook(Models::startPing);
+    private static volatile android.content.Context pingApp;
+    private static final java.util.concurrent.ScheduledExecutorService PING_TIMER =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "maya-ping-deadline");
+                t.setDaemon(true);
+                return t;
+            });
+    private static final java.util.Map<String, Linux.ProcessHolder> PING_HOLDERS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final FreeModels.SendGate.Scheduler PING_SCHEDULER = new FreeModels.SendGate.Scheduler() {
+        @Override
+        public Object schedule(long delayMs, Runnable task) {
+            return PING_TIMER.schedule(task, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
+        @Override
+        public void cancel(Object handle) {
+            if (handle instanceof java.util.concurrent.ScheduledFuture) {
+                ((java.util.concurrent.ScheduledFuture<?>) handle).cancel(false);
+            }
+        }
+    };
+    /** The pings asked for and the one in flight: bounded deadline, single lock, callbacks outside lock. */
+    private static final FreeModels.PingBook PINGS = new FreeModels.PingBook(
+            FreeModels.PING_DEADLINE_MS, PING_SCHEDULER, Models::startPing, Models::onPingTimeout);
 
     /**
      * Called by MayaService on every maya_pong with whether OpenCode reported a non-empty list, and the id of the
-     * request it answers ("" from a helper that echoes none).
+     * request it answers ("" from a helper that echoes none — ignored by {@link FreeModels.PingBook}).
      */
     static void notifyOpencodePong(boolean hasNonEmptyList, String requestId) {
-        // (a pong counts only for the request it answers: an older ping's late pong says nothing about the list this
-        //  check is waiting for, so it neither answers it nor makes the ids trusted)
         if (!PINGS.pong(requestId, hasNonEmptyList)) return;
         opencodeListOkAt = hasNonEmptyList ? System.currentTimeMillis() : 0L;
         FreeModels.onLiveListResult(hasNonEmptyList);
@@ -171,23 +191,39 @@ final class Models {
         PINGS.add(onDone);
     }
 
-    private static void startPing() {
-        final FreeModels.PingBook.Request r = PINGS.inFlight();
-        if (r == null || pingApp == null) return;
+    private static void startPing(final FreeModels.PingBook.Request r) {
+        final android.content.Context app = pingApp;
+        if (r == null || app == null) {
+            PINGS.ended(r);
+            return;
+        }
+        final Linux.ProcessHolder holder = new Linux.ProcessHolder();
+        PING_HOLDERS.put(r.id, holder);
         try {
-            Helper.run(pingApp, code -> new Thread(() -> {
+            Helper.run(app, holder, code -> new Thread(() -> {
+                PING_HOLDERS.remove(r.id);
                 // Brief grace so an already-in-flight maya_pong event on MayaService finishes first.
                 try {
                     Thread.sleep(500L);
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
-                if (!PINGS.ended(r)) return; // (it was answered by its own pong)
+                if (!PINGS.ended(r)) return; // (it was answered by its own pong or timed out)
                 FreeModels.onLiveListResult(false); // (the helper ended without answering: the list check failed)
             }, "maya-pong-grace").start(), "ping", r.id);
         } catch (Exception ignored) {
+            PING_HOLDERS.remove(r.id);
             PINGS.ended(r);
             FreeModels.onLiveListResult(false);
+        }
+    }
+
+    /** Deadline reached: stop the hung helper process off the timer thread and mark the list untrusted. */
+    private static void onPingTimeout(final FreeModels.PingBook.Request r) {
+        FreeModels.onLiveListResult(false);
+        final Linux.ProcessHolder holder = r == null ? null : PING_HOLDERS.remove(r.id);
+        if (holder != null) {
+            new Thread(holder::cancelAndKill, "maya-ping-kill").start();
         }
     }
 

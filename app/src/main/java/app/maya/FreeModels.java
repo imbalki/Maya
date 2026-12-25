@@ -1634,18 +1634,28 @@ final class FreeModels {
     // ------------------------------------------------------------------ which request a pong answers (finding 6)
 
     /**
+     * Deadline for a single ping (35 s): shorter than {@link #CHECK_TIMEOUT_MS} (45 s) so a hung helper
+     * always fails and advances the queue before the SendGate check times out.
+     */
+    static final long PING_DEADLINE_MS = 35_000L;
+
+    /**
      * The pings asked for and the one in flight, so that a pong counts only for the request it answers.
      * Plain Java: {@link Models} calls this, and the JVM tests drive it.
      *
-     * <p>Every ping carries an id the helper echoes back, and only one ping runs at a time. A pong with an id
-     * answers the request in flight only when the id is its own; a pong from an older helper, which echoes none,
-     * counts only for the request in flight, which started after everything before it had ended.
+     * <p>Every state change happens under {@code lock}; every callback ({@code onDone}, {@code start},
+     * {@code onTimeoutKill}, and scheduler calls) runs strictly outside {@code lock} to prevent deadlocks.
+     * Every ping has a bounded deadline ({@link #PING_DEADLINE_MS} in production): at the deadline it ends
+     * as failed, asks the caller to end the helper process, and starts the next queued ping.
+     * Because {@link Helper#sync} writes the current helper before every run, pongs without an id can only
+     * come from an older helper or an untracked startup ping and are ignored.
      */
     static final class PingBook {
         static final class Request {
             final String id;
             private final java.util.function.Consumer<Boolean> onDone;
             boolean answered, over;
+            Object deadlineHandle;
 
             Request(String id, java.util.function.Consumer<Boolean> onDone) {
                 this.id = id;
@@ -1653,61 +1663,125 @@ final class FreeModels {
             }
         }
 
+        private final Object lock = new Object();
         private final java.util.ArrayDeque<Request> waiting = new java.util.ArrayDeque<>();
         private Request inFlight;
         private long seq;
-        private final Runnable start;
+        private final long deadlineMs;
+        private final SendGate.Scheduler scheduler;
+        private final java.util.function.Consumer<Request> start;
+        private final java.util.function.Consumer<Request> onTimeoutKill;
 
         PingBook(Runnable start) {
+            this(0L, null, start == null ? null : r -> start.run(), null);
+        }
+
+        PingBook(long deadlineMs, SendGate.Scheduler scheduler,
+                 java.util.function.Consumer<Request> start,
+                 java.util.function.Consumer<Request> onTimeoutKill) {
+            this.deadlineMs = deadlineMs;
+            this.scheduler = scheduler;
             this.start = start;
+            this.onTimeoutKill = onTimeoutKill;
         }
 
         /** A new request: it starts now when nothing is in flight, else when the one before it has ended. */
         Request add(java.util.function.Consumer<Boolean> onDone) {
-            Request r = new Request("m" + (++seq), onDone);
-            waiting.add(r);
-            startIfIdle();
+            final Request r;
+            final boolean shouldStart;
+            synchronized (lock) {
+                r = new Request("m" + (++seq), onDone);
+                waiting.add(r);
+                shouldStart = (inFlight == null);
+                if (shouldStart) inFlight = waiting.poll();
+            }
+            if (shouldStart) begin(r);
             return r;
         }
 
         /** The request in flight, or null. */
         Request inFlight() {
-            return inFlight;
+            synchronized (lock) {
+                return inFlight;
+            }
         }
 
         /** True while a request is in flight or waits its turn. */
         boolean busy() {
-            return inFlight != null || !waiting.isEmpty();
+            synchronized (lock) {
+                return inFlight != null || !waiting.isEmpty();
+            }
         }
 
-        /** A pong came (id: the request it answers; "" from a helper that echoes none). True when it answered one. */
+        /**
+         * A pong came (id: the request it answers). Pongs without an id are ignored because
+         * {@link Helper#sync} installs the current helper before every run.
+         * Returns true when it answered the in-flight request.
+         */
         boolean pong(String id, boolean ok) {
-            Request r = inFlight;
-            if (r == null || r.answered || r.over) return false;
-            if (id != null && !id.isEmpty() && !id.equals(r.id)) return false;
-            r.answered = true;
-            finish(r, ok);
-            return true;
+            if (id == null || id.isEmpty()) return false;
+            final Request r;
+            synchronized (lock) {
+                r = inFlight;
+                if (r == null || r.answered || r.over || !id.equals(r.id)) return false;
+            }
+            return finish(r, ok, true, false);
         }
 
         /** This request's helper exited and its grace ran out without an answer. True when it ended one. */
         boolean ended(Request r) {
-            if (r == null || r.over) return false;
-            finish(r, false);
+            return finish(r, false, false, false);
+        }
+
+        /** This request reached its deadline without an answer. True when it ended one. */
+        boolean timeout(Request r) {
+            return finish(r, false, false, true);
+        }
+
+        private void begin(final Request r) {
+            Object handle = null;
+            if (scheduler != null && deadlineMs > 0) {
+                handle = scheduler.schedule(deadlineMs, () -> timeout(r));
+            }
+            boolean alreadyOver;
+            synchronized (lock) {
+                alreadyOver = r.over;
+                if (!alreadyOver) r.deadlineHandle = handle;
+            }
+            if (alreadyOver) {
+                if (handle != null && scheduler != null) scheduler.cancel(handle);
+                return;
+            }
+            if (start != null) start.accept(r);
+        }
+
+        private boolean finish(Request r, boolean ok, boolean isPong, boolean timedOut) {
+            if (r == null) return false;
+            Object handleToCancel;
+            Request nextToStart = null;
+            synchronized (lock) {
+                if (r.over) return false;
+                if (isPong && (inFlight != r || r.answered)) return false;
+                if (isPong) r.answered = true;
+                r.over = true;
+                handleToCancel = r.deadlineHandle;
+                r.deadlineHandle = null;
+                if (inFlight == r) {
+                    inFlight = waiting.poll();
+                    nextToStart = inFlight;
+                } else {
+                    waiting.remove(r);
+                }
+            }
+            // All callbacks and scheduler calls run outside lock.
+            if (handleToCancel != null && scheduler != null) scheduler.cancel(handleToCancel);
+            try {
+                if (timedOut && onTimeoutKill != null) onTimeoutKill.accept(r);
+                if (r.onDone != null) r.onDone.accept(ok);
+            } finally {
+                if (nextToStart != null) begin(nextToStart);
+            }
             return true;
-        }
-
-        private void finish(Request r, boolean ok) {
-            r.over = true;
-            if (inFlight == r) inFlight = null;
-            if (r.onDone != null) r.onDone.accept(ok);
-            startIfIdle();
-        }
-
-        private void startIfIdle() {
-            if (inFlight != null) return;
-            inFlight = waiting.poll();
-            if (inFlight != null && start != null) start.run();
         }
     }
 

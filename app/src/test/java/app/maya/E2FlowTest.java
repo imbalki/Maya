@@ -934,9 +934,12 @@ public class E2FlowTest {
         // the first's late pong can't answer the second
         assertFalse(book[0].pong(r1.id, true));
         assertEquals("only the first's own answer is there", Collections.singletonList("r1:true"), done);
-        // an older helper echoes no id: its pong counts for the request in flight, which started after everything
-        // before it had ended
-        assertTrue(book[0].pong("", false));
+        // pongs without an id are ignored because Helper.sync writes the current helper before every run
+        assertFalse(book[0].pong("", false));
+        assertEquals(Collections.singletonList("r1:true"), done);
+        assertTrue(book[0].busy());
+        // the second's own pong answers it cleanly
+        assertTrue(book[0].pong(r2.id, false));
         assertEquals(Arrays.asList("r1:true", "r2:false"), done);
         assertFalse(book[0].busy());
         // a helper that ends without answering ends its own request, and nothing else
