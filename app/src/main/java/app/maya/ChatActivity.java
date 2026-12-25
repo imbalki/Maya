@@ -2915,7 +2915,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         addToGroup(this, gChat, iconSwitchRow(this, R.drawable.bd_incognito, chat, getString(R.string.chat_incognito),
                 getString(R.string.chat_incognito_info), ses.incognito, on -> {
-                    hub.setIncognito(ses, on);
+                    String err = hub.setIncognito(ses, on);
+                    if (err != null) { // (it is still working, or still checking its message: said, not done)
+                        Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                        if (sheet[0] != null) sheet[0].dismiss();
+                        return;
+                    }
                     KEPT.resave(); // (a draft already on disk goes with the switch, not at its next change)
                 }), 62);
         if (ses.parent.isEmpty() && Linux.installed(this) && (linuxFiles() || LinuxFiles.dir(this, ses.id).isDirectory())) {
@@ -5018,7 +5023,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         yes.setOnClickListener(v -> {
             String t = et.getText().toString().trim();
             if (t.isEmpty()) return;
-            if (ses.running) { // (it started working meanwhile: a message can't be asked again now)
+            if (hub.busy(ses)) { // (it started working, or is still checking its message: can't be asked again now)
                 Toast.makeText(this, R.string.chat_edit_running, Toast.LENGTH_LONG).show();
                 return;
             }

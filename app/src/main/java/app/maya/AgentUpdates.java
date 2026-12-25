@@ -193,7 +193,9 @@ final class AgentUpdates {
 
     /** Is any chat on this agent at work? Its update waits then (Account.update would change it under the run). */
     static boolean atWork(Context c, String a) {
-        for (Sessions.Session s : ChatHub.get(c).sessions.all) if (s.running && a.equals(s.backend)) return true;
+        ChatHub hub = ChatHub.get(c);
+        // (a send still waiting on a check is about to run on this agent too: nothing changes under it)
+        for (Sessions.Session s : hub.sessions.all) if (hub.busy(s) && a.equals(s.backend)) return true;
         return false;
     }
 

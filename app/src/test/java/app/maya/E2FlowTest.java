@@ -175,6 +175,9 @@ public class E2FlowTest {
         final List<ScheduledTask> scheduledTasks = new ArrayList<>();
         /** The order the gate's callbacks came in, to prove the check settles before its sends go. */
         final List<String> order = new ArrayList<>();
+        /** The one step from a check to running or failed, as ChatHub holds it: nothing is told while it is under way. */
+        final FreeModels.Busy.Step step = new FreeModels.Busy.Step();
+        int told, toldAtSettle, toldDuringStep = -1;
         boolean lastOfferRetry;
         int saidCount;
 
@@ -193,6 +196,18 @@ public class E2FlowTest {
             SavedList l = saved.get(chatId);
             if (l == null) saved.put(chatId, l = new SavedList());
             return l;
+        }
+
+        /** What ChatHub.changed() does: nobody is told while the one step from a check is under way. */
+        void changed() {
+            if (step.quiet()) return;
+            told++;
+        }
+
+        /** What an owner of a job of this kind in this chat hears now (ChatHub.jobEnd). */
+        FreeModels.Busy.End ownerEnd(String chatId, FreeModels.SendGate.SenderKind kind) {
+            boolean busy = Boolean.TRUE.equals(sessionRunning.get(chatId)) || Boolean.TRUE.equals(checking.get(chatId));
+            return FreeModels.Busy.end(busy, gateFailures.containsKey(kind.name()));
         }
 
         FreeModels.Selection resolve(String chatId) {
@@ -242,6 +257,7 @@ public class E2FlowTest {
                     devFor(chatId, q), sel.model, q));
             sessionRunning.put(chatId, true);
             sessionRuleRunning.put(chatId, q.rule);
+            changed(); // (startRun)
             return null;
         }
 
@@ -297,12 +313,23 @@ public class E2FlowTest {
                         checking.put(chatId, true);
                         notes.add(status);
                         order.add("checking");
+                        changed();
                     }
 
                     @Override
                     public void onCheckSettled(String chatId) {
                         checking.put(chatId, false);
+                        step.begin(); // (the one step from checking to running, or to failed)
+                        toldAtSettle = told;
                         order.add("settled");
+                    }
+
+                    @Override
+                    public void onDrainEnd(String chatId) {
+                        toldDuringStep = told - toldAtSettle;
+                        step.end();
+                        changed(); // (the step is over: told once)
+                        order.add("drainEnd");
                     }
 
                     @Override
@@ -310,6 +337,7 @@ public class E2FlowTest {
                         userBubbles.add(item.text);
                         saidCount++;
                         order.add("bubble");
+                        changed();
                     }
 
                     @Override
@@ -324,6 +352,7 @@ public class E2FlowTest {
                         userErrors.add(error);
                         lastOfferRetry = offerRetry;
                         order.add("userFailed");
+                        changed();
                     }
 
                     @Override
@@ -332,6 +361,7 @@ public class E2FlowTest {
                         nonUserErrors.add(item.kind + ":" + error);
                         gateFailures.put(item.kind.name(), error);
                         order.add("ownerFailed:" + item.kind);
+                        changed();
                     }
                 }
         );
@@ -773,8 +803,71 @@ public class E2FlowTest {
         assertEquals(skillPrompt, env.launches.get(0).prompt);
         assertEquals(0, env.saved("c1").size());
         assertEquals(Arrays.asList("Summarise the report", "And then email it"), env.userBubbles);
-        assertEquals(Arrays.asList("replay:USER", "replay:USER"),
+        assertEquals(Arrays.asList("replay:USER", "replay:USER", "drainEnd"),
                 env.order.subList(env.order.indexOf("settled") + 1, env.order.size()));
+    }
+
+    // ------------------------------------------------------------------ review-final finding 1: owners of jobs
+
+    private static FreeModels.SendGate.QueuedSend job(FreeModels.SendGate.SenderKind kind) {
+        boolean rule = kind == FreeModels.SendGate.SenderKind.RULE;
+        return new FreeModels.SendGate.QueuedSend(kind, rule ? "Rule line" : "Daily brief",
+                rule ? "[MAYA_RULE] Check" : "[MAYA_SCHEDULED] Run", null, null, !rule, rule,
+                false, false, false, null, null, true, false);
+    }
+
+    @Test
+    public void aRuleAndAScheduledJobThatWaitOnACheckAreHeldUntilItPassesAndThenRun() {
+        for (FreeModels.SendGate.SenderKind kind : new FreeModels.SendGate.SenderKind[]{
+                FreeModels.SendGate.SenderKind.RULE, FreeModels.SendGate.SenderKind.SCHEDULED}) {
+            FakeSendEnv env = new FakeSendEnv();
+            env.gate.beginCheck("c1", job(kind));
+            // its owner hears "not over" while the check is going on: its wake lock is held, and nothing has begun
+            assertEquals(FreeModels.Busy.End.NOT_OVER, env.ownerEnd("c1", kind));
+            assertTrue(env.launches.isEmpty());
+            env.becomeFresh();
+            env.completeLastRefresh(true, true);
+            assertEquals(1, env.launches.size());
+            assertEquals(kind, env.launches.get(0).kind);
+            assertEquals(kind == FreeModels.SendGate.SenderKind.RULE ? "rule" : "1", env.launches.get(0).dev);
+            // it really runs now: still not over until its run ends
+            assertEquals(FreeModels.Busy.End.NOT_OVER, env.ownerEnd("c1", kind));
+            env.sessionRunning.put("c1", false);
+            assertEquals(FreeModels.Busy.End.OVER, env.ownerEnd("c1", kind));
+            // the step from checking to running was one: nobody was told a chat that was neither
+            assertEquals(0, env.toldDuringStep);
+            assertEquals(Arrays.asList("checking", "settled", "replay:" + kind, "drainEnd"), env.order);
+        }
+    }
+
+    @Test
+    public void aRuleAndAScheduledJobWhoseCheckFailsEndAsFailedWithTheReasonNeverAsDone() {
+        for (FreeModels.SendGate.SenderKind kind : new FreeModels.SendGate.SenderKind[]{
+                FreeModels.SendGate.SenderKind.RULE, FreeModels.SendGate.SenderKind.SCHEDULED}) {
+            FakeSendEnv env = new FakeSendEnv();
+            env.gate.beginCheck("c1", job(kind));
+            assertEquals(FreeModels.Busy.End.NOT_OVER, env.ownerEnd("c1", kind));
+            env.completeLastRefresh(false, false);
+            assertTrue(env.launches.isEmpty());
+            // it never began: its owner hears that it failed, with why, and never that it is done
+            assertEquals(FreeModels.Busy.End.FAILED, env.ownerEnd("c1", kind));
+            assertEquals(FreeModels.MSG_CHECK_FAILED, env.gateFailures.get(kind.name()));
+            assertTrue(env.nonUserErrors.contains(kind + ":" + FreeModels.MSG_CHECK_FAILED));
+            assertEquals(0, env.toldDuringStep);
+            // (its owner takes the reason once; then nothing is left to report)
+            env.gateFailures.remove(kind.name());
+            assertEquals(FreeModels.Busy.End.OVER, env.ownerEnd("c1", kind));
+        }
+    }
+
+    @Test
+    public void oneStepHoldsBackEveryListenerUntilItIsOver() {
+        FreeModels.Busy.Step step = new FreeModels.Busy.Step();
+        assertFalse(step.quiet());
+        step.begin();
+        assertTrue(step.quiet());
+        step.end();
+        assertFalse(step.quiet());
     }
 
     // ------------------------------------------------------------------ Finding 2: fail-safe userPickedModel

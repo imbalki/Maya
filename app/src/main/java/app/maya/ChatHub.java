@@ -390,7 +390,7 @@ final class ChatHub {
         final String rel = s.folder;
         savedFiles.remove(s.id);
         sendGate.deleted(s.id);
-        gateFailures.remove(s.id);
+        clearGateFailures(s.id);
         FreeModels.cancelPendingCheck(s.id);
         ruleRuns.remove(s.id);
         s.clearPendingFreeCheck();
@@ -1263,7 +1263,9 @@ final class ChatHub {
      */
     void switchAgent(Sessions.Session ses, String backend) {
         // (not a sub-agent's chat; a team's member may move to another agent, see setTeam)
-        if (ses.running || backend == null || backend.equals(ses.backend) || (!ses.parent.isEmpty() && ses.member.isEmpty())) return;
+        // (nor while a send of this chat is still waiting on a check: it would be sent on another agent than it was
+        //  made for, and its files and prompt were built for this one)
+        if (busy(ses) || backend == null || backend.equals(ses.backend) || (!ses.parent.isEmpty() && ses.member.isEmpty())) return;
         leaveAuto(ses); // (an agent picked by hand, or the team's: the chat isn't on Auto any more)
         if (backend.equals(ses.handover)) { // straight back, before the other agent answered: as if never switched
             ses.backend = backend; // its own conversation is still there, with its steps and files
@@ -1361,7 +1363,8 @@ final class ChatHub {
      * leader carries on by itself then, and the work isn't done); the user's own message doesn't wait for that.
      */
     void switchNow(Sessions.Session ses, boolean wait) {
-        if (ses.nextAgent.isEmpty() || ses.running || !sessions.all.contains(ses)) return;
+        // (nor while a send of this chat is still waiting on a check: it goes to the agent it was made for)
+        if (ses.nextAgent.isEmpty() || busy(ses) || !sessions.all.contains(ses)) return;
         if (wait && (Team.working(this, ses) || Team.moreToCome(this, ses)
                 || ses.carrySoonUntil > android.os.SystemClock.elapsedRealtime())) return;
         String agent = ses.nextAgent, model = ses.nextModel;
@@ -1500,7 +1503,8 @@ final class ChatHub {
         ses.autoWaitAt = ses.autoTriedAt = 0;
         Auto.cancel(app, ses.id);
         // the message Auto carried won't go on: what was allowed without asking for it ends here (as a run's end does)
-        if (!ses.running && ses.schedule == null) ses.allowed.clear();
+        // (not while a send of this chat is still waiting on a check: that send is about to run with these)
+        if (!busy(ses) && ses.schedule == null) ses.allowed.clear();
         sessions.save(ses);
     }
 
@@ -1510,7 +1514,8 @@ final class ChatHub {
      * and someone who isn't looking is told, as at any run's end.
      */
     private void autoGaveUp(Sessions.Session ses, boolean tell) {
-        if (ses.running) return;
+        // (not while a send of this chat is still waiting on a check: it hasn't had its chance yet)
+        if (busy(ses)) return;
         if (ses.schedule == null) ses.allowed.clear();
         if (!tell) return;
         CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
@@ -1652,7 +1657,8 @@ final class ChatHub {
     /** The message Auto carries goes to the route r now (no second bubble). hold: a try while waiting. */
     private void autoResend(Sessions.Session ses, AutoPlan.Route r, boolean hold) {
         // (a run of the chat's own: a message of the user's ended the hand-over already; or the chat is deleted)
-        if (ses.running || !sessions.all.contains(ses)) return;
+        // (nor while a send of this chat is still waiting on a check: it goes first, in its own order)
+        if (busy(ses) || !sessions.all.contains(ses)) return;
         if (!Auto.applies(app, ses) || ses.archived || ses.autoPrompt.isEmpty()) {
             if (hold) endWait(ses);
             else autoGaveUp(ses, false); // (the user did this, and is looking)
@@ -1809,7 +1815,8 @@ final class ChatHub {
         long now = System.currentTimeMillis();
         MayaService svc = MayaService.get();
         // (the chat works meanwhile: a scheduled run, Auto's own try, or a note sent as a message; again once it's done)
-        if (ses.running || svc == null || Schedules.busy(this, svc)) {
+        // (or a send of this chat is still waiting on a check: that one goes first)
+        if (busy(ses) || svc == null || Schedules.busy(this, svc)) {
             ses.autoWaitAt = now + 5 * 60_000L;
             sessions.save(ses);
             Auto.arm(app, ses);
@@ -1945,7 +1952,9 @@ final class ChatHub {
      * model and Linux tools, and nothing approved or pending. Null when it can't be made.
      */
     Sessions.Session fork(Sessions.Session ses, int index) {
-        if (!ses.parent.isEmpty() || index < 0 || index >= ses.messages.size()) return null;
+        // (not while a send of this chat is still waiting on a check: the copy would show a message that was never
+        //  sent, with nothing of it to send)
+        if (busy(ses) || !ses.parent.isEmpty() || index < 0 || index >= ses.messages.size()) return null;
         Sessions.Session f = sessions.copy(ses, index + 1, app.getString(R.string.chat_fork_title, ses.label()));
         if (f == null) return null;
         sessions.add(f, Bubble.Kind.NOTE, app.getString(R.string.chat_forked_from, ses.label()), null);
@@ -1961,7 +1970,8 @@ final class ChatHub {
      */
     String edit(Sessions.Session ses, int index, String text) {
         // (members too: an answer of one that ends later would land in the chat cut short)
-        if (Team.working(this, ses)) return app.getString(R.string.chat_edit_running);
+        // (nor while a send of this chat is still waiting on a check: asking again would cut the chat under it)
+        if (busy(ses) || Team.working(this, ses)) return app.getString(R.string.chat_edit_running);
         if (!ses.parent.isEmpty() || index < 0 || index >= ses.messages.size()
                 || !ses.messages.get(index).editable() || text.trim().isEmpty()) {
             return app.getString(R.string.chat_edit_failed); // (the message isn't there any more): said, not dropped
@@ -2044,14 +2054,18 @@ final class ChatHub {
      */
     void setSchedule(Sessions.Session ses, Schedules.Plan plan) {
         ses.schedule = plan;
-        if (plan == null && !ses.running) ses.allowed.clear();
+        // (not while a send of this chat is still waiting on a check: it is about to run with what it was allowed)
+        if (plan == null && !busy(ses)) ses.allowed.clear();
         sessions.save(ses);
         Schedules.set(app, ses);
         changed();
     }
 
     /** Long-task mode for a chat: the screen stays on while it works (see KeepAwake); a running one gets it at once. */
-    void setIncognito(Sessions.Session ses, boolean on) {
+    String setIncognito(Sessions.Session ses, boolean on) {
+        // (not while a send of this chat is still waiting on a check: an incognito chat keeps nothing of it, so that
+        //  send would be lost if Maya were closed before it went)
+        if (busy(ses)) return app.getString(R.string.maya_chat_busy_change);
         // the chat and its team's members and helpers alike: they work for it, and keep what it keeps (a member made
         // later takes it from the chat, see Team)
         java.util.Set<Sessions.Session> all = new java.util.HashSet<>();
@@ -2062,6 +2076,7 @@ final class ChatHub {
             sessions.save(h);
         }
         changed();
+        return null;
     }
 
     /** Chat options → Tools: this chat's own on or off for a tool (null: as in Settings again). */
@@ -2193,7 +2208,8 @@ final class ChatHub {
         String f = folder == null ? "" : folder;
         if (!f.isEmpty() && !FilePlaces.validProject(f)) return app.getString(R.string.files_outside);
         if (f.equals(ses.folder) && !(f.isEmpty() && ses.wantsOwn)) return null;
-        if (ses.running) return app.getString(R.string.chat_folder_busy);
+        // (nor while a send of this chat is still waiting on a check: its prompt and files were made for this folder)
+        if (busy(ses)) return app.getString(R.string.chat_folder_busy);
         leaveOwn(ses);
         ses.folder = f;
         ses.ownFolder = ses.wantsOwn = false; // the user's choice: a project, or the whole workspace
@@ -2222,7 +2238,8 @@ final class ChatHub {
     /** The chat goes back to a folder of its own (chat options): made now when it has messages, else with its first. */
     String setOwnFolder(Sessions.Session ses) {
         if (ses.ownFolder || (ses.wantsOwn && ses.folder.isEmpty())) return null;
-        if (ses.running) return app.getString(R.string.chat_folder_busy);
+        // (nor while a send of this chat is still waiting on a check: its prompt and files were made for this folder)
+        if (busy(ses)) return app.getString(R.string.chat_folder_busy);
         if (ses.messages.isEmpty()) {
             ses.folder = "";
             ses.wantsOwn = true;
@@ -2827,17 +2844,46 @@ final class ChatHub {
         return ses != null && FreeModels.Busy.isBusy(ses.running, sendGate.isChecking(ses.id));
     }
 
-    /** Why the last waiting send of this chat that was not the person's own could not go; its owner reports it. */
+    /** True while a free-AI check is going on for a send of this chat that waits. */
+    boolean checking(Sessions.Session ses) {
+        return ses != null && sendGate.isChecking(ses.id);
+    }
+
+    /**
+     * What the owner of a job of this kind in this chat hears now: still going (its run, or a check for a send that
+     * waits), really over, or never begun because its check failed or its send was refused. Never "done" for that.
+     */
+    FreeModels.Busy.End jobEnd(Sessions.Session ses, FreeModels.SendGate.SenderKind kind) {
+        if (ses == null) return FreeModels.Busy.End.OVER;
+        return FreeModels.Busy.end(busy(ses), hasGateFailure(ses.id, kind));
+    }
+
+    /** The one step from a check to running, or to failed: nothing is told to anyone while it is under way. */
+    private final FreeModels.Busy.Step gateStep = new FreeModels.Busy.Step();
+
+    /** Why a waiting send of this chat that was not the person's own could not go; its owner reports it as failed. */
     private final java.util.Map<String, String> gateFailures = new java.util.HashMap<>();
 
-    /** True when a send of this chat that is not the person's own failed before it began. */
-    boolean hasGateFailure(String chatId) {
-        return chatId != null && gateFailures.containsKey(chatId);
+    private static String gateFailureKey(String chatId, FreeModels.SendGate.SenderKind kind) {
+        return chatId + "|" + kind;
+    }
+
+    /** True when a send of this kind in this chat failed before it began. */
+    boolean hasGateFailure(String chatId, FreeModels.SendGate.SenderKind kind) {
+        return chatId != null && kind != null && gateFailures.containsKey(gateFailureKey(chatId, kind));
     }
 
     /** Why it failed, taken once (its owner reports it as failed, never as done). */
-    String takeGateFailure(String chatId) {
-        return chatId == null ? null : gateFailures.remove(chatId);
+    String takeGateFailure(String chatId, FreeModels.SendGate.SenderKind kind) {
+        return chatId == null || kind == null ? null : gateFailures.remove(gateFailureKey(chatId, kind));
+    }
+
+    /** What this chat's owners are no longer waiting for (a new check, or the chat going). */
+    private void clearGateFailures(String chatId) {
+        if (chatId == null) return;
+        for (java.util.Iterator<String> it = gateFailures.keySet().iterator(); it.hasNext(); ) {
+            if (it.next().startsWith(chatId + "|")) it.remove();
+        }
     }
 
     /**
@@ -3071,6 +3117,7 @@ final class ChatHub {
                 public void onChecking(String chatId, String status) {
                     Sessions.Session s = sessions.find(chatId);
                     if (s == null) return;
+                    clearGateFailures(chatId); // (a new check: what failed before it is over)
                     s.pendingFreeCheck = true;
                     s.outcome = null;
                     s.status = status;
@@ -3086,6 +3133,13 @@ final class ChatHub {
                     if (s == null) return;
                     s.pendingFreeCheck = false;
                     if (!s.running) s.status = "";
+                    gateStep.begin();
+                }
+
+                @Override
+                public void onDrainEnd(String chatId) {
+                    gateStep.end();
+                    changed(); // (the step is over: its run has started, or its failure is in the chat)
                 }
 
                 @Override
@@ -3190,7 +3244,7 @@ final class ChatHub {
                     if (s == null) return;
                     String why = error == null ? FreeModels.MSG_CHECK_FAILED : error;
                     // (its owner must hear that it failed, never that it is done: see Triggers and Schedules)
-                    gateFailures.put(chatId, why);
+                    gateFailures.put(gateFailureKey(chatId, item.kind), why);
                     add(s, Bubble.Kind.ERROR, why);
                     if (item.kind == FreeModels.SendGate.SenderKind.CARRY_ON && item.scheduled) {
                         KeepAwake.notifyEnded(app, s);
@@ -3230,7 +3284,7 @@ final class ChatHub {
     /** "Try again": the check is repeated for exactly the sends the chat still holds, in order, with no second bubble. */
     String retryPendingFreeCheck(Sessions.Session ses) {
         if (ses == null || !ses.hasPendingFreeCheck()) return "Nothing to retry.";
-        if (ses.running || sendGate.isChecking(ses.id)) return null;
+        if (busy(ses)) return null; // (its run, or a check already going on: the card isn't shown then)
         if (MayaService.get() == null) {
             MayaService.restoreAccess(app);
             return app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
@@ -3683,7 +3737,6 @@ final class ChatHub {
 
     private void startRun(Sessions.Session ses) {
         foldThought(ses); // (one an earlier run left open, which never said it ended)
-        gateFailures.remove(ses.id); // (a run began: whatever failed before it is over)
         ses.running = true;
         ses.stepsShown.clear();
         ses.stepsReported.clear();
@@ -4210,6 +4263,9 @@ final class ChatHub {
     }
 
     void changed() {
+        // (the one step from a check to running, or to failed: nobody is told a chat that is neither; told once, at
+        // the end of the step)
+        if (gateStep.quiet()) return;
         CodexLive.refresh(); // a live call's status follows the chat (Working on it…)
         boolean now = runningCount() > 0;
         if (wasRunning && !now) {

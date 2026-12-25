@@ -1396,6 +1396,27 @@ final class FreeModels {
             if (busy) return End.NOT_OVER;
             return failedBeforeStart ? End.FAILED : End.OVER;
         }
+
+        /**
+         * The one step from checking to running, or to failed: while it is under way nothing is told to anyone
+         * ({@link ChatHub#changed} asks {@link #quiet()}), and when it ends everyone is told once. Plain Java:
+         * {@link ChatHub} holds one, and the JVM tests drive it.
+         */
+        static final class Step {
+            private boolean quiet;
+
+            void begin() {
+                quiet = true;
+            }
+
+            boolean quiet() {
+                return quiet;
+            }
+
+            void end() {
+                quiet = false;
+            }
+        }
     }
 
     // ------------------------------------------------------------------ which request a pong answers (finding 6)
@@ -1604,6 +1625,8 @@ final class FreeModels {
              * from checking to running, or to failed (no listener hears a chat that is neither).
              */
             void onCheckSettled(String chatId);
+            /** The step is over: its sends went, or they failed. Everyone is told once, here. */
+            void onDrainEnd(String chatId);
             void onQueuedUserBubble(String chatId, QueuedSend item);
             /** Replays through the ordinary send path. Null: the send was accepted; else the plain reason it was not. */
             String replayOne(String chatId, QueuedSend item);
@@ -1736,38 +1759,42 @@ final class FreeModels {
                 backend = store.backendOf(chatId);
             }
             replay.onCheckSettled(chatId);
-            // Finding 4: if backend changed away from opencode, send on the new backend instead of dropping.
-            if ("opencode".equals(backend)) {
-                Selection sel = replay.resolveNow(chatId);
-                boolean userChoiceAllowed = sel != null && sel.isUserChoice && sel.allowed();
-                if (!userChoiceAllowed && (!liveOk || !catOk)) {
-                    failQueue(chatId, drained, MSG_CHECK_FAILED, true);
-                    return false;
+            try {
+                // Finding 4: if backend changed away from opencode, send on the new backend instead of dropping.
+                if ("opencode".equals(backend)) {
+                    Selection sel = replay.resolveNow(chatId);
+                    boolean userChoiceAllowed = sel != null && sel.isUserChoice && sel.allowed();
+                    if (!userChoiceAllowed && (!liveOk || !catOk)) {
+                        failQueue(chatId, drained, MSG_CHECK_FAILED, true);
+                        return false;
+                    }
+                    if (sel == null || !sel.allowed()) {
+                        String reason = sel == null || sel.reason.isEmpty() ? MSG_CHECK_FAILED : sel.reason;
+                        boolean retryable = sel == null || sel.stopKind == StopKind.LIST_UNAVAILABLE;
+                        failQueue(chatId, drained, reason, retryable);
+                        return false;
+                    }
                 }
-                if (sel == null || !sel.allowed()) {
-                    String reason = sel == null || sel.reason.isEmpty() ? MSG_CHECK_FAILED : sel.reason;
-                    boolean retryable = sel == null || sel.stopKind == StopKind.LIST_UNAVAILABLE;
-                    failQueue(chatId, drained, reason, retryable);
-                    return false;
+                // In order, each through the ordinary send path. A send that finds the chat busy takes the way a
+                // message takes today in a busy chat; when that way refuses it, it stays saved as not sent, never lost.
+                boolean anyStarted = false;
+                for (QueuedSend item : drained) {
+                    if (!store.chatExists(chatId)) break;
+                    String err = replay.replayOne(chatId, item);
+                    if (err == null) {
+                        anyStarted = true;
+                        if (item.isPersonSend()) accepted(chatId, item);
+                    } else if (item.isPersonSend()) {
+                        refused(chatId, item, err);
+                        replay.onUserFailed(chatId, item, err, true);
+                    } else {
+                        replay.onNonUserFailed(chatId, item, err);
+                    }
                 }
+                return anyStarted;
+            } finally {
+                replay.onDrainEnd(chatId);
             }
-            // In order, each through the ordinary send path. A send that finds the chat busy takes the way a
-            // message takes today in a busy chat; when that way refuses it, it stays saved as not sent, never lost.
-            boolean anyStarted = false;
-            for (QueuedSend item : drained) {
-                if (!store.chatExists(chatId)) break;
-                String err = replay.replayOne(chatId, item);
-                if (err == null) {
-                    anyStarted = true;
-                    if (item.isPersonSend()) accepted(chatId, item);
-                } else if (item.isPersonSend()) {
-                    refused(chatId, item, err);
-                    replay.onUserFailed(chatId, item, err, true);
-                } else {
-                    replay.onNonUserFailed(chatId, item, err);
-                }
-            }
-            return anyStarted;
         }
 
         /** This very send was accepted: it leaves the chat's saved list. */
@@ -1835,7 +1862,11 @@ final class FreeModels {
                 drained = new ArrayList<>(e.queue);
             }
             replay.onCheckSettled(chatId);
-            failQueue(chatId, drained, reason, offerRetry);
+            try {
+                failQueue(chatId, drained, reason, offerRetry);
+            } finally {
+                replay.onDrainEnd(chatId);
+            }
             return true;
         }
 
