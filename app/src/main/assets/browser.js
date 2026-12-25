@@ -438,7 +438,9 @@
         if (!shown(nodes[j])) continue;
         var r = nodes[j].getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) continue;
-        if (r.bottom <= vh * 0.7 || r.top >= vh) continue;
+        // Overlaps the bottom 30%. Skip a full-page wrapper that starts in the top quarter
+        // (a min-height article is not a pay dock). A sticky or fixed dock still starts low.
+        if (r.bottom <= vh * 0.7 || r.top >= vh || r.top < vh * 0.25) continue;
         cand.push(nodes[j]);
       }
       var bits = [];

@@ -948,12 +948,18 @@ final class ScreenDecision {
             for (int i = 0; i < edits.size(); i++) {
                 EditBox e = edits.get(i);
                 if (e == null || !e.editable) continue;
-                String kind = e.kind;
-                if ("unknown".equals(kind) && knownChatLayout(c, ctlT, ctlB, e, messaging, screenH)) {
+                kinds[i] = e.kind;
+                if ("amount".equals(e.kind)) hasAmount = true;
+            }
+            for (int i = 0; i < edits.size(); i++) {
+                EditBox e = edits.get(i);
+                if (e == null || !e.editable || kinds[i] == null) continue;
+                String kind = kinds[i];
+                if ("unknown".equals(kind) && !hasAmount
+                        && knownChatLayout(c, ctlT, ctlB, e, messaging, screenH)) {
                     kind = "message";
+                    kinds[i] = kind;
                 }
-                kinds[i] = kind;
-                if ("amount".equals(kind)) hasAmount = true;
                 if ("unknown".equals(kind)) hasUnknown = true;
             }
             for (int i = 0; i < edits.size(); i++) {
