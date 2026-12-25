@@ -114,15 +114,22 @@ final class ContactNames {
         final boolean offerAlways;
         final boolean alwaysCounts;
         final boolean askContacts;
+        final boolean fromPhoneBook;
 
         Verdict(Kind kind, String display, String matchName, boolean offerAlways, boolean alwaysCounts,
                 boolean askContacts) {
+            this(kind, display, matchName, offerAlways, alwaysCounts, askContacts, false);
+        }
+
+        Verdict(Kind kind, String display, String matchName, boolean offerAlways, boolean alwaysCounts,
+                boolean askContacts, boolean fromPhoneBook) {
             this.kind = kind;
             this.display = display;
             this.matchName = matchName;
             this.offerAlways = offerAlways;
             this.alwaysCounts = alwaysCounts;
             this.askContacts = askContacts;
+            this.fromPhoneBook = fromPhoneBook;
         }
     }
 
@@ -370,12 +377,12 @@ final class ContactNames {
             Person one = uniqueNumber(e164, people, norm, region);
             if (one == null) return unknown(t, false);
             boolean uniqueName = namesakeCount(one.name, people) <= 1;
-            return new Verdict(Kind.NAMED, one.name, one.name, uniqueName, uniqueName, false);
+            return new Verdict(Kind.NAMED, one.name, one.name, uniqueName, uniqueName, false, true);
         }
         if (cut) {
             Person one = uniquePrefix(SendRules.visiblePrefix(t), people);
             if (one == null) return unknown(t, false);
-            return new Verdict(Kind.SUGGESTION, one.name, one.name, false, false, false);
+            return new Verdict(Kind.SUGGESTION, one.name, one.name, false, false, false, true);
         }
         return unknown(t, false);
     }

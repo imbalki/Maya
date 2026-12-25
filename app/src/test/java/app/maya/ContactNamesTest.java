@@ -57,6 +57,7 @@ public class ContactNamesTest {
         assertTrue(v.offerAlways);
         assertTrue(v.alwaysCounts);
         assertFalse(v.askContacts);
+        assertFalse(v.fromPhoneBook);
         assertEquals(Arrays.asList("This time", "Always", "Never"), SendRules.options(!v.offerAlways));
     }
 
@@ -85,6 +86,7 @@ public class ContactNamesTest {
         assertTrue(v.offerAlways);
         assertTrue(v.alwaysCounts);
         assertFalse(v.askContacts);
+        assertTrue(v.fromPhoneBook);
         ContactNames.NumberNorm in = (raw, region) -> {
             String plus = ContactNames.plusE164(raw);
             if (plus != null) return plus;

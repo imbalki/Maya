@@ -4643,20 +4643,25 @@ final class Tools {
         String display = v.display != null && !v.display.trim().isEmpty() ? v.display.trim() : who;
         String what = ch == SendRules.Channel.CALL ? "call" : ch == SendRules.Channel.MAIL ? "email" : ch == SendRules.Channel.SMS
                 ? "text" : "WhatsApp message";
-        String neverWho = v.matchName != null && !SendRules.vague(v.matchName) ? v.matchName
+        String resolved = v.matchName != null && !v.matchName.trim().isEmpty() ? v.matchName.trim() : display;
+        String saveWho = resolved != null && !SendRules.vague(resolved) ? resolved
                 : (!vague && display != null && !SendRules.vague(display) ? display : null);
-        String saveWho = neverWho != null ? neverWho : (!vague && display != null && !SendRules.vague(display) ? display : null);
-        if (neverWho != null) {
-            SendRules.Choice saved = rules.neverApplies(ch, neverWho) ? SendRules.Choice.NEVER
-                    : (rules.alwaysApplies(ch, neverWho, numbers, region) ? SendRules.Choice.ALWAYS : null);
-            boolean counts = v.alwaysCounts && saved == SendRules.Choice.ALWAYS && SendRules.alwaysCounts(ch, task == null
-                    && ch == SendRules.Channel.CALL ? taskWords() : task, neverWho);
-            ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL
-                    : ApprovalRules.Kind.SEND, saved, counts);
-            if (step == ApprovalRules.Step.REFUSE) {
-                return "BLOCKED by Maya: the user said never to send a " + what + " to " + neverWho + " (Settings keeps that "
-                        + "answer). Nothing was sent. Don't try another way; tell the user.";
+        if (ContactCard.neverRefuses(rules, ch, who, resolved)) {
+            String n = ContactCard.neverName(rules, ch, who, resolved);
+            return ContactCard.blockedNever(what, n, ContactCard.neverNameFromBook(rules, ch, who, resolved,
+                    v.fromPhoneBook));
+        }
+        if (saveWho != null) {
+            boolean counts = v.alwaysCounts && rules.alwaysApplies(ch, saveWho, numbers, region)
+                    && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL ? taskWords() : task,
+                    saveWho);
+            if (!counts && who != null && !who.equals(saveWho) && v.alwaysCounts
+                    && rules.alwaysApplies(ch, who, numbers, region)
+                    && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL ? taskWords() : task, who)) {
+                counts = true;
             }
+            ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL
+                    : ApprovalRules.Kind.SEND, counts ? SendRules.Choice.ALWAYS : null, counts);
             if (step == ApprovalRules.Step.GO) return "";
         }
         String q;
@@ -4737,20 +4742,17 @@ final class Tools {
                 return "Not sent: the user answered the card in their own words instead: "
                         + answer2.substring(answer2.indexOf(':') + 1).trim() + " Do what they say; if it's unclear, ask them.";
             }
-            return "BLOCKED by Maya: the user did not confirm this " + what + " to " + named + ". Nothing was sent. "
-                    + "Don't retry it; ask the user what they want.";
+            return ContactCard.blockedNotConfirmed(what, named, v.fromPhoneBook);
         }
         if (SendRules.NEVER.equals(choice)) {
             if (saveWho != null) rules.put(ch, saveWho, SendRules.Choice.NEVER);
-            return "BLOCKED by Maya: the user said never to send a " + what
-                    + (saveWho != null ? " to " + saveWho : "") + ". Nothing was sent. Don't try another way; tell the user.";
+            return ContactCard.blockedNever(what, saveWho != null ? saveWho : display, v.fromPhoneBook);
         }
         if (answer != null && answer.startsWith("ANSWER (typed")) {
             return "Not sent: the user answered the card in their own words instead: " + answer.substring(answer.indexOf(':') + 1).trim()
                     + " Do what they say; if it's unclear, ask them.";
         }
-        return "BLOCKED by Maya: the user did not approve this " + what + (vague ? "" : " to " + (display != null ? display : who))
-                + ". Nothing was sent. Don't retry it; ask the user what they want.";
+        return ContactCard.blockedNotApproved(what, display != null ? display : who, v.fromPhoneBook, vague);
     }
 
     /** The calling chat's latest words from the user (its request and notes added while it works), or null. */
