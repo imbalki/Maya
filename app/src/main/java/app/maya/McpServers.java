@@ -4,6 +4,7 @@ import android.content.Context;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONStringer;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -15,7 +16,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -256,37 +256,14 @@ final class McpServers {
         String raw = prefsJson == null ? "[]" : prefsJson;
         try {
             JSONArray a = new JSONArray(raw);
-            if (a.length() > 0) {
-                for (int i = 0; i < a.length(); i++) {
-                    JSONObject o = a.optJSONObject(i);
-                    if (o == null || !id.equals(o.optString("id"))) continue;
-                    S s = new S(id);
-                    s.url = o.optString("url");
-                    s.on = o.optBoolean("on", true);
-                    JSONArray t = o.optJSONArray("tools");
-                    if (t != null) s.tools = t;
-                    return s;
-                }
-                return null;
-            }
-        } catch (Exception ignored) {
-        }
-        return parseFindManual(raw, id);
-    }
-
-    private static S parseFindManual(String prefsJson, String id) {
-        try {
-            Object v = new JsonTok(prefsJson).value();
-            if (!(v instanceof List)) return null;
-            for (Object item : (List<?>) v) {
-                if (!(item instanceof Map)) continue;
-                Map<?, ?> o = (Map<?, ?>) item;
-                if (!id.equals(String.valueOf(o.get("id")))) continue;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null || !id.equals(o.optString("id"))) continue;
                 S s = new S(id);
-                Object url = o.get("url");
-                s.url = url == null ? "" : String.valueOf(url);
-                Object on = o.get("on");
-                s.on = !(on instanceof Boolean) || (Boolean) on;
+                s.url = o.optString("url");
+                s.on = o.optBoolean("on", true);
+                JSONArray t = o.optJSONArray("tools");
+                if (t != null) s.tools = t;
                 return s;
             }
         } catch (Exception ignored) {
@@ -405,81 +382,61 @@ final class McpServers {
     }
 
     private static synchronized void store(StoreBackend b) throws Exception {
-        // Built as text so JVM unit tests (android.jar stubs, returnDefaultValues) still write Prefs.
-        StringBuilder prefs = new StringBuilder("[");
-        StringBuilder helper = new StringBuilder("[");
-        boolean firstPrefs = true, firstHelper = true;
+        String prefs = serversJson();
+        String helper = helperJson();
+        b.writePrefs(prefs);
+        if (!b.linuxInstalled()) return;
+        b.writeHelper(helper);
+    }
+
+    private static String serversJson() throws Exception {
+        JSONStringer prefs = new JSONStringer();
+        prefs.array();
         for (S s : all()) {
-            if (!firstPrefs) prefs.append(',');
-            firstPrefs = false;
-            prefs.append("{\"id\":").append(jsonStr(s.id))
-                    .append(",\"url\":").append(jsonStr(s.url))
-                    .append(",\"on\":").append(s.on)
-                    .append(",\"tools\":").append(toolsJson(s.tools))
-                    .append('}');
+            prefs.object();
+            prefs.key("id").value(s.id == null ? "" : s.id);
+            prefs.key("url").value(s.url == null ? "" : s.url);
+            prefs.key("on").value(s.on);
+            prefs.key("tools").value(s.tools == null ? new JSONArray() : s.tools);
+            prefs.endObject();
+        }
+        prefs.endArray();
+        return prefs.toString();
+    }
+
+    private static String helperJson() throws Exception {
+        JSONStringer helper = new JSONStringer();
+        helper.array();
+        for (S s : all()) {
             if (!s.on) continue;
-            StringBuilder names = new StringBuilder("[");
-            StringBuilder sigs = new StringBuilder();
-            boolean firstName = true;
             JSONArray tools = s.tools;
             int n = 0;
             try {
                 n = tools == null ? 0 : tools.length();
             } catch (Exception ignored) {
             }
+            helper.object();
+            helper.key("name").value(s.id == null ? "" : s.id);
+            helper.key("tools");
+            helper.array();
             for (int i = 0; i < n; i++) {
                 JSONObject t = tools.optJSONObject(i);
                 if (t == null) continue;
-                if (!firstName) names.append(',');
-                firstName = false;
-                names.append(jsonStr(t.optString("name")));
+                helper.value(t.optString("name"));
+            }
+            helper.endArray();
+            StringBuilder sigs = new StringBuilder();
+            for (int i = 0; i < n; i++) {
+                JSONObject t = tools.optJSONObject(i);
+                if (t == null) continue;
                 if (sigs.length() > 0) sigs.append(", ");
                 sigs.append(t.optString("sig"));
             }
-            names.append(']');
-            if (!firstHelper) helper.append(',');
-            firstHelper = false;
-            helper.append("{\"name\":").append(jsonStr(s.id))
-                    .append(",\"tools\":").append(names)
-                    .append(",\"sigs\":").append(jsonStr(sigs.toString()))
-                    .append('}');
+            helper.key("sigs").value(sigs.toString());
+            helper.endObject();
         }
-        prefs.append(']');
-        helper.append(']');
-        b.writePrefs(prefs.toString());
-        if (!b.linuxInstalled()) return;
-        b.writeHelper(helper.toString());
-    }
-
-    private static String jsonStr(String s) {
-        if (s == null) s = "";
-        StringBuilder b = new StringBuilder(s.length() + 2);
-        b.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '"': b.append("\\\""); break;
-                case '\\': b.append("\\\\"); break;
-                case '\n': b.append("\\n"); break;
-                case '\r': b.append("\\r"); break;
-                case '\t': b.append("\\t"); break;
-                default:
-                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
-                    else b.append(c);
-            }
-        }
-        return b.append('"').toString();
-    }
-
-    private static String toolsJson(JSONArray tools) {
-        if (tools == null) return "[]";
-        try {
-            if (tools.length() <= 0) return "[]";
-            String raw = tools.toString();
-            if (raw != null && raw.startsWith("[")) return raw;
-        } catch (Exception ignored) {
-        }
-        return "[]";
+        helper.endArray();
+        return helper.toString();
     }
 
     /**
@@ -771,15 +728,11 @@ final class McpServers {
 
     static synchronized MayaToolsLogic.ImportReport importedNamedWith(StoreBackend b, String json) throws Exception {
         MayaToolsLogic.ImportReport report = new MayaToolsLogic.ImportReport();
-        if (jsonStubs()) {
-            return importedNamedFromMap(b, jsonObject(json.trim()));
-        }
         JSONObject root = new JSONObject(json.trim());
         JSONObject servers = root.optJSONObject("mcpServers");
         if (servers == null) servers = root.optJSONObject("servers");
         if (servers == null) servers = root;
         Iterator<String> it = servers.keys();
-        if (it == null) return importedNamedFromMap(b, jsonObject(json.trim()));
         while (it.hasNext()) {
             String name = it.next();
             JSONObject o = servers.optJSONObject(name);
@@ -792,33 +745,6 @@ final class McpServers {
                     String hn = hk.next();
                     key = hn.equalsIgnoreCase("Authorization") ? hs.optString(hn) : hn + ": " + hs.optString(hn);
                 }
-            }
-            importOne(b, report, name, o != null, url, key);
-        }
-        return report;
-    }
-
-    private static MayaToolsLogic.ImportReport importedNamedFromMap(StoreBackend b, Map<String, Object> root)
-            throws Exception {
-        MayaToolsLogic.ImportReport report = new MayaToolsLogic.ImportReport();
-        Object serversObj = root.get("mcpServers");
-        if (!(serversObj instanceof Map)) serversObj = root.get("servers");
-        if (!(serversObj instanceof Map)) serversObj = root;
-        @SuppressWarnings("unchecked")
-        Map<String, Object> servers = (Map<String, Object>) serversObj;
-        for (Map.Entry<String, Object> e : servers.entrySet()) {
-            String name = e.getKey();
-            Map<?, ?> o = e.getValue() instanceof Map ? (Map<?, ?>) e.getValue() : null;
-            String url = mapStr(o, "url");
-            if (url.isEmpty()) url = mapStr(o, "serverUrl");
-            if (url.isEmpty()) url = mapStr(o, "httpUrl");
-            String key = null;
-            Object hsObj = o == null ? null : o.get("headers");
-            if (hsObj instanceof Map && !((Map<?, ?>) hsObj).isEmpty()) {
-                Map.Entry<?, ?> first = ((Map<?, ?>) hsObj).entrySet().iterator().next();
-                String hn = String.valueOf(first.getKey());
-                String hv = first.getValue() == null ? "" : String.valueOf(first.getValue());
-                key = hn.equalsIgnoreCase("Authorization") ? hv : hn + ": " + hv;
             }
             importOne(b, report, name, o != null, url, key);
         }
@@ -843,178 +769,6 @@ final class McpServers {
             report.restoreFailed = true;
         } catch (Exception e) {
             report.notAdded.add(display);
-        }
-    }
-
-    private static String mapStr(Map<?, ?> o, String key) {
-        if (o == null || !o.containsKey(key) || o.get(key) == null) return "";
-        return String.valueOf(o.get(key)).trim();
-    }
-
-    private static Boolean jsonStubsFlag;
-
-    /** android.jar unit tests stub JSONObject (keys/put/length return defaults). */
-    private static boolean jsonStubs() {
-        if (jsonStubsFlag == null) {
-            try {
-                JSONObject o = new JSONObject("{\"k\":\"v\"}");
-                Iterator<String> it = o.keys();
-                jsonStubsFlag = it == null || !it.hasNext() || !"v".equals(o.optString("k"));
-            } catch (Throwable t) {
-                jsonStubsFlag = true;
-            }
-        }
-        return jsonStubsFlag;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> jsonObject(String json) throws Exception {
-        Object v = new JsonTok(json).value();
-        if (!(v instanceof Map)) throw new Exception("not a JSON object");
-        return (Map<String, Object>) v;
-    }
-
-    /** Small JSON reader so import/restore work when org.json is the unit-test stub. */
-    private static final class JsonTok {
-        final String s;
-        int i;
-
-        JsonTok(String s) {
-            this.s = s == null ? "" : s;
-        }
-
-        Object value() throws Exception {
-            sp();
-            if (i >= s.length()) throw new Exception("bad json");
-            char c = s.charAt(i);
-            if (c == '{') return object();
-            if (c == '[') return array();
-            if (c == '"') return string();
-            if (c == 't' || c == 'f') return bool();
-            if (c == 'n') {
-                nullLit();
-                return null;
-            }
-            return number();
-        }
-
-        Map<String, Object> object() throws Exception {
-            expect('{');
-            Map<String, Object> m = new LinkedHashMap<>();
-            sp();
-            if (peek() == '}') {
-                i++;
-                return m;
-            }
-            while (true) {
-                String k = string();
-                expect(':');
-                m.put(k, value());
-                sp();
-                if (peek() == '}') {
-                    i++;
-                    return m;
-                }
-                expect(',');
-            }
-        }
-
-        List<Object> array() throws Exception {
-            expect('[');
-            List<Object> a = new ArrayList<>();
-            sp();
-            if (peek() == ']') {
-                i++;
-                return a;
-            }
-            while (true) {
-                a.add(value());
-                sp();
-                if (peek() == ']') {
-                    i++;
-                    return a;
-                }
-                expect(',');
-            }
-        }
-
-        String string() throws Exception {
-            expect('"');
-            StringBuilder b = new StringBuilder();
-            while (i < s.length()) {
-                char c = s.charAt(i++);
-                if (c == '"') return b.toString();
-                if (c != '\\') {
-                    b.append(c);
-                    continue;
-                }
-                if (i >= s.length()) throw new Exception("bad json string");
-                char e = s.charAt(i++);
-                switch (e) {
-                    case '"':
-                    case '\\':
-                    case '/':
-                        b.append(e);
-                        break;
-                    case 'b': b.append('\b'); break;
-                    case 'f': b.append('\f'); break;
-                    case 'n': b.append('\n'); break;
-                    case 'r': b.append('\r'); break;
-                    case 't': b.append('\t'); break;
-                    case 'u':
-                        if (i + 4 > s.length()) throw new Exception("bad json string");
-                        b.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
-                        i += 4;
-                        break;
-                    default:
-                        throw new Exception("bad json string");
-                }
-            }
-            throw new Exception("bad json string");
-        }
-
-        Boolean bool() throws Exception {
-            if (s.startsWith("true", i)) {
-                i += 4;
-                return Boolean.TRUE;
-            }
-            if (s.startsWith("false", i)) {
-                i += 5;
-                return Boolean.FALSE;
-            }
-            throw new Exception("bad json");
-        }
-
-        void nullLit() throws Exception {
-            if (!s.startsWith("null", i)) throw new Exception("bad json");
-            i += 4;
-        }
-
-        Object number() throws Exception {
-            int start = i;
-            if (peek() == '-') i++;
-            while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
-            if (i < s.length() && s.charAt(i) == '.') {
-                i++;
-                while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
-            }
-            if (start == i) throw new Exception("bad json");
-            return s.substring(start, i);
-        }
-
-        void sp() {
-            while (i < s.length() && s.charAt(i) <= ' ') i++;
-        }
-
-        char peek() {
-            sp();
-            return i < s.length() ? s.charAt(i) : 0;
-        }
-
-        void expect(char c) throws Exception {
-            sp();
-            if (i >= s.length() || s.charAt(i) != c) throw new Exception("bad json");
-            i++;
         }
     }
 }
