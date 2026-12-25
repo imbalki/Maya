@@ -412,12 +412,7 @@ final class BrowserTools {
         boolean sendLikeEnter = Guard.sendsText(sendLabel) || ScreenDecision.isSendLike(
                 ScreenDecision.control(sendLabel, !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""),
                         "enter", false, false, true));
-        boolean composerField = ScreenDecision.namedMessage(
-                !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""),
-                !read0.label.isEmpty() ? read0.label : f.optString("label", ""))
-                || (page != null && (page.composerSend || page.hasMessageBox))
-                || webEnter.countsAsTyped();
-        boolean typedEnter = webEnter.countsAsTyped() || (!whole.isEmpty() && composerField);
+        boolean typedEnter = SafetyNet.enterIsMessage(webEnter);
         boolean mailEnter = webEnter.mail || !(read0.to == null || read0.to.isEmpty());
         SafetyNet.ChatAsk chatEnter = kept != null ? SafetyNet.ChatAsk.NONE
                 : SafetyNet.chatAsk(false, searchEnter, mailEnter, mailEnter, sendLikeEnter, true,
@@ -583,10 +578,6 @@ final class BrowserTools {
         }
         // S8 must bind an approval to the exact action, app, receiver and text. A stored confirm
         // is never spent here; every action that needs a card shows its own.
-        if (!forceAsk && SafetyNet.spendStoredApproval()) {
-            MayaCards.takeNext();
-            return null;
-        }
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
         String answer = phoneOnly || WebDevices.money(what) || WebDevices.money(summary)
                 ? WebDevices.askOnPhone(svc, summary)

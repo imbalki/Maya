@@ -75,13 +75,8 @@ final class SafetyNet {
         return true;
     }
 
-    /**
-     * A stored confirm never covers a later tap, send, reply or link. S8 must bind an approval to
-     * the exact action, app, receiver and text.
-     */
-    static boolean spendStoredApproval() {
-        return false;
-    }
+    // A stored confirm never covers a later tap, send, reply or link. S8 must bind an approval to
+    // the exact action, app, receiver and text.
 
     private static final String[] AD_VIDEO_HOSTS = {
             "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
@@ -186,15 +181,21 @@ final class SafetyNet {
 
         final String quote;
         final String to;
-        final boolean unknown, unread, mail, search;
+        final boolean unknown, unread, mail, search, focusedIsComposer;
 
         WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search) {
+            this(quote, to, unknown, unread, mail, search, false);
+        }
+
+        WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search,
+                 boolean focusedIsComposer) {
             this.quote = quote == null ? "" : quote;
             this.to = to == null ? "" : to;
             this.unknown = unknown;
             this.unread = unread;
             this.mail = mail;
             this.search = search;
+            this.focusedIsComposer = focusedIsComposer;
         }
 
         /** True when this is a message Maya must show a card for. */
@@ -219,6 +220,15 @@ final class SafetyNet {
             return null;
         }
 
+        /**
+         * Enter is a message only when the focused field is the composer (or one of the equal ones).
+         * Search and mail Enter stay as they were: search is never a message, mail Enter adds a line.
+         */
+        boolean enterIsMessage() {
+            if (search || mail || !countsAsTyped()) return false;
+            return focusedIsComposer;
+        }
+
         static WebDraft pick(int composerCount, String composerText, boolean focusedIsComposer,
                              boolean focusedIsSearch, String focusedText, String to,
                              String subject, String body, boolean mail) {
@@ -228,7 +238,7 @@ final class SafetyNet {
             // message even if a search box is focused.
             boolean search = focusedIsSearch && composerCount == 0 && !isMail;
             if (composerCount > 1) {
-                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, false);
+                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, false, focusedIsComposer);
             }
             String text;
             if (isMail) {
@@ -241,12 +251,12 @@ final class SafetyNet {
                     text = nz(composerText);
                 }
             } else {
-                return new WebDraft("", rec, false, false, isMail, search);
+                return new WebDraft("", rec, false, false, isMail, search, focusedIsComposer);
             }
             if (text.isEmpty()) {
-                return new WebDraft(CANNOT_READ, rec, false, true, isMail, false);
+                return new WebDraft(CANNOT_READ, rec, false, true, isMail, false, focusedIsComposer);
             }
-            return new WebDraft(text, rec, false, false, isMail, false);
+            return new WebDraft(text, rec, false, false, isMail, false, focusedIsComposer);
         }
 
         static String mailText(String subject, String body) {
@@ -267,10 +277,18 @@ final class SafetyNet {
      */
     static WebDraft phoneComposer(ScreenDecision.Screen scr) {
         if (scr == null || !scr.composerDecided) return WebDraft.NONE;
+        if (scr.composerUnknown) {
+            return new WebDraft(WebDraft.CANNOT_TELL, "", true, false, false, false);
+        }
         if (scr.composerUnreadable) {
             return new WebDraft(WebDraft.CANNOT_READ, "", false, true, false, false);
         }
         return WebDraft.pick(1, scr.composerText, false, false, "", "", "", "", false);
+    }
+
+    /** Enter is a message only when the focused field is the composer (or one of the equal ones). */
+    static boolean enterIsMessage(WebDraft web) {
+        return web != null && web.enterIsMessage();
     }
 
     /**

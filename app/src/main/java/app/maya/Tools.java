@@ -2988,10 +2988,6 @@ final class Tools {
         }
         // S8 must bind an approval to the exact action, app, receiver and text. A stored confirm
         // is never spent here; every action that needs a card shows its own.
-        if (SafetyNet.spendStoredApproval()) {
-            MayaCards.takeNext();
-            return null;
-        }
         if (byRule && SafetyNet.ruleMaySkip(MayaCards.peek(), false, false)) {
             MayaCards.takeNext();
             noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
@@ -4260,9 +4256,10 @@ final class Tools {
                 || (!enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))));
         boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox || scr.composerDecided);
         SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
-        String draft = phone.countsAsTyped() ? (phone.unread ? phone.boundText() : phone.quotedOnCard())
+        String draft = phone.countsAsTyped()
+                ? ((phone.unread || phone.unknown) ? phone.boundText() : phone.quotedOnCard())
                 : (typedComposer ? messageDraft() : null);
-        boolean filled = (draft != null && !draft.isEmpty()) || phone.unread;
+        boolean filled = (draft != null && !draft.isEmpty()) || phone.unread || phone.unknown;
         if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
             boolean send = enter ? ch != SendRules.Channel.MAIL // (Enter in a mail's field adds a line or a recipient)
                     : Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));

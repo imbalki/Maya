@@ -147,6 +147,80 @@ public class BrowserEnterTest {
     }
 
     @Test
+    public void messageFactsCountsOnlyRealComposers() throws Exception {
+        String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
+        String tools = browserTools();
+        assertTrue("never-composer types", js.contains("function isNeverComposer"));
+        assertTrue(js.contains("checkbox|radio|file|button|submit|image|range|color|hidden|password|number|tel|url"));
+        assertTrue(js.contains("datetime-local|datetime|month|week|time"));
+        assertTrue("textarea or named is strong", js.contains("function isStrongComposer"));
+        assertTrue("Send is send-like, Submit is not", js.contains("function isSendLikeLabel"));
+        assertTrue(js.contains("send|भेजें|भेजो|अनुरोध|அனுப்பு|அனுப்பவும்"));
+        assertTrue("named wins unnamed in the same area", js.contains("strongPick"));
+        assertTrue("unnamed text only when it is the only text field",
+                js.contains("textFieldCount(root) === 1") && js.contains("sendLikeIn(root, el)"));
+        assertTrue("focused field is a composer when it is the pick", js.contains("focusedIsComposer"));
+        assertTrue("Enter uses enterIsMessage", tools.contains("SafetyNet.enterIsMessage(webEnter)"));
+        assertTrue("click and Enter share webDraftOf", tools.contains("webDraftOf"));
+        assertTrue("webDraftOf passes focusedIsComposer into pick",
+                tools.contains("t.optBoolean(\"focusedIsComposer\")"));
+    }
+
+    @Test
+    public void ordinaryFormEnterIsNotAMessageAndChatStillAsks() {
+        // Same arguments BrowserTools.webDraftOf passes to WebDraft.pick from messageFacts.
+        SafetyNet.WebDraft pin = SafetyNet.WebDraft.pick(0, "", false, false, "560001",
+                "", "", "", false);
+        assertFalse("Enter in a pincode form", pin.countsAsTyped());
+        assertFalse(SafetyNet.enterIsMessage(pin));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(pin)));
+
+        SafetyNet.WebDraft address = SafetyNet.WebDraft.pick(0, "", false, false, "12 Main St",
+                "", "", "", false);
+        assertFalse("Enter in an address form", SafetyNet.enterIsMessage(address));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(address)));
+
+        SafetyNet.WebDraft login = SafetyNet.WebDraft.pick(0, "", false, false, "asha",
+                "", "", "", false);
+        assertFalse("Enter in a login name field", SafetyNet.enterIsMessage(login));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(login)));
+
+        SafetyNet.WebDraft contact = SafetyNet.WebDraft.pick(1, "Please call me", true, false,
+                "Please call me", "a@example.com", "", "Please call me", true);
+        assertEquals("Please call me", contact.quotedOnCard());
+        assertEquals(null, contact.cardSentence());
+        assertEquals("click Send on a contact form quotes the message", SafetyNet.ChatAsk.CONTACT,
+                SafetyNet.chatAsk(false, false, true, true, true, false, contact.countsAsTyped(),
+                        contact.countsAsTyped()));
+        assertFalse("mail Enter is not a message card", SafetyNet.enterIsMessage(contact));
+
+        SafetyNet.WebDraft chat = SafetyNet.WebDraft.pick(1, "hi there", true, false, "hi there",
+                "", "", "", false);
+        assertTrue(SafetyNet.enterIsMessage(chat));
+        assertEquals("unnamed chat Enter", SafetyNet.ChatAsk.ONCE,
+                SafetyNet.chatAsk(false, false, false, false, true, true, false, SafetyNet.enterIsMessage(chat)));
+        assertEquals("unnamed chat click", SafetyNet.ChatAsk.ONCE,
+                SafetyNet.chatAsk(false, false, false, false, true, false, chat.countsAsTyped(),
+                        chat.countsAsTyped()));
+
+        SafetyNet.WebDraft two = SafetyNet.WebDraft.pick(2, "", true, false, "one",
+                "", "", "", false);
+        assertEquals("Maya cannot tell what will be sent.", two.cardSentence());
+        assertTrue(SafetyNet.enterIsMessage(two));
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(two)));
+
+        SafetyNet.WebDraft search = SafetyNet.WebDraft.pick(1, "hi there", false, true, "train",
+                "", "", "", false);
+        assertFalse("search with a chat box on the page", SafetyNet.enterIsMessage(search));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true,
+                false, SafetyNet.enterIsMessage(search)));
+    }
+
+    @Test
     public void webChatEnterAsksAndSearchStaysSilent() {
         assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true, false, true));
         assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true, false, true));
@@ -175,6 +249,12 @@ public class BrowserEnterTest {
     private static BrowserTools.FieldRead read(String value, String to, String ids, String form, String submit) {
         return new BrowserTools.FieldRead(false, false, false, false, false, false, false, false,
                 value, to, ids, "body", form, submit);
+    }
+
+    private static String browserTools() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/BrowserTools.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/BrowserTools.java");
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 
     private static Path browserJs() {

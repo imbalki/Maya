@@ -83,6 +83,8 @@ public class BrowserFocusTest {
         assertTrue("messageFacts names a composer count", js.contains("composerCount"));
         assertTrue("search is never a composer", js.contains("isSearchField"));
         assertTrue("mail keeps subject and body", js.contains("isSubjectField"));
+        assertTrue("checkbox, number and password are never composers", js.contains("function isNeverComposer"));
+        assertTrue("named or textarea wins unnamed", js.contains("function isStrongComposer"));
         assertFalse("focused field is not the default draft",
                 js.contains("draft: (function (a)"));
     }

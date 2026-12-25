@@ -255,9 +255,11 @@ public class MustAskTableTest {
         rows++;
 
         // ONE APPROVAL, ONE CARD: a stored confirm never covers the next action
-        assertFalse("pay/token/bluetooth-then-delete", SafetyNet.spendStoredApproval());
+        String safetyNet = safetyNetSource();
+        assertFalse("pay/token/bluetooth-then-delete", safetyNet.contains("spendStoredApproval"));
         rows++;
-        assertFalse("message/token/alice-then-bob", SafetyNet.spendStoredApproval());
+        assertTrue("message/token/alice-then-bob S8",
+                safetyNet.contains("S8 must bind an approval to the exact action, app, receiver and text"));
         rows++;
         assertFalse("delete/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.DELETE, false, false));
         rows++;
@@ -512,6 +514,12 @@ public class MustAskTableTest {
     private static String toolsSource() throws Exception {
         Path p = Paths.get("app/src/main/java/app/maya/Tools.java");
         if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/Tools.java");
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+    }
+
+    private static String safetyNetSource() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/SafetyNet.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/SafetyNet.java");
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 }

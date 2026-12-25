@@ -129,8 +129,6 @@ public class SafetyNetTest {
 
     @Test
     public void storedConfirmNeverCoversALaterAction() throws Exception {
-        assertFalse("Bluetooth then Delete", SafetyNet.spendStoredApproval());
-        assertFalse("Send hi to Alice then hi to Bob", SafetyNet.spendStoredApproval());
         String tools = toolsSource();
         assertFalse("guardAction does not spend a stored confirm",
                 tools.contains("Guard.takeApproval"));
@@ -144,6 +142,8 @@ public class SafetyNetTest {
                 tools.contains("takeApproval(true, text)"));
         assertFalse("open_url in a rule run does not spend a stored confirm",
                 tools.contains("takeApproval(false, url)"));
+        assertFalse("spendStoredApproval is gone", tools.contains("SafetyNet.spendStoredApproval"));
+        assertFalse(browser.contains("SafetyNet.spendStoredApproval"));
     }
 
     @Test
@@ -248,7 +248,7 @@ public class SafetyNetTest {
                 src.contains("Smart-mode reviewer and Buddy's longer questions stay out"));
         assertTrue("mayaGate uses chatAsk", src.contains("SafetyNet.chatAsk"));
         assertTrue("one-shot chat card", src.contains("chatOnceCard("));
-        assertTrue("guardAction uses spendStoredApproval", src.contains("SafetyNet.spendStoredApproval"));
+        assertFalse("guardAction does not spend a stored confirm", src.contains("SafetyNet.spendStoredApproval"));
         assertTrue("oldNet uses ruleMaySkip", src.contains("SafetyNet.ruleMaySkip"));
         assertTrue("oldNet passes allowListed into stillAsk", src.contains("allowListed"));
         assertFalse("guard does not return early on the never-ask list",
@@ -256,7 +256,9 @@ public class SafetyNetTest {
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));
-        assertTrue("browser approve uses spendStoredApproval", browser.contains("SafetyNet.spendStoredApproval"));
+        assertFalse("browser approve does not spend a stored confirm",
+                browser.contains("SafetyNet.spendStoredApproval"));
+        assertTrue("browser Enter uses enterIsMessage", browser.contains("SafetyNet.enterIsMessage"));
         assertTrue("tap uses genericSubmitSilent", src.contains("SafetyNet.genericSubmitSilent(label, scr)"));
         assertTrue("browser click uses genericSubmitSilent", browser.contains("SafetyNet.genericSubmitSilent(label, page)"));
         assertTrue("browser Enter uses genericSubmitSilent",
