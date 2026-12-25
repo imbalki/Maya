@@ -111,6 +111,29 @@ public class MustAskTableTest {
                 SafetyNet.ChatAsk.ONCE);
         askBrowserChat("message/browser-click/web-mail", true, true, true, false, true, true,
                 SafetyNet.ChatAsk.CONTACT);
+        SafetyNet.WebDraft webMeet = SafetyNet.WebDraft.pick(1, "Meet at 5", false, true, "train",
+                "Asha", "", "", false);
+        assertEquals("message/browser-click/composer-not-search", "Meet at 5", webMeet.quotedOnCard());
+        assertEquals("message/browser-click/composer-card-has-no-guess", null, webMeet.cardSentence());
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, webMeet.search, false, false, true, false,
+                webMeet.countsAsTyped(), webMeet.countsAsTyped()));
+        rows++;
+        SafetyNet.WebDraft webTwo = SafetyNet.WebDraft.pick(2, "Meet at 5", false, false, "", "", "", "", false);
+        assertEquals("message/browser-click/two-composers",
+                "Maya cannot tell what will be sent.", webTwo.cardSentence());
+        assertEquals("", webTwo.quotedOnCard());
+        rows++;
+        SafetyNet.WebDraft webMail = SafetyNet.WebDraft.pick(1, "See you then", true, false, "Hello",
+                "a@example.com", "Hello", "See you then", true);
+        assertEquals("message/browser-click/web-mail-subject-and-body", "Hello\nSee you then",
+                webMail.quotedOnCard());
+        rows++;
+        SafetyNet.WebDraft webEnter = SafetyNet.WebDraft.pick(1, "Meet at 5", true, false, "Meet at 5",
+                "Asha", "", "", false);
+        assertEquals("message/browser-enter/same-composer", "Meet at 5", webEnter.quotedOnCard());
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, webEnter.countsAsTyped()));
+        rows++;
 
         // CALL
         askCall("call/tap-element/en", "com.whatsapp", "Call");
@@ -252,6 +275,12 @@ public class MustAskTableTest {
         assertFalse("upload is not an advert", SafetyNet.isAdOrVideo("", "upload", "header", "shadow"));
         assertTrue("real advert host stays an advert",
                 SafetyNet.isAdOrVideo("https://pagead2.googlesyndication.com/x", "", "ad", ""));
+        SafetyNet.WebDraft searchDraft = SafetyNet.WebDraft.pick(0, "", false, true, "train",
+                "", "", "", false);
+        assertFalse("search field is never the draft", searchDraft.countsAsTyped());
+        assertEquals("", searchDraft.quotedOnCard());
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true,
+                false, searchDraft.countsAsTyped()));
     }
 
     private static final int PERSON = 1, DELETE = 2, POST = 3;

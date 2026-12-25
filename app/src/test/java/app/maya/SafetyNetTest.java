@@ -145,6 +145,52 @@ public class SafetyNetTest {
     }
 
     @Test
+    public void webMessageCardUsesComposerNotFocusedSearch() throws Exception {
+        SafetyNet.WebDraft meet = SafetyNet.WebDraft.pick(1, "Meet at 5", false, true, "train",
+                "Asha", "", "", false);
+        assertEquals("Meet at 5", meet.quotedOnCard());
+        assertEquals("Meet at 5", meet.boundText());
+        assertEquals("Asha", meet.to);
+        assertNull(meet.cardSentence());
+        assertTrue(meet.countsAsTyped());
+        assertFalse(meet.search);
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, meet.search, false, false, true, false,
+                meet.countsAsTyped(), meet.countsAsTyped()));
+
+        SafetyNet.WebDraft searchOnly = SafetyNet.WebDraft.pick(0, "", false, true, "train",
+                "", "", "", false);
+        assertEquals("", searchOnly.quotedOnCard());
+        assertFalse("search is never the draft", searchOnly.countsAsTyped());
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, false,
+                searchOnly.countsAsTyped(), searchOnly.countsAsTyped()));
+
+        SafetyNet.WebDraft two = SafetyNet.WebDraft.pick(2, "Meet at 5", false, false, "",
+                "", "", "", false);
+        assertEquals(SafetyNet.WebDraft.CANNOT_TELL, two.cardSentence());
+        assertEquals("", two.quotedOnCard());
+        assertEquals("Maya cannot tell what will be sent.", two.boundText());
+        assertTrue(two.countsAsTyped());
+
+        SafetyNet.WebDraft unread = SafetyNet.WebDraft.pick(1, "", false, false, "", "", "", "", false);
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, unread.cardSentence());
+        assertEquals("", unread.quotedOnCard());
+        assertTrue(unread.countsAsTyped());
+
+        SafetyNet.WebDraft mail = SafetyNet.WebDraft.pick(1, "See you then", false, false, "Hello",
+                "a@example.com", "Hello", "See you then", true);
+        assertEquals("Hello\nSee you then", mail.quotedOnCard());
+        assertEquals("a@example.com", mail.to);
+        assertTrue(mail.mail);
+
+        String browser = browserSource();
+        assertTrue("click uses WebDraft", browser.contains("webDraftOf(t)"));
+        assertTrue("Enter uses WebDraft", browser.contains("webEnter.quotedOnCard()"));
+        assertTrue("reread uses WebDraft", browser.contains("webDraftOf(t).boundText()"));
+        assertFalse("click does not prefer focused draft over message",
+                browser.contains("if (draft.isEmpty()) draft = t.optString(\"message\""));
+    }
+
+    @Test
     public void toolsReallyCallsStillAskOnTapEnterAndSwipe() throws Exception {
         String src = toolsSource();
         assertTrue("guard uses SafetyNet.stillAsk", src.contains("SafetyNet.stillAsk"));

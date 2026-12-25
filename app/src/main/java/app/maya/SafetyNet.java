@@ -168,6 +168,90 @@ final class SafetyNet {
         return stillAsk(false, askListed, false, false, builtin, risky, false);
     }
 
+    /**
+     * One source for a web message card, the bound copy, and the check before the press or Enter:
+     * the composer that belongs to the control, its receivers, and for mail the subject AND the body.
+     * The focused field counts only when it is that composer. A search field is never the draft.
+     */
+    static final class WebDraft {
+        static final String CANNOT_TELL = "Maya cannot tell what will be sent.";
+        static final String CANNOT_READ = "Maya cannot read the message that would be sent.";
+        static final WebDraft NONE = pick(0, "", false, false, "", "", "", "", false);
+
+        final String quote;
+        final String to;
+        final boolean unknown, unread, mail, search;
+
+        WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search) {
+            this.quote = quote == null ? "" : quote;
+            this.to = to == null ? "" : to;
+            this.unknown = unknown;
+            this.unread = unread;
+            this.mail = mail;
+            this.search = search;
+        }
+
+        /** True when this is a message Maya must show a card for. */
+        boolean countsAsTyped() {
+            return unknown || unread || (!quote.isEmpty() && !unknown && !unread);
+        }
+
+        /** Text quoted on the card. Empty when the card is the cannot-tell / cannot-read sentence. */
+        String quotedOnCard() {
+            return unknown || unread ? "" : quote;
+        }
+
+        /** Bound copy and the reread check: the status sentence or the composer text, never a guess. */
+        String boundText() {
+            return quote;
+        }
+
+        /** Card body when Maya cannot name the draft; null means use the usual chat line. */
+        String cardSentence() {
+            if (unknown) return CANNOT_TELL;
+            if (unread) return CANNOT_READ;
+            return null;
+        }
+
+        static WebDraft pick(int composerCount, String composerText, boolean focusedIsComposer,
+                             boolean focusedIsSearch, String focusedText, String to,
+                             String subject, String body, boolean mail) {
+            String rec = nz(to);
+            boolean isMail = mail || !nz(subject).isEmpty();
+            if (composerCount > 1) {
+                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, focusedIsSearch);
+            }
+            String text;
+            if (isMail) {
+                text = mailText(subject, body);
+                if (text.isEmpty()) text = nz(composerText);
+            } else if (composerCount == 1) {
+                if (focusedIsComposer && !focusedIsSearch && !nz(focusedText).isEmpty()) {
+                    text = nz(focusedText);
+                } else {
+                    text = nz(composerText);
+                }
+            } else {
+                return new WebDraft("", rec, false, false, isMail, focusedIsSearch);
+            }
+            if (text.isEmpty()) {
+                return new WebDraft(CANNOT_READ, rec, false, true, isMail, focusedIsSearch);
+            }
+            return new WebDraft(text, rec, false, false, isMail, focusedIsSearch);
+        }
+
+        static String mailText(String subject, String body) {
+            String s = nz(subject), b = nz(body);
+            if (s.isEmpty()) return b;
+            if (b.isEmpty()) return s;
+            return s + "\n" + b;
+        }
+
+        private static String nz(String s) {
+            return s == null ? "" : s.trim();
+        }
+    }
+
     static boolean mayaApp(String pkg) {
         if (pkg == null) return false;
         String p = pkg.trim().toLowerCase(Locale.ROOT);

@@ -111,6 +111,42 @@ public class BrowserEnterTest {
     }
 
     @Test
+    public void unfocusedComposerPassesAndChangedTextFailsAndTwoComposersCannotTell() {
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Chat", "https://chat.example", "", false);
+        ScreenDecision.Control send = ScreenDecision.control("Send", "send", "button", false, false, false);
+        SafetyNet.WebDraft meet = SafetyNet.WebDraft.pick(1, "Meet at 5", false, true, "train",
+                "Asha", "", "", false);
+        assertEquals("Meet at 5", meet.quotedOnCard());
+        ScreenDecision.Bound judged = ScreenDecision.boundWithText(send, page, "chat|Send",
+                "https://chat.example", meet.to, meet.boundText(), "https://chat.example", false, true);
+        ScreenDecision.Bound same = ScreenDecision.boundWithText(send, page, "chat|Send",
+                "https://chat.example", meet.to, meet.boundText(), "https://chat.example", false, true);
+        assertNull("unfocused filled composer must pass after approval",
+                ScreenDecision.refuseIfChanged(judged, same, BrowserTools.PAGE_CHANGED));
+        SafetyNet.WebDraft edited = SafetyNet.WebDraft.pick(1, "Meet at 6", false, true, "train",
+                "Asha", "", "", false);
+        ScreenDecision.Bound changed = ScreenDecision.boundWithText(send, page, "chat|Send",
+                "https://chat.example", edited.to, edited.boundText(), "https://chat.example", false, true);
+        assertEquals("changed text must fail", BrowserTools.PAGE_CHANGED,
+                ScreenDecision.refuseIfChanged(judged, changed, BrowserTools.PAGE_CHANGED));
+
+        SafetyNet.WebDraft two = SafetyNet.WebDraft.pick(2, "Meet at 5", false, false, "", "", "", "", false);
+        assertEquals("Maya cannot tell what will be sent.", two.cardSentence());
+        assertEquals("", two.quotedOnCard());
+        BrowserTools.FieldRead first = new BrowserTools.FieldRead(false, false, false, false, false, false, false,
+                false, "Meet at 5", "Asha", "msg", "body", "chat", "Send", meet);
+        ScreenDecision.Bound enterBound = BrowserTools.boundFromFieldRead(first, page, "https://chat.example", "Send");
+        assertEquals("Meet at 5", enterBound.draft);
+        BrowserTools.FieldRead again = new BrowserTools.FieldRead(false, false, false, false, false, false, false,
+                false, "Meet at 5", "Asha", "msg", "body", "chat", "Send", meet);
+        assertNull(BrowserTools.refuseEnterRead(first, again, false, page, "https://chat.example", enterBound));
+        BrowserTools.FieldRead editedRead = new BrowserTools.FieldRead(false, false, false, false, false, false,
+                false, false, "Meet at 6", "Asha", "msg", "body", "chat", "Send", edited);
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                BrowserTools.refuseEnterRead(first, editedRead, false, page, "https://chat.example", enterBound));
+    }
+
+    @Test
     public void webChatEnterAsksAndSearchStaysSilent() {
         assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true, false, true));
         assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true, false, true));

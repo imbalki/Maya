@@ -78,6 +78,11 @@ public class BrowserFocusTest {
         assertTrue("known advert hosts", body.contains("doubleclick.net"));
         assertTrue("whole-word ad tokens", body.contains("=== 'advertisement'"));
         assertFalse("no substring ads? on the whole src", body.contains("/ads?|doubleclick"));
+        assertTrue("messageFacts names a composer count", js.contains("composerCount"));
+        assertTrue("search is never a composer", js.contains("isSearchField"));
+        assertTrue("mail keeps subject and body", js.contains("isSubjectField"));
+        assertFalse("focused field is not the default draft",
+                js.contains("draft: (function (a)"));
     }
 
     @Test
