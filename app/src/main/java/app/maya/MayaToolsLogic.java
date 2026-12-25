@@ -4,17 +4,23 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Pure Java logic for Maya's three Tools screens (N12): PhoneTools, Connected and Skills.
- * Keeps counts, plain state sentences, row visibility, URL/key redaction, and safe plain-text
- * formatting free of Android dependencies so unit tests run directly on the JVM.
+ * Keeps counts, state selection, row visibility, URL/key redaction, safe plain-text formatting,
+ * the single-queue server mutation coordinator, and rebuild-safe completion delivery free of
+ * Android dependencies so unit tests run directly on the JVM against the exact logic the
+ * screens use.
  */
 final class MayaToolsLogic {
     private MayaToolsLogic() {
@@ -52,6 +58,10 @@ final class MayaToolsLogic {
 
     enum BarKind {
         NONE, SOME, ALL
+    }
+
+    enum SummaryKey {
+        UNKNOWN, EMPTY, COUNT
     }
 
     enum ToolNote {
@@ -123,6 +133,12 @@ final class MayaToolsLogic {
         return counts.on >= counts.total ? BarKind.ALL : BarKind.SOME;
     }
 
+    static SummaryKey toolsSummaryKey(Boolean known, ToolCounts counts) {
+        if (known == null || !known) return SummaryKey.UNKNOWN;
+        if (counts == null || counts.total <= 0) return SummaryKey.EMPTY;
+        return SummaryKey.COUNT;
+    }
+
     static String toolsSummaryText(ToolCounts counts) {
         if (counts == null || counts.total <= 0) return "No tools listed";
         return counts.on + " of " + counts.total + " tools on";
@@ -134,7 +150,9 @@ final class MayaToolsLogic {
     }
 
     static String toolsSummaryText(Boolean known, ToolCounts counts) {
-        if (known == null || !known) return "Not checked yet";
+        SummaryKey key = toolsSummaryKey(known, counts);
+        if (key == SummaryKey.UNKNOWN) return "Not checked yet";
+        if (key == SummaryKey.EMPTY) return "No tools listed";
         return toolsSummaryText(counts);
     }
 
@@ -227,6 +245,10 @@ final class MayaToolsLogic {
         CONNECTED
     }
 
+    enum GitHubActionKey {
+        MANAGE, TRY_AGAIN, CONNECT, OPEN
+    }
+
     enum ServerState {
         CHECKING,
         OFF,
@@ -235,107 +257,162 @@ final class MayaToolsLogic {
         ON_WITH_TOOLS
     }
 
+    enum ServerSubtitleKey {
+        CHECKING,
+        OFF_NONE,
+        OFF_ONE,
+        OFF_MANY,
+        ON_UNKNOWN,
+        ON_NONE,
+        ON_ONE,
+        ON_MANY
+    }
+
+    static final class ServerSubtitleSpec {
+        final String host;
+        final ServerSubtitleKey key;
+        final int toolCount;
+
+        ServerSubtitleSpec(String host, ServerSubtitleKey key, int toolCount) {
+            this.host = host;
+            this.key = key;
+            this.toolCount = toolCount;
+        }
+    }
+
+    static final String IMPORT_ERROR_FIXED =
+            "Could not read that list. Check that it is JSON like {\"mcpServers\": {...}}.";
+
     private static final Pattern SECRET_PARAM = Pattern.compile(
             "(?i)([?&;])(api[_-]?key|apikey|key|token|access[_-]?token|auth|secret|password|passwd|pwd|sig|signature|x-api-key)=([^&#;\\s]*)");
     private static final Pattern AUTH_HEADER = Pattern.compile(
             "(?i)(bearer|basic|token)\\s+[A-Za-z0-9._~+/=-]{6,}");
     private static final Pattern KNOWN_KEY_PREFIX = Pattern.compile(
-            "(?<![A-Za-z0-9])(sk-[A-Za-z0-9_-]{8,}|pk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}"
+            "(?i)(?<![A-Za-z0-9])(sk-[A-Za-z0-9_-]{8,}|pk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}"
+                    + "|ghs_[A-Za-z0-9]{8,}|ghu_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}"
+                    + "|AIza[A-Za-z0-9_-]{12,}|xox[bpars]-[A-Za-z0-9-]{8,}|or-[A-Za-z0-9_-]{8,})");
+    private static final Pattern KNOWN_KEY_SUBSTRING = Pattern.compile(
+            "(?i)(sk-[A-Za-z0-9_-]{8,}|pk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}"
                     + "|ghs_[A-Za-z0-9]{8,}|ghu_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}"
                     + "|AIza[A-Za-z0-9_-]{12,}|xox[bpars]-[A-Za-z0-9-]{8,}|or-[A-Za-z0-9_-]{8,})");
     private static final Pattern URL_USERINFO = Pattern.compile(
             "(?i)(https?://)([^/@\\s]+)@");
     private static final Pattern URL_IN_TEXT = Pattern.compile(
             "(?i)https?://[^\\s\"'<>)]+");
-    private static final Pattern LONG_OPAQUE_TOKEN = Pattern.compile(
-            "(?=[A-Za-z0-9_-]*\\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}");
+    /** Any path segment of 24+ token chars, including letters-only segments. */
+    private static final Pattern LONG_PATH_SEGMENT = Pattern.compile(
+            "[A-Za-z0-9._~+=:-]{24,}");
+    /** Any host label >= 24 chars, or 16+ chars mixing letters and digits (looks like a token). */
+    private static final Pattern TOKEN_HOST_LABEL_LONG = Pattern.compile(
+            "[A-Za-z0-9_-]{24,}");
+    private static final Pattern TOKEN_HOST_LABEL_MIXED = Pattern.compile(
+            "(?=[A-Za-z0-9_-]*\\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{16,}");
+    private static final Pattern IPV4_LITERAL = Pattern.compile(
+            "^\\d{1,3}(\\.\\d{1,3}){3}$");
     private static final Pattern SENSITIVE_PATH_WORD = Pattern.compile(
             "(?i)/(token|tokens|key|keys|apikey|api_key|secret|secrets|auth|password|sig)/[^/]+");
 
     /**
-     * Returns true if this address might contain a key, token, password, query parameter,
-     * fragment, or userinfo. Such addresses must never be shown verbatim or prefilled.
+     * Returns true if a hostname contains any label that looks like a key or opaque token.
+     * Strict by design: only plainly harmless hostnames return false.
+     */
+    static boolean hasTokenHostLabel(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.isEmpty()) return false;
+        if (h.indexOf('%') >= 0) return true;
+        if (KNOWN_KEY_SUBSTRING.matcher(h).find()) return true;
+        if (h.startsWith("[") && h.endsWith("]")) return false; // IPv6 literal
+        if (IPV4_LITERAL.matcher(h).matches()) return false;
+        for (String label : h.split("\\.")) {
+            if (label.isEmpty()) continue;
+            if (TOKEN_HOST_LABEL_LONG.matcher(label).matches()) return true;
+            if (TOKEN_HOST_LABEL_MIXED.matcher(label).matches()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if this address might contain a key, token, password, percent-encoding,
+     * query parameter, semicolon parameter, fragment, userinfo, long path segment (letters-only
+     * included), or token-like host label. Strict by design: only plainly harmless addresses
+     * return false.
      */
     static boolean hasSensitiveUrlPart(String url) {
         if (url == null) return false;
         String u = url.trim();
         if (u.isEmpty()) return false;
-        if (u.indexOf('?') >= 0 || u.indexOf('#') >= 0) return true;
+        if (u.indexOf('%') >= 0 || u.indexOf('?') >= 0 || u.indexOf('#') >= 0 || u.indexOf(';') >= 0) {
+            return true;
+        }
         if (URL_USERINFO.matcher(u).find()) return true;
-        if (KNOWN_KEY_PREFIX.matcher(u).find()) return true;
+        if (KNOWN_KEY_SUBSTRING.matcher(u).find()) return true;
         try {
             URI uri = URI.create(u.replace(" ", "%20"));
             if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isEmpty()) return true;
             if (uri.getRawQuery() != null && !uri.getRawQuery().isEmpty()) return true;
             if (uri.getRawFragment() != null && !uri.getRawFragment().isEmpty()) return true;
+            String host = uri.getHost();
+            if (host != null && hasTokenHostLabel(host)) return true;
             String path = uri.getRawPath();
             if (path != null) {
                 if (SENSITIVE_PATH_WORD.matcher(path).find()) return true;
                 for (String seg : path.split("/")) {
-                    if (LONG_OPAQUE_TOKEN.matcher(seg).matches()) return true;
+                    if (LONG_PATH_SEGMENT.matcher(seg).matches()) return true;
                 }
             }
         } catch (IllegalArgumentException e) {
-            // Unparseable URL might hold credentials or tokens; treat conservatively as sensitive.
+            // Unparseable URL might hold credentials or tokens; treat strictly as sensitive.
             return true;
         }
         return false;
     }
 
     /**
-     * Returns ONLY the lowercase hostname (never scheme, userinfo, path, query or fragment).
-     * Returns "" when the input is blank, malformed, or does not look like a host URL.
+     * Returns ONLY the lowercase hostname when it is plainly harmless (never scheme, userinfo,
+     * path, query, fragment, percent-encoding, or token-like host labels). Returns "" otherwise.
      */
     static String safeHost(String url) {
         if (url == null) return "";
         String u = url.trim();
-        if (u.isEmpty()) return "";
-        if (!u.contains("://")) return "";
+        if (u.isEmpty() || !u.contains("://")) return "";
         try {
             URI uri = URI.create(u.replace(" ", "%20"));
             String host = uri.getHost();
             if (host == null || host.trim().isEmpty()) {
-                // Fallback for authority containing characters URI rejects (e.g. raw '@' in userinfo).
-                String after = u.substring(u.indexOf("://") + 3);
-                int slash = findFirstDelim(after, "/?#");
-                String authority = slash >= 0 ? after.substring(0, slash) : after;
-                int at = authority.lastIndexOf('@');
-                if (at >= 0) authority = authority.substring(at + 1);
-                if (authority.startsWith("[")) {
-                    int end = authority.indexOf(']');
-                    host = end > 0 ? authority.substring(0, end + 1) : "";
-                } else {
-                    int colon = authority.indexOf(':');
-                    host = colon >= 0 ? authority.substring(0, colon) : authority;
-                }
+                host = extractRawAuthorityHost(u);
             }
-            if (host == null) return "";
-            host = host.trim().toLowerCase(Locale.ROOT);
-            if (host.isEmpty() || host.indexOf(' ') >= 0 || host.indexOf('@') >= 0
-                    || host.indexOf('?') >= 0 || host.indexOf('#') >= 0) {
-                return "";
-            }
-            if (KNOWN_KEY_PREFIX.matcher(host).find()) return "";
-            return host;
+            return sanitizeExtractedHost(host);
         } catch (IllegalArgumentException e) {
-            // Still try to extract bare host safely after any userinfo and before path/query.
-            int scheme = u.indexOf("://");
-            if (scheme < 0) return "";
-            String after = u.substring(scheme + 3);
-            int delim = findFirstDelim(after, "/?#");
-            String authority = delim >= 0 ? after.substring(0, delim) : after;
-            int at = authority.lastIndexOf('@');
-            if (at >= 0) authority = authority.substring(at + 1);
-            int colon = authority.indexOf(':');
-            if (colon >= 0 && !authority.startsWith("[")) authority = authority.substring(0, colon);
-            authority = authority.trim().toLowerCase(Locale.ROOT);
-            if (authority.isEmpty() || authority.contains(" ") || authority.contains("@")
-                    || KNOWN_KEY_PREFIX.matcher(authority).find()
-                    || LONG_OPAQUE_TOKEN.matcher(authority).matches()) {
-                return "";
-            }
-            return authority;
+            return sanitizeExtractedHost(extractRawAuthorityHost(u));
         }
+    }
+
+    private static String extractRawAuthorityHost(String u) {
+        int scheme = u.indexOf("://");
+        if (scheme < 0) return "";
+        String after = u.substring(scheme + 3);
+        int delim = findFirstDelim(after, "/?#;");
+        String authority = delim >= 0 ? after.substring(0, delim) : after;
+        int at = authority.lastIndexOf('@');
+        if (at >= 0) authority = authority.substring(at + 1);
+        if (authority.startsWith("[")) {
+            int end = authority.indexOf(']');
+            return end > 0 ? authority.substring(0, end + 1) : "";
+        }
+        int colon = authority.indexOf(':');
+        return colon >= 0 ? authority.substring(0, colon) : authority;
+    }
+
+    private static String sanitizeExtractedHost(String host) {
+        if (host == null) return "";
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.isEmpty() || h.indexOf(' ') >= 0 || h.indexOf('@') >= 0
+                || h.indexOf('?') >= 0 || h.indexOf('#') >= 0 || h.indexOf('%') >= 0) {
+            return "";
+        }
+        if (hasTokenHostLabel(h)) return "";
+        return h;
     }
 
     private static int findFirstDelim(String s, String delims) {
@@ -353,7 +430,7 @@ final class MayaToolsLogic {
         return host.isEmpty() ? (fallback == null ? "Saved address" : fallback) : host;
     }
 
-    /** Only clean addresses without query/userinfo/fragment/tokens may be prefilled in an editor. */
+    /** Only plainly harmless addresses may be prefilled in an editor. */
     static boolean canPrefillAddress(String url) {
         if (url == null || url.trim().isEmpty()) return false;
         return !hasSensitiveUrlPart(url) && !safeHost(url).isEmpty();
@@ -366,6 +443,14 @@ final class MayaToolsLogic {
             if (u == null || u.trim().isEmpty() || hasSensitiveUrlPart(u)) return false;
         }
         return true;
+    }
+
+    /**
+     * Fixed safe message shown for any failed server list import.
+     * Never includes anything from the pasted text or from the exception message.
+     */
+    static String importErrorMessage(Throwable ignoredError) {
+        return IMPORT_ERROR_FIXED;
     }
 
     /**
@@ -393,7 +478,7 @@ final class MayaToolsLogic {
             String host = safeHost(rawUrl);
             out = out.replace(rawUrl.trim(), host.isEmpty() ? "[address hidden]" : host);
         }
-        // Replace any embedded URL that has sensitive parts with only its host.
+        // Replace any embedded URL that has sensitive parts with only its harmless host (or placeholder).
         Matcher um = URL_IN_TEXT.matcher(out);
         StringBuffer sb = new StringBuffer();
         while (um.find()) {
@@ -437,6 +522,13 @@ final class MayaToolsLogic {
         return GitHubState.CONNECTED;
     }
 
+    static GitHubActionKey githubActionKey(GitHubState state) {
+        if (state == GitHubState.CONNECTED) return GitHubActionKey.MANAGE;
+        if (state == GitHubState.ERROR) return GitHubActionKey.TRY_AGAIN;
+        if (state == GitHubState.NOT_CONNECTED) return GitHubActionKey.CONNECT;
+        return GitHubActionKey.OPEN;
+    }
+
     static String githubSummary(GitHubState state, String login) {
         if (state == null) return "Not checked yet";
         switch (state) {
@@ -466,19 +558,39 @@ final class MayaToolsLogic {
         return ServerState.ON_WITH_TOOLS;
     }
 
-    static String serverSubtitle(String url, boolean on, int toolCount, boolean checking) {
-        String host = safeHostLabel(url, "Saved address");
+    static ServerSubtitleSpec serverSubtitleSpec(String url, boolean on, int toolCount,
+                                                   boolean checking, String hiddenFallback) {
+        String host = safeHostLabel(url, hiddenFallback);
         ServerState st = serverState(on, toolCount, checking);
         switch (st) {
-            case CHECKING: return host + " · Checking tools…";
+            case CHECKING:
+                return new ServerSubtitleSpec(host, ServerSubtitleKey.CHECKING, toolCount);
             case OFF:
-                if (toolCount == 1) return host + " · Off · 1 tool";
-                if (toolCount > 1) return host + " · Off · " + toolCount + " tools";
-                return host + " · Off · No tools listed";
-            case ON_UNKNOWN_TOOLS: return host + " · On · Tools not checked yet";
-            case ON_NO_TOOLS: return host + " · On · No tools found yet";
+                if (toolCount == 1) return new ServerSubtitleSpec(host, ServerSubtitleKey.OFF_ONE, 1);
+                if (toolCount > 1) return new ServerSubtitleSpec(host, ServerSubtitleKey.OFF_MANY, toolCount);
+                return new ServerSubtitleSpec(host, ServerSubtitleKey.OFF_NONE, 0);
+            case ON_UNKNOWN_TOOLS:
+                return new ServerSubtitleSpec(host, ServerSubtitleKey.ON_UNKNOWN, toolCount);
+            case ON_NO_TOOLS:
+                return new ServerSubtitleSpec(host, ServerSubtitleKey.ON_NONE, 0);
             default:
-                return host + " · On · " + (toolCount == 1 ? "1 tool" : toolCount + " tools");
+                return toolCount == 1
+                        ? new ServerSubtitleSpec(host, ServerSubtitleKey.ON_ONE, 1)
+                        : new ServerSubtitleSpec(host, ServerSubtitleKey.ON_MANY, toolCount);
+        }
+    }
+
+    static String serverSubtitle(String url, boolean on, int toolCount, boolean checking) {
+        ServerSubtitleSpec spec = serverSubtitleSpec(url, on, toolCount, checking, "Saved address");
+        switch (spec.key) {
+            case CHECKING: return spec.host + " · Checking tools…";
+            case OFF_ONE: return spec.host + " · Off · 1 tool";
+            case OFF_MANY: return spec.host + " · Off · " + spec.toolCount + " tools";
+            case OFF_NONE: return spec.host + " · Off · No tools listed";
+            case ON_UNKNOWN: return spec.host + " · On · Tools not checked yet";
+            case ON_NONE: return spec.host + " · On · No tools found yet";
+            case ON_ONE: return spec.host + " · On · 1 tool";
+            default: return spec.host + " · On · " + spec.toolCount + " tools";
         }
     }
 
@@ -497,7 +609,286 @@ final class MayaToolsLogic {
         return rows;
     }
 
+    // ================================================================== Single-queue server coordinator
+
+    enum ServerOpStatus {
+        OK,
+        DROPPED_STALE,
+        DROPPED_NAME_TAKEN,
+        ERROR
+    }
+
+    static final class ServerOpResult {
+        final ServerOpStatus status;
+        final String id;
+        final int toolCount;
+        final String error;
+
+        ServerOpResult(ServerOpStatus status, String id, int toolCount, String error) {
+            this.status = status;
+            this.id = id;
+            this.toolCount = toolCount;
+            this.error = error;
+        }
+
+        boolean succeeded() {
+            return status == ServerOpStatus.OK;
+        }
+    }
+
+    /** Store adapter so JVM tests exercise the exact queue/version/rollback logic the screen uses. */
+    interface ServerStore {
+        Object find(String id);
+        boolean isFree(String id);
+        void saveToggle(String id, Object expectedInstance, boolean on) throws Exception;
+        void saveTools(String id, Object expectedInstance, Object tools) throws Exception;
+        void saveEdit(String id, Object expectedInstance, String url, Object tools, String newKey) throws Exception;
+        void saveAdd(String id, String url, Object tools, String newKey) throws Exception;
+        void remove(String id, Object expectedInstance) throws Exception;
+    }
+
+    /**
+     * Single-queue coordinator for EVERY mutation to MCP servers: switch, test, edit, add,
+     * import and remove. Enforces FIFO tap ordering, per-server version checks before saving,
+     * and never reports success unless the store save returns without throwing.
+     */
+    static final class ServerCoordinator {
+        private final Executor queue;
+        private final Map<String, Integer> versions = new HashMap<>();
+        private final Set<String> testing = new HashSet<>();
+
+        ServerCoordinator() {
+            this(Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "maya-mcp-queue");
+                t.setDaemon(true);
+                return t;
+            }));
+        }
+
+        ServerCoordinator(Executor queue) {
+            this.queue = queue;
+        }
+
+        synchronized int currentVersion(String id) {
+            Integer v = versions.get(id);
+            return v == null ? 0 : v;
+        }
+
+        private synchronized int bumpVersion(String id) {
+            int next = currentVersion(id) + 1;
+            versions.put(id, next);
+            return next;
+        }
+
+        synchronized void markTesting(String id, boolean active) {
+            if (id == null) return;
+            if (active) testing.add(id);
+            else testing.remove(id);
+        }
+
+        synchronized boolean isTesting(String id) {
+            return id != null && testing.contains(id);
+        }
+
+        synchronized boolean hasAnyTesting() {
+            return !testing.isEmpty();
+        }
+
+        void submit(Runnable task) {
+            queue.execute(task);
+        }
+
+        /** Runs a switch toggle in FIFO queue order; drops only if the server was removed. */
+        void toggle(ServerStore store, String id, Object expectedInstance, boolean on,
+                    Callback<ServerOpResult> callback) {
+            queue.execute(() -> {
+                ServerOpResult res;
+                Object cur = store.find(id);
+                if (cur == null || cur != expectedInstance) {
+                    res = new ServerOpResult(ServerOpStatus.DROPPED_STALE, id, -1, null);
+                } else {
+                    try {
+                        store.saveToggle(id, expectedInstance, on);
+                        bumpVersion(id);
+                        res = new ServerOpResult(ServerOpStatus.OK, id, -1, null);
+                    } catch (Exception e) {
+                        String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        res = new ServerOpResult(ServerOpStatus.ERROR, id, -1, redactSecrets(raw, null, null));
+                    }
+                }
+                if (callback != null) callback.onResult(res);
+            });
+        }
+
+        /** Commits discovered tools only if the server still exists at startVersion. */
+        void commitTools(ServerStore store, String id, Object expectedInstance, int startVersion,
+                         Object tools, int toolCount, String secretKey, String rawUrl,
+                         Callback<ServerOpResult> callback) {
+            queue.execute(() -> {
+                ServerOpResult res;
+                Object cur = store.find(id);
+                if (cur == null || cur != expectedInstance || currentVersion(id) != startVersion) {
+                    res = new ServerOpResult(ServerOpStatus.DROPPED_STALE, id, -1, null);
+                } else {
+                    try {
+                        store.saveTools(id, expectedInstance, tools);
+                        bumpVersion(id);
+                        res = new ServerOpResult(ServerOpStatus.OK, id, toolCount, null);
+                    } catch (Exception e) {
+                        String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        res = new ServerOpResult(ServerOpStatus.ERROR, id, -1,
+                                redactSecrets(raw, secretKey, rawUrl));
+                    }
+                }
+                if (callback != null) callback.onResult(res);
+            });
+        }
+
+        /** Commits an edit only if the server still exists at startVersion. */
+        void commitEdit(ServerStore store, String id, Object expectedInstance, int startVersion,
+                        String url, Object tools, int toolCount, String newKey, String usedKey,
+                        Callback<ServerOpResult> callback) {
+            queue.execute(() -> {
+                ServerOpResult res;
+                Object cur = store.find(id);
+                if (cur == null || cur != expectedInstance || currentVersion(id) != startVersion) {
+                    res = new ServerOpResult(ServerOpStatus.DROPPED_STALE, id, -1, null);
+                } else {
+                    try {
+                        store.saveEdit(id, expectedInstance, url, tools, newKey);
+                        bumpVersion(id);
+                        res = new ServerOpResult(ServerOpStatus.OK, id, toolCount, null);
+                    } catch (Exception e) {
+                        String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        res = new ServerOpResult(ServerOpStatus.ERROR, id, -1,
+                                redactSecrets(raw, usedKey, url));
+                    }
+                }
+                if (callback != null) callback.onResult(res);
+            });
+        }
+
+        /** Commits a new server only if the id is still free and at startVersion. */
+        void commitAdd(ServerStore store, String id, int startVersion,
+                       String url, Object tools, int toolCount, String newKey,
+                       Callback<ServerOpResult> callback) {
+            queue.execute(() -> {
+                ServerOpResult res;
+                if (currentVersion(id) != startVersion || !store.isFree(id)) {
+                    res = new ServerOpResult(ServerOpStatus.DROPPED_NAME_TAKEN, id, -1, null);
+                } else {
+                    try {
+                        store.saveAdd(id, url, tools, newKey);
+                        bumpVersion(id);
+                        res = new ServerOpResult(ServerOpStatus.OK, id, toolCount, null);
+                    } catch (Exception e) {
+                        String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        res = new ServerOpResult(ServerOpStatus.ERROR, id, -1,
+                                redactSecrets(raw, newKey, url));
+                    }
+                }
+                if (callback != null) callback.onResult(res);
+            });
+        }
+
+        /** Removes a server and bumps its version so any in-flight check/edit drops cleanly. */
+        void remove(ServerStore store, String id, Object expectedInstance,
+                    Callback<ServerOpResult> callback) {
+            queue.execute(() -> {
+                ServerOpResult res;
+                Object cur = store.find(id);
+                if (cur == null || cur != expectedInstance) {
+                    res = new ServerOpResult(ServerOpStatus.DROPPED_STALE, id, -1, null);
+                } else {
+                    try {
+                        store.remove(id, expectedInstance);
+                        bumpVersion(id);
+                        markTesting(id, false);
+                        res = new ServerOpResult(ServerOpStatus.OK, id, -1, null);
+                    } catch (Exception e) {
+                        String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        res = new ServerOpResult(ServerOpStatus.ERROR, id, -1, redactSecrets(raw, null, null));
+                    }
+                }
+                if (callback != null) callback.onResult(res);
+            });
+        }
+
+        /** Records that an import added the given server ids on the queue and returns their versions. */
+        synchronized Map<String, Integer> recordImported(List<String> addedIds) {
+            Map<String, Integer> started = new HashMap<>();
+            if (addedIds == null) return started;
+            for (String id : addedIds) {
+                started.put(id, bumpVersion(id));
+            }
+            return started;
+        }
+    }
+
+    interface Callback<T> {
+        void onResult(T value);
+    }
+
+    /**
+     * Rebuild-safe delivery slot: keeps in-flight count and delivers completions that finish
+     * while no screen instance is attached as soon as the recreated screen attaches.
+     */
+    static final class ResultSlot<T> {
+        private int inFlight = 0;
+        private T pending = null;
+        private boolean hasPending = false;
+        private Callback<T> listener = null;
+
+        synchronized void beginWork() {
+            inFlight++;
+        }
+
+        synchronized boolean isBusy() {
+            return inFlight > 0;
+        }
+
+        synchronized void complete(T result) {
+            if (inFlight > 0) inFlight--;
+            Callback<T> target = listener;
+            if (target != null) {
+                target.onResult(result);
+            } else {
+                pending = result;
+                hasPending = true;
+            }
+        }
+
+        /** Attaches the current screen listener; immediately delivers any queued completion. */
+        void attach(Callback<T> newListener) {
+            boolean deliver;
+            T value;
+            synchronized (this) {
+                listener = newListener;
+                deliver = hasPending && newListener != null;
+                value = pending;
+                if (deliver) {
+                    pending = null;
+                    hasPending = false;
+                }
+            }
+            if (deliver) newListener.onResult(value);
+        }
+
+        /** Detaches only if this listener is still the active one. */
+        synchronized void detach(Callback<T> owner) {
+            if (listener == owner) listener = null;
+        }
+    }
+
     // ================================================================== Skills
+
+    static final int MAX_SKILL_NAME_CHARS = 80;
+    static final int MAX_SKILL_DESC_CHARS = 240;
+    static final int MAX_SKILL_BODY_CHARS = 8000;
+    static final long MAX_SKILL_FILE_BYTES = 1024L * 1024L;
+
+    static final int MAX_SERVER_TOOL_NAME_CHARS = 80;
+    static final int MAX_SERVER_TOOL_DESC_CHARS = 240;
 
     enum SkillsScreenState {
         LOADING,
@@ -515,6 +906,25 @@ final class MayaToolsLogic {
     enum SkillAvailability {
         READY,
         ALWAYS_READY
+    }
+
+    static final class SkillRowSpec {
+        final String name;
+        final String description;
+        final boolean hasDescription;
+        final SkillAvailability availability;
+        final SkillOrigin origin;
+        final boolean removable;
+
+        SkillRowSpec(String name, String description, boolean hasDescription,
+                     SkillAvailability availability, SkillOrigin origin, boolean removable) {
+            this.name = name;
+            this.description = description;
+            this.hasDescription = hasDescription;
+            this.availability = availability;
+            this.origin = origin;
+            this.removable = removable;
+        }
     }
 
     static SkillsScreenState skillsScreenState(boolean loading, boolean error,
@@ -560,12 +970,97 @@ final class MayaToolsLogic {
         return availability == SkillAvailability.ALWAYS_READY ? "Always ready" : "Ready";
     }
 
+    static SkillRowSpec skillRowSpec(String rawName, String rawDescription,
+                                     String ownName, String fallbackName, String emptyDesc) {
+        String safeName = safeSkillName(rawName, fallbackName);
+        String cleanDesc = safeSkillDescription(rawDescription, "");
+        boolean hasDesc = !cleanDesc.isEmpty();
+        return new SkillRowSpec(
+                safeName,
+                hasDesc ? cleanDesc : (emptyDesc == null ? "No description saved" : emptyDesc),
+                hasDesc,
+                skillAvailability(rawName, ownName),
+                skillOrigin(rawName, ownName),
+                canRemoveSkill(rawName, ownName));
+    }
+
     static String skillSubtitle(String description, String name, String ownName) {
-        String what = (description == null || description.trim().isEmpty())
-                ? "No description saved" : description.trim();
-        SkillOrigin origin = skillOrigin(name, ownName);
-        SkillAvailability avail = skillAvailability(name, ownName);
-        return what + " · " + skillAvailabilityText(avail) + " · " + skillOriginText(origin);
+        SkillRowSpec spec = skillRowSpec(name, description, ownName, "Skill", "No description saved");
+        return spec.description + " · " + skillAvailabilityText(spec.availability)
+                + " · " + skillOriginText(spec.origin);
+    }
+
+    static boolean isSkillFileTooLarge(long sizeBytes) {
+        return sizeBytes < 0 || sizeBytes > MAX_SKILL_FILE_BYTES;
+    }
+
+    /** Cleans and shortens an untrusted skill name for display and TalkBack (single line). */
+    static String safeSkillName(String raw, String fallback) {
+        String clean = singleLinePlainText(raw, MAX_SKILL_NAME_CHARS);
+        return clean.isEmpty() ? (fallback == null ? "Skill" : fallback) : clean;
+    }
+
+    /** Cleans and shortens an untrusted skill description for display and TalkBack (single line). */
+    static String safeSkillDescription(String raw, String fallback) {
+        String clean = singleLinePlainText(raw, MAX_SKILL_DESC_CHARS);
+        return clean.isEmpty() ? (fallback == null ? "" : fallback) : clean;
+    }
+
+    /** Cleans and shortens an untrusted MCP server tool name for display and TalkBack. */
+    static String safeServerToolName(String raw) {
+        String clean = singleLinePlainText(raw, MAX_SERVER_TOOL_NAME_CHARS);
+        return plainToolFallback(clean);
+    }
+
+    /** Cleans and shortens an untrusted MCP server tool description for display and TalkBack. */
+    static String safeServerToolDesc(String raw) {
+        return singleLinePlainText(raw, MAX_SERVER_TOOL_DESC_CHARS);
+    }
+
+    private static String singleLinePlainText(String raw, int maxChars) {
+        if (raw == null || raw.isEmpty()) return "";
+        int limit = maxChars > 0 ? maxChars : MAX_SKILL_DESC_CHARS;
+        // Bound scan work even on multi-megabyte hostile inputs while still skipping runs of bidi/control chars.
+        int scanLimit = Math.min(raw.length(), limit * 64 + 4096);
+        StringBuilder sb = new StringBuilder(Math.min(limit + 2, 512));
+        boolean pendingSpace = false;
+        boolean truncated = scanLimit < raw.length();
+        for (int i = 0; i < scanLimit; ) {
+            int cp = raw.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == '\r' || cp == '\n' || cp == '\t' || Character.isWhitespace(cp)) {
+                if (sb.length() > 0) pendingSpace = true;
+                continue;
+            }
+            if (!isSafePlainCodePoint(cp)) continue;
+            if (pendingSpace) {
+                if (sb.length() >= limit) {
+                    truncated = true;
+                    break;
+                }
+                sb.append(' ');
+                pendingSpace = false;
+            }
+            int charCount = Character.charCount(cp);
+            if (sb.length() + charCount > limit) {
+                truncated = true;
+                break;
+            }
+            sb.appendCodePoint(cp);
+        }
+        String out = sb.toString().trim();
+        return truncated ? out + "…" : out;
+    }
+
+    private static boolean isSafePlainCodePoint(int cp) {
+        if (cp < 0x20 && cp != '\n' && cp != '\t') return false;
+        if (cp == 0x7F || (cp >= 0x80 && cp <= 0x9F)) return false;
+        if ((cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069)
+                || cp == 0x200E || cp == 0x200F || cp == 0x061C
+                || cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0xFEFF) {
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -576,24 +1071,26 @@ final class MayaToolsLogic {
     static String plainSkillText(String raw, int maxChars) {
         if (raw == null || raw.isEmpty()) return "";
         String normalized = raw.replace("\r\n", "\n").replace('\r', '\n');
-        StringBuilder sb = new StringBuilder(normalized.length());
-        for (int i = 0; i < normalized.length(); ) {
+        // Bound work on huge hostile inputs before scanning every character.
+        int scanLimit = maxChars > 0 ? Math.min(normalized.length(), maxChars * 4 + 256) : normalized.length();
+        StringBuilder sb = new StringBuilder(Math.min(scanLimit, 4096));
+        for (int i = 0; i < scanLimit; ) {
             int cp = normalized.codePointAt(i);
             int charCount = Character.charCount(cp);
-            boolean keep = true;
-            if (cp < 0x20 && cp != '\n' && cp != '\t') keep = false;
-            else if (cp == 0x7F) keep = false;
-            else if ((cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069)
-                    || cp == 0x200E || cp == 0x200F || cp == 0x061C) keep = false;
-            if (keep) sb.appendCodePoint(cp);
+            if (isSafePlainCodePoint(cp)) sb.appendCodePoint(cp);
             i += charCount;
         }
         String clean = sb.toString().trim();
-        if (maxChars > 0 && clean.length() > maxChars) {
-            int end = maxChars;
-            if (end > 0 && Character.isHighSurrogate(clean.charAt(end - 1))) end--;
-            return clean.substring(0, end) + "…";
+        if (maxChars > 0 && (clean.length() > maxChars || scanLimit < normalized.length())) {
+            return truncateAtCodeUnitSafe(clean, maxChars);
         }
         return clean;
+    }
+
+    private static String truncateAtCodeUnitSafe(String s, int maxChars) {
+        if (maxChars <= 0 || s.length() <= maxChars) return s;
+        int end = maxChars;
+        if (end > 0 && Character.isHighSurrogate(s.charAt(end - 1))) end--;
+        return s.substring(0, end) + "…";
     }
 }

@@ -19,8 +19,8 @@
     <string name="maya_pt_chat_title">Tools in this chat</string>
     <string name="maya_pt_summary_of_on">%1$d of %2$d tools on</string>
     <string name="maya_pt_summary_none">No tools listed</string>
-    <string name="maya_pt_intro">Maya can\'t use a tool that is off. Changes start with your next message. Turning a tool on never skips Maya\'s approval cards.</string>
-    <string name="maya_pt_chat_intro">Choices here apply to this chat only; other tools follow Settings. Changes start with your next message. Turning a tool on never skips Maya\'s approval cards.</string>
+    <string name="maya_pt_intro">Maya can\'t use a tool that is off. Turning a tool off blocks its next call right away, even during a running task; turning one on makes it available from your next message. Approval cards always apply.</string>
+    <string name="maya_pt_chat_intro">Choices here apply to this chat only; other tools follow Settings. Turning a tool off blocks its next call right away, even during a running task; turning one on makes it available from your next message. Approval cards always apply.</string>
     <string name="maya_pt_chat_reset">Same as Settings</string>
     <string name="maya_pt_chat_own">This chat only</string>
     <string name="maya_pt_group_on">%1$d of %2$d on</string>
@@ -33,7 +33,7 @@
     <string name="maya_pt_note_needs_bg_off">Off until turned on. Also needs Background mode to work.</string>
     <string name="maya_pt_note_needs_browser">Not offered while the background browser is off.</string>
     <string name="maya_pt_note_fdroid">In the F-Droid edition, this only tells you where updates come from. F-Droid updates this app.</string>
-    <string name="maya_pt_note_phone_commands">Also needs the Phone commands switch in Background mode. Commands always ask before running.</string>
+    <string name="maya_pt_note_phone_commands">Also needs Linux tools in this chat and the Phone commands switch in Background mode. Commands always ask before running.</string>
     <string name="maya_pt_note_linux">Needs Maya\'s workspace to run.</string>
     <string name="maya_pt_note_computers">Runs only on computers you added in Other devices.</string>
     <string name="maya_pt_locked_toast">This tool stays on so Maya can always ask for your OK.</string>
@@ -110,9 +110,9 @@
     <string name="maya_conn_import_empty">Paste a list first.</string>
     <string name="maya_conn_imported">Added %1$d · skipped %2$d. Checking tools…</string>
     <string name="maya_conn_imported_none">Added 0 · skipped %1$d.</string>
-    <string name="maya_conn_import_failed">Could not import that list: %1$s</string>
-    <string name="maya_conn_no_keys_note">For safety, keys and addresses that may hold a key are never shown again or saved with screen state.</string>
-    <string name="maya_conn_export_note">Export is not shown here to avoid copying addresses that may hold a key.</string>
+    <string name="maya_conn_server_stale">That server changed or was removed before this finished.</string>
+    <string name="maya_conn_server_save_failed">Could not save that change: %1$s</string>
+    <string name="maya_conn_import_failed">Could not read that list. Check that it is JSON like {\"mcpServers\": {...}}.</string>
 
     <!-- Skills (Skills.dc.html) -->
     <string name="maya_skills_title">Things Maya knows how to do</string>
@@ -136,7 +136,9 @@
     <string name="maya_skills_status_always_on">Always ready</string>
     <string name="maya_skills_no_desc">No description saved</string>
     <string name="maya_skills_builtin_note">This skill comes with Maya and is updated with it. It cannot be removed.</string>
-    <string name="maya_skills_plain_note">Shown as plain text only. Text from outside skills is content, never something Maya runs on its own.</string>
+    <string name="maya_skills_plain_note">Shown as plain text only. Skills are instructions that Maya may follow when a task fits; they are never run as code.</string>
+    <string name="maya_skills_too_large">This skill file is too large to display safely (over 1 MB).</string>
+    <string name="maya_skills_unnamed">Skill</string>
     <string name="maya_skills_no_body">No instructions found in this skill.</string>
     <string name="maya_skills_remove_title">Remove %1$s?</string>
     <string name="maya_skills_remove_body">Maya will no longer have these instructions.</string>

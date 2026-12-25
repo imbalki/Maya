@@ -25,6 +25,7 @@ import java.util.Set;
 public class MayaPhoneToolsActivity extends Activity {
     static final String EXTRA_CHAT = ToolsActivity.EXTRA_CHAT;
     private static final String KEY_OPEN_GROUPS = "maya_pt_open_groups";
+    private static final String KEY_SCROLL_Y = "maya_pt_scroll_y";
 
     private final Set<String> openGroups = new HashSet<>();
     private Sessions.Session chat = null;
@@ -40,6 +41,7 @@ public class MayaPhoneToolsActivity extends Activity {
             if (saved != null) {
                 for (String g : saved) if (g != null && !g.isEmpty()) openGroups.add(g);
             }
+            scrollY = Math.max(0, savedInstanceState.getInt(KEY_SCROLL_Y, 0));
         }
         loadChat();
         if (chatId != null && chat == null) {
@@ -63,7 +65,9 @@ public class MayaPhoneToolsActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
+        captureScroll();
         outState.putStringArray(KEY_OPEN_GROUPS, openGroups.toArray(new String[0]));
+        outState.putInt(KEY_SCROLL_Y, scrollY);
     }
 
     private void loadChat() {
@@ -93,7 +97,8 @@ public class MayaPhoneToolsActivity extends Activity {
                 getString(R.string.maya_tools_back), v -> finish()));
 
         // Summary card: real count from ToolSwitch.GROUPS.
-        String summaryText = all.isEmpty()
+        MayaToolsLogic.SummaryKey sumKey = MayaToolsLogic.toolsSummaryKey(true, all);
+        String summaryText = sumKey == MayaToolsLogic.SummaryKey.EMPTY
                 ? getString(R.string.maya_pt_summary_none)
                 : getString(R.string.maya_pt_summary_of_on, all.on, all.total);
         LinearLayout summaryCard = MayaLook.card(this, s, 8);
@@ -179,7 +184,7 @@ public class MayaPhoneToolsActivity extends Activity {
                 MayaLook.dp(this, 4), MayaLook.dp(this, 8));
         content.addView(safetyNote);
 
-        View root = Ui.protect(MayaLook.screen(this, s, content, null));
+        View root = MayaConnectedActivity.protectView(MayaLook.screen(this, s, content, null));
         setContentView(root);
         restoreScroll(root);
     }
