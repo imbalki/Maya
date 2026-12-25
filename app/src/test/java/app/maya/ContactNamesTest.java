@@ -260,7 +260,7 @@ public class ContactNamesTest {
                 new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
                         "Anna Example", "Anna Example online"));
         assertEquals("Anna Example", SendRules.titleFromBits(bits));
-        assertEquals("Anna Example", SendRules.titleContact(Arrays.asList(
+        assertEquals("Anna Example", SendRules.titleContact(Collections.singletonList(
                 new String[]{"com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026", "Anna Example"})));
         assertTrue(SendRules.cutShort("Anna Exa\u2026"));
         assertEquals("Anna Exa", SendRules.visiblePrefix("Anna Exa\u2026"));
