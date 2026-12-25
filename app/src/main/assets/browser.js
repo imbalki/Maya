@@ -333,10 +333,15 @@
         if (SKIP[tag]) return;
         if (node.shadowRoot) walk(node.shadowRoot);
         if (tag === 'IFRAME' || tag === 'FRAME') {
+          var before = parts.length;
           try {
             var d = node.contentDocument;
             if (d && d.body) walk(d.body);
           } catch (e) {}
+          if (parts.length === before) {
+            var sd = srcdocText(node);
+            if (sd) parts.push(sd);
+          }
           return;
         }
         for (var c = node.firstChild; c; c = c.nextSibling) walk(c);
@@ -346,6 +351,28 @@
     }
     function frameDoc(iframe) {
       try { return iframe.contentDocument || null; } catch (e) { return null; }
+    }
+    /** Same-site srcdoc (and a file:// capture where contentDocument is empty) still holds totals. */
+    function srcdocText(iframe) {
+      var sd = iframe && iframe.getAttribute && iframe.getAttribute('srcdoc');
+      if (!sd) return '';
+      try {
+        var d = document.implementation.createHTMLDocument('');
+        d.documentElement.innerHTML = sd;
+        return deepText(d.body || d.documentElement);
+      } catch (e) {
+        return String(sd).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      }
+    }
+    function frameText(iframe) {
+      try {
+        var d = frameDoc(iframe);
+        if (d && d.body) {
+          var t = deepText(d.body);
+          if (t) return t;
+        }
+      } catch (e) {}
+      return srcdocText(iframe);
     }
     function closedShadow(el) {
       if (!el || el.shadowRoot) return false;
@@ -412,19 +439,10 @@
       else if (closedShadow(n)) reportUnread(n, 'shadow');
       else if (tag === 'IFRAME' || tag === 'FRAME') {
         if (!onScreen(n)) return;
-        var doc = frameDoc(n);
-        if (!doc) {
-          reportUnread(n, 'frame');
-          return;
-        }
-        if (doc.body) {
-          var ft = deepText(doc.body);
-          var band = bandOf(n);
-          if (ft) addBand(ft, band);
-          else reportUnread(n, 'frame');
-        } else {
-          reportUnread(n, 'frame');
-        }
+        var ft = frameText(n);
+        var band = bandOf(n);
+        if (ft) addBand(ft, band);
+        else reportUnread(n, 'frame');
       }
     });
 
@@ -447,7 +465,13 @@
       try {
         var r = n.getBoundingClientRect();
         var ah = window.innerHeight || 0, aw = window.innerWidth || 0;
-        if (ah && aw && r.width * r.height >= (aw * ah * 9) / 10) return true;
+        if (ah && r.height >= ah * 0.7) return true;
+        if (ah && aw && r.width * r.height >= (aw * ah * 7) / 10) return true;
+        if (elRect) {
+          var ca = Math.max(1, elRect.width * elRect.height);
+          var ch = Math.max(1, elRect.height);
+          if (r.width * r.height >= ca * 8 && r.height >= ch * 4) return true;
+        }
       } catch (e) {}
       return false;
     }

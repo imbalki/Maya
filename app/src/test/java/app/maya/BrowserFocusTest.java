@@ -62,6 +62,7 @@ public class BrowserFocusTest {
         assertTrue("document fragments of open shadows are walked",
                 body.contains("nodeType === 11") || body.contains("nodeType===11"));
         assertTrue("same-origin frames are walked", body.contains("contentDocument"));
+        assertTrue("same-site srcdoc frames still count as text", body.contains("srcdoc"));
         assertTrue("a canvas in a deciding place is unread", body.contains("canvas"));
         assertTrue("unread frames report where they sit", body.contains("unread"));
         assertFalse("selling place is not a second URL list in pageFacts",
