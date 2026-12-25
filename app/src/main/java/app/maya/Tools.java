@@ -2909,11 +2909,12 @@ final class Tools {
         MayaCards.next(MayaCards.Action.MESSAGE);
         String what = label == null || label.trim().isEmpty() ? "Send a message"
                 : "Send \u201c" + label + "\u201d";
-        if (draft == null || draft.trim().isEmpty()) draft = SafetyNet.WebDraft.CANNOT_READ;
-        boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(draft)
-                || SafetyNet.WebDraft.CANNOT_TELL.equals(draft);
-        String quoted = status ? "" : draft;
-        java.util.function.Function<String, String> line = status ? in -> draft : in -> chatOnceLine(who);
+        final String shown = draft == null || draft.trim().isEmpty()
+                ? SafetyNet.WebDraft.CANNOT_READ : draft;
+        boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(shown)
+                || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
+        String quoted = status ? "" : shown;
+        java.util.function.Function<String, String> line = status ? in -> shown : in -> chatOnceLine(who);
         String r = guardAction(what, line, quoted, true, false, false);
         return r == null ? "" : r;
     }
