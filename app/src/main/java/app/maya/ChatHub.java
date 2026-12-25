@@ -3189,8 +3189,14 @@ final class ChatHub {
                     s.said++;
                     SpeechPause.sent(app);
                     // Update pendingSends BEFORE sessions.add so bubble + saved send hit disk in ONE save.
+                    // Observe completion asynchronously (no new waiting step) so a failed save warns the person.
                     applyPendingSends(s, sends);
-                    sessions.add(s, um);
+                    final String savedId = item.id;
+                    sessions.add(s, um, ok -> {
+                        if (!Boolean.TRUE.equals(ok)) {
+                            main.post(() -> sendGate.onSaveFailed(chatId, savedId));
+                        }
+                    });
                     for (Listener l : new ArrayList<>(listeners)) l.onMessage(s, um);
                     changed();
                 }

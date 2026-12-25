@@ -616,6 +616,11 @@ final class Sessions {
 
     /** A message made beforehand (a thinking step, see ChatHub.think). */
     void add(Session s, Msg m) {
+        add(s, m, null);
+    }
+
+    /** Same as {@link #add(Session, Msg)}, reporting whether the chat save succeeded (non-blocking). */
+    void add(Session s, Msg m, java.util.function.Consumer<Boolean> onSaved) {
         final Bubble.Kind kind = m.kind;
         final String text = m.text;
         final List<String> files = m.files;
@@ -632,6 +637,7 @@ final class Sessions {
         all.remove(s);
         all.add(0, s);
         if (kind == Bubble.Kind.STEP) saveSoon(s);
+        else if (onSaved != null) saveThen(s, onSaved);
         else save(s);
     }
 

@@ -19,6 +19,7 @@
     <string name="maya_send_uncertain">Maya was closed while sending this. It may have gone through. Check first.</string>
     <string name="maya_unsent_kept">Your message is still here until Try again works or this chat is deleted.</string>
     <string name="maya_unsent_kept_many">Your messages are still here until Try again works or this chat is deleted.</string>
+    <string name="maya_save_failed">Your phone could not save this message. Free up some space, then tap Try again.</string>
     <string name="maya_messages_waiting">%1$d messages are waiting.</string>
     <string name="maya_opencode_updating">OpenCode is being updated right now. Try again when it finishes.</string>
     <string name="maya_stopped_after_action">Maya stopped so nothing is done twice. Tap Continue to carry on without repeating those steps.</string>

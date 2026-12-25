@@ -1257,7 +1257,7 @@ final class FreeModels {
     static final String MSG_CHECK_UNCERTAIN =
             "Maya was closed while sending this. It may have gone through. Check first.";
     static final String MSG_SAVE_FAILED =
-            "Maya couldn't save this message before sending it. Try again.";
+            "Your phone could not save this message. Free up some space, then tap Try again.";
     static final String MSG_UNSENT_KEPT =
             "Your message is still here until Try again works or this chat is deleted.";
     static final String MSG_UNSENT_KEPT_MANY =
@@ -1724,13 +1724,24 @@ final class FreeModels {
                                 String stoppedText, String interruptedText) {
             return choose(running, checking, interrupted, hasPendingContinuation, pendingSends,
                     stoppedText, interruptedText, MSG_CHECK_UNCERTAIN, MSG_UNSENT_KEPT,
-                    MSG_UNSENT_KEPT_MANY, null);
+                    MSG_UNSENT_KEPT_MANY, MSG_SAVE_FAILED, null);
         }
 
         static CardState choose(boolean running, boolean checking, boolean interrupted,
                                 boolean hasPendingContinuation, List<SavedSend> pendingSends,
                                 String stoppedText, String interruptedText,
                                 String uncertainText, String keptOneText, String keptManyText,
+                                java.util.function.IntFunction<String> waitingManyText) {
+            return choose(running, checking, interrupted, hasPendingContinuation, pendingSends,
+                    stoppedText, interruptedText, uncertainText, keptOneText, keptManyText,
+                    MSG_SAVE_FAILED, waitingManyText);
+        }
+
+        static CardState choose(boolean running, boolean checking, boolean interrupted,
+                                boolean hasPendingContinuation, List<SavedSend> pendingSends,
+                                String stoppedText, String interruptedText,
+                                String uncertainText, String keptOneText, String keptManyText,
+                                String saveFailedText,
                                 java.util.function.IntFunction<String> waitingManyText) {
             if (running || checking) return new CardState(Kind.NONE, "", false, false);
             if (pendingSends != null) {
@@ -1741,14 +1752,31 @@ final class FreeModels {
                     }
                 }
                 SavedSend firstNotSent = null;
+                boolean anySaveFailed = false;
+                String saveWhy = safe(saveFailedText).isEmpty() ? MSG_SAVE_FAILED : saveFailedText;
                 int notSentCount = 0;
                 for (SavedSend s : pendingSends) {
                     if (s != null && s.state == SendState.NOT_SENT) {
                         if (firstNotSent == null) firstNotSent = s;
+                        if (MSG_SAVE_FAILED.equals(s.reason) || saveWhy.equals(s.reason)) {
+                            anySaveFailed = true;
+                        }
                         notSentCount++;
                     }
                 }
                 if (firstNotSent != null) {
+                    if (anySaveFailed) {
+                        if (notSentCount > 1) {
+                            String countLine = waitingManyText != null
+                                    ? waitingManyText.apply(notSentCount)
+                                    : formatWaitingCount(notSentCount);
+                            return new CardState(Kind.RETRY_NOT_SENT,
+                                    saveWhy + " " + countLine,
+                                    "", firstNotSent.id, notSentCount, false, true);
+                        }
+                        return new CardState(Kind.RETRY_NOT_SENT, saveWhy,
+                                "", firstNotSent.id, 1, false, true);
+                    }
                     String why = firstNotSent.reason.isEmpty() ? MSG_CHECK_FAILED : firstNotSent.reason;
                     if (notSentCount > 1) {
                         String countLine = waitingManyText != null
@@ -2629,6 +2657,29 @@ final class FreeModels {
         /** Watchdog fired: always ends checking cleanly so nothing ever sticks. */
         boolean onTimeout(String chatId, int token) {
             return abortWithReason(chatId, token, MSG_CHECK_TIMEOUT, true);
+        }
+
+        /**
+         * Called when the asynchronous initial save of a chat containing a waiting send fails.
+         * Aborts the check immediately with {@link #MSG_SAVE_FAILED} (no new waiting step) so the UI
+         * never claims the message is kept on disk.
+         */
+        boolean onSaveFailed(String chatId, String sendId) {
+            final int token;
+            synchronized (this) {
+                Entry e = entries.get(chatId);
+                if (e == null || !e.checking) return false;
+                boolean found = false;
+                for (QueuedSend q : e.queue) {
+                    if (q != null && sendId != null && sendId.equals(q.id)) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) return false;
+                token = e.token;
+            }
+            return abortWithReason(chatId, token, MSG_SAVE_FAILED, true);
         }
 
         /** User tapped Stop while checking (or waiting for STARTING to reach disk before launch). */

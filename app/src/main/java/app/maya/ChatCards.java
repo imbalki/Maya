@@ -51,6 +51,7 @@ final class ChatCards {
                 c.getString(R.string.maya_send_uncertain),
                 c.getString(R.string.maya_unsent_kept),
                 c.getString(R.string.maya_unsent_kept_many),
+                c.getString(R.string.maya_save_failed),
                 count -> c.getString(R.string.maya_messages_waiting, count));
         if (!state.shown()) return null;
         LinearLayout card = column(c);
