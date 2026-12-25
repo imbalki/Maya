@@ -95,7 +95,7 @@ public class MayaYouLogicTest {
     }
 
     @Test
-    public void youSnapshotResetsBothChecksOnEveryStart() {
+    public void youSnapshotResetsBothChecksOnEveryStart() throws Exception {
         // New (N4 second review, finding 5): returning to You never shows old saved choices or automatic counts
         // as current: onStart clears both values and puts both checking flags back to true before render.
         MayaYouLogic.YouSnapshot snap = new MayaYouLogic.YouSnapshot();
@@ -124,6 +124,13 @@ public class MayaYouLogicTest {
                 MayaYouLogic.savedChoices(snap.savedChecking, snap.savedPeople));
         assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.UNKNOWN),
                 MayaYouLogic.extrasSummary(snap.automaticOn, true, snap.automaticChecking));
+        // The You screen calls this reset before render on every onStart.
+        File src = new File("src/main/java/app/maya/MayaYouActivity.java");
+        if (!src.isFile()) src = new File("app/src/main/java/app/maya/MayaYouActivity.java");
+        String code = new String(Files.readAllBytes(src.toPath()), StandardCharsets.UTF_8);
+        int reset = code.indexOf("youState.onStart();");
+        int render = reset < 0 ? -1 : code.indexOf("render();", reset);
+        assertTrue("You onStart resets the snapshot before rendering", reset >= 0 && render > reset);
     }
 
     @Test
@@ -323,17 +330,40 @@ public class MayaYouLogicTest {
         assertEquals(MayaYouLogic.AiUse.AGENT, plainOpenCode.use);
         assertEquals("OpenCode", plainOpenCode.name);
 
-        // Own OpenCode account or Go key: the provider is OpenCode.
-        MayaYouLogic.AiInUse own = MayaYouLogic.newChatAi(true, true, false, true, true, false, "", "OpenCode",
+        // Own OpenCode account or Go key, with no model selected: OpenCode receives it and passes it on to the
+        // company running the model (N4 second review, finding 3). Tested with an empty model and a selected model.
+        MayaYouLogic.AiInUse ownEmpty = MayaYouLogic.newChatAi(true, true, false, true, true, false, "", "OpenCode",
                 MayaYouLogic.AiPlace.COMPANY);
-        assertEquals(MayaYouLogic.AiUse.AGENT, own.use);
-        assertEquals("OpenCode", own.name);
+        assertEquals(MayaYouLogic.AiUse.OPENCODE_ACCOUNT, ownEmpty.use);
+        assertEquals("OpenCode", ownEmpty.name);
+        MayaYouLogic.AiInUse ownSelected = MayaYouLogic.newChatAi(true, true, false, true, false, false, "",
+                "OpenCode", MayaYouLogic.AiPlace.COMPANY);
+        assertEquals(MayaYouLogic.AiUse.OPENCODE_ACCOUNT, ownSelected.use);
+        assertEquals("OpenCode", ownSelected.name);
 
-        // Another agent on its own plan: its name.
+        // Another agent on its own plan: its name, and the service that really receives the request.
         MayaYouLogic.AiInUse claude = MayaYouLogic.newChatAi(true, false, false, false, true, false, "", "Claude Code",
                 MayaYouLogic.AiPlace.COMPANY);
         assertEquals(MayaYouLogic.AiUse.AGENT, claude.use);
         assertEquals("Claude Code", claude.name);
+        assertEquals("Anthropic", claude.receiver);
+        assertFalse(claude.passesOn);
+        assertAgentReceiver("Codex", "OpenAI", false);
+        assertAgentReceiver("Antigravity", "Google", false);
+        assertAgentReceiver("Grok", "xAI", false);
+        assertAgentReceiver("Copilot", "GitHub Copilot", true);
+        assertAgentReceiver("Mistral Vibe", "Mistral", false);
+        assertAgentReceiver("Muse Code", "Meta", false);
+        // Agents whose receiver Maya cannot know: the note says less (receiver empty).
+        assertAgentReceiver("OpenCode", "", false);
+        assertAgentReceiver("Pi", "", false);
+        assertAgentReceiver("Hermes", "", false);
+
+        // A saved service at an address the app cannot place says less too, instead of asserting a company.
+        MayaYouLogic.AiInUse unknownPlace = MayaYouLogic.newChatAi(true, true, false, false, false, false,
+                "My server", "OpenCode", MayaYouLogic.AiPlace.UNKNOWN);
+        assertEquals(MayaYouLogic.AiUse.UNKNOWN, unknownPlace.use);
+        assertEquals("", unknownPlace.name);
 
         // No name: unknown.
         assertEquals(MayaYouLogic.AiUse.UNKNOWN,
@@ -341,6 +371,72 @@ public class MayaYouLogicTest {
                         MayaYouLogic.AiPlace.COMPANY).use);
         assertEquals("", MayaYouLogic.newChatAi(true, true, false, false, true, false, "  ", "OpenCode",
                 MayaYouLogic.AiPlace.COMPANY).name);
+    }
+
+    private static void assertAgentReceiver(String agent, String receiver, boolean passesOn) {
+        MayaYouLogic.AiInUse ai = MayaYouLogic.newChatAi(true, false, false, false, true, false, "", agent,
+                MayaYouLogic.AiPlace.COMPANY);
+        assertEquals(MayaYouLogic.AiUse.AGENT, ai.use);
+        assertEquals(agent, ai.name);
+        assertEquals(receiver, ai.receiver);
+        assertEquals(passesOn, ai.passesOn);
+    }
+
+    @Test
+    public void placeOfAddressClassifiesLocalLiteralsAndLeavesOthersUnknown() throws Exception {
+        // New (N4 second review, finding 10): own-network literals include IPv6 loopback, unique local and link
+        // local; a literal the app cannot place returns UNKNOWN so the screen says less, never a false company.
+        assertEquals(MayaYouLogic.AiPlace.ON_PHONE,
+                MayaYouLogic.placeOfAddress("", "", true));
+        assertEquals(MayaYouLogic.AiPlace.ON_PHONE,
+                MayaYouLogic.placeOfAddress("http://127.0.0.1:11434", "", false));
+        assertEquals(MayaYouLogic.AiPlace.ON_PHONE,
+                MayaYouLogic.placeOfAddress("", "http://[::1]:11434/v1", false));
+        assertEquals(MayaYouLogic.AiPlace.ON_PHONE,
+                MayaYouLogic.placeOfAddress("http://localhost:8080", "", false));
+        assertEquals(MayaYouLogic.AiPlace.ON_PHONE,
+                MayaYouLogic.placeOfAddress("", "http://[::ffff:127.0.0.1]:8080", false));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfHost("[fe80::1]"));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfAddress("", "http://[fe80::1]:8080/v1", false));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfAddress("", "http://[fe80::1%25wlan0]:8080/v1", false));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfAddress("", "http://[fd12:3456::1]/v1", false));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfHost("fc00::1"));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfAddress("http://192.168.1.5:11434", "", false));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfAddress("http://10.0.0.2", "", false));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfAddress("http://172.16.0.5", "", false));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfAddress("http://100.64.1.2", "", false));
+        assertEquals(MayaYouLogic.AiPlace.OWN_NETWORK,
+                MayaYouLogic.placeOfAddress("http://printer.local", "", false));
+        assertEquals(MayaYouLogic.AiPlace.COMPANY,
+                MayaYouLogic.placeOfAddress("", "https://openrouter.ai/api/v1", false));
+        assertEquals(MayaYouLogic.AiPlace.COMPANY,
+                MayaYouLogic.placeOfAddress("https://api.openai.com", "", false));
+        // Literals and names the app cannot place: says less.
+        assertEquals(MayaYouLogic.AiPlace.UNKNOWN,
+                MayaYouLogic.placeOfAddress("http://[::zzz]", "", false));
+        assertEquals(MayaYouLogic.AiPlace.UNKNOWN,
+                MayaYouLogic.placeOfAddress("http://999.1.1.1", "", false));
+        assertEquals(MayaYouLogic.AiPlace.UNKNOWN,
+                MayaYouLogic.placeOfAddress("https://8.8.8.8/v1", "", false));
+        assertEquals(MayaYouLogic.AiPlace.UNKNOWN,
+                MayaYouLogic.placeOfAddress("", "", false));
+        assertEquals(MayaYouLogic.AiPlace.UNKNOWN,
+                MayaYouLogic.placeOfHost("bad_host"));
+        // The privacy screen's place decision is the tested logic, not its own address checks.
+        File src = new File("src/main/java/app/maya/MayaPrivacyActivity.java");
+        if (!src.isFile()) src = new File("app/src/main/java/app/maya/MayaPrivacyActivity.java");
+        String code = new String(Files.readAllBytes(src.toPath()), StandardCharsets.UTF_8);
+        assertTrue(code.contains("MayaYouLogic.placeOfAddress"));
+        assertFalse(code.contains("p.local()"));
     }
 
     @Test
@@ -398,6 +494,31 @@ public class MayaYouLogicTest {
         assertEquals(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.listenService("", true, true));
         assertEquals(MayaYouLogic.SpeechService.UNKNOWN, MayaYouLogic.listenService(null, true, true));
 
+        // New (N4 second review, finding 7): a chosen engine that is not signed in or not downloaded does not start
+        // listening and does not fall back to the phone; the note names no receiver. Language fallback still goes
+        // to the phone before the sign-in check, as Voice.listen does.
+        assertEquals(MayaYouLogic.SpeechService.NEEDS_SIGN_IN,
+                MayaYouLogic.listenService("claude", true, false, false, true, true));
+        assertEquals(MayaYouLogic.SpeechService.CLAUDE,
+                MayaYouLogic.listenService("claude", true, false, true, false, true));
+        assertEquals(MayaYouLogic.SpeechService.NEEDS_SIGN_IN,
+                MayaYouLogic.listenService("chatgpt", false, false, true, false, true));
+        assertEquals(MayaYouLogic.SpeechService.CHATGPT,
+                MayaYouLogic.listenService("chatgpt", false, false, false, true, true));
+        assertEquals(MayaYouLogic.SpeechService.NEEDS_DOWNLOAD,
+                MayaYouLogic.listenService("parakeet", false, true, true, true, false));
+        assertEquals(MayaYouLogic.SpeechService.ON_PHONE_MODEL,
+                MayaYouLogic.listenService("parakeet", false, true, false, false, true));
+        assertEquals(MayaYouLogic.SpeechService.PHONE,
+                MayaYouLogic.listenService("claude", false, true, false, false, false));
+        assertEquals(MayaYouLogic.SpeechService.PHONE,
+                MayaYouLogic.listenService("parakeet", true, false, false, false, false));
+        assertEquals(MayaYouLogic.SpeechNote.LISTEN_NOT_READY,
+                MayaYouLogic.speechNote(MayaYouLogic.SpeechService.NEEDS_SIGN_IN, MayaYouLogic.SpeechService.PHONE));
+        assertEquals(MayaYouLogic.SpeechNote.LISTEN_NOT_READY,
+                MayaYouLogic.speechNote(MayaYouLogic.SpeechService.NEEDS_DOWNLOAD,
+                        MayaYouLogic.SpeechService.CHATGPT));
+
         // Speaking: the phone's voice, ChatGPT or ElevenLabs; signed out falls back to the phone.
         assertEquals(MayaYouLogic.SpeechService.PHONE, MayaYouLogic.speakService("phone", false, false));
         assertEquals(MayaYouLogic.SpeechService.CHATGPT, MayaYouLogic.speakService("chatgpt", true, false));
@@ -449,6 +570,23 @@ public class MayaYouLogicTest {
         assertFalse(xml.contains("Your keys and sign-ins. Maya"));
         // An unknown speech service is named unknown.
         assertTrue(xml.contains("maya_privacy_speech_service_unknown"));
+        // Corrected (N4 second review, finding 3): own OpenCode account names OpenCode and the model's company.
+        assertTrue(xml.contains("<string name=\"maya_privacy_ai_goes_opencode\">"
+                + "It goes to OpenCode, and the company running the model.</string>"));
+        // Corrected (N4 second review, finding 7): listening not ready names no receiver.
+        assertTrue(xml.contains("<string name=\"maya_privacy_speech_listen_sign_in\">"
+                + "Listening is not ready until you sign in.</string>"));
+        assertTrue(xml.contains("<string name=\"maya_privacy_speech_listen_download\">"
+                + "Listening is not ready until the speech model is downloaded.</string>"));
+        // The note uses the real readiness checks the dictation classes use.
+        File privacy = new File("src/main/java/app/maya/MayaPrivacyActivity.java");
+        if (!privacy.isFile()) privacy = new File("app/src/main/java/app/maya/MayaPrivacyActivity.java");
+        String privacyCode = new String(Files.readAllBytes(privacy.toPath()), StandardCharsets.UTF_8);
+        assertTrue(privacyCode.contains("SetupState.planSignedIn(this, \"claude\")"));
+        assertTrue(privacyCode.contains("SetupState.planSignedIn(this, \"codex\")"));
+        assertTrue(privacyCode.contains("Parakeet.downloaded(this)"));
+        assertTrue(privacyCode.contains("R.string.maya_privacy_speech_listen_sign_in"));
+        assertTrue(privacyCode.contains("R.string.maya_privacy_speech_listen_download"));
     }
 
     @Test

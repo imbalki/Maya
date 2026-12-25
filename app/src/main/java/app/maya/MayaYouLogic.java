@@ -355,28 +355,40 @@ final class MayaYouLogic {
 
     // ------------------------------------------------------------------ Who gets what: the AI in use
 
-    enum AiUse { SERVICE, AGENT, FREE_OPENCODE, ON_PHONE, OWN_NETWORK, UNKNOWN }
+    enum AiUse { SERVICE, AGENT, OPENCODE_ACCOUNT, FREE_OPENCODE, ON_PHONE, OWN_NETWORK, UNKNOWN }
 
     /** Where a saved service's model runs, as the app can see it from the service's address (Providers). */
-    enum AiPlace { ON_PHONE, OWN_NETWORK, COMPANY }
+    enum AiPlace { ON_PHONE, OWN_NETWORK, COMPANY, UNKNOWN }
 
     static final class AiInUse {
         final AiUse use;
-        /** The service's, agent's or model's name ("" unless SERVICE, AGENT, ON_PHONE or OWN_NETWORK). */
+        /** The service's, agent's or model's name ("" unless SERVICE, AGENT, OPENCODE_ACCOUNT, ON_PHONE or OWN_NETWORK). */
         final String name;
+        /** For AGENT: the service that really receives the request, or "" when the app cannot know it. */
+        final String receiver;
+        /** For AGENT: the receiver passes the request on to the company running the model. */
+        final boolean passesOn;
 
         AiInUse(AiUse use, String name) {
+            this(use, name, "", false);
+        }
+
+        AiInUse(AiUse use, String name, String receiver, boolean passesOn) {
             this.use = use == null ? AiUse.UNKNOWN : use;
             this.name = name == null ? "" : name.trim();
+            this.receiver = receiver == null ? "" : receiver.trim();
+            this.passesOn = passesOn;
         }
     }
 
     /**
-     * What a new chat uses, by name (SERVICE for a saved service like OpenRouter, AGENT for the agent itself,
-     * FREE_OPENCODE for OpenCode's free models only when that is what is set up, ON_PHONE for a model that runs on
-     * this phone, OWN_NETWORK for one on the person's own network), or UNKNOWN so the note names nothing. The note
-     * says nothing about a chat already on the way: every chat has its own choice (including Auto's), so only new
-     * chats are described.
+     * What a new chat uses, by name (SERVICE for a saved service like OpenRouter, AGENT for the agent itself, with
+     * its real receiver when known, OPENCODE_ACCOUNT for a person's own OpenCode account or Go key, FREE_OPENCODE for
+     * OpenCode's free models only when that is what is set up, ON_PHONE for a model that runs on this phone,
+     * OWN_NETWORK for one on the person's own network), or UNKNOWN so the note names nothing. A saved service at a
+     * place the app cannot establish is UNKNOWN too. AGENT with an empty receiver is an agent whose receiver the app
+     * cannot know, so the screen says less. The note says nothing about a chat already on the way: every chat has its
+     * own choice (including Auto's), so only new chats are described.
      *
      * ready: the default agent is installed and ready (null: not checked yet).
      * openCode: the default agent is OpenCode.
@@ -385,7 +397,7 @@ final class MayaYouLogic {
      * modelEmpty: no default model is set for the agent.
      * freeModel: the agent's default model is one of OpenCode's free models.
      * serviceName: the saved service the default model comes from (null or blank: the agent's own).
-     * place: where that service's model runs (Providers.of and the address).
+     * place: where that service's model runs (MayaYouLogic.placeOfAddress and the address).
      * agentName: how the app names the agent (Account.nameOf).
      */
     static AiInUse newChatAi(Boolean ready, boolean openCode, boolean openRouterBlocked, boolean ownAccount,
@@ -397,12 +409,249 @@ final class MayaYouLogic {
         if (!service.isEmpty()) {
             if (place == AiPlace.ON_PHONE) return new AiInUse(AiUse.ON_PHONE, service);
             if (place == AiPlace.OWN_NETWORK) return new AiInUse(AiUse.OWN_NETWORK, service);
-            return new AiInUse(AiUse.SERVICE, service);
+            if (place == AiPlace.COMPANY) return new AiInUse(AiUse.SERVICE, service);
+            return new AiInUse(AiUse.UNKNOWN, "");
         }
         if (openCode && !ownAccount && (modelEmpty || freeModel)) return new AiInUse(AiUse.FREE_OPENCODE, "");
         String agent = agentName == null ? "" : agentName.trim();
+        if (openCode && ownAccount) {
+            // Own account or Go key: OpenCode runs the chat and passes the request to the model's company.
+            return new AiInUse(AiUse.OPENCODE_ACCOUNT, agent.isEmpty() ? "OpenCode" : agent);
+        }
         if (agent.isEmpty()) return new AiInUse(AiUse.UNKNOWN, "");
-        return new AiInUse(AiUse.AGENT, agent);
+        String receiver = agentReceiver(agent);
+        return new AiInUse(AiUse.AGENT, agent, receiver, agentPassesOn(agent));
+    }
+
+    /**
+     * The service that really receives an agent's own request, from each agent's run function in linux/maya-run
+     * (saved services are handled before this, as SERVICE): Claude Code -> Anthropic, Codex -> OpenAI,
+     * Antigravity -> Google, Grok -> xAI, Copilot -> GitHub Copilot (which passes on to the model's company),
+     * Mistral Vibe -> Mistral, Muse Code -> Meta. Pi and Hermes have no receiver of their own here (Pi uses
+     * providers connected in its screen; Hermes uses the plan or providers connected there), and OpenCode without
+     * its own account uses whatever provider is connected there, so the app cannot know: "" and the screen says less.
+     */
+    private static String agentReceiver(String agentName) {
+        switch (agentName) {
+            case "Claude Code": return "Anthropic";
+            case "Codex": return "OpenAI";
+            case "Antigravity": return "Google";
+            case "Grok": return "xAI";
+            case "Copilot": return "GitHub Copilot";
+            case "Mistral Vibe": return "Mistral";
+            case "Muse Code": return "Meta";
+            default: return "";
+        }
+    }
+
+    /** GitHub Copilot is a service that passes requests on to the company running the chosen model. */
+    private static boolean agentPassesOn(String agentName) {
+        return "Copilot".equals(agentName);
+    }
+
+    /**
+     * Where a saved service's model runs, from its addresses (p.anthropic and p.openai; the OpenAI-style address
+     * is used when present, as Providers.host does). onPhoneProvider: the provider is OnPhone.ID.
+     */
+    static AiPlace placeOfAddress(String anthropicUrl, String openaiUrl, boolean onPhoneProvider) {
+        if (onPhoneProvider) return AiPlace.ON_PHONE;
+        String url = openaiUrl == null ? "" : openaiUrl.trim();
+        if (url.isEmpty()) url = anthropicUrl == null ? "" : anthropicUrl.trim();
+        if (url.isEmpty()) return AiPlace.UNKNOWN;
+        return placeOfHost(hostOf(url));
+    }
+
+    /** One host spelling out the place: localhost/loopback is this phone, a local address own network, else company or unknown. */
+    static AiPlace placeOfHost(String rawHost) {
+        if (rawHost == null) return AiPlace.UNKNOWN;
+        String h = rawHost.trim().toLowerCase(Locale.ROOT);
+        if (h.startsWith("[") && h.endsWith("]") && h.length() > 2) h = h.substring(1, h.length() - 1);
+        int zone = h.indexOf('%'); // link-local zone id (fe80::1%eth0)
+        if (zone >= 0) h = h.substring(0, zone);
+        if (h.isEmpty()) return AiPlace.UNKNOWN;
+        if (h.equals("localhost") || h.endsWith(".localhost")) return AiPlace.ON_PHONE;
+        if (h.endsWith(".local")) return AiPlace.OWN_NETWORK;
+        boolean hasColon = h.indexOf(':') >= 0;
+        boolean looksV4 = h.matches("^[0-9.]+$");
+        if (hasColon || looksV4) {
+            byte[] addr = parseLiteral(h, hasColon);
+            return addr == null ? AiPlace.UNKNOWN : classifyAddress(addr);
+        }
+        if (!h.matches("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")) {
+            return AiPlace.UNKNOWN;
+        }
+        return AiPlace.COMPANY;
+    }
+
+    /** The host part of a URL or address, with IPv6 brackets and any port removed; "" if it has none. */
+    private static String hostOf(String url) {
+        String s = url.trim();
+        int scheme = s.indexOf("://");
+        int start = scheme >= 0 ? scheme + 3 : 0;
+        int end = s.length();
+        for (int i = start; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '/' || ch == '?' || ch == '#') {
+                end = i;
+                break;
+            }
+        }
+        String authority = s.substring(start, end);
+        int at = authority.lastIndexOf('@');
+        if (at >= 0) authority = authority.substring(at + 1);
+        if (authority.isEmpty()) return "";
+        if (authority.charAt(0) == '[') {
+            int close = authority.indexOf(']');
+            if (close < 0) return "";
+            String rest = authority.substring(close + 1);
+            if (!rest.isEmpty() && !rest.startsWith(":")) return "";
+            return authority.substring(1, close).toLowerCase(Locale.ROOT);
+        }
+        int first = authority.indexOf(':'), last = authority.lastIndexOf(':');
+        if (first >= 0 && first == last) {
+            String port = authority.substring(first + 1);
+            if (port.isEmpty() || port.matches("\\d+")) authority = authority.substring(0, first);
+        }
+        String h = authority.toLowerCase(Locale.ROOT);
+        while (h.endsWith(".") && h.length() > 1) h = h.substring(0, h.length() - 1);
+        return h;
+    }
+
+    /** Parses an IPv4 or IPv6 literal; null when malformed. Never resolves a name. */
+    private static byte[] parseLiteral(String h, boolean ipv6) {
+        return ipv6 ? parseIpv6(h) : parseIpv4(h);
+    }
+
+    private static byte[] parseIpv4(String h) {
+        if (!h.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) return null;
+        String[] parts = h.split("\\.");
+        byte[] out = new byte[4];
+        for (int i = 0; i < 4; i++) {
+            int n;
+            try {
+                n = Integer.parseInt(parts[i]);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            if (n < 0 || n > 255) return null;
+            out[i] = (byte) n;
+        }
+        return out;
+    }
+
+    /** Pure IPv6 literal parser (no DNS lookup), supporting "::" compression and an IPv4 tail. */
+    private static byte[] parseIpv6(String s) {
+        if (s == null || s.isEmpty() || s.indexOf(':') < 0) return null;
+        if (!s.matches("^[0-9a-f:.]+$")) return null;
+        String ip = s;
+        int lastColon = ip.lastIndexOf(':');
+        if (ip.indexOf('.', lastColon) >= 0) {
+            String tail = ip.substring(lastColon + 1);
+            byte[] v4 = parseIpv4(tail);
+            if (v4 == null) return null;
+            int hi = ((v4[0] & 0xff) << 8) | (v4[1] & 0xff);
+            int lo = ((v4[2] & 0xff) << 8) | (v4[3] & 0xff);
+            ip = ip.substring(0, lastColon) + ":" + Integer.toHexString(hi) + ":"
+                    + Integer.toHexString(lo);
+        }
+        int dc = ip.indexOf("::");
+        if (dc >= 0 && ip.indexOf("::", dc + 1) >= 0) return null;
+        int[] groups = new int[8];
+        int count = 0;
+        if (dc < 0) {
+            String[] parts = ip.split(":", -1);
+            if (parts.length != 8) return null;
+            for (String p : parts) {
+                int g = hexGroup(p);
+                if (g < 0) return null;
+                groups[count++] = g;
+            }
+        } else {
+            String left = ip.substring(0, dc);
+            String right = ip.substring(dc + 2);
+            int leftCount = 0;
+            if (!left.isEmpty()) {
+                for (String p : left.split(":", -1)) {
+                    int g = hexGroup(p);
+                    if (g < 0) return null;
+                    if (leftCount >= 7) return null;
+                    groups[leftCount++] = g;
+                }
+            }
+            int rightCount = 0;
+            if (!right.isEmpty()) {
+                String[] parts = right.split(":", -1);
+                rightCount = parts.length;
+                if (leftCount + rightCount > 7) return null;
+                int at = 8 - rightCount;
+                for (String p : parts) {
+                    int g = hexGroup(p);
+                    if (g < 0) return null;
+                    groups[at++] = g;
+                }
+            }
+            count = 8;
+        }
+        if (count != 8) return null;
+        byte[] out = new byte[16];
+        for (int i = 0; i < 8; i++) {
+            out[i * 2] = (byte) ((groups[i] >> 8) & 0xff);
+            out[i * 2 + 1] = (byte) (groups[i] & 0xff);
+        }
+        return out;
+    }
+
+    /** One 1-4 digit hex IPv6 group, or -1 when empty, too long or not hex. */
+    private static int hexGroup(String p) {
+        if (p == null || p.isEmpty() || p.length() > 4) return -1;
+        int v = 0;
+        for (int i = 0; i < p.length(); i++) {
+            char ch = p.charAt(i);
+            int d;
+            if (ch >= '0' && ch <= '9') d = ch - '0';
+            else if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+            else return -1;
+            v = (v << 4) | d;
+        }
+        return v;
+    }
+
+    private static AiPlace classifyAddress(byte[] a) {
+        if (a.length == 4) {
+            int b0 = a[0] & 0xff, b1 = a[1] & 0xff;
+            if (b0 == 127) return AiPlace.ON_PHONE;
+            if (b0 == 10 || (b0 == 172 && b1 >= 16 && b1 <= 31) || (b0 == 192 && b1 == 168)
+                    || (b0 == 169 && b1 == 254) || (b0 == 100 && b1 >= 64 && b1 <= 127)) {
+                return AiPlace.OWN_NETWORK;
+            }
+            return AiPlace.UNKNOWN;
+        }
+        if (a.length == 16) {
+            boolean loopback = true;
+            for (int i = 0; i < 15; i++) {
+                if (a[i] != 0) {
+                    loopback = false;
+                    break;
+                }
+            }
+            if (loopback && a[15] == 1) return AiPlace.ON_PHONE;
+            int first = a[0] & 0xff, second = a[1] & 0xff;
+            if ((first & 0xfe) == 0xfc) return AiPlace.OWN_NETWORK; // fc00::/7 unique local
+            if (first == 0xfe && (second & 0xc0) == 0x80) return AiPlace.OWN_NETWORK; // fe80::/10 link local
+            if (first == 0xfe && (second & 0xc0) == 0xc0) return AiPlace.OWN_NETWORK; // fec0::/10 site local
+            boolean mapped = true;
+            for (int i = 0; i < 10; i++) {
+                if (a[i] != 0) {
+                    mapped = false;
+                    break;
+                }
+            }
+            if (mapped && (a[10] & 0xff) == 0xff && (a[11] & 0xff) == 0xff) {
+                return classifyAddress(new byte[]{a[12], a[13], a[14], a[15]});
+            }
+            return AiPlace.UNKNOWN;
+        }
+        return AiPlace.UNKNOWN;
     }
 
     enum AiRulesNote { HAS_RULES, IF_YOU_MAKE_RULES }
@@ -432,20 +681,40 @@ final class MayaYouLogic {
 
     // ------------------------------------------------------------------ Who gets what: your speech service
 
-    enum SpeechService { PHONE, ON_PHONE_MODEL, CLAUDE, CHATGPT, ELEVENLABS, UNKNOWN }
+    enum SpeechService { PHONE, ON_PHONE_MODEL, CLAUDE, CHATGPT, ELEVENLABS, NEEDS_SIGN_IN, NEEDS_DOWNLOAD, UNKNOWN }
 
     /**
-     * Who hears your voice when you talk to Maya, from Prefs.voiceEngine.
-     * claudeLangSupported / parakeetLangSupported: the chosen language is one that engine hears; when it is not,
-     * Voice.listen uses the phone's own recognizer. An unrecognised service is UNKNOWN, never the phone's.
+     * Preserved for callers that only know the engine and language: treats sign-in as done and the speech model as
+     * downloaded, so existing language-fallback coverage stays intact. The privacy note passes the real checks.
      */
     static SpeechService listenService(String voiceEngine, boolean claudeLangSupported, boolean parakeetLangSupported) {
+        return listenService(voiceEngine, claudeLangSupported, parakeetLangSupported, true, true, true);
+    }
+
+    /**
+     * Who hears your voice when you talk to Maya, from Prefs.voiceEngine and the real readiness checks Voice and
+     * the dictation classes use.
+     * claudeLangSupported / parakeetLangSupported: the chosen language is one that engine hears; when it is not,
+     * Voice.listen uses the phone's own recognizer. claudeSignedIn / chatgptSignedIn: SetupState.planSignedIn for
+     * "claude" / "codex" (the checks ClaudeDictation.listen and CodexDictation.listen make). parakeetDownloaded:
+     * Parakeet.downloaded. When a chosen cloud engine is signed out or the speech model is not downloaded, listening
+     * does not start and does not fall back to the phone: the state names no receiver. An unrecognised service is
+     * UNKNOWN, never the phone's.
+     */
+    static SpeechService listenService(String voiceEngine, boolean claudeLangSupported, boolean parakeetLangSupported,
+                                       boolean claudeSignedIn, boolean chatgptSignedIn, boolean parakeetDownloaded) {
         if (voiceEngine == null) return SpeechService.UNKNOWN;
         String e = voiceEngine.trim();
         if ("phone".equals(e)) return SpeechService.PHONE;
-        if ("parakeet".equals(e)) return parakeetLangSupported ? SpeechService.ON_PHONE_MODEL : SpeechService.PHONE;
-        if ("claude".equals(e)) return claudeLangSupported ? SpeechService.CLAUDE : SpeechService.PHONE;
-        if ("chatgpt".equals(e)) return SpeechService.CHATGPT;
+        if ("parakeet".equals(e)) {
+            if (!parakeetLangSupported) return SpeechService.PHONE;
+            return parakeetDownloaded ? SpeechService.ON_PHONE_MODEL : SpeechService.NEEDS_DOWNLOAD;
+        }
+        if ("claude".equals(e)) {
+            if (!claudeLangSupported) return SpeechService.PHONE;
+            return claudeSignedIn ? SpeechService.CLAUDE : SpeechService.NEEDS_SIGN_IN;
+        }
+        if ("chatgpt".equals(e)) return chatgptSignedIn ? SpeechService.CHATGPT : SpeechService.NEEDS_SIGN_IN;
         return SpeechService.UNKNOWN;
     }
 
@@ -462,12 +731,13 @@ final class MayaYouLogic {
         return SpeechService.UNKNOWN;
     }
 
-    enum SpeechNote { SAME, DIFFER }
+    enum SpeechNote { SAME, DIFFER, LISTEN_NOT_READY }
 
-    /** Listening and speaking may differ, so the note has a one-service and a two-service sentence. */
+    /** Listening and speaking may differ, so the note has a one-service, two-service and not-ready sentence. */
     static SpeechNote speechNote(SpeechService listen, SpeechService speak) {
         SpeechService l = listen == null ? SpeechService.UNKNOWN : listen;
         SpeechService s = speak == null ? SpeechService.UNKNOWN : speak;
+        if (l == SpeechService.NEEDS_SIGN_IN || l == SpeechService.NEEDS_DOWNLOAD) return SpeechNote.LISTEN_NOT_READY;
         return l == s ? SpeechNote.SAME : SpeechNote.DIFFER;
     }
 

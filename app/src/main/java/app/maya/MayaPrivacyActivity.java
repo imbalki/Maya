@@ -141,16 +141,10 @@ public class MayaPrivacyActivity extends Activity {
         return b.toString();
     }
 
-    /** Where the new chat's model runs, as Providers and the app see it: on this phone, on the person's network, or at a company. */
+    /** Where the new chat's model runs, chosen by MayaYouLogic from the service's addresses (point 9). */
     private MayaYouLogic.AiPlace placeOf(Providers.P p) {
-        if (p == null) return MayaYouLogic.AiPlace.COMPANY;
-        if (OnPhone.ID.equals(p.id)) return MayaYouLogic.AiPlace.ON_PHONE;
-        if (p.local()) {
-            String host = p.host().toLowerCase(java.util.Locale.ROOT);
-            boolean loopback = host.equals("localhost") || host.startsWith("127.");
-            return loopback ? MayaYouLogic.AiPlace.ON_PHONE : MayaYouLogic.AiPlace.OWN_NETWORK;
-        }
-        return MayaYouLogic.AiPlace.COMPANY;
+        if (p == null) return MayaYouLogic.AiPlace.UNKNOWN;
+        return MayaYouLogic.placeOfAddress(p.anthropic, p.openai, OnPhone.ID.equals(p.id));
     }
 
     private String newChatPhrase(MayaYouLogic.AiInUse ai) {
@@ -165,7 +159,11 @@ public class MayaPrivacyActivity extends Activity {
     private String goesSentence(MayaYouLogic.AiInUse ai) {
         switch (ai.use) {
             case SERVICE: return getString(R.string.maya_privacy_ai_goes_service, ai.name);
-            case AGENT: return getString(R.string.maya_privacy_ai_goes_agent, ai.name);
+            case OPENCODE_ACCOUNT: return getString(R.string.maya_privacy_ai_goes_opencode);
+            case AGENT:
+                if (ai.receiver.isEmpty()) return getString(R.string.maya_privacy_ai_unknown);
+                return ai.passesOn ? getString(R.string.maya_privacy_ai_goes_service, ai.receiver)
+                        : getString(R.string.maya_privacy_ai_goes_agent, ai.receiver);
             case FREE_OPENCODE: return getString(R.string.maya_privacy_ai_goes_free);
             case ON_PHONE: return getString(R.string.maya_privacy_ai_stays_phone);
             case OWN_NETWORK: return getString(R.string.maya_privacy_ai_own_server);
@@ -180,17 +178,24 @@ public class MayaPrivacyActivity extends Activity {
      */
     private String speechBody() {
         String lang = Prefs.voiceLang(this);
+        boolean codexSignedIn = SetupState.planSignedIn(this, "codex");
         MayaYouLogic.SpeechService listen = MayaYouLogic.listenService(Prefs.voiceEngine(this),
-                ClaudeDictation.supports(lang), Parakeet.supports(lang));
+                ClaudeDictation.supports(lang), Parakeet.supports(lang),
+                SetupState.planSignedIn(this, "claude"), codexSignedIn, Parakeet.downloaded(this));
         MayaYouLogic.SpeechService speak = MayaYouLogic.speakService(Prefs.speechEngine(this),
-                SetupState.planSignedIn(this, "codex"), ElevenLabs.signedIn(this));
+                codexSignedIn, ElevenLabs.signedIn(this));
         StringBuilder b = new StringBuilder();
-        if (MayaYouLogic.speechNote(listen, speak) == MayaYouLogic.SpeechNote.SAME) {
+        if (MayaYouLogic.speechNote(listen, speak) == MayaYouLogic.SpeechNote.LISTEN_NOT_READY) {
+            b.append(getString(listen == MayaYouLogic.SpeechService.NEEDS_SIGN_IN
+                    ? R.string.maya_privacy_speech_listen_sign_in
+                    : R.string.maya_privacy_speech_listen_download));
+            b.append(' ').append(getString(R.string.maya_privacy_speech_speak_only, speechPhrase(speak)));
+        } else if (MayaYouLogic.speechNote(listen, speak) == MayaYouLogic.SpeechNote.SAME) {
             b.append(getString(R.string.maya_privacy_speech_same, speechPhrase(listen)));
         } else {
             b.append(getString(R.string.maya_privacy_speech_differ, speechPhrase(listen), speechPhrase(speak)));
         }
-        if (MayaYouLogic.liveVoicePossible(SetupState.planSignedIn(this, "codex"))) {
+        if (MayaYouLogic.liveVoicePossible(codexSignedIn)) {
             b.append(' ').append(getString(R.string.maya_privacy_speech_live));
         }
         if (MayaYouLogic.speakFallsBack(speak)) {

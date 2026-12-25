@@ -21,7 +21,7 @@ public class MayaYouActivity extends Activity {
     private boolean started = false;
     private int generation = 0;
     /** Saved choices and the automatic count; reset to checking on every onStart (N4 second review, finding 5). */
-    private final MayaYouLogic.YouSnapshot snapshot = new MayaYouLogic.YouSnapshot();
+    private final MayaYouLogic.YouSnapshot youState = new MayaYouLogic.YouSnapshot();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -40,7 +40,7 @@ public class MayaYouActivity extends Activity {
         super.onStart();
         started = true;
         generation++;
-        snapshot.onStart();
+        youState.onStart();
         render();
         startSnapshot(generation);
     }
@@ -65,7 +65,7 @@ public class MayaYouActivity extends Activity {
             final Integer peopleFinal = people, countFinal = count;
             runOnUiThread(() -> {
                 if (!started || token != generation || isFinishing() || isDestroyed()) return;
-                snapshot.finished(peopleFinal, countFinal);
+                youState.finished(peopleFinal, countFinal);
                 render();
             });
         }, "maya-you-snapshot").start();
@@ -145,7 +145,7 @@ public class MayaYouActivity extends Activity {
             }
             case EXTRAS: {
                 List<MayaYouLogic.ExtraSummary> parts = MayaYouLogic.extrasSummary(
-                        snapshot.automaticOn, Prefs.bubbleEnabled(this), snapshot.automaticChecking);
+                        youState.automaticOn, Prefs.bubbleEnabled(this), youState.automaticChecking);
                 return MayaLook.listRow(this, s, "grid", s.p.blueBg, s.p.blue,
                         getString(R.string.maya_you_extras), extrasSummaryText(parts), true,
                         v -> MayaYouUi.open(this, MayaExtrasActivity.class));
@@ -171,12 +171,12 @@ public class MayaYouActivity extends Activity {
     }
 
     private String savedSentence() {
-        switch (MayaYouLogic.savedChoices(snapshot.savedChecking, snapshot.savedPeople)) {
+        switch (MayaYouLogic.savedChoices(youState.savedChecking, youState.savedPeople)) {
             case CHECKING: return getString(R.string.maya_you_saved_checking);
             case UNKNOWN: return getString(R.string.maya_you_saved_unknown);
             case NONE: return getString(R.string.maya_you_saved_none);
             case ONE: return getString(R.string.maya_you_saved_one);
-            default: return getString(R.string.maya_you_saved_many, snapshot.savedPeople);
+            default: return getString(R.string.maya_you_saved_many, youState.savedPeople);
         }
     }
 
