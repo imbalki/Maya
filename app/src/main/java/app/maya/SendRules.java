@@ -263,7 +263,8 @@ final class SendRules {
             if (it == null || it.viewId == null) continue;
             String raw = it.viewId.substring(it.viewId.lastIndexOf('/') + 1);
             if (!TITLE_ID.matcher(raw).find()) continue;
-            String n = preferUncut(preferUncut(it.text, it.desc), it.row);
+            String n = preferUncut(it.text, it.desc);
+            if (n == null || cutShort(n)) n = preferUncut(n, it.row);
             if (n == null) continue;
             String k = normName(n);
             if (k.isEmpty()) continue;
@@ -275,7 +276,8 @@ final class SendRules {
 
     static String cleanName(String text) {
         if (text == null) return null;
-        String s = text.replaceAll("\\s+", " ").replaceAll("\\s*\\(\\d+[^)]*\\)\\s*$", "").trim();
+        String s = text.replaceAll("\\s+", " ").replaceAll("\\s*\\(\\d+[^)]*\\)\\s*$", "")
+                .replaceAll("(?iu)\\s+(?:online|offline|typing\\u2026?|typing\\.\\.\\.|last seen.*)$", "").trim();
         if (s.isEmpty() || s.length() > 80 || NOT_A_NAME.matcher(s).matches()) return null;
         return s;
     }

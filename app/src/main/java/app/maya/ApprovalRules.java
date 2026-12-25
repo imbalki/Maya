@@ -242,11 +242,15 @@ final class ApprovalRules {
         return isUnclearComposerButton(labels, viewId, true);
     }
 
-    /** Share or picker in SMS/WhatsApp: one tap can send; known nav stays silent. */
+    private static final java.util.regex.Pattern PICKER_NAV = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:back|navigate up|up|close|dismiss|cancel)[^\\p{L}]*$");
+
+    /** Share or picker in SMS/WhatsApp: one tap can send; only Back/Cancel stay silent. */
     static boolean unclearOnSharePicker(List<String> labels, String viewId) {
-        if (hasSafeNavLabel(labels, viewId)) return false;
-        if (labelsEmpty(labels) && matchesId(SAFE_COMPOSER_ID, viewId) && !ComposerSend.voiceHolding(labels, viewId)) {
-            return false;
+        if (labels != null) {
+            for (String l : labels) {
+                if (l != null && PICKER_NAV.matcher(l.trim()).matches()) return false;
+            }
         }
         return true;
     }

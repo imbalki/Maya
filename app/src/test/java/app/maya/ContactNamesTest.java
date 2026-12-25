@@ -271,6 +271,10 @@ public class ContactNamesTest {
         List<SendRules.TitleBit> walked = new java.util.ArrayList<>();
         ScreenWalk.collectTitleBits(root, walked, 0);
         assertEquals("Anna Example", SendRules.titleFromBits(walked));
+        List<SendRules.TitleBit> fromRow = Arrays.asList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
+                        "", "Anna Example online"));
+        assertEquals("Anna Example", SendRules.titleFromBits(fromRow));
         boolean foundUncut = false;
         for (SendRules.TitleBit bit : walked) {
             if (bit.desc != null && bit.desc.contains("Anna Example") && !SendRules.cutShort(bit.desc)) {
