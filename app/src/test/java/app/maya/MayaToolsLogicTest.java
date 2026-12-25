@@ -1082,6 +1082,40 @@ public class MayaToolsLogicTest {
     }
 
     @Test
+    public void successfulEditClearsCheckFailedMark() {
+        ManualQueue queue = new ManualQueue();
+        MayaToolsLogic.ServerCoordinator ops = new MayaToolsLogic.ServerCoordinator(queue);
+        FakeStore store = new FakeStore();
+        FakeServer notes = new FakeServer("notes", "https://notes.example.com/mcp", true, "t0", "k0");
+        store.servers.put("notes", notes);
+        ops.markCheckFailed("notes", true);
+        assertTrue(ops.isCheckFailed("notes"));
+
+        List<MayaToolsLogic.ServerOpResult> ok = new ArrayList<>();
+        ops.commitEdit(store, "notes", notes, ops.currentVersion("notes"),
+                notes.url, new JSONArray(), 0, null, "k0", ok::add);
+        queue.drain();
+        assertTrue(ok.get(0).succeeded());
+        assertFalse(ops.isCheckFailed("notes"));
+
+        ops.markCheckFailed("notes", true);
+        List<MayaToolsLogic.ServerOpResult> stale = new ArrayList<>();
+        ops.commitEdit(store, "notes", notes, ops.currentVersion("notes") + 1,
+                notes.url, new JSONArray(), 0, null, "k0", stale::add);
+        queue.drain();
+        assertEquals(MayaToolsLogic.ServerOpStatus.DROPPED_STALE, stale.get(0).status);
+        assertTrue(ops.isCheckFailed("notes"));
+
+        List<MayaToolsLogic.ServerOpResult> failed = new ArrayList<>();
+        store.failNextSave = true;
+        ops.commitEdit(store, "notes", notes, ops.currentVersion("notes"),
+                notes.url, new JSONArray(), 0, null, "k0", failed::add);
+        queue.drain();
+        assertEquals(MayaToolsLogic.ServerOpStatus.ERROR, failed.get(0).status);
+        assertTrue(ops.isCheckFailed("notes"));
+    }
+
+    @Test
     public void bannerClearedAfterSuccess() {
         MayaToolsLogic.BannerState error = new MayaToolsLogic.BannerState("Could not save that change: disk", true);
         MayaToolsLogic.BannerState ignored = MayaToolsLogic.BannerState.apply(error, "", false, false);

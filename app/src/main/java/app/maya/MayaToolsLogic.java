@@ -718,6 +718,7 @@ final class MayaToolsLogic {
                         boolean conflicts = store.editChangesUrlOrKey(id, expectedInstance, url, newKey);
                         store.saveEdit(id, expectedInstance, url, tools, newKey);
                         if (conflicts) bumpVersion(id);
+                        markCheckFailed(id, false);
                         res = new ServerOpResult(ServerOpStatus.OK, id, toolCount, null);
                     } catch (Exception e) {
                         String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
