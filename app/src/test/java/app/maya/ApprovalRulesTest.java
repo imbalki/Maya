@@ -177,6 +177,22 @@ public class ApprovalRulesTest {
         assertEquals(ApprovalRules.Kind.OTHER,
                 ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
                         Arrays.asList(), null, true, true, false, false));
+
+        // Morphing mic/send: a voice label beside a filled box is Send (Google, Samsung, WhatsApp)
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList("record a voice message"), "com.whatsapp:id/conversation_entry_action_button",
+                        false, true, false, false));
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.apps.messaging", false, SendRules.Channel.SMS,
+                        Arrays.asList("Hold to record a voice message"), null, false, true, false, false));
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "com.samsung.android.messaging", false, SendRules.Channel.SMS,
+                        Arrays.asList("आवाज़ संदेश"), null, false, true, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
+                        Arrays.asList("record a voice message"), "com.whatsapp:id/conversation_entry_action_button",
+                        false, false, false, false));
     }
 
     @Test

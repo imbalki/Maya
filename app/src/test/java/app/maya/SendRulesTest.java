@@ -132,8 +132,23 @@ public class SendRulesTest {
         assertTrue(SendRules.vague("a@x.com, b@y.com"));
         assertTrue(SendRules.vague("Family group"));
         assertTrue(SendRules.vague("Big Frien\u2026"));
+        assertTrue(SendRules.vague("Broadcast list"));
+        assertTrue(SendRules.groupish("Broadcast list"));
+        assertTrue(SendRules.groupish("Team"));
         assertFalse(SendRules.vague("big friend"));
         assertFalse(SendRules.vague("rb@example.com"));
+        assertFalse(SendRules.groupish("Anna Example"));
+    }
+
+    @Test
+    public void titleFromBitsPrefersUncutDescriptionOverEllipsis() {
+        assertEquals("Anna Example", SendRules.titleFromBits(java.util.Collections.singletonList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
+                        "Anna Example", null))));
+        assertEquals("Anna Example", SendRules.preferUncut("Anna Exa\u2026", "Anna Example"));
+        assertTrue(SendRules.cutShort("Anna Exa\u2026"));
+        assertFalse(SendRules.cutShort("Anna Example"));
+        assertEquals("Anna Exa", SendRules.visiblePrefix("Anna Exa\u2026"));
     }
 
     @Test
