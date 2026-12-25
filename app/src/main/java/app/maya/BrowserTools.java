@@ -1023,7 +1023,9 @@ final class BrowserTools {
                 t.optBoolean("focusedIsSearch") || t.optBoolean("search"),
                 t.optString("focusedText", ""), t.optString("to", ""),
                 t.optString("subject", ""), t.optString("body", ""),
-                t.optBoolean("mail"));
+                t.optBoolean("mail"),
+                t.optBoolean("focusedMultiline") || t.optBoolean("multiline"),
+                t.optBoolean("focusedMailField"));
     }
 
     static ScreenDecision.Bound boundFromFieldRead(FieldRead read, ScreenDecision.Screen page, String pageUrl,

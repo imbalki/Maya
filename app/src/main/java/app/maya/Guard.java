@@ -82,23 +82,26 @@ final class Guard {
             + "hủy đăng ký|huỷ đăng ký|chặn|báo cáo|đăng xuất|gọi|gọi điện"
             + ")(?![\\p{L}\\p{M}])");
     /** Of those, the ones that send or post a message, in each of Maya's languages: a notification rule's countdown
-     * may approve these (see Triggers), never paying, buying, deleting and the rest. */
-    private static final Pattern SEND = Pattern.compile("(?iu)^[^\\p{L}]*("
-            + "send|send now|post|publish|share now|tweet|reply|reply all|"
+     * may approve these (see Triggers), never paying, buying, deleting and the rest.
+     * Mirrored in browser.js as MAYA_SEND_WORDS. */
+    static final String SEND_WORDS =
+            "send|send now|post|publish|share now|tweet|reply|reply all|"
             + "envoyer|envoi|publier|partager maintenant|répondre|répondre à tous|senden|absenden|posten|veröffentlichen|antworten|"
             + "enviar|publicar|responder|inviare|invia|pubblica|rispondi|verzenden|versturen|verstuur|plaatsen|publiceren|"
             + "beantwoorden|wyślij|opublikuj|odpowiedz|отправить|опубликовать|ответить|надіслати|відправити|опублікувати|"
             + "відповісти|gönder|paylaş|yayınla|yanıtla|"
-            // TODO(fluent-speaker-check): Hindi & Tamil send words (native + Latin transliteration); verify before release.
+            // TODO(fluent-speaker-check): Hindi and Tamil send words (native + Latin transliteration), verify before release.
             + "भेजें|भेजो|भेजना|सेंड|सेंड करें|मैसेज भेजें|संदेश भेजें|ईमेल भेजें|पोस्ट करें|जवाब दें|"
             + "bhejo|bhejein|bhejna|bhej do|bhej den|send karo|send karein|message bhejo|msg bhejo|sandesh bhejo|email bhejo|mail bhejo|"
             + "அனுப்பு|அனுப்புக|அனுப்பவும்|அனுப்புங்கள்|செய்தி அனுப்பு|மின்னஞ்சல் அனுப்பு|பதில் அனுப்பு|"
             + "anuppu|anuppavum|anuppungal|anupunga|send pannu|send seyyavum|msg anuppu|message anuppu|seithi anuppu|mail anuppu|email anuppu|"
             + "kirim|balas|送信|送信する|投稿|投稿する|返信|"
-            + "보내기|전송|게시|답장|发送|发布|回复|إرسال|ارسال|أرسل|رد|gửi|gửi đi|đăng(?! nhập| ký| xuất)|đăng bài|trả lời"
-            + ")(?![\\p{L}\\p{M}])");
-    /** A send button known only by its id (see RISKY_ID), as riskyLabel words it ("send", "btn send", "send button"). */
-    private static final Pattern SEND_ID = Pattern.compile("(?i)(^|\\s)(send|sendbutton|post|reply)(\\s|$)");
+            + "보내기|전송|게시|답장|发送|发布|回复|إرسال|ارسال|أرسل|رد|gửi|gửi đi|đăng(?! nhập| ký| xuất)|đăng bài|trả lời";
+    private static final Pattern SEND = Pattern.compile("(?iu)^[^\\p{L}]*(" + SEND_WORDS + ")(?![\\p{L}\\p{M}])");
+    /** A send button known only by its id (see RISKY_ID), as riskyLabel words it ("send", "btn send", "send button").
+     * Mirrored in browser.js as MAYA_SEND_IDS. */
+    static final String SEND_ID_WORDS = "send|sendbutton|post|reply";
+    private static final Pattern SEND_ID = Pattern.compile("(?i)(^|\\s)(" + SEND_ID_WORDS + ")(\\s|$)");
     /** Resource ids of send buttons that only have an icon (e.g. WhatsApp's "send"). */
     private static final Pattern RISKY_ID = Pattern.compile("(?i)[:/_](send|send_button|sendbutton|btn_send|delete|pay|buy|post|submit|add-to-cart|add_to_cart|addtocart)\\b");
     // long enough for a slow multi-step task between the plan's approval and its risky tap

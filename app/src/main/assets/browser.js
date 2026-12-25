@@ -727,7 +727,9 @@
       search: m.search,
       focusedIsComposer: m.focusedIsComposer,
       focusedIsSearch: m.focusedIsSearch,
-      focusedText: m.focusedText
+      focusedText: m.focusedText,
+      focusedMultiline: m.focusedMultiline,
+      focusedMailField: m.focusedMailField
     };
   };
 
@@ -771,18 +773,87 @@
     return (n.tagName || '').toUpperCase() === 'TEXTAREA' || !!n.isContentEditable || isNamedComposer(blob);
   }
 
+  // Shown textarea, editable area, or named message field. Receiver and subject are not composers.
+  function isShownStrongComposer(n) {
+    if (!n || !shown(n) || B.sensitive(n) || isSearchField(n) || isNeverComposer(n)) return false;
+    var blob = fieldBlob(n);
+    if (isRecipientField(n, blob) || isSubjectField(blob)) return false;
+    return isStrongComposer(n, blob);
+  }
+
+  function strongComposerCount() {
+    var nodes = document.querySelectorAll('input,textarea,[contenteditable=true]');
+    var n = 0;
+    for (var i = 0; i < nodes.length; i++) if (isShownStrongComposer(nodes[i])) n++;
+    return n;
+  }
+
+  // Mirrored from Guard.SEND_WORDS, Guard.SEND_ID_WORDS, ScreenDecision.SEND_LIKE_WORDS.
+  var MAYA_SEND_WORDS = 'send|send now|post|publish|share now|tweet|reply|reply all|envoyer|envoi|publier|partager maintenant|répondre|répondre à tous|senden|absenden|posten|veröffentlichen|antworten|enviar|publicar|responder|inviare|invia|pubblica|rispondi|verzenden|versturen|verstuur|plaatsen|publiceren|beantwoorden|wyślij|opublikuj|odpowiedz|отправить|опубликовать|ответить|надіслати|відправити|опублікувати|відповісти|gönder|paylaş|yayınla|yanıtla|भेजें|भेजो|भेजना|सेंड|सेंड करें|मैसेज भेजें|संदेश भेजें|ईमेल भेजें|पोस्ट करें|जवाब दें|bhejo|bhejein|bhejna|bhej do|bhej den|send karo|send karein|message bhejo|msg bhejo|sandesh bhejo|email bhejo|mail bhejo|அனுப்பு|அனுப்புக|அனுப்பவும்|அனுப்புங்கள்|செய்தி அனுப்பு|மின்னஞ்சல் அனுப்பு|பதில் அனுப்பு|anuppu|anuppavum|anuppungal|anupunga|send pannu|send seyyavum|msg anuppu|message anuppu|seithi anuppu|mail anuppu|email anuppu|kirim|balas|送信|送信する|投稿|投稿する|返信|보내기|전송|게시|답장|发送|发布|回复|إرسال|ارسال|أرسل|رد|gửi|gửi đi|đăng(?! nhập| ký| xuất)|đăng bài|trả lời';
+  var MAYA_SEND_IDS = 'send|sendbutton|post|reply';
+  var MAYA_SEND_LIKE = 'send|भेजें|भेजो|अनुरोध|அனுப்பு|அனுப்பவும்';
+  var SEND_CONTROLS = 'button,input[type=submit],input[type=image],input[type=button],[role=button]';
+  var SEND_LIKE_RE = new RegExp('^[\\P{L}]*(' + MAYA_SEND_LIKE + ')[\\P{L}]*$', 'iu');
+  var SEND_WORD_RE = new RegExp('^[\\P{L}]*(' + MAYA_SEND_WORDS + ')(?![\\p{L}\\p{M}])', 'iu');
+  var SEND_ID_RE = new RegExp('(^|\\s)(' + MAYA_SEND_IDS + ')(\\s|$)', 'i');
+
   function isSendLikeLabel(s) {
-    return /^\s*(send|भेजें|भेजो|अनुरोध|அனுப்பு|அனுப்பவும்)\s*$/i.test(s || '');
+    s = String(s || '').replace(/^\s+|\s+$/g, '');
+    if (!s) return false;
+    return SEND_LIKE_RE.test(s) || SEND_WORD_RE.test(s) || SEND_ID_RE.test(s);
+  }
+
+  function visibleControlLabel(el) {
+    if (!el) return '';
+    var aria = (el.getAttribute && el.getAttribute('aria-label') || '').replace(/^\s+|\s+$/g, '');
+    var title = (el.getAttribute && el.getAttribute('title') || '').replace(/^\s+|\s+$/g, '');
+    var value = (el.value || '').replace(/^\s+|\s+$/g, '');
+    var alt = (el.getAttribute && el.getAttribute('alt') || '').replace(/^\s+|\s+$/g, '');
+    var text = (el.innerText || el.textContent || '').replace(/^\s+|\s+$/g, '');
+    return aria || title || value || alt || text;
+  }
+
+  function sendLikeControl(el) {
+    if (!el) return false;
+    var parts = [
+      visibleControlLabel(el),
+      el.getAttribute && el.getAttribute('aria-label'),
+      el.getAttribute && el.getAttribute('title'),
+      el.value,
+      el.getAttribute && el.getAttribute('alt'),
+      el.id,
+      label(el)
+    ];
+    for (var i = 0; i < parts.length; i++) {
+      if (isSendLikeLabel(parts[i])) return true;
+    }
+    return false;
+  }
+
+  function isUnlabelledButton(el) {
+    return !visibleControlLabel(el);
   }
 
   function sendLikeIn(root, el) {
-    if (isSendLikeLabel(label(el))) return true;
+    if (sendLikeControl(el)) return true;
     if (!root || !root.querySelectorAll) return false;
-    var bs = root.querySelectorAll('button,input[type=submit],input[type=image],[role=button]');
+    var bs = root.querySelectorAll(SEND_CONTROLS);
     for (var i = 0; i < bs.length; i++) {
-      if (isSendLikeLabel(label(bs[i]))) return true;
+      if (sendLikeControl(bs[i])) return true;
     }
     return false;
+  }
+
+  function cannotTellChat(root) {
+    if (!root || !root.querySelectorAll) return false;
+    var bs = root.querySelectorAll(SEND_CONTROLS);
+    var unlabelled = false, labelled = false;
+    for (var i = 0; i < bs.length; i++) {
+      if (sendLikeControl(bs[i])) return false;
+      if (isUnlabelledButton(bs[i])) unlabelled = true;
+      else labelled = true;
+    }
+    return unlabelled && !labelled;
   }
 
   function isTextComposerField(n) {
@@ -836,10 +907,14 @@
 
   // A composer is a textarea, an editable area, or a named message field. Checkbox, radio, file,
   // button, number, tel, url, password, hidden and date/time inputs never are. An unnamed text
-  // input is one only when it is the only text field and the root's button is Send. Named wins
-  // unnamed in the same area. Search is never a composer. Mail keeps to, subject and body.
+  // input is one only when it is the only text field and the root has a send-like control, or
+  // when that field sits beside an unlabelled icon (cannot tell: ask). Named wins unnamed in
+  // the same area. Search is never a composer. Mail keeps to, subject and body. One strong
+  // composer on the page owns every mail field on the page; more than one keeps only the
+  // fields in this control's form or area.
   function messageFacts(el) {
     var root = composerRoot(el);
+    var pageWide = strongComposerCount() === 1;
     var er = el.getBoundingClientRect();
     var inputs = document.querySelectorAll('input,textarea,[contenteditable=true]');
     var found = [];
@@ -853,12 +928,13 @@
       if (isSearchField(n)) continue;
       var val = fieldValue(n);
       var inRoot = within(n, root);
+      var takeMail = pageWide || inRoot;
       if (isRecipientField(n, blob)) {
-        if (inRoot && val) to = to ? to + ',' + val : val;
+        if (takeMail && val) to = to ? to + ',' + val : val;
         continue;
       }
       if (isSubjectField(blob)) {
-        if (inRoot && val) subject = val;
+        if (takeMail && val) subject = val;
         continue;
       }
       if (isNeverComposer(n)) continue;
@@ -867,7 +943,7 @@
       var strong = isStrongComposer(n, blob);
       if (strong || inRoot || row) {
         found.push({n: n, val: val, named: strong, inRoot: inRoot, row: row, strong: strong});
-        if (strong && inRoot && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
+        if (strong && takeMail && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
       }
     }
     function select(pred) {
@@ -885,7 +961,8 @@
     });
     if (strongPick.length) pick = strongPick;
     else {
-      var only = pick.length === 1 && textFieldCount(root) === 1 && sendLikeIn(root, el);
+      var only = pick.length === 1 && textFieldCount(root) === 1
+        && (sendLikeIn(root, el) || cannotTellChat(root));
       if (!only) pick = [];
     }
     var filled = [];
@@ -910,14 +987,21 @@
     }
     var focusedIsSearch = isSearchField(active);
     var focusedText = '';
-    if (active && active !== document.body && !B.sensitive(active)) {
-      focusedText = fieldValue(active);
+    var focusedMultiline = false;
+    var focusedMailField = false;
+    if (active && active !== document.body) {
+      var atag = (active.tagName || '').toUpperCase();
+      focusedMultiline = atag === 'TEXTAREA' || !!active.isContentEditable;
+      var ablob = fieldBlob(active);
+      focusedMailField = isRecipientField(active, ablob) || isSubjectField(ablob);
+      if (!B.sensitive(active)) focusedText = fieldValue(active);
     }
     return {
       count: count, draft: draft, to: to, subject: subject, body: body,
       mail: !!(to || subject), search: isSearchField(el),
       focusedIsComposer: focusedIsComposer, focusedIsSearch: focusedIsSearch,
-      focusedText: focusedText
+      focusedText: focusedText, focusedMultiline: focusedMultiline,
+      focusedMailField: focusedMailField
     };
   }
 
@@ -989,7 +1073,7 @@
     }
     var bits = fieldBits(el, r);
     var formBits = bits.form, pay = bits.payForm, del = bits.deleteForm;
-    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: formBits, payForm: pay, deleteForm: del, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText};
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: formBits, payForm: pay, deleteForm: del, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText, focusedMultiline: bits.focusedMultiline, focusedMailField: bits.focusedMailField};
   };
 
   // Same facts as focus, without focusing, selecting, or scrolling.
@@ -1003,7 +1087,7 @@
       return {missing: true, replaced: true, label: label(el), role: r || el.tagName.toLowerCase()};
     }
     var bits = fieldBits(el, r);
-    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText};
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText, focusedMultiline: bits.focusedMultiline, focusedMailField: bits.focusedMailField};
   };
 
   function fieldBits(el, r) {
@@ -1013,7 +1097,7 @@
       var fs = form.querySelectorAll('input,select,textarea');
       for (var i = 0; i < fs.length; i++) if (B.sensitive(fs[i]) === 'payment') pay = true;
       if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
-      var bs = form.querySelectorAll('button,input[type=submit],input[type=image],[role=button]');
+      var bs = form.querySelectorAll(SEND_CONTROLS);
       for (var i = 0; i < bs.length; i++) {
         var b = bs[i];
         if (b.tagName === 'BUTTON' && (b.type || 'submit').toLowerCase() !== 'submit') continue;
@@ -1045,7 +1129,8 @@
       search: search || m.search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del,
       value: value, to: to || m.to, subject: m.subject, body: m.body, message: m.draft,
       composerCount: m.count, mail: m.mail, focusedIsComposer: m.focusedIsComposer,
-      focusedIsSearch: m.focusedIsSearch, focusedText: m.focusedText};
+      focusedIsSearch: m.focusedIsSearch, focusedText: m.focusedText,
+      focusedMultiline: m.focusedMultiline, focusedMailField: m.focusedMailField};
   }
 
   // Pick an option of a select by its text or value

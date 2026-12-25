@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Two boxes</title>
+<style>
+html,body { margin:0; font-family:sans-serif; }
+form, .box { padding:8px; margin:8px; border:1px solid #000; }
+.row { padding:4px; }
+</style></head>
+<body>
+<form id="box-a">
+  <input name="to" value="a@x.com" aria-label="To">
+  <input name="subject" value="Sub A" aria-label="Subject">
+  <textarea placeholder="Message">hello A</textarea>
+  <button type="submit" data-maya-target="a" data-maya-control>Send</button>
+</form>
+<div id="box-b">
+  <div class="row"><input name="to" value="b@x.com" aria-label="To"></div>
+  <div class="row"><input name="subject" value="Sub B" aria-label="Subject"></div>
+  <div class="row"><textarea placeholder="Message">hello B</textarea></div>
+  <div class="row"><button type="button" data-maya-target="b">Send</button></div>
+</div>
+</body></html>

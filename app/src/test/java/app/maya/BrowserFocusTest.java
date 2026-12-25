@@ -89,12 +89,14 @@ public class BrowserFocusTest {
         assertTrue("messageFacts names a composer count", js.contains("composerCount"));
         assertTrue("search is never a composer", js.contains("isSearchField"));
         assertTrue("mail keeps subject and body", js.contains("isSubjectField"));
-        assertTrue("mail fields come from the composer root only",
-                js.contains("if (inRoot && val) to = to ? to + ',' + val : val;"));
-        assertTrue("subject is not borrowed from another form",
-                js.contains("if (inRoot && val) subject = val;"));
-        assertTrue("body is not borrowed from another form",
-                js.contains("if (strong && inRoot && val &&"));
+        assertTrue("one strong composer takes mail fields from the page",
+                js.contains("function strongComposerCount") && js.contains("takeMail"));
+        assertTrue("To follows takeMail",
+                js.contains("if (takeMail && val) to = to ? to + ',' + val : val;"));
+        assertTrue("subject follows takeMail",
+                js.contains("if (takeMail && val) subject = val;"));
+        assertTrue("body follows takeMail",
+                js.contains("if (strong && takeMail && val &&"));
         assertFalse("draft is the full normalised text",
                 js.contains("draft = clean(filled[0].val, 300)") || js.contains("draft = clean(val, 300)"));
         assertFalse("focused text is the full normalised text",

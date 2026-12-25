@@ -2,6 +2,7 @@ package app.maya;
 
 import org.junit.Test;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * Enter revalidation and confirm-dialog inherit: both sides of the comparison come from
@@ -156,15 +158,23 @@ public class BrowserEnterTest {
         assertTrue(js.contains("datetime-local|datetime|month|week|time"));
         assertTrue("textarea or named is strong", js.contains("function isStrongComposer"));
         assertTrue("Send is send-like, Submit is not", js.contains("function isSendLikeLabel"));
-        assertTrue(js.contains("send|भेजें|भेजो|अनुरोध|அனுப்பு|அனுப்பவும்"));
+        assertTrue(js.contains("var MAYA_SEND_WORDS"));
+        assertTrue(js.contains("var MAYA_SEND_IDS"));
+        assertTrue(js.contains("var MAYA_SEND_LIKE"));
+        assertTrue("input type=button is a send control", js.contains("input[type=button]"));
         assertTrue("named wins unnamed in the same area", js.contains("strongPick"));
         assertTrue("unnamed text only when it is the only text field",
                 js.contains("textFieldCount(root) === 1") && js.contains("sendLikeIn(root, el)"));
+        assertTrue(js.contains("cannotTellChat(root)"));
         assertTrue("focused field is a composer when it is the pick", js.contains("focusedIsComposer"));
         assertTrue("Enter uses enterIsMessage", tools.contains("SafetyNet.enterIsMessage(webEnter)"));
         assertTrue("click and Enter share webDraftOf", tools.contains("webDraftOf"));
         assertTrue("webDraftOf passes focusedIsComposer into pick",
                 tools.contains("t.optBoolean(\"focusedIsComposer\")"));
+        assertTrue("webDraftOf passes focusedMultiline into pick",
+                tools.contains("t.optBoolean(\"focusedMultiline\")"));
+        assertTrue("webDraftOf passes focusedMailField into pick",
+                tools.contains("t.optBoolean(\"focusedMailField\")"));
     }
 
     @Test
@@ -190,13 +200,19 @@ public class BrowserEnterTest {
                 false, SafetyNet.enterIsMessage(login)));
 
         SafetyNet.WebDraft contact = SafetyNet.WebDraft.pick(1, "Please call me", true, false,
-                "Please call me", "a@example.com", "", "Please call me", true);
+                "Please call me", "a@example.com", "", "Please call me", true, true, false);
         assertEquals("Please call me", contact.quotedOnCard());
         assertEquals(null, contact.cardSentence());
         assertEquals("click Send on a contact form quotes the message", SafetyNet.ChatAsk.CONTACT,
                 SafetyNet.chatAsk(false, false, true, true, true, false, contact.countsAsTyped(),
                         contact.countsAsTyped()));
-        assertFalse("mail Enter is not a message card", SafetyNet.enterIsMessage(contact));
+        assertFalse("mail textarea Enter is not a message card", SafetyNet.enterIsMessage(contact));
+
+        SafetyNet.WebDraft chatMail = SafetyNet.WebDraft.pick(1, "hi there", true, false, "hi there",
+                "news@example.com", "", "hi there", true, false, false);
+        assertTrue("one-line message with an e-mail field still asks", SafetyNet.enterIsMessage(chatMail));
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(chatMail)));
 
         SafetyNet.WebDraft chat = SafetyNet.WebDraft.pick(1, "hi there", true, false, "hi there",
                 "", "", "", false);
@@ -206,6 +222,10 @@ public class BrowserEnterTest {
         assertEquals("unnamed chat click", SafetyNet.ChatAsk.ONCE,
                 SafetyNet.chatAsk(false, false, false, false, true, false, chat.countsAsTyped(),
                         chat.countsAsTyped()));
+
+        SafetyNet.WebDraft sendNow = SafetyNet.WebDraft.pick(1, "hi there", true, false, "hi there",
+                "", "", "", false);
+        assertTrue("Send now is send-like", SafetyNet.enterIsMessage(sendNow));
 
         SafetyNet.WebDraft two = SafetyNet.WebDraft.pick(2, "", true, false, "one",
                 "", "", "", false);
@@ -238,13 +258,18 @@ public class BrowserEnterTest {
         String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
         int facts = js.indexOf("function messageFacts");
         assertTrue(facts >= 0);
-        String body = js.substring(facts, Math.min(js.length(), facts + 6000));
+        String body = js.substring(facts);
         int inRootAt = body.indexOf("var inRoot = within(n, root);");
+        int takeAt = body.indexOf("var takeMail = pageWide || inRoot;");
         int toAt = body.indexOf("if (isRecipientField");
         assertTrue("inRoot is known before To/Cc are collected", inRootAt >= 0 && toAt > inRootAt);
-        assertTrue(body.contains("if (inRoot && val) to = to ? to + ',' + val : val;"));
-        assertTrue(body.contains("if (inRoot && val) subject = val;"));
-        assertTrue(body.contains("if (strong && inRoot && val &&"));
+        assertTrue("takeMail is known before To/Cc are collected", takeAt >= 0 && toAt > takeAt);
+        assertTrue(body.contains("if (takeMail && val) to = to ? to + ',' + val : val;"));
+        assertTrue(body.contains("if (takeMail && val) subject = val;"));
+        assertTrue(body.contains("if (strong && takeMail && val &&"));
+        assertTrue(js.contains("function strongComposerCount"));
+        assertTrue(js.contains("focusedMultiline"));
+        assertTrue(js.contains("focusedMailField"));
 
         SafetyNet.WebDraft a = SafetyNet.WebDraft.pick(1, "hello A", false, false, "",
                 "a@x.com", "Sub A", "hello A", true);
@@ -293,6 +318,102 @@ public class BrowserEnterTest {
     }
 
     @Test
+    public void oneComposerWithoutAFormShowsReceiverAndAChangedReceiverIsRefused() throws Exception {
+        String send = chromeJson("mail-no-form.target.send");
+        SafetyNet.WebDraft draft = draftFromChrome(send);
+        assertEquals("asha@example.com", draft.to);
+        assertEquals("Hello\nSee you at 5", draft.quotedOnCard());
+        assertTrue(draft.mail);
+        assertEquals(null, draft.cardSentence());
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Mail", "https://mail.example/compose",
+                "compose", false);
+        ScreenDecision.Control btn = ScreenDecision.control("Send", "send", "button", false, false, false);
+        ScreenDecision.Bound judged = ScreenDecision.boundWithText(btn, page, "web|Send",
+                "https://mail.example/compose", draft.to, draft.boundText(),
+                "https://mail.example/compose", false, true);
+        ScreenDecision.Bound same = ScreenDecision.boundWithText(btn, page, "web|Send",
+                "https://mail.example/compose", draft.to, draft.boundText(),
+                "https://mail.example/compose", false, true);
+        assertNull(ScreenDecision.refuseIfChanged(judged, same, BrowserTools.PAGE_CHANGED));
+        SafetyNet.WebDraft edited = SafetyNet.WebDraft.pick(1, "See you at 5", false, false, "",
+                "other@example.com", "Hello", "See you at 5", true);
+        ScreenDecision.Bound changed = ScreenDecision.boundWithText(btn, page, "web|Send",
+                "https://mail.example/compose", edited.to, edited.boundText(),
+                "https://mail.example/compose", false, true);
+        assertEquals(BrowserTools.PAGE_CHANGED,
+                ScreenDecision.refuseIfChanged(judged, changed, BrowserTools.PAGE_CHANGED));
+    }
+
+    @Test
+    public void twoComposersNeverShareTextOrReceiver() throws Exception {
+        String aJson = chromeJson("two-composers.target.a");
+        String bJson = chromeJson("two-composers.target.b");
+        SafetyNet.WebDraft a = draftFromChrome(aJson);
+        SafetyNet.WebDraft b = draftFromChrome(bJson);
+        assertEquals("a@x.com", a.to);
+        assertTrue(a.quotedOnCard().contains("hello A"));
+        assertFalse(a.quotedOnCard().contains("hello B"));
+        assertFalse("A's card does not take B's receiver", a.to.contains("b@x.com"));
+        assertEquals("Maya cannot tell what will be sent.", b.cardSentence());
+        assertEquals("", b.quotedOnCard());
+        assertFalse("B's card does not quote A's text", b.boundText().contains("hello A"));
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Mail", "https://mail.example/compose",
+                "compose", false);
+        ScreenDecision.Control send = ScreenDecision.control("Send", "send", "button", false, false, false);
+        ScreenDecision.Bound judgedA = ScreenDecision.boundWithText(send, page, "web|Send",
+                "https://mail.example/compose", a.to, a.boundText(), "https://mail.example/compose", false, true);
+        ScreenDecision.Bound fromB = ScreenDecision.boundWithText(send, page, "web|Send",
+                "https://mail.example/compose",
+                b.to.isEmpty() ? "b@x.com" : b.to,
+                b.quotedOnCard().isEmpty() ? "hello B" : b.boundText(),
+                "https://mail.example/compose", false, true);
+        assertNotNull("A's Send does not bind B's text or receivers",
+                ScreenDecision.refuseIfChanged(judgedA, fromB, BrowserTools.PAGE_CHANGED));
+    }
+
+    @Test
+    public void oneLineMessageWithEmailAsksAndMailTextareaEnterDoesNot() throws Exception {
+        String chatJson = chromeJson("chat-with-email.field.chat");
+        SafetyNet.WebDraft chat = draftFromChrome(chatJson);
+        assertTrue("one-line Type a message with a filled e-mail field", SafetyNet.enterIsMessage(chat));
+        assertEquals("hi there", chat.quotedOnCard());
+        String mailJson = chromeJson("mail-textarea.field.body");
+        SafetyNet.WebDraft mail = draftFromChrome(mailJson);
+        assertFalse("textarea of a mail", SafetyNet.enterIsMessage(mail));
+        assertTrue(mail.mail);
+        assertTrue(mail.quotedOnCard().contains("Please call me"));
+    }
+
+    @Test
+    public void sendWordListsAgreeBetweenGuardScreenDecisionAndBrowserJs() throws Exception {
+        String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
+        String guard = new String(Files.readAllBytes(javaSource("Guard.java")), StandardCharsets.UTF_8);
+        String decision = new String(Files.readAllBytes(javaSource("ScreenDecision.java")), StandardCharsets.UTF_8);
+        assertEquals(javaStringConst(guard, "SEND_WORDS"), jsAssign(js, "MAYA_SEND_WORDS"));
+        assertEquals(javaStringConst(guard, "SEND_ID_WORDS"), jsAssign(js, "MAYA_SEND_IDS"));
+        assertEquals(javaStringConst(decision, "SEND_LIKE_WORDS"), jsAssign(js, "MAYA_SEND_LIKE"));
+        assertTrue("Send now is a send word", Guard.SEND_WORDS.contains("send now"));
+        assertTrue(js.contains("input[type=button]"));
+        assertTrue(js.contains("aria-label"));
+        assertTrue(js.contains("SEND_CONTROLS"));
+    }
+
+    @Test
+    public void unnamedOneLineChatSendLikeAsksAndOrdinaryFormsStaySilent() throws Exception {
+        assertEnterAsks("chat-input-button.field.chat", "input type=button Send");
+        assertEnterAsks("chat-send-now.field.chat", "button type=button Send now");
+        assertEnterAsks("chat-send-hi.field.chat", "Hindi Send");
+        assertEnterAsks("chat-send-ta.field.chat", "Tamil Send");
+        assertEnterAsks("chat-send-id.field.chat", "icon-only send id");
+        assertEnterAsks("chat-icon-unknown.field.chat", "unlabelled icon cannot tell");
+        assertEnterSilent("form-ordinary-enter.field.pin", "pincode");
+        assertEnterSilent("form-ordinary-enter.field.addr", "address");
+        assertEnterSilent("form-ordinary-enter.field.user", "login name");
+        assertEnterSilent("form-ordinary-enter.field.otpphone", "Send OTP beside tel");
+        assertEnterSilent("form-ordinary-enter.field.offers", "Send me offers checkbox");
+    }
+
+    @Test
     public void boundChangeClearsEverySensitiveKind() {
         ScreenDecision.Screen page = ScreenDecision.browserPage("Post", "https://social.example", "", false);
         ScreenDecision.Bound judged = new ScreenDecision.Bound("s|Post", "https://social.example", "Everyone",
@@ -323,5 +444,136 @@ public class BrowserEnterTest {
         p = Paths.get("src/main/assets/browser.js");
         assertTrue("browser.js not found", Files.isRegularFile(p));
         return p;
+    }
+
+    private static Path javaSource(String name) {
+        Path p = Paths.get("app/src/main/java/app/maya/" + name);
+        if (Files.isRegularFile(p)) return p;
+        p = Paths.get("src/main/java/app/maya/" + name);
+        assertTrue(name + " not found", Files.isRegularFile(p));
+        return p;
+    }
+
+    private static String jsAssign(String js, String name) {
+        String needle = "var " + name + " = '";
+        int i = js.indexOf(needle);
+        assertTrue(name + " missing", i >= 0);
+        int start = i + needle.length();
+        int end = js.indexOf("';", start);
+        assertTrue(name + " unclosed", end > start);
+        return js.substring(start, end);
+    }
+
+    private static String javaStringConst(String src, String name) {
+        String needle = "static final String " + name;
+        int i = src.indexOf(needle);
+        assertTrue(name + " missing", i >= 0);
+        int semi = src.indexOf(';', i);
+        assertTrue(name + " unclosed", semi > i);
+        String block = src.substring(i, semi);
+        StringBuilder b = new StringBuilder();
+        int k = 0;
+        while (k < block.length()) {
+            int q = block.indexOf('"', k);
+            if (q < 0) break;
+            int e = q + 1;
+            while (e < block.length()) {
+                char c = block.charAt(e);
+                if (c == '\\' && e + 1 < block.length()) {
+                    b.append(block.charAt(e + 1));
+                    e += 2;
+                    continue;
+                }
+                if (c == '"') break;
+                b.append(c);
+                e++;
+            }
+            k = e + 1;
+        }
+        return b.toString();
+    }
+
+    private static void assertEnterAsks(String name, String why) throws Exception {
+        SafetyNet.WebDraft d = draftFromChrome(chromeJson(name));
+        assertTrue(why, SafetyNet.enterIsMessage(d));
+        assertEquals(why, SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(d)));
+    }
+
+    private static void assertEnterSilent(String name, String why) throws Exception {
+        SafetyNet.WebDraft d = draftFromChrome(chromeJson(name));
+        assertFalse(why, SafetyNet.enterIsMessage(d));
+        assertEquals(why, SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, false, false, false, true, true,
+                false, SafetyNet.enterIsMessage(d)));
+    }
+
+    private static SafetyNet.WebDraft draftFromChrome(String json) {
+        String message = nz(BrowserTools.jsonString(json, "message"));
+        if (message.isEmpty()) message = nz(BrowserTools.jsonString(json, "draft"));
+        String countRaw = BrowserTools.jsonString(json, "composerCount");
+        int count = 0;
+        if (countRaw != null && !countRaw.isEmpty()) {
+            try {
+                count = Integer.parseInt(countRaw.trim());
+            } catch (NumberFormatException ignored) {
+                count = message.isEmpty() ? 0 : 1;
+            }
+        } else if (!message.isEmpty()) {
+            count = 1;
+        }
+        return SafetyNet.WebDraft.pick(count, message,
+                BrowserTools.jsonFlag(json, "focusedIsComposer"),
+                BrowserTools.jsonFlag(json, "focusedIsSearch") || BrowserTools.jsonFlag(json, "search"),
+                nz(BrowserTools.jsonString(json, "focusedText")),
+                nz(BrowserTools.jsonString(json, "to")),
+                nz(BrowserTools.jsonString(json, "subject")),
+                nz(BrowserTools.jsonString(json, "body")),
+                BrowserTools.jsonFlag(json, "mail"),
+                BrowserTools.jsonFlag(json, "focusedMultiline") || BrowserTools.jsonFlag(json, "multiline"),
+                BrowserTools.jsonFlag(json, "focusedMailField"));
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static String chromeJson(String name) throws Exception {
+        File json = new File(outDir(), name + ".json");
+        if (!json.isFile() || json.length() < 2) capture();
+        if (!json.isFile() || json.length() < 2) fail("pageFacts output missing for " + name);
+        String s = new String(Files.readAllBytes(json.toPath()), StandardCharsets.UTF_8).trim();
+        if (s.isEmpty() || (s.charAt(0) != '{' && s.charAt(0) != '[')) {
+            fail("pageFacts output missing for " + name);
+        }
+        return s;
+    }
+
+    private static File outDir() {
+        String env = System.getenv("MAYA_PAGEFACTS_DIR");
+        if (env != null && !env.trim().isEmpty()) return new File(env.trim());
+        Path p = Paths.get("app/build/pagefacts");
+        if (Files.isDirectory(p)) return p.toFile();
+        return new File("app/build/pagefacts");
+    }
+
+    private static void capture() throws Exception {
+        Path script = Paths.get("scripts/pagefacts-chrome.sh");
+        if (!Files.isRegularFile(script)) script = Paths.get("../scripts/pagefacts-chrome.sh");
+        if (!Files.isRegularFile(script)) return;
+        File out = outDir();
+        out.mkdirs();
+        ProcessBuilder pb = new ProcessBuilder("bash", script.toAbsolutePath().toString());
+        pb.environment().put("MAYA_PAGEFACTS_DIR", out.getAbsolutePath());
+        pb.redirectErrorStream(true);
+        Process p = pb.start();
+        byte[] buf = new byte[4096];
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        int n;
+        while ((n = p.getInputStream().read(buf)) > 0) b.write(buf, 0, n);
+        int code = p.waitFor();
+        if (code != 0 && "true".equals(System.getenv("GITHUB_ACTIONS"))) {
+            fail("pageFacts output missing: chrome capture failed: "
+                    + new String(b.toByteArray(), StandardCharsets.UTF_8));
+        }
     }
 }

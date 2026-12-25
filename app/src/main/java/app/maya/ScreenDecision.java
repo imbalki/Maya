@@ -1065,8 +1065,7 @@ final class ScreenDecision {
                 composerUnknown = false;
             } else {
                 picked = null;
-                composerUnknown = composer;
-                decided = composer;
+                composerUnknown = decided;
             }
         }
         String composerText = picked == null || picked.text == null ? "" : picked.text.trim();
@@ -1081,7 +1080,8 @@ final class ScreenDecision {
     private static boolean alreadyBox(List<EditBox> list, EditBox e) {
         for (int i = 0; i < list.size(); i++) {
             EditBox a = list.get(i);
-            if (a.l == e.l && a.t == e.t && a.r == e.r && a.b == e.b) return true;
+            if (a.l == e.l && a.t == e.t && a.r == e.r && a.b == e.b
+                    && a.kind.equals(e.kind) && a.text.equals(e.text)) return true;
         }
         return false;
     }
@@ -2061,9 +2061,10 @@ final class ScreenDecision {
     private static final Pattern AMOUNT_NAME = Pattern.compile(
             "(?iu)(?:amount|रकम|राशि|தொகை)");
 
+    /** Exact send labels on the phone. Mirrored in browser.js as MAYA_SEND_LIKE. */
+    static final String SEND_LIKE_WORDS = "send|भेजें|भेजो|अनुरोध|அனுப்பு|அனுப்பவும்";
     private static final Pattern SEND_LIKE = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:send|भेजें|भेजो|अनुरोध|"
-                    + "அனுப்பு|அனுப்பவும்)[^\\p{L}]*$");
+            "(?iu)^[^\\p{L}]*(?:" + SEND_LIKE_WORDS + ")[^\\p{L}]*$");
 
     private static final Pattern DELETE_WORD = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:delete|erase|"
