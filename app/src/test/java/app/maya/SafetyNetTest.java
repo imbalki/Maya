@@ -319,7 +319,10 @@ public class SafetyNetTest {
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
         assertTrue("a web button with no name counts as Send while words wait",
-                browser.contains("(t.optInt(\"unsent\") > 0 && (t.optBoolean(\"nameless\") || (ApprovalRules.vagueGo(label)"));
+                browser.contains("boolean unclear = t.optInt(\"unsent\") > 0 && (t.optBoolean(\"nameless\") || ApprovalRules.vagueGo(label));")
+                        && browser.contains("boolean sendLike = unclear || Guard.sendsText(label)"));
+        assertTrue("its card says may, not that the words are what goes",
+                browser.contains("R.string.maya_nameless_card : R.string.maya_vague_card"));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));
         assertFalse("browser approve does not spend a stored confirm",
                 browser.contains("SafetyNet.spendStoredApproval"));
