@@ -326,7 +326,7 @@ final class SafetyNet {
     static String cardDraft(ScreenDecision.Screen scr, String focused) {
         WebDraft phone = phoneComposer(scr);
         if (phone.unknown) return WebDraft.CANNOT_TELL;
-        if (phone.countsAsTyped()) return phone.quotedOnCard();
+        if (phone.countsAsTyped() && !phone.unread) return phone.quotedOnCard();
         if (focused != null) {
             String t = focused.trim();
             if (!t.isEmpty()) return t;
