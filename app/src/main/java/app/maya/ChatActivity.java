@@ -1181,7 +1181,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (n == 0) {
             TextView none = text(this, getString(R.string.skills_slash_none), 13, MUTED);
             none.setPaddingRelative(dp(this, 10), dp(this, 8), dp(this, 10), dp(this, 8));
-            none.setOnClickListener(v -> startActivity(new android.content.Intent(this, SkillsActivity.class)));
+            none.setOnClickListener(v -> startActivity(new android.content.Intent(this, MayaSkillsActivity.class)));
             slashList.addView(none, full());
         }
         slashList.setVisibility(View.VISIBLE);
