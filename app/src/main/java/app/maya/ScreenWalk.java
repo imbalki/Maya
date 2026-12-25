@@ -519,7 +519,7 @@ final class ScreenWalk {
      * press, slide or drag what is on the page. It goes only to Android's own kinds of list and page
      * ({@link #passiveScroller}), never to a control that an app drew itself, one with paying, deleting, posting or
      * calling words, a page with "slide to pay" on it, a slider, switch, picker or draggable thing, to Maya's
-     * screens, or to a dialer, call, permission, installer or settings app.
+     * screens, or to a dialer, call, permission, installer or security app ({@link #noScrollCommand}).
      */
     static ScrollPlan scrollPlan(N start, String dir, int screenW, int screenH) {
         boolean vertical = "down".equals(dir) || "up".equals(dir);
@@ -532,7 +532,7 @@ final class ScreenWalk {
         int depth = 0;
         for (N n = start; n != null; n = n.parent()) {
             if (++depth > ScreenDecision.MAX_DEPTH + 20) return null;
-            if (isMaya(n) || noScrollCommand(n.pkg()) || pickerLike(n)) return null;
+            if (isMaya(n) || noScrollCommand(n.pkg(), vertical) || pickerLike(n)) return null;
             if (webPage(n) && !n.scrollable() && n.scrolls() == 0) fits = n;
             if (n.scrollable() || n.scrolls() != 0) other = true;
             if (!scrollsLikeAPage(n, vertical, screenW, screenH)) continue;
@@ -561,9 +561,13 @@ final class ScreenWalk {
         return ended == null ? null : new ScrollPlan(ended, 0, true);
     }
 
-    /** Dialer, call, permission, installer and settings screens keep the finger gesture and its full gate. */
-    private static boolean noScrollCommand(String pkg) {
+    /**
+     * Dialer, call, permission, installer and security screens keep the finger gesture and its full gate. Android's
+     * own Settings lists do go up and down with the command: it can't press a switch, and a finger there always asks.
+     */
+    private static boolean noScrollCommand(String pkg, boolean vertical) {
         if (pkg == null || pkg.trim().isEmpty()) return false;
+        if (vertical && "com.android.settings".equals(pkg)) return false;
         return SendRules.dialer(pkg) || SafetyNet.decisionApp(pkg) || SafetyNet.settingsApp(pkg);
     }
 
@@ -676,6 +680,84 @@ final class ScreenWalk {
             }
         }
         return found == 1 && here;
+    }
+
+    private static final java.util.regex.Pattern NO_NAME = java.util.regex.Pattern.compile(
+            "(?iu)^(?:button|image|img|icon|graphic|picture|null|undefined|unlabell?ed.*)$");
+    private static final String KNOWN_SIGNS = "\u00d7\u2715\u2716\u2717\u2a2f\u274c\u2190\u2039\u22ee";
+
+    /** These words tell what a control is: a letter or digit that isn't just "button", or a cross, back or dots sign. */
+    static boolean tellsWhat(String words) {
+        String t = words == null ? "" : words.trim();
+        if (t.isEmpty() || NO_NAME.matcher(t).matches()) return false;
+        if (t.codePointCount(0, t.length()) == 1 && KNOWN_SIGNS.contains(t)) return true;
+        return t.codePoints().anyMatch(Character::isLetterOrDigit);
+    }
+
+    /** Its own words, or those lying on a button. A web page's words are its title: they name no spot on it. */
+    private static boolean named(N n) {
+        if (webPage(n)) return false;
+        if (tellsWhat(n.words()) || tellsWhat(n.desc())) return true;
+        if (!n.clickable()) return false;
+        for (int i = 0; i < Math.min(n.childCount(), 6); i++) {
+            N c = n.child(i);
+            if (c != null && (tellsWhat(c.words()) || tellsWhat(c.desc()))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Nothing on the control, inside it, or on the button it is part of says what it does. A name further out
+     * (a "Reply" panel around a picture button) is not the button's own and doesn't count.
+     */
+    static boolean nameless(N n) {
+        if (n == null || n.editable()) return false;
+        if (named(n)) return false;
+        N p = n;
+        for (int i = 0; i < 3 && p != null && !p.clickable(); i++) p = p.parent();
+        return p == null || !p.clickable() || !named(p);
+    }
+
+    /**
+     * What the finger would press has no name: the thing aimed at, or a nameless button lying on it at that spot.
+     */
+    static boolean namelessPress(N target, N hit) {
+        if (hit != null && hit.editable()) return false;
+        if (nameless(target)) return hit == null || nameless(hit);
+        return hit != null && hit.clickable() && nameless(hit);
+    }
+
+    /**
+     * Some box on the screen holds words that a button could send or post ({@link SafetyNet#enterMayPost}). Where
+     * the box is doesn't matter: a Post button can be beside, below or far from it. A screen that can't be read to
+     * the end may hold one too, so that is a yes.
+     */
+    static boolean unsentWords(List<Win> windows, long deadlineNs) {
+        if (windows == null || windows.isEmpty()) return true;
+        int seen = 0;
+        for (Win win : windows) {
+            if (win == null || win.type != ScreenDecision.WIN_APPLICATION) continue;
+            if (win.root == null) return true;
+            if (isMaya(win.root)) continue;
+            List<N> todo = new ArrayList<>();
+            todo.add(win.root);
+            while (!todo.isEmpty()) {
+                if (++seen > ScreenDecision.MAX_VISIT || System.nanoTime() - deadlineNs > 0) return true;
+                N n = todo.remove(todo.size() - 1);
+                if (!n.visible()) continue;
+                if (n.editable()) {
+                    String t = n.words() == null ? "" : n.words().trim();
+                    String hint = n.hint() == null ? "" : n.hint().trim();
+                    if (!t.equals(hint) && SafetyNet.enterMayPost(t, n.desc(), n.viewId(), hint, n.inputType())) return true;
+                }
+                for (int i = 0; i < n.childCount(); i++) {
+                    N c = n.child(i);
+                    if (c == null) return true;
+                    todo.add(c);
+                }
+            }
+        }
+        return false;
     }
 
     static boolean isSliderLike(N n) {

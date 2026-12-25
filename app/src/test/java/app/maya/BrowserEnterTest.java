@@ -515,6 +515,27 @@ public class BrowserEnterTest {
         return b.toString();
     }
 
+    /** QA round 2, P2: the same picture button in Maya's own browser. Facts from the real page script in Chrome. */
+    @Test
+    public void aWebPictureButtonAsksWhereverItIsWhileWordsWait() throws Exception {
+        for (String name : new String[]{"post-picture.target.below", "post-picture.target.far",
+                "post-picture.target.guessed", "post-picture.target.arrow", "post-picture-shadow.target.pic"}) {
+            String json = chromeJson(name);
+            assertTrue(name, BrowserTools.jsonFlag(json, "nameless"));
+            assertEquals(name, "1", BrowserTools.jsonRaw(json, "unsent").trim());
+            assertEquals(name, "hello test", BrowserTools.jsonString(json, "unsentText"));
+        }
+        for (String name : new String[]{"post-picture.target.word", "post-picture.target.cross", "post-picture.target.alt"}) {
+            assertFalse(name, BrowserTools.jsonFlag(chromeJson(name), "nameless"));
+        }
+        String quiet = chromeJson("post-picture-empty.target.pic");
+        assertTrue(BrowserTools.jsonFlag(quiet, "nameless"));
+        assertEquals("empty, search and hidden boxes hold nothing to send", "0", BrowserTools.jsonRaw(quiet, "unsent").trim());
+        String card = chromeJson("post-picture-card.target.pic");
+        assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
+        assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));
+    }
+
     private static void assertEnterAsks(String name, String why) throws Exception {
         SafetyNet.WebDraft d = draftFromChrome(chromeJson(name));
         assertTrue(why, SafetyNet.enterIsMessage(d));

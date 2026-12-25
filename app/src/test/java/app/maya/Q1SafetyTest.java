@@ -138,11 +138,101 @@ public class Q1SafetyTest {
     public void dialerPermissionInstallerSettingsAndMayaKeepTheFingerAndItsGate() {
         for (String pkg : new String[]{"app.maya", "com.android.dialer", "com.android.incallui",
                 "com.android.server.telecom", "com.google.android.permissioncontroller",
-                "com.google.android.packageinstaller", "com.android.settings"}) {
+                "com.google.android.packageinstaller", "com.samsung.android.lool.security"}) {
             ScreenWalk.Tree list = ScreenWalk.Tree.list(0, 80, W, H).offers(63);
             win(list, pkg);
             assertNull(pkg, ScreenWalk.scrollPlan(list, "down", W, H));
         }
+    }
+
+    @Test
+    public void androidSettingsListsGoUpAndDownWithTheCommandOnly() {
+        ScreenWalk.Tree list = ScreenWalk.Tree.list(0, 80, W, H, ScreenWalk.Tree.toggle("Wi-Fi", 40, 300, 1040, 400)).offers(63);
+        win(list, "com.android.settings");
+        assertPlan(list, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(list, "down", W, H));
+        assertPlan(list, ScreenWalk.UP, false, ScreenWalk.scrollPlan(list, "up", W, H));
+        assertNull("sideways may drag something", ScreenWalk.scrollPlan(list, "right", W, H));
+        assertTrue("a switch there still asks", SafetyNet.floor("com.android.settings", true, false, false));
+    }
+
+    private static ScreenWalk.Tree press(String words, String desc, int l, int t, int r, int b, ScreenWalk.Tree... in) {
+        return new ScreenWalk.Tree(words, desc, "", "", "", "", "android.widget.Button", l, t, r, b,
+                true, false, false, true, false).add(in);
+    }
+
+    /** QA round 2, P2: a picture button under the box posted "hello test" with no card. */
+    @Test
+    public void aPictureButtonWithNoNameAsksWhereverItIsWhileWordsWait() {
+        long soon = System.nanoTime() + 60_000_000_000L;
+        ScreenWalk.Tree box = ScreenWalk.Tree.edit("hello test", "t", "What's happening?", "", 16, 800, 1040, 1080);
+        ScreenWalk.Tree svg = ScreenWalk.Tree.group(330, 1184, 354, 1208);
+        ScreenWalk.Tree pic = press("", "", 290, 1150, 394, 1240, svg);
+        ScreenWalk.Tree bar = ScreenWalk.Tree.edit("localhost", "com.android.chrome:id/url_bar",
+                "Search or type web address", "uri", 100, 90, 900, 160);
+        ScreenWalk.Tree page = ScreenWalk.Tree.group(0, 0, W, H, bar, ScreenWalk.Tree.webView(0, 200, W, H)
+                .add(ScreenWalk.Tree.text("Everyone can see your posts.", 16, 400, 1000, 440), box,
+                        press("Post", "", 16, 1150, 264, 1240), pic));
+        List<ScreenWalk.Win> one = Collections.singletonList(win(page, "com.android.chrome"));
+        assertTrue(ScreenWalk.namelessPress(pic, null));
+        assertTrue("the drawing on it", ScreenWalk.namelessPress(pic, svg));
+        assertTrue("aimed by coordinates", ScreenWalk.namelessPress(svg, svg));
+        assertTrue(ScreenWalk.unsentWords(one, soon));
+        for (int[] at : new int[][]{{900, 1700}, {16, 300}, {500, 900}}) { // far below, above, on the box
+            assertTrue(ScreenWalk.namelessPress(press("", "", at[0], at[1], at[0] + 100, at[1] + 90), null));
+        }
+        assertTrue("a panel's name is not the button's",
+                ScreenWalk.nameless((new ScreenWalk.Tree("", "Reply to Asha", "", "", "", "", "android.view.View",
+                        0, 700, W, 1300, false, false, false, true, false).add(press("", "", 290, 1150, 394, 1240))).child(0)));
+        ScreenWalk.Tree empty = ScreenWalk.Tree.group(0, 0, W, H, new ScreenWalk.Tree(bar),
+                ScreenWalk.Tree.edit("", "t", "What's happening?", "", 16, 800, 1040, 1080),
+                ScreenWalk.Tree.edit("What's happening?", "t", "What's happening?", "", 16, 800, 1040, 1080),
+                ScreenWalk.Tree.edit("trains", "", "Search", "text", 16, 1200, 1040, 1280));
+        assertFalse("nothing written: no card",
+                ScreenWalk.unsentWords(Collections.singletonList(win(empty, "com.android.chrome")), soon));
+        assertTrue("could not be read to the end", ScreenWalk.unsentWords(one, System.nanoTime() - 1));
+        assertTrue(ScreenWalk.unsentWords(null, soon));
+        assertTrue(ScreenWalk.unsentWords(Collections.<ScreenWalk.Win>emptyList(), soon));
+        assertTrue("a window with nothing to read", ScreenWalk.unsentWords(Collections.singletonList(new ScreenWalk.Win(
+                ScreenDecision.WIN_APPLICATION, 2, "com.x", null, 0, 0, W, H, true, true)), soon));
+    }
+
+    @Test
+    public void whatCountsAsAName() {
+        for (String s : new String[]{"Post", "\u092d\u0947\u091c\u0947\u0902", "OK", "\u00d7", "\u2190", "3"}) {
+            assertTrue(s, ScreenWalk.tellsWhat(s));
+            assertFalse(s, ScreenWalk.nameless(press(s, "", 0, 0, 90, 90)));
+            assertFalse(s, ScreenWalk.nameless(press("", s, 0, 0, 90, 90)));
+            assertFalse(s, ScreenWalk.nameless(press("", "", 0, 0, 90, 90, ScreenWalk.Tree.text(s, 0, 0, 50, 50))));
+        }
+        for (String s : new String[]{null, "", "  ", "\u27a4", "\u2191", "\ue163", "button", "Unlabelled button", "image", "..."}) {
+            assertTrue(String.valueOf(s), ScreenWalk.nameless(press(s, s, 0, 0, 90, 90)));
+        }
+        assertFalse("a box to write in", ScreenWalk.nameless(ScreenWalk.Tree.edit("", "", "", "text", 0, 0, 90, 90)));
+        ScreenWalk.Tree page = ScreenWalk.Tree.webView(0, 0, W, H);
+        ScreenWalk.Tree titled = new ScreenWalk.Tree("Test Social", "", "", "", "", "android.webkit.WebView", 0, 0, W, H,
+                false, false, false, true, false);
+        assertTrue(ScreenWalk.nameless(page));
+        assertTrue("a page's title names no spot on it", ScreenWalk.nameless(titled));
+        ScreenWalk.Tree row = press("Asha", "", 0, 0, W, 200);
+        assertTrue("a nameless button lying on a named row", ScreenWalk.namelessPress(row, press("", "", 900, 50, 990, 140)));
+        assertFalse("the row's own picture", ScreenWalk.namelessPress(row, ScreenWalk.Tree.group(10, 10, 90, 90)));
+        assertTrue(ApprovalRules.harmlessId("com.x:id/btn_back"));
+        assertTrue(ApprovalRules.harmlessId("com.x:id/emoji"));
+        for (String id : new String[]{"", null, "com.x:id/fab", "com.x:id/compose_send", "com.x:id/post_image", "com.x:id/menu_submit"}) {
+            assertFalse(String.valueOf(id), ApprovalRules.harmlessId(id));
+        }
+    }
+
+    @Test
+    public void aWebButtonWithNoNameUsesTheWordsAnywhereOnThePage() {
+        SafetyNet.WebDraft none = SafetyNet.WebDraft.NONE;
+        assertEquals("hello test", SafetyNet.namelessDraft(none, true, 1, "hello test").quotedOnCard());
+        assertTrue(SafetyNet.namelessDraft(none, true, 2, "").unknown);
+        assertTrue("words that must not be shown", SafetyNet.namelessDraft(none, true, 1, "").unread);
+        assertFalse(SafetyNet.namelessDraft(none, false, 1, "hello test").countsAsTyped());
+        assertFalse(SafetyNet.namelessDraft(none, true, 0, "").countsAsTyped());
+        SafetyNet.WebDraft own = SafetyNet.WebDraft.pick(1, "mine", false, false, "", "", "", "", false);
+        assertEquals("mine", SafetyNet.namelessDraft(own, true, 2, "").quotedOnCard());
     }
 
     @Test

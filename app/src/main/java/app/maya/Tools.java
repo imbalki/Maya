@@ -2918,6 +2918,17 @@ final class Tools {
         return r == null ? "" : r;
     }
 
+    /** One-shot card for a button with no name while words wait on the screen: the words, no Always. */
+    private String namelessCard(String draft) throws InterruptedException {
+        MayaCards.next(MayaCards.Action.MESSAGE);
+        final String shown = draft == null || draft.trim().isEmpty() ? SafetyNet.WebDraft.CANNOT_READ : draft;
+        boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(shown) || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
+        final String line = svc.getString(R.string.maya_nameless_card);
+        String r = guardAction("Tap a button with no name", in -> status ? line + " " + shown : line,
+                status ? "" : shown, true, false, false);
+        return r == null ? "" : r;
+    }
+
     private String chatOnceLine(String who) {
         if (who == null || who.trim().isEmpty() || SendRules.vague(who)) {
             return svc.getString(R.string.maya_chat_card);
@@ -3370,7 +3381,8 @@ final class Tools {
         if (stopNow() || svc.paused()) return "Scroll was cancelled.";
         if (!list.performAction(scrollAction(plan.action))) return null;
         Thread.sleep(400);
-        return scrolled(dir, afterAction(before, 500));
+        // (a browser glides, and tells what is on the screen only once it has stopped)
+        return scrolled(dir, afterAction(before, 1500));
     }
 
     private static boolean inAppWindow(AccessibilityNodeInfo n) {
@@ -4476,13 +4488,16 @@ final class Tools {
             }
         }
         // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
-        if (payOut == ScreenDecision.Outcome.NAV) return null;
+        // A button with no name may send or post what is written on the screen, wherever the button is
+        boolean nameless = !enter && !SafetyNet.mayaApp(pkg) && namelessMaySend(target, hit);
+        if (payOut == ScreenDecision.Outcome.NAV && !nameless) return null;
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
                 target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
+        if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(composerCardDraft(scr, target));
         // Enter in a filled box that nothing names as something else may send a chat message: it asks
         if (enter && kind == ApprovalRules.Kind.OTHER && !lookingUp && !SafetyNet.mayaApp(pkg)
                 && ch != SendRules.Channel.MAIL && SafetyNet.enterMayPost(fieldText(target), descOf(target), viewId,
@@ -4785,6 +4800,18 @@ final class Tools {
             if (ApprovalRules.checkoutContext(cur.getViewIdResourceName(), title)) return true;
         }
         return false;
+    }
+
+    /** Nothing says what this press does, and there are words on the screen that it could send or post. */
+    private boolean namelessMaySend(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
+        A11yN t = new A11yN(target), h = hit == null || hit == target ? null : new A11yN(hit);
+        if (!ScreenWalk.namelessPress(t, h)) return false;
+        AccessibilityNodeInfo pressed = h == null ? target : hit;
+        if (!inWeb(pressed) && (ApprovalRules.harmlessId(pressed.getViewIdResourceName())
+                || (h != null && ScreenWalk.nameless(t) && ApprovalRules.harmlessId(target.getViewIdResourceName())))) {
+            return false;
+        }
+        return ScreenWalk.unsentWords(wrapWindows(windows()), System.nanoTime() + ScreenDecision.READ_BUDGET_NS);
     }
 
     /** True if the target/hit sits beside a non-empty, non-hint editable message box in the current app window. */

@@ -709,7 +709,9 @@
       if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
     }
     var m = messageFacts(el);
+    var words = unsentWords();
     return {
+      nameless: nameless(el), unsent: words.length, unsentText: words.length === 1 ? words[0] : '',
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
@@ -828,6 +830,56 @@
       if (isSendLikeLabel(parts[i])) return true;
     }
     return false;
+  }
+
+  function tellsWhat(s) {
+    var t = (s || '').trim();
+    if (!t || /^(button|image|img|icon|graphic|picture|null|undefined|unlabell?ed.*)$/i.test(t)) return false;
+    return /^[×✕✖✗⨯❌←‹⋮]$/.test(t) || /[\p{L}\p{N}]/u.test(t);
+  }
+
+  // Nothing people can see or hear says what this does. A class, id or name that Maya guesses from doesn't count:
+  // the page's author chose it, and nobody reads it.
+  function nameless(el) {
+    var tag = (el.tagName || '').toUpperCase(), field = /^(TEXTAREA|SELECT)$/.test(tag) || el.isContentEditable;
+    var press = tag === 'INPUT' && /^(submit|button|reset|image)$/i.test(el.type);
+    if (field || (tag === 'INPUT' && !press)) return false;
+    var parts = [el.getAttribute('aria-label'), labelled(el), el.getAttribute('title'), el.getAttribute('alt'),
+      press ? el.value : el.innerText];
+    if (el.labels && el.labels.length) parts.push(el.labels[0].innerText);
+    Array.prototype.slice.call(el.querySelectorAll('img[alt],[aria-label],[title],svg title'), 0, 12).forEach(function (e) {
+      parts.push(e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent);
+    });
+    return !parts.some(tellsWhat);
+  }
+
+  function mayHoldAPost(n) {
+    if (!shown(n) || !n.getClientRects().length) return false;
+    if (n.tagName === 'INPUT') return isTextComposerField(n);
+    var blob = fieldBlob(n);
+    if (isNamedComposer(blob)) return true;
+    return !(n.getAttribute('role') === 'searchbox' || /search/.test(blob) || (n.getAttribute('name') || '') === 'q');
+  }
+
+  // The words waiting in the page's own writing boxes, inside web components and same-site frames too
+  function unsentWords() {
+    var out = [];
+    (function deep(root) {
+      if (!root || !root.querySelectorAll) return;
+      Array.prototype.forEach.call(root.querySelectorAll('*'), function (n) {
+        if (n.shadowRoot) deep(n.shadowRoot);
+        if (n.tagName === 'IFRAME') {
+          try { deep(n.contentDocument); } catch (e) {}
+        }
+        if (n.isContentEditable && n.parentElement && n.parentElement.isContentEditable) return;
+        if (!/^(INPUT|TEXTAREA)$/.test(n.tagName) && !n.isContentEditable) return;
+        if (!mayHoldAPost(n)) return;
+        var v = fieldValue(n);
+        // a box about a card or a code may still be a chat: it counts, its words are never shown
+        if (v) out.push(B.sensitive(n) ? '' : v);
+      });
+    })(document);
+    return out;
   }
 
   function isUnlabelledButton(el) {

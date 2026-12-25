@@ -303,6 +303,15 @@ final class SafetyNet {
     }
 
     /**
+     * A web button with no name may send any words on the page, not only those in its own form: with no readable
+     * composer of its own, the page's one filled box is the draft, and several are {@link WebDraft#CANNOT_TELL}.
+     */
+    static WebDraft namelessDraft(WebDraft own, boolean nameless, int unsent, String unsentText) {
+        if (!nameless || unsent <= 0 || (own != null && own.countsAsTyped() && !own.unread)) return own;
+        return WebDraft.pick(unsent, unsent == 1 ? unsentText : "", false, false, "", "", "", "", false);
+    }
+
+    /**
      * Phone one-shot card, bound copy and Enter check: the composer the walk decided on
      * (named or inferred), not the focused field.
      */

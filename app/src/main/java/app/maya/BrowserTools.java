@@ -265,7 +265,9 @@ final class BrowserTools {
         SafetyNet.WebDraft web = webDraftOf(t);
         String draft = web.quotedOnCard();
         String to = web.to;
-        boolean sendLike = Guard.sendsText(label) || ScreenDecision.isSendLike(
+        // a button with no name may send or post what is written, wherever it is on the page
+        boolean sendLike = (t.optBoolean("nameless") && t.optInt("unsent") > 0)
+                || Guard.sendsText(label) || ScreenDecision.isSendLike(
                 ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false));
         boolean typed = web.countsAsTyped();
         boolean mail = web.mail || !to.isEmpty();
@@ -852,7 +854,7 @@ final class BrowserTools {
         return unescapeJson(v.substring(1, v.length() - 1));
     }
 
-    private static String jsonRaw(String json, String name) {
+    static String jsonRaw(String json, String name) {
         int k = indexOfJsonKey(json, name);
         if (k < 0) return null;
         int colon = json.indexOf(':', k);
@@ -1017,7 +1019,7 @@ final class BrowserTools {
         if (t == null) return SafetyNet.WebDraft.NONE;
         String message = t.optString("message", "");
         int count = t.has("composerCount") ? t.optInt("composerCount") : (message.isEmpty() ? 0 : 1);
-        return SafetyNet.WebDraft.pick(count, message,
+        SafetyNet.WebDraft own = SafetyNet.WebDraft.pick(count, message,
                 t.optBoolean("focusedIsComposer"),
                 t.optBoolean("focusedIsSearch") || t.optBoolean("search"),
                 t.optString("focusedText", ""), t.optString("to", ""),
@@ -1025,6 +1027,7 @@ final class BrowserTools {
                 t.optBoolean("mail"),
                 t.optBoolean("focusedMultiline") || t.optBoolean("multiline"),
                 t.optBoolean("focusedMailField"));
+        return SafetyNet.namelessDraft(own, t.optBoolean("nameless"), t.optInt("unsent"), t.optString("unsentText", ""));
     }
 
     static ScreenDecision.Bound boundFromFieldRead(FieldRead read, ScreenDecision.Screen page, String pageUrl,

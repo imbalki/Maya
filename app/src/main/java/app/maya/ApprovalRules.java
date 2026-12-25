@@ -299,6 +299,14 @@ final class ApprovalRules {
         return true;
     }
 
+    private static final java.util.regex.Pattern SENDING_ID = java.util.regex.Pattern.compile(
+            "(?i)send|submit|post|publish|share|tweet|reply|comment|upload|done|confirm|next|(?:^|[_.:/-])go(?:$|[_.:/-])");
+
+    /** An app's own id says a wordless control only moves around or helps writing. Never for a web page's ids. */
+    static boolean harmlessId(String viewId) {
+        return (matchesId(SAFE_NAV_ID, viewId) || matchesId(SAFE_COMPOSER_ID, viewId)) && !matchesId(SENDING_ID, viewId);
+    }
+
     private static boolean hasAmbiguousMoneyLabel(List<String> labels) {
         if (labels == null) return false;
         for (String l : labels) {
