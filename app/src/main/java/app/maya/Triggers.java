@@ -334,10 +334,30 @@ final class Triggers implements ChatHub.Listener {
             ChatHub hub = ChatHub.get(app);
             for (Job j : new ArrayList<>(active.values())) {
                 Sessions.Session s = hub.sessions.find(j.chat);
-                if (s == null || !s.running) finished(j, s);
+                if (s == null) {
+                    finished(j, null);
+                    continue;
+                }
+                // (its run, or a check for a send that waits: its wake lock is held until it has really ended)
+                FreeModels.Busy.End end = hub.jobEnd(s, FreeModels.SendGate.SenderKind.RULE);
+                if (end == FreeModels.Busy.End.NOT_OVER) continue;
+                if (end == FreeModels.Busy.End.FAILED) { // it never began: failed with why, never "done"
+                    failed(j, hub.takeGateFailure(s.id, FreeModels.SendGate.SenderKind.RULE));
+                    continue;
+                }
+                finished(j, s);
             }
         }
         pump();
+    }
+
+    /** Its check failed, or its send was refused: it never began. Its owner hears that, with why, and nothing else. */
+    private void failed(Job j, String why) {
+        active.remove(j.chat);
+        Guard.forget(j.chat);
+        if (active.isEmpty()) releaseWake();
+        approvalDone(app, j.chat);
+        log(j, "error", why == null ? "" : why);
     }
 
     @Override

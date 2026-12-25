@@ -11,6 +11,7 @@
 #   maya-run <token> delete <session> [forget]   remove that session's folder (forget: and its agents' own records)
 #   maya-run <token> prune <id,id,...>    remove the folders of chats not in the list
 #   maya-run <token> ping                 answer the app's setup check
+#   maya-run <token> ping-opencode [req]  quick OpenCode-only model check for free AI
 #   maya-run <token> procs                list running Claude Code / Codex / OpenCode / Antigravity / Grok / Copilot / Pi /
 #                                          Mistral Vibe / Muse Code / Hermes processes (maya_procs)
 #   maya-run <token> kill <pid>           stop a running Claude Code / Codex process and its children
@@ -20,7 +21,7 @@
 #   maya-run <token> transcript <claude|codex> <file>   last messages of a session (maya_transcript)
 #   maya-run <token> adopt <session> <claude|codex> <agent-session-id>  continue that session as a Maya chat
 # Every event sent to the bubble carries "maya_session" so the app can route it.
-HELPER_VERSION=67
+HELPER_VERSION=68
 set -u
 export PATH=$HOME/.local/bin:$HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # The claude launcher sets BUN_OPTIONS with a path relative to its folder; never inherit a stale one.
@@ -30,6 +31,9 @@ W=$D/work
 mkdir -p "$W" "$D/sessions"
 TOKEN=${1:-}
 CMD=${2:-}
+# the id of the ping this one answers (see the app's Models): it comes back in maya_pong, so a pong can only
+# be taken for the request it answers; an older helper without this argument sends none
+REQ=${3:-}
 URL=http://127.0.0.1:8765
 
 post() { # post one JSON event to the bubble
@@ -44,6 +48,64 @@ npm_settled() { [ ! -x "$HOME/bin/maya-update" ] || MAYA_UPDATE_WAIT=${2:-0} "$H
 valid_sid() { [[ "$1" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; }
 # OpenCode 2 (npm @opencode/cli) rather than 1.x (opencode-ai)? 2 needs --standalone, or it leaves a background service
 oc2() { [[ "$(readlink -f "$(command -v opencode)" 2>/dev/null)" == */@opencode/cli/* ]]; }
+# Monotonic sequence number for OpenCode model queries so an older full ping never overwrites a newer quick check.
+opencode_models_seq() {
+  local s=0
+  if have flock; then
+    (
+      flock -x 9
+      s=$(cat "$D/opencode-models.seq" 2>/dev/null || echo 0)
+      [[ "$s" =~ ^[0-9]+$ ]] || s=0
+      s=$((s + 1))
+      printf '%s\n' "$s" > "$D/opencode-models.seq"
+      printf '%s\n' "$s"
+    ) 9>"$D/opencode-models.lock"
+  else
+    date +%s
+  fi
+}
+# Shared OpenCode model query used by both `ping` and `ping-opencode`.
+# Sets: oc_ok (true|false), oc_updating (true|false), oc_seq (number), om (JSON array).
+# Uses a unique temp file per invocation so concurrent runs never collide, and only moves it
+# into $D/opencode-models when no newer query has already written that file.
+opencode_models_query() {
+  local tmo="${1:-30}" tmp last_seq
+  [ -n "${MAYA_TEST_EVENTS:-}" ] && [ -n "${MAYA_TEST_OPENCODE_TIMEOUT:-}" ] && tmo="$MAYA_TEST_OPENCODE_TIMEOUT"
+  oc_ok=false
+  oc_updating=false
+  oc_seq=0
+  om="[]"
+  have opencode || return 0
+  if ! npm_settled opencode; then
+    oc_updating=true
+    return 0
+  fi
+  oc_seq=$(opencode_models_seq)
+  [[ "$oc_seq" =~ ^[0-9]+$ ]] || oc_seq=0
+  tmp="$D/opencode-models.new.$$.$RANDOM"
+  if timeout "$tmo" opencode models $(oc2 && echo --standalone) >"$tmp" 2>/dev/null; then
+    om=$(jq -Rsc 'split("\n") | map(select(test("^[A-Za-z0-9._-]+/\\S+$"))) | map([., (split("/") | .[1:] | join("/"))])' "$tmp" 2>/dev/null)
+    [ -n "$om" ] || om="[]"
+    oc_ok=true
+    if have flock; then
+      (
+        flock -x 9
+        last_seq=$(cat "$D/opencode-models.written" 2>/dev/null || echo 0)
+        [[ "$last_seq" =~ ^[0-9]+$ ]] || last_seq=0
+        if [ "$oc_seq" -ge "$last_seq" ]; then
+          mv -f "$tmp" "$D/opencode-models"
+          printf '%s\n' "$oc_seq" > "$D/opencode-models.written"
+        else
+          rm -f "$tmp"
+        fi
+      ) 9>"$D/opencode-models.lock"
+    else
+      mv -f "$tmp" "$D/opencode-models"
+    fi
+  else
+    rm -f "$tmp"
+  fi
+}
 # Copilot as Maya installs it (see run_copilot); npm's own copilot command doesn't run here
 COPILOT=$HOME/.local/bin/copilot
 # Signed in = its own saved login (plaintext in ~/.copilot/config.json, as Maya's Linux has no keychain), or the
@@ -245,6 +307,13 @@ chat_agent() {
 }
 
 case "$CMD" in
+  ping-opencode) # quick OpenCode-only check for free AI (runs within the app's 35 s deadline)
+    opencode_models_query 28
+    jq -cn --argjson om "${om:-[]}" --argjson oc_ok "${oc_ok:-false}" \
+      --argjson oc_updating "${oc_updating:-false}" --argjson oc_seq "${oc_seq:-0}" \
+      --arg req "${REQ:-}" \
+      '{type:"maya_opencode_pong",req:$req,opencode_models:$om,opencode_models_ok:$oc_ok,opencode_updating:$oc_updating,opencode_models_seq:$oc_seq}' | post
+    exit 0 ;;
   ping) # setup check: proves RUN_COMMAND, the helper and the callback all work
     agents=$({ have claude && echo claude; have codex && echo codex; have opencode && echo opencode; have agy && echo agy
       have grok && echo grok; [ -x "$COPILOT" ] && echo copilot; have pi && echo pi; [ -x "$VIBE" ] && echo vibe
@@ -275,11 +344,8 @@ case "$CMD" in
     lm=$(jq -c '.l' "$D/claude-models" 2>/dev/null)
     ld=$(jq -r '.d' "$D/claude-models" 2>/dev/null)
     cm=$(jq -c '[.models[] | select(.visibility == "list") | [.slug, .display_name, ([.supported_reasoning_levels[]?.effort] | join(","))]]' "$HOME/.codex/models_cache.json" 2>/dev/null)
-    # OpenCode's model list (a second or two; a background refresh got killed when the helper exited, so the list
-    # never updated and new free models didn't show). On failure the last good list is kept.
-    # (not while it is being updated: the same for Copilot's and Pi's below)
-    have opencode && npm_settled opencode && timeout 30 opencode models $(oc2 && echo --standalone) >"$D/opencode-models.new" 2>/dev/null \
-      && [ -s "$D/opencode-models.new" ] && mv "$D/opencode-models.new" "$D/opencode-models"
+    # OpenCode's model list via the shared query helper (also used by ping-opencode).
+    opencode_models_query 30
     # Antigravity's models ("id<TAB>name" lines; the list depends on the account's plan)
     if have agy && [ -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ]; then
       timeout 30 agy models >"$D/agy-models.new" 2>/dev/null && grep -q "$(printf '\t')" "$D/agy-models.new" \
@@ -292,7 +358,6 @@ case "$CMD" in
         && mv "$D/grok-models.new" "$D/grok-models"
     fi
     gm=$(jq -Rsc 'split("\n") | map(capture("^\\s*[*-]\\s+(?<id>[A-Za-z0-9._-]+)") | [.id, .id])' "$D/grok-models" 2>/dev/null)
-    om=$(jq -Rsc 'split("\n") | map(select(test("^[A-Za-z0-9._-]+/\\S+$"))) | map([., (split("/") | .[1:] | join("/"))])' "$D/opencode-models" 2>/dev/null)
     # Copilot's: the model ids its settings accept (`copilot help config`), the same for every plan; a model the
     # plan doesn't have fails with Copilot's own message
     if [ -x "$COPILOT" ] && npm_settled copilot; then
@@ -327,9 +392,10 @@ case "$CMD" in
     fi
     hm=$(jq -c 'select(type == "array")' "$D/hermes-models" 2>/dev/null)
     jq -cn --arg s "${agents:-none}" --arg g "${signed:-none}" --argjson v "$HELPER_VERSION" --argjson cm "${cm:-[]}" \
-      --argjson om "${om:-[]}" --argjson am "${am:-[]}" --argjson gm "${gm:-[]}" --argjson pm "${pm:-[]}" --argjson im "${im:-[]}" --argjson lm "${lm:-[]}" --arg ld "${ld:-}" \
-      --argjson vm "${vm:-[]}" --argjson um "${um:-[]}" --argjson hm "${hm:-[]}" \
-      '{type:"maya_pong",text:$s,signed:$g,helper:$v,claude_models:$lm,claude_default:$ld,codex_models:$cm,opencode_models:$om,agy_models:$am,grok_models:$gm,copilot_models:$pm,pi_models:$im,vibe_models:$vm,muse_models:$um,hermes_models:$hm}' | post
+      --argjson om "${om:-[]}" --argjson oc_ok "${oc_ok:-false}" --argjson oc_updating "${oc_updating:-false}" --argjson oc_seq "${oc_seq:-0}" \
+      --argjson am "${am:-[]}" --argjson gm "${gm:-[]}" --argjson pm "${pm:-[]}" --argjson im "${im:-[]}" --argjson lm "${lm:-[]}" --arg ld "${ld:-}" \
+      --argjson vm "${vm:-[]}" --argjson um "${um:-[]}" --argjson hm "${hm:-[]}" --arg req "${REQ:-}" \
+      '{type:"maya_pong",req:$req,text:$s,signed:$g,helper:$v,claude_models:$lm,claude_default:$ld,codex_models:$cm,opencode_models:$om,opencode_models_ok:$oc_ok,opencode_updating:$oc_updating,opencode_models_seq:$oc_seq,agy_models:$am,grok_models:$gm,copilot_models:$pm,pi_models:$im,vibe_models:$vm,muse_models:$um,hermes_models:$hm}' | post
     exit 0 ;;
   procs)
     # map every process started by a Maya chat to that chat
@@ -1230,16 +1296,45 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
       find "$D/prompts" -name '*.md' -mtime +30 ! -name "$h.md" -delete 2>/dev/null
     fi
   fi
+  # E2: Resolve the exact model BEFORE generating OPENCODE_CONFIG_CONTENT so every internal model
+  # setting (model, small_model, agents/agent title, summary, compaction, plan, build, general, explore)
+  # is pinned to the same model or disabled. Never start OpenCode without an explicit model name.
+  [ -n "$SVC" ] && MODEL="maya-$SVC/$SVCM"
+  if [ -z "${MODEL:-}" ]; then
+    event maya_error "OpenCode model was not specified. Refusing to start so an unexpected or paid model cannot run."
+    return 1
+  fi
   # OpenCode 2 only takes codemode under mcp.servers; without it the phone tools hide behind one "execute" tool
   local x=$EXTRA
   [ "${LITE:-0}" = 1 ] && x='[]'
   cfg=$(jq -cn --arg url "$URL/mcp?chat=$SID" --arg base "$URL/mcpx/" --arg auth "Bearer $TOKEN" --arg sys "$sysfile" \
-    --arg dev "$DEV" --arg v2 "$v2" --arg v23 "$v23" --arg lite "${LITE:-0}" --arg att "${#ATT[@]}" --arg build "$BUILD" --argjson x "$x" '
+    --arg dev "$DEV" --arg v2 "$v2" --arg v23 "$v23" --arg lite "${LITE:-0}" --arg att "${#ATT[@]}" --arg build "$BUILD" \
+    --arg model "$MODEL" --argjson x "$x" '
     {type:"remote", url:$url, headers:{Authorization:$auth}, oauth:false} as $phone
     | ({phone:$phone} + ($x | map({key:.name, value:($phone + {url:($base + .name)})}) | from_entries)) as $all
     | (if $v2 == "1" then {mcp:{servers:($all | map_values(. + {codemode:false, timeout:{execution:600000}}))}}
        else {mcp:($all | map_values(. + {timeout:600000}))} end)
-    + {instructions:[$sys], autoupdate:false, share:"disabled"}
+    + {instructions:[$sys], autoupdate:false, share:"disabled", model:$model, small_model:$model}
+    + {
+        agents:{
+          title:{model:$model, disable:true},
+          summary:{model:$model, disable:true},
+          compaction:(if $lite == "1" then {model:$model, disable:true} else {model:$model} end),
+          plan:{model:$model},
+          build:{model:$model},
+          general:{model:$model},
+          explore:{model:$model}
+        },
+        agent:{
+          title:{model:$model, disable:true},
+          summary:{model:$model, disable:true},
+          compaction:(if $lite == "1" then {model:$model, disable:true} else {model:$model} end),
+          plan:{model:$model},
+          build:{model:$model},
+          general:{model:$model},
+          explore:{model:$model}
+        }
+      }
     + (if $dev == "1" then {} elif $dev == "rule" then {permission:{bash:"ask", edit:"ask", webfetch:"ask"}}
        else {permission:{bash:"ask", edit:"ask"}} end)
     # lite: only the phone tools. Not those OpenCode has itself, nor those of MCP servers in the OpenCode config of
@@ -1257,7 +1352,9 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
     # a prompt of its own that config cannot change, and an on-phone model wrote ones that left out the request it
     # was on. A run is one message with the words of the chat (see above), which stays well under that; one that
     # still overflows ends with the error of the engine, as it came. (Measured on 2.3 only: an older OpenCode may not know the key.)
-    + (if $lite == "1" and $v23 == "1" then {compaction:{auto:false}} else {} end)')
+    + (if $lite == "1" and $v23 == "1" then {compaction:{auto:false}}
+       elif $lite != "1" then {compaction:{auto:true}}
+       else {} end)')
   # a service saved in Maya: a provider of its own, pointed at the relay (OpenAI-style when it has that address)
   if [ -n "$SVC" ]; then
     # (only the chat's model: this config goes in one environment variable, and Linux takes none of 128 KB, about
@@ -1275,10 +1372,9 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
   # its reasoning in the output too (shown folded, see stream_opencode); measured on 2.3, which has the flag
   [ "$v23" = 1 ] && args+=(--thinking)
   [ -s "$S/opencode-session" ] && args+=(-s "$(cat "$S/opencode-session")")
-  # lite: a new conversation at every message, and OpenCode would first have the (on-phone) model write it a title
-  [ "${LITE:-0}" = 1 ] && [ "$v23" = 1 ] && [ ! -s "$S/opencode-session" ] && args+=(--title Maya)
-  [ -n "$SVC" ] && MODEL="maya-$SVC/$SVCM"
-  [ -n "${MODEL:-}" ] && args+=(-m "$MODEL")
+  # Every new OpenCode conversation sets --title Maya so it never invokes a hidden title request.
+  [ "$v23" = 1 ] && [ ! -s "$S/opencode-session" ] && args+=(--title Maya)
+  args+=(-m "$MODEL")
   local f
   for f in "${ATT[@]}"; do args+=(-f "$f"); done
   cd "$CWD" && OPENCODE_CONFIG_CONTENT=$cfg opencode "${args[@]}" -- "$MSG" </dev/null 2>"$S/last-error.log"
@@ -1332,7 +1428,10 @@ stream_opencode() {
         printf '%s' "$line" | jq -c --arg s "$SID" "$WORK"'
           (.part.tool // .part.name // "") as $t
           | (if .type == "tool_use" and $t == "invalid" then empty   # a mistyped tool name; the model retries
-          elif .type == "tool_use" and $t == "execute" then empty  # OpenCode 2 code tool (the phone is not in it)
+          elif .type == "tool_use" and $t == "execute" then
+            # OpenCode 2 code tool: emit an opaque action marker (fail-closed) so Maya knows a step
+            # that may act ran, without cluttering the chat display.
+            {type:"maya_action", tool:"execute"}
           elif .type == "tool_use" then
             .part.state as $st | (.part.id // .part.partID // .part.callID // "") as $id | ($st.input // {}) as $in
             | ($st.error | if type == "object" then .message // .data.message else . end) as $error

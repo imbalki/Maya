@@ -1863,16 +1863,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 }
             }
             for (Team.Member m : team.members) {
-                Team.Member old = was.byId(m.id), cur = out.byId(m.id);
-                if (old == null) { // added by the user: an id after the team's own (the leader may have used the sheet's)
-                    out.add(m.name, m.agent, m.model, m.goal);
-                    continue;
-                }
-                if (cur == null) continue; // the leader removed it meanwhile
-                if (!m.name.equals(old.name)) cur.name = m.name;
-                if (!m.agent.equals(old.agent)) cur.agent = m.agent;
-                if (!m.model.equals(old.model)) cur.model = m.model;
-                if (!m.goal.equals(old.goal)) cur.goal = m.goal;
+                Team.mergeEditedMember(out, was, m);
             }
             final Team team2 = out;
             boolean busy = Team.working(hub, ses);
@@ -2924,7 +2915,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         addToGroup(this, gChat, iconSwitchRow(this, R.drawable.bd_incognito, chat, getString(R.string.chat_incognito),
                 getString(R.string.chat_incognito_info), ses.incognito, on -> {
-                    hub.setIncognito(ses, on);
+                    String err = hub.setIncognito(ses, on);
+                    if (err != null) { // (it is still working, or still checking its message: said, not done)
+                        Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                        if (sheet[0] != null) sheet[0].dismiss();
+                        return;
+                    }
                     KEPT.resave(); // (a draft already on disk goes with the switch, not at its next change)
                 }), 62);
         if (ses.parent.isEmpty() && Linux.installed(this) && (linuxFiles() || LinuxFiles.dir(this, ses.id).isDirectory())) {
@@ -5027,7 +5023,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         yes.setOnClickListener(v -> {
             String t = et.getText().toString().trim();
             if (t.isEmpty()) return;
-            if (ses.running) { // (it started working meanwhile: a message can't be asked again now)
+            if (hub.busy(ses)) { // (it started working, or is still checking its message: can't be asked again now)
                 Toast.makeText(this, R.string.chat_edit_running, Toast.LENGTH_LONG).show();
                 return;
             }

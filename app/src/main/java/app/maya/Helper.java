@@ -75,7 +75,13 @@ final class Helper {
      * could not be started; may be null.
      */
     static void run(Context c, final java.util.function.IntConsumer gone, String... args) {
-        runFor(c, null, gone, args);
+        runFor(c, null, null, gone, args);
+    }
+
+    /** Runs a helper process that can be ended safely through {@code holder} (e.g. a timed-out ping). */
+    static void run(Context c, final Linux.ProcessHolder holder,
+                    final java.util.function.IntConsumer gone, String... args) {
+        runFor(c, null, holder, gone, args);
     }
 
     /**
@@ -83,6 +89,11 @@ final class Helper {
      * that chat and ends with the helper, not Maya's token (see McpServer.grant).
      */
     static void runFor(Context c, String chat, final java.util.function.IntConsumer gone, String... args) {
+        runFor(c, chat, null, gone, args);
+    }
+
+    private static void runFor(Context c, String chat, final Linux.ProcessHolder holder,
+                               final java.util.function.IntConsumer gone, String... args) {
         final Context app = c.getApplicationContext();
         if (chat != null && !Lite.WARM_ID.equals(chat) && onPhone(args)) WarmUp.giveWay(app); // (the user's chat takes the engine)
         if (!Linux.installed(app)) {
@@ -104,6 +115,7 @@ final class Helper {
                 writePermissions(app);
                 if (args.length > 2 && "ask".equals(args[0]) && "hermes".equals(args[2])) HermesServer.start(app);
                 p = Linux.builder(app, cmd).start();
+                if (holder != null && !holder.publishOrKill(p)) return;
                 p.getOutputStream().close();
                 // the helper reports through the local server; its own output is only kept for debugging
                 File log = new File(app.getCacheDir(), "helper.log");
@@ -121,6 +133,7 @@ final class Helper {
             } catch (Exception e) {
                 android.util.Log.w("Maya", "helper failed", e);
             } finally {
+                if (holder != null && p != null) holder.clear(p);
                 // only a helper that has really ended (or never started) is reported as gone
                 // (refused first: revoke forgets which token was the chat's before this one)
                 if (p != null && !p.isAlive() && p.exitValue() == BUSY) McpServer.refused(chat, runToken);

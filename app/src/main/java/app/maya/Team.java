@@ -42,10 +42,16 @@ final class Team {
         int color;
         /** Added by the leader for a task (the team tool's add): it ends it again without asking the user. */
         boolean helper;
+        /** True only when a person picked this member's model by hand. */
+        boolean userPickedModel;
+        /** True when {@link #userPickedModel} was explicitly set/saved (distinguishes false from legacy unmarked). */
+        boolean userPickedModelKnown;
 
         JSONObject json() throws Exception {
-            return new JSONObject().put("id", id).put("name", name).put("agent", agent).put("model", model)
+            JSONObject o = new JSONObject().put("id", id).put("name", name).put("agent", agent).put("model", model)
                     .put("goal", goal).put("color", color).put("helper", helper);
+            if (userPickedModelKnown) o.put("upm", userPickedModel);
+            return o;
         }
 
         static Member of(JSONObject o) {
@@ -57,6 +63,8 @@ final class Team {
             m.goal = o.optString("goal").trim();
             m.color = o.optInt("color");
             m.helper = o.optBoolean("helper");
+            m.userPickedModelKnown = o.has("upm");
+            m.userPickedModel = o.optBoolean("upm");
             return m;
         }
 
@@ -131,6 +139,11 @@ final class Team {
     }
 
     Member add(String name, String agent, String model, String goal) {
+        return add(name, agent, model, goal, false, false);
+    }
+
+    Member add(String name, String agent, String model, String goal,
+               boolean userPickedModel, boolean userPickedModelKnown) {
         Member m = new Member();
         m.id = "m" + (++next);
         m.color = (next - 1) % DARK.length;
@@ -138,8 +151,51 @@ final class Team {
         m.agent = agent;
         m.model = model == null ? "" : model;
         m.goal = goal == null ? "" : goal;
+        m.userPickedModel = userPickedModel && !m.model.isEmpty();
+        m.userPickedModelKnown = userPickedModelKnown;
         members.add(m);
         return m;
+    }
+
+    /** Called when a person changes a team member's agent in the team editor: clears model and mark. */
+    static void setMemberAgent(Member m, String agent) {
+        m.agent = agent;
+        m.model = "";
+        m.userPickedModel = false;
+        m.userPickedModelKnown = true;
+    }
+
+    /** Called when a person picks a team member's model by hand in the team editor. */
+    static void setMemberModel(Member m, String model) {
+        m.model = model == null ? "" : model;
+        m.userPickedModel = !m.model.isEmpty();
+        m.userPickedModelKnown = true;
+    }
+
+    /**
+     * Applies one edited member onto {@code out}, measuring changes from {@code was} so leader
+     * changes made while the editor was open are kept and hand-pick marks travel accurately.
+     */
+    static void mergeEditedMember(Team out, Team was, Member edited) {
+        Member old = was.byId(edited.id), cur = out.byId(edited.id);
+        if (old == null) {
+            out.add(edited.name, edited.agent, edited.model, edited.goal,
+                    edited.userPickedModel, edited.userPickedModelKnown);
+            return;
+        }
+        if (cur == null) return; // the leader removed it meanwhile
+        if (!edited.name.equals(old.name)) cur.name = edited.name;
+        boolean agentChanged = !edited.agent.equals(old.agent);
+        boolean modelChanged = !edited.model.equals(old.model);
+        boolean markChanged = edited.userPickedModel != old.userPickedModel
+                || edited.userPickedModelKnown != old.userPickedModelKnown;
+        if (agentChanged) cur.agent = edited.agent;
+        if (modelChanged) cur.model = edited.model;
+        if (agentChanged || modelChanged || markChanged) {
+            cur.userPickedModel = edited.userPickedModel && !cur.model.isEmpty();
+            cur.userPickedModelKnown = edited.userPickedModelKnown;
+        }
+        if (!edited.goal.equals(old.goal)) cur.goal = edited.goal;
     }
 
     /** Made by the agent for a task (team with add, in a chat without a team): only helpers, none the user set up. */
@@ -370,16 +426,17 @@ final class Team {
         return l;
     }
 
-    /** Whether the chat or one of its members works. */
+    /** Whether the chat or one of its members works (or has a send still waiting on a check: it is about to). */
     static boolean working(ChatHub hub, Sessions.Session parent) {
-        if (parent.running) return true;
+        if (hub.busy(parent)) return true;
         if (parent.team == null) return false;
-        for (Sessions.Session h : all(hub, parent.id)) if (h.running) return true;
+        for (Sessions.Session h : all(hub, parent.id)) if (hub.busy(h)) return true;
         return false;
     }
 
     static void stop(ChatHub hub, String parent) {
-        for (Sessions.Session h : all(hub, parent)) if (h.running) hub.stop(h);
+        // (a member whose send is still waiting on a check is stopped too: ChatHub.stop ends the check)
+        for (Sessions.Session h : all(hub, parent)) if (hub.busy(h)) hub.stop(h);
     }
 
     /**
@@ -422,6 +479,8 @@ final class Team {
             h.parent = parent.id;
             h.member = m.id;
             h.model = m.model;
+            h.userPickedModel = m.userPickedModel && !h.model.isEmpty();
+            h.userPickedModelKnown = m.userPickedModelKnown;
             h.effort = m.agent.equals(parent.backend) && m.model.equals(parent.model == null ? "" : parent.model) ? parent.effort : "";
             h.incognito = parent.incognito;
             h.archived = true; // out of the chat list and the bubble: the parent's chat shows it
@@ -429,18 +488,21 @@ final class Team {
         if (h.running && ((files != null && !files.isEmpty()) || hasLinux)) return hub.app.getString(R.string.hub_still_working_attachments);
         h.title = m.name;
         h.dev = parent.dev;
-        if (!h.running) { // moved to another agent or model while it worked: now it takes effect
+        // (nor while a send of this member is still waiting on a check: it was made for the agent and model it has)
+        if (!hub.busy(h)) { // moved to another agent or model while it worked: now it takes effect
             if (!m.agent.equals(h.backend)) hub.switchAgent(h, m.agent);
             h.model = m.model;
+            h.userPickedModel = m.userPickedModel && !h.model.isEmpty();
+            h.userPickedModelKnown = m.userPickedModelKnown;
         }
         h.works = !LOOK.equals(t.workspace);
         String folder = LOOK.equals(t.workspace) ? "" : SEP.equals(t.workspace) ? folder(hub, parent, m, h) : parent.folder;
-        if (!folder.equals(h.folder) && !h.running) { // (another folder: its agent starts anew there, with the chat so far, as a chat's does)
+        if (!folder.equals(h.folder) && !hub.busy(h)) { // (another folder: its agent starts anew there, with the chat so far, as a chat's does)
             if (!h.messages.isEmpty()) h.reseed = true;
             h.folder = folder;
         }
         boolean screen = Background.setUp(hub.app) && !NONE.equals(t.apps);
-        if (!h.running) h.background = screen;
+        if (!hub.busy(h)) h.background = screen;
         hub.sessions.save(h);
         if (from == null) { // the user's own message lifts a Stop, as one to the chat's own agent does
             MayaService svc = MayaService.get();
@@ -609,8 +671,12 @@ final class Team {
                             err[0] = e;
                             return;
                         }
-                        // (on the chat's own agent, unless another model was asked for: the chat's model, as sub-agents had)
-                        if (m.agent.equals(parent.backend) && o.optString("model").trim().isEmpty()) m.model = parent.model == null ? "" : parent.model;
+                        // (on the chat's own agent, unless another model was asked for: the chat's model, keeping its user-picked mark)
+                        if (m.agent.equals(parent.backend) && o.optString("model").trim().isEmpty()) {
+                            m.model = parent.model == null ? "" : parent.model;
+                            m.userPickedModel = parent.userPickedModel && !m.model.isEmpty();
+                            m.userPickedModelKnown = parent.userPickedModelKnown;
+                        }
                         to.put(name);
                     }
                     hub.setTeam(parent, n, null);
@@ -629,7 +695,7 @@ final class Team {
         if (t == null) return "This chat has no team yet: add helpers for the task with add (and a message for them).";
         if (a.optBoolean("stop")) {
             svc.runOnMain(() -> stop(hub, parent.id));
-            for (int i = 0; i < 40 && anyRunning(sessions(hub, parent)); i++) Thread.sleep(250);
+            for (int i = 0; i < 40 && anyRunning(hub, sessions(hub, parent)); i++) Thread.sleep(250);
             return report(hub, parent, sessions(hub, parent), "");
         }
         final String message = a.optString("message").trim();
@@ -649,7 +715,7 @@ final class Team {
         if (to.isEmpty()) return "Say who it is for in \"to\": " + t.names() + ".";
         for (Member m : to) {
             Sessions.Session h = session(hub, parent.id, m.id);
-            if (h != null && h.running) return m.name + " still works on what it was told before. Call team without a "
+            if (h != null && hub.busy(h)) return m.name + " still works on what it was told before. Call team without a "
                     + "message to wait for it (or with stop to end it), then tell it more.";
         }
         final StringBuilder errors = new StringBuilder();
@@ -679,8 +745,9 @@ final class Team {
         return await(svc, hub, parent, told, errors.toString());
     }
 
-    private static boolean anyRunning(List<Sessions.Session> l) {
-        for (Sessions.Session s : l) if (s.running) return true; // (a deleted one isn't: see ChatHub.delete)
+    private static boolean anyRunning(ChatHub hub, List<Sessions.Session> l) {
+        // (a member whose send is still waiting on a check isn't done: it is about to run)
+        for (Sessions.Session s : l) if (hub.busy(s)) return true; // (a deleted one isn't: see ChatHub.delete)
         return false;
     }
 
@@ -700,7 +767,8 @@ final class Team {
      * that gap, to find the leader starting beside it. Main thread.
      */
     static void carryOnSoon(final ChatHub hub, final Sessions.Session parent) {
-        if (parent.running || !parent.parent.isEmpty()) return;
+        // (nor while a send of this chat is still waiting on a check: it goes first, in its own order)
+        if (hub.busy(parent) || !parent.parent.isEmpty()) return;
         parent.carrySoonUntil = SystemClock.elapsedRealtime() + 4000;
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> carryOn(hub, parent), 1500);
     }
@@ -714,7 +782,8 @@ final class Team {
 
     static void carryOn(ChatHub hub, Sessions.Session parent) {
         parent.carrySoonUntil = 0;
-        if (parent.running || !hub.sessions.all.contains(parent)) return;
+        // (nor while a send of this chat is still waiting on a check: it goes first, in its own order)
+        if (hub.busy(parent) || !hub.sessions.all.contains(parent)) return;
         if (parent.team == null) { // (turned off meanwhile: a scheduled run whose end waited for the team is over)
             endScheduled(hub, parent);
             return;
@@ -726,7 +795,7 @@ final class Team {
                 || (svc != null && svc.controlRevoked() != null);
         List<String> who = new ArrayList<>();
         if (!held) {
-            for (Sessions.Session h : all(hub, parent.id)) if (h.running && !h.toldBy.isEmpty()) return; // (more to come)
+            for (Sessions.Session h : all(hub, parent.id)) if (hub.busy(h) && !h.toldBy.isEmpty()) return; // (more to come)
             synchronized (parent.messages) {
                 for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
                     Sessions.Msg m = parent.messages.get(i);
@@ -763,7 +832,7 @@ final class Team {
     static boolean moreToCome(ChatHub hub, Sessions.Session parent) {
         if (parent.team == null || "stopped".equals(parent.outcome) || "failed".equals(parent.outcome)
                 || parent.carriedOn >= MAX_CARRY_ON) return false;
-        for (Sessions.Session h : all(hub, parent.id)) if (h.running && !h.toldBy.isEmpty()) return true;
+        for (Sessions.Session h : all(hub, parent.id)) if (hub.busy(h) && !h.toldBy.isEmpty()) return true;
         synchronized (parent.messages) {
             for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
                 Sessions.Msg m = parent.messages.get(i);
@@ -793,7 +862,7 @@ final class Team {
         try {
             long start = SystemClock.elapsedRealtime();
             String said = null;
-            while (anyRunning(l) && SystemClock.elapsedRealtime() - start < WAIT_MS) {
+            while (anyRunning(hub, l) && SystemClock.elapsedRealtime() - start < WAIT_MS) {
                 if (!parent.running || "stopped".equals(parent.outcome)) { // the user stopped the task: its members too
                     svc.runOnMain(() -> stop(hub, parent.id));
                     break;
@@ -864,7 +933,7 @@ final class Team {
         boolean waiting = false;
         // (what this returns, the leader has: its next turn's digest doesn't tell it again)
         java.util.Set<String> done = new java.util.HashSet<>();
-        for (Sessions.Session h : l) if (!h.running) done.add(h.member);
+        for (Sessions.Session h : l) if (!hub.busy(h)) done.add(h.member);
         // every answer of theirs the leader hasn't had (one to the user directly is for its digest still): all of it in
         // what this returns, so none is marked heard unseen (an earlier one, when it was given more work without waiting)
         java.util.Map<String, List<String>> unheard = new java.util.HashMap<>();
@@ -879,7 +948,7 @@ final class Team {
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> hub.sessions.save(parent));
         for (Sessions.Session h : l) {
             b.append(h.title);
-            if (h.running) {
+            if (hub.busy(h)) {
                 waiting = true;
                 b.append(": still working").append(h.status.isEmpty() ? "" : " (" + h.status + ")").append(".\n\n");
             } else if (h.outcome != null) {
@@ -1186,7 +1255,11 @@ final class Team {
         if (!agentSaid.isEmpty()) {
             String agent = Helpers.agentOf(svc, agentSaid);
             if (agent == null) return "No agent \"" + agentSaid + "\" is signed in on this phone. Signed in: " + Helpers.agents(svc) + ".";
-            if (!agent.equals(m.agent)) m.model = "";
+            if (!agent.equals(m.agent)) {
+                m.model = "";
+                m.userPickedModel = false;
+                m.userPickedModelKnown = true;
+            }
             m.agent = agent;
         } else if (m.agent == null || m.agent.isEmpty()) {
             m.agent = fallback;
@@ -1201,6 +1274,9 @@ final class Team {
             }
             if (found == null) return "The agent " + m.agent + " has no model \"" + modelSaid + "\". Leave model out for its default.";
             m.model = found;
+            // Leader AI tool setting a model is NOT a hand pick by the user (explicitly marked false).
+            m.userPickedModel = false;
+            m.userPickedModelKnown = true;
         }
         return null;
     }

@@ -763,61 +763,86 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     @Override
     public void onEvent(final JSONObject event) {
-        if ("maya_pong".equals(event.optString("type"))) {
-            Prefs.setHelperStatus(this, event.optString("text"));
-            Prefs.setHelperVersion(this, event.optInt("helper", 1));
-            if (event.has("signed")) Prefs.setSignedAgents(this, event.optString("signed"));
-            org.json.JSONArray lm = event.optJSONArray("claude_models");
-            if (lm != null && lm.length() > 0) {
-                Prefs.setClaudeModels(this, lm.toString(), event.optString("claude_default"));
-                Models.set("claude", lm.toString());
-                Models.setClaudeDefault(event.optString("claude_default"));
-            }
-            org.json.JSONArray cm = event.optJSONArray("codex_models");
-            if (cm != null && cm.length() > 0) {
-                Prefs.setCodexModels(this, cm.toString());
-                Models.set("codex", cm.toString());
-            }
-            org.json.JSONArray om = event.optJSONArray("opencode_models");
-            if (om != null && om.length() > 0) {
-                Prefs.setOpencodeModels(this, om.toString());
-                Models.set("opencode", om.toString());
-            }
-            org.json.JSONArray am = event.optJSONArray("agy_models");
-            if (am != null && am.length() > 0) {
-                Prefs.setAgyModels(this, am.toString());
-                Models.set("agy", am.toString());
-            }
-            org.json.JSONArray gm = event.optJSONArray("grok_models");
-            if (gm != null && gm.length() > 0) {
-                Prefs.setGrokModels(this, gm.toString());
-                Models.set("grok", gm.toString());
-            }
-            org.json.JSONArray pm = event.optJSONArray("copilot_models");
-            if (pm != null && pm.length() > 0) {
-                Prefs.setCopilotModels(this, pm.toString());
-                Models.set("copilot", pm.toString());
-            }
-            org.json.JSONArray im = event.optJSONArray("pi_models");
-            if (im != null && im.length() > 0) {
-                Prefs.setPiModels(this, im.toString());
-                Models.set("pi", im.toString());
-            }
-            org.json.JSONArray vm = event.optJSONArray("vibe_models");
-            if (vm != null && vm.length() > 0) {
-                Prefs.setVibeModels(this, vm.toString());
-                Models.set("vibe", vm.toString());
-            }
-            org.json.JSONArray um = event.optJSONArray("muse_models");
-            if (um != null && um.length() > 0) {
-                Prefs.setMuseModels(this, um.toString());
-                Models.set("muse", um.toString());
-            }
-            org.json.JSONArray hm = event.optJSONArray("hermes_models");
-            if (hm != null && hm.length() > 0) {
-                Prefs.setHermesModels(this, hm.toString());
-                Models.set("hermes", hm.toString());
-            }
+        String eventType = event.optString("type");
+        if (FreeModels.PongRouter.isOpencodePong(eventType) || FreeModels.PongRouter.isFullPong(eventType)) {
+            final org.json.JSONArray om = event.optJSONArray("opencode_models");
+            final boolean ocOk = event.optBoolean("opencode_models_ok", om != null && om.length() > 0);
+            final boolean hasNonEmpty = ocOk && om != null && om.length() > 0;
+            final boolean ocUpdating = event.optBoolean("opencode_updating", false);
+            final long ocSeq = event.optLong("opencode_models_seq", 0L);
+            final String req = event.optString("req", "");
+            final String omJson = om != null ? om.toString() : null;
+            FreeModels.PongRouter.route(eventType, omJson, ocOk, hasNonEmpty, ocUpdating, ocSeq, req,
+                    new FreeModels.PongRouter.Sink() {
+                        @Override
+                        public void onOpencodePong(String json, boolean ok, boolean nonEmpty,
+                                                   boolean updating, long seq, String requestId) {
+                            Models.handleOpencodePong(MayaService.this, json, ok, nonEmpty, updating, seq, requestId);
+                        }
+
+                        @Override
+                        public void onFullPingStart() {
+                            Prefs.setHelperStatus(MayaService.this, event.optString("text"));
+                            Prefs.setHelperVersion(MayaService.this, event.optInt("helper", 1));
+                            if (event.has("signed")) Prefs.setSignedAgents(MayaService.this, event.optString("signed"));
+                            org.json.JSONArray lm = event.optJSONArray("claude_models");
+                            if (lm != null && lm.length() > 0) {
+                                Prefs.setClaudeModels(MayaService.this, lm.toString(), event.optString("claude_default"));
+                                Models.set("claude", lm.toString());
+                                Models.setClaudeDefault(event.optString("claude_default"));
+                            }
+                            org.json.JSONArray cm = event.optJSONArray("codex_models");
+                            if (cm != null && cm.length() > 0) {
+                                Prefs.setCodexModels(MayaService.this, cm.toString());
+                                Models.set("codex", cm.toString());
+                            }
+                        }
+
+                        @Override
+                        public void onFullPingOpencode(String json, boolean ok, long seq) {
+                            // Full ping updates the picker only when newer; never makes an untrusted list trusted.
+                            Models.handleFullPingOpencode(MayaService.this, json, ok, seq);
+                        }
+
+                        @Override
+                        public void onFullPingOtherModels() {
+                            org.json.JSONArray am = event.optJSONArray("agy_models");
+                            if (am != null && am.length() > 0) {
+                                Prefs.setAgyModels(MayaService.this, am.toString());
+                                Models.set("agy", am.toString());
+                            }
+                            org.json.JSONArray gm = event.optJSONArray("grok_models");
+                            if (gm != null && gm.length() > 0) {
+                                Prefs.setGrokModels(MayaService.this, gm.toString());
+                                Models.set("grok", gm.toString());
+                            }
+                            org.json.JSONArray pm = event.optJSONArray("copilot_models");
+                            if (pm != null && pm.length() > 0) {
+                                Prefs.setCopilotModels(MayaService.this, pm.toString());
+                                Models.set("copilot", pm.toString());
+                            }
+                            org.json.JSONArray im = event.optJSONArray("pi_models");
+                            if (im != null && im.length() > 0) {
+                                Prefs.setPiModels(MayaService.this, im.toString());
+                                Models.set("pi", im.toString());
+                            }
+                            org.json.JSONArray vm = event.optJSONArray("vibe_models");
+                            if (vm != null && vm.length() > 0) {
+                                Prefs.setVibeModels(MayaService.this, vm.toString());
+                                Models.set("vibe", vm.toString());
+                            }
+                            org.json.JSONArray um = event.optJSONArray("muse_models");
+                            if (um != null && um.length() > 0) {
+                                Prefs.setMuseModels(MayaService.this, um.toString());
+                                Models.set("muse", um.toString());
+                            }
+                            org.json.JSONArray hm = event.optJSONArray("hermes_models");
+                            if (hm != null && hm.length() > 0) {
+                                Prefs.setHermesModels(MayaService.this, hm.toString());
+                                Models.set("hermes", hm.toString());
+                            }
+                        }
+                    });
             return;
         }
         String t = event.optString("type");
