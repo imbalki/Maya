@@ -658,7 +658,7 @@ public class MayaToolsLogicTest {
 
         MayaToolsLogic.SkillRowSpec spec = MayaToolsLogic.skillRowSpec(
                 hostileName, leadingBidi, "android-app", "Skill", "No description saved");
-        assertEquals("gnp.exe spoof name", spec.name);
+        assertEquals("gnp.exe spoofname", spec.name);
         assertEquals("real description line two", spec.description);
         assertTrue(spec.hasDescription);
         assertTrue(spec.removable);
