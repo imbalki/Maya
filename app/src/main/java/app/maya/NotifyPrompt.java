@@ -46,9 +46,10 @@ final class NotifyPrompt {
             case COLD_LAUNCH:
                 return false;
             case SETUP_DOWNLOAD:
+                return true;
             case FIRST_TASK:
             case BACKGROUND_WORK:
-                return true;
+                return onboarded;
             case DEFERRED_HOME:
                 return onboarded && pendingAfterHeadless;
             default:

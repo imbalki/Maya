@@ -130,10 +130,10 @@ public class MayaQ1LooksTest {
         assertTrue(NotifyPrompt.shouldAsk(35, false, false, false, false, NotifyPrompt.Trigger.SETUP_DOWNLOAD));
         assertTrue(NotifyPrompt.shouldAsk(33, false, true, false, false, NotifyPrompt.Trigger.SETUP_DOWNLOAD));
 
-        // First task and background work ask once when directly triggered on Maya's own screen.
-        assertTrue(NotifyPrompt.shouldAsk(33, false, false, false, false, NotifyPrompt.Trigger.FIRST_TASK));
+        // First task and background work ask once on Maya's own screen once setup is done.
+        assertFalse(NotifyPrompt.shouldAsk(33, false, false, false, false, NotifyPrompt.Trigger.FIRST_TASK));
         assertTrue(NotifyPrompt.shouldAsk(35, false, true, false, false, NotifyPrompt.Trigger.FIRST_TASK));
-        assertTrue(NotifyPrompt.shouldAsk(33, false, false, false, false, NotifyPrompt.Trigger.BACKGROUND_WORK));
+        assertFalse(NotifyPrompt.shouldAsk(33, false, false, false, false, NotifyPrompt.Trigger.BACKGROUND_WORK));
         assertTrue(NotifyPrompt.shouldAsk(35, false, true, false, false, NotifyPrompt.Trigger.BACKGROUND_WORK));
 
         // Deferred Home prompt fires ONLY after onboarding is done AND a headless task ran.
