@@ -251,6 +251,19 @@ public class BrowserPageFactsTest {
     }
 
     @Test
+    public void paymentLoaderFrameOnAShopPageIsUnreadNotAnAd() throws Exception {
+        String json = pageFacts("payment-loader");
+        assertTrue("payment-loader is reported unread: " + json, BrowserTools.hasUnreadList(json));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Blue shirt",
+                "https://unknown-shop.example/product/shirt", "", false, false, json);
+        assertTrue(s.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Confirm", "btn", "button", false, false, false), s));
+        assertFalse("payment-loader is not classified as an advert",
+                SafetyNet.isAdOrVideo("https://pay.example.com/load", "payment-loader", "", "Payment"));
+    }
+
+    @Test
     public void ordinaryPageWithAdvertFrameStaysSilent() throws Exception {
         String json = pageFacts("advert");
         assertFalse("an advert frame on an ordinary page is not cut-short: " + json,

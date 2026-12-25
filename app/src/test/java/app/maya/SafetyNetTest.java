@@ -124,6 +124,27 @@ public class SafetyNetTest {
     }
 
     @Test
+    public void adOrVideoIsHostOrWholeWordAndPaymentIsNeverAnAd() {
+        assertFalse("payment-loader", SafetyNet.isAdOrVideo("https://pay.example.com/load",
+                "payment-loader", "", "Payment"));
+        assertFalse("/load alone", SafetyNet.isAdOrVideo("https://cdn.example.com/load", "", "", ""));
+        assertFalse("header", SafetyNet.isAdOrVideo("", "header", "shadow", "upload"));
+        assertFalse("download thread", SafetyNet.isAdOrVideo("/download/thread", "", "", ""));
+        assertTrue("doubleclick host", SafetyNet.isAdOrVideo("https://ad.doubleclick.net/x", "", "", ""));
+        assertTrue("subdomain", SafetyNet.isAdOrVideo("https://pagead2.googlesyndication.com/x", "", "", ""));
+        assertTrue("youtube host", SafetyNet.isAdOrVideo("https://www.youtube.com/embed/1", "", "", ""));
+        assertTrue("class ad", SafetyNet.isAdOrVideo("", "", "ad", ""));
+        assertTrue("camelCase adBanner", SafetyNet.isAdOrVideo("", "adBanner", "", ""));
+        assertTrue("banner-ad splits to ad", SafetyNet.isAdOrVideo("", "banner-ad", "", ""));
+        assertTrue("title advertisement", SafetyNet.isAdOrVideo("", "", "", "advertisement"));
+        assertTrue("path /video/player", SafetyNet.isAdOrVideo("https://cdn.example.com/video/player", "", "", ""));
+        assertFalse("payment wins over class ad", SafetyNet.isAdOrVideo("https://ad.doubleclick.net/x",
+                "payment-loader", "ad", ""));
+        assertFalse("upload is not ad", SafetyNet.adOrVideoToken("upload"));
+        assertFalse("loader is not ad", SafetyNet.adOrVideoToken("payment-loader"));
+    }
+
+    @Test
     public void toolsReallyCallsStillAskOnTapEnterAndSwipe() throws Exception {
         String src = toolsSource();
         assertTrue("guard uses SafetyNet.stillAsk", src.contains("SafetyNet.stillAsk"));

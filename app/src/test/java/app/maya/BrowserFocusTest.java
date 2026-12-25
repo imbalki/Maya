@@ -72,6 +72,12 @@ public class BrowserFocusTest {
         assertTrue("around climbs to local UI, never the article",
                 body.contains("aroundRoot") || body.contains("pageLikeAround"));
         assertTrue("input types are recorded", body.contains("edits"));
+        assertTrue("adverts split camelCase", body.contains("([a-z])([A-Z])"));
+        assertTrue("adverts split at non-letters", body.contains("[^a-z]"));
+        assertTrue("payment frames are never adverts", body.contains("payCheckoutOrderTotal"));
+        assertTrue("known advert hosts", body.contains("doubleclick.net"));
+        assertTrue("whole-word ad tokens", body.contains("=== 'advertisement'"));
+        assertFalse("no substring ads? on the whole src", body.contains("/ads?|doubleclick"));
     }
 
     @Test

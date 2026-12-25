@@ -176,6 +176,14 @@ public class MustAskTableTest {
                 !SafetyNet.stillAsk(true, true, true, true, true, true, true));
         rows++;
 
+        // ADVERTS: payment-loader is not an ad (must stop); a real advert host is silent as an ad
+        assertFalse("pay/unread-frame/payment-loader", SafetyNet.isAdOrVideo(
+                "https://pay.example.com/load", "payment-loader", "", "Payment"));
+        rows++;
+        assertTrue("ordinary/advert-host/doubleclick", SafetyNet.isAdOrVideo(
+                "https://ad.doubleclick.net/x", "", "ad", "advertisement"));
+        rows++;
+
         // do_steps / saved routine: last phone step cannot run here; Tools.step replays tap/swipe/enter
         String tools = toolsSource();
         assertTrue("do_steps uses step()", tools.contains("private boolean step("));
@@ -240,6 +248,10 @@ public class MustAskTableTest {
                 Collections.singletonList(win(ScreenWalk.Tree.canvas(0, 0, W, H), "com.google.android.GoogleCamera")),
                 540, 960, W, H, false, false, "com.google.android.GoogleCamera");
         assertNull("camera shutter", shutter);
+
+        assertFalse("upload is not an advert", SafetyNet.isAdOrVideo("", "upload", "header", "shadow"));
+        assertTrue("real advert host stays an advert",
+                SafetyNet.isAdOrVideo("https://pagead2.googlesyndication.com/x", "", "ad", ""));
     }
 
     private static final int PERSON = 1, DELETE = 2, POST = 3;

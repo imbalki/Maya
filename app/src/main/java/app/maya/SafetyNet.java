@@ -76,6 +76,92 @@ final class SafetyNet {
         return false;
     }
 
+    private static final String[] AD_VIDEO_HOSTS = {
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
+            "2mdn.net", "adnxs.com", "adsrvr.org", "advertising.com", "criteo.com", "taboola.com",
+            "outbrain.com", "youtube.com", "youtube-nocookie.com", "youtu.be", "vimeo.com",
+            "dailymotion.com"
+    };
+
+    /**
+     * Advert and video frames: known hosts (and their subdomains), or whole words in id, class,
+     * title and address path. Split at non-letters and camelCase. A payment, checkout, order or
+     * total word means it is never an advert. Same rules as browser.js isAdOrVideo.
+     */
+    static boolean isAdOrVideo(String address, String id, String className, String title) {
+        String path = addressPath(address);
+        if (payCheckoutOrderTotal(id) || payCheckoutOrderTotal(className) || payCheckoutOrderTotal(title)
+                || payCheckoutOrderTotal(path) || payCheckoutOrderTotal(address)) {
+            return false;
+        }
+        if (adOrVideoHost(addressHost(address))) return true;
+        return adOrVideoToken(id) || adOrVideoToken(className) || adOrVideoToken(title) || adOrVideoToken(path);
+    }
+
+    static boolean adOrVideoHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        if (h.startsWith("www.")) h = h.substring(4);
+        if (h.startsWith("adservice.google.")) return true;
+        for (int i = 0; i < AD_VIDEO_HOSTS.length; i++) {
+            String n = AD_VIDEO_HOSTS[i];
+            if (h.equals(n) || h.endsWith("." + n)) return true;
+        }
+        return false;
+    }
+
+    static boolean adOrVideoToken(String s) {
+        String[] parts = wholeWords(s);
+        for (int i = 0; i < parts.length; i++) {
+            String t = parts[i];
+            if (t.equals("ad") || t.equals("ads") || t.equals("advert") || t.equals("advertisement")
+                    || t.equals("video") || t.equals("player")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean payCheckoutOrderTotal(String s) {
+        String[] parts = wholeWords(s);
+        for (int i = 0; i < parts.length; i++) {
+            String t = parts[i];
+            if (t.equals("payment") || t.equals("checkout") || t.equals("order") || t.equals("total")
+                    || t.equals("pay")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Split at anything that is not a letter, and at camelCase. */
+    static String[] wholeWords(String s) {
+        if (s == null || s.isEmpty()) return new String[0];
+        String camel = s.replaceAll("([a-z])([A-Z])", "$1 $2");
+        return camel.toLowerCase(Locale.ROOT).split("[^a-z]+");
+    }
+
+    static String addressHost(String address) {
+        if (address == null || address.isEmpty()) return "";
+        try {
+            String h = new java.net.URI(address).getHost();
+            return h == null ? "" : h;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static String addressPath(String address) {
+        if (address == null || address.isEmpty()) return "";
+        try {
+            String p = new java.net.URI(address).getPath();
+            return p == null ? "" : p;
+        } catch (Exception e) {
+            int slash = address.indexOf('/');
+            return slash >= 0 ? address.substring(slash) : address;
+        }
+    }
+
     /** Ordinary web click: ask list or built-in risky words, unless the person allow-listed it. */
     static boolean browserOrdinaryAsk(boolean allowListed, boolean askListed, boolean builtin, boolean risky) {
         if (allowListed) return false;

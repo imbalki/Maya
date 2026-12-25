@@ -315,9 +315,55 @@
       var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
       return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
     }
+    function wholeWords(s) {
+      s = String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+      return s.split(/[^a-z]+/).filter(Boolean);
+    }
+    function payCheckoutOrderTotal(s) {
+      var p = wholeWords(s), i;
+      for (i = 0; i < p.length; i++) {
+        if (p[i] === 'payment' || p[i] === 'checkout' || p[i] === 'order' || p[i] === 'total' || p[i] === 'pay') return true;
+      }
+      return false;
+    }
+    function adOrVideoToken(s) {
+      var p = wholeWords(s), i;
+      for (i = 0; i < p.length; i++) {
+        if (p[i] === 'ad' || p[i] === 'ads' || p[i] === 'advert' || p[i] === 'advertisement'
+            || p[i] === 'video' || p[i] === 'player') return true;
+      }
+      return false;
+    }
+    function adOrVideoHost(host) {
+      host = String(host || '').toLowerCase();
+      if (host.indexOf('www.') === 0) host = host.slice(4);
+      if (!host) return false;
+      if (host.indexOf('adservice.google.') === 0 || host.indexOf('.adservice.google.') !== -1) return true;
+      var names = ['doubleclick.net','googlesyndication.com','googleadservices.com','googletagservices.com',
+        '2mdn.net','adnxs.com','adsrvr.org','advertising.com','criteo.com','taboola.com','outbrain.com',
+        'youtube.com','youtube-nocookie.com','youtu.be','vimeo.com','dailymotion.com'];
+      for (var i = 0; i < names.length; i++) {
+        if (host === names[i] || host.length > names[i].length && host.slice(-names[i].length - 1) === '.' + names[i]) return true;
+      }
+      return false;
+    }
     function isAdOrVideo(el) {
-      var src = (el.src || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.id || '') + ' ' + (el.className || '');
-      return /ads?|doubleclick|googlesyndication|adservice|youtube|vimeo|player|advert/i.test(src);
+      var src = el.src || (el.getAttribute && el.getAttribute('src')) || '';
+      var id = el.id || '';
+      var cls = (el.className && el.className.baseVal === undefined) ? String(el.className) : '';
+      var title = (el.getAttribute && (el.getAttribute('title') || el.getAttribute('aria-label'))) || '';
+      var host = '', path = src;
+      try {
+        if (src) {
+          var u = new URL(src, location.href);
+          host = u.hostname || '';
+          path = u.pathname || '';
+        }
+      } catch (e) {}
+      if (payCheckoutOrderTotal(id) || payCheckoutOrderTotal(cls) || payCheckoutOrderTotal(title)
+          || payCheckoutOrderTotal(path) || payCheckoutOrderTotal(src)) return false;
+      if (adOrVideoHost(host)) return true;
+      return adOrVideoToken(id) || adOrVideoToken(cls) || adOrVideoToken(title) || adOrVideoToken(path);
     }
     function deepText(root) {
       var parts = [];
