@@ -319,20 +319,69 @@ final class SafetyNet {
 
     /**
      * Text for a public-post or message card: the composer the walk decided on, else the focused
-     * field. The card is shown before Post is tapped, so focus is still in the box: focused words
-     * are used even when the walk marked the composer unread. Several boxes:
-     * {@link WebDraft#CANNOT_TELL}. Nothing readable: {@link WebDraft#CANNOT_READ}. Never a guess.
+     * field when that field is the composer. If the walk chose a composer it could not read,
+     * focused words are used only when the focused field is that composer (same window and same
+     * bounds, or the same node). A focused search, address, To or Subject box never appears as
+     * the post or message. Several boxes: {@link WebDraft#CANNOT_TELL}. Nothing readable:
+     * {@link WebDraft#CANNOT_READ}. Never a guess.
      */
     static String cardDraft(ScreenDecision.Screen scr, String focused) {
+        return cardDraft(scr, focused, false, "");
+    }
+
+    static String cardDraft(ScreenDecision.Screen scr, String focused, boolean focusedIsComposer) {
+        return cardDraft(scr, focused, focusedIsComposer, "");
+    }
+
+    static String cardDraft(ScreenDecision.Screen scr, String focused, boolean focusedIsComposer,
+                            String focusedKind) {
         WebDraft phone = phoneComposer(scr);
         if (phone.unknown) return WebDraft.CANNOT_TELL;
         if (phone.countsAsTyped() && !phone.unread) return phone.quotedOnCard();
+        boolean forbidden = neverPostField(focusedKind);
+        if (phone.unread) {
+            if (focusedIsComposer && !forbidden) {
+                String t = focused == null ? "" : focused.trim();
+                if (!t.isEmpty()) return t;
+            }
+            return WebDraft.CANNOT_READ;
+        }
+        if (forbidden) return WebDraft.CANNOT_READ;
         if (focused != null) {
             String t = focused.trim();
             if (!t.isEmpty()) return t;
         }
-        if (phone.unread) return WebDraft.CANNOT_READ;
         return WebDraft.CANNOT_READ;
+    }
+
+    /**
+     * True when the focused field is the composer the walk chose: the same node, or the same
+     * window and the same bounds.
+     */
+    static boolean focusedIsComposer(ScreenDecision.Screen scr, int l, int t, int r, int b,
+                                     boolean sameNode) {
+        if (sameNode) return true;
+        if (scr == null || !scr.composerDecided) return false;
+        if (scr.composerL == 0 && scr.composerT == 0 && scr.composerR == 0 && scr.composerB == 0) {
+            return false;
+        }
+        return scr.composerL == l && scr.composerT == t && scr.composerR == r && scr.composerB == b;
+    }
+
+    static boolean neverPostField(String kind) {
+        if (kind == null) return false;
+        String k = kind.trim().toLowerCase(Locale.ROOT);
+        return k.equals("search") || k.equals("recipient") || k.equals("subject")
+                || k.equals("address") || k.equals("to");
+    }
+
+    static String postFieldKind(String words, String viewId, String hint, String inputType) {
+        String blob = ((words == null ? "" : words) + " " + (viewId == null ? "" : viewId)
+                + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
+        String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
+        if (in.equals("search") || blob.contains("search")) return "search";
+        if (in.equals("address") || blob.contains("address")) return "address";
+        return ScreenDecision.editKind(words, viewId, hint, inputType);
     }
 
     /** Card line for {@link #cardDraft}: the words, or the cannot-read / cannot-tell sentence unquoted. */

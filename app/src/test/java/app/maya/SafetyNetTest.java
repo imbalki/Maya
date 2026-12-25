@@ -249,9 +249,31 @@ public class SafetyNetTest {
                 false, false, ScreenDecision.Place.ORDINARY, false, false, true, false,
                 false, true, true, false, false, false, false, false,
                 "", true, true, false);
-        assertEquals("focus is still in the box when the card is shown", "hello test",
-                SafetyNet.cardDraft(unread, "hello test"));
+        assertEquals("unread composer without proving focus is that box cannot use focused words",
+                SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, "hello test"));
+        assertEquals("focused words only when the focused field is that composer",
+                "hello test", SafetyNet.cardDraft(unread, "hello test", true));
         assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, null));
+        assertEquals("a focused search box is never the post",
+                SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, "trains", true, "search"));
+        assertEquals("a focused To box is never the message",
+                SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, "a@example.com", true, "recipient"));
+        assertEquals("a focused Subject box is never the message",
+                SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, "Hello", true, "subject"));
+        assertEquals("a focused address box is never the post",
+                SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unread, "12 Main St", false, "address"));
+        ScreenDecision.Screen unreadBox = new ScreenDecision.Screen("Feed", "", "", "", false, true, false, false, false, false,
+                false, false, ScreenDecision.Place.ORDINARY, false, false, true, false,
+                false, true, true, false, false, false, false, false,
+                "", true, true, false, 40, 400, 1040, 700);
+        assertTrue(SafetyNet.focusedIsComposer(unreadBox, 40, 400, 1040, 700, false));
+        assertTrue("the same node is that composer", SafetyNet.focusedIsComposer(unreadBox, 0, 0, 0, 0, true));
+        assertFalse("a search box with other bounds is not the composer",
+                SafetyNet.focusedIsComposer(unreadBox, 40, 80, 1040, 160, false));
+        assertEquals("hello test", SafetyNet.cardDraft(unreadBox, "hello test",
+                SafetyNet.focusedIsComposer(unreadBox, 40, 400, 1040, 700, false)));
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(unreadBox, "search here",
+                SafetyNet.focusedIsComposer(unreadBox, 40, 80, 1040, 160, false), "search"));
         ScreenDecision.Screen one = new ScreenDecision.Screen("Feed", "", "", "", false, true, false, false, false, false,
                 false, false, ScreenDecision.Place.ORDINARY, false, false, true, false,
                 false, true, true, false, false, false, false, false,

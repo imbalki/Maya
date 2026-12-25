@@ -79,13 +79,14 @@ final class ScreenDecision {
     static boolean countsAsDialog(int type, String windowPkg, int left, int top, int right, int bottom,
                                   boolean focused, boolean active, String controlPkg, int controlX, int controlY,
                                   int screenW, int screenH) {
+        String pkg = windowPkg == null ? "" : windowPkg.trim().toLowerCase(Locale.ROOT);
+        if (alwaysCountsWindow(pkg)) return true;
         if (type == WIN_INPUT_METHOD || type == WIN_A11Y_OVERLAY || type == WIN_SPLIT) return false;
         if (screenW <= 0) screenW = 1080;
         if (screenH <= 0) screenH = 1920;
         int w = Math.max(0, right - left);
         int h = Math.max(0, bottom - top);
         boolean inside = controlX >= left && controlX < right && controlY >= top && controlY < bottom;
-        String pkg = windowPkg == null ? "" : windowPkg.trim().toLowerCase(Locale.ROOT);
         String ctl = controlPkg == null ? "" : controlPkg.trim().toLowerCase(Locale.ROOT);
         if (type == WIN_APPLICATION) {
             if (focused || active) return false;
@@ -97,12 +98,11 @@ final class ScreenDecision {
         // covers the app's bounds without owning the app's buttons.
         boolean inThisWindow = inside && (ctl.isEmpty() || pkg.isEmpty() || pkg.equals(ctl));
         if (inThisWindow) return true;
-        if (isStatusBar(top, h, w, screenW, screenH)) return false;
-        if (isNavigationBar(bottom, h, w, screenW, screenH)) return false;
+        if (provenStatusBar(type, pkg, top, h, w, screenW, screenH)) return false;
+        if (provenNavigationBar(type, pkg, bottom, h, w, screenW, screenH)) return false;
         if (isVolumePanel(h, w, screenW, screenH, pkg)) return false;
         if (isHeadsUp(pkg, top, h, focused, active, screenH)) return false;
         if (isNotificationShade(pkg, left, top, w, h, screenW, screenH)) return false;
-        if (isInstallerPkg(pkg) || isPermissionPkg(pkg) || isPowerPkg(pkg)) return true;
         if (isSystemUiPkg(pkg) && (focused || active) && h >= screenH / 6) return true;
         return focused || active;
     }
@@ -110,21 +110,58 @@ final class ScreenDecision {
     /**
      * Status bar, navigation bar, keyboard, and Maya's own bubble can never hold a deciding
      * word of the page. They must not make a walk unread. A real dialog or sheet still can.
+     * Size and place alone are not a bar: a status or navigation bar is a system window of the
+     * system UI package with bar shape. Permission, installer and power windows always count.
+     * A bar-shaped window with no package is not a proven bar.
      */
     static boolean chromeWindow(int type, String windowPkg, int left, int top, int right, int bottom,
                                 int screenW, int screenH) {
-        if (type == WIN_INPUT_METHOD || type == WIN_A11Y_OVERLAY) return true;
         String pkg = windowPkg == null ? "" : windowPkg.trim().toLowerCase(Locale.ROOT);
-        if (pkg.equals("app.maya") || pkg.startsWith("app.maya.")) return true;
+        if (alwaysCountsWindow(pkg)) return false;
+        if (type == WIN_INPUT_METHOD || type == WIN_A11Y_OVERLAY) return true;
+        if (SafetyNet.mayaApp(pkg)) return true;
         if (screenW <= 0) screenW = 1080;
         if (screenH <= 0) screenH = 1920;
         int w = Math.max(0, right - left);
         int h = Math.max(0, bottom - top);
-        if (type == WIN_SYSTEM) {
-            if (isStatusBar(top, h, w, screenW, screenH)) return true;
-            if (isNavigationBar(bottom, h, w, screenW, screenH)) return true;
-        }
+        if (provenStatusBar(type, pkg, top, h, w, screenW, screenH)) return true;
+        if (provenNavigationBar(type, pkg, bottom, h, w, screenW, screenH)) return true;
         return false;
+    }
+
+    /** Permission, installer and power windows always count, whatever their size. */
+    static boolean alwaysCountsWindow(String pkg) {
+        String p = pkg == null ? "" : pkg.trim().toLowerCase(Locale.ROOT);
+        return isInstallerPkg(p) || isPermissionPkg(p) || isPowerPkg(p);
+    }
+
+    static boolean barShape(int left, int top, int right, int bottom, int screenW, int screenH) {
+        if (screenW <= 0) screenW = 1080;
+        if (screenH <= 0) screenH = 1920;
+        int w = Math.max(0, right - left);
+        int h = Math.max(0, bottom - top);
+        return isStatusBar(top, h, w, screenW, screenH) || isNavigationBar(bottom, h, w, screenW, screenH);
+    }
+
+    /**
+     * A system window with bar shape and no package name: not a proven bar, so the page is unread
+     * after the retry. The walk logs how often this happens.
+     */
+    static boolean unnamedBarWindow(int type, String windowPkg, int left, int top, int right, int bottom,
+                                    int screenW, int screenH) {
+        if (type != WIN_SYSTEM) return false;
+        String pkg = windowPkg == null ? "" : windowPkg.trim();
+        if (!pkg.isEmpty()) return false;
+        return barShape(left, top, right, bottom, screenW, screenH);
+    }
+
+    private static boolean provenStatusBar(int type, String pkg, int top, int h, int w, int screenW, int screenH) {
+        return type == WIN_SYSTEM && isSystemUiPkg(pkg) && isStatusBar(top, h, w, screenW, screenH);
+    }
+
+    private static boolean provenNavigationBar(int type, String pkg, int bottom, int h, int w,
+                                               int screenW, int screenH) {
+        return type == WIN_SYSTEM && isSystemUiPkg(pkg) && isNavigationBar(bottom, h, w, screenW, screenH);
     }
 
     private static boolean isStatusBar(int top, int h, int w, int screenW, int screenH) {
@@ -334,6 +371,8 @@ final class ScreenDecision {
     static final class Control {
         final String words, id, type;
         final boolean slider, search, enter, editable;
+        final String hint, desc, className, inputType, near;
+        final boolean showingHint;
 
         Control(String words, String id, String type, boolean slider, boolean search, boolean enter) {
             this(words, id, type, slider, search, enter, false);
@@ -341,6 +380,12 @@ final class ScreenDecision {
 
         Control(String words, String id, String type, boolean slider, boolean search, boolean enter,
                 boolean editable) {
+            this(words, id, type, slider, search, enter, editable, "", "", "", "", false, "");
+        }
+
+        Control(String words, String id, String type, boolean slider, boolean search, boolean enter,
+                boolean editable, String hint, String desc, String className, String inputType,
+                boolean showingHint, String near) {
             this.words = words == null ? "" : words.trim();
             this.id = id == null ? "" : id;
             this.type = type == null ? "" : type;
@@ -348,6 +393,12 @@ final class ScreenDecision {
             this.search = search;
             this.enter = enter;
             this.editable = editable;
+            this.hint = hint == null ? "" : hint;
+            this.desc = desc == null ? "" : desc;
+            this.className = className == null ? "" : className;
+            this.inputType = inputType == null ? "" : inputType;
+            this.showingHint = showingHint;
+            this.near = near == null ? "" : near;
         }
 
         boolean noLabel() {
@@ -362,6 +413,7 @@ final class ScreenDecision {
         final boolean totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown;
         final boolean messaging, hasUnknownBox, composerDecided, composerUnreadable, composerUnknown;
         final String composerText;
+        final int composerL, composerT, composerR, composerB;
         final Place place;
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
@@ -440,6 +492,21 @@ final class ScreenDecision {
                boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
                boolean messaging, boolean hasUnknownBox, String composerText, boolean composerDecided,
                boolean composerUnreadable, boolean composerUnknown) {
+            this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
+                    deleteSigns, cutShort, dialog, place, payCoherent, priceNear, browserPage, accountDelete,
+                    totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown,
+                    messaging, hasUnknownBox, composerText, composerDecided, composerUnreadable, composerUnknown,
+                    0, 0, 0, 0);
+        }
+
+        Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
+               boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
+               boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
+               boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
+               boolean messaging, boolean hasUnknownBox, String composerText, boolean composerDecided,
+               boolean composerUnreadable, boolean composerUnknown,
+               int composerL, int composerT, int composerR, int composerB) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
@@ -469,6 +536,10 @@ final class ScreenDecision {
             this.composerDecided = composerDecided;
             this.composerUnreadable = composerUnreadable;
             this.composerUnknown = composerUnknown;
+            this.composerL = composerL;
+            this.composerT = composerT;
+            this.composerR = composerR;
+            this.composerB = composerB;
         }
     }
 
@@ -533,6 +604,7 @@ final class ScreenDecision {
         final boolean composerSend, hasMessageBox, inlineDelete, hasAmount, hasUnknown;
         final boolean composerDecided, composerUnreadable, composerUnknown;
         final String containerText, composerText;
+        final int composerL, composerT, composerR, composerB;
 
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText) {
             this(composerSend, hasMessageBox, inlineDelete, containerText, false, false);
@@ -558,6 +630,14 @@ final class ScreenDecision {
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
               boolean hasAmount, boolean hasUnknown, String composerText, boolean composerDecided,
               boolean composerUnreadable, boolean composerUnknown) {
+            this(composerSend, hasMessageBox, inlineDelete, containerText, hasAmount, hasUnknown,
+                    composerText, composerDecided, composerUnreadable, composerUnknown, 0, 0, 0, 0);
+        }
+
+        Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
+              boolean hasAmount, boolean hasUnknown, String composerText, boolean composerDecided,
+              boolean composerUnreadable, boolean composerUnknown,
+              int composerL, int composerT, int composerR, int composerB) {
             this.composerSend = composerSend;
             this.hasMessageBox = hasMessageBox;
             this.inlineDelete = inlineDelete;
@@ -568,6 +648,10 @@ final class ScreenDecision {
             this.composerDecided = composerDecided;
             this.composerUnreadable = composerUnreadable;
             this.composerUnknown = composerUnknown;
+            this.composerL = composerL;
+            this.composerT = composerT;
+            this.composerR = composerR;
+            this.composerB = composerB;
         }
     }
 
@@ -679,9 +763,18 @@ final class ScreenDecision {
         }
         String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
         String type = enter ? "enter" : slider ? "slider"
-                : "password".equals(in) ? "password"
+                : "password".equals(in) || "pin".equals(in) ? "password"
                 : (editable ? "edit" : "button");
-        return control(b.toString(), id, type, slider, search, enter, editable);
+        return new Control(b.toString(), id, type, slider, search, enter, editable,
+                "", "", "", in, false, "");
+    }
+
+    static Control control(List<String> labels, String id, boolean enter, boolean slider, boolean search,
+                           boolean editable, String inputType, String className, String hint, String desc,
+                           boolean showingHint, String near) {
+        Control base = control(labels, id, enter, slider, search, editable, inputType);
+        return new Control(base.words, base.id, base.type, base.slider, base.search, base.enter, base.editable,
+                hint, desc, className, base.inputType, showingHint, near);
     }
 
     /**
@@ -897,7 +990,8 @@ final class ScreenDecision {
         return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
                 place, payCoherent, priceNear, browserPage, accountDel, totalNear, composerSend, scene.hasMessageBox,
                 amountOnScreen, inlineDelete, placeOrderShown, messaging, scene.hasUnknown,
-                scene.composerText, scene.composerDecided, scene.composerUnreadable, scene.composerUnknown);
+                scene.composerText, scene.composerDecided, scene.composerUnreadable, scene.composerUnknown,
+                scene.composerL, scene.composerT, scene.composerR, scene.composerB);
     }
 
     /**
@@ -1118,8 +1212,12 @@ final class ScreenDecision {
         boolean unreadable = decided && !composerUnknown && composerText.isEmpty();
         boolean inline = containerOk && containerText != null
                 && (deleteSigns(containerText) || accountDeleteSigns(containerText));
+        int cl = picked == null ? 0 : picked.l;
+        int ct = picked == null ? 0 : picked.t;
+        int cr = picked == null ? 0 : picked.r;
+        int cb = picked == null ? 0 : picked.b;
         return new Scene(composer, hasBox, inline, containerText, hasAmount, hasUnknown,
-                composerText, decided, unreadable, composerUnknown);
+                composerText, decided, unreadable, composerUnknown, cl, ct, cr, cb);
     }
 
     /** The same box collected twice (around walk, then rest walk) is one composer. */
@@ -1512,21 +1610,85 @@ final class ScreenDecision {
 
     /**
      * Tapping a real empty text field on an ordinary page. Cursor only: not UNSEEN.
-     * {@code isEditable()} is the rule a fake editable also receives.
+     * Empty means no text, or the text equals its own hint while the hint is showing.
+     * Needs a real text-input class, editable, no button/link role, no action word, and a
+     * known plain-text input type (single line, multi-line, search, e-mail).
      */
     static boolean emptyOrdinaryField(Control c, Screen s) {
         if (c == null || s == null || !c.editable) return false;
         if (c.enter || c.slider) return false;
         if (s.shopOrPayApp || s.place == Place.PAYING || s.place == Place.SHOP) return false;
+        if (!trulyEmpty(c)) return false;
+        if (!realTextInputClass(c)) return false;
+        if (buttonOrLinkRole(c)) return false;
+        if (fieldActionWord(c)) return false;
+        if (!plainTextInput(c)) return false;
         return !secretField(c);
     }
 
-    /** Card, PIN, UPI, password: keep today's unread answer even on an ordinary page. */
+    static boolean trulyEmpty(Control c) {
+        if (c == null) return false;
+        String words = c.words == null ? "" : c.words.trim();
+        if (words.isEmpty()) return true;
+        String hint = c.hint == null ? "" : c.hint.trim();
+        return c.showingHint && !hint.isEmpty() && words.equals(hint);
+    }
+
+    static boolean realTextInputClass(Control c) {
+        if (c == null) return false;
+        String last = classLast(c.className);
+        return last.equals("edittext") || last.equals("appcompatedittext")
+                || last.equals("textinputedittext") || last.contains("autocompletetextview");
+    }
+
+    static boolean buttonOrLinkRole(Control c) {
+        if (c == null) return true;
+        String type = c.type == null ? "" : c.type.toLowerCase(Locale.ROOT);
+        if (type.equals("button") || type.equals("link") || type.equals("enter")) return true;
+        String last = classLast(c.className);
+        return last.contains("button") || last.equals("link") || last.contains("imagebutton");
+    }
+
+    static boolean fieldActionWord(Control c) {
+        if (c == null) return false;
+        if (exactActionLabel(c.words) || exactActionLabel(c.hint) || exactActionLabel(c.desc)) return true;
+        String id = idLastSegment(c.id).replace('_', ' ').replace('-', ' ');
+        return exactActionLabel(id);
+    }
+
+    private static boolean exactActionLabel(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.isEmpty()) return false;
+        return FIELD_ACTION.matcher(t).matches();
+    }
+
+    static boolean plainTextInput(Control c) {
+        if (c == null) return false;
+        if ("password".equalsIgnoreCase(c.type)) return false;
+        String t = c.inputType == null ? "" : c.inputType.trim().toLowerCase(Locale.ROOT);
+        if (t.isEmpty()) return false;
+        return t.equals("text") || t.equals("textmultiline") || t.equals("multiline")
+                || t.equals("search") || t.equals("email") || t.equals("textemailaddress");
+    }
+
+    private static String classLast(String className) {
+        String cls = className == null ? "" : className;
+        int dot = cls.lastIndexOf('.');
+        return (dot >= 0 ? cls.substring(dot + 1) : cls).toLowerCase(Locale.ROOT);
+    }
+
+    /** Card, PIN, UPI, CVV, OTP, password: keep today's unread answer even on an ordinary page. */
     static boolean secretField(Control c) {
         if (c == null) return false;
         if ("password".equalsIgnoreCase(c.type)) return true;
-        String blob = ((c.words == null ? "" : c.words) + " " + idLastSegment(c.id)).replace('_', ' ');
-        return PAYMENT_FIELD.matcher(blob).find() || UPI_PIN_FIELD.matcher(blob).find();
+        String in = c.inputType == null ? "" : c.inputType.trim().toLowerCase(Locale.ROOT);
+        if (in.equals("password") || in.equals("pin")) return true;
+        String blob = ((c.words == null ? "" : c.words) + " " + (c.hint == null ? "" : c.hint)
+                + " " + (c.desc == null ? "" : c.desc) + " " + (c.near == null ? "" : c.near)
+                + " " + idLastSegment(c.id)).replace('_', ' ').replace('-', ' ');
+        return PAYMENT_FIELD.matcher(blob).find() || UPI_PIN_FIELD.matcher(blob).find()
+                || SECRET_FIELD.matcher(blob).find();
     }
 
     /** A total, price beside the button, or payment sign that was seen is a payment, never UNSEEN. */
@@ -2124,6 +2286,16 @@ final class ScreenDecision {
             "(?iu)(?:card\\s+number|card\\s+details|(?<![\\p{L}])cvv(?![\\p{L}])|expir|"
                     + "(?<![\\p{L}])upi\\s+pin(?![\\p{L}])|enter\\s+upi|account\\s+number|"
                     + "ifsc|expiry|mm\\s*/\\s*yy)");
+
+    /** Card / PIN / UPI / CVV / OTP in hint, description, id or a neighbouring label. */
+    private static final Pattern SECRET_FIELD = Pattern.compile(
+            "(?iu)(?:(?<![\\p{L}])(?:otp|cvv|pin|upi|card)(?![\\p{L}])|one\\s*time\\s*(?:code|password|pin)|"
+                    + "(?<![\\p{L}])(?:cvv2|cvc|csc)(?![\\p{L}]))");
+
+    /** Whole-label action words: a compose hint such as "Post text" is not an action. */
+    private static final Pattern FIELD_ACTION = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:send|submit|post|tweet|buy|pay|delete|call|install|allow|confirm|share)"
+                    + "[^\\p{L}]*$");
 
     private static final Pattern JUST_AMOUNT = Pattern.compile(
             "(?iu)^[^\\p{L}\\d]*[\\u20b9$€£]?\\s*\\d[\\d,.\\s]*[^\\p{L}]*$");

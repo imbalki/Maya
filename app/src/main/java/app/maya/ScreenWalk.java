@@ -71,12 +71,14 @@ final class ScreenWalk {
         boolean overtime;
         int visits;
         long deadlineNs;
-        /** overtime, no_root, empty_dialog, max_visit, no_app, no_windows. First cause only. */
+        /** overtime, no_root, empty_dialog, max_visit, no_app, no_windows, unnamed. First cause only. */
         String cutCause;
         /** Accessibility window type of the first cut, else 0. Never a package name. */
         int cutWinType;
         /** True when this walk is the second pass after overtime or a cold root. */
         boolean retried;
+        /** Bar-shaped system windows with no package name; QA can see if a real phone hits this. */
+        int unnamed;
         StopCheck stop;
     }
 
@@ -291,6 +293,12 @@ final class ScreenWalk {
             if (overtime(w)) break;
             Win win = windows.get(i);
             if (win == null) continue;
+            if (ScreenDecision.unnamedBarWindow(win.type, win.pkg, win.l, win.t, win.r, win.b,
+                    screenW, screenH)) {
+                w.unnamed++;
+                cut(w, "unnamed", win.type);
+                continue;
+            }
             if (chromeWindow(win, screenW, screenH)) continue;
             if (!ScreenDecision.countsAsDialog(win.type, win.pkg, win.l, win.t, win.r, win.b,
                     win.focused, win.active, controlPkg, cx, cy, screenW, screenH)) continue;
@@ -378,7 +386,7 @@ final class ScreenWalk {
         long ms = Math.max(0L, (System.nanoTime() - startedNs) / 1_000_000L);
         String cause = w.cutCause == null ? (w.overtime ? "overtime" : "unread") : w.cutCause;
         android.util.Log.i("Maya", "walk cut cause=" + cause + " ms=" + ms + " visits=" + w.visits
-                + " winType=" + w.cutWinType);
+                + " winType=" + w.cutWinType + (w.unnamed > 0 ? " unnamed=" + w.unnamed : ""));
     }
 
     private static boolean isMaya(N n) {
@@ -478,35 +486,138 @@ final class ScreenWalk {
     }
 
     /**
-     * True when this stroke only moves a page or a list. Decided from what sits under the start
-     * and along the path, never from page words. A stroke that is only scrolling must not raise a
-     * payment or unread card, even on a checkout page, even when a full walk would run out of time.
-     * False when it might be a slider, a slide-to action, a row swipe, a permission dialog, or
-     * anything else: the caller keeps today's answer.
+     * True when this stroke only moves a page or a list. Vertical strokes only: a sideways stroke
+     * always takes the full swipe gate. Every sampled point must sit in the start's window with the
+     * same vertical scroller as ancestor. Overlay, dialog, keyboard, another window, or a missing
+     * node on the path is not only scrolling. Dialer, in-call, incoming-call, permission, installer,
+     * settings-decision and system windows never use the shortcut.
      */
     static boolean onlyScrolling(Kind kind, List<Win> windows, int x1, int y1, int x2, int y2,
                                  int screenW, int screenH) {
-        if (kind == null || kind == Kind.TAP || kind == Kind.LONG_PRESS) return false;
-        if (windows == null) return false;
+        return proveScrolling(kind, windows, x1, y1, x2, y2, screenW, screenH).ok;
+    }
+
+    /**
+     * Identity of a vertical only-scrolling proof, so the caller can read the windows again
+     * immediately before the gesture. If the proof no longer holds, or the start window, package
+     * or scroller changed, take the full gate as if the shortcut did not exist.
+     */
+    static final class ScrollLock {
+        final boolean ok;
+        final int winType, winLayer, winL, winT, winR, winB;
+        final String pkg;
+        final int scrollerL, scrollerT, scrollerR, scrollerB;
+
+        ScrollLock(boolean ok, Win win, String pkg, N scroller) {
+            this.ok = ok;
+            this.winType = win == null ? 0 : win.type;
+            this.winLayer = win == null ? 0 : win.layer;
+            this.winL = win == null ? 0 : win.l;
+            this.winT = win == null ? 0 : win.t;
+            this.winR = win == null ? 0 : win.r;
+            this.winB = win == null ? 0 : win.b;
+            this.pkg = pkg == null ? "" : pkg;
+            this.scrollerL = scroller == null ? 0 : scroller.l();
+            this.scrollerT = scroller == null ? 0 : scroller.t();
+            this.scrollerR = scroller == null ? 0 : scroller.r();
+            this.scrollerB = scroller == null ? 0 : scroller.b();
+        }
+
+        static ScrollLock none() {
+            return new ScrollLock(false, null, "", null);
+        }
+
+        boolean sameContext(ScrollLock o) {
+            if (o == null || !ok || !o.ok) return false;
+            if (winType != o.winType || winLayer != o.winLayer) return false;
+            if (winL != o.winL || winT != o.winT || winR != o.winR || winB != o.winB) return false;
+            if (!pkg.equals(o.pkg)) return false;
+            return scrollerL == o.scrollerL && scrollerT == o.scrollerT
+                    && scrollerR == o.scrollerR && scrollerB == o.scrollerB;
+        }
+    }
+
+    static ScrollLock proveScrolling(Kind kind, List<Win> windows, int x1, int y1, int x2, int y2,
+                                     int screenW, int screenH) {
+        if (kind == null || kind == Kind.TAP || kind == Kind.LONG_PRESS) return ScrollLock.none();
+        if (windows == null) return ScrollLock.none();
         if (screenW <= 0) screenW = 1080;
         if (screenH <= 0) screenH = 1920;
         int adx = Math.abs(x2 - x1), ady = Math.abs(y2 - y1);
-        if (adx < 24 && ady < 24) return false;
+        if (adx < 24 && ady < 24) return ScrollLock.none();
         boolean vertical = ady >= adx;
-        Win top = topWindow(windows, x1, y1);
-        if (top == null || top.root == null) return false;
-        if (top.type == ScreenDecision.WIN_SYSTEM) return false;
-        if (isMaya(top.root) || SafetyNet.decisionApp(top.pkg)) return false;
-        N start = nodeAt(windows, x1, y1);
-        if (start == null || isMaya(start) || SafetyNet.decisionApp(start.pkg())) return false;
-        N scroller = scrollerInDirection(start, vertical, screenW, screenH);
-        if (scroller == null) return false;
-        for (int[] pt : SafetyMode.sampleLine(x1, y1, x2, y2)) {
-            N n = nodeAt(windows, pt[0], pt[1]);
-            if (n == null) return false;
-            if (strokeControl(n, vertical, scroller, screenW, screenH)) return false;
+        if (!vertical) return ScrollLock.none();
+        Win top = windowAt(windows, x1, y1);
+        if (top == null || top.root == null) return ScrollLock.none();
+        if (top.type != ScreenDecision.WIN_APPLICATION) return ScrollLock.none();
+        if (isMaya(top.root) || gatedScrollPkg(top.pkg)) return ScrollLock.none();
+        N start = nodeInWindow(top, x1, y1);
+        if (start == null || isMaya(start) || gatedScrollPkg(start.pkg())) return ScrollLock.none();
+        N scroller = scrollerInDirection(start, true, screenW, screenH);
+        if (scroller == null) return ScrollLock.none();
+        for (int[] pt : sampleStroke(x1, y1, x2, y2)) {
+            Win w = windowAt(windows, pt[0], pt[1]);
+            if (w == null || !sameWindow(top, w)) return ScrollLock.none();
+            if (w.type == ScreenDecision.WIN_INPUT_METHOD || w.type == ScreenDecision.WIN_A11Y_OVERLAY
+                    || w.type == ScreenDecision.WIN_SYSTEM) {
+                return ScrollLock.none();
+            }
+            N n = nodeInWindow(w, pt[0], pt[1]);
+            if (n == null) return ScrollLock.none();
+            if (!hasAncestor(n, scroller)) return ScrollLock.none();
+            if (strokeControl(n, true, scroller, screenW, screenH)) return ScrollLock.none();
         }
-        return true;
+        String pkg = start.pkg() == null || start.pkg().isEmpty() ? top.pkg : start.pkg();
+        return new ScrollLock(true, top, pkg, scroller);
+    }
+
+    /**
+     * Read the windows again just before the gesture. False when it is no longer only scrolling,
+     * or the start window, package or scroller changed.
+     */
+    static boolean stillScrolling(ScrollLock first, Kind kind, List<Win> now, int x1, int y1, int x2, int y2,
+                                  int screenW, int screenH) {
+        if (first == null || !first.ok) return false;
+        ScrollLock again = proveScrolling(kind, now, x1, y1, x2, y2, screenW, screenH);
+        return first.sameContext(again);
+    }
+
+    /**
+     * Sample points along a stroke, always including both ends, spaced so a control of 24 dp
+     * (tests use 1 px = 1 dp) cannot fall between two of them.
+     */
+    static int[][] sampleStroke(int x1, int y1, int x2, int y2) {
+        double dist = Math.hypot(x2 - x1, y2 - y1);
+        int segments = dist <= 1.0 ? 0 : Math.max(1, (int) Math.ceil(dist / 24.0));
+        if (segments == 0) return new int[][]{{x1, y1}};
+        int[][] out = new int[segments + 1][2];
+        for (int i = 0; i <= segments; i++) {
+            out[i][0] = Math.round(x1 + (x2 - x1) * (i / (float) segments));
+            out[i][1] = Math.round(y1 + (y2 - y1) * (i / (float) segments));
+        }
+        return out;
+    }
+
+    private static boolean gatedScrollPkg(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        if (SendRules.dialer(pkg)) return true;
+        if (SafetyNet.decisionApp(pkg) || SafetyNet.settingsApp(pkg)) return true;
+        return false;
+    }
+
+    static boolean sameWindow(Win a, Win b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.type == b.type && a.layer == b.layer && a.l == b.l && a.t == b.t && a.r == b.r && a.b == b.b
+                && (a.pkg == null ? "" : a.pkg).equals(b.pkg == null ? "" : b.pkg);
+    }
+
+    static boolean hasAncestor(N n, N ancestor) {
+        if (n == null || ancestor == null) return false;
+        for (N p = n; p != null; p = p.parent()) {
+            if (p.sameAs(ancestor)) return true;
+        }
+        return false;
     }
 
     /**
@@ -642,8 +753,10 @@ final class ScreenWalk {
         List<String> labels = new ArrayList<>();
         String lw = nodeWords(hit);
         if (!lw.isEmpty()) labels.add(lw);
+        boolean showingHint = hit.hint() != null && !hit.hint().isEmpty()
+                && hit.hint().equals(hit.words() == null ? "" : hit.words());
         ScreenDecision.Control ctl = ScreenDecision.control(labels, hit.viewId(), false, false, false,
-                hit.editable(), hit.inputType());
+                hit.editable(), hit.inputType(), hit.className(), hit.hint(), hit.desc(), showingHint, container);
         boolean mail = ScreenDecision.hasMailFields(w.edits);
         int usableH = ScreenDecision.usableScreenH(screenH, imeTop(windows, screenH));
         ScreenDecision.Scene scene = ScreenDecision.sceneOf(ctl, hit.l(), hit.t(), hit.r(), hit.b(),
@@ -675,16 +788,48 @@ final class ScreenWalk {
     }
 
     static Win topWindow(List<Win> windows, int x, int y) {
+        return windowAt(windows, x, y, false);
+    }
+
+    /**
+     * Topmost window at this point, including overlays, the keyboard and system windows.
+     * A path check that skipped those would miss a dialog or IME sitting on the stroke.
+     */
+    static Win windowAt(List<Win> windows, int x, int y) {
+        return windowAt(windows, x, y, true);
+    }
+
+    static Win windowAt(List<Win> windows, int x, int y, boolean includeOverlay) {
         if (windows == null) return null;
         Win top = null;
         for (int i = 0; i < windows.size(); i++) {
             Win w = windows.get(i);
             if (w == null) continue;
-            if (w.type == ScreenDecision.WIN_A11Y_OVERLAY) continue;
+            if (!includeOverlay && w.type == ScreenDecision.WIN_A11Y_OVERLAY) continue;
             if (x < w.l || x >= w.r || y < w.t || y >= w.b) continue;
             if (top == null || w.layer > top.layer) top = w;
         }
         return top;
+    }
+
+    static N nodeInWindow(Win win, int x, int y) {
+        if (win == null || win.root == null) return null;
+        if (x < win.l || x >= win.r || y < win.t || y >= win.b) return null;
+        N n = win.root;
+        for (int depth = 0; depth < 60; depth++) {
+            N next = null;
+            for (int i = n.childCount() - 1; i >= 0; i--) {
+                N ch = n.child(i);
+                if (ch == null || !ch.visible()) continue;
+                if (x >= ch.l() && x < ch.r() && y >= ch.t() && y < ch.b()) {
+                    next = ch;
+                    break;
+                }
+            }
+            if (next == null) break;
+            n = next;
+        }
+        return n;
     }
 
     /** Test tree. Parent links are set when children are attached. child/parent return a fresh wrapper. */
@@ -789,7 +934,12 @@ final class ScreenWalk {
         }
 
         static Tree edit(String words, String viewId, String hint, String inputType, int l, int t, int r, int b) {
-            return new Tree(words, viewId, hint, "", inputType, "", l, t, r, b, false, true, false, true, false);
+            return edit(words, viewId, hint, inputType, "android.widget.EditText", l, t, r, b);
+        }
+
+        static Tree edit(String words, String viewId, String hint, String inputType, String className,
+                         int l, int t, int r, int b) {
+            return new Tree(words, viewId, hint, "", inputType, className, l, t, r, b, false, true, false, true, false);
         }
 
         static Tree canvas(int l, int t, int r, int b) {
@@ -900,13 +1050,21 @@ final class ScreenWalk {
         int cls = androidInputType & 0x0000000f;
         int var = androidInputType & 0x00000ff0;
         int flags = androidInputType & 0x00fff000;
+        if (cls == 0) return "";
         if (cls == 3) return "phone";
+        if (cls == 4) return "datetime";
         if (cls == 2) {
+            if (var == 0x10) return "pin";
             if ((flags & 0x00002000) != 0) return "decimal";
             return "number";
         }
         if (cls == 1) {
             if (var == 0x80 || var == 0xe0 || var == 0x90) return "password";
+            if (var == 0x20 || var == 0xd0) return "email";
+            if (var == 0xb0) return "search";
+            if (var == 0x70) return "address";
+            if (var == 0x10) return "uri";
+            if ((flags & 0x00020000) != 0 || (flags & 0x00040000) != 0) return "textMultiLine";
             return "text";
         }
         return "";

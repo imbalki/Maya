@@ -2577,7 +2577,8 @@ final class Tools {
         boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
         boolean browser = Guard.browser(svc, pkg) || inWeb(n);
         ScreenDecision.Control ctl = ScreenDecision.control(labels, n.getViewIdResourceName(), enter, slider, lookingUp,
-                n.isEditable(), ScreenWalk.inputTypeName(n.getInputType()));
+                n.isEditable(), ScreenWalk.inputTypeName(n.getInputType()),
+                str(n.getClassName()), hintOf(n), descOf(n), n.isShowingHintText(), "");
         ScreenDecision.Screen scr = screenFor(n, ctl, shop);
         String people = "", draft = "", posted = "";
         String who = titleOnScreen();
@@ -2882,7 +2883,7 @@ final class Tools {
 
     /** Public-post card: the action, the text (or that Maya cannot read it), and where it goes. App named once. */
     private String postCard(String label, String app) {
-        return postCard(false, label, app, SafetyNet.cardDraft(null, focusedDraft()));
+        return postCard(false, label, app, composerCardDraft(null));
     }
 
     private String postCard(boolean swipe, String label, String app, String draft) {
@@ -2961,6 +2962,26 @@ final class Tools {
     /** Typed text in the focused field, or null. Used so a public-post card can show what will be posted. */
     private String focusedDraft() {
         return fieldText(findFocusedInput());
+    }
+
+    /**
+     * Draft for a post or message card: focused words only when that field is the composer the walk
+     * chose. A focused search, address, To or Subject box never appears as the post.
+     */
+    private String composerCardDraft(ScreenDecision.Screen scr) {
+        AccessibilityNodeInfo f = findFocusedInput();
+        String text = fieldText(f);
+        boolean same = false;
+        String kind = "";
+        if (f != null) {
+            Rect box = new Rect();
+            f.getBoundsInScreen(box);
+            same = SafetyNet.focusedIsComposer(scr, box.left, box.top, box.right, box.bottom, false);
+            CharSequence hint = f.getHintText();
+            kind = SafetyNet.postFieldKind(str(f.getText()), f.getViewIdResourceName(),
+                    hint == null ? "" : hint.toString(), ScreenWalk.inputTypeName(f.getInputType()));
+        }
+        return SafetyNet.cardDraft(scr, text, same, kind);
     }
 
     /**
@@ -3086,6 +3107,18 @@ final class Tools {
 
     private static String str(CharSequence s) {
         return s == null ? null : s.toString();
+    }
+
+    private static String hintOf(AccessibilityNodeInfo n) {
+        if (n == null) return "";
+        CharSequence h = n.getHintText();
+        return h == null ? "" : h.toString();
+    }
+
+    private static String descOf(AccessibilityNodeInfo n) {
+        if (n == null) return "";
+        CharSequence d = n.getContentDescription();
+        return d == null ? "" : d.toString();
     }
 
     private static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo n, boolean longPress) {
@@ -3264,8 +3297,9 @@ final class Tools {
         forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
         int[] sz = screenSize();
-        boolean scrolling = ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, wrapWindows(ws),
+        ScreenWalk.ScrollLock lock = ScreenWalk.proveScrolling(ScreenWalk.Kind.SCROLL, wrapWindows(ws),
                 xy[0], xy[1], xy[2], xy[3], sz[0], sz[1]);
+        boolean scrolling = lock.ok;
         String gated = gateTouch(ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3], "Scroll this");
         if (gated != null) return gated;
         if (at == null) {
@@ -3279,6 +3313,11 @@ final class Tools {
         if (!scrolling) {
             String again = lookAgainBeforePress(at, at, new int[]{xy[0], xy[1]}, false, judged, SCREEN_CHANGED_SWIPE);
             if (again != null) return again;
+        }
+        if (lock.ok) {
+            String late = confirmScrollingBeforeGesture(lock, ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3],
+                    at, judged);
+            if (late != null) return late;
         }
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
@@ -3303,8 +3342,10 @@ final class Tools {
         forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
         int[] sz = screenSize();
-        boolean scrolling = !tap && ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wrapWindows(ws),
+        ScreenWalk.ScrollLock lock = tap ? ScreenWalk.ScrollLock.none()
+                : ScreenWalk.proveScrolling(ScreenWalk.Kind.SWIPE, wrapWindows(ws),
                 x1, y1, x2, y2, sz[0], sz[1]);
+        boolean scrolling = lock.ok;
         String gated = gateTouch(tap ? ScreenWalk.Kind.TAP : ScreenWalk.Kind.SWIPE, x1, y1, x2, y2,
                 tap ? "Tap this" : "Swipe this");
         if (gated != null) return gated;
@@ -3325,6 +3366,10 @@ final class Tools {
             String again = lookAgainBeforePress(tap ? null : at, at, new int[]{x1, y1}, false, judged,
                     tap ? SCREEN_CHANGED_TAP : SCREEN_CHANGED_SWIPE);
             if (again != null) return again;
+        }
+        if (!tap && lock.ok) {
+            String late = confirmScrollingBeforeGesture(lock, ScreenWalk.Kind.SWIPE, x1, y1, x2, y2, at, judged);
+            if (late != null) return late;
         }
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
@@ -3415,14 +3460,40 @@ final class Tools {
     }
 
     /**
+     * Directly before the gesture, read the windows afresh. If it is no longer only scrolling, or
+     * the start's window, package or scroller changed, take the full gate as if the shortcut did not exist.
+     */
+    private String confirmScrollingBeforeGesture(ScreenWalk.ScrollLock lock, ScreenWalk.Kind kind,
+                                                 int x1, int y1, int x2, int y2, AccessibilityNodeInfo at,
+                                                 ScreenDecision.Bound judged) throws InterruptedException {
+        int[] sz = screenSize();
+        List<ScreenWalk.Win> now = wrapWindows(windows());
+        if (ScreenWalk.stillScrolling(lock, kind, now, x1, y1, x2, y2, sz[0], sz[1])) return null;
+        String blocked = swipeGate(windows(), x1, y1, x2, y2, true);
+        if (blocked != null) return blocked;
+        ScreenDecision.Bound again = judged != null ? judged : boundOf(at, false);
+        return lookAgainBeforePress(at, at, new int[]{x1, y1}, false, again, SCREEN_CHANGED_SWIPE);
+    }
+
+    /**
      * S1: inspects what sits under the start AND along the path of a swipe/drag. A "Slide to pay", "Swipe to buy",
      * "Drag to delete", "Slide to send", or a slider inside a payment/banking app gets the same card as a tap.
      * Ordinary swipes (feeds, carousels, maps, pull-to-refresh, archive) stay silent.
      */
     private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2)
             throws InterruptedException {
+        return swipeGate(windows, x1, y1, x2, y2, false);
+    }
+
+    /**
+     * @param skipOnlyScrolling true when the pre-gesture recheck already failed: take the full
+     *                          gate even if a different scroller would still look like only scrolling.
+     */
+    private String swipeGate(List<AccessibilityWindowInfo> windows, int x1, int y1, int x2, int y2,
+                             boolean skipOnlyScrolling) throws InterruptedException {
         int[] sz = screenSize();
-        if (ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wrapWindows(windows), x1, y1, x2, y2, sz[0], sz[1])) {
+        if (!skipOnlyScrolling
+                && ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, wrapWindows(windows), x1, y1, x2, y2, sz[0], sz[1])) {
             return null;
         }
         String title = windowTitle();
@@ -3442,7 +3513,8 @@ final class Tools {
             boolean slider = sliderNode(n) || isSliderControl(n);
             boolean browser = Guard.browser(svc, pkg) || inWeb(n);
             ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, false, slider, false,
-                    n.isEditable(), ScreenWalk.inputTypeName(n.getInputType()));
+                    n.isEditable(), ScreenWalk.inputTypeName(n.getInputType()),
+                    str(n.getClassName()), hintOf(n), descOf(n), n.isShowingHintText(), "");
             ScreenDecision.Screen scr;
             if (ScreenDecision.needsScreen(ctl, shop, browser)) {
                 if (walk == null) walk = collectWalk(n);
@@ -3496,7 +3568,7 @@ final class Tools {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
-                final String postDraft = SafetyNet.cardDraft(scr, focusedDraft());
+                final String postDraft = composerCardDraft(scr);
                 MayaCards.next(MayaCards.Action.PUBLIC_POST);
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
                         in -> postCard(true, l, in, postDraft), null, false, false, true);
@@ -4269,7 +4341,8 @@ final class Tools {
         boolean lookingUp = enter && Guard.searchField(target) && !inWeb(target) && !Guard.browser(svc, pkg);
         boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
         ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, enter, slider, lookingUp,
-                target.isEditable(), ScreenWalk.inputTypeName(target.getInputType()));
+                target.isEditable(), ScreenWalk.inputTypeName(target.getInputType()),
+                str(target.getClassName()), hintOf(target), descOf(target), target.isShowingHintText(), "");
         ScreenDecision.Screen scr = screenFor(target, ctl, shop);
         ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
@@ -4315,7 +4388,7 @@ final class Tools {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
-            final String postDraft = SafetyNet.cardDraft(scr, focusedDraft());
+            final String postDraft = composerCardDraft(scr);
             MayaCards.next(MayaCards.Action.PUBLIC_POST);
             String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     in -> postCard(false, l, in, postDraft), null, false, false, true);
@@ -4358,7 +4431,7 @@ final class Tools {
         if (chat == SafetyNet.ChatAsk.ONCE) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), SafetyNet.cardDraft(scr, focusedDraft()));
+            return chatOnceCard(label, titleOnScreen(), composerCardDraft(scr));
         }
         // 4. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
         SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
@@ -4371,7 +4444,7 @@ final class Tools {
                 final String l = label;
                 MayaCards.next(MayaCards.of(k, ch));
                 final String keptDraft = k == ApprovalRules.Kind.PUBLIC_POST
-                        ? SafetyNet.cardDraft(scr, focusedDraft()) : null;
+                        ? composerCardDraft(scr) : null;
                 String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                         k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, keptDraft) : in -> tapCard(l, in),
                         k == ApprovalRules.Kind.PUBLIC_POST ? null : keptDraft, false, false, true);
@@ -4392,7 +4465,7 @@ final class Tools {
         if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), SafetyNet.cardDraft(scr, focusedDraft()));
+            return chatOnceCard(label, titleOnScreen(), composerCardDraft(scr));
         }
         ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
         if (step == ApprovalRules.Step.ASK) {
@@ -4412,7 +4485,7 @@ final class Tools {
             final String l = label;
             MayaCards.next(MayaCards.of(kind, ch));
             final String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST
-                    ? SafetyNet.cardDraft(scr, focusedDraft())
+                    ? composerCardDraft(scr)
                     : (kind == ApprovalRules.Kind.UNKNOWN ? focusedDraft() : null);
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, askDraft) : in -> tapCard(l, in),

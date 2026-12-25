@@ -64,6 +64,44 @@ public class ScreenWindowTest {
                 "com.google.android.permissioncontroller", 120, 560, 960, 1380, W, H));
         assertFalse("Chrome page", ScreenDecision.chromeWindow(ScreenDecision.WIN_APPLICATION, "com.android.chrome",
                 0, 72, W, 1848, W, H));
+        assertFalse("bar shape without the system UI package is not a proven bar",
+                ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, "com.android.chrome", 0, 0, W, 72, W, H));
+        assertFalse("no package name is not a proven bar",
+                ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, "", 0, 0, W, 72, W, H));
+        assertFalse("short permission at the top is never chrome",
+                ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, "com.google.android.permissioncontroller",
+                        0, 0, W, 72, W, H));
+        assertFalse("short permission at the bottom is never chrome",
+                ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, "com.google.android.permissioncontroller",
+                        0, 1848, W, H, W, H));
+        assertFalse("installer at bar size is never chrome",
+                ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, "com.google.android.packageinstaller",
+                        0, 0, W, 72, W, H));
+        assertFalse("power window at bar size is never chrome",
+                ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, "com.android.settings",
+                        0, 1848, W, H, W, H));
+        assertTrue("Maya only by the exact app id",
+                ScreenDecision.chromeWindow(ScreenDecision.WIN_APPLICATION, "app.maya", 0, 0, W, H, W, H));
+        assertFalse("another app is not Maya chrome",
+                ScreenDecision.chromeWindow(ScreenDecision.WIN_APPLICATION, "com.maya.helper", 0, 0, W, H, W, H));
+    }
+
+    @Test
+    public void permissionInstallerAndPowerAlwaysCountWhateverTheirSize() {
+        assertTrue("short permission at the top", dialog(ScreenDecision.WIN_SYSTEM,
+                "com.google.android.permissioncontroller", 0, 0, W, 72, false, false, APP, 540, 960));
+        assertTrue("short permission at the bottom", dialog(ScreenDecision.WIN_SYSTEM,
+                "com.google.android.permissioncontroller", 0, 1848, W, H, false, false, APP, 540, 960));
+        assertTrue("short installer at the top", dialog(ScreenDecision.WIN_SYSTEM,
+                "com.google.android.packageinstaller", 0, 0, W, 72, false, false, APP, 540, 960));
+        assertTrue("short power at the bottom", dialog(ScreenDecision.WIN_SYSTEM,
+                "com.android.settings", 0, 1848, W, H, false, false, APP, 540, 960));
+        assertFalse("a chrome-sized system UI bar still is not a dialog",
+                dialog(ScreenDecision.WIN_SYSTEM, UI, 0, 0, W, 72, false, false, APP, 540, 960));
+        assertTrue("unnamed bar shape is not a proven bar, so it is not excluded as chrome",
+                ScreenDecision.unnamedBarWindow(ScreenDecision.WIN_SYSTEM, "", 0, 0, W, 72, W, H));
+        assertTrue(ScreenDecision.unnamedBarWindow(ScreenDecision.WIN_SYSTEM, null, 0, 1848, W, H, W, H));
+        assertFalse(ScreenDecision.unnamedBarWindow(ScreenDecision.WIN_SYSTEM, UI, 0, 0, W, 72, W, H));
     }
 
     private static boolean dialog(int type, String pkg, int l, int t, int r, int b, boolean focused, boolean active,

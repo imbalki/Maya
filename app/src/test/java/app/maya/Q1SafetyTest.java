@@ -180,11 +180,16 @@ public class Q1SafetyTest {
     @Test
     public void phoneAndBrowserPathsCallTheSameRule() throws Exception {
         String tools = read("app/src/main/java/app/maya/Tools.java");
-        assertTrue(tools.contains("ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL"));
-        assertTrue(tools.contains("ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE"));
+        assertTrue(tools.contains("ScreenWalk.proveScrolling(ScreenWalk.Kind.SCROLL"));
+        assertTrue(tools.contains("ScreenWalk.proveScrolling(ScreenWalk.Kind.SWIPE"));
+        assertTrue("windows are read again before the gesture", tools.contains("confirmScrollingBeforeGesture("));
+        assertTrue("stillScrolling is the recheck", tools.contains("ScreenWalk.stillScrolling("));
+        assertTrue("a failed recheck takes the full gate without the shortcut",
+                tools.contains("swipeGate(windows(), x1, y1, x2, y2, true)"));
         assertTrue("routine and do_steps reuse scroll/swipe", tools.contains("case \"scroll\": r = scroll(a);"));
         assertTrue(tools.contains("case \"swipe\": r = swipe(a);"));
-        assertTrue("public post uses composer draft", tools.contains("SafetyNet.cardDraft(scr, focusedDraft())"));
+        assertTrue("public post uses composer draft only when focus is that composer",
+                tools.contains("composerCardDraft(scr)"));
         assertTrue("one collectWalk retries overtime", tools.contains("ScreenWalk.collectRetrying("));
         assertTrue("Stop still works on the long read", tools.contains("stoppedNow() != null"));
         assertTrue("only a real text field counts as the focused box", tools.contains("if (f != null && f.isEditable()) return f;"));
@@ -257,14 +262,14 @@ public class Q1SafetyTest {
 
     @Test
     public void emptyTextBoxOnUnreadAndReadOrdinaryPageIsSilent() {
-        ScreenDecision.Control box = ScreenDecision.control("", "", "edit", false, false, false, true);
+        ScreenDecision.Control box = postTextBox("", "Post text", "textMultiLine", false, "");
         ScreenDecision.Screen unread = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Collections.singletonList("paragraph"), true, true);
         ScreenDecision.Screen read = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Collections.singletonList("paragraph"), false, false);
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(box, unread));
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(box, read));
-        ScreenWalk.Tree edit = ScreenWalk.Tree.edit("", "", "", "", 40, 400, 1040, 700);
+        ScreenWalk.Tree edit = ScreenWalk.Tree.edit("", "", "Post text", "textMultiLine", 40, 400, 1040, 700);
         ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H,
                 ScreenWalk.Tree.text("A short note", 40, 200, 1000, 260), edit);
         List<ScreenWalk.Win> wins = new ArrayList<>();
@@ -324,12 +329,143 @@ public class Q1SafetyTest {
 
     @Test
     public void fakeEditableGetsTheEmptyFieldExemption() {
-        ScreenDecision.Control fake = ScreenDecision.control("", "", "edit", false, false, false, true);
+        ScreenDecision.Control fake = postTextBox("", "Post text", "textMultiLine", false, "");
         ScreenDecision.Screen unread = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Collections.singletonList("paragraph"), true, true);
-        assertTrue("isEditable is the rule; a fake editable is treated as a field",
+        assertTrue("a real empty EditText on an ordinary unread page is silent",
                 ScreenDecision.emptyOrdinaryField(fake, unread));
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(fake, unread));
+        ScreenDecision.Control unknown = ScreenDecision.control("", "", "edit", false, false, false, true);
+        assertFalse("unknown class and input type stay gated",
+                ScreenDecision.emptyOrdinaryField(unknown, unread));
+    }
+
+    @Test
+    public void onlyScrollingIsVerticalAndStaysInTheStartScroller() {
+        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
+        assertFalse("a pager swiped sideways always takes the full gate",
+                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, page, 80, 940, 900, 940, W, H));
+        ScreenWalk.Tree pager = new ScreenWalk.Tree("", "", "", "", "", "androidx.viewpager.widget.ViewPager",
+                0, 80, W, H, false, false, true, true, false).add(colours(200));
+        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE,
+                Collections.singletonList(win(pager, "com.android.chrome")), 80, 900, 1000, 900, W, H));
+
+        ScreenWalk.Tree allow = ScreenWalk.Tree.button("Allow", 200, 500, 500, 600);
+        ScreenWalk.Tree panel = ScreenWalk.Tree.group(80, 400, 1000, 900,
+                ScreenWalk.Tree.text("Install?", 80, 420, 1000, 480), allow);
+        ScreenWalk.Win app = win(colourPage(), "com.android.chrome");
+        ScreenWalk.Win dialog = new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 4, "com.android.chrome",
+                panel, 80, 400, 1000, 900, false, false);
+        List<ScreenWalk.Win> withDialog = new ArrayList<>();
+        withDialog.add(app);
+        withDialog.add(dialog);
+        assertFalse("a vertical stroke that ends on a dialog is not only scrolling",
+                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, withDialog, 540, 1400, 540, 500, W, H));
+
+        ScreenWalk.ScrollLock first = ScreenWalk.proveScrolling(ScreenWalk.Kind.SCROLL, page, 540, 1400, 540, 800, W, H);
+        assertTrue(first.ok);
+        assertFalse("window changed between check and gesture",
+                ScreenWalk.stillScrolling(first, ScreenWalk.Kind.SCROLL, withDialog, 540, 1400, 540, 800, W, H));
+        assertTrue("the same windows still prove scrolling",
+                ScreenWalk.stillScrolling(first, ScreenWalk.Kind.SCROLL, page, 540, 1400, 540, 800, W, H));
+
+        ScreenWalk.Tree mid = ScreenWalk.Tree.unlabeledTrack(500, 1288, 580, 1312);
+        List<ScreenWalk.Win> withCtl = Collections.singletonList(
+                win(ScreenWalk.Tree.scrollWeb(0, 80, W, H, colours(200), mid), "com.android.chrome"));
+        assertFalse("a 24 dp control between the old 80 px samples is not only scrolling",
+                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SWIPE, withCtl, 540, 1400, 540, 800, W, H));
+        int[][] pts = ScreenWalk.sampleStroke(540, 1400, 540, 800);
+        for (int i = 1; i < pts.length; i++) {
+            double gap = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            assertTrue("sample gap " + gap, gap <= 24.0001);
+        }
+
+        List<ScreenWalk.Win> dialer = Collections.singletonList(win(colourPage(), "com.android.dialer"));
+        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, dialer, 540, 1400, 540, 800, W, H));
+        List<ScreenWalk.Win> inCall = Collections.singletonList(win(colourPage(), "com.android.incallui"));
+        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, inCall, 540, 1400, 540, 800, W, H));
+        List<ScreenWalk.Win> incoming = Collections.singletonList(win(colourPage(), "com.android.server.telecom"));
+        assertFalse("incoming-call is never only scrolling",
+                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, incoming, 540, 1400, 540, 800, W, H));
+        List<ScreenWalk.Win> installer = Collections.singletonList(win(colourPage(),
+                "com.google.android.packageinstaller"));
+        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, installer, 540, 1400, 540, 800, W, H));
+        List<ScreenWalk.Win> settings = Collections.singletonList(win(colourPage(), "com.android.settings"));
+        assertFalse(ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, settings, 540, 1400, 540, 800, W, H));
+
+        ScreenWalk.Win ime = keyboard();
+        List<ScreenWalk.Win> withIme = new ArrayList<>();
+        withIme.add(win(colourPage(), "com.android.chrome"));
+        withIme.add(ime);
+        assertFalse("keyboard on the path is not only scrolling",
+                ScreenWalk.onlyScrolling(ScreenWalk.Kind.SCROLL, withIme, 540, 900, 540, 1400, W, H));
+    }
+
+    @Test
+    public void emptyOrdinaryFieldRequiresARealEmptyPlainTextBox() {
+        ScreenDecision.Screen unread = ScreenDecision.browserPage("Notes", "https://notes.example", "",
+                false, false, Collections.singletonList("paragraph"), true, true);
+        ScreenDecision.Control qa = postTextBox("", "Post text", "textMultiLine", false, "");
+        assertTrue("QA box: EditText hint=Post text, empty, multi-line, ordinary page",
+                ScreenDecision.emptyOrdinaryField(qa, unread));
+        assertTrue(ScreenDecision.emptyOrdinaryField(postTextBox("", "Search", "search", false, ""), unread));
+        assertTrue(ScreenDecision.emptyOrdinaryField(postTextBox("", "E-mail", "email", false, ""), unread));
+        ScreenDecision.Control hintShowing = postTextBox("Post text", "Post text", "textMultiLine", true, "");
+        assertTrue("text equal to the showing hint is empty",
+                ScreenDecision.emptyOrdinaryField(hintShowing, unread));
+        ScreenDecision.Control number = postTextBox("", "Amount", "number", false, "");
+        assertFalse("unnamed number box stays gated", ScreenDecision.emptyOrdinaryField(number, unread));
+        ScreenDecision.Control phone = postTextBox("", "", "phone", false, "");
+        assertFalse(ScreenDecision.emptyOrdinaryField(phone, unread));
+        ScreenDecision.Control pin = postTextBox("", "", "pin", false, "");
+        assertFalse(ScreenDecision.emptyOrdinaryField(pin, unread));
+        ScreenDecision.Control unknownType = postTextBox("", "Post text", "", false, "");
+        assertFalse("unknown input type stays gated", ScreenDecision.emptyOrdinaryField(unknownType, unread));
+        ScreenDecision.Control button = new ScreenDecision.Control("", "", "edit", false, false, false, true,
+                "", "", "android.widget.Button", "text", false, "");
+        assertFalse("contenteditable button stays gated", ScreenDecision.emptyOrdinaryField(button, unread));
+        ScreenDecision.Control filled = postTextBox("hello there", "Post text", "textMultiLine", false, "");
+        assertFalse("field with words stays gated", ScreenDecision.emptyOrdinaryField(filled, unread));
+        ScreenDecision.Control otpNear = postTextBox("", "Post text", "textMultiLine", false, "Enter OTP");
+        assertFalse("OTP in a neighbouring label stays gated", ScreenDecision.emptyOrdinaryField(otpNear, unread));
+        ScreenDecision.Control cvvHint = postTextBox("", "CVV", "text", false, "");
+        assertFalse(ScreenDecision.emptyOrdinaryField(cvvHint, unread));
+        assertEquals("textMultiLine", ScreenWalk.inputTypeName(0x00020001));
+        assertEquals("email", ScreenWalk.inputTypeName(0x00000021));
+        assertEquals("search", ScreenWalk.inputTypeName(0x000000b1));
+        assertEquals("pin", ScreenWalk.inputTypeName(0x00000012));
+        assertEquals("phone", ScreenWalk.inputTypeName(3));
+        assertEquals("", ScreenWalk.inputTypeName(0));
+    }
+
+    @Test
+    public void unnamedBarShapedWindowMakesThePageUnread() {
+        ScreenWalk.Tree note = ScreenWalk.Tree.scrollWeb(0, 80, W, H,
+                ScreenWalk.Tree.text("A short note", 40, 200, 1000, 260));
+        List<ScreenWalk.Win> unnamed = new ArrayList<>();
+        unnamed.add(win(note, "com.android.chrome"));
+        ScreenWalk.Tree clock = ScreenWalk.Tree.text("", 0, 0, W, 72);
+        unnamed.add(new ScreenWalk.Win(ScreenDecision.WIN_SYSTEM, 3, "", clock, 0, 0, W, 72, false, false));
+        ScreenWalk.Walk w = ScreenWalk.collect(unnamed, null, W, H, -1L);
+        assertTrue(w.partMissing);
+        assertEquals("unnamed", w.cutCause);
+        assertTrue(w.unnamed >= 1);
+        assertFalse("not a proven bar", ScreenDecision.chromeWindow(ScreenDecision.WIN_SYSTEM, "", 0, 0, W, 72, W, H));
+        String walk;
+        try {
+            walk = read("app/src/main/java/app/maya/ScreenWalk.java");
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        int logAt = walk.indexOf("walk cut cause=");
+        String logLine = walk.substring(logAt, Math.min(walk.length(), logAt + 280));
+        assertTrue("QA can see how often a window has no package name", logLine.contains("unnamed="));
+    }
+
+    private static ScreenDecision.Control postTextBox(String words, String hint, String inputType,
+                                                      boolean showingHint, String near) {
+        return new ScreenDecision.Control(words, "", "edit", false, false, false, true,
+                hint, "", "android.widget.EditText", inputType, showingHint, near);
     }
 
     private static void assertSilentScroll(List<ScreenWalk.Win> page, ScreenWalk.Kind kind) {
