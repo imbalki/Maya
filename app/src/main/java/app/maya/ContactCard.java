@@ -69,6 +69,11 @@ final class ContactCard {
         return !eq(whoBefore, whoAfter) || !eq(draftBefore, draftAfter);
     }
 
+    static boolean recipientMissingOrChanged(String whoBefore, String whoAfter, String draftBefore, String draftAfter) {
+        return whoAfter == null || whoAfter.trim().isEmpty()
+                || recipientOrDraftChanged(whoBefore, whoAfter, draftBefore, draftAfter);
+    }
+
     private static boolean eq(String a, String b) {
         String x = a == null ? "" : a.trim();
         String y = b == null ? "" : b.trim();
@@ -83,10 +88,18 @@ final class ContactCard {
                 || p.contains(".permission") || p.endsWith(".permissioncontroller");
     }
 
-    static String refusePermissionTouch(boolean dialogOpen, String pkg) {
-        if (!dialogOpen) return null;
-        if (pkg == null || pkg.trim().isEmpty() || permissionUi(pkg)) return PERMISSION_TOUCH;
+    static String refusePermissionTouch(ContactNames.ContactsDialogState state, String pkg) {
+        if (state == null || state == ContactNames.ContactsDialogState.CLOSED) return null;
+        if (permissionUi(pkg)) return PERMISSION_TOUCH;
+        if (state == ContactNames.ContactsDialogState.WAITING && (pkg == null || pkg.trim().isEmpty())) {
+            return PERMISSION_TOUCH;
+        }
         return null;
+    }
+
+    static String refusePermissionTouch(boolean dialogOpen, String pkg) {
+        return refusePermissionTouch(
+                dialogOpen ? ContactNames.ContactsDialogState.WAITING : ContactNames.ContactsDialogState.CLOSED, pkg);
     }
 
     static String refusePermissionShell(boolean dialogOpen, String cmd) {

@@ -37,8 +37,38 @@ final class ContactNames {
     };
     private static long askedAnonUntil;
     private static long askedNowOverride = -1L;
-    private static final java.util.concurrent.atomic.AtomicBoolean CONTACTS_DIALOG =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
+    enum ContactsDialogState { CLOSED, WAITING, TIMED_OUT_OPEN }
+
+    /** Tracks Android's contacts permission question independently of the waiting tool's timeout. */
+    static final class ContactsDialogGuard {
+        private ContactsDialogState state = ContactsDialogState.CLOSED;
+
+        synchronized ContactsDialogState state() {
+            return state;
+        }
+
+        synchronized boolean open() {
+            return state != ContactsDialogState.CLOSED;
+        }
+
+        synchronized void start() {
+            state = ContactsDialogState.WAITING;
+        }
+
+        synchronized void activityCreated() {
+            if (state == ContactsDialogState.CLOSED) state = ContactsDialogState.WAITING;
+        }
+
+        synchronized void timeout() {
+            if (state == ContactsDialogState.WAITING) state = ContactsDialogState.TIMED_OUT_OPEN;
+        }
+
+        synchronized void end() {
+            state = ContactsDialogState.CLOSED;
+        }
+    }
+
+    private static final ContactsDialogGuard CONTACTS_DIALOG = new ContactsDialogGuard();
 
     enum Access { GRANTED, DENIED, NOT_ASKED }
 
@@ -234,17 +264,61 @@ final class ContactNames {
             askedAnonUntil = 0;
             askedNowOverride = -1L;
         }
-        CONTACTS_DIALOG.set(false);
+        CONTACTS_DIALOG.end();
         McpServer.CALLER_RUN.remove();
         McpServer.CALLER_CHAT.remove();
     }
 
     static void contactsDialogOpen(boolean open) {
-        CONTACTS_DIALOG.set(open);
+        if (open) CONTACTS_DIALOG.start();
+        else CONTACTS_DIALOG.end();
     }
 
     static boolean contactsDialogOpen() {
-        return CONTACTS_DIALOG.get();
+        return CONTACTS_DIALOG.open();
+    }
+
+    static ContactsDialogState contactsDialogState() {
+        return CONTACTS_DIALOG.state();
+    }
+
+    static void contactsDialogStarted() {
+        CONTACTS_DIALOG.start();
+    }
+
+    static void contactsDialogCreated() {
+        CONTACTS_DIALOG.activityCreated();
+    }
+
+    static void contactsDialogTimedOut() {
+        CONTACTS_DIALOG.timeout();
+    }
+
+    static void contactsDialogEnded() {
+        CONTACTS_DIALOG.end();
+    }
+
+    /**
+     * Runs a contacts-permission launch/wait cycle: a launch failure clears the flag, while a
+     * timeout or interruption keeps the guard in TIMED_OUT_OPEN until the dialog actually ends.
+     */
+    static Object runContactsWait(Runnable launch, java.util.concurrent.CompletableFuture<Object> future,
+                                  long timeout, TimeUnit unit) throws InterruptedException {
+        CONTACTS_DIALOG.start();
+        boolean started = false;
+        boolean gotResult = false;
+        try {
+            launch.run();
+            started = true;
+            Object result = future.get(timeout, unit);
+            gotResult = true;
+            return result;
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            return null;
+        } finally {
+            if (!started) CONTACTS_DIALOG.end();
+            else if (!gotResult) CONTACTS_DIALOG.timeout();
+        }
     }
 
     /**
@@ -409,9 +483,6 @@ final class ContactNames {
         if (pick.completed != null && !pick.completed.trim().isEmpty()
                 && !SendRules.groupish(pick.completed)) {
             String done = pick.completed.trim();
-            if (complete && namesakeCount(done, people) == 1) {
-                return new Verdict(Kind.NAMED, done, done, true, true, false);
-            }
             return new Verdict(Kind.SUGGESTION, done, done, false, false, false);
         }
         if (SendRules.vague(t) && !SendRules.cutShort(t) && SendRules.digits(t) == null) {

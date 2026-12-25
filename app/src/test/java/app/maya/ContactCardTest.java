@@ -70,6 +70,23 @@ public class ContactCardTest {
                 ContactCard.refusePermissionTouch(true, "com.android.packageinstaller"));
         assertEquals(ContactCard.PERMISSION_TOUCH, ContactCard.refusePermissionTouch(true, null));
         assertNull(ContactCard.refusePermissionTouch(true, "com.whatsapp"));
+        assertNull(ContactCard.refusePermissionTouch(
+                ContactNames.ContactsDialogState.CLOSED, "com.google.android.permissioncontroller"));
+        assertNull(ContactCard.refusePermissionTouch(ContactNames.ContactsDialogState.CLOSED, null));
+        assertEquals(ContactCard.PERMISSION_TOUCH,
+                ContactCard.refusePermissionTouch(ContactNames.ContactsDialogState.WAITING, null));
+        assertEquals(ContactCard.PERMISSION_TOUCH,
+                ContactCard.refusePermissionTouch(ContactNames.ContactsDialogState.WAITING, " "));
+        assertEquals(ContactCard.PERMISSION_TOUCH,
+                ContactCard.refusePermissionTouch(ContactNames.ContactsDialogState.TIMED_OUT_OPEN,
+                        "com.google.android.permissioncontroller"));
+        assertEquals(ContactCard.PERMISSION_TOUCH,
+                ContactCard.refusePermissionTouch(ContactNames.ContactsDialogState.TIMED_OUT_OPEN,
+                        "com.android.packageinstaller"));
+        assertNull(ContactCard.refusePermissionTouch(ContactNames.ContactsDialogState.TIMED_OUT_OPEN, null));
+        assertNull(ContactCard.refusePermissionTouch(ContactNames.ContactsDialogState.TIMED_OUT_OPEN, " "));
+        assertNull(ContactCard.refusePermissionTouch(
+                ContactNames.ContactsDialogState.TIMED_OUT_OPEN, "com.whatsapp"));
         assertTrue(ContactCard.shellWouldTap("input tap 100 200"));
         assertFalse(ContactCard.shellWouldTap("ls"));
         assertEquals(ContactCard.PERMISSION_TOUCH,
@@ -85,6 +102,11 @@ public class ContactCardTest {
         assertTrue(ContactCard.recipientOrDraftChanged("Anna Example", "Anna Example", "Hi", "Bye"));
         assertTrue(ContactCard.recipientOrDraftChanged("+91 555 010 1234", "Bob Example", "Hi", "Hi"));
         assertFalse(ContactCard.recipientOrDraftChanged(null, null, null, null));
+        assertFalse(ContactCard.recipientMissingOrChanged("Anna Example", "Anna Example", "Hi", "Hi"));
+        assertTrue(ContactCard.recipientMissingOrChanged("Anna Example", null, "Hi", "Hi"));
+        assertTrue(ContactCard.recipientMissingOrChanged("Anna Example", "  ", "Hi", "Hi"));
+        assertTrue(ContactCard.recipientMissingOrChanged(null, null, "Hi", "Hi"));
+        assertTrue(ContactCard.recipientMissingOrChanged("Anna Example", "Anna Example", "Hi", "Bye"));
         assertTrue(ContactCard.SCREEN_CHANGED.contains("chat or the draft changed"));
     }
 }

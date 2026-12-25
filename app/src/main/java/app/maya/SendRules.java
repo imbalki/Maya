@@ -509,29 +509,34 @@ final class SendRules {
             return out;
         }
 
-        /** The saved answer for this contact on this channel, or null. A vague recipient never has one. */
+        /** The saved answer for this contact on this channel, or null. Any Never of the key wins. */
         synchronized Choice get(Channel ch, String contact) {
             if (vague(contact)) return null;
             String k = key(contact);
-            for (Rule r : all()) if (r.channel == ch && r.key.equals(k)) return r.choice;
-            return null;
+            Choice found = null;
+            for (Rule r : all()) {
+                if (r.channel != ch || !r.key.equals(k)) continue;
+                if (r.choice == Choice.NEVER) return Choice.NEVER;
+                found = r.choice;
+            }
+            return found;
         }
 
         /**
-         * A saved Always for a number counts only when the stored number is the same in full
-         * international form. A saved Never may stay broad (last ten digits). Names use the key.
+         * A saved Always for a number counts if any Always of that key matches the full
+         * international number, and no Never exists for the key. Names use the key.
          */
         synchronized boolean alwaysApplies(Channel ch, String contact, ContactNames.NumberNorm numbers,
                                            String region) {
-            if (vague(contact) || get(ch, contact) != Choice.ALWAYS) return false;
+            if (vague(contact) || neverApplies(ch, contact)) return false;
             String k = key(contact);
+            ContactNames.NumberNorm n = numbers == null ? ContactNames.PLUS_ONLY : numbers;
             for (Rule r : all()) {
                 if (r.channel != ch || r.choice != Choice.ALWAYS || !r.key.equals(k)) continue;
                 if (digits(contact) == null && digits(r.name) == null) return true;
-                ContactNames.NumberNorm n = numbers == null ? ContactNames.PLUS_ONLY : numbers;
                 String a = n.toE164(r.name, region);
                 String b = n.toE164(contact, region);
-                return a != null && a.equals(b);
+                if (a != null && a.equals(b)) return true;
             }
             return false;
         }

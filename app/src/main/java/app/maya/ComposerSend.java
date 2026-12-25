@@ -32,13 +32,20 @@ final class ComposerSend {
                     + "भेजें|साझा करें(?: के साथ)?|अग्रेषित(?: करें)?|"
                     + "பகிர்(?:வும்)?|அனுப்பு(?:வும்)?)(?:\\u2026|\\.\\.\\.)?$");
 
-    /** Control words that may go in the task record. A name, a number or a draft never matches. */
+    /** Control words that may go in the task record. Exact control words only, no digits around them. */
     private static final Pattern CONTROL_LABEL = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:send|share|forward|ok|okay|done|next|enter|ime|"
-                    + "record(?: a)?(?: an)? voice message|hold to record(?: audio)?|voice message|voice note|"
-                    + "record audio|record|mic|microphone|dictate|"
-                    + "भेजें|साझा करें|अग्रेषित|आवाज़ संदेश|आवाज संदेश|वॉइस मैसेज|वॉइस संदेश|रिकॉर्ड|"
-                    + "பகிர்|அனுப்பு|குரல் செய்தி|குரல் செய்தியைப் பதிவு|பதிவு)[^\\p{L}]*$");
+            "(?iu)^(?:send|share|forward|ok|okay|done|next|enter|ime|"
+                    + "(?:(?:hold|tap|press(?: and hold)?) to )?(?:record(?: a)?(?: an)? voice message|"
+                    + "hold to record(?: audio)?|voice message|voice note|record audio|record|mic|microphone|dictate|"
+                    + "आवाज़ संदेश|आवाज संदेश|वॉइस मैसेज|वॉइस संदेश|रिकॉर्ड|"
+                    + "குரல் செய்தி|குரல் செய்தியைப் பதிவு|பதிவு)|"
+                    + "भेजें|साझा करें|अग्रेषित|பகிர்|அனுப்பு)$");
+
+    private static final Pattern LIST_CLASS = Pattern.compile(
+            "(?i)(?:RecyclerView|ListView|GridView|ScrollView|AbsListView|AdapterView|LazyColumn)$");
+
+    private static final Pattern TAB_CLASS = Pattern.compile(
+            "(?i)(?:^|[.$])(?:Tab|TabView|TabWidget|TabItem|TabBar)$");
 
     private static final ThreadLocal<String> LAST_BUTTON = new ThreadLocal<>();
 
@@ -54,11 +61,38 @@ final class ComposerSend {
         return !t.isEmpty() && t.length() <= 60 && SHARE_TITLE.matcher(t).matches();
     }
 
-    /** On a picker these stay silent: fields, search, tabs, scrolling, back/up/close/cancel/more/search. */
+    static boolean isListClass(String className) {
+        return className != null && LIST_CLASS.matcher(className.trim()).find();
+    }
+
+    static boolean isTab(String className, String roleDescription) {
+        if (roleDescription != null && roleDescription.trim().equalsIgnoreCase("tab")) return true;
+        return className != null && TAB_CLASS.matcher(className.trim()).find();
+    }
+
+    /** On a picker only these stay silent: editable fields, the list container itself, tabs, and exact nav words outside a list. */
     static boolean pickerControlAsks(java.util.List<String> labels, String viewId, boolean editable,
                                      boolean scrollable) {
-        if (editable || scrollable) return false;
+        if (editable) return false;
+        if (scrollable && labelsEmpty(labels)) return false;
         return ApprovalRules.unclearOnSharePicker(labels, viewId);
+    }
+
+    static boolean pickerControlAsks(java.util.List<String> labels, String viewId, boolean editable,
+                                     boolean scrollable, boolean clickable, boolean inList,
+                                     String className, String roleDescription) {
+        if (editable) return false;
+        if (inList) return true;
+        if (scrollable && !clickable && isListClass(className)) return false;
+        return ApprovalRules.unclearOnSharePicker(labels, viewId, inList, isTab(className, roleDescription));
+    }
+
+    private static boolean labelsEmpty(List<String> labels) {
+        if (labels == null) return true;
+        for (String l : labels) {
+            if (l != null && !l.trim().isEmpty()) return false;
+        }
+        return true;
     }
 
     static boolean sendId(String viewId) {
@@ -85,6 +119,22 @@ final class ComposerSend {
         if (guardSends || sendLike) return true;
         if (sendId(viewId)) return true;
         if (sharePicker && ApprovalRules.unclearOnSharePicker(labels, viewId)) return true;
+        if (besideFilled && ApprovalRules.unclearSendBesideFilled(labels, viewId)) return true;
+        return false;
+    }
+
+    static boolean isSend(SendRules.Channel ch, boolean enter, boolean guardSends, boolean sendLike,
+                          List<String> labels, String viewId, boolean besideFilled, boolean sharePicker,
+                          boolean editable, boolean scrollable, boolean clickable, boolean inList,
+                          String className, String roleDescription) {
+        if (ch != SendRules.Channel.SMS && ch != SendRules.Channel.WHATSAPP) return false;
+        if (enter) return true;
+        if (guardSends || sendLike) return true;
+        if (sendId(viewId)) return true;
+        if (sharePicker && pickerControlAsks(labels, viewId, editable, scrollable, clickable, inList,
+                className, roleDescription)) {
+            return true;
+        }
         if (besideFilled && ApprovalRules.unclearSendBesideFilled(labels, viewId)) return true;
         return false;
     }
@@ -128,9 +178,8 @@ final class ComposerSend {
         String s = raw.trim().replaceAll("\\s+", " ");
         if (s.isEmpty() || s.length() > 40) return null;
         if (s.indexOf('@') >= 0) return null;
-        if (s.replaceAll("[^0-9]", "").length() >= 7) return null;
         if (s.split(" ").length > 8) return null;
-        if (CONTROL_LABEL.matcher(s).matches() || VOICE_LABEL.matcher(s).matches()) return s;
+        if (CONTROL_LABEL.matcher(s).matches()) return s;
         if (glyph(s)) return s;
         return null;
     }

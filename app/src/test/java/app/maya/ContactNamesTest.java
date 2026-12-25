@@ -315,15 +315,68 @@ public class ContactNamesTest {
     }
 
     @Test
-    public void contactsDialogFlagClearsOnEndTimeoutAndDestroy() {
+    public void contactsDialogFlagClearsOnEndTimeoutAndDestroy() throws Exception {
         assertFalse(ContactNames.contactsDialogOpen());
+        assertEquals(ContactNames.ContactsDialogState.CLOSED, ContactNames.contactsDialogState());
         ContactNames.contactsDialogOpen(true);
         assertTrue(ContactNames.contactsDialogOpen());
+        assertEquals(ContactNames.ContactsDialogState.WAITING, ContactNames.contactsDialogState());
         ContactNames.contactsDialogOpen(false);
         assertFalse(ContactNames.contactsDialogOpen());
+        assertEquals(ContactNames.ContactsDialogState.CLOSED, ContactNames.contactsDialogState());
+
+        // Timeout leaves the guard in TIMED_OUT_OPEN: permission/installer refused, unknown/other allowed.
+        java.util.concurrent.CompletableFuture<Object> never = new java.util.concurrent.CompletableFuture<>();
+        Object timedOut = ContactNames.runContactsWait(() -> { }, never, 30, TimeUnit.MILLISECONDS);
+        assertNull(timedOut);
+        assertEquals(ContactNames.ContactsDialogState.TIMED_OUT_OPEN, ContactNames.contactsDialogState());
+        assertTrue(ContactNames.contactsDialogOpen());
+        assertEquals(ContactCard.PERMISSION_TOUCH,
+                ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(),
+                        "com.google.android.permissioncontroller"));
+        assertNull(ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), null));
+        assertNull(ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), "com.whatsapp"));
+
+        // Late onCreate while timed out must not revert TIMED_OUT_OPEN back to WAITING.
+        ContactNames.contactsDialogCreated();
+        assertEquals(ContactNames.ContactsDialogState.TIMED_OUT_OPEN, ContactNames.contactsDialogState());
+
+        // When Android's dialog finally ends, state returns to CLOSED.
+        ContactNames.contactsDialogEnded();
+        assertEquals(ContactNames.ContactsDialogState.CLOSED, ContactNames.contactsDialogState());
+        assertFalse(ContactNames.contactsDialogOpen());
+
+        // If the activity ended before timeout fires, timeout does not reopen it.
+        ContactNames.contactsDialogStarted();
+        ContactNames.contactsDialogEnded();
+        ContactNames.contactsDialogTimedOut();
+        assertEquals(ContactNames.ContactsDialogState.CLOSED, ContactNames.contactsDialogState());
+
+        // If startActivity itself fails, state returns to CLOSED immediately.
+        boolean threw = false;
+        try {
+            ContactNames.runContactsWait(() -> {
+                throw new IllegalStateException("no activity");
+            }, new java.util.concurrent.CompletableFuture<>(), 30, TimeUnit.MILLISECONDS);
+        } catch (IllegalStateException expected) {
+            threw = true;
+        }
+        assertTrue(threw);
+        assertEquals(ContactNames.ContactsDialogState.CLOSED, ContactNames.contactsDialogState());
+
+        // Normal completion after finish()/onDestroy() calls ended() returns the result in CLOSED state.
+        java.util.concurrent.CompletableFuture<Object> ok = new java.util.concurrent.CompletableFuture<>();
+        Object result = ContactNames.runContactsWait(() -> {
+            ContactNames.contactsDialogEnded();
+            ok.complete(Boolean.TRUE);
+        }, ok, 100, TimeUnit.MILLISECONDS);
+        assertEquals(Boolean.TRUE, result);
+        assertEquals(ContactNames.ContactsDialogState.CLOSED, ContactNames.contactsDialogState());
+
         ContactNames.contactsDialogOpen(true);
         ContactNames.clearAskedForTests();
         assertFalse(ContactNames.contactsDialogOpen());
+        assertEquals(ContactNames.ContactsDialogState.CLOSED, ContactNames.contactsDialogState());
     }
 
     @Test
@@ -465,19 +518,22 @@ public class ContactNamesTest {
     }
 
     @Test
-    public void completedDescriptionIsASuggestionUnlessOneExactContact() {
+    public void completedDescriptionIsAlwaysASuggestion() {
         SendRules.TitlePick pick = new SendRules.TitlePick("Anna Exa\u2026", "Anna Example");
         ContactNames.Verdict suggest = ContactNames.decide(pick, book(p("Ravi Kumar", "5550105678")),
                 ContactNames.Access.GRANTED, false);
         assertEquals(ContactNames.Kind.SUGGESTION, suggest.kind);
         assertEquals("Anna Example", suggest.display);
         assertFalse(suggest.offerAlways);
-        assertEquals(Arrays.asList("This time", "Don't"), SendRules.options(true));
-        ContactNames.Verdict named = ContactNames.decide(pick, book(p("Anna Example", "5550101234")),
+        assertFalse(suggest.alwaysCounts);
+        assertEquals(Arrays.asList("This time", "Don't"), SendRules.options(!suggest.offerAlways));
+        ContactNames.Verdict oneMatch = ContactNames.decide(pick, book(p("Anna Example", "5550101234")),
                 ContactNames.Access.GRANTED, false);
-        assertEquals(ContactNames.Kind.NAMED, named.kind);
-        assertEquals("Anna Example", named.display);
-        assertTrue(named.offerAlways);
+        assertEquals(ContactNames.Kind.SUGGESTION, oneMatch.kind);
+        assertEquals("Anna Example", oneMatch.display);
+        assertFalse(oneMatch.offerAlways);
+        assertFalse(oneMatch.alwaysCounts);
+        assertEquals(Arrays.asList("This time", "Don't"), SendRules.options(!oneMatch.offerAlways));
     }
 
     @Test

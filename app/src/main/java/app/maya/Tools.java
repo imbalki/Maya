@@ -2780,7 +2780,7 @@ final class Tools {
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
         String pkg = target == null ? null : str(target.getPackageName());
-        String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogOpen(), pkg);
+        String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
         if (permissionRefuse != null) return permissionRefuse;
         if (target == null) return null;
         // Maya: calls only when asked; per-contact send cards; pay, delete and public posts always ask
@@ -3060,7 +3060,7 @@ final class Tools {
         if (target == null)
             throw new IllegalStateException("No text field is focused. Tap the text field first, then type.");
         if (Guard.offLimits(svc, target)) return ownScreen("types in");
-        String permissionType = ContactCard.refusePermissionTouch(ContactNames.contactsDialogOpen(),
+        String permissionType = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(),
                 str(target.getPackageName()));
         if (permissionType != null) return permissionType;
         // passwords, PINs and codes are the user's to type: Maya doesn't put one in for an agent, and so none ends up
@@ -3370,7 +3370,7 @@ final class Tools {
             if (n == null || seen.contains(n)) continue;
             seen.add(n);
             String pkg = str(n.getPackageName());
-            String permissionSwipe = ContactCard.refusePermissionTouch(ContactNames.contactsDialogOpen(), pkg);
+            String permissionSwipe = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
             if (permissionSwipe != null) return permissionSwipe;
             List<String> labels = new ArrayList<>();
             collectControlLabels(labels, n);
@@ -3463,8 +3463,8 @@ final class Tools {
                     && (Guard.sends(svc, n) || ComposerSend.isSend(ch, false, Guard.sends(svc, n),
                     ScreenDecision.isSendLike(ctl), labels, viewId,
                     isBesideFilledMessageBox(n, n), ComposerSend.sharePicker(realWindowTitle(),
-                    conversationTitleOnScreen()) && ComposerSend.pickerControlAsks(labels, viewId,
-                    n.isEditable(), n.isScrollable())))) {
+                    conversationTitleOnScreen()), n.isEditable(), n.isScrollable(), n.isClickable(),
+                    inList(n), str(n.getClassName()), roleOf(n)))) {
                 String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
                 String r = withSendLog(labels, viewId, contactCard(ch, who, null));
                 return r.isEmpty() ? null : r;
@@ -4185,7 +4185,7 @@ final class Tools {
      */
     private String mayaGate(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, boolean enter)
             throws InterruptedException {
-        String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogOpen(), pkg);
+        String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
         if (permissionRefuse != null) return permissionRefuse;
         List<String> labels = new ArrayList<>();
         if (!enter) {
@@ -4264,8 +4264,10 @@ final class Tools {
         String draft = typedComposer ? messageDraft() : null;
         boolean filled = draft != null && !draft.isEmpty();
         boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
-        boolean sharePicker = ComposerSend.sharePicker(realWindowTitle(), conversationTitleOnScreen())
-                && ComposerSend.pickerControlAsks(labels, viewId, target.isEditable(), target.isScrollable());
+        boolean onPicker = ComposerSend.sharePicker(realWindowTitle(), conversationTitleOnScreen());
+        boolean inList = onPicker && inList(target);
+        String targetClass = onPicker ? str(target.getClassName()) : null;
+        String targetRole = onPicker ? roleOf(target) : null;
         boolean guardSends = !enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
         if (ch == SendRules.Channel.MAIL) {
             boolean send = enter ? false // (Enter in a mail's field adds a line or a recipient)
@@ -4273,9 +4275,11 @@ final class Tools {
             if (send) {
                 return withSendLog(labels, viewId, contactCard(ch, singleMailTo(), null));
             }
-        } else if (ComposerSend.isSend(ch, enter, guardSends, sendLike, labels, viewId, besideFilled, sharePicker)) {
+        } else if (ComposerSend.isSend(ch, enter, guardSends, sendLike, labels, viewId, besideFilled,
+                onPicker, target.isEditable(), target.isScrollable(), target.isClickable(), inList,
+                targetClass, targetRole)) {
             String who = titleOnScreen();
-            if (who == null && sharePicker) who = SendRules.dialerContact(labels);
+            if (who == null && onPicker) who = SendRules.dialerContact(labels);
             return withSendLog(labels, viewId, contactCard(ch, who, null));
         }
         SafetyNet.ChatAsk chat = SafetyNet.chatAsk(SafetyNet.mayaApp(pkg), lookingUp,
@@ -4309,7 +4313,8 @@ final class Tools {
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
-                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer);
+                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
+                onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
         if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
             return withSendLog(labels, viewId, contactCard(ch, titleOnScreen(), null));
         }
@@ -4657,6 +4662,28 @@ final class Tools {
         return contactCard(ch, who, task, false);
     }
 
+    private static boolean inList(AccessibilityNodeInfo n) {
+        if (n == null) return false;
+        AccessibilityNodeInfo p = n.getParent();
+        for (int i = 0; p != null && i < 20; i++, p = p.getParent()) {
+            CharSequence c = p.getClassName();
+            if (ComposerSend.isListClass(c == null ? null : c.toString())) return true;
+        }
+        return false;
+    }
+
+    private static String roleOf(AccessibilityNodeInfo n) {
+        if (n == null) return null;
+        try {
+            android.os.Bundle extras = n.getExtras();
+            if (extras == null) return null;
+            CharSequence role = extras.getCharSequence("AccessibilityNodeInfo.roleDescription");
+            return role == null ? null : role.toString();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private String contactCard(SendRules.Channel ch, String who, String task, boolean permissionTried)
             throws InterruptedException {
         SendRules.Store rules = contactRules(svc);
@@ -4735,9 +4762,8 @@ final class Tools {
             String draftBefore = ch == SendRules.Channel.CALL ? null : messageDraft();
             PhoneToolActivity.run(svc, PhoneToolActivity.CONTACTS_PERMISSION, null, 120);
             String whoNow = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
-            if (whoNow == null) whoNow = who;
             String draftNow = ch == SendRules.Channel.CALL ? null : messageDraft();
-            if (ContactCard.recipientOrDraftChanged(who, whoNow, draftBefore, draftNow)) {
+            if (ContactCard.recipientMissingOrChanged(who, whoNow, draftBefore, draftNow)) {
                 return ContactCard.SCREEN_CHANGED;
             }
             return contactCard(ch, whoNow, task, true);

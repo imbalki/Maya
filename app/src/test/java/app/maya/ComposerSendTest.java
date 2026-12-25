@@ -142,6 +142,87 @@ public class ComposerSendTest {
         assertFalse(ComposerSend.pickerControlAsks(l(), null, false, true));
         assertFalse(ComposerSend.pickerControlAsks(l("More options"), null, false, false));
         assertTrue(ComposerSend.pickerControlAsks(l("Anna Example"), null, false, false));
+
+        // Picker rows named with navigation words, search_result_row id, or scrollable clickable rows ask
+        // through both ComposerSend.isSend and ApprovalRules.classifyUnclassified as Tools calls them.
+        String listRow = "android.widget.LinearLayout";
+        String recycler = "androidx.recyclerview.widget.RecyclerView";
+        String tabView = "com.google.android.material.tabs.TabLayout$TabView";
+        assertTrue(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("More"), null,
+                false, true, false, false, true, true, listRow, null));
+        assertEquals(ApprovalRules.Kind.SEND, ApprovalRules.classifyUnclassified(false, WA, false,
+                SendRules.Channel.WHATSAPP, l("More"), null, false, false, false, false, false, false, false,
+                true, true, false, true, listRow, null));
+        assertTrue(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Search"), null,
+                false, true, false, false, true, true, listRow, null));
+        assertEquals(ApprovalRules.Kind.SEND, ApprovalRules.classifyUnclassified(false, WA, false,
+                SendRules.Channel.WHATSAPP, l("Search"), null, false, false, false, false, false, false, false,
+                true, true, false, true, listRow, null));
+        assertTrue(ComposerSend.isSend(SendRules.Channel.SMS, false, false, false, l("Tab"), null,
+                false, true, false, false, true, true, listRow, null));
+        assertEquals(ApprovalRules.Kind.SEND, ApprovalRules.classifyUnclassified(false, GM, false,
+                SendRules.Channel.SMS, l("Tab"), null, false, false, false, false, false, false, false,
+                true, true, false, true, listRow, null));
+        assertTrue(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Tab"), null,
+                false, true, false, false, true, false, "android.widget.TextView", null));
+        assertTrue(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("More"), null,
+                false, true, false, false, true, false, "android.widget.TextView", null));
+        assertTrue(ComposerSend.isSend(SendRules.Channel.SMS, false, false, false, l("Anna Example"),
+                GM + ":id/search_result_row", false, true, false, false, true, true, listRow, null));
+        assertEquals(ApprovalRules.Kind.SEND, ApprovalRules.classifyUnclassified(false, GM, false,
+                SendRules.Channel.SMS, l("Anna Example"), GM + ":id/search_result_row",
+                false, false, false, false, false, false, false,
+                true, true, false, true, listRow, null));
+        // View id alone never silences.
+        assertTrue(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l(),
+                WA + ":id/back", false, true, false, false, true, false, "android.widget.ImageButton", null));
+        assertEquals(ApprovalRules.Kind.SEND, ApprovalRules.classifyUnclassified(false, WA, false,
+                SendRules.Channel.WHATSAPP, l(), WA + ":id/search_result_row",
+                false, false, false, false, false, false, false,
+                true, true, false, false, listRow, null));
+        // Clickable row that reports scrollable asks; list container itself stays silent.
+        assertTrue(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Anna Example"),
+                null, false, true, false, true, true, true, listRow, null));
+        assertEquals(ApprovalRules.Kind.SEND, ApprovalRules.classifyUnclassified(false, WA, false,
+                SendRules.Channel.WHATSAPP, l("Anna Example"), null,
+                false, false, false, false, false, false, false,
+                true, true, true, false, listRow, null));
+        assertFalse(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l(),
+                WA + ":id/list", false, true, false, true, false, false, recycler, null));
+        assertEquals(ApprovalRules.Kind.OTHER, ApprovalRules.classifyUnclassified(false, WA, false,
+                SendRules.Channel.WHATSAPP, l(), WA + ":id/list",
+                false, false, false, false, false, false, false,
+                true, false, true, false, recycler, null));
+        // Real toolbar Search, Back, Hindi/Tamil nav words, editable fields, and tabs outside a list stay silent.
+        assertFalse(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Search"),
+                WA + ":id/menuitem_search", false, true, false, false, true, false, "android.widget.Button", null));
+        assertEquals(ApprovalRules.Kind.OTHER, ApprovalRules.classifyUnclassified(false, WA, false,
+                SendRules.Channel.WHATSAPP, l("Search"), WA + ":id/menuitem_search",
+                false, false, false, false, false, false, false,
+                true, true, false, false, "android.widget.Button", null));
+        assertFalse(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Back"),
+                WA + ":id/back", false, true, false, false, true, false, "android.widget.ImageButton", null));
+        assertEquals(ApprovalRules.Kind.OTHER, ApprovalRules.classifyUnclassified(false, WA, false,
+                SendRules.Channel.WHATSAPP, l("Back"), WA + ":id/back",
+                false, false, false, false, false, false, false,
+                true, true, false, false, "android.widget.ImageButton", null));
+        assertFalse(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("पीछे"),
+                null, false, true, false, false, true, false, "android.widget.ImageButton", null));
+        assertFalse(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("தேடு"),
+                null, false, true, false, false, true, false, "android.widget.ImageButton", null));
+        assertFalse(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Chats"),
+                null, false, true, false, false, true, false, tabView, null));
+        assertFalse(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Chats"),
+                null, false, true, false, false, true, false, "android.widget.LinearLayout", "tab"));
+        assertTrue(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Chats"),
+                null, false, true, false, false, true, true, tabView, "tab"));
+        assertEquals(ApprovalRules.Kind.OTHER, ApprovalRules.classifyUnclassified(false, WA, false,
+                SendRules.Channel.WHATSAPP, l("Anna Example"), null,
+                true, false, false, false, false, false, false,
+                true, true, false, true, "android.widget.EditText", null));
+        // Mixed label combining a nav word and a name asks.
+        assertTrue(ComposerSend.isSend(SendRules.Channel.WHATSAPP, false, false, false, l("Back", "Anna Example"),
+                null, false, true, false, false, true, false, "android.widget.Button", null));
     }
 
     @Test
@@ -198,6 +279,12 @@ public class ComposerSendTest {
         assertEquals("unlabeled", ComposerSend.logButton(l("555 010 1234"), null));
         assertEquals("unlabeled", ComposerSend.logButton(l("Al"), null));
         assertEquals("unlabeled", ComposerSend.logButton(l("12"), null));
+        assertEquals("unlabeled", ComposerSend.logButton(l("Send 123"), null));
+        assertNull(ComposerSend.safeLabel("Send 123"));
+        assertNull(ComposerSend.safeLabel("123 Send"));
+        assertNull(ComposerSend.safeLabel("Send 1"));
+        assertNull(ComposerSend.safeLabel("Send!"));
+        assertNull(ComposerSend.safeLabel("Send\u0967"));
         assertEquals("→", ComposerSend.logButton(l("→"), null));
         assertNull(ComposerSend.safeLabel("Al"));
         assertNull(ComposerSend.safeLabel("12"));
