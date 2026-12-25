@@ -612,7 +612,8 @@ final class ScreenWalk {
                     if (!"search".equals(kind) && !"address".equals(kind)) {
                         if (++found > 1) return false;
                         here = n.l() == l && n.t() == t && n.r() == r && n.b() == b
-                                && !"amount".equals(kind) && !"password".equals(n.inputType());
+                                && !"amount".equals(kind) && !"password".equals(n.inputType())
+                                && !"pin".equals(n.inputType());
                     }
                 }
                 for (int i = 0; i < n.childCount(); i++) {

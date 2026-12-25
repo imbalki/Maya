@@ -176,10 +176,12 @@ public class Q1SafetyTest {
         unread.add(new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 2, "com.x", null, 0, 0, W, H, true, true));
         assertFalse("a window that could not be read may hold another box",
                 ScreenWalk.onlyWritingBox(unread, 40, 400, 1040, 700));
-        ScreenWalk.Tree secret = ScreenWalk.Tree.group(0, 0, W, H,
-                ScreenWalk.Tree.edit("1234", "", "", "password", 40, 400, 1040, 700));
-        assertFalse("a password is never shown as the post", ScreenWalk.onlyWritingBox(
-                Collections.singletonList(win(secret, "com.x")), 40, 400, 1040, 700));
+        for (String type : new String[]{"password", "pin", "number"}) {
+            ScreenWalk.Tree secret = ScreenWalk.Tree.group(0, 0, W, H,
+                    ScreenWalk.Tree.edit("1234", "", "", type, 40, 400, 1040, 700));
+            assertFalse("a " + type + " is never shown as the post", ScreenWalk.onlyWritingBox(
+                    Collections.singletonList(win(secret, "com.x")), 40, 400, 1040, 700));
+        }
         assertFalse(ScreenWalk.onlyWritingBox(null, 0, 0, 0, 0));
     }
 

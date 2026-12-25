@@ -3303,6 +3303,7 @@ final class Tools {
         String moved = scrollCommand(ws, n, cx, cy, dir);
         if (moved != null) return moved;
         // The list offers no such command: a finger gesture, with the full gate every swipe gets.
+        ws = windows();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
         String gated = gateTouch(ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3], "Scroll this");
         if (gated != null) return gated;
