@@ -393,7 +393,8 @@ final class MayaYouLogic {
      * ready: the default agent is installed and ready (null: not checked yet).
      * openCode: the default agent is OpenCode.
      * openRouterBlocked: OpenRouterSetup.refusalFor(...) says an OpenCode chat may not run now.
-     * ownAccount: an OpenCode account or Go key is signed in.
+     * ownAccount: an OpenCode account or Go key is signed in, and the default model is empty or one OpenCode
+     * itself runs (openCodeRunsModel).
      * modelEmpty: no default model is set for the agent.
      * freeModel: the agent's default model is one of OpenCode's free models.
      * serviceName: the saved service the default model comes from (null or blank: the agent's own).
@@ -421,6 +422,15 @@ final class MayaYouLogic {
         if (agent.isEmpty()) return new AiInUse(AiUse.UNKNOWN, "");
         String receiver = agentReceiver(agent);
         return new AiInUse(AiUse.AGENT, agent, receiver, agentPassesOn(agent));
+    }
+
+    /**
+     * True for a model OpenCode itself runs (opencode/..., opencode-go/...). Any other id, such as anthropic/... or
+     * ollama/..., belongs to a provider the person connected in OpenCode, and OpenCode sends to it directly.
+     */
+    static boolean openCodeRunsModel(String model) {
+        String m = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
+        return m.startsWith("opencode/") || m.startsWith("opencode-go/");
     }
 
     /**
@@ -477,7 +487,8 @@ final class MayaYouLogic {
             byte[] addr = parseLiteral(h, hasColon);
             return addr == null ? AiPlace.UNKNOWN : classifyAddress(addr);
         }
-        if (!h.matches("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")) {
+        // a name without a dot (ollama, my-pc) is a computer on some private network, never known to be a company
+        if (!h.matches("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")) {
             return AiPlace.UNKNOWN;
         }
         return AiPlace.COMPANY;

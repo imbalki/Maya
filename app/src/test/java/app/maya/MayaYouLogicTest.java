@@ -383,6 +383,30 @@ public class MayaYouLogicTest {
     }
 
     @Test
+    public void ownOpenCodeAccountIsNamedOnlyForModelsOpenCodeRuns() {
+        assertTrue(MayaYouLogic.openCodeRunsModel("opencode/some-model"));
+        assertTrue(MayaYouLogic.openCodeRunsModel("opencode-go/glm-5.3"));
+        for (String other : new String[]{"anthropic/claude", "ollama/qwen", "openrouter/opencode/x", "", null}) {
+            assertFalse(String.valueOf(other), MayaYouLogic.openCodeRunsModel(other));
+        }
+        // the screen passes ownAccount false for another provider's model: no receiver is named
+        MayaYouLogic.AiInUse ai = MayaYouLogic.newChatAi(true, true, false, false, false, false, "", "OpenCode",
+                MayaYouLogic.AiPlace.UNKNOWN);
+        assertEquals(MayaYouLogic.AiUse.AGENT, ai.use);
+        assertEquals("", ai.receiver);
+    }
+
+    @Test
+    public void aNameWithoutADotIsNotACompany() {
+        for (String url : new String[]{"http://ollama:11434/v1", "http://my-pc:1234/v1", "http://0x7f000001/v1"}) {
+            assertEquals(url, MayaYouLogic.AiPlace.UNKNOWN, MayaYouLogic.placeOfAddress("", url, false));
+        }
+        for (String url : new String[]{"https://openrouter.ai/api/v1", "https://api.openai.com/v1", "https://api.x.ai/v1"}) {
+            assertEquals(url, MayaYouLogic.AiPlace.COMPANY, MayaYouLogic.placeOfAddress("", url, false));
+        }
+    }
+
+    @Test
     public void placeOfAddressClassifiesLocalLiteralsAndLeavesOthersUnknown() throws Exception {
         // New (N4 second review, finding 10): own-network literals include IPv6 loopback, unique local and link
         // local; a literal the app cannot place returns UNKNOWN so the screen says less, never a false company.
