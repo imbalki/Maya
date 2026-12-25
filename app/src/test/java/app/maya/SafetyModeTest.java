@@ -286,8 +286,9 @@ public class SafetyModeTest {
         assertNull(ordinary);
         assertFalse(SafetyMode.browserMustAsk(ordinary, true, true, false, false));
         assertFalse(SafetyMode.browserMustAsk(ordinary, false, true, false, false));
-        // An unread browser page (no title, no body) fails closed for a committing control
-        assertEquals(SafetyMode.Kept.PAY, SafetyMode.browserKept("Confirm", "", "ok",
+        // An unread browser page (no title, no body) fails closed for a committing control.
+        // Changed: UNSEEN, not PAY — Maya could not read is not a payment (finding 7).
+        assertEquals(SafetyMode.Kept.UNSEEN, SafetyMode.browserKept("Confirm", "", "ok",
                 "https://news.example/article", "", true, false));
     }
 

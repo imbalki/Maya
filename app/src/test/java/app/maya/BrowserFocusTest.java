@@ -82,8 +82,9 @@ public class BrowserFocusTest {
         // Ordinary article comment on a readable page stays silent
         assertNull(SafetyMode.browserKept("Confirm", "", "", "https://news.example/article", "comment",
                 true, false, false, "Article"));
-        // No title and no body: the browser page was not fully read, so Confirm goes to the person
-        assertEquals(SafetyMode.Kept.PAY, typeSubmitKept(false, "Confirm", "", "https://news.example/article",
+        // No title and no body: the browser page was not fully read, so Confirm is UNSEEN (finding 7:
+        // unread is not a payment unless a total or pay sign was seen).
+        assertEquals(SafetyMode.Kept.UNSEEN, typeSubmitKept(false, "Confirm", "", "https://news.example/article",
                 false, false));
 
         // Click handler (submits=false) on a checkout page is PAY, the same as a submit.

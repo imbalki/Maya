@@ -429,7 +429,9 @@ final class SafetyMode {
         if (generic && (deleteForm || DELETE_URL.matcher(where).find())) {
             return Kept.DELETE;
         }
-        if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) return Kept.PAY;
+        ScreenDecision.Outcome o = ScreenDecision.decide(ctl, page);
+        if (o == ScreenDecision.Outcome.UNSEEN) return Kept.UNSEEN;
+        if (o == ScreenDecision.Outcome.PERSON) return Kept.PAY;
         if (!idText.isEmpty() && BROWSER_PAY_ID.matcher(idText).find() && page.shopOrPayApp) return Kept.PAY;
         return null;
     }
