@@ -276,11 +276,14 @@ final class MayaYouLogic {
 
     // ------------------------------------------------------------------ Who gets what: the AI in use
 
-    enum AiUse { SERVICE, AGENT, FREE_OPENCODE, UNKNOWN }
+    enum AiUse { SERVICE, AGENT, FREE_OPENCODE, ON_PHONE, OWN_NETWORK, UNKNOWN }
+
+    /** Where a saved service's model runs, as the app can see it from the service's address (Providers). */
+    enum AiPlace { ON_PHONE, OWN_NETWORK, COMPANY }
 
     static final class AiInUse {
         final AiUse use;
-        /** The service's or agent's name ("" unless SERVICE or AGENT). */
+        /** The service's, agent's or model's name ("" unless SERVICE, AGENT, ON_PHONE or OWN_NETWORK). */
         final String name;
 
         AiInUse(AiUse use, String name) {
@@ -290,9 +293,11 @@ final class MayaYouLogic {
     }
 
     /**
-     * The provider that receives a request now, by name (SERVICE for a saved service like OpenRouter, AGENT for
-     * the agent itself, FREE_OPENCODE for OpenCode's free models only when that is what is set up), or UNKNOWN so
-     * the note says "the AI you choose". Never names a free model that is not set up.
+     * What a new chat uses, by name (SERVICE for a saved service like OpenRouter, AGENT for the agent itself,
+     * FREE_OPENCODE for OpenCode's free models only when that is what is set up, ON_PHONE for a model that runs on
+     * this phone, OWN_NETWORK for one on the person's own network), or UNKNOWN so the note names nothing. The note
+     * says nothing about a chat already on the way: every chat has its own choice (including Auto's), so only new
+     * chats are described.
      *
      * ready: the default agent is installed and ready (null: not checked yet).
      * openCode: the default agent is OpenCode.
@@ -301,14 +306,20 @@ final class MayaYouLogic {
      * modelEmpty: no default model is set for the agent.
      * freeModel: the agent's default model is one of OpenCode's free models.
      * serviceName: the saved service the default model comes from (null or blank: the agent's own).
+     * place: where that service's model runs (Providers.of and the address).
      * agentName: how the app names the agent (Account.nameOf).
      */
-    static AiInUse aiInUse(Boolean ready, boolean openCode, boolean openRouterBlocked, boolean ownAccount,
-                           boolean modelEmpty, boolean freeModel, String serviceName, String agentName) {
+    static AiInUse newChatAi(Boolean ready, boolean openCode, boolean openRouterBlocked, boolean ownAccount,
+                             boolean modelEmpty, boolean freeModel, String serviceName, String agentName,
+                             AiPlace place) {
         if (ready == null || !ready) return new AiInUse(AiUse.UNKNOWN, "");
         if (openCode && openRouterBlocked) return new AiInUse(AiUse.UNKNOWN, "");
         String service = serviceName == null ? "" : serviceName.trim();
-        if (!service.isEmpty()) return new AiInUse(AiUse.SERVICE, service);
+        if (!service.isEmpty()) {
+            if (place == AiPlace.ON_PHONE) return new AiInUse(AiUse.ON_PHONE, service);
+            if (place == AiPlace.OWN_NETWORK) return new AiInUse(AiUse.OWN_NETWORK, service);
+            return new AiInUse(AiUse.SERVICE, service);
+        }
         if (openCode && !ownAccount && (modelEmpty || freeModel)) return new AiInUse(AiUse.FREE_OPENCODE, "");
         String agent = agentName == null ? "" : agentName.trim();
         if (agent.isEmpty()) return new AiInUse(AiUse.UNKNOWN, "");
@@ -320,6 +331,24 @@ final class MayaYouLogic {
     /** Notification messages reach the AI only while a rule is switched on. */
     static AiRulesNote rulesNote(boolean hasOnRules) {
         return hasOnRules ? AiRulesNote.HAS_RULES : AiRulesNote.IF_YOU_MAKE_RULES;
+    }
+
+    /**
+     * Whether the live-voice sentence is shown: live voice can be used in any agent's chat when Codex is signed in
+     * (the condition CodexLive.available itself uses), whatever the ordinary voice and speech settings say.
+     */
+    static boolean liveVoicePossible(boolean codexPlanSignedIn) {
+        return codexPlanSignedIn;
+    }
+
+    /** The cloud services that read replies fall back to the phone's own voice when they fail (Voice.speak does). */
+    static boolean speakFallsBack(SpeechService speak) {
+        return speak == SpeechService.CHATGPT || speak == SpeechService.ELEVENLABS;
+    }
+
+    /** The Auto sentence is shown only when at least one free route is ready to be picked. */
+    static boolean autoNoteApplies(boolean anyRouteReady) {
+        return anyRouteReady;
     }
 
     // ------------------------------------------------------------------ Who gets what: your speech service

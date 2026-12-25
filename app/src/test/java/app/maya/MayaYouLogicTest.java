@@ -188,51 +188,97 @@ public class MayaYouLogicTest {
     }
 
     @Test
-    public void aiInUseNamesTheProviderOnlyWhenItIsKnown() {
-        // Not checked yet, or not set up: "the AI you choose".
+    public void newChatAiChoices() {
+        // Corrected (N4 review finding 3): the old aiInUse claimed one named provider for every chat; the note now
+        // names only what NEW chats use. Not checked yet, or not set up: nothing is named.
         assertEquals(MayaYouLogic.AiUse.UNKNOWN,
-                MayaYouLogic.aiInUse(null, true, false, false, false, false, "OpenRouter", "OpenCode").use);
+                MayaYouLogic.newChatAi(null, true, false, false, false, false, "OpenRouter", "OpenCode",
+                        MayaYouLogic.AiPlace.COMPANY).use);
         assertEquals(MayaYouLogic.AiUse.UNKNOWN,
-                MayaYouLogic.aiInUse(false, true, true, false, true, false, "", "OpenCode").use);
+                MayaYouLogic.newChatAi(false, true, true, false, true, false, "", "OpenCode",
+                        MayaYouLogic.AiPlace.COMPANY).use);
         // The OpenRouter-only rule blocks a fresh OpenCode install: no free model promise.
-        MayaYouLogic.AiInUse blocked = MayaYouLogic.aiInUse(true, true, true, false, true, false, "", "OpenCode");
+        MayaYouLogic.AiInUse blocked = MayaYouLogic.newChatAi(true, true, true, false, true, false, "", "OpenCode",
+                MayaYouLogic.AiPlace.COMPANY);
         assertEquals(MayaYouLogic.AiUse.UNKNOWN, blocked.use);
         assertEquals("", blocked.name);
 
         // A saved service named: for example OpenRouter.
-        MayaYouLogic.AiInUse service = MayaYouLogic.aiInUse(true, true, false, false, false, false,
-                "OpenRouter", "OpenCode");
+        MayaYouLogic.AiInUse service = MayaYouLogic.newChatAi(true, true, false, false, false, false,
+                "OpenRouter", "OpenCode", MayaYouLogic.AiPlace.COMPANY);
         assertEquals(MayaYouLogic.AiUse.SERVICE, service.use);
         assertEquals("OpenRouter", service.name);
 
+        // A model that runs on this phone, and one on the person's own network: neither goes to a company.
+        MayaYouLogic.AiInUse onPhone = MayaYouLogic.newChatAi(true, true, false, false, false, false,
+                "Qwen3.5 4B", "OpenCode", MayaYouLogic.AiPlace.ON_PHONE);
+        assertEquals(MayaYouLogic.AiUse.ON_PHONE, onPhone.use);
+        assertEquals("Qwen3.5 4B", onPhone.name);
+        MayaYouLogic.AiInUse ownServer = MayaYouLogic.newChatAi(true, true, false, false, false, false,
+                "LM Studio", "OpenCode", MayaYouLogic.AiPlace.OWN_NETWORK);
+        assertEquals(MayaYouLogic.AiUse.OWN_NETWORK, ownServer.use);
+        assertEquals("LM Studio", ownServer.name);
+
         // OpenCode's free models only when that is what is set up (no blocking, no own account).
         assertEquals(MayaYouLogic.AiUse.FREE_OPENCODE,
-                MayaYouLogic.aiInUse(true, true, false, false, true, false, "", "OpenCode").use);
+                MayaYouLogic.newChatAi(true, true, false, false, true, false, "", "OpenCode",
+                        MayaYouLogic.AiPlace.COMPANY).use);
         assertEquals(MayaYouLogic.AiUse.FREE_OPENCODE,
-                MayaYouLogic.aiInUse(true, true, false, false, false, true, "", "OpenCode").use);
-        assertEquals(MayaYouLogic.AiUse.AGENT,
-                MayaYouLogic.aiInUse(true, true, false, false, false, false, "", "OpenCode").use);
+                MayaYouLogic.newChatAi(true, true, false, false, false, true, "", "OpenCode",
+                        MayaYouLogic.AiPlace.COMPANY).use);
 
         // Own OpenCode account or Go key: the provider is OpenCode.
-        MayaYouLogic.AiInUse own = MayaYouLogic.aiInUse(true, true, false, true, true, false, "", "OpenCode");
+        MayaYouLogic.AiInUse own = MayaYouLogic.newChatAi(true, true, false, true, true, false, "", "OpenCode",
+                MayaYouLogic.AiPlace.COMPANY);
         assertEquals(MayaYouLogic.AiUse.AGENT, own.use);
         assertEquals("OpenCode", own.name);
 
         // Another agent on its own plan: its name.
-        MayaYouLogic.AiInUse claude = MayaYouLogic.aiInUse(true, false, false, false, true, false, "", "Claude Code");
+        MayaYouLogic.AiInUse claude = MayaYouLogic.newChatAi(true, false, false, false, true, false, "", "Claude Code",
+                MayaYouLogic.AiPlace.COMPANY);
         assertEquals(MayaYouLogic.AiUse.AGENT, claude.use);
         assertEquals("Claude Code", claude.name);
 
         // No name: unknown.
         assertEquals(MayaYouLogic.AiUse.UNKNOWN,
-                MayaYouLogic.aiInUse(true, false, false, false, true, false, "", "  ").use);
-        assertEquals("", MayaYouLogic.aiInUse(true, true, false, false, true, false, "  ", "OpenCode").name);
+                MayaYouLogic.newChatAi(true, false, false, false, true, false, "", "  ",
+                        MayaYouLogic.AiPlace.COMPANY).use);
+        assertEquals("", MayaYouLogic.newChatAi(true, true, false, false, true, false, "  ", "OpenCode",
+                MayaYouLogic.AiPlace.COMPANY).name);
     }
 
     @Test
     public void notificationRulesSentenceChoices() {
         assertEquals(MayaYouLogic.AiRulesNote.HAS_RULES, MayaYouLogic.rulesNote(true));
         assertEquals(MayaYouLogic.AiRulesNote.IF_YOU_MAKE_RULES, MayaYouLogic.rulesNote(false));
+    }
+
+    @Test
+    public void liveVoiceSentenceChoices() {
+        // New (N4 review finding 2): a live voice call always goes to ChatGPT, whatever the ordinary settings say,
+        // and can happen whenever Codex is signed in (CodexLive.available's own condition).
+        assertTrue(MayaYouLogic.liveVoicePossible(true));
+        assertFalse(MayaYouLogic.liveVoicePossible(false));
+    }
+
+    @Test
+    public void speechFallbackSentenceChoices() {
+        // New (N4 review finding 2): Voice.speak reads the reply with the phone's own voice when the cloud service
+        // fails, so the note says so for exactly those services, and not for the phone's own voice.
+        assertTrue(MayaYouLogic.speakFallsBack(MayaYouLogic.SpeechService.CHATGPT));
+        assertTrue(MayaYouLogic.speakFallsBack(MayaYouLogic.SpeechService.ELEVENLABS));
+        assertFalse(MayaYouLogic.speakFallsBack(MayaYouLogic.SpeechService.PHONE));
+        assertFalse(MayaYouLogic.speakFallsBack(MayaYouLogic.SpeechService.ON_PHONE_MODEL));
+        assertFalse(MayaYouLogic.speakFallsBack(MayaYouLogic.SpeechService.CLAUDE));
+        assertFalse(MayaYouLogic.speakFallsBack(MayaYouLogic.SpeechService.UNKNOWN));
+    }
+
+    @Test
+    public void autoNoteChoices() {
+        // New (N4 review finding 3): the Auto sentence is shown only when at least one free route is ready,
+        // because only then does Auto pick one and the chat shows which.
+        assertTrue(MayaYouLogic.autoNoteApplies(true));
+        assertFalse(MayaYouLogic.autoNoteApplies(false));
     }
 
     @Test

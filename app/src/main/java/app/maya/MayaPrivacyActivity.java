@@ -104,7 +104,11 @@ public class MayaPrivacyActivity extends Activity {
         return MayaLook.listRow(this, s, icon, tileBg, tileFg, title, body, false, null);
     }
 
-    /** The AI row, from the same real state as Maya's brain on the You screen (name it only when it is known). */
+    /**
+     * The AI row (review finding 3): the lead sentence says each chat sends to the AI chosen in that chat, so the
+     * note no longer claims one recipient for every chat. Only new chats are named, from the same real state Maya's
+     * brain shows, and only when it is known; Auto is described when at least one free route is ready.
+     */
     private String aiBody() {
         String backend = Prefs.backend(this);
         boolean openCode = "opencode".equals(backend);
@@ -113,36 +117,85 @@ public class MayaPrivacyActivity extends Activity {
         boolean ownAccount = openCode && (Prefs.opencodeAccount(this) || Prefs.opencodeGo(this));
         boolean modelEmpty = effective == null || effective.trim().isEmpty();
         boolean freeModel = !modelEmpty && Models.freeZen(effective);
-        Providers.P service = Providers.of(effective);
-        MayaYouLogic.AiInUse ai = MayaYouLogic.aiInUse(SetupState.signedIn(this, backend), openCode, blocked,
-                ownAccount, modelEmpty, freeModel, service == null ? "" : service.name, Account.nameOf(backend));
-        String goes;
-        switch (ai.use) {
-            case SERVICE: goes = getString(R.string.maya_privacy_ai_goes_service, ai.name); break;
-            case AGENT: goes = getString(R.string.maya_privacy_ai_goes_agent, ai.name); break;
-            case FREE_OPENCODE: goes = getString(R.string.maya_privacy_ai_goes_free); break;
-            default: goes = getString(R.string.maya_privacy_ai_unknown); break;
+        Providers.P p = Providers.of(effective);
+        MayaYouLogic.AiPlace place = placeOf(p);
+        // a model on this phone is named by its model, a service or own server by the service's own name
+        String serviceName = p == null ? "" : place == MayaYouLogic.AiPlace.ON_PHONE
+                ? Models.readable(Providers.model(effective)) : p.name;
+        MayaYouLogic.AiInUse ai = MayaYouLogic.newChatAi(SetupState.signedIn(this, backend), openCode, blocked,
+                ownAccount, modelEmpty, freeModel, serviceName, Account.nameOf(backend), place);
+        StringBuilder b = new StringBuilder();
+        b.append(getString(R.string.maya_privacy_ai_lead));
+        if (ai.use != MayaYouLogic.AiUse.UNKNOWN) {
+            b.append(' ').append(getString(R.string.maya_privacy_ai_new, newChatPhrase(ai)));
         }
-        String rules = MayaYouLogic.rulesNote(Prefs.rulesOn(this) && SetupState.rulesWanted(this))
+        b.append(' ').append(goesSentence(ai));
+        if (MayaYouLogic.autoNoteApplies(Auto.anyReady(this))) {
+            b.append(' ').append(getString(R.string.maya_privacy_ai_auto));
+        }
+        b.append(' ').append(getString(MayaYouLogic.rulesNote(Prefs.rulesOn(this) && SetupState.rulesWanted(this))
                 == MayaYouLogic.AiRulesNote.HAS_RULES
-                ? getString(R.string.maya_privacy_ai_rules_made)
-                : getString(R.string.maya_privacy_ai_rules_if);
-        return getString(R.string.maya_privacy_ai_body,
-                getString(R.string.maya_privacy_ai_lead), goes, rules,
-                getString(R.string.maya_privacy_ai_free_note));
+                ? R.string.maya_privacy_ai_rules_made : R.string.maya_privacy_ai_rules_if));
+        b.append(' ').append(getString(R.string.maya_privacy_ai_free_note));
+        return b.toString();
     }
 
-    /** The speech row, from the real voice and speech settings; listening and speaking may differ. */
+    /** Where the new chat's model runs, as Providers and the app see it: on this phone, on the person's network, or at a company. */
+    private MayaYouLogic.AiPlace placeOf(Providers.P p) {
+        if (p == null) return MayaYouLogic.AiPlace.COMPANY;
+        if (OnPhone.ID.equals(p.id)) return MayaYouLogic.AiPlace.ON_PHONE;
+        if (p.local()) {
+            String host = p.host().toLowerCase(java.util.Locale.ROOT);
+            boolean loopback = host.equals("localhost") || host.startsWith("127.");
+            return loopback ? MayaYouLogic.AiPlace.ON_PHONE : MayaYouLogic.AiPlace.OWN_NETWORK;
+        }
+        return MayaYouLogic.AiPlace.COMPANY;
+    }
+
+    private String newChatPhrase(MayaYouLogic.AiInUse ai) {
+        switch (ai.use) {
+            case ON_PHONE: return ai.name.isEmpty() ? getString(R.string.maya_privacy_ai_nc_phone) : ai.name;
+            case OWN_NETWORK: return ai.name.isEmpty() ? getString(R.string.maya_privacy_ai_nc_own) : ai.name;
+            case FREE_OPENCODE: return getString(R.string.maya_privacy_ai_nc_free);
+            default: return ai.name;
+        }
+    }
+
+    private String goesSentence(MayaYouLogic.AiInUse ai) {
+        switch (ai.use) {
+            case SERVICE: return getString(R.string.maya_privacy_ai_goes_service, ai.name);
+            case AGENT: return getString(R.string.maya_privacy_ai_goes_agent, ai.name);
+            case FREE_OPENCODE: return getString(R.string.maya_privacy_ai_goes_free);
+            case ON_PHONE: return getString(R.string.maya_privacy_ai_stays_phone);
+            case OWN_NETWORK: return getString(R.string.maya_privacy_ai_own_server);
+            default: return getString(R.string.maya_privacy_ai_unknown);
+        }
+    }
+
+    /**
+     * The speech row (review finding 2): the ordinary sentence from the voice and speech settings, plus the
+     * live-voice sentence when a live call can happen (it always goes to ChatGPT, whatever these settings say),
+     * plus the fallback sentence when the service that reads replies can fail to the phone's own voice.
+     */
     private String speechBody() {
         String lang = Prefs.voiceLang(this);
         MayaYouLogic.SpeechService listen = MayaYouLogic.listenService(Prefs.voiceEngine(this),
                 ClaudeDictation.supports(lang), Parakeet.supports(lang));
         MayaYouLogic.SpeechService speak = MayaYouLogic.speakService(Prefs.speechEngine(this),
                 SetupState.planSignedIn(this, "codex"), ElevenLabs.signedIn(this));
+        StringBuilder b = new StringBuilder();
         if (MayaYouLogic.speechNote(listen, speak) == MayaYouLogic.SpeechNote.SAME) {
-            return getString(R.string.maya_privacy_speech_same, speechPhrase(listen));
+            b.append(getString(R.string.maya_privacy_speech_same, speechPhrase(listen)));
+        } else {
+            b.append(getString(R.string.maya_privacy_speech_differ, speechPhrase(listen), speechPhrase(speak)));
         }
-        return getString(R.string.maya_privacy_speech_differ, speechPhrase(listen), speechPhrase(speak));
+        if (MayaYouLogic.liveVoicePossible(SetupState.planSignedIn(this, "codex"))) {
+            b.append(' ').append(getString(R.string.maya_privacy_speech_live));
+        }
+        if (MayaYouLogic.speakFallsBack(speak)) {
+            b.append(' ').append(getString(R.string.maya_privacy_speech_fallback));
+        }
+        return b.toString();
     }
 
     private String speechPhrase(MayaYouLogic.SpeechService service) {
