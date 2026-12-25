@@ -3586,9 +3586,12 @@ final class ChatHub {
         watch(ses); // (an agent that stops answering is given up on, as in send)
     }
 
-    /** The user dismissed the offer to continue a cut-off run, or STOP_AFTER_ACTION. A free-AI check's Try again
-     *  stays: its sends are only ever sent by the person's tap, or gone with the chat. */
+    /** The user dismissed the offer to continue a cut-off run, or STOP_AFTER_ACTION. Refused while any saved send is unsent, uncertain or starting. */
     void dismissInterrupted(Sessions.Session ses) {
+        if (!FreeModels.CardState.canDismiss(ses.pendingSends)) {
+            changed();
+            return;
+        }
         ses.interrupted = false;
         ses.clearPendingContinuation();
         FreeModels.cancelPendingCheck(ses.id);

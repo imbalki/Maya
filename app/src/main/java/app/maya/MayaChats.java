@@ -1638,11 +1638,12 @@ final class MayaChats {
         return err == null ? SendResult.ok(s.id) : SendResult.rejected(s.id, err);
     }
 
-    /** Dismisses the interrupted-task, STOP_AFTER_ACTION, or failed free-AI check prompt for a chat. Main thread. */
+    /** Dismisses the interrupted-task or STOP_AFTER_ACTION prompt for a chat (refused while any saved send is unsent, uncertain or starting). Main thread. */
     static boolean dismissInterrupted(Context context, String chatId) {
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
         if (s == null || (!s.interrupted && !s.hasPendingContinuation() && !s.pendingFreeCheckFailed)) return false;
+        if (!FreeModels.CardState.canDismiss(s.pendingSends)) return false;
         h.dismissInterrupted(s);
         return true;
     }

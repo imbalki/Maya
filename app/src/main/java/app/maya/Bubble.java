@@ -2369,7 +2369,10 @@ final class Bubble implements ChatHub.Listener {
         Sessions.Session ses = sessions.current;
         boolean recheck = Triggers.canRecheck(svc, ses);
         StringBuilder key = new StringBuilder(ses.id).append('|').append(recheck).append('|').append(ses.interrupted)
-                .append('|').append(ses.running).append('|').append(ses.brainName()).append('|').append(ses.autoWaitAt)
+                .append('|').append(ses.running).append('|').append(ses.pendingFreeCheck)
+                .append('|').append(ses.pendingFreeCheckFailed).append('|').append(ses.pendingFreeCheckError)
+                .append('|').append(ses.hasPendingContinuation()).append('|').append(ses.pendingSends.size())
+                .append('|').append(ses.brainName()).append('|').append(ses.autoWaitAt)
                 .append('|').append(ses.autoTriedAt).append('|').append(ses.autoWaitAt != 0 && Auto.applies(svc, ses));
         for (Schedules.Later l : ses.later) key.append('|').append(l.id).append('@').append(l.at);
         if (!key.toString().equals(stateKey)) {

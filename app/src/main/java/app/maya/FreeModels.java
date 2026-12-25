@@ -1631,6 +1631,83 @@ final class FreeModels {
         }
     }
 
+    // ------------------------------------------------------------------ single card choice (review-final2 points 1 & 4)
+
+    /**
+     * Decides the single card shown over a chat's message box (never two cards for one interrupted send).
+     * Plain Java: {@link ChatCards#interrupted}, {@link ChatHub#dismissInterrupted} and
+     * {@link MayaChats#dismissInterrupted} call this, and JVM tests drive it directly.
+     */
+    static final class CardState {
+        enum Kind {
+            NONE,
+            /** Check failed or launch refused: Try again only, NO Dismiss. */
+            RETRY_NOT_SENT,
+            /** Was still STARTING when Maya closed: may have gone through, Try again only, NO Dismiss. */
+            RETRY_UNCERTAIN,
+            /** Buddy's STOP_AFTER_ACTION pause: Dismiss + Continue. */
+            STOPPED_AFTER_ACTION,
+            /** Buddy's ordinary Android-closed-Maya interruption: Dismiss + Continue. */
+            INTERRUPTED
+        }
+
+        final Kind kind;
+        final String body;
+        final boolean showDismiss;
+        final boolean retryAction;
+
+        CardState(Kind kind, String body, boolean showDismiss, boolean retryAction) {
+            this.kind = kind;
+            this.body = safe(body);
+            this.showDismiss = showDismiss;
+            this.retryAction = retryAction;
+        }
+
+        boolean shown() {
+            return kind != Kind.NONE;
+        }
+
+        static CardState choose(boolean running, boolean checking, boolean interrupted,
+                                boolean hasPendingContinuation, List<SavedSend> pendingSends,
+                                String stoppedText, String interruptedText) {
+            if (running || checking) return new CardState(Kind.NONE, "", false, false);
+            if (pendingSends != null) {
+                for (SavedSend s : pendingSends) {
+                    if (s != null && s.state == SendState.UNCERTAIN) {
+                        return new CardState(Kind.RETRY_UNCERTAIN, MSG_CHECK_UNCERTAIN, false, true);
+                    }
+                }
+                for (SavedSend s : pendingSends) {
+                    if (s != null && s.state == SendState.NOT_SENT) {
+                        String why = s.reason.isEmpty() ? MSG_CHECK_FAILED : s.reason;
+                        return new CardState(Kind.RETRY_NOT_SENT,
+                                why + " " + MSG_UNSENT_KEPT, false, true);
+                    }
+                }
+            }
+            if (hasPendingContinuation) {
+                return new CardState(Kind.STOPPED_AFTER_ACTION, safe(stoppedText), true, false);
+            }
+            if (interrupted) {
+                return new CardState(Kind.INTERRUPTED, safe(interruptedText), true, false);
+            }
+            return new CardState(Kind.NONE, "", false, false);
+        }
+
+        /** Dismiss is only allowed when no saved send is waiting to be retried or in flight. */
+        static boolean canDismiss(List<SavedSend> pendingSends) {
+            if (pendingSends == null) return true;
+            for (SavedSend s : pendingSends) {
+                if (s != null && (s.state == SendState.NOT_SENT
+                        || s.state == SendState.UNCERTAIN
+                        || s.state == SendState.STARTING)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
     // ------------------------------------------------------------------ which request a pong answers (finding 6)
 
     /**

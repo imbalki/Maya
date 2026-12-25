@@ -41,35 +41,37 @@ final class ChatCards {
         return p;
     }
 
-    /** Android closed Maya while the chat's agent worked, a free AI check failed, or STOP_AFTER_ACTION paused. Null when none apply. */
+    /** Android closed Maya while the chat's agent worked, a free AI check failed, a send was interrupted mid-launch, or STOP_AFTER_ACTION paused. Null when none apply. */
     static View interrupted(Context c, ChatHub hub, Sessions.Session ses) {
-        // (not while a check is going on: the sends it waits for are on their way, and Try again would do nothing)
-        if ((!ses.interrupted && !ses.hasPendingContinuation() && !ses.pendingFreeCheckFailed) || ses.running
-                || ses.pendingFreeCheck) return null;
+        FreeModels.CardState state = FreeModels.CardState.choose(
+                ses.running, ses.pendingFreeCheck, ses.interrupted, ses.hasPendingContinuation(),
+                ses.pendingSends,
+                c.getString(R.string.maya_stopped_after_action),
+                c.getString(R.string.chat_interrupted, ses.brainName()));
+        if (!state.shown()) return null;
         LinearLayout card = column(c);
         card.setBackground(rounded(c, CARD, 14));
         card.setPaddingRelative(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 10));
-        boolean retryCheck = ses.pendingFreeCheckFailed && ses.hasPendingFreeCheck();
-        String body = retryCheck
-                ? (ses.pendingFreeCheckError.isEmpty() ? FreeModels.MSG_CHECK_FAILED : ses.pendingFreeCheckError)
-                : ses.hasPendingContinuation()
-                ? c.getString(R.string.maya_stopped_after_action)
-                : c.getString(R.string.chat_interrupted, ses.brainName());
-        card.addView(text(c, body, 14, TEXT));
+        card.addView(text(c, state.body, 14, TEXT));
         LinearLayout btns = row(c);
         btns.setPaddingRelative(0, dp(c, 10), 0, 0);
-        Button dismiss = button(c, c.getString(R.string.chat_interrupted_dismiss), false);
-        dismiss.setOnClickListener(v -> hub.dismissInterrupted(ses));
-        Button go = button(c, c.getString(retryCheck ? R.string.maya_try_again : R.string.chat_interrupted_continue), true);
+        Button go = button(c, c.getString(state.retryAction ? R.string.maya_try_again : R.string.chat_interrupted_continue), true);
         go.setOnClickListener(v -> {
-            String err = retryCheck ? hub.retryPendingFreeCheck(ses) : hub.resume(ses);
+            String err = state.retryAction ? hub.retryPendingFreeCheck(ses) : hub.resume(ses);
             if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
         });
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(c, 44), 1);
-        btns.addView(dismiss, bp);
-        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(0, dp(c, 44), 1);
-        gp.setMarginStart(dp(c, 8));
-        btns.addView(go, gp);
+        if (state.showDismiss) {
+            Button dismiss = button(c, c.getString(R.string.chat_interrupted_dismiss), false);
+            dismiss.setOnClickListener(v -> hub.dismissInterrupted(ses));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(c, 44), 1);
+            btns.addView(dismiss, bp);
+            LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(0, dp(c, 44), 1);
+            gp.setMarginStart(dp(c, 8));
+            btns.addView(go, gp);
+        } else {
+            LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 44));
+            btns.addView(go, gp);
+        }
         card.addView(btns, full());
         return card;
     }
