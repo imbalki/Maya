@@ -1250,12 +1250,28 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     }
 
     /**
+     * Maya could not read what is here. The person taps it. No Approve: Maya does not press.
+     */
+    String askUnseenYourself(String summary) throws InterruptedException {
+        final String chat = McpServer.CALLER_CHAT.get();
+        if (Helpers.lookOnly(this, chat)) {
+            return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
+        }
+        MayaCards.next(MayaCards.Action.UNSEEN);
+        String question = getString(R.string.maya_unseen_yourself);
+        java.util.List<String> options = java.util.Arrays.asList(getString(R.string.maya_unseen_done));
+        WebDevices.questionOnPhone(this, question, options, true, null);
+        return SafetyMode.unseenStopped();
+    }
+
+    /**
      * As above. canAuto: the card may approve itself when its chat is a notification rule's run with a countdown
      * (sending a message may; paying, buying or deleting never does). In a rule's run the card waits a minute at most
      * after its countdown, and not at all while the phone is locked: then the answer is NOT_NOW.
      */
     String askConfirm(final String summary, boolean canAuto) throws InterruptedException {
         if (MayaCards.peek() == MayaCards.Action.PAYMENT) return askPayYourself(summary);
+        if (MayaCards.peek() == MayaCards.Action.UNSEEN) return askUnseenYourself(summary);
         final String chat = McpServer.CALLER_CHAT.get();
         // a helper only looks things up: no card for it, whatever the step
         if (Helpers.lookOnly(this, chat)) return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
@@ -1325,6 +1341,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             throws InterruptedException {
         if (MayaCards.peek() == MayaCards.Action.PAYMENT) {
             return askPayYourself(text);
+        }
+        if (MayaCards.peek() == MayaCards.Action.UNSEEN) {
+            return askUnseenYourself(text);
         }
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Boolean> answer = new AtomicReference<>();

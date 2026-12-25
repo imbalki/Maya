@@ -26,7 +26,7 @@ final class SafetyMode {
     // ------------------------------------------------------------------ the kept kinds of tap
 
     /** Which kept check a tap's own words call for. */
-    enum Kept { DELETE, PAY, PUBLIC_POST, UNREAD }
+    enum Kept { DELETE, PAY, PUBLIC_POST, UNSEEN }
 
     private static final String ACTION_PREFIX =
             "(?:(?:proceed|continue|go|slide|swipe|drag|pull|tap|click|hold|press)"
@@ -172,6 +172,12 @@ final class SafetyMode {
             return "BLOCKED by Maya's safety rule: that step is not a payment. Maya did not press it. Go another way.";
         }
         return "STOPPED: Maya never pays. You pay in the store app. Maya did not press, swipe, type a PIN or submit. "
+                + "Call read_screen before going on.";
+    }
+
+    /** After the unseen card: Maya never presses. The person taps, then Maya carries on. */
+    static String unseenStopped() {
+        return "STOPPED: Maya can't read what is here. Please tap it yourself, then Maya carries on. "
                 + "Call read_screen before going on.";
     }
 

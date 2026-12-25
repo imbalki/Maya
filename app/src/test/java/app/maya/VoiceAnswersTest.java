@@ -66,6 +66,9 @@ public class VoiceAnswersTest {
         assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.PAYMENT, null, "yes"));
         assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.PAYMENT, CONTACT, "yes"));
         assertFalse(VoiceAnswers.spokenYesAllowed(MayaCards.Action.PAYMENT));
+        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.UNSEEN, null, "yes"));
+        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.UNSEEN, CONTACT, "yes"));
+        assertFalse(VoiceAnswers.spokenYesAllowed(MayaCards.Action.UNSEEN));
         for (MayaCards.Action a : Arrays.asList(MayaCards.Action.DELETE,
                 MayaCards.Action.PUBLIC_POST, MayaCards.Action.COMMAND, MayaCards.Action.UNCLEAR)) {
             assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, null, "yes"));

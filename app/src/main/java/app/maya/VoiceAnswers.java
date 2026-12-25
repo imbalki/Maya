@@ -171,7 +171,7 @@ final class VoiceAnswers {
             if (kind == MayaCards.Action.QUESTION) {
                 return question ? Result.NONE : Result.APPROVE_ONCE;
             }
-            if (kind == MayaCards.Action.PAYMENT) return Result.NONE;
+            if (kind == MayaCards.Action.PAYMENT || kind == MayaCards.Action.UNSEEN) return Result.NONE;
             return Result.TAP_REQUIRED;
         }
         return Result.NONE;
@@ -186,7 +186,7 @@ final class VoiceAnswers {
     static boolean originMayApprove(MayaCards.Action action, CardAnswer.Origin origin, boolean approved) {
         if (!approved) return true;
         MayaCards.Action kind = MayaCards.orUnclear(action);
-        if (kind == MayaCards.Action.PAYMENT) return false;
+        if (kind == MayaCards.Action.PAYMENT || kind == MayaCards.Action.UNSEEN) return false;
         CardAnswer.Origin from = origin == null ? CardAnswer.Origin.UNKNOWN : origin;
         switch (from) {
             case TAP:

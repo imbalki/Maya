@@ -11,10 +11,10 @@ final class MayaCards {
     }
 
     /**
-     * message, mail, call, delete, public post, command, payment, unclear, ordinary question.
-     * Null or an unrecognised value is treated as {@link Action#UNCLEAR} (ask).
+     * message, mail, call, delete, public post, command, payment, unseen, unclear, ordinary question.
+     * Null or an unrecognised value is treated as {@link Action#UNCLEAR} (ask). Paying and unseen never Approve.
      */
-    enum Action { MESSAGE, MAIL, CALL, DELETE, PUBLIC_POST, COMMAND, PAYMENT, UNCLEAR, QUESTION }
+    enum Action { MESSAGE, MAIL, CALL, DELETE, PUBLIC_POST, COMMAND, PAYMENT, UNSEEN, UNCLEAR, QUESTION }
 
     /** There is deliberately no silent YES here: a card always asks unless ApprovalRules already let it through. */
     enum Decision { ASK, NO }
@@ -54,7 +54,7 @@ final class MayaCards {
         if (kept == SafetyMode.Kept.PAY) return Action.PAYMENT;
         if (kept == SafetyMode.Kept.DELETE) return Action.DELETE;
         if (kept == SafetyMode.Kept.PUBLIC_POST) return Action.PUBLIC_POST;
-        if (kept == SafetyMode.Kept.UNREAD) return Action.UNCLEAR;
+        if (kept == SafetyMode.Kept.UNSEEN) return Action.UNSEEN;
         return Action.UNCLEAR;
     }
 

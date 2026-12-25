@@ -264,7 +264,7 @@ final class BrowserTools {
         if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),
                 Guard.listed(svc, "ask", label, null), risky != null)) {
             String name = label.isEmpty() ? (risky != null ? risky : keptName(kept)) : label;
-            String card = kept == SafetyMode.Kept.UNREAD ? ScreenDecision.UNREAD_CARD
+            String card = kept == SafetyMode.Kept.UNSEEN ? ScreenDecision.UNSEEN_CARD
                     : svc.getString(R.string.browser_card_tap, name, host);
             String blocked = approve("Tap \u201c" + name + "\u201d", card,
                     t.optString("draft", ""), kept == null && Guard.sendsText(name), kept != null,
@@ -385,7 +385,7 @@ final class BrowserTools {
         SafetyMode.Kept approvedKept = null;
         ScreenDecision.Bound bound = boundFromFieldRead(read0, page, pageUrl, sendLabel);
         if (kept != null) {
-            String enterCard = kept == SafetyMode.Kept.UNREAD ? ScreenDecision.UNREAD_CARD
+            String enterCard = kept == SafetyMode.Kept.UNSEEN ? ScreenDecision.UNSEEN_CARD
                     : svc.getString(R.string.browser_card_enter, host(key));
             String blocked = approve("Press Enter to " + enterWhat(kept),
                     enterCard, whole, false, true,
@@ -524,6 +524,9 @@ final class BrowserTools {
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
         if (action == MayaCards.Action.PAYMENT) {
             return svc.askPayYourself(summary);
+        }
+        if (action == MayaCards.Action.UNSEEN) {
+            return svc.askUnseenYourself(summary);
         }
         if (!forceAsk && Guard.takeApproval(send)) {
             MayaCards.takeNext();
@@ -823,10 +826,9 @@ final class BrowserTools {
         if (kept == SafetyMode.Kept.PUBLIC_POST) return kept;
         ScreenDecision.Control ctl = ScreenDecision.control(label == null ? "" : label, ids, "button", false, false, false);
         if (ScreenDecision.deleteAsk(ctl, page)) return SafetyMode.Kept.DELETE;
-        if (ScreenDecision.decide(ctl, page) == ScreenDecision.Outcome.PERSON) {
-            if (ScreenDecision.unreadOnlyPerson(ctl, page)) return SafetyMode.Kept.UNREAD;
-            return SafetyMode.Kept.PAY;
-        }
+        ScreenDecision.Outcome o = ScreenDecision.decide(ctl, page);
+        if (o == ScreenDecision.Outcome.UNSEEN) return SafetyMode.Kept.UNSEEN;
+        if (o == ScreenDecision.Outcome.PERSON) return SafetyMode.Kept.PAY;
         return kept;
     }
 
@@ -981,7 +983,7 @@ final class BrowserTools {
         if (kept == SafetyMode.Kept.PAY) return "Pay";
         if (kept == SafetyMode.Kept.DELETE) return "Delete";
         if (kept == SafetyMode.Kept.PUBLIC_POST) return "Post";
-        if (kept == SafetyMode.Kept.UNREAD) return "this";
+        if (kept == SafetyMode.Kept.UNSEEN) return "this";
         return "this";
     }
 

@@ -24,7 +24,7 @@ public class ApprovalTableTest {
 
     /** Whether an approving answer from this origin is accepted for this kind. Paying never, from any origin. */
     private static boolean expectedApprove(MayaCards.Action action, CardAnswer.Origin origin) {
-        if (action == MayaCards.Action.PAYMENT) return false;
+        if (action == MayaCards.Action.PAYMENT || action == MayaCards.Action.UNSEEN) return false;
         switch (origin) {
             case TAP:
                 return true;
@@ -77,7 +77,7 @@ public class ApprovalTableTest {
             } else if (action == MayaCards.Action.QUESTION) {
                 assertEquals(action + " spoken yes on bare question", VoiceAnswers.Result.APPROVE_ONCE, spokenYes);
                 assertEquals(action + " live yes on options", VoiceAnswers.Result.NONE, liveYes);
-            } else if (action == MayaCards.Action.PAYMENT) {
+            } else if (action == MayaCards.Action.PAYMENT || action == MayaCards.Action.UNSEEN) {
                 assertEquals(action + " spoken yes never taps Approve", VoiceAnswers.Result.NONE, spokenYes);
                 assertEquals(action + " live yes never taps Approve", VoiceAnswers.Result.NONE, liveYes);
             } else {
@@ -139,6 +139,8 @@ public class ApprovalTableTest {
         assertTrue(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.MESSAGE, 31));
         assertFalse(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.PAYMENT, 31));
         assertFalse(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.PAYMENT, 34));
+        assertFalse(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.UNSEEN, 31));
+        assertFalse(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.UNSEEN, 34));
     }
 
     @Test
@@ -147,7 +149,8 @@ public class ApprovalTableTest {
         if (!Files.isRegularFile(p)) p = Paths.get("src/main/res/values/strings_maya_safety.xml");
         assertTrue("strings_maya_safety.xml", Files.isRegularFile(p));
         String xml = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
-        for (String name : Arrays.asList("maya_pay_yourself", "maya_pay_done", "maya_pay_not")) {
+        for (String name : Arrays.asList("maya_pay_yourself", "maya_pay_done", "maya_pay_not",
+                "maya_unseen_yourself", "maya_unseen_done")) {
             int start = xml.indexOf("name=\"" + name + "\"");
             assertTrue(name, start > 0);
             int gt = xml.indexOf('>', start);
@@ -157,6 +160,7 @@ public class ApprovalTableTest {
         }
         assertTrue(xml.contains("You pay in the store app"));
         assertTrue(xml.contains("Maya never pays"));
+        assertTrue(xml.contains("Maya can\\'t read what is here") || xml.contains("Maya can't read what is here"));
     }
 
     @Test
@@ -227,7 +231,8 @@ public class ApprovalTableTest {
         assertEquals(MayaCards.Action.UNCLEAR, MayaCards.of(null, null));
         assertEquals(MayaCards.Action.PAYMENT, MayaCards.ofKept(SafetyMode.Kept.PAY));
         assertEquals(MayaCards.Action.PUBLIC_POST, MayaCards.ofKept(SafetyMode.Kept.PUBLIC_POST));
-        assertEquals(MayaCards.Action.UNCLEAR, MayaCards.ofKept(SafetyMode.Kept.UNREAD));
+        assertEquals(MayaCards.Action.UNSEEN, MayaCards.ofKept(SafetyMode.Kept.UNSEEN));
+        assertFalse(MayaCards.allowsAlways(MayaCards.Action.UNSEEN));
         MayaCards.takeNext();
         MayaCards.next(MayaCards.Action.COMMAND);
         assertTrue(MayaCards.hasNext());

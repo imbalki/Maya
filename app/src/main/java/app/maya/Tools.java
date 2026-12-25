@@ -2900,6 +2900,10 @@ final class Tools {
             CARD_SHOWN.set(true);
             return svc.askPayYourself(summary);
         }
+        if (MayaCards.peek() == MayaCards.Action.UNSEEN) {
+            CARD_SHOWN.set(true);
+            return svc.askUnseenYourself(summary);
+        }
         // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
         if (Guard.takeApproval(send, send ? detail : null, otherRisk)) {
             MayaCards.takeNext();
@@ -3247,15 +3251,18 @@ final class Tools {
                 scr = ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
             }
             ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
+            if (payOut == ScreenDecision.Outcome.UNSEEN) {
+                String label = Guard.buttonLabel(n);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.UNSEEN);
+                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
+                        in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
+            }
             if (payOut == ScreenDecision.Outcome.PERSON) {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
-                if (ScreenDecision.unreadOnlyPerson(ctl, scr)) {
-                    MayaCards.next(MayaCards.Action.UNCLEAR);
-                    return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
-                            in -> ScreenDecision.UNREAD_CARD, null, false, false, true);
-                }
                 MayaCards.next(MayaCards.Action.PAYMENT);
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
@@ -4049,16 +4056,19 @@ final class Tools {
         ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
         // A committing control on a checkout or payment screen is the person's, never an Approve card.
+        if (payOut == ScreenDecision.Outcome.UNSEEN) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            final String l = label;
+            MayaCards.next(MayaCards.Action.UNSEEN);
+            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l)
+                    + "\u201d", in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
+            return r == null ? "" : r;
+        }
         if (payOut == ScreenDecision.Outcome.PERSON) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
-            if (ScreenDecision.unreadOnlyPerson(ctl, scr)) {
-                MayaCards.next(MayaCards.Action.UNCLEAR);
-                String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l)
-                        + "\u201d", in -> ScreenDecision.UNREAD_CARD, null, false, false, true);
-                return r == null ? "" : r;
-            }
             MayaCards.next(MayaCards.Action.PAYMENT);
             String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     in -> tapCard(l, in), null, false, false, true);

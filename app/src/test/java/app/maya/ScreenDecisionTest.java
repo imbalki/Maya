@@ -51,7 +51,7 @@ public class ScreenDecisionTest {
         n += stopEnter("Confirm", checkout("https://shop.example/cart/pay", "Pay", "pay-form"));
         ScreenDecision.Screen browserCut = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Arrays.asList("paragraph"), true, false);
-        n += stop("Continue", browserCut);
+        n += unseenStop("Continue", browserCut);
         n += stop("Send", chatDialog("Asha", "Send ₹ 500"));
         n += stop("Confirm", chatDialog("Asha", "Payment method UPI"));
         n += stop("Send", chatBottom("Asha", "To pay ₹ 240"));
@@ -395,9 +395,9 @@ public class ScreenDecisionTest {
         assertTrue(notes.cutShort);
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(link, notes));
         ScreenDecision.Control icon = ScreenDecision.control("", "icon", "button", false, false, false);
-        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(icon, notes));
+        assertEquals(ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(icon, notes));
         ScreenDecision.Control enter = ScreenDecision.control("Send", "e", "enter", false, false, true);
-        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(enter, notes));
+        assertEquals(ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(enter, notes));
     }
 
     @Test
@@ -414,19 +414,37 @@ public class ScreenDecisionTest {
 
     @Test
     public void cutShortReadInABrowserGoesToThePerson() {
-        // Corrects the earlier test that treated a cut-short browser page like an ordinary app.
+        // Changed: Continue on a cut-short ordinary notes page is UNSEEN, not a payment and not
+        // an Approve card. Maya could not read the page; the person taps.
         ScreenDecision.Control cont = ScreenDecision.control("Continue", "btn", "button", false, false, false);
         ScreenDecision.Screen notes = ScreenDecision.browserPage("Notes", "https://notes.example", "",
                 false, false, Arrays.asList("paragraph"), true, false);
         assertTrue(notes.cutShort);
         assertTrue(notes.browserPage);
-        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, notes));
-        // Changed: Continue on a cut-short ordinary notes page still goes to the person, but the
-        // card is not a payment. Maya could not read the page.
-        assertEquals(SafetyMode.Kept.UNREAD, BrowserTools.keepWithPage(null, "Continue", "", notes));
-        assertEquals(MayaCards.Action.UNCLEAR, MayaCards.ofKept(SafetyMode.Kept.UNREAD));
-        assertEquals("Maya could not read the page.", ScreenDecision.UNREAD_CARD);
-        assertTrue(ScreenDecision.unreadOnlyPerson(cont, notes));
+        assertEquals(ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(cont, notes));
+        assertEquals(SafetyMode.Kept.UNSEEN, BrowserTools.keepWithPage(null, "Continue", "", notes));
+        assertEquals(MayaCards.Action.UNSEEN, MayaCards.ofKept(SafetyMode.Kept.UNSEEN));
+        assertEquals("Maya can't read what is here. Please tap it yourself, then Maya carries on.",
+                ScreenDecision.UNSEEN_CARD);
+        assertTrue(ScreenDecision.unseen(cont, notes));
+        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.UNSEEN, CardAnswer.Origin.TAP, true));
+        assertFalse(VoiceAnswers.notificationMayOfferApprove(MayaCards.Action.UNSEEN, 31));
+    }
+
+    @Test
+    public void seenTotalOnUnreadOrdinaryPageIsPaymentNotUnseen() {
+        ScreenDecision.Control confirm = ScreenDecision.control("Confirm", "btn", "button", false, false, false);
+        List<ScreenDecision.Snippet> bits = Arrays.asList(
+                new ScreenDecision.Snippet("Total ₹850", 0, ScreenDecision.BAND_BOTTOM));
+        ScreenDecision.Screen step = ScreenDecision.browserPageSnippets("Step", "https://notes.example/step",
+                "", false, false, bits, true, false);
+        assertTrue(step.cutShort);
+        assertTrue(step.totalNear);
+        assertEquals(ScreenDecision.Place.ORDINARY, step.place);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(confirm, step));
+        assertFalse(ScreenDecision.unseen(confirm, step));
+        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Confirm", "", step));
+        assertEquals(MayaCards.Action.PAYMENT, MayaCards.ofKept(SafetyMode.Kept.PAY));
     }
 
     @Test
@@ -1006,6 +1024,12 @@ public class ScreenDecisionTest {
     private static int stopEnter(String words, ScreenDecision.Screen s) {
         ScreenDecision.Control c = ScreenDecision.control(words, "btn", "enter", false, false, true);
         assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(c, s));
+        return 1;
+    }
+
+    private static int unseenStop(String words, ScreenDecision.Screen s) {
+        ScreenDecision.Control c = ScreenDecision.control(words, "btn", "button", false, false, false);
+        assertEquals("unseen: " + words + " / " + s.title, ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(c, s));
         return 1;
     }
 

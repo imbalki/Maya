@@ -50,11 +50,15 @@ final class ScreenDecision {
     /** Dialogs, then the control's neighbourhood, then the bottom of the screen, then the rest. */
     static final int BAND_DIALOG = 0, BAND_AROUND = 1, BAND_BOTTOM = 2, BAND_REST = 3;
 
-    /** PERSON: the person pays (hands-on, no Approve). NAV: silent navigation. SILENT: ordinary. */
-    enum Outcome { PERSON, NAV, SILENT }
+    /** PERSON: the person pays (hands-on, no Approve). UNSEEN: Maya could not read this; the person taps. NAV: silent navigation. SILENT: ordinary. */
+    enum Outcome { PERSON, NAV, SILENT, UNSEEN }
 
-    /** Card body when the only reason Maya asks is that it could not read the page. */
-    static final String UNREAD_CARD = "Maya could not read the page.";
+    /** Hands-on card when Maya could not read what is here. No Approve. */
+    static final String UNSEEN_CARD =
+            "Maya can't read what is here. Please tap it yourself, then Maya carries on.";
+
+    /** @deprecated use {@link #UNSEEN_CARD}; kept so older call sites compile during the rename. */
+    static final String UNREAD_CARD = UNSEEN_CARD;
 
     /** Paying step, shop before paying, or everything else. */
     enum Place { PAYING, SHOP, ORDINARY }
@@ -300,7 +304,7 @@ final class ScreenDecision {
      */
     static String refuseIfChanged(Bound judged, Bound now, String changed) {
         if (judged == null || now == null) return changed;
-        if (now.pay == Outcome.PERSON) return changed;
+        if (now.pay == Outcome.PERSON || now.pay == Outcome.UNSEEN) return changed;
         if (!stillTheSame(judged, now)) return changed;
         return null;
     }
@@ -1200,7 +1204,9 @@ final class ScreenDecision {
             return Outcome.PERSON;
         }
         if (unread && s.browserPage) {
-            if (commit || c.noLabel() || c.enter) return Outcome.PERSON;
+            if (commit || c.noLabel() || c.enter) {
+                return seenPay(s) ? Outcome.PERSON : Outcome.UNSEEN;
+            }
         }
 
         if (place == Place.PAYING) {
@@ -1224,17 +1230,23 @@ final class ScreenDecision {
         return Outcome.SILENT;
     }
 
+    /** A total, price beside the button, or payment sign that was seen is a payment, never UNSEEN. */
+    static boolean seenPay(Screen s) {
+        if (s == null) return false;
+        return s.totalNear || s.payCoherent || s.priceNear || s.paymentSigns;
+    }
+
     /**
-     * True when decide is PERSON only because Maya could not read this ordinary page.
-     * A paying or shop place, or a control whose own words pay, is a payment.
+     * True when the stop is UNSEEN: Maya could not read a deciding place, and no payment sign was seen.
+     * A paying or shop place, a seen total or price, or a control whose own words pay, is a payment.
      */
+    static boolean unseen(Control c, Screen s) {
+        return decide(c, s) == Outcome.UNSEEN;
+    }
+
+    /** @deprecated use {@link #unseen}; kept during the rename from the UNREAD Approve card. */
     static boolean unreadOnlyPerson(Control c, Screen s) {
-        if (c == null || s == null) return false;
-        if (!(s.cutShort || !s.readable)) return false;
-        Place place = s.place == null ? Place.ORDINARY : s.place;
-        if (place == Place.PAYING || place == Place.SHOP) return false;
-        if (placesOrder(c) || paysBuysPlaces(c)) return false;
-        return decide(c, s) == Outcome.PERSON;
+        return unseen(c, s);
     }
 
     /**
