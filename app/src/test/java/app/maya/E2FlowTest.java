@@ -2028,4 +2028,449 @@ public class E2FlowTest {
         assertTrue("onDrainEnd must run even if onCheckSettled throws", drainEnded.get());
         assertFalse(gate.isChecking("c1"));
     }
+
+    // ------------------------------------------------------------------ review-final3: points 1-4 production-path tests
+
+    @Test
+    public void opencodePongChangesOnlyOpencodeFieldsAndFullPingNeverTrustsOrOverwritesNewer() {
+        final List<String> calls = new ArrayList<>();
+        FreeModels.PongRouter.Sink sink = new FreeModels.PongRouter.Sink() {
+            @Override
+            public void onOpencodePong(String omJson, boolean ocOk, boolean hasNonEmptyList,
+                                       boolean ocUpdating, long ocSeq, String req) {
+                calls.add("oc:" + req + ":" + ocOk + ":" + hasNonEmptyList + ":" + ocUpdating + ":" + ocSeq);
+            }
+
+            @Override
+            public void onFullPingStart() {
+                calls.add("fullStart");
+            }
+
+            @Override
+            public void onFullPingOpencode(String omJson, boolean ocOk, long ocSeq) {
+                calls.add("fullOc:" + ocOk + ":" + ocSeq);
+            }
+
+            @Override
+            public void onFullPingOtherModels() {
+                calls.add("fullOther");
+            }
+        };
+
+        // Quick pong changes ONLY OpenCode fields (never helper status/version/sign-ins/other agents).
+        assertTrue(FreeModels.PongRouter.route("maya_opencode_pong",
+                "[[\"opencode/a-free\",\"a-free\"]]", true, true, false, 2L, "m1", sink));
+        assertEquals(Collections.singletonList("oc:m1:true:true:false:2"), calls);
+
+        calls.clear();
+        // Full ping routes through picker handler only (never quick handler).
+        assertTrue(FreeModels.PongRouter.route("maya_pong",
+                "[[\"opencode/old\",\"old\"]]", true, true, false, 1L, "", sink));
+        assertEquals(Arrays.asList("fullStart", "fullOc:true:1", "fullOther"), calls);
+
+        // OpencodeListGuard: older full ping cannot overwrite newer quick check (good or failed).
+        FreeModels.OpencodeListGuard guard = new FreeModels.OpencodeListGuard();
+        assertTrue(guard.acceptQuick(2L, true));
+        assertFalse("Older full ping must not overwrite newer quick check", guard.acceptFullPing(1L, true));
+        assertFalse("Same-seq full ping must not overwrite quick check", guard.acceptFullPing(2L, true));
+        assertFalse("Failed quick check still advances seq", guard.acceptQuick(3L, false));
+        assertEquals(3L, guard.lastSeq());
+        assertFalse("Older full ping must not overwrite failed newer check", guard.acceptFullPing(2L, true));
+        assertTrue("Strictly newer full ping may update picker list", guard.acceptFullPing(4L, true));
+        assertTrue("Older quick check is marked stale", guard.isStale(3L));
+        assertFalse("Older quick check must not overwrite newer list", guard.acceptQuick(3L, true));
+
+        // PingBook.pong runs beforeDone strictly after claiming request, before onDone, and outside lock.
+        final List<String> order = new ArrayList<>();
+        final FreeModels.PingBook[] bookHolder = new FreeModels.PingBook[1];
+        bookHolder[0] = new FreeModels.PingBook(0L, null, r -> {}, null);
+        FreeModels.PingBook.Request req = bookHolder[0].add(ok -> order.add("onDone:" + ok));
+        assertFalse(bookHolder[0].pong("", true, () -> order.add("empty-before")));
+        assertFalse(bookHolder[0].pong("wrong", true, () -> order.add("wrong-before")));
+        assertTrue(bookHolder[0].pong(req.id, true, () -> {
+            assertNull("Must run after claiming inFlight and outside lock", bookHolder[0].inFlight());
+            order.add("beforeDone");
+        }));
+        assertEquals(Arrays.asList("beforeDone", "onDone:true"), order);
+
+        // Updating OpenCode reports the truthful updating message through SendGate.
+        final SavedList saved = new SavedList();
+        final List<String> failedReasons = new ArrayList<>();
+        final List<FreeModels.SendGate.RefreshDone> cbs = new ArrayList<>();
+        FreeModels.SendGate gate = new FreeModels.SendGate(
+                new FreeModels.SendGate.Store() {
+                    @Override public boolean chatExists(String chatId) { return true; }
+                    @Override public String backendOf(String chatId) { return "opencode"; }
+                    @Override public List<FreeModels.SavedSend> savedSends(String chatId) { return saved.copy(); }
+                    @Override public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        if (sends != null) saved.sends.addAll(sends);
+                    }
+                },
+                (chatId, token, onDone) -> cbs.add(onDone),
+                null,
+                new FreeModels.SendGate.Replay() {
+                    @Override public FreeModels.Selection resolveNow(String chatId) {
+                        return new FreeModels.Selection(null, false, false, false,
+                                FreeModels.StopKind.LIST_UNAVAILABLE, FreeModels.MSG_CHECK_FAILED);
+                    }
+                    @Override public void onChecking(String chatId, String status) {}
+                    @Override public void onCheckSettled(String chatId) {}
+                    @Override public void onDrainEnd(String chatId) {}
+                    @Override public void onQueuedUserBubbleAndSave(String chatId,
+                            FreeModels.SendGate.QueuedSend item, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        saved.sends.addAll(sends);
+                    }
+                    @Override public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) { return null; }
+                    @Override public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error, boolean offerRetry) { failedReasons.add(error); }
+                    @Override public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error) {}
+                    @Override public String unavailableReason(String chatId) {
+                        return FreeModels.MSG_OPENCODE_UPDATING;
+                    }
+                }
+        );
+        gate.beginCheck("c1", user("Hi", null, null));
+        cbs.get(0).done(false, true);
+        assertEquals(Collections.singletonList(FreeModels.MSG_OPENCODE_UPDATING), failedReasons);
+        assertEquals(FreeModels.MSG_OPENCODE_UPDATING, saved.at(0).reason);
+    }
+
+    @Test
+    public void uncertainPlusNotSentEachButtonAndWhatIsSent() {
+        final SavedList saved = new SavedList();
+        final List<String> bubbles = new ArrayList<>();
+        final List<String> launched = new ArrayList<>();
+        final List<FreeModels.SendGate.RefreshDone> cbs = new ArrayList<>();
+        FreeModels.SavedSend a = new FreeModels.SavedSend("a", FreeModels.SendGate.SenderKind.USER,
+                "First line of A\nSecond line", null, null, null, false, null, null, true,
+                FreeModels.SendState.UNCERTAIN, FreeModels.MSG_CHECK_UNCERTAIN);
+        FreeModels.SavedSend b = new FreeModels.SavedSend("b", FreeModels.SendGate.SenderKind.USER,
+                "Message B", null, null, null, false, null, null, true,
+                FreeModels.SendState.NOT_SENT, FreeModels.MSG_CHECK_TIMEOUT);
+        saved.sends.add(a);
+        saved.sends.add(b);
+        bubbles.add(a.text);
+        bubbles.add(b.text);
+
+        FreeModels.SendGate gate = new FreeModels.SendGate(
+                new FreeModels.SendGate.Store() {
+                    @Override public boolean chatExists(String chatId) { return true; }
+                    @Override public String backendOf(String chatId) { return "opencode"; }
+                    @Override public List<FreeModels.SavedSend> savedSends(String chatId) { return saved.copy(); }
+                    @Override public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        if (sends != null) saved.sends.addAll(sends);
+                    }
+                },
+                (chatId, token, onDone) -> cbs.add(onDone),
+                null,
+                new FreeModels.SendGate.Replay() {
+                    @Override public FreeModels.Selection resolveNow(String chatId) {
+                        return new FreeModels.Selection(DEEPSEEK, false, true, false, FreeModels.StopKind.NONE, "");
+                    }
+                    @Override public void onChecking(String chatId, String status) {}
+                    @Override public void onCheckSettled(String chatId) {}
+                    @Override public void onDrainEnd(String chatId) {}
+                    @Override public void onQueuedUserBubbleAndSave(String chatId,
+                            FreeModels.SendGate.QueuedSend item, List<FreeModels.SavedSend> sends) {
+                        bubbles.add(item.text);
+                        saved.sends.clear();
+                        saved.sends.addAll(sends);
+                    }
+                    @Override public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) {
+                        launched.add(item.id);
+                        return null;
+                    }
+                    @Override public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error, boolean offerRetry) {}
+                    @Override public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error) {}
+                }
+        );
+
+        // Card shows UNCERTAIN entry A first, with one-line preview and exact wording.
+        FreeModels.CardState firstCard = FreeModels.CardState.choose(
+                false, false, true, false, saved.copy(), "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_UNCERTAIN, firstCard.kind);
+        assertEquals("a", firstCard.entryId);
+        assertEquals("First line of A Second line", firstCard.preview);
+        assertEquals("Maya was closed while sending this. It may have gone through. Check first.", firstCard.body);
+        assertFalse(firstCard.showDismiss);
+
+        // New message while UNCERTAIN waits sends ONLY itself.
+        gate.beginCheck("c1", user("New message", null, null));
+        cbs.get(cbs.size() - 1).done(true, true);
+        assertEquals(1, launched.size());
+        assertNotEquals("a", launched.get(0));
+        assertNotEquals("b", launched.get(0));
+        assertEquals(2, saved.size());
+        assertEquals(FreeModels.SendState.UNCERTAIN, saved.at(0).state);
+        assertEquals(FreeModels.SendState.NOT_SENT, saved.at(1).state);
+
+        // Try again sends ONLY NOT_SENT entry B, NEVER UNCERTAIN entry A.
+        launched.clear();
+        assertTrue(gate.retry("c1") > 0);
+        cbs.get(cbs.size() - 1).done(true, true);
+        assertEquals(Collections.singletonList("b"), launched);
+        assertEquals(1, saved.size());
+        assertEquals("a", saved.at(0).id);
+
+        // "Send again" on A sends ONLY A (with B put back to test isolation).
+        saved.sends.add(b);
+        launched.clear();
+        assertTrue(gate.retryUncertain("c1", "a") > 0);
+        cbs.get(cbs.size() - 1).done(true, true);
+        assertEquals(Collections.singletonList("a"), launched);
+        assertEquals(1, saved.size());
+        assertEquals("b", saved.at(0).id);
+        assertEquals(FreeModels.SendState.NOT_SENT, saved.at(0).state);
+
+        // Card after resolving A shows NOT_SENT entry B.
+        FreeModels.CardState nextCard = FreeModels.CardState.choose(
+                false, false, true, false, saved.copy(), "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_NOT_SENT, nextCard.kind);
+        assertEquals("b", nextCard.entryId);
+        assertTrue(nextCard.body.contains(FreeModels.MSG_UNSENT_KEPT));
+
+        // "Don't send" removes ONLY A from saved list; A's bubble stays in the chat.
+        List<FreeModels.SavedSend> afterDontSend = FreeModels.SavedSend.removeUncertain(Arrays.asList(a, b), "a");
+        assertEquals(1, afterDontSend.size());
+        assertEquals("b", afterDontSend.get(0).id);
+        assertTrue("Bubble must stay in the chat", bubbles.contains(a.text));
+    }
+
+    @Test
+    public void twoUncertainEntriesAndMultipleNotSentCount() {
+        FreeModels.SavedSend u1 = new FreeModels.SavedSend("u1", FreeModels.SendGate.SenderKind.USER,
+                "First uncertain", null, null, null, false, null, null, true,
+                FreeModels.SendState.UNCERTAIN, FreeModels.MSG_CHECK_UNCERTAIN);
+        FreeModels.SavedSend u2 = new FreeModels.SavedSend("u2", FreeModels.SendGate.SenderKind.USER,
+                "Second uncertain", null, null, null, false, null, null, true,
+                FreeModels.SendState.UNCERTAIN, FreeModels.MSG_CHECK_UNCERTAIN);
+        FreeModels.SavedSend n1 = new FreeModels.SavedSend("n1", FreeModels.SendGate.SenderKind.USER,
+                "Waiting one", null, null, null, false, null, null, true,
+                FreeModels.SendState.NOT_SENT, FreeModels.MSG_CHECK_TIMEOUT);
+        FreeModels.SavedSend n2 = new FreeModels.SavedSend("n2", FreeModels.SendGate.SenderKind.USER,
+                "Waiting two", null, null, null, false, null, null, true,
+                FreeModels.SendState.NOT_SENT, FreeModels.MSG_CHECK_TIMEOUT);
+
+        List<FreeModels.SavedSend> list = Arrays.asList(u1, u2, n1, n2);
+        FreeModels.CardState c1 = FreeModels.CardState.choose(
+                false, false, true, false, list, "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_UNCERTAIN, c1.kind);
+        assertEquals("u1", c1.entryId);
+        assertEquals("First uncertain", c1.preview);
+
+        // Don't send u1 -> u2's card appears next (never jumps to NOT_SENT yet).
+        list = FreeModels.SavedSend.removeUncertain(list, "u1");
+        FreeModels.CardState c2 = FreeModels.CardState.choose(
+                false, false, true, false, list, "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_UNCERTAIN, c2.kind);
+        assertEquals("u2", c2.entryId);
+        assertEquals("Second uncertain", c2.preview);
+
+        // Don't send u2 -> NOT_SENT card appears showing how many messages wait.
+        list = FreeModels.SavedSend.removeUncertain(list, "u2");
+        FreeModels.CardState c3 = FreeModels.CardState.choose(
+                false, false, true, false, list, "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_NOT_SENT, c3.kind);
+        assertEquals(2, c3.waitingCount);
+        assertTrue(c3.body.contains("2 messages are waiting."));
+        assertTrue(c3.body.contains(FreeModels.MSG_UNSENT_KEPT_MANY));
+        assertFalse(c3.showDismiss);
+    }
+
+    @Test
+    public void failedSaveSentenceNeverClaimsMessageIsKept() {
+        assertEquals("Your phone could not save this message. Free up some space, then tap Try again.",
+                FreeModels.MSG_SAVE_FAILED);
+
+        final SavedList saved = new SavedList();
+        final List<FreeModels.SendGate.RefreshDone> cbs = new ArrayList<>();
+        final AtomicBoolean drainEnded = new AtomicBoolean();
+        FreeModels.SendGate gate = new FreeModels.SendGate(
+                new FreeModels.SendGate.Store() {
+                    @Override public boolean chatExists(String chatId) { return true; }
+                    @Override public String backendOf(String chatId) { return "opencode"; }
+                    @Override public List<FreeModels.SavedSend> savedSends(String chatId) { return saved.copy(); }
+                    @Override public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        if (sends != null) saved.sends.addAll(sends);
+                    }
+                },
+                (chatId, token, onDone) -> cbs.add(onDone),
+                null,
+                new FreeModels.SendGate.Replay() {
+                    @Override public FreeModels.Selection resolveNow(String chatId) { return null; }
+                    @Override public void onChecking(String chatId, String status) {}
+                    @Override public void onCheckSettled(String chatId) {}
+                    @Override public void onDrainEnd(String chatId) { drainEnded.set(true); }
+                    @Override public void onQueuedUserBubbleAndSave(String chatId,
+                            FreeModels.SendGate.QueuedSend item, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        saved.sends.addAll(sends);
+                    }
+                    @Override public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) { return null; }
+                    @Override public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error, boolean offerRetry) {}
+                    @Override public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error) {}
+                }
+        );
+
+        gate.beginCheck("c1", user("Save me", null, null));
+        String sendId = saved.at(0).id;
+        assertFalse("Unknown sendId must not abort check", gate.onSaveFailed("c1", "other"));
+        assertTrue(gate.isChecking("c1"));
+        assertTrue(gate.onSaveFailed("c1", sendId));
+        assertFalse(gate.isChecking("c1"));
+        assertTrue(drainEnded.get());
+        assertEquals(FreeModels.SendState.NOT_SENT, saved.at(0).state);
+        assertEquals(FreeModels.MSG_SAVE_FAILED, saved.at(0).reason);
+
+        FreeModels.CardState oneCard = FreeModels.CardState.choose(
+                false, false, true, false, saved.copy(), "stopped", "interrupted");
+        assertEquals(FreeModels.MSG_SAVE_FAILED, oneCard.body);
+        assertFalse(oneCard.body.contains(FreeModels.MSG_UNSENT_KEPT));
+        assertFalse(oneCard.body.contains(FreeModels.MSG_UNSENT_KEPT_MANY));
+
+        // Multiple waiting entries where one failed to save: still never claims kept.
+        saved.sends.add(new FreeModels.SavedSend("n2", FreeModels.SendGate.SenderKind.USER,
+                "Second", null, null, null, false, null, null, true,
+                FreeModels.SendState.NOT_SENT, FreeModels.MSG_CHECK_TIMEOUT));
+        FreeModels.CardState manyCard = FreeModels.CardState.choose(
+                false, false, true, false, saved.copy(), "stopped", "interrupted");
+        assertEquals(2, manyCard.waitingCount);
+        assertTrue(manyCard.body.contains(FreeModels.MSG_SAVE_FAILED));
+        assertTrue(manyCard.body.contains("2 messages are waiting."));
+        assertFalse(manyCard.body.contains(FreeModels.MSG_UNSENT_KEPT));
+        assertFalse(manyCard.body.contains(FreeModels.MSG_UNSENT_KEPT_MANY));
+    }
+
+    private static Object[] autoSnap(String backend, String model, String effort, String route, boolean picked) {
+        return new Object[]{backend, model, effort, "", 0L, 0L, false, "", "", "", "", 0L, 0L, false,
+                route, picked, false, true, false, ""};
+    }
+
+    @Test
+    public void autoRollbackRestoresOnSaveFailureStopAndDeleteButNotAfterUserChange() {
+        // Case A: Save before launch fails -> restores Auto's move.
+        assertAutoAbort("save_fail", false, "claude", "sonnet");
+        // Case B: Stop before launch -> restores Auto's move.
+        assertAutoAbort("stop", false, "claude", "sonnet");
+        // Case C: Delete before launch -> restores Auto's move.
+        assertAutoAbort("delete", false, "claude", "sonnet");
+        // Case D: User changed AI during disk wait -> does NOT overwrite user's choice.
+        assertAutoAbort("save_fail", true, "codex", "gpt-5");
+        assertAutoAbort("stop", true, "codex", "gpt-5");
+        assertAutoAbort("delete", true, "codex", "gpt-5");
+
+        // Case E: Auto did not move -> never restores.
+        Object[] same = autoSnap("claude", "sonnet", "", "claude/sonnet", false);
+        assertFalse(new FreeModels.AutoRollback(same, same).shouldRestore(same));
+
+        // Case F: Launch succeeded -> finish() prevents any later rollback.
+        Object[] before = autoSnap("claude", "sonnet", "", "claude/sonnet", false);
+        Object[] after = autoSnap("opencode", DEEPSEEK, "", "opencode/" + DEEPSEEK, false);
+        FreeModels.AutoRollback rb = new FreeModels.AutoRollback(before, after);
+        assertTrue(rb.shouldRestore(after));
+        rb.finish();
+        assertFalse(rb.shouldRestore(after));
+    }
+
+    private static void assertAutoAbort(String abortKind, boolean userChanged,
+                                        String expectBackend, String expectModel) {
+        final Object[] before = autoSnap("claude", "sonnet", "", "claude/sonnet", false);
+        final Object[] after = autoSnap("opencode", DEEPSEEK, "", "opencode/" + DEEPSEEK, false);
+        final Object[][] current = {before};
+        final SavedList saved = new SavedList();
+        final List<FreeModels.SendGate.RefreshDone> cbs = new ArrayList<>();
+        final List<java.util.function.Consumer<Boolean>> flushCbs = new ArrayList<>();
+        final AtomicBoolean launched = new AtomicBoolean();
+        final AtomicInteger restoreCount = new AtomicInteger();
+
+        FreeModels.SendGate gate = new FreeModels.SendGate(
+                new FreeModels.SendGate.Store() {
+                    @Override public boolean chatExists(String chatId) { return true; }
+                    @Override public String backendOf(String chatId) { return (String) current[0][0]; }
+                    @Override public List<FreeModels.SavedSend> savedSends(String chatId) { return saved.copy(); }
+                    @Override public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        if (sends != null) saved.sends.addAll(sends);
+                    }
+                },
+                (chatId, token, onDone) -> cbs.add(onDone),
+                null,
+                new FreeModels.SendGate.Replay() {
+                    @Override public FreeModels.Selection resolveNow(String chatId) {
+                        return new FreeModels.Selection(DEEPSEEK, false, true, false, FreeModels.StopKind.NONE, "");
+                    }
+                    @Override public void onChecking(String chatId, String status) {}
+                    @Override public void onCheckSettled(String chatId) {}
+                    @Override public void onDrainEnd(String chatId) {}
+                    @Override public void onQueuedUserBubbleAndSave(String chatId,
+                            FreeModels.SendGate.QueuedSend item, List<FreeModels.SavedSend> sends) {
+                        saved.sends.clear();
+                        saved.sends.addAll(sends);
+                    }
+                    @Override public void saveSendsAndWait(String chatId, List<FreeModels.SavedSend> sends,
+                            java.util.function.Consumer<Boolean> onDone) {
+                        saved.sends.clear();
+                        saved.sends.addAll(sends);
+                        flushCbs.add(onDone);
+                    }
+                    @Override public FreeModels.SendGate.PreparedSend prepareLaunch(String chatId,
+                            FreeModels.SendGate.QueuedSend item) {
+                        current[0] = after; // Auto moved the chat.
+                        final FreeModels.AutoRollback rb = new FreeModels.AutoRollback(before, after);
+                        return FreeModels.SendGate.PreparedSend.launch(
+                                () -> {
+                                    rb.finish();
+                                    launched.set(true);
+                                    return null;
+                                },
+                                () -> {
+                                    if (!rb.shouldRestore(current[0])) return;
+                                    rb.finish();
+                                    current[0] = rb.before();
+                                    restoreCount.incrementAndGet();
+                                }
+                        );
+                    }
+                    @Override public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) { return null; }
+                    @Override public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error, boolean offerRetry) {}
+                    @Override public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error) {}
+                }
+        );
+
+        gate.beginCheck("c1", user("Auto message", null, null));
+        cbs.get(0).done(true, true);
+        assertEquals(1, flushCbs.size());
+        assertFalse(launched.get());
+
+        if (userChanged) {
+            current[0] = autoSnap("codex", "gpt-5", "high", "", true);
+        }
+
+        if ("save_fail".equals(abortKind)) {
+            flushCbs.get(0).accept(false);
+        } else if ("stop".equals(abortKind)) {
+            assertTrue(gate.stop("c1"));
+            flushCbs.get(0).accept(true); // late disk callback must not launch or double-restore
+        } else if ("delete".equals(abortKind)) {
+            gate.deleted("c1");
+            flushCbs.get(0).accept(true); // late disk callback must not launch or double-restore
+        }
+
+        assertFalse("Must never launch after " + abortKind, launched.get());
+        assertEquals("Restore count for " + abortKind + " userChanged=" + userChanged,
+                userChanged ? 0 : 1, restoreCount.get());
+        assertEquals(expectBackend, current[0][0]);
+        assertEquals(expectModel, current[0][1]);
+    }
 }
