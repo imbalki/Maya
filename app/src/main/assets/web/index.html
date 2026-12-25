@@ -2615,9 +2615,12 @@ function cardView(card, from) {
     const tell = el('div', {class: 'change', hidden: true}, what, el('button', {class: 'btn primary', onclick: () => { if (what.value.trim()) answer({change: what.value.trim()}); }}, T.chat_send));
     what.addEventListener('keydown', e => { if (e.key === 'Enter' && what.value.trim()) answer({change: what.value.trim()}); });
     row.append(el('button', {class: 'btn deny', onclick: () => answer({approve: false})}, T.chat_deny),
-      el('button', {class: 'btn', onclick: () => { tell.hidden = !tell.hidden; if (!tell.hidden) { if (box.querySelector('.countdown')) stop(); what.focus(); } }}, T.chat_change),
-      el('button', {class: 'btn primary', onclick: () => answer({approve: true})}, T.chat_approve));
+      el('button', {class: 'btn', onclick: () => { tell.hidden = !tell.hidden; if (!tell.hidden) { if (box.querySelector('.countdown')) stop(); what.focus(); } }}, T.chat_change));
+    if (card.approve !== false) {
+      row.append(el('button', {class: 'btn primary', onclick: () => answer({approve: true})}, T.chat_approve));
+    }
     box.append(row, tell);
+    if (card.approve === false) box.append(el('p', {class: 'muted'}, T.web_on_phone));
   }
   return box;
 }

@@ -1031,7 +1031,7 @@ final class Triggers implements ChatHub.Listener {
                     .setAutoCancel(true);
             if (cardId != null && !cardId.isEmpty()) {
                 if (approval) {
-                    if (VoiceAnswers.notificationMayOfferApprove(action, Build.VERSION.SDK_INT)) {
+                    if (VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, Build.VERSION.SDK_INT)) {
                         b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_approve),
                                 cardAnswer(c, cardId, chat, summary, true))
                                 .setAuthenticationRequired(true).build());

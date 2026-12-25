@@ -228,6 +228,49 @@ final class VoiceAnswers {
         return originMayApprove(action, CardAnswer.Origin.NOTIFICATION, true);
     }
 
+    /** Where a card can show Approve. The waiting list never does. */
+    enum Place { BUBBLE, CHAT, WEB, NOTIFICATION, WAITING }
+
+    /**
+     * Whether this place offers Approve for this kind. Bubble and chat use TAP; the web page uses REMOTE;
+     * the lock-screen notification uses NOTIFICATION (and Android 12+); the waiting list never offers it.
+     * Paying and unseen never, from any place.
+     */
+    static boolean offersApprove(MayaCards.Action action, Place place) {
+        return offersApprove(action, place, 31);
+    }
+
+    static boolean offersApprove(MayaCards.Action action, Place place, int sdk) {
+        if (place == null || place == Place.WAITING) return false;
+        if (place == Place.NOTIFICATION) return notificationMayOfferApprove(action, sdk);
+        CardAnswer.Origin origin = place == Place.WEB ? CardAnswer.Origin.REMOTE : CardAnswer.Origin.TAP;
+        return originMayApprove(action, origin, true);
+    }
+
+    /**
+     * ChatActivity redraw key: card id, text, options, countdown, and the kind, so a PAYMENT or UNSEEN
+     * card is drawn without Approve when the kind is known.
+     */
+    static String chatApprovalKey(String cardId, String ask, List<String> options, boolean countdown,
+                                  MayaCards.Action action) {
+        return (cardId == null ? "" : cardId) + "\u0003" + (ask == null ? "" : ask)
+                + (options == null ? "" : "\u0000" + options)
+                + (countdown ? "\u0001" : "")
+                + "\u0004" + MayaCards.orUnclear(action).name();
+    }
+
+    static final String WEB_ON_PHONE = "Do this on the phone.";
+    static final String CARD_GONE = "that card isn't waiting any more";
+
+    /**
+     * Answer from the web page. An old page that still sends Approve for a card that cannot be approved
+     * gets the on-phone sentence, not {@link #CARD_GONE}. Empty means the answer was applied.
+     */
+    static String webAnswerError(MayaCards.Action action, boolean approveRequested, boolean applied) {
+        if (approveRequested && !offersApprove(action, Place.WEB)) return WEB_ON_PHONE;
+        return applied ? "" : CARD_GONE;
+    }
+
     /** The This time / Just this time button on a contact or Always-confirm card, or null. */
     static String thisTimeOption(List<String> options) {
         if (options == null) return null;
