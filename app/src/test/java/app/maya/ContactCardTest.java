@@ -8,6 +8,7 @@ import java.io.File;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** S2: phone-book names stay off the tool result; a Never under the shown title or the resolved name refuses. */
