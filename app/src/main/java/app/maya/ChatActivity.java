@@ -1199,6 +1199,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
         }
+        NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.FIRST_TASK);
         input.setText("");
         quoting.set(null);
         pending.clear();

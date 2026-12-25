@@ -605,7 +605,7 @@ public class MayaConnectedActivity extends Activity {
         body.addView(toolsHolder, matchWrap());
 
         sv.addView(body);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = MayaDialog.builder(this, s)
                 .setView(sv)
                 .setNegativeButton(getString(R.string.maya_tools_close), null)
                 .create();
@@ -714,7 +714,8 @@ public class MayaConnectedActivity extends Activity {
 
     private void confirmRemoveServer(final McpServers.S server) {
         dismissActiveDialog();
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        MayaLook.Style s = MayaLook.style(this);
+        AlertDialog dialog = MayaDialog.builder(this, s)
                 .setTitle(getString(R.string.maya_conn_server_remove_title, server.id))
                 .setMessage(getString(R.string.maya_conn_server_remove_body))
                 .setNegativeButton(getString(R.string.maya_tools_cancel), null)
@@ -786,7 +787,7 @@ public class MayaConnectedActivity extends Activity {
         bindDialogWidgets(saveBtn, status, null);
 
         sv.addView(body);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = MayaDialog.builder(this, s)
                 .setView(sv)
                 .setNegativeButton(getString(R.string.maya_tools_cancel), null)
                 .create();
@@ -931,7 +932,7 @@ public class MayaConnectedActivity extends Activity {
         bindDialogWidgets(goBtn, status, null);
 
         sv.addView(body);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = MayaDialog.builder(this, s)
                 .setView(sv)
                 .setNegativeButton(getString(R.string.maya_tools_cancel), null)
                 .create();
@@ -1272,8 +1273,13 @@ public class MayaConnectedActivity extends Activity {
             Window w = dialog.getWindow();
             if (w != null) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
-        dialog.setOnShowListener(d -> protectDialog(dialog, body));
+        final MayaLook.Style style = MayaLook.style(dialog.getContext());
+        dialog.setOnShowListener(d -> {
+            MayaDialog.apply(dialog, style);
+            protectDialog(dialog, body);
+        });
         dialog.show();
+        MayaDialog.apply(dialog, style);
         if (secureWindow) {
             Window w = dialog.getWindow();
             if (w != null) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);

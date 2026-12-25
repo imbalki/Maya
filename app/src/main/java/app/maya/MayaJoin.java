@@ -116,6 +116,37 @@ final class MayaJoin {
         return !openCode || !openRouterPicked || openRouterSaved;
     }
 
+    /**
+     * Setup step 3 wording: only agents that require an account/sign-in show the "sign in once" sentence.
+     * OpenCode's free AI and local model mode need no account; OpenCode with OpenRouter needs a key/sign-in.
+     */
+    static boolean agentNeedsSignIn(String agents, boolean localSetup, boolean openRouterPicked) {
+        if ("opencode".equals(agents)) return openRouterPicked && !localSetup;
+        return true;
+    }
+
+    /** Bottom bar geometry (dp), kept in sync with Ui.bottomNav's normal horizontal pill. */
+    static final float NAV_OUTER_PAD_DP = 16f;
+    static final float NAV_INNER_PAD_DP = 6f;
+    static final float NAV_ITEM_GAP_DP = 4f;
+    static final float NAV_ITEM_PAD_DP = 8f;
+    static final float NAV_ICON_DP = 28f;
+    static final float NAV_LABEL_GAP_DP = 6f;
+    static final float NAV_BADGE_EXTRA_DP = 24f;
+
+    /**
+     * True when Ui.bottomNav should stack each tab's icon above its label (like MayaLook.tabBar)
+     * so labels never truncate at large text sizes (e.g. 200% on 360dp) or in wider scripts.
+     */
+    static boolean stackBottomNav(float fontScale, float screenWidthDp, float maxLabelWidthDp, boolean hasBadge) {
+        if (fontScale >= 1.25f) return true;
+        int n = BAR_ITEMS.size();
+        float barWidth = screenWidthDp - 2f * NAV_OUTER_PAD_DP;
+        float itemWidth = (barWidth - 2f * NAV_INNER_PAD_DP - (n - 1) * NAV_ITEM_GAP_DP) / n;
+        float chrome = 2f * NAV_ITEM_PAD_DP + NAV_ICON_DP + NAV_LABEL_GAP_DP + (hasBadge ? NAV_BADGE_EXTRA_DP : 0f);
+        return maxLabelWidthDp + chrome > itemWidth;
+    }
+
     static boolean routeToMaya(String key) {
         ScreenPair p = pair(key);
         return p != null && p.routeToMaya;

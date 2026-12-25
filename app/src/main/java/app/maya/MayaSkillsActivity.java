@@ -323,7 +323,7 @@ public class MayaSkillsActivity extends Activity {
         body.addView(MayaLook.secondary(this, s, getString(R.string.maya_skills_how_body), 17f));
         sv.addView(body);
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = MayaDialog.builder(this, s)
                 .setView(sv)
                 .setPositiveButton(getString(R.string.maya_tools_close), null)
                 .create();
@@ -374,7 +374,7 @@ public class MayaSkillsActivity extends Activity {
         }
 
         sv.addView(body);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = MayaDialog.builder(this, s)
                 .setView(sv)
                 .setNegativeButton(getString(R.string.maya_tools_close), null)
                 .create();
@@ -420,7 +420,8 @@ public class MayaSkillsActivity extends Activity {
         if (!MayaToolsLogic.canRemoveSkill(skill.name, Skills.OWN)) return;
         dismissActiveDialog();
         String safeName = MayaToolsLogic.safeSkillName(skill.name, getString(R.string.maya_skills_unnamed));
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        MayaLook.Style s = MayaLook.style(this);
+        AlertDialog dialog = MayaDialog.builder(this, s)
                 .setTitle(getString(R.string.maya_skills_remove_title, safeName))
                 .setMessage(getString(R.string.maya_skills_remove_body))
                 .setNegativeButton(getString(R.string.maya_tools_cancel), null)
@@ -532,7 +533,7 @@ public class MayaSkillsActivity extends Activity {
         writeSaveBtn = saveBtn;
 
         sv.addView(body);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = MayaDialog.builder(this, s)
                 .setView(sv)
                 .setNegativeButton(getString(R.string.maya_tools_cancel), null)
                 .create();

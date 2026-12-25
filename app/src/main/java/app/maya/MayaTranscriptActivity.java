@@ -264,8 +264,11 @@ public class MayaTranscriptActivity extends Activity {
         input.setTextSize(17f);
         int pad = MayaLook.dp(this, 16);
         input.setPadding(pad, pad, pad, pad);
+        MayaLook.Style s = MayaLook.style(this);
+        input.setTextColor(s.p.ink);
+        input.setHintTextColor(s.p.sub);
         final String key = draftKey();
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = MayaDialog.builder(this, s)
                 .setTitle(getString(R.string.maya_transcript_continue))
                 .setView(input)
                 .setNegativeButton(getString(R.string.maya_task_add_cancel), null)
@@ -290,6 +293,7 @@ public class MayaTranscriptActivity extends Activity {
             }
         });
         dialog.setOnShowListener(d -> {
+            MayaDialog.apply(dialog, s);
             Button send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             send.setOnClickListener(v -> {
                 String text = input.getText() == null ? "" : input.getText().toString().trim();
@@ -325,6 +329,7 @@ public class MayaTranscriptActivity extends Activity {
         });
         MayaLook.secureDialog(dialog, chatKnown, knownPrivate);
         dialog.show();
+        MayaDialog.apply(dialog, s);
     }
 
     private String statusLabel(MayaTaskLogic.Badge badge) {

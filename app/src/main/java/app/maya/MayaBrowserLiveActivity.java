@@ -823,7 +823,11 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         int pad = MayaLook.dp(this, 16);
         urlInput.setPadding(pad, pad, pad, pad);
 
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        MayaLook.Style s = MayaLook.style(this);
+        urlInput.setTextColor(s.p.ink);
+        urlInput.setHintTextColor(s.p.sub);
+
+        final AlertDialog dialog = MayaDialog.builder(this, s)
                 .setTitle(R.string.maya_browser_go_title)
                 .setView(urlInput)
                 .setNegativeButton(R.string.maya_storage_cancel, null)

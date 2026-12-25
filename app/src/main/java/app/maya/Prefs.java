@@ -198,6 +198,15 @@ final class Prefs {
         return sp(c).getBoolean("bg_mute_repaired", false);
     }
 
+    /** Maya already asked Android's notification permission prompt at first task / background work. */
+    static boolean notifyAsked(Context c) {
+        return sp(c).getBoolean("notify_asked", false);
+    }
+
+    static void setNotifyAsked(Context c, boolean asked) {
+        sp(c).edit().putBoolean("notify_asked", asked).apply();
+    }
+
     static void setMuteRepaired(Context c) {
         sp(c).edit().putBoolean("bg_mute_repaired", true).commit();
     }

@@ -513,7 +513,7 @@ public class MayaStorageActivity extends Activity {
         scroll.setFillViewport(false);
         scroll.addView(body);
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = MayaDialog.builder(this, s)
                 .setTitle(R.string.maya_storage_confirm_title)
                 .setView(scroll)
                 .setNegativeButton(R.string.maya_storage_cancel, null)

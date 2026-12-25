@@ -155,7 +155,8 @@ public class MayaReportActivity extends Activity {
     private void copyReport() {
         if (status != MayaYouLogic.ReportStatus.READY || !MayaYouLogic.canCopy(report)) return;
         // Copy puts the report out of Maya's hands: the whole dialog window is protected, buttons included.
-        AlertDialog d = new AlertDialog.Builder(this)
+        MayaLook.Style s = MayaLook.style(this);
+        AlertDialog d = MayaDialog.builder(this, s)
                 .setTitle(R.string.maya_check_copy_title)
                 .setMessage(report)
                 .setPositiveButton(R.string.check_copy, (dlg, w) -> {
@@ -164,7 +165,8 @@ public class MayaReportActivity extends Activity {
                     render();
                 })
                 .setNegativeButton(R.string.maya_report_cancel, null)
-                .show();
+                .create();
+        MayaDialog.show(d, s);
         Ui.protect(d.getWindow().getDecorView());
     }
 
@@ -172,12 +174,14 @@ public class MayaReportActivity extends Activity {
         if (!MayaYouLogic.offerEmail(supportEmail) || !MayaYouLogic.canCopy(report)) return;
         String shown = getString(R.string.maya_report_email_intro) + "\n\n" + report;
         // Open the mail hands the report to the email app: the whole dialog window is protected, buttons included.
-        AlertDialog d = new AlertDialog.Builder(this)
+        MayaLook.Style s = MayaLook.style(this);
+        AlertDialog d = MayaDialog.builder(this, s)
                 .setTitle(R.string.maya_report_email_title)
                 .setMessage(shown)
                 .setPositiveButton(R.string.maya_report_email_open, (dlg, w) -> openEmail())
                 .setNegativeButton(R.string.maya_report_cancel, null)
-                .show();
+                .create();
+        MayaDialog.show(d, s);
         Ui.protect(d.getWindow().getDecorView());
     }
 

@@ -334,22 +334,19 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             }
             LinearLayout t = column(this);
             t.setPaddingRelative(dp(this, 14), 0, dp(this, 8), 0);
-            LinearLayout tr = row(this);
+            Ui.Flow tr = new Ui.Flow(this, 6);
             tr.addView(title(this, o[1], 16));
             if ("opencode".equals(o[0])) {
                 TextView tag = monoText(this, getString(R.string.onboarding_recommended), 11, ACCENT_TEXT);
+                tag.setSingleLine(true);
                 tag.setPaddingRelative(dp(this, 6), dp(this, 1), dp(this, 6), dp(this, 1));
                 tag.setBackground(rounded(this, ACCENT_SOFT, 6));
-                LinearLayout.LayoutParams tp = wrap();
-                tp.setMarginStart(dp(this, 8));
-                tr.addView(tag, tp);
+                tr.addView(tag, wrap());
             }
             if (Account.known(o[0]) && Account.of(o[0]).freeTier()) {
-                LinearLayout.LayoutParams tp = wrap();
-                tp.setMarginStart(dp(this, 8));
-                tr.addView(freeTag(this), tp);
+                tr.addView(freeTag(this), wrap());
             }
-            t.addView(tr);
+            t.addView(tr, full());
             t.addView(text(this, o[2], 13, MUTED));
             r.addView(t, weight1());
             r.addView(radio(on));
@@ -368,9 +365,14 @@ public class OnboardingActivity extends Screen implements Account.Listener {
     }
 
     private void agents(boolean ok) {
-        header(R.drawable.ms_terminal, getString(ok ? R.string.onboarding_agents_done_title : R.string.onboarding_agents_title),
+        boolean needsSignIn = MayaJoin.agentNeedsSignIn(Prefs.agents(this), Prefs.localSetup(this), OpenRouterSetup.on(this));
+        header(R.drawable.ms_terminal,
+                getString(ok ? R.string.onboarding_agents_done_title
+                        : needsSignIn ? R.string.onboarding_agents_title : R.string.onboarding_agents_title_no_signin),
                 ok && "both".equals(Prefs.agents(this)) ? getString(R.string.onboarding_agents_done_both)
-                        : getString(ok ? R.string.onboarding_agents_done : R.string.onboarding_agents_text, agentNames()), ok);
+                        : getString(ok ? (needsSignIn ? R.string.onboarding_agents_done : R.string.onboarding_agents_done_no_signin)
+                                : (needsSignIn ? R.string.onboarding_agents_text : R.string.onboarding_agents_text_no_signin),
+                        agentNames()), ok);
         boolean first = true;
         for (String a : wanted(this)) {
             Account acc = Account.of(a);
