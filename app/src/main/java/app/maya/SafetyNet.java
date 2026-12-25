@@ -224,8 +224,11 @@ final class SafetyNet {
                              String subject, String body, boolean mail) {
             String rec = nz(to);
             boolean isMail = mail || !nz(subject).isEmpty();
+            // A search field is never the draft. Once a composer belongs to the control, this is a
+            // message even if a search box is focused.
+            boolean search = focusedIsSearch && composerCount == 0 && !isMail;
             if (composerCount > 1) {
-                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, focusedIsSearch);
+                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, false);
             }
             String text;
             if (isMail) {
@@ -238,12 +241,12 @@ final class SafetyNet {
                     text = nz(composerText);
                 }
             } else {
-                return new WebDraft("", rec, false, false, isMail, focusedIsSearch);
+                return new WebDraft("", rec, false, false, isMail, search);
             }
             if (text.isEmpty()) {
-                return new WebDraft(CANNOT_READ, rec, false, true, isMail, focusedIsSearch);
+                return new WebDraft(CANNOT_READ, rec, false, true, isMail, false);
             }
-            return new WebDraft(text, rec, false, false, isMail, focusedIsSearch);
+            return new WebDraft(text, rec, false, false, isMail, false);
         }
 
         static String mailText(String subject, String body) {
