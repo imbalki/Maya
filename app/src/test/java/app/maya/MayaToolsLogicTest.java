@@ -1093,7 +1093,7 @@ public class MayaToolsLogicTest {
 
         List<MayaToolsLogic.ServerOpResult> ok = new ArrayList<>();
         ops.commitEdit(store, "notes", notes, ops.currentVersion("notes"),
-                notes.url, new JSONArray(), 0, null, "k0", ok::add);
+                notes.url, "tools", 0, null, "k0", ok::add);
         queue.drain();
         assertTrue(ok.get(0).succeeded());
         assertFalse(ops.isCheckFailed("notes"));
@@ -1101,7 +1101,7 @@ public class MayaToolsLogicTest {
         ops.markCheckFailed("notes", true);
         List<MayaToolsLogic.ServerOpResult> stale = new ArrayList<>();
         ops.commitEdit(store, "notes", notes, ops.currentVersion("notes") + 1,
-                notes.url, new JSONArray(), 0, null, "k0", stale::add);
+                notes.url, "tools", 0, null, "k0", stale::add);
         queue.drain();
         assertEquals(MayaToolsLogic.ServerOpStatus.DROPPED_STALE, stale.get(0).status);
         assertTrue(ops.isCheckFailed("notes"));
@@ -1109,7 +1109,7 @@ public class MayaToolsLogicTest {
         List<MayaToolsLogic.ServerOpResult> failed = new ArrayList<>();
         store.failNextSave = true;
         ops.commitEdit(store, "notes", notes, ops.currentVersion("notes"),
-                notes.url, new JSONArray(), 0, null, "k0", failed::add);
+                notes.url, "tools", 0, null, "k0", failed::add);
         queue.drain();
         assertEquals(MayaToolsLogic.ServerOpStatus.ERROR, failed.get(0).status);
         assertTrue(ops.isCheckFailed("notes"));
