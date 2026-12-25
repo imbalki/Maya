@@ -211,7 +211,7 @@ public class ContactNamesTest {
             assertFalse(t, v.offerAlways);
             assertFalse(t, v.askContacts);
         }
-        ContactNames.Verdict empty = ContactNames.decide(null, book(p("Anna Example", "5550101234")),
+        ContactNames.Verdict empty = ContactNames.decide((String) null, book(p("Anna Example", "5550101234")),
                 ContactNames.Access.NOT_ASKED, false);
         assertEquals(ContactNames.Kind.UNKNOWN, empty.kind);
         assertFalse(empty.askContacts);
