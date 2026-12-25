@@ -134,9 +134,11 @@ final class Models {
      * request it answers ("" from a helper that echoes none).
      */
     static void notifyOpencodePong(boolean hasNonEmptyList, String requestId) {
+        // (a pong counts only for the request it answers: an older ping's late pong says nothing about the list this
+        //  check is waiting for, so it neither answers it nor makes the ids trusted)
+        if (!PINGS.pong(requestId, hasNonEmptyList)) return;
         opencodeListOkAt = hasNonEmptyList ? System.currentTimeMillis() : 0L;
         FreeModels.onLiveListResult(hasNonEmptyList);
-        PINGS.pong(requestId, hasNonEmptyList);
     }
 
     /** Timestamp when OpenCode last reported a non-empty live model list (0 if empty/failed/never). */

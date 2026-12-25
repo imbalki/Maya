@@ -870,6 +870,104 @@ public class E2FlowTest {
         assertFalse(step.quiet());
     }
 
+    // ------------------------------------------------------------------ review-final findings 5 and 6: freshness
+
+    @Test
+    public void aFailedListCheckUntrustsTheFreeListForEveryDecisionUntilAGoodOneArrives() {
+        FakeSendEnv env = new FakeSendEnv();
+        env.becomeFresh();
+        assertTrue(FreeModels.liveListTrusted());
+        // a good list: an ordinary message goes straight through, with no check
+        assertNull(env.sendDirect("c1", user("Before", null, null)));
+        env.sessionRunning.put("c1", false);
+        assertEquals(1, env.launches.size());
+        try {
+            // the ping fails: the ids are not trusted for any free-model decision any more, not only in the gate
+            FreeModels.onLiveListResult(false);
+            assertFalse(FreeModels.liveListTrusted());
+            assertNotNull("a new message must not be approved from the old list",
+                    env.sendDirect("c1", user("After the failed ping", null, null)));
+            assertEquals(1, env.launches.size());
+            assertEquals(FreeModels.StopKind.LIST_UNAVAILABLE, FreeModels.selectDefaultFreeModel(
+                    env.snapshot, Collections.<String>emptyList(), Collections.<String>emptySet(),
+                    Collections.<String>emptySet(), Collections.<String, Long>emptyMap(), env.now, false).stopKind);
+
+            // the person's own picked model is not affected
+            env.sessionUserPicked.put("c1", true);
+            env.sessionModel.put("c1", "anthropic/claude-sonnet-4-5");
+            assertNull(env.sendDirect("c1", user("On my own model", null, null)));
+            assertEquals(2, env.launches.size());
+            assertEquals("anthropic/claude-sonnet-4-5", env.launches.get(1).model);
+        } finally {
+            FreeModels.onLiveListResult(true); // (the static state other tests read)
+        }
+        // a good list makes them trusted again
+        assertTrue(FreeModels.liveListTrusted());
+        env.sessionUserPicked.put("c1", false);
+        env.sessionModel.put("c1", "");
+        env.sessionRunning.put("c1", false);
+        assertNull(env.sendDirect("c1", user("After a good list", null, null)));
+        assertEquals(DEEPSEEK, env.launches.get(2).model);
+    }
+
+    @Test
+    public void aPongCountsOnlyForTheRequestItAnswersEvenWhenTheyArriveOutOfOrder() {
+        final List<String> done = new ArrayList<>();
+        final List<String> started = new ArrayList<>();
+        final FreeModels.PingBook[] book = new FreeModels.PingBook[1];
+        book[0] = new FreeModels.PingBook(() -> started.add(book[0].inFlight().id));
+        FreeModels.PingBook.Request r1 = book[0].add(ok -> done.add("r1:" + ok));
+        FreeModels.PingBook.Request r2 = book[0].add(ok -> done.add("r2:" + ok));
+        // only one ping runs at a time: the second starts when the first has ended
+        assertEquals(Collections.singletonList(r1.id), started);
+        assertTrue(book[0].busy());
+        // a pong that answers the second request can't answer the first
+        assertFalse(book[0].pong(r2.id, true));
+        assertTrue(done.isEmpty());
+        // the first's own pong answers it, and only then does the second start
+        assertTrue(book[0].pong(r1.id, true));
+        assertEquals(Collections.singletonList("r1:true"), done);
+        assertEquals(Arrays.asList(r1.id, r2.id), started);
+        // the first's late pong can't answer the second
+        assertFalse(book[0].pong(r1.id, true));
+        assertTrue(done.isEmpty());
+        // an older helper echoes no id: its pong counts for the request in flight, which started after everything
+        // before it had ended
+        assertTrue(book[0].pong("", false));
+        assertEquals(Arrays.asList("r1:true", "r2:false"), done);
+        assertFalse(book[0].busy());
+        // a helper that ends without answering ends its own request, and nothing else
+        FreeModels.PingBook.Request r3 = book[0].add(ok -> done.add("r3:" + ok));
+        assertTrue(book[0].ended(r3));
+        assertEquals(Arrays.asList("r1:true", "r2:false", "r3:false"), done);
+        assertFalse(book[0].ended(r3));
+    }
+
+    // ------------------------------------------------------------------ review-final finding 7: leaving setup
+
+    @Test
+    public void leavingSetupCancelsAnInstallThatIsStillWaitingAndNoOtherAgentsWait() throws Exception {
+        final ReentrantLock lock = new ReentrantLock();
+        lock.lock(); // (another setup holds it)
+        Account acc = Account.of("opencode");
+        final AtomicBoolean got = new AtomicBoolean(true);
+        final AtomicBoolean waited = new AtomicBoolean();
+        Thread waiter = new Thread(() -> got.set(Account.acquireInstallLock(lock, 10_000L, 20L,
+                acc::installWaitCancelled, System::currentTimeMillis, () -> waited.set(true))));
+        waiter.start();
+        try {
+            Thread.sleep(80L);
+            assertTrue("it is waiting for the other setup", waited.get());
+            acc.cancelInstallWait(); // (the person left this agent's setup)
+            waiter.join(2000L);
+            assertFalse("its wait is given up at once, not when the other setup ends", got.get());
+            // another agent's wait is its own
+            assertFalse(Account.of("claude").installWaitCancelled());
+        } finally {
+            lock.unlock();
+        }
+    }
+
     // ------------------------------------------------------------------ Finding 2: fail-safe userPickedModel
 
     @Test
