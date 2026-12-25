@@ -65,6 +65,7 @@ public class E2FlowTest {
         final String sendingAlso;
         final boolean sendingToLeader;
         final boolean bubbleAlreadyShown;
+        final FreeModels.ContinuationRecord continuation;
 
         LaunchRecord(String chatId, String backend, String dev, String model,
                      FreeModels.SendGate.QueuedSend q) {
@@ -86,6 +87,7 @@ public class E2FlowTest {
             this.sendingAlso = q.sendingAlso;
             this.sendingToLeader = q.sendingToLeader;
             this.bubbleAlreadyShown = q.bubbleAlreadyShown;
+            this.continuation = q.continuation;
         }
 
         String signature() {
@@ -1581,5 +1583,449 @@ public class E2FlowTest {
         assertTrue("Expected wait past step deadline + idle timeout, got " + fakeClock.get(),
                 fakeClock.get() >= 200L);
         lock.unlock();
+    }
+
+    // ------------------------------------------------------------------ review-final2: points 1-5 production-path tests
+
+    @Test
+    public void crashAtEveryStepBetweenWritingMessageAndAcceptedStart() {
+        // 1. Atomic bubble + WAITING saved send in one save (never one without the other).
+        final List<String> diskSnapshots = new ArrayList<>();
+        final List<String> pendingLaunchCallbacks = new ArrayList<>();
+        final List<Runnable> pendingFlush = new ArrayList<>();
+        final List<String> launched = new ArrayList<>();
+        final SavedList disk = new SavedList();
+        final FreeModels.SendGate.Replay replay = new FreeModels.SendGate.Replay() {
+            @Override
+            public FreeModels.Selection resolveNow(String chatId) {
+                return new FreeModels.Selection(DEEPSEEK, false, true, false, FreeModels.StopKind.NONE, "");
+            }
+
+            @Override
+            public void onChecking(String chatId, String status) {
+            }
+
+            @Override
+            public void onCheckSettled(String chatId) {
+            }
+
+            @Override
+            public void onDrainEnd(String chatId) {
+                diskSnapshots.add("drainEnd");
+            }
+
+            @Override
+            public void onQueuedUserBubbleAndSave(String chatId, FreeModels.SendGate.QueuedSend item,
+                                                  List<FreeModels.SavedSend> sends) {
+                // Single save writes BOTH bubble and WAITING send together.
+                disk.sends.clear();
+                disk.sends.addAll(sends);
+                diskSnapshots.add("bubble+waiting:" + FreeModels.encodeSavedSends(sends));
+            }
+
+            @Override
+            public void saveSendsAndWait(String chatId, List<FreeModels.SavedSend> sends,
+                                         java.util.function.Consumer<Boolean> onDone) {
+                disk.sends.clear();
+                disk.sends.addAll(sends);
+                diskSnapshots.add("starting:" + FreeModels.encodeSavedSends(sends));
+                pendingFlush.add(() -> onDone.accept(true));
+            }
+
+            @Override
+            public FreeModels.SendGate.PreparedSend prepareLaunch(String chatId, FreeModels.SendGate.QueuedSend item) {
+                return FreeModels.SendGate.PreparedSend.launch(() -> {
+                    launched.add(item.text);
+                    diskSnapshots.add("launched:" + item.text);
+                    return null;
+                });
+            }
+
+            @Override
+            public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) {
+                return null;
+            }
+
+            @Override
+            public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                                     String error, boolean offerRetry) {
+                pendingLaunchCallbacks.add("failed:" + error);
+            }
+
+            @Override
+            public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item, String error) {
+            }
+        };
+        final List<FreeModels.SendGate.RefreshDone> cbs = new ArrayList<>();
+        FreeModels.SendGate gate = new FreeModels.SendGate(
+                new FreeModels.SendGate.Store() {
+                    @Override public boolean chatExists(String chatId) { return true; }
+                    @Override public String backendOf(String chatId) { return "opencode"; }
+                    @Override public List<FreeModels.SavedSend> savedSends(String chatId) { return disk.copy(); }
+                    @Override public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
+                        disk.sends.clear();
+                        if (sends != null) disk.sends.addAll(sends);
+                        diskSnapshots.add("save:" + FreeModels.encodeSavedSends(sends));
+                    }
+                },
+                (chatId, token, onDone) -> cbs.add(onDone),
+                null,
+                replay
+        );
+
+        gate.beginCheck("c1", user("Important message", null, Collections.singletonList("/f.txt")));
+        // Step A: killed right after atomic bubble+WAITING save -> restart gives NOT_SENT (restarted).
+        assertEquals(1, diskSnapshots.size());
+        assertTrue(diskSnapshots.get(0).startsWith("bubble+waiting:"));
+        assertEquals(FreeModels.SendState.WAITING, disk.at(0).state);
+        List<FreeModels.SavedSend> afterStepA = FreeModels.SavedSend.afterRestart(
+                FreeModels.decodeSavedSends(FreeModels.encodeSavedSends(disk.sends)));
+        assertEquals(FreeModels.SendState.NOT_SENT, afterStepA.get(0).state);
+        assertTrue(afterStepA.get(0).notSent);
+        assertEquals(FreeModels.MSG_CHECK_RESTARTED, afterStepA.get(0).reason);
+
+        // Step B: check passes, STARTING is persisted on disk BEFORE launch (launcher has NOT run yet!).
+        cbs.get(0).done(true, true);
+        assertTrue("Launcher must wait until STARTING is synced on disk", launched.isEmpty());
+        assertTrue("Gate stays busy while flushing STARTING to disk", gate.isChecking("c1"));
+        assertEquals(FreeModels.SendState.STARTING, disk.at(0).state);
+
+        // Killed while STARTING is on disk (before launch, or after launch before accept):
+        // restart marks UNCERTAIN, never NOT_SENT, never auto-resent!
+        List<FreeModels.SavedSend> afterStepB = FreeModels.SavedSend.afterRestart(
+                FreeModels.decodeSavedSends(FreeModels.encodeSavedSends(disk.sends)));
+        assertEquals(FreeModels.SendState.UNCERTAIN, afterStepB.get(0).state);
+        assertFalse("UNCERTAIN must never be called notSent", afterStepB.get(0).notSent);
+        assertEquals(FreeModels.MSG_CHECK_UNCERTAIN, afterStepB.get(0).reason);
+        FreeModels.CardState uncertainCard = FreeModels.CardState.choose(
+                false, false, true, false, afterStepB, "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_UNCERTAIN, uncertainCard.kind);
+        assertEquals(FreeModels.MSG_CHECK_UNCERTAIN, uncertainCard.body);
+        assertFalse(uncertainCard.showDismiss);
+
+        // Step C: disk flush finishes -> launcher runs -> accepted removes entry from disk.
+        assertEquals(1, pendingFlush.size());
+        pendingFlush.get(0).run();
+        assertEquals(Collections.singletonList("Important message"), launched);
+        assertEquals(0, disk.size());
+        assertFalse(gate.isChecking("c1"));
+        assertTrue(pendingLaunchCallbacks.isEmpty());
+        assertEquals("drainEnd", diskSnapshots.get(diskSnapshots.size() - 1));
+    }
+
+    @Test
+    public void launchOrderNeverLaunchesWhenStartingSaveFailsAndRefusesToNotSent() {
+        final List<String> log = new ArrayList<>();
+        FreeModels.SendGate.QueuedSend q = user("Hello", null, null);
+        FreeModels.SendGate.PreparedSend prepared = FreeModels.SendGate.PreparedSend.launch(() -> {
+            log.add("launch");
+            return null;
+        });
+        FreeModels.SendGate.LaunchOrder.execute("c1", q, prepared,
+                new FreeModels.SendGate.LaunchOrder.Host() {
+                    @Override public boolean isStillActive() { return true; }
+                    @Override public void persistStarting(String chatId, String sendId,
+                                                          java.util.function.Consumer<Boolean> onSaved) {
+                        log.add("persistStarting:fail");
+                        onSaved.accept(false);
+                    }
+                    @Override public void accept(String chatId, String sendId) { log.add("accept"); }
+                    @Override public void refuse(String chatId, String sendId, String reason) {
+                        log.add("refuse:" + reason);
+                    }
+                },
+                err -> log.add("done:" + err));
+        assertEquals(Arrays.asList("persistStarting:fail", "refuse:" + FreeModels.MSG_SAVE_FAILED,
+                "done:" + FreeModels.MSG_SAVE_FAILED), log);
+    }
+
+    @Test
+    public void stopAfterActionContinueSurvivesFailedCheckDismissNewMessageAndRestart() {
+        FreeModels.ContinuationRecord cont = new FreeModels.ContinuationRecord(
+                DEEPSEEK, "- Sent WhatsApp message", "Share photo and send confirmation");
+        // Scenario 1: failed check -> new message consumes session continuation -> Try again keeps warning ONCE.
+        FakeSendEnv env = new FakeSendEnv();
+        FreeModels.ContinuePlan plan = FreeModels.ContinuePlan.build(cont, false, "");
+        assertEquals("Share photo and send confirmation", plan.prompt);
+        assertNotNull(plan.continuation);
+        assertFalse("ContinuePlan.build must not pre-wrap the warning",
+                plan.prompt.contains("Do NOT repeat"));
+
+        FreeModels.SendGate.QueuedSend contSend = new FreeModels.SendGate.QueuedSend(
+                FreeModels.newSendId(), FreeModels.SendGate.SenderKind.CONTINUE,
+                "Continue where you stopped", plan.prompt, null, null,
+                false, false, false, true, false, null, null, true, false, plan.continuation);
+        env.gate.beginCheck("c1", contSend);
+        env.completeLastRefresh(false, false);
+        assertEquals(1, env.saved("c1").size());
+        assertNotNull(env.saved("c1").at(0).continuation);
+
+        // Simulate a newer message arriving and consuming the session's continuation.
+        FreeModels.ContinuePlan.LaunchPrompt newMsgLp = FreeModels.ContinuePlan.applyAtLaunch(
+                null, cont, false, "Now check my calendar");
+        assertTrue(newMsgLp.prompt.contains("Sent WhatsApp message"));
+        assertTrue(newMsgLp.consumeSessionContinuation);
+        FreeModels.ContinuationRecord sessionContNow = null; // cleared after new message launched
+
+        // Try again on the saved Continue (with session continuation gone): warning built ONCE from send's own record.
+        assertTrue(env.gate.retry("c1") > 0);
+        env.becomeFresh();
+        env.completeLastRefresh(true, true);
+        assertEquals(1, env.launches.size());
+        LaunchRecord lr = env.launches.get(0);
+        assertEquals(FreeModels.SendGate.SenderKind.CONTINUE, lr.kind);
+        assertNotNull("SendGate must pass the saved ContinuationRecord through to launch", lr.continuation);
+        assertEquals(DEEPSEEK, lr.continuation.failedModel);
+        assertEquals("- Sent WhatsApp message", lr.continuation.doneSummary);
+        assertEquals("Share photo and send confirmation", lr.continuation.originalPrompt);
+        assertEquals(0, env.saved("c1").size());
+        FreeModels.ContinuePlan.LaunchPrompt retryLp = FreeModels.ContinuePlan.applyAtLaunch(
+                lr.continuation, sessionContNow, true, lr.prompt);
+        assertTrue(retryLp.prompt.contains("Sent WhatsApp message"));
+        assertTrue(retryLp.prompt.contains("Share photo and send confirmation"));
+        assertEquals("Warning header must appear exactly once", 1,
+                countOccurrences(retryLp.prompt, "Do NOT repeat any step that is already done."));
+        assertFalse(retryLp.consumeSessionContinuation);
+
+        // Scenario 2: same across a restart + Dismiss attempt (refused while unsent send exists).
+        FakeSendEnv restartEnv = new FakeSendEnv();
+        restartEnv.gate.beginCheck("c1", contSend);
+        restartEnv.completeLastRefresh(false, false);
+        assertFalse("Dismiss must be refused while unsent Continue exists",
+                FreeModels.CardState.canDismiss(restartEnv.saved("c1").copy()));
+        restartEnv.saved("c1").restarted();
+        FreeModels.SavedSend reloaded = restartEnv.saved("c1").at(0);
+        assertNotNull("Saved continuation must survive JSON round-trip and restart", reloaded.continuation);
+        assertEquals(DEEPSEEK, reloaded.continuation.failedModel);
+        assertEquals("- Sent WhatsApp message", reloaded.continuation.doneSummary);
+        assertEquals("Share photo and send confirmation", reloaded.continuation.originalPrompt);
+
+        // Verify ContinuePlan.applyAtLaunch builds warning once even when sessionCont is null,
+        // and never double-wraps if already wrapped.
+        FreeModels.ContinuePlan.LaunchPrompt afterRestart = FreeModels.ContinuePlan.applyAtLaunch(
+                reloaded.toQueued().continuation, null, true, reloaded.toQueued().prompt);
+        assertTrue(afterRestart.prompt.contains("Sent WhatsApp message"));
+        assertEquals(1, countOccurrences(afterRestart.prompt, "Do NOT repeat any step that is already done."));
+        FreeModels.ContinuePlan.LaunchPrompt twice = FreeModels.ContinuePlan.applyAtLaunch(
+                reloaded.toQueued().continuation, cont, true, afterRestart.prompt);
+        assertEquals(1, countOccurrences(twice.prompt, "Do NOT repeat any step that is already done."));
+
+        // Older saved chat JSON without "cont" and without "st" still opens cleanly.
+        String oldJson = "[{\"id\":\"old1\",\"k\":\"continue\",\"t\":\"Continue\",\"p\":\"raw task\",\"f\":[],\"l\":[],\"r\":true,\"to\":\"\",\"also\":\"\",\"tl\":true,\"ns\":true,\"why\":\"failed\"}]";
+        List<FreeModels.SavedSend> oldList = FreeModels.decodeSavedSends(oldJson);
+        assertEquals(1, oldList.size());
+        assertNull(oldList.get(0).continuation);
+        assertEquals(FreeModels.SendState.NOT_SENT, oldList.get(0).state);
+        assertTrue(oldList.get(0).notSent);
+    }
+
+    private static int countOccurrences(String text, String sub) {
+        int count = 0, idx = 0;
+        while ((idx = text.indexOf(sub, idx)) >= 0) {
+            count++;
+            idx += sub.length();
+        }
+        return count;
+    }
+
+    @Test
+    public void pingDeadlineEndsHungPingKillsHelperAndStartsNextGoodOne() {
+        assertTrue("Ping deadline must be shorter than SendGate check timeout",
+                FreeModels.PING_DEADLINE_MS < FreeModels.CHECK_TIMEOUT_MS);
+        final List<ScheduledTask> timers = new ArrayList<>();
+        final List<String> started = new ArrayList<>();
+        final List<String> killed = new ArrayList<>();
+        final List<String> done = new ArrayList<>();
+        FreeModels.PingBook book = new FreeModels.PingBook(
+                FreeModels.PING_DEADLINE_MS,
+                new FreeModels.SendGate.Scheduler() {
+                    @Override
+                    public Object schedule(long delayMs, Runnable task) {
+                        ScheduledTask st = new ScheduledTask(delayMs, task);
+                        timers.add(st);
+                        return st;
+                    }
+
+                    @Override
+                    public void cancel(Object handle) {
+                        if (handle instanceof ScheduledTask) ((ScheduledTask) handle).cancelled = true;
+                    }
+                },
+                r -> started.add(r.id),
+                r -> killed.add(r.id)
+        );
+
+        FreeModels.PingBook.Request hung = book.add(ok -> done.add("hung:" + ok));
+        FreeModels.PingBook.Request good = book.add(ok -> done.add("good:" + ok));
+        assertEquals(Collections.singletonList(hung.id), started);
+        assertEquals(1, timers.size());
+        assertEquals(FreeModels.PING_DEADLINE_MS, timers.get(0).delayMs);
+
+        // First ping never answers -> deadline fires, helper is killed, next ping starts.
+        timers.get(0).task.run();
+        assertEquals(Collections.singletonList(hung.id), killed);
+        assertEquals(Collections.singletonList("hung:false"), done);
+        assertEquals(Arrays.asList(hung.id, good.id), started);
+        assertEquals(2, timers.size());
+
+        // Late pong for hung ping is ignored.
+        assertFalse(book.pong(hung.id, true));
+        // Second (good) ping succeeds and cancels its deadline timer.
+        assertTrue(book.pong(good.id, true));
+        assertTrue(timers.get(1).cancelled);
+        assertEquals(Arrays.asList("hung:false", "good:true"), done);
+        assertFalse(book.busy());
+    }
+
+    @Test
+    public void pingBookHandlesConcurrentPongsAndEndingsSafelyWithCallbacksOutsideLock() throws Exception {
+        final AtomicInteger reentrantChecks = new AtomicInteger();
+        final AtomicInteger callbacks = new AtomicInteger();
+        final FreeModels.PingBook[] holder = new FreeModels.PingBook[1];
+        holder[0] = new FreeModels.PingBook(
+                0L, null,
+                r -> {
+                    // Must be able to query PingBook re-entrantly without deadlocking.
+                    holder[0].busy();
+                    reentrantChecks.incrementAndGet();
+                },
+                null
+        );
+
+        int count = 50;
+        final List<FreeModels.PingBook.Request> reqs = new ArrayList<>();
+        final int[] perReqDone = new int[count];
+        for (int i = 0; i < count; i++) {
+            final int idx = i;
+            reqs.add(holder[0].add(ok -> {
+                synchronized (perReqDone) {
+                    perReqDone[idx]++;
+                }
+                callbacks.incrementAndGet();
+                holder[0].inFlight();
+            }));
+        }
+
+        // Hammer pong / ended / timeout from several threads simultaneously.
+        final CountDownLatch go = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (int t = 0; t < 4; t++) {
+            final int tid = t;
+            Thread th = new Thread(() -> {
+                try {
+                    go.await();
+                } catch (InterruptedException ignored) {
+                }
+                for (FreeModels.PingBook.Request r : reqs) {
+                    if (tid == 0) holder[0].pong(r.id, true);
+                    else if (tid == 1) holder[0].ended(r);
+                    else if (tid == 2) holder[0].timeout(r);
+                    else holder[0].pong("", true); // no-id pong must always be ignored
+                }
+            });
+            th.start();
+            threads.add(th);
+        }
+        go.countDown();
+        for (Thread th : threads) th.join(5000L);
+        assertEquals("Every request must complete exactly once", count, callbacks.get());
+        for (int i = 0; i < count; i++) {
+            assertEquals("Request " + i + " completed != 1 time", 1, perReqDone[i]);
+        }
+        assertFalse(holder[0].busy());
+        assertEquals(count, reentrantChecks.get());
+    }
+
+    @Test
+    public void cardStateWithAndWithoutUnsentMessageAndSingleCardRule() {
+        FreeModels.SavedSend unsent = new FreeModels.SavedSend("s1", FreeModels.SendGate.SenderKind.USER,
+                "Hi", null, null, null, false, null, null, true, FreeModels.SendState.NOT_SENT,
+                FreeModels.MSG_CHECK_TIMEOUT);
+        FreeModels.SavedSend uncertain = unsent.uncertain();
+
+        // With an unsent message (even if Buddy's interrupted flag is also true): ONE card, NO Dismiss, says message stays.
+        FreeModels.CardState nsCard = FreeModels.CardState.choose(
+                false, false, true, true, Collections.singletonList(unsent), "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_NOT_SENT, nsCard.kind);
+        assertFalse(nsCard.showDismiss);
+        assertTrue(nsCard.retryAction);
+        assertTrue(nsCard.body.contains(FreeModels.MSG_CHECK_TIMEOUT));
+        assertTrue(nsCard.body.contains(FreeModels.MSG_UNSENT_KEPT));
+        assertFalse(FreeModels.CardState.canDismiss(Collections.singletonList(unsent)));
+
+        // With an uncertain send (was STARTING at restart): ONE card, NO Dismiss, exact wording, never "not sent".
+        FreeModels.CardState ucCard = FreeModels.CardState.choose(
+                false, false, true, false, Collections.singletonList(uncertain), "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.RETRY_UNCERTAIN, ucCard.kind);
+        assertFalse(ucCard.showDismiss);
+        assertTrue(ucCard.retryAction);
+        assertEquals(FreeModels.MSG_CHECK_UNCERTAIN, ucCard.body);
+        assertFalse(FreeModels.CardState.canDismiss(Collections.singletonList(uncertain)));
+
+        // Hidden while running or checking.
+        assertFalse(FreeModels.CardState.choose(true, false, true, true,
+                Collections.singletonList(unsent), "stopped", "interrupted").shown());
+        assertFalse(FreeModels.CardState.choose(false, true, true, true,
+                Collections.singletonList(unsent), "stopped", "interrupted").shown());
+
+        // Without an unsent message: Buddy's ordinary Continue and STOP_AFTER_ACTION keep Dismiss.
+        FreeModels.CardState stoppedCard = FreeModels.CardState.choose(
+                false, false, true, true, Collections.<FreeModels.SavedSend>emptyList(), "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.STOPPED_AFTER_ACTION, stoppedCard.kind);
+        assertTrue(stoppedCard.showDismiss);
+        assertFalse(stoppedCard.retryAction);
+        assertEquals("stopped", stoppedCard.body);
+
+        FreeModels.CardState ordCard = FreeModels.CardState.choose(
+                false, false, true, false, Collections.<FreeModels.SavedSend>emptyList(), "stopped", "interrupted");
+        assertEquals(FreeModels.CardState.Kind.INTERRUPTED, ordCard.kind);
+        assertTrue(ordCard.showDismiss);
+        assertFalse(ordCard.retryAction);
+        assertEquals("interrupted", ordCard.body);
+        assertTrue(FreeModels.CardState.canDismiss(Collections.<FreeModels.SavedSend>emptyList()));
+
+        // Nothing applies: no card.
+        assertFalse(FreeModels.CardState.choose(false, false, false, false,
+                Collections.<FreeModels.SavedSend>emptyList(), "stopped", "interrupted").shown());
+    }
+
+    @Test
+    public void onCheckSettledThrowingStillCallsOnDrainEnd() {
+        final AtomicBoolean drainEnded = new AtomicBoolean();
+        final List<FreeModels.SendGate.RefreshDone> cbs = new ArrayList<>();
+        FreeModels.SendGate gate = new FreeModels.SendGate(
+                new FreeModels.SendGate.Store() {
+                    @Override public boolean chatExists(String chatId) { return true; }
+                    @Override public String backendOf(String chatId) { return "opencode"; }
+                    @Override public List<FreeModels.SavedSend> savedSends(String chatId) {
+                        return Collections.<FreeModels.SavedSend>emptyList();
+                    }
+                    @Override public void saveSends(String chatId, List<FreeModels.SavedSend> sends) { }
+                },
+                (chatId, token, onDone) -> cbs.add(onDone),
+                null,
+                new FreeModels.SendGate.Replay() {
+                    @Override public FreeModels.Selection resolveNow(String chatId) { return null; }
+                    @Override public void onChecking(String chatId, String status) { }
+                    @Override public void onCheckSettled(String chatId) { throw new IllegalStateException("boom"); }
+                    @Override public void onDrainEnd(String chatId) { drainEnded.set(true); }
+                    @Override public void onQueuedUserBubbleAndSave(String chatId,
+                            FreeModels.SendGate.QueuedSend item, List<FreeModels.SavedSend> sends) { }
+                    @Override public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) { return null; }
+                    @Override public void onUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error, boolean offerRetry) { }
+                    @Override public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
+                            String error) { }
+                }
+        );
+        gate.beginCheck("c1", job(FreeModels.SendGate.SenderKind.RULE));
+        try {
+            cbs.get(0).done(true, true);
+            fail("Expected IllegalStateException");
+        } catch (IllegalStateException expected) {
+            assertEquals("boom", expected.getMessage());
+        }
+        assertTrue("onDrainEnd must run even if onCheckSettled throws", drainEnded.get());
+        assertFalse(gate.isChecking("c1"));
     }
 }
