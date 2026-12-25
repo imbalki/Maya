@@ -3462,12 +3462,20 @@ final class ChatHub {
         return null;
     }
 
-    /** "Don't send" on one UNCERTAIN entry: removes only that entry from the saved list; its bubble stays in the chat. */
+    /**
+     * "Don't send" on one UNCERTAIN entry: removes only that entry from the saved list; its bubble stays in the chat.
+     * When the declined entry is a saved Continue, also clears the chat's pending continuation so "Maya stopped so
+     * nothing is done twice" does not come up for work that may already have been done.
+     */
     void dontSendUncertain(Sessions.Session ses, String sendId) {
         if (ses == null || sendId == null || sendId.isEmpty()) return;
-        List<FreeModels.SavedSend> kept = FreeModels.SavedSend.removeUncertain(ses.pendingSends, sendId);
-        if (kept.size() == ses.pendingSends.size()) return;
-        applyPendingSends(ses, kept);
+        FreeModels.SavedSend.DeclineResult res = FreeModels.SavedSend.declineUncertain(ses.pendingSends, sendId);
+        if (!res.removed) return;
+        applyPendingSends(ses, res.kept);
+        if (res.clearPendingContinuation) {
+            ses.clearPendingContinuation();
+            FreeModels.takeContinuationPrompt(ses.id, "");
+        }
         if (!ses.pendingFreeCheckFailed && !ses.hasPendingContinuation() && !ses.running) {
             ses.interrupted = false;
         }

@@ -1458,19 +1458,49 @@ final class FreeModels {
             return "";
         }
 
-        static List<SavedSend> removeUncertain(List<SavedSend> saved, String sendId) {
-            List<SavedSend> kept = new ArrayList<>();
-            if (saved == null) return kept;
-            boolean removed = false;
-            for (SavedSend s : saved) {
-                if (!removed && s != null && s.state == SendState.UNCERTAIN
-                        && sendId != null && sendId.equals(s.id)) {
-                    removed = true;
-                    continue;
-                }
-                kept.add(s);
+        boolean isContinue() {
+            return kind == SendGate.SenderKind.CONTINUE || resuming
+                    || (continuation != null && continuation.present());
+        }
+
+        /** Result of declining one UNCERTAIN entry ("Don't send"). */
+        static final class DeclineResult {
+            final List<SavedSend> kept;
+            final boolean removed;
+            final boolean clearPendingContinuation;
+
+            DeclineResult(List<SavedSend> kept, boolean removed, boolean clearPendingContinuation) {
+                this.kept = kept;
+                this.removed = removed;
+                this.clearPendingContinuation = clearPendingContinuation;
             }
-            return kept;
+        }
+
+        /**
+         * Removes only the matching {@link SendState#UNCERTAIN} entry. When the declined entry is a
+         * saved Continue, {@link DeclineResult#clearPendingContinuation} is {@code true} so the chat
+         * does not fall back to the "stopped so nothing is done twice" card with its Continue button.
+         */
+        static DeclineResult declineUncertain(List<SavedSend> saved, String sendId) {
+            List<SavedSend> kept = new ArrayList<>();
+            boolean removed = false;
+            boolean clearCont = false;
+            if (saved != null) {
+                for (SavedSend s : saved) {
+                    if (!removed && s != null && s.state == SendState.UNCERTAIN
+                            && sendId != null && sendId.equals(s.id)) {
+                        removed = true;
+                        clearCont = s.isContinue();
+                        continue;
+                    }
+                    kept.add(s);
+                }
+            }
+            return new DeclineResult(kept, removed, clearCont);
+        }
+
+        static List<SavedSend> removeUncertain(List<SavedSend> saved, String sendId) {
+            return declineUncertain(saved, sendId).kept;
         }
 
         /** The send to replay: its bubble is already in the chat, so no second one is made. */
