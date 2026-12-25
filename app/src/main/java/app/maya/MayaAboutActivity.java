@@ -36,7 +36,7 @@ public class MayaAboutActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putInt("scroll_y", scrollY);
+        out.putInt("scroll_y", MayaYouUi.scrollY(this));
     }
 
     @Override
@@ -85,7 +85,8 @@ public class MayaAboutActivity extends Activity {
     }
 
     private void render() {
-        scrollY = MayaYouUi.scrollY(this);
+        Integer live = MayaYouUi.liveScroll(this);
+        if (live != null) scrollY = live;
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 
@@ -186,13 +187,16 @@ public class MayaAboutActivity extends Activity {
     }
 
     private void confirmBackup() {
-        new AlertDialog.Builder(this)
+        // The Continue button starts a backup: the whole dialog window is protected, buttons included,
+        // because Ui.protect on the content alone would not cover them.
+        AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle(R.string.maya_about_backup_title)
                 .setMessage(R.string.maya_about_backup_what)
                 .setPositiveButton(R.string.maya_about_backup_continue,
-                        (d, w) -> MayaYouUi.open(this, BackupActivity.class))
+                        (dlg, w) -> MayaYouUi.open(this, BackupActivity.class))
                 .setNegativeButton(R.string.maya_about_cancel, null)
                 .show();
+        Ui.protect(d.getWindow().getDecorView());
     }
 
     private void showLicences() {

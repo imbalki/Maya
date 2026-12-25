@@ -23,7 +23,7 @@ public class MayaPrivacyActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putInt("scroll_y", scrollY);
+        out.putInt("scroll_y", MayaYouUi.scrollY(this));
     }
 
     @Override
@@ -33,7 +33,8 @@ public class MayaPrivacyActivity extends Activity {
     }
 
     private void render() {
-        scrollY = MayaYouUi.scrollY(this);
+        Integer live = MayaYouUi.liveScroll(this);
+        if (live != null) scrollY = live;
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 

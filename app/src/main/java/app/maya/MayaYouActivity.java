@@ -13,9 +13,19 @@ import java.util.List;
  * Maya's You screen (N4, {@code You} from the approved designs): the simple settings front page.
  * Every row shows the app's real state from MayaChats, Prefs, MayaSettings and the saved contact rules.
  * Rows whose screen is not built open the existing Buddy screen that works for them.
+ * The slow reads (saved choices, the automatic counts) happen once per onStart on a worker with a
+ * generation guard, and the rows say they are checking until then (review finding 9).
  */
 public class MayaYouActivity extends Activity {
     private int scrollY = 0;
+    private boolean started = false;
+    private int generation = 0;
+    /** The saved choices: null and checking until read, null when they could not be read. */
+    private Integer savedPeople = null;
+    private boolean savedChecking = true;
+    /** The automatic count: null and checking until read, null when it could not be read. */
+    private Integer automaticOn = null;
+    private boolean automaticChecking = true;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -26,17 +36,50 @@ public class MayaYouActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putInt("scroll_y", scrollY);
+        out.putInt("scroll_y", MayaYouUi.scrollY(this));
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
+        generation++;
         render();
+        startSnapshot(generation);
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        generation++;
+        super.onStop();
+    }
+
+    /** Saved choices and the automatic count, read off the main thread once per onStart (review finding 9). */
+    private void startSnapshot(final int token) {
+        final List<Sessions.Session> snapshot = MayaYouUi.sessionSnapshot(this);
+        new Thread(() -> {
+            Integer people = null;
+            try {
+                people = MayaYouLogic.alwaysOkPeople(Tools.contactRules(getApplicationContext()).all());
+            } catch (Exception ignored) {
+            }
+            Integer count = MayaYouUi.automaticOnCount(getApplicationContext(), snapshot);
+            final Integer peopleFinal = people, countFinal = count;
+            runOnUiThread(() -> {
+                if (!started || token != generation || isFinishing() || isDestroyed()) return;
+                savedPeople = peopleFinal;
+                savedChecking = false;
+                automaticOn = countFinal;
+                automaticChecking = false;
+                render();
+            });
+        }, "maya-you-snapshot").start();
     }
 
     private void render() {
-        scrollY = MayaYouUi.scrollY(this);
+        Integer live = MayaYouUi.liveScroll(this);
+        if (live != null) scrollY = live;
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 
@@ -85,10 +128,14 @@ public class MayaYouActivity extends Activity {
                         getString(R.string.maya_you_brain), sub, true,
                         v -> MayaYouUi.openSetupPage(this, "agents"));
             }
-            case HOW:
+            case HOW: {
+                boolean asksFirst = MayaYouLogic.wayOfWorking(Prefs.autonomousDefault(this))
+                        == MayaYouLogic.WayOfWorking.AUTONOMOUS_ASKS_FIRST;
                 return MayaLook.listRow(this, s, "route", s.p.blueBg, s.p.blue,
-                        getString(R.string.maya_you_how), getString(R.string.maya_you_how_sub), true,
+                        getString(R.string.maya_you_how), getString(asksFirst
+                                ? R.string.maya_how_asks_first : R.string.maya_you_how_sub), true,
                         v -> MayaYouUi.open(this, MayaHowWorkActivity.class));
+            }
             case VOICE: {
                 String summary = MayaYouLogic.languageSummary(Prefs.voiceLangs(this));
                 String sub = summary == null ? getString(R.string.maya_you_voice_unknown)
@@ -98,18 +145,13 @@ public class MayaYouActivity extends Activity {
                         v -> MayaYouUi.openSetupPage(this, "voice"));
             }
             case SAVED: {
-                Integer count = MayaYouLogic.alwaysOkPeople(Tools.contactRules(this).all());
-                String sub = count == null ? getString(R.string.maya_you_saved_unknown)
-                        : count == 0 ? getString(R.string.maya_you_saved_none)
-                        : count == 1 ? getString(R.string.maya_you_saved_one)
-                        : getString(R.string.maya_you_saved_many, count);
                 return MayaLook.listRow(this, s, "shield", s.p.blueBg, s.p.blue,
-                        getString(R.string.maya_you_saved), sub, true,
+                        getString(R.string.maya_you_saved), savedSentence(), true,
                         v -> MayaYouUi.openSetupPage(this, "safety"));
             }
             case EXTRAS: {
                 List<MayaYouLogic.ExtraSummary> parts = MayaYouLogic.extrasSummary(
-                        MayaYouUi.automaticOnCount(this), Prefs.bubbleEnabled(this), Boolean.TRUE);
+                        automaticOn, Prefs.bubbleEnabled(this), automaticChecking);
                 return MayaLook.listRow(this, s, "grid", s.p.blueBg, s.p.blue,
                         getString(R.string.maya_you_extras), extrasSummaryText(parts), true,
                         v -> MayaYouUi.open(this, MayaExtrasActivity.class));
@@ -134,6 +176,16 @@ public class MayaYouActivity extends Activity {
         }
     }
 
+    private String savedSentence() {
+        switch (MayaYouLogic.savedChoices(savedChecking, savedPeople)) {
+            case CHECKING: return getString(R.string.maya_you_saved_checking);
+            case UNKNOWN: return getString(R.string.maya_you_saved_unknown);
+            case NONE: return getString(R.string.maya_you_saved_none);
+            case ONE: return getString(R.string.maya_you_saved_one);
+            default: return getString(R.string.maya_you_saved_many, savedPeople);
+        }
+    }
+
     private MayaYouLogic.BrainState brainState() {
         String backend = Prefs.backend(this);
         boolean openCode = "opencode".equals(backend);
@@ -150,6 +202,9 @@ public class MayaYouActivity extends Activity {
     }
 
     private String extrasSummaryText(List<MayaYouLogic.ExtraSummary> parts) {
+        if (parts.size() == 1 && parts.get(0) == MayaYouLogic.ExtraSummary.CHECKING) {
+            return getString(R.string.maya_you_extras_checking);
+        }
         if (parts.size() == 1 && parts.get(0) == MayaYouLogic.ExtraSummary.UNKNOWN) {
             return getString(R.string.maya_you_extras_unknown);
         }
@@ -160,7 +215,6 @@ public class MayaYouActivity extends Activity {
         for (MayaYouLogic.ExtraSummary part : parts) {
             if (part == MayaYouLogic.ExtraSummary.AUTOMATIC_TASKS) labels.add(getString(R.string.maya_you_extras_auto));
             else if (part == MayaYouLogic.ExtraSummary.BUBBLE) labels.add(getString(R.string.maya_you_extras_bubble));
-            else if (part == MayaYouLogic.ExtraSummary.LOOK) labels.add(getString(R.string.maya_you_extras_look));
         }
         StringBuilder b = new StringBuilder();
         for (String label : labels) {

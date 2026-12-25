@@ -89,6 +89,16 @@ final class MayaYouLogic {
 
     // ------------------------------------------------------------------ You: saved choices
 
+    enum SavedState { CHECKING, UNKNOWN, NONE, ONE, MANY }
+
+    /** The saved choices row: checking while the rules file is being read, unknown when it could not be read. */
+    static SavedState savedChoices(boolean checking, Integer people) {
+        if (checking) return SavedState.CHECKING;
+        if (people == null) return SavedState.UNKNOWN;
+        if (people <= 0) return SavedState.NONE;
+        return people == 1 ? SavedState.ONE : SavedState.MANY;
+    }
+
     /** Distinct contacts with an Always answer; null when the saved choices could not be read. */
     static Integer alwaysOkPeople(List<SendRules.Store.Rule> rules) {
         if (rules == null) return null;
@@ -101,17 +111,21 @@ final class MayaYouLogic {
 
     // ------------------------------------------------------------------ You: extra features summary
 
-    enum ExtraSummary { AUTOMATIC_TASKS, BUBBLE, LOOK, NONE, UNKNOWN }
+    enum ExtraSummary { AUTOMATIC_TASKS, BUBBLE, NONE, UNKNOWN, CHECKING }
 
-    /** What the You row's second line lists: the extra features that are on. */
-    static List<ExtraSummary> extrasSummary(Integer automaticOn, Boolean bubbleOn, Boolean lookKnown) {
-        if (automaticOn == null || bubbleOn == null || lookKnown == null) {
+    /**
+     * What the You row's second line lists: the extra features that are on. Look is not an on/off feature (it is a
+     * look mode), so it is never in the summary. checking: the automatic count is still being read; unknown when the
+     * count could not be read.
+     */
+    static List<ExtraSummary> extrasSummary(Integer automaticOn, Boolean bubbleOn, boolean checking) {
+        if (checking) return Collections.singletonList(ExtraSummary.CHECKING);
+        if (automaticOn == null || bubbleOn == null) {
             return Collections.singletonList(ExtraSummary.UNKNOWN);
         }
         List<ExtraSummary> out = new ArrayList<>();
         if (automaticOn > 0) out.add(ExtraSummary.AUTOMATIC_TASKS);
         if (bubbleOn) out.add(ExtraSummary.BUBBLE);
-        if (lookKnown) out.add(ExtraSummary.LOOK);
         if (out.isEmpty()) out.add(ExtraSummary.NONE);
         return out;
     }
@@ -175,6 +189,15 @@ final class MayaYouLogic {
         return Math.max(0, rulesOn) + Math.max(0, plansOn) + Math.max(0, routines);
     }
 
+    enum CountState { CHECKING, UNKNOWN, OFF, ON }
+
+    /** A counted row (for example Automatic tasks): checking while the count is being read, unknown when it could not be. */
+    static CountState countState(boolean checking, Integer count) {
+        if (checking) return CountState.CHECKING;
+        if (count == null) return CountState.UNKNOWN;
+        return count > 0 ? CountState.ON : CountState.OFF;
+    }
+
     enum Toggle { ON, OFF, UNKNOWN }
 
     static Toggle toggle(Boolean on) {
@@ -224,6 +247,16 @@ final class MayaYouLogic {
     enum Mode { AUTONOMOUS, VOICE_GUIDED }
 
     enum Stop { NEW_CONTACTS, DELETING, PUBLIC_POSTS, PAYMENT }
+
+    enum WayOfWorking { AUTONOMOUS, AUTONOMOUS_ASKS_FIRST }
+
+    /**
+     * The way Maya works, from the real first-setup setting (Prefs.autonomousDefault): Autonomous runs on its own,
+     * and when it was turned down, new apps start with asking first.
+     */
+    static WayOfWorking wayOfWorking(boolean autonomousDefault) {
+        return autonomousDefault ? WayOfWorking.AUTONOMOUS : WayOfWorking.AUTONOMOUS_ASKS_FIRST;
+    }
 
     /**
      * Voice guided (E8) is not built on this branch, and there is no ways-of-working setting in Prefs or

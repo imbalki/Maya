@@ -74,17 +74,47 @@ public class MayaYouLogicTest {
 
     @Test
     public void extrasSummaryChoices() {
+        // Corrected (N4 review finding 10): Look is not an on/off feature, so it is never in the summary, and
+        // nothing on gives the NONE sentence (the old test repeated the hardcoded lookKnown=TRUE of production).
         assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.AUTOMATIC_TASKS,
-                        MayaYouLogic.ExtraSummary.BUBBLE, MayaYouLogic.ExtraSummary.LOOK),
-                MayaYouLogic.extrasSummary(2, true, true));
-        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.LOOK),
-                MayaYouLogic.extrasSummary(0, false, true));
+                        MayaYouLogic.ExtraSummary.BUBBLE),
+                MayaYouLogic.extrasSummary(2, true, false));
         assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.NONE),
                 MayaYouLogic.extrasSummary(0, false, false));
-        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.UNKNOWN),
+        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.AUTOMATIC_TASKS),
+                MayaYouLogic.extrasSummary(1, false, false));
+        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.BUBBLE),
+                MayaYouLogic.extrasSummary(0, true, false));
+        // Still being read: checking; read and failed: unknown.
+        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.CHECKING),
                 MayaYouLogic.extrasSummary(null, true, true));
         assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.UNKNOWN),
-                MayaYouLogic.extrasSummary(1, null, true));
+                MayaYouLogic.extrasSummary(null, true, false));
+        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.UNKNOWN),
+                MayaYouLogic.extrasSummary(1, null, false));
+    }
+
+    @Test
+    public void savedChoicesStateChoices() {
+        // New (N4 review finding 9): the row says it is checking until the rules file has been read, and
+        // unknown when it could not be.
+        assertEquals(MayaYouLogic.SavedState.CHECKING, MayaYouLogic.savedChoices(true, null));
+        assertEquals(MayaYouLogic.SavedState.CHECKING, MayaYouLogic.savedChoices(true, 2));
+        assertEquals(MayaYouLogic.SavedState.UNKNOWN, MayaYouLogic.savedChoices(false, null));
+        assertEquals(MayaYouLogic.SavedState.NONE, MayaYouLogic.savedChoices(false, 0));
+        assertEquals(MayaYouLogic.SavedState.ONE, MayaYouLogic.savedChoices(false, 1));
+        assertEquals(MayaYouLogic.SavedState.MANY, MayaYouLogic.savedChoices(false, 3));
+    }
+
+    @Test
+    public void automaticCountStateChoices() {
+        // New (N4 review finding 9): the count row says it is checking until the count has been read, and
+        // unknown when it could not be.
+        assertEquals(MayaYouLogic.CountState.CHECKING, MayaYouLogic.countState(true, null));
+        assertEquals(MayaYouLogic.CountState.CHECKING, MayaYouLogic.countState(true, 5));
+        assertEquals(MayaYouLogic.CountState.UNKNOWN, MayaYouLogic.countState(false, null));
+        assertEquals(MayaYouLogic.CountState.OFF, MayaYouLogic.countState(false, 0));
+        assertEquals(MayaYouLogic.CountState.ON, MayaYouLogic.countState(false, 5));
     }
 
     @Test
@@ -162,6 +192,9 @@ public class MayaYouLogicTest {
         assertEquals(Arrays.asList(MayaYouLogic.Stop.NEW_CONTACTS, MayaYouLogic.Stop.DELETING,
                         MayaYouLogic.Stop.PUBLIC_POSTS, MayaYouLogic.Stop.PAYMENT),
                 MayaYouLogic.alwaysStops());
+        // New (N4 review finding 5): the screen reflects the real first-setup setting, both values.
+        assertEquals(MayaYouLogic.WayOfWorking.AUTONOMOUS, MayaYouLogic.wayOfWorking(true));
+        assertEquals(MayaYouLogic.WayOfWorking.AUTONOMOUS_ASKS_FIRST, MayaYouLogic.wayOfWorking(false));
     }
 
     @Test

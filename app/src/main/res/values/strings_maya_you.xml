@@ -13,6 +13,7 @@
     <string name="maya_you_brain_unknown">Status unknown. Tap to check.</string>
     <string name="maya_you_how">How Maya works</string>
     <string name="maya_you_how_sub">Autonomous</string>
+    <string name="maya_how_asks_first">Autonomous, asks first in new apps</string>
     <string name="maya_you_voice">Voice and language</string>
     <string name="maya_you_voice_none">Not set yet</string>
     <string name="maya_you_voice_unknown">Language unknown</string>
@@ -21,11 +22,12 @@
     <string name="maya_you_saved_one">1 person always OK</string>
     <string name="maya_you_saved_many">%1$d people always OK</string>
     <string name="maya_you_saved_unknown">Saved choices unknown</string>
+    <string name="maya_you_saved_checking">Checking saved choices…</string>
     <string name="maya_you_extras">Extra features</string>
     <string name="maya_you_extras_auto">Automatic tasks</string>
     <string name="maya_you_extras_bubble">Bubble</string>
-    <string name="maya_you_extras_look">Look</string>
     <string name="maya_you_extras_none">Nothing extra on</string>
+    <string name="maya_you_extras_checking">Checking…</string>
     <string name="maya_you_extras_unknown">Status unknown</string>
     <string name="maya_you_show_how">Show me how</string>
     <string name="maya_you_about">About and help</string>
@@ -52,6 +54,7 @@
     <string name="maya_extras_automatic_on">%1$d on</string>
     <string name="maya_extras_automatic_off">Off</string>
     <string name="maya_extras_automatic_unknown">Status unknown</string>
+    <string name="maya_extras_automatic_checking">Checking…</string>
     <string name="maya_extras_bubble">Bubble over apps</string>
     <string name="maya_extras_bubble_on">On</string>
     <string name="maya_extras_bubble_off">Off</string>

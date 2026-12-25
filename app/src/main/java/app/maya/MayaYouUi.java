@@ -13,6 +13,7 @@ import android.widget.ScrollView;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.List;
 
 /** Small shared helpers for the You and help screens (N4): scroll position, clipboard, links, counts and licences. */
 final class MayaYouUi {
@@ -35,6 +36,13 @@ final class MayaYouUi {
         View decor = a.getWindow() == null ? null : a.getWindow().getDecorView();
         ScrollView sv = findFirstScroll(decor);
         return sv == null ? 0 : sv.getScrollY();
+    }
+
+    /** The scroll position the screen shows right now, or null when there is no ScrollView in the window yet. */
+    static Integer liveScroll(Activity a) {
+        View decor = a.getWindow() == null ? null : a.getWindow().getDecorView();
+        ScrollView sv = findFirstScroll(decor);
+        return sv == null ? null : sv.getScrollY();
     }
 
     static void restoreScroll(View root, int y) {
@@ -65,17 +73,29 @@ final class MayaYouUi {
         if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, text));
     }
 
-    /** Automatic tasks that are on: enabled notification rules, active schedules and saved routines. null: unknown. */
-    static Integer automaticOnCount(Context c) {
+    /** The chat sessions' snapshot for the automatic count (main thread): the hub's own list, copied at once. */
+    static List<Sessions.Session> sessionSnapshot(Context c) {
+        try {
+            ChatHub hub = ChatHub.get(c);
+            return hub == null ? null : new ArrayList<>(hub.sessions.all);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Automatic tasks that are on: enabled notification rules, active schedules and saved routines, from a snapshot
+     * taken on the main thread; the files are read off it (review finding 9). null: unknown.
+     */
+    static Integer automaticOnCount(Context c, List<Sessions.Session> snapshot) {
         try {
             int rules = 0;
             if (Prefs.rulesOn(c)) {
                 for (Rules.Rule r : Rules.all(c)) if (r != null && r.on) rules++;
             }
             int plans = 0;
-            ChatHub hub = ChatHub.get(c);
-            if (hub != null) {
-                for (Sessions.Session s : new ArrayList<>(hub.sessions.all)) {
+            if (snapshot != null) {
+                for (Sessions.Session s : snapshot) {
                     if (s.schedule != null && !s.schedule.paused) plans++;
                     if (s.later != null) plans += s.later.size();
                 }

@@ -38,7 +38,7 @@ public class MayaReportActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putInt("scroll_y", scrollY);
+        out.putInt("scroll_y", MayaYouUi.scrollY(this));
     }
 
     @Override
@@ -81,7 +81,8 @@ public class MayaReportActivity extends Activity {
     }
 
     private void render() {
-        scrollY = MayaYouUi.scrollY(this);
+        Integer live = MayaYouUi.liveScroll(this);
+        if (live != null) scrollY = live;
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 
@@ -153,27 +154,31 @@ public class MayaReportActivity extends Activity {
 
     private void copyReport() {
         if (status != MayaYouLogic.ReportStatus.READY || !MayaYouLogic.canCopy(report)) return;
-        new AlertDialog.Builder(this)
+        // Copy puts the report out of Maya's hands: the whole dialog window is protected, buttons included.
+        AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle(R.string.maya_check_copy_title)
                 .setMessage(report)
-                .setPositiveButton(R.string.check_copy, (d, w) -> {
+                .setPositiveButton(R.string.check_copy, (dlg, w) -> {
                     MayaYouUi.copy(this, getString(R.string.maya_report_clip_label), report);
                     copied = true;
                     render();
                 })
                 .setNegativeButton(R.string.maya_report_cancel, null)
                 .show();
+        Ui.protect(d.getWindow().getDecorView());
     }
 
     private void confirmEmail() {
         if (!MayaYouLogic.offerEmail(supportEmail) || !MayaYouLogic.canCopy(report)) return;
         String shown = getString(R.string.maya_report_email_intro) + "\n\n" + report;
-        new AlertDialog.Builder(this)
+        // Open the mail hands the report to the email app: the whole dialog window is protected, buttons included.
+        AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle(R.string.maya_report_email_title)
                 .setMessage(shown)
-                .setPositiveButton(R.string.maya_report_email_open, (d, w) -> openEmail())
+                .setPositiveButton(R.string.maya_report_email_open, (dlg, w) -> openEmail())
                 .setNegativeButton(R.string.maya_report_cancel, null)
                 .show();
+        Ui.protect(d.getWindow().getDecorView());
     }
 
     private void openEmail() {

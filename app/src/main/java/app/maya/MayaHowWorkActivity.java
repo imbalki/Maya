@@ -8,8 +8,11 @@ import android.widget.LinearLayout;
 
 /**
  * Maya's How Maya works screen (N4, {@code HowWork} from the approved designs).
- * Autonomous is the only mode that works today; Voice guided is shown with one plain sentence and cannot be
- * chosen. There is no "Fewer checks" row. The fixed "Maya always stops for" list is the approved one.
+ * Autonomous is the way of working, and it reflects the real first-setup setting
+ * (Prefs.autonomousDefault, review finding 5): when the person chose asking first, the screen says
+ * "Autonomous, asks first in new apps". Showing this screen never writes the setting. Voice guided is
+ * not built: its card says so to TalkBack (not selected, not available) and cannot be chosen. There is
+ * no "Fewer checks" row.
  */
 public class MayaHowWorkActivity extends Activity {
     private int scrollY = 0;
@@ -23,7 +26,7 @@ public class MayaHowWorkActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putInt("scroll_y", scrollY);
+        out.putInt("scroll_y", MayaYouUi.scrollY(this));
     }
 
     @Override
@@ -33,7 +36,8 @@ public class MayaHowWorkActivity extends Activity {
     }
 
     private void render() {
-        scrollY = MayaYouUi.scrollY(this);
+        Integer live = MayaYouUi.liveScroll(this);
+        if (live != null) scrollY = live;
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 
@@ -43,13 +47,26 @@ public class MayaHowWorkActivity extends Activity {
         content.addView(MayaLook.topBar(this, s, getString(R.string.maya_how_title),
                 getString(R.string.maya_back), v -> finish()));
 
-        boolean voiceWorks = MayaYouLogic.voiceGuidedWorks();
-        boolean autonomousOn = MayaYouLogic.modeSelectable(MayaYouLogic.Mode.AUTONOMOUS, voiceWorks);
-        content.addView(modeCard(s, getString(R.string.maya_how_autonomous),
-                getString(R.string.maya_how_autonomous_sub), autonomousOn));
-        content.addView(modeCard(s, getString(R.string.maya_how_voice_guided),
-                getString(R.string.maya_how_voice_guided_sub), false));
-        if (!MayaYouLogic.modeSelectable(MayaYouLogic.Mode.VOICE_GUIDED, voiceWorks)) {
+        boolean asksFirst = MayaYouLogic.wayOfWorking(Prefs.autonomousDefault(this))
+                == MayaYouLogic.WayOfWorking.AUTONOMOUS_ASKS_FIRST;
+        LinearLayout cards = MayaLook.column(this, 8);
+        LinearLayout autonomousCard = modeCard(s, getString(R.string.maya_how_autonomous),
+                getString(R.string.maya_how_autonomous_sub), true);
+        MayaLook.applyRadioChoice(autonomousCard, true, 0, 0);
+        cards.addView(autonomousCard);
+        LinearLayout voiceCard = modeCard(s, getString(R.string.maya_how_voice_guided),
+                getString(R.string.maya_how_voice_guided_sub), false);
+        MayaLook.applyRadioChoice(voiceCard, false, 1, 0);
+        cards.addView(voiceCard);
+        MayaLook.applyChoiceGroup(cards, 2, 1);
+        content.addView(cards);
+        if (asksFirst) {
+            // The setting's page: it lives in OnboardingActivity's safety step, which no intent opens on its
+            // own, so the row only says the state (reported: nothing to open).
+            content.addView(MayaLook.card(this, s, 0, MayaLook.listRow(this, s, "user", s.p.blueBg, s.p.blue,
+                    getString(R.string.maya_how_asks_first), "", false, null)));
+        }
+        if (!MayaYouLogic.modeSelectable(MayaYouLogic.Mode.VOICE_GUIDED, MayaYouLogic.voiceGuidedWorks())) {
             content.addView(MayaLook.secondary(this, s,
                     getString(R.string.maya_how_voice_guided_unavailable), 16f));
         }
@@ -75,7 +92,8 @@ public class MayaHowWorkActivity extends Activity {
         MayaYouUi.restoreScroll(root, scrollY);
     }
 
-    private View modeCard(MayaLook.Style s, String title, String sub, boolean selected) {
+    /** A mode card is not clickable and not a button: TalkBack reads it as a radio choice with its state. */
+    private LinearLayout modeCard(MayaLook.Style s, String title, String sub, boolean selected) {
         LinearLayout row = MayaLook.row(this, 12);
         row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout texts = MayaLook.column(this, 2);

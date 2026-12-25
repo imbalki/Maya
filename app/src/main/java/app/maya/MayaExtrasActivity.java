@@ -12,9 +12,16 @@ import java.util.List;
  * Shows only rows whose screen exists: Automatic tasks opens Buddy's Background and automation page,
  * Bubble over apps opens Buddy's bubble page, and Look opens Maya's Look screen. Phone shortcuts and
  * Home style have no working screen yet, so their rows stay out.
+ * The automatic count is read off the main thread once per onStart with a generation guard, and the
+ * row says it is checking until then (review finding 9).
  */
 public class MayaExtrasActivity extends Activity {
     private int scrollY = 0;
+    private boolean started = false;
+    private int generation = 0;
+    /** The automatic count: null and checking until read, null when it could not be read. */
+    private Integer automaticOn = null;
+    private boolean automaticChecking = true;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -25,17 +32,42 @@ public class MayaExtrasActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putInt("scroll_y", scrollY);
+        out.putInt("scroll_y", MayaYouUi.scrollY(this));
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
+        generation++;
+        automaticChecking = true;
         render();
+        startSnapshot(generation);
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        generation++;
+        super.onStop();
+    }
+
+    private void startSnapshot(final int token) {
+        final List<Sessions.Session> snapshot = MayaYouUi.sessionSnapshot(this);
+        new Thread(() -> {
+            final Integer count = MayaYouUi.automaticOnCount(getApplicationContext(), snapshot);
+            runOnUiThread(() -> {
+                if (!started || token != generation || isFinishing() || isDestroyed()) return;
+                automaticOn = count;
+                automaticChecking = false;
+                render();
+            });
+        }, "maya-extras-snapshot").start();
     }
 
     private void render() {
-        scrollY = MayaYouUi.scrollY(this);
+        Integer live = MayaYouUi.liveScroll(this);
+        if (live != null) scrollY = live;
         MayaLook.Style s = MayaLook.style(this);
         MayaLook.apply(this);
 
@@ -63,10 +95,13 @@ public class MayaExtrasActivity extends Activity {
     private View extraRow(MayaLook.Style s, MayaYouLogic.ExtraRow row) {
         switch (row) {
             case AUTOMATIC_TASKS: {
-                Integer count = MayaYouUi.automaticOnCount(this);
-                String sub = count == null ? getString(R.string.maya_extras_automatic_unknown)
-                        : count == 0 ? getString(R.string.maya_extras_automatic_off)
-                        : getString(R.string.maya_extras_automatic_on, count);
+                String sub;
+                switch (MayaYouLogic.countState(automaticChecking, automaticOn)) {
+                    case CHECKING: sub = getString(R.string.maya_extras_automatic_checking); break;
+                    case UNKNOWN: sub = getString(R.string.maya_extras_automatic_unknown); break;
+                    case OFF: sub = getString(R.string.maya_extras_automatic_off); break;
+                    default: sub = getString(R.string.maya_extras_automatic_on, automaticOn); break;
+                }
                 return MayaLook.listRow(this, s, "repeat", s.p.blueBg, s.p.blue,
                         getString(R.string.maya_extras_automatic), sub, true,
                         v -> MayaYouUi.openSetupPage(this, "background"));
