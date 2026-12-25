@@ -984,8 +984,31 @@ final class ScreenDecision {
     }
 
     /**
-     * A plain text box in this app's known chat layout: bottom strip, same row as Send, not a number
-     * box, holding ordinary typed words.
+     * Top of an IME window that sits along the bottom of the screen, else 0. That top is the bottom
+     * of the usable app area while the keyboard is open.
+     */
+    static int keyboardTop(int type, int top, int bottom, int screenH) {
+        if (type != WIN_INPUT_METHOD) return 0;
+        if (top <= 0) return 0;
+        if (screenH > 0) {
+            if (bottom < screenH - Math.max(24, screenH / 30)) return 0;
+            if (top >= screenH) return 0;
+        }
+        return top;
+    }
+
+    /**
+     * The bottom of the usable app area: the top of the keyboard when it is open, else the physical
+     * screen height.
+     */
+    static int usableScreenH(int screenH, int imeTop) {
+        if (imeTop > 0 && (screenH <= 0 || imeTop < screenH)) return imeTop;
+        return screenH;
+    }
+
+    /**
+     * A plain text box in this app's known chat layout: bottom strip of the usable app area (above
+     * the keyboard when it is open), same row as Send, not a number box, holding ordinary typed words.
      */
     static boolean knownChatLayout(Control c, int ctlT, int ctlB, EditBox e, boolean messaging, int screenH) {
         if (!messaging || e == null || c == null || !isSendLike(c)) return false;

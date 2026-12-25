@@ -4354,8 +4354,9 @@ final class Tools {
         boolean containerOk = container != null && !container.isEmpty();
         boolean mail = ScreenDecision.hasMailFields(w.edits);
         boolean messaging = SendRules.messaging(pkg);
+        int usableH = ScreenDecision.usableScreenH(screenH, ScreenWalk.imeTop(wrapWindows(windows()), screenH));
         ScreenDecision.Scene scene = ScreenDecision.sceneOf(ctl, control.left, control.top, control.right,
-                control.bottom, w.edits, containerOk ? container : "", containerOk, mail, messaging, screenH);
+                control.bottom, w.edits, containerOk ? container : "", containerOk, mail, messaging, usableH);
         ScreenDecision.Screen scr = ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
                 w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg), pkg, scene);
         WALK_REUSE.set(new WalkReuse(target, ctl, shop, scr));

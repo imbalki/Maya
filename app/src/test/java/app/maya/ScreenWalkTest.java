@@ -2,6 +2,7 @@ package app.maya;
 
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
@@ -176,6 +177,30 @@ public class ScreenWalkTest {
         assertTrue(src.contains("gateTouch(longPress ? ScreenWalk.Kind.LONG_PRESS : ScreenWalk.Kind.TAP"));
         assertTrue(src.contains("gateTouch(ScreenWalk.Kind.SCROLL"));
         assertTrue(src.contains("gateTouch(tap ? ScreenWalk.Kind.TAP : ScreenWalk.Kind.SWIPE"));
+        assertTrue("phone scene uses the usable height above the keyboard",
+                src.contains("usableScreenH"));
+    }
+
+    @Test
+    public void keyboardOpenUnnamedComposerStaysAMessage() {
+        ScreenWalk.Tree box = ScreenWalk.Tree.edit("hello", "", "", "text", 20, 1000, 880, 1140);
+        ScreenWalk.Tree send = ScreenWalk.Tree.button("Send", 900, 1000, 1080, 1140);
+        ScreenWalk.Tree root = ScreenWalk.Tree.group(0, 0, W, H, box, send);
+        setPkg(root, "com.whatsapp");
+        ScreenWalk.Win app = win(root, "com.whatsapp");
+        ScreenWalk.Win ime = new ScreenWalk.Win(ScreenDecision.WIN_INPUT_METHOD, 2,
+                "com.google.android.inputmethod.latin", null, 0, 1200, W, H, false, false);
+        ScreenWalk.Touch t = ScreenWalk.touch(ScreenWalk.Kind.TAP, Arrays.asList(app, ime),
+                990, 1070, 990, 1070, W, H, "Asha", false, false, true, false, "com.whatsapp");
+        assertTrue(t.screen.composerSend);
+        assertEquals(ScreenDecision.Outcome.SILENT, t.outcome);
+        assertEquals(1200, ScreenWalk.imeTop(Arrays.asList(app, ime), H));
+        assertEquals(1200, ScreenDecision.usableScreenH(H, 1200));
+
+        ScreenWalk.Touch closed = ScreenWalk.touch(ScreenWalk.Kind.TAP, Collections.singletonList(app),
+                990, 1070, 990, 1070, W, H, "Asha", false, false, true, false, "com.whatsapp");
+        assertFalse("without the keyboard the same mid-screen box is not the composer strip",
+                closed.screen.composerSend);
     }
 
     private static ScreenWalk.Win win(ScreenWalk.Tree root, String pkg) {

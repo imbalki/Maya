@@ -968,6 +968,48 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void keyboardOpenComposerUsesTheUsableAppArea() {
+        assertEquals(1200, ScreenDecision.usableScreenH(1920, 1200));
+        assertEquals(1920, ScreenDecision.usableScreenH(1920, 0));
+        assertEquals(1200, ScreenDecision.keyboardTop(ScreenDecision.WIN_INPUT_METHOD, 1200, 1920, 1920));
+        assertEquals(0, ScreenDecision.keyboardTop(ScreenDecision.WIN_INPUT_METHOD, 100, 400, 1920));
+        assertEquals(0, ScreenDecision.keyboardTop(ScreenDecision.WIN_APPLICATION, 1200, 1920, 1920));
+
+        ScreenDecision.Control send = sendCtl();
+        ScreenDecision.EditBox typed = new ScreenDecision.EditBox("hello", "unknown", 20, 1000, 880, 1140, true,
+                "text");
+        assertTrue(ScreenDecision.knownChatLayout(send, 900, 1140, typed, true, 1200));
+        assertFalse("physical bottom quarter still excludes a box sitting mid-screen",
+                ScreenDecision.knownChatLayout(send, 900, 1140, typed, true, 1920));
+        ScreenDecision.EditBox amount = new ScreenDecision.EditBox("500", "unknown", 20, 1000, 880, 1140, true,
+                "number");
+        assertFalse(ScreenDecision.knownChatLayout(send, 900, 1140, amount, true, 1200));
+
+        ScreenDecision.Node row = ScreenDecision.Node.group(0, 0, 1080, 1200, false,
+                ScreenDecision.Node.edit("hello", "", "", "text", 20, 1000, 880, 1140),
+                ScreenDecision.Node.button("Send", 900, 1000, 1080, 1140));
+        ScreenDecision.Screen kb = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                send, row, 900, 1000, 1080, 1140, 1200, false, true, "com.whatsapp");
+        assertTrue(kb.composerSend);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, kb));
+
+        ScreenDecision.Node hindi = ScreenDecision.Node.group(0, 0, 1080, 1200, false,
+                ScreenDecision.Node.edit("नमस्ते", "", "", "text", 20, 1000, 880, 1140),
+                ScreenDecision.Node.button("भेजें", 900, 1000, 1080, 1140));
+        ScreenDecision.Screen hi = ScreenDecision.fromTree("आशा", null, null, false, false, false,
+                ScreenDecision.control("भेजें", "send", "button", false, false, false), hindi,
+                900, 1000, 1080, 1140, 1200, false, true, "org.telegram.messenger");
+        assertTrue(hi.composerSend);
+        ScreenDecision.Node tamil = ScreenDecision.Node.group(0, 0, 1080, 1200, false,
+                ScreenDecision.Node.edit("வணக்கம்", "", "", "text", 20, 1000, 880, 1140),
+                ScreenDecision.Node.button("அனுப்பு", 900, 1000, 1080, 1140));
+        ScreenDecision.Screen ta = ScreenDecision.fromTree("ஆஷா", null, null, false, false, false,
+                ScreenDecision.control("அனுப்பு", "send", "button", false, false, false), tamil,
+                900, 1000, 1080, 1140, 1200, false, true, "org.telegram.messenger");
+        assertTrue(ta.composerSend);
+    }
+
+    @Test
     public void unnamedAmountBoxAndNoteBoxNeverMakeSendAComposer() {
         ScreenDecision.Control send = sendCtl();
         ScreenDecision.Node unnamed = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,

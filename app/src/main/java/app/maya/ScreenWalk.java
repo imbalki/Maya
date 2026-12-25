@@ -215,6 +215,19 @@ final class ScreenWalk {
         return false;
     }
 
+    /** Top of a bottom-sitting keyboard, else 0. */
+    static int imeTop(List<Win> windows, int screenH) {
+        if (windows == null) return 0;
+        int top = 0;
+        for (int i = 0; i < windows.size(); i++) {
+            Win w = windows.get(i);
+            if (w == null) continue;
+            int t = ScreenDecision.keyboardTop(w.type, w.t, w.b, screenH);
+            if (t > 0 && (top == 0 || t < top)) top = t;
+        }
+        return top;
+    }
+
     static Walk collect(List<Win> windows, N around, int screenW, int screenH, long deadlineNs) {
         Walk w = new Walk();
         w.deadlineNs = deadlineNs;
@@ -229,6 +242,7 @@ final class ScreenWalk {
             w.partMissing = true;
             return w;
         }
+        int usableH = ScreenDecision.usableScreenH(screenH, imeTop(windows, screenH));
         for (int i = 0; i < windows.size(); i++) {
             if (overtime(w)) break;
             Win win = windows.get(i);
@@ -241,7 +255,7 @@ final class ScreenWalk {
             }
             if (isMaya(win.root)) continue;
             int before = w.snippets.size();
-            collectSnippets(win.root, w, 0, ScreenDecision.BAND_DIALOG, around, screenH, false);
+            collectSnippets(win.root, w, 0, ScreenDecision.BAND_DIALOG, around, usableH, false);
             if (w.snippets.size() == before) w.partMissing = true;
         }
         boolean sawApp = false;
@@ -255,7 +269,7 @@ final class ScreenWalk {
             }
             if (isMaya(win.root)) continue;
             sawApp = true;
-            collectSnippets(win.root, w, 0, -2, around, screenH, false);
+            collectSnippets(win.root, w, 0, -2, around, usableH, false);
         }
         if (!overtime(w)) {
             for (int i = 0; i < windows.size(); i++) {
@@ -263,7 +277,7 @@ final class ScreenWalk {
                 Win win = windows.get(i);
                 if (win == null || win.type != ScreenDecision.WIN_APPLICATION) continue;
                 if (win.root == null || isMaya(win.root)) continue;
-                collectSnippets(win.root, w, 0, -3, around, screenH, false);
+                collectSnippets(win.root, w, 0, -3, around, usableH, false);
             }
         }
         if (!sawApp && !w.partMissing) w.partMissing = true;
@@ -369,8 +383,9 @@ final class ScreenWalk {
         if (!lw.isEmpty()) labels.add(lw);
         ScreenDecision.Control ctl = ScreenDecision.control(labels, hit.viewId(), false, false, false);
         boolean mail = ScreenDecision.hasMailFields(w.edits);
+        int usableH = ScreenDecision.usableScreenH(screenH, imeTop(windows, screenH));
         ScreenDecision.Scene scene = ScreenDecision.sceneOf(ctl, hit.l(), hit.t(), hit.r(), hit.b(),
-                w.edits, container, containerOk, mail, messaging, screenH);
+                w.edits, container, containerOk, mail, messaging, usableH);
         ScreenDecision.Screen scr = ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
                 w.partMissing || w.overtime, -1L, browser, messaging, pkg, scene);
         ScreenDecision.Outcome out = ScreenDecision.decide(ctl, scr);
