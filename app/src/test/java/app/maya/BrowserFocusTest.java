@@ -71,6 +71,8 @@ public class BrowserFocusTest {
                 body.contains("form,section,article"));
         assertTrue("around climbs to local UI, never the article",
                 body.contains("aroundRoot") || body.contains("pageLikeAround"));
+        assertTrue("a whole-page form is not the control's own area",
+                body.contains("!pageLikeAround(form)"));
         assertTrue("input types are recorded", body.contains("edits"));
         assertTrue("adverts split camelCase", body.contains("([a-z])([A-Z])"));
         assertTrue("adverts split at non-letters", body.contains("[^a-z]"));

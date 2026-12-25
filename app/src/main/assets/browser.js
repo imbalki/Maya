@@ -559,7 +559,7 @@
     function aroundRoot(el) {
       if (!el) return null;
       var form = el.closest && el.closest('form');
-      if (form && form !== document.body && form !== document.documentElement) return form;
+      if (form && form !== document.body && form !== document.documentElement && !pageLikeAround(form)) return form;
       var skip = aroundSkip(el);
       for (var n = el.parentElement; n; n = n.parentElement) {
         if (pageLikeAround(n)) continue;
