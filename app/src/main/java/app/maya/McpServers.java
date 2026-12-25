@@ -10,6 +10,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -390,7 +392,7 @@ final class McpServers {
     }
 
     private static String serversJson() throws Exception {
-        JSONStringer prefs = new JSONStringer();
+        JsonText prefs = new JsonText();
         prefs.array();
         for (S s : all()) {
             prefs.object();
@@ -405,7 +407,7 @@ final class McpServers {
     }
 
     private static String helperJson() throws Exception {
-        JSONStringer helper = new JSONStringer();
+        JsonText helper = new JsonText();
         helper.array();
         for (S s : all()) {
             if (!s.on) continue;
@@ -437,6 +439,57 @@ final class McpServers {
         }
         helper.endArray();
         return helper.toString();
+    }
+
+    /**
+     * Thin call wrapper over org.json's JSONStringer. Android's JSONStringer declares its
+     * builder methods returning JSONStringer, while the org.json jar used by JVM tests
+     * returns JSONWriter from the same methods, so a direct call fails at test runtime.
+     */
+    private static final class JsonText {
+        private final JSONStringer out = new JSONStringer();
+
+        JsonText array() throws Exception {
+            return call("array", null, null);
+        }
+
+        JsonText object() throws Exception {
+            return call("object", null, null);
+        }
+
+        JsonText endArray() throws Exception {
+            return call("endArray", null, null);
+        }
+
+        JsonText endObject() throws Exception {
+            return call("endObject", null, null);
+        }
+
+        JsonText key(String name) throws Exception {
+            return call("key", String.class, name);
+        }
+
+        JsonText value(Object value) throws Exception {
+            return call("value", Object.class, value);
+        }
+
+        private JsonText call(String name, Class<?> type, Object arg) throws Exception {
+            try {
+                Method m = type == null ? JSONStringer.class.getMethod(name)
+                        : JSONStringer.class.getMethod(name, type);
+                m.invoke(out, type == null ? new Object[0] : new Object[]{arg});
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof Exception) throw (Exception) cause;
+                throw e;
+            }
+            return this;
+        }
+
+        @Override
+        public String toString() {
+            return out.toString();
+        }
     }
 
     /**
