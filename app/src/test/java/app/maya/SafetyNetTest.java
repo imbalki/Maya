@@ -9,6 +9,7 @@ import java.nio.file.Paths;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -188,7 +189,7 @@ public class SafetyNetTest {
         assertEquals("Meet at 5", meet.quotedOnCard());
         assertEquals("Meet at 5", meet.boundText());
         assertEquals("Asha", meet.to);
-        assertNull(meet.cardSentence());
+        assertEquals(null, meet.cardSentence());
         assertTrue(meet.countsAsTyped());
         assertFalse(meet.search);
         assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, meet.search, false, false, true, false,
