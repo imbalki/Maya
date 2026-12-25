@@ -26,7 +26,19 @@ final class ContactNames {
     static final long LOOKUP_MS = 800L;
     private static final int MAX_ROWS = 2000;
     private static final ExecutorService LOOKUP = Executors.newSingleThreadExecutor();
-    private static final ThreadLocal<String> ASKED_RUN = new ThreadLocal<>();
+    private static final Object ASKED_LOCK = new Object();
+    private static final int ASKED_MAX = 32;
+    private static final long ASKED_ANON_MS = 10 * 60 * 1000L;
+    private static final LinkedHashMap<String, Long> ASKED = new LinkedHashMap<String, Long>(ASKED_MAX, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Long> e) {
+            return size() > ASKED_MAX;
+        }
+    };
+    private static long askedAnonUntil;
+    private static long askedNowOverride = -1L;
+    private static final java.util.concurrent.atomic.AtomicBoolean CONTACTS_DIALOG =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     enum Access { GRANTED, DENIED, NOT_ASKED }
 
@@ -175,20 +187,72 @@ final class ContactNames {
         return Access.NOT_ASKED;
     }
 
-    static boolean askedThisTask() {
+    static long askedNow() {
+        return askedNowOverride >= 0 ? askedNowOverride : SystemClock.elapsedRealtime();
+    }
+
+    static void setAskedNowForTests(long nowMs) {
+        askedNowOverride = nowMs;
+    }
+
+    private static String askedKey() {
         String run = McpServer.CALLER_RUN.get();
-        String asked = ASKED_RUN.get();
-        if (run == null || asked == null) return asked != null && run == null;
-        return run.equals(asked);
+        if (run != null && !run.isEmpty()) return "r:" + run;
+        String chat = McpServer.CALLER_CHAT.get();
+        if (chat != null && !chat.isEmpty()) return "c:" + chat;
+        return null;
+    }
+
+    /** Shared across tool threads: CALLER_RUN, else CALLER_CHAT, else one slot that lasts ten minutes. */
+    static boolean askedThisTask() {
+        synchronized (ASKED_LOCK) {
+            pruneAsked();
+            String k = askedKey();
+            if (k != null) return ASKED.containsKey(k);
+            return askedNow() < askedAnonUntil;
+        }
     }
 
     static void markAskedThisTask() {
-        String run = McpServer.CALLER_RUN.get();
-        ASKED_RUN.set(run == null ? "" : run);
+        synchronized (ASKED_LOCK) {
+            pruneAsked();
+            String k = askedKey();
+            long now = askedNow();
+            if (k != null) ASKED.put(k, now);
+            else askedAnonUntil = now + ASKED_ANON_MS;
+        }
+    }
+
+    private static void pruneAsked() {
+        long now = askedNow();
+        if (askedAnonUntil != 0 && now >= askedAnonUntil) askedAnonUntil = 0;
     }
 
     static void clearAskedForTests() {
-        ASKED_RUN.remove();
+        synchronized (ASKED_LOCK) {
+            ASKED.clear();
+            askedAnonUntil = 0;
+            askedNowOverride = -1L;
+        }
+        CONTACTS_DIALOG.set(false);
+        McpServer.CALLER_RUN.remove();
+        McpServer.CALLER_CHAT.remove();
+    }
+
+    static void contactsDialogOpen(boolean open) {
+        CONTACTS_DIALOG.set(open);
+    }
+
+    static boolean contactsDialogOpen() {
+        return CONTACTS_DIALOG.get();
+    }
+
+    /**
+     * Android's contacts question ended without a result: the activity paused for the dialog and
+     * resumed still waiting, so return at once instead of waiting out the timeout.
+     */
+    static boolean contactsDialogDismissedOnResume(boolean contactsJob, boolean leftForDialog, boolean alreadyDone) {
+        return contactsJob && leftForDialog && !alreadyDone;
     }
 
     static Book emptyBook() {

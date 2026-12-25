@@ -24,25 +24,31 @@ public class PhoneToolActivity extends Activity {
 
     private static CompletableFuture<Object> pending;
     private boolean done;
+    private boolean contactsJob;
+    private boolean leftForDialog;
 
     /** Opens the screen for this job and waits for its result (null when it didn't come in time). One at a time. */
     static synchronized Object run(Context c, String job, String arg, int timeoutSeconds) throws InterruptedException {
         CompletableFuture<Object> f = new CompletableFuture<>();
         pending = f;
-        c.startActivity(new Intent(c, PhoneToolActivity.class).putExtra("job", job).putExtra("arg", arg)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        boolean contacts = CONTACTS_PERMISSION.equals(job);
+        if (contacts) ContactNames.contactsDialogOpen(true);
         try {
+            c.startActivity(new Intent(c, PhoneToolActivity.class).putExtra("job", job).putExtra("arg", arg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
             return f.get(timeoutSeconds, TimeUnit.SECONDS);
         } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
             return null;
         } finally {
             pending = null;
+            if (contacts) ContactNames.contactsDialogOpen(false);
         }
     }
 
     private void finish(Object result) {
         if (done) return;
         done = true;
+        if (contactsJob) ContactNames.contactsDialogOpen(false);
         CompletableFuture<Object> f = pending;
         if (f != null) f.complete(result);
         finish();
@@ -53,6 +59,8 @@ public class PhoneToolActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         String job = getIntent().getStringExtra("job");
+        contactsJob = CONTACTS_PERMISSION.equals(job);
+        if (contactsJob) ContactNames.contactsDialogOpen(true);
         if (state != null) return; // recreated: the first one already started its job
         if (PHOTO.equals(job)) {
             FilesProvider.captureFile(this).delete();
@@ -116,8 +124,25 @@ public class PhoneToolActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (contactsJob && !done) leftForDialog = true;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (ContactNames.contactsDialogDismissedOnResume(contactsJob, leftForDialog, done)) {
+            boolean granted = checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                    == PackageManager.PERMISSION_GRANTED;
+            finish(granted);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (contactsJob) ContactNames.contactsDialogOpen(false);
         if (!done && isFinishing()) {
             CompletableFuture<Object> f = pending;
             if (f != null) f.complete(null);

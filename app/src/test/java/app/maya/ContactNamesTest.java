@@ -240,6 +240,101 @@ public class ContactNamesTest {
     }
 
     @Test
+    public void twoRequestsOnTwoThreadsShareAskedWhenSameRun() throws Exception {
+        final CountDownLatch marked = new CountDownLatch(1);
+        final AtomicBoolean otherSaw = new AtomicBoolean(false);
+        Thread t1 = new Thread(() -> {
+            McpServer.CALLER_RUN.set("run-shared");
+            ContactNames.markAskedThisTask();
+            marked.countDown();
+        });
+        Thread t2 = new Thread(() -> {
+            try {
+                if (!marked.await(2, TimeUnit.SECONDS)) return;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            McpServer.CALLER_RUN.set("run-shared");
+            otherSaw.set(ContactNames.askedThisTask());
+        });
+        t1.start();
+        t2.start();
+        t1.join(3000);
+        t2.join(3000);
+        assertTrue(otherSaw.get());
+    }
+
+    @Test
+    public void twoRequestsOnTwoThreadsKeepAskedSeparateWhenRunsDiffer() throws Exception {
+        final CountDownLatch marked = new CountDownLatch(1);
+        final AtomicBoolean otherSaw = new AtomicBoolean(true);
+        Thread t1 = new Thread(() -> {
+            McpServer.CALLER_RUN.set("run-a");
+            ContactNames.markAskedThisTask();
+            marked.countDown();
+        });
+        Thread t2 = new Thread(() -> {
+            try {
+                if (!marked.await(2, TimeUnit.SECONDS)) return;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            McpServer.CALLER_RUN.set("run-b");
+            otherSaw.set(ContactNames.askedThisTask());
+        });
+        t1.start();
+        t2.start();
+        t1.join(3000);
+        t2.join(3000);
+        assertFalse(otherSaw.get());
+    }
+
+    @Test
+    public void askedKeyedByCallerRunElseChatElseTenMinutes() {
+        ContactNames.setAskedNowForTests(1_000L);
+        McpServer.CALLER_RUN.set("run-a");
+        McpServer.CALLER_CHAT.set("chat-1");
+        ContactNames.markAskedThisTask();
+        assertTrue(ContactNames.askedThisTask());
+        McpServer.CALLER_RUN.set("run-b");
+        assertFalse(ContactNames.askedThisTask());
+        McpServer.CALLER_RUN.remove();
+        assertFalse(ContactNames.askedThisTask());
+        ContactNames.markAskedThisTask();
+        assertTrue(ContactNames.askedThisTask());
+        McpServer.CALLER_CHAT.set("chat-2");
+        assertFalse(ContactNames.askedThisTask());
+        McpServer.CALLER_CHAT.remove();
+        assertFalse(ContactNames.askedThisTask());
+        ContactNames.markAskedThisTask();
+        assertTrue(ContactNames.askedThisTask());
+        ContactNames.setAskedNowForTests(1_000L + 10 * 60 * 1000L);
+        assertFalse(ContactNames.askedThisTask());
+    }
+
+    @Test
+    public void contactsDialogFlagClearsOnEndTimeoutAndDestroy() {
+        assertFalse(ContactNames.contactsDialogOpen());
+        ContactNames.contactsDialogOpen(true);
+        assertTrue(ContactNames.contactsDialogOpen());
+        ContactNames.contactsDialogOpen(false);
+        assertFalse(ContactNames.contactsDialogOpen());
+        ContactNames.contactsDialogOpen(true);
+        ContactNames.clearAskedForTests();
+        assertFalse(ContactNames.contactsDialogOpen());
+    }
+
+    @Test
+    public void dismissedContactsDialogReturnsAtOnce() {
+        assertTrue(ContactNames.contactsDialogDismissedOnResume(true, true, false));
+        assertFalse(ContactNames.contactsDialogDismissedOnResume(true, false, false));
+        assertFalse(ContactNames.contactsDialogDismissedOnResume(true, true, true));
+        assertFalse(ContactNames.contactsDialogDismissedOnResume(false, true, false));
+    }
+
+    @Test
     public void tapOnlyOpensContactsPermission() {
         assertTrue(ContactNames.tapOpensPermission(CardAnswer.Origin.TAP));
         for (CardAnswer.Origin o : CardAnswer.Origin.values()) {

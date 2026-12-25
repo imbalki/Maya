@@ -942,6 +942,8 @@ final class Tools {
         if (cmd.length() > 4000) {
             return "That command is too long (4,000 characters at most). Write a shorter command out plainly.";
         }
+        String permissionShell = ContactCard.refusePermissionShell(ContactNames.contactsDialogOpen(), cmd);
+        if (permissionShell != null) return permissionShell;
         String refused = SafetyMode.shellRefusal(cmd, BuildInfo.class.getPackage().getName());
         if (refused != null) return refused;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
@@ -2777,8 +2779,10 @@ final class Tools {
             return ownScreen("taps");
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
+        String pkg = target == null ? null : str(target.getPackageName());
+        String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogOpen(), pkg);
+        if (permissionRefuse != null) return permissionRefuse;
         if (target == null) return null;
-        String pkg = str(target.getPackageName());
         // Maya: calls only when asked; per-contact send cards; pay, delete and public posts always ask
         String gate = mayaGate(target, hit, pkg, false);
         if (gate != null && !gate.isEmpty()) return gate;
@@ -3056,6 +3060,9 @@ final class Tools {
         if (target == null)
             throw new IllegalStateException("No text field is focused. Tap the text field first, then type.");
         if (Guard.offLimits(svc, target)) return ownScreen("types in");
+        String permissionType = ContactCard.refusePermissionTouch(ContactNames.contactsDialogOpen(),
+                str(target.getPackageName()));
+        if (permissionType != null) return permissionType;
         // passwords, PINs and codes are the user's to type: Maya doesn't put one in for an agent, and so none ends up
         // in the steps kept of a run
         if (target.isPassword()) {
@@ -3363,6 +3370,8 @@ final class Tools {
             if (n == null || seen.contains(n)) continue;
             seen.add(n);
             String pkg = str(n.getPackageName());
+            String permissionSwipe = ContactCard.refusePermissionTouch(ContactNames.contactsDialogOpen(), pkg);
+            if (permissionSwipe != null) return permissionSwipe;
             List<String> labels = new ArrayList<>();
             collectControlLabels(labels, n);
             String viewId = n.getViewIdResourceName();
@@ -4176,6 +4185,8 @@ final class Tools {
      */
     private String mayaGate(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, boolean enter)
             throws InterruptedException {
+        String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogOpen(), pkg);
+        if (permissionRefuse != null) return permissionRefuse;
         List<String> labels = new ArrayList<>();
         if (!enter) {
             addLabels(labels, target);
@@ -4721,8 +4732,15 @@ final class Tools {
                 return svc.getString(R.string.maya_contact_allow_tap);
             }
             ContactNames.markAskedThisTask();
+            String draftBefore = ch == SendRules.Channel.CALL ? null : messageDraft();
             PhoneToolActivity.run(svc, PhoneToolActivity.CONTACTS_PERMISSION, null, 120);
-            return contactCard(ch, who, task, true);
+            String whoNow = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
+            if (whoNow == null) whoNow = who;
+            String draftNow = ch == SendRules.Channel.CALL ? null : messageDraft();
+            if (ContactCard.recipientOrDraftChanged(who, whoNow, draftBefore, draftNow)) {
+                return ContactCard.SCREEN_CHANGED;
+            }
+            return contactCard(ch, whoNow, task, true);
         }
         String choice = i < 0 || i >= SendRules.options(vague).size() ? null : SendRules.options(vague).get(i);
         if (SendRules.THIS_TIME.equals(choice)) return "";

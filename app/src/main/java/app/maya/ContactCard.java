@@ -85,12 +85,18 @@ final class ContactCard {
 
     static String refusePermissionTouch(boolean dialogOpen, String pkg) {
         if (!dialogOpen) return null;
-        return permissionUi(pkg) ? PERMISSION_TOUCH : null;
+        if (pkg == null || pkg.trim().isEmpty() || permissionUi(pkg)) return PERMISSION_TOUCH;
+        return null;
+    }
+
+    static String refusePermissionShell(boolean dialogOpen, String cmd) {
+        if (!dialogOpen) return null;
+        return shellWouldTap(cmd) ? PERMISSION_TOUCH : null;
     }
 
     static boolean shellWouldTap(String cmd) {
         if (cmd == null || cmd.trim().isEmpty()) return false;
-        return SafetyMode.shellRefusal(cmd, "app.maya") != null
-                && SafetyMode.shellRefusal(cmd, "app.maya").contains("cannot touch the screen");
+        String r = SafetyMode.shellRefusal(cmd, "app.maya");
+        return r != null && r.contains("cannot touch the screen");
     }
 }

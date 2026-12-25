@@ -59,4 +59,31 @@ public class ContactCardTest {
         assertTrue(blocked.contains("this contact"));
         assertFalse(blocked.contains("Anna Example"));
     }
+
+    @Test
+    public void refusePermissionTouchWhileContactsDialogOpen() {
+        assertNull(ContactCard.refusePermissionTouch(false, "com.google.android.permissioncontroller"));
+        assertEquals(ContactCard.PERMISSION_TOUCH,
+                ContactCard.refusePermissionTouch(true, "com.google.android.permissioncontroller"));
+        assertEquals(ContactCard.PERMISSION_TOUCH,
+                ContactCard.refusePermissionTouch(true, "com.android.packageinstaller"));
+        assertEquals(ContactCard.PERMISSION_TOUCH, ContactCard.refusePermissionTouch(true, null));
+        assertNull(ContactCard.refusePermissionTouch(true, "com.whatsapp"));
+        assertTrue(ContactCard.shellWouldTap("input tap 100 200"));
+        assertFalse(ContactCard.shellWouldTap("ls"));
+        assertEquals(ContactCard.PERMISSION_TOUCH,
+                ContactCard.refusePermissionShell(true, "input tap 100 200"));
+        assertNull(ContactCard.refusePermissionShell(false, "input tap 100 200"));
+        assertNull(ContactCard.refusePermissionShell(true, "ls"));
+    }
+
+    @Test
+    public void recipientOrDraftChangedAfterPermissionRefuses() {
+        assertFalse(ContactCard.recipientOrDraftChanged("Anna Example", "Anna Example", "Hi", "Hi"));
+        assertTrue(ContactCard.recipientOrDraftChanged("Anna Example", "Bob Example", "Hi", "Hi"));
+        assertTrue(ContactCard.recipientOrDraftChanged("Anna Example", "Anna Example", "Hi", "Bye"));
+        assertTrue(ContactCard.recipientOrDraftChanged("+91 555 010 1234", "Bob Example", "Hi", "Hi"));
+        assertFalse(ContactCard.recipientOrDraftChanged(null, null, null, null));
+        assertTrue(ContactCard.SCREEN_CHANGED.contains("chat or the draft changed"));
+    }
 }
