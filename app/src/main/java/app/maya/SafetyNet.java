@@ -52,6 +52,30 @@ final class SafetyNet {
         return userAsks || floorTarget || floorHit || (builtin && (riskyTarget || riskyHit));
     }
 
+    /**
+     * A chat's run rule may cover an ordinary send. It must not skip a card for a delete, a public
+     * post, a payment, an unseen surface, a command, a permission, an install, a Settings switch,
+     * or a button on the person's always-ask list.
+     * S8 must bind an approval to the exact action, app, receiver and text.
+     */
+    static boolean ruleMaySkip(MayaCards.Action action, boolean userAsks, boolean floor) {
+        if (userAsks || floor) return false;
+        if (action == MayaCards.Action.DELETE || action == MayaCards.Action.PUBLIC_POST
+                || action == MayaCards.Action.PAYMENT || action == MayaCards.Action.UNSEEN
+                || action == MayaCards.Action.COMMAND) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * A stored confirm never covers a later tap, send, reply or link. S8 must bind an approval to
+     * the exact action, app, receiver and text.
+     */
+    static boolean spendStoredApproval() {
+        return false;
+    }
+
     /** Ordinary web click: ask list or built-in risky words, unless the person allow-listed it. */
     static boolean browserOrdinaryAsk(boolean allowListed, boolean askListed, boolean builtin, boolean risky) {
         if (allowListed) return false;

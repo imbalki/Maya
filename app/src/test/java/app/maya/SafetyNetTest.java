@@ -90,6 +90,40 @@ public class SafetyNetTest {
     }
 
     @Test
+    public void storedConfirmNeverCoversALaterAction() throws Exception {
+        assertFalse("Bluetooth then Delete", SafetyNet.spendStoredApproval());
+        assertFalse("Send hi to Alice then hi to Bob", SafetyNet.spendStoredApproval());
+        String tools = toolsSource();
+        assertFalse("guardAction does not spend a stored confirm",
+                tools.contains("Guard.takeApproval"));
+        assertTrue("S8 bind comment in guardAction",
+                tools.contains("S8 must bind an approval to the exact action, app, receiver and text"));
+        String browser = browserSource();
+        assertFalse("approve does not spend a stored confirm",
+                browser.contains("Guard.takeApproval"));
+        assertTrue(browser.contains("S8 must bind an approval to the exact action, app, receiver and text"));
+        assertFalse("reply_notification does not spend a stored confirm",
+                tools.contains("takeApproval(true, text)"));
+        assertFalse("open_url in a rule run does not spend a stored confirm",
+                tools.contains("takeApproval(false, url)"));
+    }
+
+    @Test
+    public void runRuleDoesNotSkipDeletePostFloorOrAskList() {
+        assertTrue("ordinary send", SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, false, false));
+        assertTrue("mail send", SafetyNet.ruleMaySkip(MayaCards.Action.MAIL, false, false));
+        assertFalse("delete", SafetyNet.ruleMaySkip(MayaCards.Action.DELETE, false, false));
+        assertFalse("public post", SafetyNet.ruleMaySkip(MayaCards.Action.PUBLIC_POST, false, false));
+        assertFalse("permission/install/Settings floor",
+                SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, false, true));
+        assertFalse("person's always-ask list",
+                SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, true, false));
+        assertFalse("payment", SafetyNet.ruleMaySkip(MayaCards.Action.PAYMENT, false, false));
+        assertTrue("same-step card already approved stays silent",
+                !SafetyNet.stillAsk(true, true, true, true, true, true, true));
+    }
+
+    @Test
     public void toolsReallyCallsStillAskOnTapEnterAndSwipe() throws Exception {
         String src = toolsSource();
         assertTrue("guard uses SafetyNet.stillAsk", src.contains("SafetyNet.stillAsk"));
@@ -105,9 +139,12 @@ public class SafetyNetTest {
                 src.contains("Smart-mode reviewer and Buddy's longer questions stay out"));
         assertTrue("mayaGate uses chatAsk", src.contains("SafetyNet.chatAsk"));
         assertTrue("one-shot chat card", src.contains("chatOnceCard("));
+        assertTrue("guardAction uses spendStoredApproval", src.contains("SafetyNet.spendStoredApproval"));
+        assertTrue("oldNet uses ruleMaySkip", src.contains("SafetyNet.ruleMaySkip"));
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));
+        assertTrue("browser approve uses spendStoredApproval", browser.contains("SafetyNet.spendStoredApproval"));
     }
 
     private static String browserSource() throws Exception {

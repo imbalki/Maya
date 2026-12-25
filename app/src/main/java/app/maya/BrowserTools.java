@@ -576,7 +576,9 @@ final class BrowserTools {
         if (action == MayaCards.Action.UNSEEN) {
             return svc.askUnseenYourself(summary);
         }
-        if (!forceAsk && Guard.takeApproval(send)) {
+        // S8 must bind an approval to the exact action, app, receiver and text. A stored confirm
+        // is never spent here; every action that needs a card shows its own.
+        if (!forceAsk && SafetyNet.spendStoredApproval()) {
             MayaCards.takeNext();
             return null;
         }

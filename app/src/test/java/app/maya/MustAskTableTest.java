@@ -157,6 +157,25 @@ public class MustAskTableTest {
         askList("ask-list/browser-enter", false, true, true, true);
         askList("ask-list/already-approved-not-twice", true, true, true, true, true, true, true, false);
 
+        // ONE APPROVAL, ONE CARD: a stored confirm never covers the next action
+        assertFalse("pay/token/bluetooth-then-delete", SafetyNet.spendStoredApproval());
+        rows++;
+        assertFalse("message/token/alice-then-bob", SafetyNet.spendStoredApproval());
+        rows++;
+        assertFalse("delete/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.DELETE, false, false));
+        rows++;
+        assertFalse("post/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.PUBLIC_POST, false, false));
+        rows++;
+        assertFalse("permission/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.UNCLEAR, false, true));
+        rows++;
+        assertFalse("ask-list/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, true, false));
+        rows++;
+        assertTrue("message/byRule/ordinary-send", SafetyNet.ruleMaySkip(MayaCards.Action.MESSAGE, false, false));
+        rows++;
+        assertTrue("same-step already approved is silent",
+                !SafetyNet.stillAsk(true, true, true, true, true, true, true));
+        rows++;
+
         // do_steps / saved routine: last phone step cannot run here; Tools.step replays tap/swipe/enter
         String tools = toolsSource();
         assertTrue("do_steps uses step()", tools.contains("private boolean step("));
