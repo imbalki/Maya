@@ -110,22 +110,40 @@ public class E2FlowTest {
         }
     }
 
-    private static final class PendingRecord {
-        String text;
-        List<String> files;
-        List<String> linux;
-        boolean resuming;
-        boolean failed;
-        String error;
+    /**
+     * The chat's own saved record of what a person sent that it has not accepted yet, oldest first: exactly what
+     * {@code Sessions.pendingSends} holds, saved and read through {@link FreeModels#encodeSavedSends} and
+     * {@link FreeModels#decodeSavedSends}.
+     */
+    private static final class SavedList {
+        final List<FreeModels.SavedSend> sends = new ArrayList<>();
 
-        PendingRecord(String text, List<String> files, List<String> linux,
-                      boolean resuming, boolean failed, String error) {
-            this.text = text;
-            this.files = new ArrayList<>(files);
-            this.linux = new ArrayList<>(linux);
-            this.resuming = resuming;
-            this.failed = failed;
-            this.error = error;
+        List<FreeModels.SavedSend> copy() {
+            return new ArrayList<>(sends);
+        }
+
+        /** What Sessions.toJson and fromJson do: the list as one small JSON list, read back. */
+        void savedAndRead() {
+            List<FreeModels.SavedSend> back = FreeModels.decodeSavedSends(FreeModels.encodeSavedSends(sends));
+            sends.clear();
+            sends.addAll(back);
+        }
+
+        /** What Sessions.fromJson does after a restart: nothing is sent by itself, every waiting entry is "not sent". */
+        void restarted() {
+            savedAndRead();
+            for (int i = 0; i < sends.size(); i++) {
+                FreeModels.SavedSend p = sends.get(i);
+                if (!p.notSent) sends.set(i, p.notSentWith(FreeModels.MSG_CHECK_RESTARTED));
+            }
+        }
+
+        FreeModels.SavedSend at(int i) {
+            return sends.get(i);
+        }
+
+        int size() {
+            return sends.size();
         }
     }
 
@@ -144,16 +162,19 @@ public class E2FlowTest {
         final Map<String, Boolean> sessionUserPicked = new HashMap<>();
         final Map<String, String> sessionModel = new HashMap<>();
         String agentDefault = "";
-        final Map<String, PendingRecord> pending = new HashMap<>();
+        final Map<String, SavedList> saved = new HashMap<>();
         final Map<String, Boolean> checking = new HashMap<>();
         final List<LaunchRecord> launches = new ArrayList<>();
         final List<String> userBubbles = new ArrayList<>();
         final List<String> notes = new ArrayList<>();
         final List<String> userErrors = new ArrayList<>();
         final List<String> nonUserErrors = new ArrayList<>();
+        final Map<String, String> gateFailures = new HashMap<>();
         final List<Integer> refreshTokens = new ArrayList<>();
         final List<FreeModels.SendGate.RefreshDone> refreshCallbacks = new ArrayList<>();
         final List<ScheduledTask> scheduledTasks = new ArrayList<>();
+        /** The order the gate's callbacks came in, to prove the check settles before its sends go. */
+        final List<String> order = new ArrayList<>();
         boolean lastOfferRetry;
         int saidCount;
 
@@ -165,6 +186,13 @@ public class E2FlowTest {
             sessionAuto.put("c1", false);
             sessionUserPicked.put("c1", false);
             sessionModel.put("c1", "");
+            saved.put("c1", new SavedList());
+        }
+
+        SavedList saved(String chatId) {
+            SavedList l = saved.get(chatId);
+            if (l == null) saved.put(chatId, l = new SavedList());
+            return l;
         }
 
         FreeModels.Selection resolve(String chatId) {
@@ -177,8 +205,10 @@ public class E2FlowTest {
             boolean userPicked = Boolean.TRUE.equals(sessionUserPicked.get(chatId));
             String effectiveUserModel = (!isAuto && userPicked) ? sessionModel.getOrDefault(chatId, "") : "";
             String effectiveDefault = isAuto ? "" : agentDefault;
+            // exactly as FreeModels.liveIds(Context): a failed list check untrusts the ids for every free decision
+            List<String> ids = FreeModels.liveListTrusted() ? liveIds : Collections.<String>emptyList();
             return FreeModels.resolveForOpenCode(effectiveUserModel, effectiveDefault, snapshot,
-                    liveIds, Collections.<String>emptySet(),
+                    ids, Collections.<String>emptySet(),
                     Collections.<String>emptySet(),
                     Collections.<String, Long>emptyMap(), now, false);
         }
@@ -188,17 +218,23 @@ public class E2FlowTest {
             return Boolean.TRUE.equals(sessionDev.get(chatId)) ? "1" : "0";
         }
 
+        /** The ordinary send path, as ChatHub.send takes it: null when the send was accepted, else why it was not. */
         String sendDirect(String chatId, FreeModels.SendGate.QueuedSend q) {
+            boolean hasFiles = !q.files.isEmpty() || !q.linux.isEmpty();
             if (Boolean.TRUE.equals(sessionRunning.get(chatId))) {
+                // the way a message takes today in a busy chat (ChatHub.send's replaying branch)
+                if (q.kind == FreeModels.SendGate.SenderKind.USER && !hasFiles) return null; // (a note)
+                if (q.kind == FreeModels.SendGate.SenderKind.MEMBER && !hasFiles) return null;
+                if (q.kind == FreeModels.SendGate.SenderKind.CARRY_ON) return null;
+                if (q.kind == FreeModels.SendGate.SenderKind.SCHEDULED) return "Maya is still working on this chat.";
+                if (hasFiles) return "Maya is still working: attachments can't go with it.";
                 return "Maya was busy with another message.";
             }
             FreeModels.Selection sel = resolve(chatId);
             if (!sel.allowed()) {
                 return sel.reason;
             }
-            if (!q.isUserSend() && !q.bubbleAlreadyShown) {
-                // Non-user sends do not increment user said count.
-            } else if (!q.bubbleAlreadyShown) {
+            if (q.isUserSend() && !q.bubbleAlreadyShown) {
                 userBubbles.add(q.text);
                 saidCount++;
             }
@@ -222,15 +258,15 @@ public class E2FlowTest {
                     }
 
                     @Override
-                    public void saveUserPending(String chatId, String text, List<String> files,
-                                                List<String> linux, boolean resuming,
-                                                boolean failed, String error) {
-                        pending.put(chatId, new PendingRecord(text, files, linux, resuming, failed, error));
+                    public List<FreeModels.SavedSend> savedSends(String chatId) {
+                        return saved(chatId).copy();
                     }
 
                     @Override
-                    public void clearUserPending(String chatId) {
-                        pending.remove(chatId);
+                    public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
+                        SavedList l = saved(chatId);
+                        l.sends.clear();
+                        if (sends != null) l.sends.addAll(sends);
                     }
                 },
                 (chatId, token, onDone) -> {
@@ -257,19 +293,28 @@ public class E2FlowTest {
                     }
 
                     @Override
-                    public void onCheckStateChanged(String chatId, boolean isChecking, String status) {
-                        checking.put(chatId, isChecking);
-                        if (isChecking) notes.add(status);
+                    public void onChecking(String chatId, String status) {
+                        checking.put(chatId, true);
+                        notes.add(status);
+                        order.add("checking");
+                    }
+
+                    @Override
+                    public void onCheckSettled(String chatId) {
+                        checking.put(chatId, false);
+                        order.add("settled");
                     }
 
                     @Override
                     public void onQueuedUserBubble(String chatId, FreeModels.SendGate.QueuedSend item) {
                         userBubbles.add(item.text);
                         saidCount++;
+                        order.add("bubble");
                     }
 
                     @Override
                     public String replayOne(String chatId, FreeModels.SendGate.QueuedSend item) {
+                        order.add("replay:" + item.kind);
                         return sendDirect(chatId, item);
                     }
 
@@ -278,12 +323,15 @@ public class E2FlowTest {
                                              String error, boolean offerRetry) {
                         userErrors.add(error);
                         lastOfferRetry = offerRetry;
+                        order.add("userFailed");
                     }
 
                     @Override
                     public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item,
                                                 String error) {
                         nonUserErrors.add(item.kind + ":" + error);
+                        gateFailures.put(item.kind.name(), error);
+                        order.add("ownerFailed:" + item.kind);
                     }
                 }
         );
@@ -376,7 +424,7 @@ public class E2FlowTest {
         env.gate.beginCheck("c1", rule);
         assertEquals(0, env.saidCount);
         assertTrue(env.userBubbles.isEmpty());
-        assertFalse(env.pending.containsKey("c1"));
+        assertEquals("a rule's send is not the person's: nothing of it is saved", 0, env.saved("c1").size());
 
         env.gate.enqueue("c1", user);
         assertEquals(2, env.gate.queuedCount("c1"));
@@ -391,17 +439,19 @@ public class E2FlowTest {
         assertEquals(FreeModels.SendGate.SenderKind.RULE, launchedRule.kind);
         assertEquals("rule", launchedRule.dev);
         assertTrue(launchedRule.linux.isEmpty());
-        assertTrue(env.pending.containsKey("c1"));
-        assertTrue(env.pending.get("c1").failed);
+        assertEquals(1, env.saved("c1").size());
+        FreeModels.SavedSend left = env.saved("c1").at(0);
+        assertTrue(left.notSent);
         assertTrue(env.lastOfferRetry);
-        assertEquals("Do shell work", env.pending.get("c1").text);
-        assertEquals(Collections.singletonList("/root/secret.txt"), env.pending.get("c1").linux);
+        assertEquals("Do shell work", left.text);
+        assertEquals(Collections.singletonList("/root/secret.txt"), left.linux);
     }
 
     // ------------------------------------------------------------------ Two messages, Linux files, late notes
 
+    /** This test stated the old merging (two user sends became one). It now states the new rule: never merge. */
     @Test
-    public void twoUserMessagesWithLinuxFilesMergeOnceAndSendWithoutSecondRefresh() {
+    public void twoUserMessagesWithLinuxFilesNeverMergeAndEachStaysWhole() {
         FakeSendEnv env = new FakeSendEnv();
         FreeModels.SendGate.QueuedSend m1 = new FreeModels.SendGate.QueuedSend(
                 FreeModels.SendGate.SenderKind.USER, "First line", "First line\n\nFiles in Linux tools:\n/a.txt",
@@ -415,20 +465,36 @@ public class E2FlowTest {
         env.gate.beginCheck("c1", m1);
         env.gate.enqueue("c1", m2);
         assertEquals(1, env.refreshTokens.size());
-        assertEquals(1, env.gate.queuedCount("c1"));
-        assertEquals("First line\nSecond line", env.pending.get("c1").text);
-        assertEquals(Arrays.asList("/img1.png", "/img2.png"), env.pending.get("c1").files);
-        assertEquals(Arrays.asList("/a.txt", "/b.txt"), env.pending.get("c1").linux);
+        assertEquals("no two sends are ever merged", 2, env.gate.queuedCount("c1"));
+        // the whole list, each send whole, is in the chat's own saved record
+        assertEquals(2, env.saved("c1").size());
+        assertEquals("First line", env.saved("c1").at(0).text);
+        assertEquals("First line\n\nFiles in Linux tools:\n/a.txt", env.saved("c1").at(0).prompt);
+        assertEquals(Collections.singletonList("/img1.png"), env.saved("c1").at(0).files);
+        assertEquals(Collections.singletonList("/a.txt"), env.saved("c1").at(0).linux);
+        assertEquals("Second line", env.saved("c1").at(1).text);
+        assertNull(env.saved("c1").at(1).prompt);
+        assertEquals(Collections.singletonList("/b.txt"), env.saved("c1").at(1).linux);
 
         env.becomeFresh();
         env.completeLastRefresh(true, true);
+        // the first starts the chat; the second takes the way a message takes in a busy chat, which refuses its
+        // attachments: it stays saved as not sent with the reason, never lost
         assertEquals(1, env.launches.size());
         LaunchRecord lr = env.launches.get(0);
-        assertEquals("First line\nSecond line", lr.text);
-        assertNull("Merged send clears prompt so send(text,files,linux) rebuilds paths", lr.prompt);
-        assertEquals(Arrays.asList("/a.txt", "/b.txt"), lr.linux);
+        assertEquals("First line", lr.text);
+        assertEquals("First line\n\nFiles in Linux tools:\n/a.txt", lr.prompt);
+        assertEquals(Collections.singletonList("/a.txt"), lr.linux);
         assertEquals(DEEPSEEK, lr.model);
-        assertFalse(env.pending.containsKey("c1"));
+        assertEquals(1, env.saved("c1").size());
+        FreeModels.SavedSend left = env.saved("c1").at(0);
+        assertEquals("Second line", left.text);
+        assertEquals(Collections.singletonList("/b.txt"), left.linux);
+        assertTrue(left.notSent);
+        assertFalse(left.reason.isEmpty());
+        // one bubble per send: the replay never shows a second one
+        assertEquals(Arrays.asList("First line", "Second line"), env.userBubbles);
+        assertEquals(2, env.saidCount);
     }
 
     @Test
@@ -462,7 +528,7 @@ public class E2FlowTest {
         assertEquals(1, env.launches.size());
         assertEquals("claude", env.launches.get(0).backend);
         assertEquals("claude-sonnet-4-5", env.launches.get(0).model);
-        assertFalse(env.pending.containsKey("c1"));
+        assertEquals("accepted: it leaves the chat's saved list", 0, env.saved("c1").size());
     }
 
     @Test
@@ -474,7 +540,7 @@ public class E2FlowTest {
                 null, null, false, false, false, false, false, null, null, true, false));
         assertTrue(stopEnv.gate.stop("c1"));
         assertTrue(stopEnv.scheduledTasks.get(0).cancelled);
-        assertTrue(stopEnv.pending.get("c1").failed);
+        assertTrue(stopEnv.saved("c1").at(0).notSent);
         assertTrue(stopEnv.lastOfferRetry);
         stopEnv.becomeFresh();
         stopEnv.completeLastRefresh(true, true);
@@ -501,9 +567,10 @@ public class E2FlowTest {
         assertEquals(FreeModels.CHECK_TIMEOUT_MS, hangEnv.scheduledTasks.get(0).delayMs);
         hangEnv.scheduledTasks.get(0).task.run();
         assertFalse(hangEnv.gate.isChecking("c1"));
-        assertTrue(hangEnv.pending.get("c1").failed);
-        assertEquals(FreeModels.MSG_CHECK_TIMEOUT, hangEnv.pending.get("c1").error);
-        assertEquals(Collections.singletonList("/x.log"), hangEnv.pending.get("c1").linux);
+        FreeModels.SavedSend stuck = hangEnv.saved("c1").at(0);
+        assertTrue(stuck.notSent);
+        assertEquals(FreeModels.MSG_CHECK_TIMEOUT, stuck.reason);
+        assertEquals(Collections.singletonList("/x.log"), stuck.linux);
         // Late callback after timeout must do nothing.
         hangEnv.becomeFresh();
         hangEnv.completeLastRefresh(true, true);
@@ -521,19 +588,17 @@ public class E2FlowTest {
         // opencode models failed or returned empty -> must NOT launch stale model!
         staleEnv.completeLastRefresh(false, true);
         assertTrue(staleEnv.launches.isEmpty());
-        assertTrue(staleEnv.pending.get("c1").failed);
+        assertTrue(staleEnv.saved("c1").at(0).notSent);
         assertTrue(staleEnv.lastOfferRetry);
 
-        // Retry with the exact same saved message adds NO duplicate bubble and succeeds when fresh.
+        // "Try again" sends exactly what the chat still holds, with NO duplicate bubble, and succeeds when fresh.
         int bubblesBefore = staleEnv.userBubbles.size();
-        staleEnv.gate.retry("c1", new FreeModels.SendGate.QueuedSend(
-                FreeModels.SendGate.SenderKind.USER, staleEnv.pending.get("c1").text, null,
-                staleEnv.pending.get("c1").files, staleEnv.pending.get("c1").linux,
-                false, false, false, false, false, null, null, true, true));
+        assertTrue(staleEnv.gate.retry("c1") > 0);
         assertEquals(bubblesBefore, staleEnv.userBubbles.size());
         staleEnv.completeLastRefresh(true, true);
         assertEquals(1, staleEnv.launches.size());
         assertEquals(DEEPSEEK, staleEnv.launches.get(0).model);
+        assertEquals(0, staleEnv.saved("c1").size());
 
         // Failed catalogue refresh (catOk=false) also refuses to launch stale cached catalogue.
         FakeSendEnv catFailEnv = new FakeSendEnv();
@@ -543,7 +608,7 @@ public class E2FlowTest {
                 null, null, false, false, false, false, false, null, null, true, false));
         catFailEnv.completeLastRefresh(true, false);
         assertTrue(catFailEnv.launches.isEmpty());
-        assertTrue(catFailEnv.pending.get("c1").failed);
+        assertTrue(catFailEnv.saved("c1").at(0).notSent);
 
         // User's own explicitly picked model still sends even if free list refresh failed.
         FakeSendEnv ownEnv = new FakeSendEnv();
@@ -555,6 +620,161 @@ public class E2FlowTest {
         ownEnv.completeLastRefresh(false, false);
         assertEquals(1, ownEnv.launches.size());
         assertEquals("anthropic/claude-sonnet-4-5", ownEnv.launches.get(0).model);
+    }
+
+    // ------------------------------------------------------------------ review-final findings 2, 3, 4
+
+    private static FreeModels.SendGate.QueuedSend user(String text, String prompt, List<String> linux) {
+        return new FreeModels.SendGate.QueuedSend(FreeModels.SendGate.SenderKind.USER, text, prompt,
+                null, linux, false, false, false, false, false, null, null, true, false);
+    }
+
+    private static FreeModels.SendGate.QueuedSend continueSend(String text, String prompt) {
+        return new FreeModels.SendGate.QueuedSend(FreeModels.SendGate.SenderKind.CONTINUE, text, prompt,
+                null, null, false, false, false, true, false, null, null, true, false);
+    }
+
+    @Test
+    public void timeoutThenANewMessageThenTryAgainSendsWhatWaitedAndNothingResendsByItself() {
+        FakeSendEnv env = new FakeSendEnv();
+        env.gate.beginCheck("c1", user("First message", null, null));
+        // the watchdog fires: nothing sticks
+        assertEquals(FreeModels.CHECK_TIMEOUT_MS, env.scheduledTasks.get(0).delayMs);
+        env.scheduledTasks.get(0).task.run();
+        assertFalse(env.gate.isChecking("c1"));
+        assertEquals(1, env.saved("c1").size());
+        assertTrue(env.saved("c1").at(0).notSent);
+        assertEquals(FreeModels.MSG_CHECK_TIMEOUT, env.saved("c1").at(0).reason);
+
+        // a new message goes on its own: it never overwrites, clears or silently sends what waits
+        env.becomeFresh();
+        assertNull(env.sendDirect("c1", user("Second message", null, null)));
+        assertEquals(1, env.launches.size());
+        assertEquals(1, env.saved("c1").size());
+        assertEquals("First message", env.saved("c1").at(0).text);
+        assertTrue("Try again stays until it is sent", env.saved("c1").at(0).notSent);
+
+        // "Try again" sends exactly the one that waited, with no second bubble
+        int bubbles = env.userBubbles.size();
+        env.sessionRunning.put("c1", false); // (its run ended)
+        assertTrue(env.gate.retry("c1") > 0);
+        assertEquals(bubbles, env.userBubbles.size());
+        env.completeLastRefresh(true, true);
+        assertEquals(2, env.launches.size());
+        assertEquals("First message", env.launches.get(1).text);
+        assertEquals(0, env.saved("c1").size());
+    }
+
+    @Test
+    public void aRuleBetweenTwoMessagesSurvivesARestartAndTryAgainSendsBothWhole() {
+        FakeSendEnv env = new FakeSendEnv();
+        env.gate.beginCheck("c1", user("A", null, Collections.singletonList("/a.txt")));
+        env.gate.enqueue("c1", new FreeModels.SendGate.QueuedSend(
+                FreeModels.SendGate.SenderKind.RULE, "Rule line", "[MAYA_RULE] Check",
+                null, null, false, true, false, false, false, null, null, true, false));
+        env.gate.enqueue("c1", user("B", null, Collections.singletonList("/b.txt")));
+        assertEquals(3, env.gate.queuedCount("c1"));
+        assertEquals("only what a person sent is saved", 2, env.saved("c1").size());
+
+        // Android restarts while the check is going on: nothing is sent by itself
+        env.gate.deleted("c1");
+        env.saved("c1").restarted();
+        assertFalse(env.gate.isChecking("c1"));
+        assertTrue(env.launches.isEmpty());
+        assertEquals(2, env.saved("c1").size());
+        assertEquals("A", env.saved("c1").at(0).text);
+        assertEquals("B", env.saved("c1").at(1).text);
+        assertEquals(Collections.singletonList("/a.txt"), env.saved("c1").at(0).linux);
+        assertEquals(Collections.singletonList("/b.txt"), env.saved("c1").at(1).linux);
+        assertTrue(env.saved("c1").at(0).notSent);
+        assertTrue(env.saved("c1").at(1).notSent);
+        assertEquals(FreeModels.MSG_CHECK_RESTARTED, env.saved("c1").at(0).reason);
+
+        // "Try again": exactly these, in order, each whole, and no second bubble
+        int bubbles = env.userBubbles.size();
+        assertTrue(env.gate.retry("c1") > 0);
+        assertEquals(bubbles, env.userBubbles.size());
+        env.becomeFresh();
+        env.completeLastRefresh(true, true);
+        assertEquals(1, env.launches.size()); // A starts the chat; B's files can't go with a note
+        assertEquals("A", env.launches.get(0).text);
+        assertEquals(Collections.singletonList("/a.txt"), env.launches.get(0).linux);
+        assertEquals(1, env.saved("c1").size());
+        assertEquals("B", env.saved("c1").at(0).text);
+        assertEquals(Collections.singletonList("/b.txt"), env.saved("c1").at(0).linux);
+        assertTrue(env.saved("c1").at(0).notSent);
+    }
+
+    @Test
+    public void continueKeepsItsExactPromptAcrossAFailedCheckAndARestart() {
+        // an ordinary interruption: Continue's own prompt is built before it reaches the gate
+        String ordinary = "(From Maya, not the user) Android closed Maya in the middle of your last task, and stopped "
+                + "you with it. Check what is already done, then carry on from where you stopped.";
+        FakeSendEnv env = new FakeSendEnv();
+        env.gate.beginCheck("c1", continueSend("Continue", ordinary));
+        env.completeLastRefresh(false, false); // the check fails
+        assertTrue(env.launches.isEmpty());
+        assertEquals(1, env.saved("c1").size());
+        FreeModels.SavedSend saved = env.saved("c1").at(0);
+        assertEquals(FreeModels.SendGate.SenderKind.CONTINUE, saved.kind);
+        assertTrue(saved.resuming);
+        assertEquals(ordinary, saved.prompt);
+        assertTrue(saved.notSent);
+
+        // the app restarts: the exact prompt is still there, and nothing is sent by itself
+        env.saved("c1").restarted();
+        assertEquals(ordinary, env.saved("c1").at(0).prompt);
+        assertEquals(FreeModels.SendGate.SenderKind.CONTINUE, env.saved("c1").at(0).kind);
+        assertTrue(env.saved("c1").at(0).resuming);
+
+        // "Try again" sends that very Continue, with its instructions
+        int bubbles = env.userBubbles.size();
+        assertTrue(env.gate.retry("c1") > 0);
+        assertEquals(bubbles, env.userBubbles.size());
+        env.becomeFresh();
+        env.completeLastRefresh(true, true);
+        assertEquals(1, env.launches.size());
+        LaunchRecord lr = env.launches.get(0);
+        assertEquals(FreeModels.SendGate.SenderKind.CONTINUE, lr.kind);
+        assertTrue(lr.resuming);
+        assertEquals(ordinary, lr.prompt);
+        assertEquals(0, env.saved("c1").size());
+
+        // STOP_AFTER_ACTION: the same, with the continuation's own prompt
+        FakeSendEnv stop = new FakeSendEnv();
+        String stopPrompt = FreeModels.buildPromptWithContinuation(
+                new FreeModels.ContinuationRecord(DEEPSEEK, "- Sent a message", "Share the photo"), true, "ignored");
+        stop.gate.beginCheck("c1", continueSend("Continue", stopPrompt));
+        stop.completeLastRefresh(false, false);
+        stop.saved("c1").restarted();
+        assertEquals(stopPrompt, stop.saved("c1").at(0).prompt);
+        assertTrue(stop.gate.retry("c1") > 0);
+        stop.becomeFresh();
+        stop.completeLastRefresh(true, true);
+        assertEquals(1, stop.launches.size());
+        assertEquals(FreeModels.SendGate.SenderKind.CONTINUE, stop.launches.get(0).kind);
+        assertTrue(stop.launches.get(0).resuming);
+        assertEquals(stopPrompt, stop.launches.get(0).prompt);
+    }
+
+    @Test
+    public void aSkillMessageFollowedByASecondOneKeepsBothPromptsAndNeitherMerges() {
+        FakeSendEnv env = new FakeSendEnv();
+        String skillPrompt = "[Skill: summarise] Read the file and summarise it.\n\nSummarise the report";
+        env.gate.beginCheck("c1", user("Summarise the report", skillPrompt, null));
+        env.gate.enqueue("c1", user("And then email it", null, null));
+        assertEquals(2, env.gate.queuedCount("c1"));
+        env.becomeFresh();
+        env.completeLastRefresh(true, true);
+        // the first starts the run with its skill instructions; the second takes the busy chat's way (a note),
+        // and neither is merged into the other
+        assertEquals(1, env.launches.size());
+        assertEquals("Summarise the report", env.launches.get(0).text);
+        assertEquals(skillPrompt, env.launches.get(0).prompt);
+        assertEquals(0, env.saved("c1").size());
+        assertEquals(Arrays.asList("Summarise the report", "And then email it"), env.userBubbles);
+        assertEquals(Arrays.asList("replay:USER", "replay:USER"),
+                env.order.subList(env.order.indexOf("settled") + 1, env.order.size()));
     }
 
     // ------------------------------------------------------------------ Finding 2: fail-safe userPickedModel

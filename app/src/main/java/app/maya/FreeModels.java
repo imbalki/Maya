@@ -1565,6 +1565,12 @@ final class FreeModels {
             boolean isUserSend() {
                 return isPersonSend();
             }
+
+            /** The same send, its bubble already in the chat: the replay never shows it a second time. */
+            QueuedSend shown() {
+                return new QueuedSend(id, kind, text, prompt, files, linux, scheduled, rule, sendingOwn,
+                        resuming, quiet, sendingTo, sendingAlso, sendingToLeader, true);
+            }
         }
 
         interface Store {
@@ -1611,10 +1617,9 @@ final class FreeModels {
             Object timeoutHandle;
             boolean checking;
 
-            Entry(int token, QueuedSend first) {
+            Entry(int token) {
                 this.token = token;
                 this.checking = true;
-                if (first != null) this.queue.add(first);
             }
         }
 
@@ -1650,17 +1655,20 @@ final class FreeModels {
                 beginCheck(chatId, incoming);
                 return;
             }
-            e.queue.add(incoming);
-            held(chatId, incoming, false, "");
+            e.queue.add(held(chatId, incoming));
         }
 
-        /** What a person sent joins the chat's saved list whole (its bubble shows now, unless it is already there). */
-        private void held(String chatId, QueuedSend item, boolean notSent, String reason) {
-            if (!item.isPersonSend()) return;
+        /**
+         * What a person sent joins the chat's saved list whole, and its bubble shows now unless it is already there.
+         * Returns the send as the gate's list holds it: once its bubble is in the chat, the replay never adds a second.
+         */
+        private QueuedSend held(String chatId, QueuedSend item) {
+            if (!item.isPersonSend()) return item;
             if (!item.bubbleAlreadyShown) replay.onQueuedUserBubble(chatId, item);
             List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
-            all.add(SavedSend.of(item, notSent, reason));
+            all.add(SavedSend.of(item, false, ""));
             store.saveSends(chatId, all);
+            return item.shown();
         }
 
         /** Starts a fresh unthrottled check for {@code chatId} holding {@code first} at the head. */
@@ -1668,9 +1676,9 @@ final class FreeModels {
             if (chatId == null || first == null || !store.chatExists(chatId)) return -1;
             dropEntryLocked(chatId);
             final int token = nextToken++;
-            Entry e = new Entry(token, first);
+            Entry e = new Entry(token);
+            e.queue.add(held(chatId, first));
             entries.put(chatId, e);
-            held(chatId, first, false, "");
             return start(chatId, e, token);
         }
 
@@ -1685,7 +1693,7 @@ final class FreeModels {
             if (saved.isEmpty()) return -1;
             dropEntryLocked(chatId);
             final int token = nextToken++;
-            Entry e = new Entry(token, null);
+            Entry e = new Entry(token);
             for (SavedSend s : saved) e.queue.add(s.toQueued());
             entries.put(chatId, e);
             return start(chatId, e, token);
