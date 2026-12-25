@@ -356,10 +356,17 @@ final class ScreenWalk {
         if (!shouldRetry(w)) return w;
         if (stopped(stop)) return w;
         List<Win> again = src == null ? first : src.windows();
-        Walk w2 = collect(again, around, screenW, screenH, totalDeadlineNs, stop);
+        // On a busy phone asking for the windows alone can use up the time: the second read still gets its own share.
+        // (equal limits: the main thread, which must not wait)
+        long until = totalDeadlineNs > firstDeadlineNs && firstDeadlineNs > 0
+                ? Math.max(totalDeadlineNs, System.nanoTime() + SECOND_READ_NS) : totalDeadlineNs;
+        Walk w2 = collect(again, around, screenW, screenH, until, stop);
         w2.retried = true;
         return w2;
     }
+
+    /** The least time the second read gets, however long it took to be handed the windows. */
+    static final long SECOND_READ_NS = 700_000_000L;
 
     static boolean shouldRetry(Walk w) {
         if (w == null || !w.partMissing) return false;
@@ -520,11 +527,14 @@ final class ScreenWalk {
         if (!vertical && !"left".equals(dir) && !"right".equals(dir)) return null;
         int want = "down".equals(dir) ? DOWN : "up".equals(dir) ? UP : "left".equals(dir) ? LEFT : RIGHT;
         int back = "down".equals(dir) ? UP : "up".equals(dir) ? DOWN : "left".equals(dir) ? RIGHT : LEFT;
-        N ended = null;
+        N ended = null, fits = null;
+        boolean other = false; // something here scrolls in a way the command can't be trusted with
         int depth = 0;
         for (N n = start; n != null; n = n.parent()) {
             if (++depth > ScreenDecision.MAX_DEPTH + 20) return null;
             if (isMaya(n) || noScrollCommand(n.pkg()) || pickerLike(n)) return null;
+            if (webPage(n) && !n.scrollable() && n.scrolls() == 0) fits = n;
+            if (n.scrollable() && !passiveScroller(n)) other = true;
             if (!scrollsLikeAPage(n, vertical, screenW, screenH)) continue;
             if (!passiveScroller(n)) continue;
             List<String> own = nodeLabels(n);
@@ -532,7 +542,7 @@ final class ScreenWalk {
             // (a web page's own words are its title, not a button's)
             if (!webPage(n) && (SafetyMode.keptTap(own, n.pkg()) != null
                     || SendRules.callButton(n.pkg(), own, n.viewId()))) return null;
-            if (slideInside(n, vertical)) return null;
+            if (!vertical && slideInside(n)) return null;
             int can = n.scrolls();
             boolean named = (can & (DOWN | UP | LEFT | RIGHT)) != 0;
             if ((can & want) != 0) return new ScrollPlan(n, want, false);
@@ -542,10 +552,12 @@ final class ScreenWalk {
             }
             // Forward and backward do not say which way: only an up-and-down list, never a sideways one.
             if (!vertical || named || sidewaysList(n)) continue;
-            int plain = ahead ? FORWARD : BACKWARD, other = ahead ? BACKWARD : FORWARD;
+            int plain = ahead ? FORWARD : BACKWARD, opposite = ahead ? BACKWARD : FORWARD;
             if ((can & plain) != 0) return new ScrollPlan(n, plain, false);
-            if ((can & other) != 0 && ended == null) ended = n;
+            if ((can & opposite) != 0 && ended == null) ended = n;
         }
+        // a web page that fits on the screen has nowhere to go: nothing is sent and no finger moves
+        if (ended == null && vertical && !other) ended = fits;
         return ended == null ? null : new ScrollPlan(ended, 0, true);
     }
 
@@ -611,25 +623,20 @@ final class ScreenWalk {
     }
 
     /**
-     * "Slide to pay" and the like inside the scroller. Sideways also any slider, and a list too long or not ready to
-     * check counts as yes: a sideways list could be the slide itself. Up and down only the words count, in what can
-     * be read of the first 200 things.
+     * "Slide to pay" and the like, or any slider, inside a sideways scroller, which could be the slide itself. Too
+     * long or not ready to check counts as yes. (Up and down, the command only moves the page the slide sits on.)
      */
-    private static boolean slideInside(N root, boolean vertical) {
+    private static boolean slideInside(N root) {
         List<N> todo = new ArrayList<>();
         todo.add(root);
         for (int seen = 0; !todo.isEmpty(); seen++) {
-            if (seen >= 200) return !vertical;
             N n = todo.remove(todo.size() - 1);
-            if (SafetyMode.slideAction(nodeLabels(n)) || !vertical && isSliderLike(n)) return true;
+            if (SafetyMode.slideAction(nodeLabels(n)) || isSliderLike(n)) return true;
+            if (seen + todo.size() + n.childCount() >= 200) return true;
             for (int i = 0; i < n.childCount(); i++) {
-                if (seen + todo.size() >= 200) { // enough to look at; each one is a question to the app
-                    if (!vertical) return true;
-                    break;
-                }
                 N c = n.child(i);
-                if (c != null) todo.add(c);
-                else if (!vertical) return true;
+                if (c == null) return true;
+                todo.add(c);
             }
         }
         return false;

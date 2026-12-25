@@ -125,7 +125,7 @@ public class Q1SafetyTest {
                 ScreenWalk.Tree.group(40, 900, 1040, 1000, ScreenWalk.Tree.text("Slide to pay", 60, 910, 900, 990)))
                 .offers(every);
         assertNull("sideways, a slide-to-pay inside a scroller", ScreenWalk.scrollPlan(track, "right", W, H));
-        assertNull("up and down too: the person slides it", ScreenWalk.scrollPlan(track, "down", W, H));
+        assertPlan(track, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(track, "down", W, H));
         ScreenWalk.Tree player = ScreenWalk.Tree.list(0, 80, W, H, ScreenWalk.Tree.seekBar("Volume", 40, 900, 1040, 980))
                 .offers(every);
         win(player, "com.music");
@@ -222,6 +222,39 @@ public class Q1SafetyTest {
             win(list, "com.notes");
             assertPlan(list, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(list, "down", W, H));
         }
+    }
+
+    @Test
+    public void aPageWithSlideToPayScrollsAndOneThatFitsStaysPut() {
+        ScreenWalk.Tree slide = ScreenWalk.Tree.seekBar("Slide to pay", 40, 900, 1040, 1000);
+        ScreenWalk.Tree text = ScreenWalk.Tree.text("Colour 1", 40, 1200, 1000, 1240);
+        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, slide, text).offers(ALL_WAYS);
+        win(page, "com.android.chrome");
+        assertPlan(page, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(text, "down", W, H));
+        assertPlan(page, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(slide, "down", W, H));
+        ScreenWalk.Tree line = ScreenWalk.Tree.text("Colour 1", 40, 1200, 1000, 1240);
+        ScreenWalk.Tree small = ScreenWalk.Tree.webView(0, 80, W, H).add(line);
+        win(small, "com.android.chrome");
+        assertPlan(small, 0, true, ScreenWalk.scrollPlan(line, "down", W, H));
+        assertNull("sideways a page may have its own carousel", ScreenWalk.scrollPlan(line, "right", W, H));
+        ScreenWalk.Tree in = ScreenWalk.Tree.text("Row", 40, 600, 1000, 640);
+        ScreenWalk.Tree box = new ScreenWalk.Tree("", "", "", "", "", "android.view.View", 0, 500, W, 1300,
+                false, false, true, true, false).add(in).offers(ALL_WAYS);
+        ScreenWalk.Tree shell = ScreenWalk.Tree.webView(0, 80, W, H).add(box);
+        win(shell, "com.android.chrome");
+        assertNull("a list drawn by the page keeps the finger and its gate", ScreenWalk.scrollPlan(in, "down", W, H));
+    }
+
+    @Test
+    public void slowWindowsStillLeaveTimeForTheSecondRead() {
+        List<ScreenWalk.Win> page = Collections.singletonList(win(colourPage(), "com.android.chrome"));
+        long now = System.nanoTime();
+        ScreenWalk.Walk w = ScreenWalk.collectRetrying(() -> page, null, W, H, now - 2, now - 1, () -> false);
+        assertFalse("both limits had passed before the windows came", w.partMissing);
+        ScreenWalk.Walk main = ScreenWalk.collectRetrying(() -> page, null, W, H, now - 1, now - 1, () -> false);
+        assertTrue("the main thread never waits longer", main.partMissing);
+        ScreenWalk.Walk stopped = ScreenWalk.collectRetrying(() -> page, null, W, H, now - 2, now - 1, () -> true);
+        assertTrue("Stop still ends it", stopped.partMissing);
     }
 
     @Test
