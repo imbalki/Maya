@@ -4516,7 +4516,9 @@ final class Tools {
             MayaCards.next(MayaCards.of(kind, ch));
             final String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST
                     ? composerCardDraft(scr, target)
-                    : (kind != ApprovalRules.Kind.UNKNOWN ? null : enter ? fieldText(target) : focusedDraft());
+                    : (kind != ApprovalRules.Kind.UNKNOWN ? null : !enter ? focusedDraft()
+                    : SafetyNet.secretBox(descOf(target), viewId, hintOf(target),
+                    ScreenWalk.inputTypeName(target.getInputType())) ? null : fieldText(target));
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, askDraft) : in -> tapCard(l, in),
                     kind == ApprovalRules.Kind.PUBLIC_POST ? null : askDraft, false, false, true);

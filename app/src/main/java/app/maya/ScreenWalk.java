@@ -580,17 +580,30 @@ final class ScreenWalk {
     }
 
     private static boolean webPage(N n) {
-        return classLast(n.className()).equals("webview");
+        return "android.webkit.WebView".equals(n.className());
     }
 
-    /** Android's own lists and pages: all their scroll command does is move what they hold. */
+    /**
+     * Android's own lists and pages: all their scroll command does is move what they hold. By their full names: an
+     * app's own class that only ends the same way (com.shop.WebView) keeps the finger and its gate.
+     */
     private static boolean passiveScroller(N n) {
-        switch (classLast(n.className())) {
-            case "webview":
+        switch (n.className() == null ? "" : n.className()) {
+            case "android.webkit.WebView":
                 return true;
-            case "scrollview": case "nestedscrollview": case "horizontalscrollview": case "recyclerview":
-            case "listview": case "expandablelistview": case "gridview": case "abslistview":
-            case "viewpager": case "viewpager2":
+            case "android.widget.ScrollView":
+            case "android.widget.HorizontalScrollView":
+            case "android.widget.ListView":
+            case "android.widget.ExpandableListView":
+            case "android.widget.GridView":
+            case "android.widget.AbsListView":
+            case "androidx.core.widget.NestedScrollView":
+            case "androidx.recyclerview.widget.RecyclerView":
+            case "androidx.viewpager.widget.ViewPager":
+            case "androidx.viewpager2.widget.ViewPager2":
+            case "android.support.v4.widget.NestedScrollView":
+            case "android.support.v7.widget.RecyclerView":
+            case "android.support.v4.view.ViewPager":
                 return !n.clickable();
             default:
                 return false;

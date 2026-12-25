@@ -378,9 +378,10 @@ final class SafetyNet {
         if (kind.equals("search")) return false;
         String name = ((desc == null ? "" : desc) + " " + (hint == null ? "" : hint)).trim();
         if (ScreenDecision.namedMessage(viewId, name)) return true; // "Message about your card" too
-        // "To" and "Email" are a To box; "Write to Asha" is not
-        if (kind.equals("recipient")) return name.split("\\s+").length > 2;
-        return !neverPostField(kind);
+        // "Ask about your card" may be a chat: it asks, and the card doesn't show the words ({@link #secretBox})
+        if (kind.equals("password")) return true;
+        // "To", "Subject" or "Address" name the box; a sentence such as "Write to Asha" doesn't
+        return !neverPostField(kind) || name.split("\\s+").length > 2;
     }
 
     /**
@@ -396,6 +397,11 @@ final class SafetyNet {
         if (in.equals("search") || blob.contains("search")) return "search";
         if (in.equals("address") || blob.contains("address")) return "address";
         return ScreenDecision.editKind("", viewId, hint, inputType, desc);
+    }
+
+    /** The box is, or may be, for a password, PIN, OTP or card: what is in it is never shown on a card. */
+    static boolean secretBox(String desc, String viewId, String hint, String inputType) {
+        return "password".equals(postFieldKind(desc, viewId, hint, inputType));
     }
 
     /** Card line for {@link #cardDraft}: the words, or the cannot-read / cannot-tell sentence unquoted. */

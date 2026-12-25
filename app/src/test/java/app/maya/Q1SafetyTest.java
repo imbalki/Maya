@@ -193,7 +193,8 @@ public class Q1SafetyTest {
     @Test
     public void onlyAndroidsOwnListsTakeTheCommandAndNotOnesThatPayOrAccept() {
         int every = 63;
-        for (String cls : new String[]{"android.view.View", "com.shop.AcceptPad", "", "androidx.compose.ui.platform.ComposeView"}) {
+        for (String cls : new String[]{"com.shop.WebView", "com.shop.ScrollView", "com.shop.RecyclerView", "WebView",
+                "RecyclerView", "com.shop.widget.ListView", "android.view.View", "com.shop.AcceptPad", "", "androidx.compose.ui.platform.ComposeView"}) {
             ScreenWalk.Tree own = new ScreenWalk.Tree("Accept", "", "", "", "", cls, 0, 300, W, 1500,
                     true, false, true, true, false).offers(every);
             ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, own).offers(every);
@@ -240,6 +241,12 @@ public class Q1SafetyTest {
             assertTrue(typed, SafetyNet.enterMayPost(typed, "", "", "Write to Asha", "text"));
             assertTrue(typed, SafetyNet.enterMayPost(typed, "", "", "Message about your card", "text"));
         }
+        assertTrue("a support chat", SafetyNet.enterMayPost("where is it", "", "", "Ask about your card", "text"));
+        assertTrue("its words are not shown", SafetyNet.secretBox("", "", "Ask about your card", "text"));
+        assertFalse(SafetyNet.secretBox("", "", "Message", "text"));
+        assertTrue(SafetyNet.enterMayPost("flat 4", "", "", "Ask us about your address", "text"));
+        assertFalse(SafetyNet.enterMayPost("flat 4", "", "", "Address", "text"));
+        assertFalse(SafetyNet.enterMayPost("1234", "", "", "", "pin"));
         assertFalse("nothing typed, nothing to send", SafetyNet.enterMayPost("  ", "", "", "", ""));
         assertFalse(SafetyNet.enterMayPost(null, "", "", "", ""));
         assertFalse(SafetyNet.enterMayPost("trains", "", "", "Search", "text"));
