@@ -223,6 +223,42 @@ public class Q1SafetyTest {
         }
     }
 
+    /** Review of 874f7a0: a filled subject, receiver or number is part of what a button sends. */
+    @Test
+    public void aButtonSendsTheWholeFormSoEveryFilledBoxCounts() {
+        long soon = System.nanoTime() + 60_000_000_000L;
+        String[][] sent = {{"Hello", "Subject", "text"}, {"a@example", "To", "text"}, {"a@example", "", "email"},
+                {"5551234", "Phone", "phone"}, {"1234", "", "number"}, {"1234", "OTP", "pin"}, {"flat 4", "Address", "text"},
+                {"https://a.example", "Link", "uri"}, {"x", "", ""}, {"find it", "Message about your search", "text"}};
+        for (String[] f : sent) {
+            ScreenWalk.Tree page = ScreenWalk.Tree.webView(0, 80, W, H)
+                    .add(ScreenWalk.Tree.edit(f[0], "", f[1], f[2], 16, 800, 1040, 900));
+            assertTrue(f[1] + "/" + f[2], ScreenWalk.unsentWords(Collections.singletonList(win(page, "com.android.chrome")), soon));
+        }
+        String[][] not = {{"trains", "Search", "text"}, {"trains", "", "search"}, {"12 Jan", "", "datetime"}, {"", "Subject", "text"}};
+        for (String[] f : not) {
+            ScreenWalk.Tree page = ScreenWalk.Tree.webView(0, 80, W, H)
+                    .add(ScreenWalk.Tree.edit(f[0], "", f[1], f[2], 16, 800, 1040, 900));
+            assertFalse(f[1] + "/" + f[2], ScreenWalk.unsentWords(Collections.singletonList(win(page, "com.android.chrome")), soon));
+        }
+        ScreenWalk.Tree bar = ScreenWalk.Tree.group(0, 0, W, H, ScreenWalk.Tree.edit("notes.example",
+                "com.android.chrome:id/url_bar", "", "uri", 100, 90, 900, 160));
+        assertFalse("the browser's own address bar", ScreenWalk.unsentWords(
+                Collections.singletonList(win(bar, "com.android.chrome")), soon));
+    }
+
+    @Test
+    public void okAndSubmitDoNotSayWhatTheyDo() {
+        for (String s : new String[]{"OK", "ok", "Done", "Go", "Submit", "Confirm", "Continue", "Yes", "Done \u2713",
+                "\u0920\u0940\u0915 \u0939\u0948", "\u0b9a\u0bb0\u0bbf"}) {
+            assertTrue(s, ApprovalRules.vagueGo(s));
+            assertTrue(s, ApprovalRules.vagueGo(java.util.Arrays.asList("Row", s)));
+        }
+        for (String s : new String[]{null, "", "Next", "Back", "Cancel", "Search", "Add photo", "Done today", "Settings"}) {
+            assertFalse(String.valueOf(s), ApprovalRules.vagueGo(s));
+        }
+    }
+
     @Test
     public void aWebButtonWithNoNameUsesTheWordsAnywhereOnThePage() {
         SafetyNet.WebDraft none = SafetyNet.WebDraft.NONE;

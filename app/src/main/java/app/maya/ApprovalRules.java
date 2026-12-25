@@ -299,6 +299,22 @@ final class ApprovalRules {
         return true;
     }
 
+    private static final java.util.regex.Pattern VAGUE_GO = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:ok|okay|done|go|go ahead|submit|confirm|continue|proceed|yes|finish|complete|accept|agree|"
+                    + "ठीक है|हाँ|हां|हो गया|सबमिट करें|जमा करें|पुष्टि करें|जारी रखें|आगे बढ़ें|पूरा करें|स्वीकार करें|"
+                    + "சரி|ஆம்|முடிந்தது|சமர்ப்பி|சமர்ப்பிக்கவும்|உறுதி|உறுதிப்படுத்து|உறுதிப்படுத்தவும்|தொடரவும்|தொடர்|முடிக்க|ஏற்கிறேன்)[^\\p{L}]*$");
+
+    /** "OK", "Done", "Submit": words that don't say what the button does with what is written. */
+    static boolean vagueGo(String label) {
+        return label != null && VAGUE_GO.matcher(label.trim()).matches();
+    }
+
+    static boolean vagueGo(List<String> labels) {
+        if (labels == null) return false;
+        for (String l : labels) if (vagueGo(l)) return true;
+        return false;
+    }
+
     private static final java.util.regex.Pattern SENDING_ID = java.util.regex.Pattern.compile(
             "(?i)send|submit|post|publish|share|tweet|reply|comment|upload|done|confirm|next|(?:^|[_.:/-])go(?:$|[_.:/-])");
 

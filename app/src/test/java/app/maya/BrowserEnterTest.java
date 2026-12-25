@@ -531,6 +531,13 @@ public class BrowserEnterTest {
         String quiet = chromeJson("post-picture-empty.target.pic");
         assertTrue(BrowserTools.jsonFlag(quiet, "nameless"));
         assertEquals("empty, search and hidden boxes hold nothing to send", "0", BrowserTools.jsonRaw(quiet, "unsent").trim());
+        for (String name : new String[]{"post-picture-subject.target.pic", "post-picture-subject.target.ok"}) {
+            assertEquals(name, "1", BrowserTools.jsonRaw(chromeJson(name), "unsent").trim());
+        }
+        assertTrue(ApprovalRules.vagueGo(BrowserTools.jsonString(chromeJson("post-picture-subject.target.ok"), "label")));
+        assertEquals("a receiver and a number count, a password's letters are not passed on", "3",
+                BrowserTools.jsonRaw(chromeJson("post-picture-form.target.pic"), "unsent").trim());
+        assertFalse(chromeJson("post-picture-form.target.pic").contains("hunter2"));
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));

@@ -394,6 +394,19 @@ final class SafetyNet {
     }
 
     /**
+     * Could a button that doesn't say what it does send what is in this filled box? Unlike Enter, a button sends the
+     * whole form: a subject, a receiver, a number or a code counts too. Only a search box, a date and the browser's
+     * own address bar don't.
+     */
+    static boolean pressMaySend(String typed, String desc, String viewId, String hint, String inputType, boolean inWebPage) {
+        if (typed == null || typed.trim().isEmpty()) return false;
+        String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
+        if (in.equals("datetime") || (in.equals("uri") && !inWebPage)) return false;
+        if (ScreenDecision.namedMessage(viewId, (desc == null ? "" : desc) + " " + (hint == null ? "" : hint))) return true;
+        return !postFieldKind(desc, viewId, hint, inputType).equals("search");
+    }
+
+    /**
      * What kind of box this is, from its own name (id, hint, description) and input type. Never from what was
      * typed in it: a post about "my new address" is still a post.
      */

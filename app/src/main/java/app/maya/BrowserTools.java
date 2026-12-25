@@ -265,8 +265,10 @@ final class BrowserTools {
         SafetyNet.WebDraft web = webDraftOf(t);
         String draft = web.quotedOnCard();
         String to = web.to;
-        // a button with no name may send or post what is written, wherever it is on the page
-        boolean sendLike = (t.optBoolean("nameless") && t.optInt("unsent") > 0)
+        // a button with no name, or just "OK", may send or post what is written, wherever it is on the page
+        boolean sendLike = (t.optInt("unsent") > 0 && (t.optBoolean("nameless") || (ApprovalRules.vagueGo(label)
+                && ScreenDecision.decide(ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false),
+                page) != ScreenDecision.Outcome.NAV)))
                 || Guard.sendsText(label) || ScreenDecision.isSendLike(
                 ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false));
         boolean typed = web.countsAsTyped();
@@ -1027,7 +1029,7 @@ final class BrowserTools {
                 t.optBoolean("mail"),
                 t.optBoolean("focusedMultiline") || t.optBoolean("multiline"),
                 t.optBoolean("focusedMailField"));
-        return SafetyNet.namelessDraft(own, t.optBoolean("nameless"), t.optInt("unsent"), t.optString("unsentText", ""));
+        return SafetyNet.namelessDraft(own, t.optBoolean("nameless") || ApprovalRules.vagueGo(t.optString("label", "")), t.optInt("unsent"), t.optString("unsentText", ""));
     }
 
     static ScreenDecision.Bound boundFromFieldRead(FieldRead read, ScreenDecision.Screen page, String pageUrl,

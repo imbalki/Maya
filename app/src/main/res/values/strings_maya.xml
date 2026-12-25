@@ -39,6 +39,7 @@
     <string name="maya_contact_allow_tap">Please tap Allow contacts on Maya\'s card. Maya will not press it.</string>
     <string name="maya_contacts_while_using">Choose “While using the app” so Maya can keep working.</string>
     <string name="maya_nameless_card">This button has no name. It may send or post what is written.</string>
+    <string name="maya_vague_card">This button may send or post what is written.</string>
     <string name="maya_chat_card">Send this message?</string>
     <string name="maya_chat_card_to">Send this message to %1$s?</string>
     <string name="maya_contact_this_time">This time</string>

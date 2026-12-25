@@ -709,9 +709,10 @@
       if (/delete[-_]?account|close[-_]?account|deactivate|erase[-_]?account|unregister|account.*(?:delete|deactivat|clos|eras)|(?:delete|deactivat|clos|eras).*account/i.test(formBits)) del = true;
     }
     var m = messageFacts(el);
-    var words = unsentWords();
+    // (only a button that doesn't say what it does needs them: no name, or a short word such as "OK")
+    var noName = nameless(el), words = noName || label(el).length <= 24 ? unsentWords() : [];
     return {
-      nameless: nameless(el), unsent: words.length, unsentText: words.length === 1 ? words[0] : '',
+      nameless: noName, unsent: words.length, unsentText: words.length === 1 ? words[0] : '',
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
@@ -855,7 +856,8 @@
 
   function mayHoldAPost(n) {
     if (!shown(n) || !n.getClientRects().length) return false;
-    if (n.tagName === 'INPUT') return isTextComposerField(n);
+    // a button sends the whole form: a subject, a receiver, a number or a code counts too
+    if (n.tagName === 'INPUT' && !/^(|text|email|tel|number|url|password)$/.test((n.type || '').toLowerCase())) return false;
     var blob = fieldBlob(n);
     if (isNamedComposer(blob)) return true;
     return !(n.getAttribute('role') === 'searchbox' || /search/.test(blob) || (n.getAttribute('name') || '') === 'q');

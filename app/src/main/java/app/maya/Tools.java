@@ -2918,13 +2918,13 @@ final class Tools {
         return r == null ? "" : r;
     }
 
-    /** One-shot card for a button with no name while words wait on the screen: the words, no Always. */
-    private String namelessCard(String draft) throws InterruptedException {
+    /** One-shot card for a button with no name, or a vague one, while words wait on the screen: the words, no Always. */
+    private String namelessCard(String label, String draft) throws InterruptedException {
         MayaCards.next(MayaCards.Action.MESSAGE);
         final String shown = draft == null || draft.trim().isEmpty() ? SafetyNet.WebDraft.CANNOT_READ : draft;
         boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(shown) || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
-        final String line = svc.getString(R.string.maya_nameless_card);
-        String r = guardAction("Tap a button with no name", in -> status ? line + " " + shown : line,
+        final String line = svc.getString(label == null ? R.string.maya_nameless_card : R.string.maya_vague_card);
+        String r = guardAction(label == null ? "Tap a button with no name" : "Tap \u201c" + label + "\u201d", in -> status ? line + " " + shown : line,
                 status ? "" : shown, true, false, false);
         return r == null ? "" : r;
     }
@@ -4497,7 +4497,13 @@ final class Tools {
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
                 target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
-        if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(composerCardDraft(scr, target));
+        if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, composerCardDraft(scr, target));
+        // "OK" or "Submit" doesn't say either that it sends what is written
+        if (!enter && kind == ApprovalRules.Kind.OTHER && !SafetyNet.mayaApp(pkg) && ApprovalRules.vagueGo(labels)
+                && wordsWait()) {
+            String label = Guard.buttonLabel(target);
+            return namelessCard(label == null ? labels.get(0) : label, composerCardDraft(scr, target));
+        }
         // Enter in a filled box that nothing names as something else may send a chat message: it asks
         if (enter && kind == ApprovalRules.Kind.OTHER && !lookingUp && !SafetyNet.mayaApp(pkg)
                 && ch != SendRules.Channel.MAIL && SafetyNet.enterMayPost(fieldText(target), descOf(target), viewId,
@@ -4811,6 +4817,10 @@ final class Tools {
                 || (h != null && ScreenWalk.nameless(t) && ApprovalRules.harmlessId(target.getViewIdResourceName())))) {
             return false;
         }
+        return wordsWait();
+    }
+
+    private boolean wordsWait() {
         return ScreenWalk.unsentWords(wrapWindows(windows()), System.nanoTime() + ScreenDecision.READ_BUDGET_NS);
     }
 

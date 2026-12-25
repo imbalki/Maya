@@ -728,7 +728,7 @@ final class ScreenWalk {
     }
 
     /**
-     * Some box on the screen holds words that a button could send or post ({@link SafetyNet#enterMayPost}). Where
+     * Some box on the screen holds words that a button could send or post ({@link SafetyNet#pressMaySend}). Where
      * the box is doesn't matter: a Post button can be beside, below or far from it. A screen that can't be read to
      * the end may hold one too, so that is a yes.
      */
@@ -740,20 +740,24 @@ final class ScreenWalk {
             if (win.root == null) return true;
             if (isMaya(win.root)) continue;
             List<N> todo = new ArrayList<>();
+            List<Boolean> web = new ArrayList<>();
             todo.add(win.root);
+            web.add(false);
             while (!todo.isEmpty()) {
                 if (++seen > ScreenDecision.MAX_VISIT || System.nanoTime() - deadlineNs > 0) return true;
                 N n = todo.remove(todo.size() - 1);
+                boolean inPage = web.remove(web.size() - 1) || webPage(n);
                 if (!n.visible()) continue;
                 if (n.editable()) {
                     String t = n.words() == null ? "" : n.words().trim();
                     String hint = n.hint() == null ? "" : n.hint().trim();
-                    if (!t.equals(hint) && SafetyNet.enterMayPost(t, n.desc(), n.viewId(), hint, n.inputType())) return true;
+                    if (!t.equals(hint) && SafetyNet.pressMaySend(t, n.desc(), n.viewId(), hint, n.inputType(), inPage)) return true;
                 }
                 for (int i = 0; i < n.childCount(); i++) {
                     N c = n.child(i);
                     if (c == null) return true;
                     todo.add(c);
+                    web.add(inPage);
                 }
             }
         }

@@ -299,6 +299,8 @@ public class SafetyNetTest {
                 src.contains("if (payOut == ScreenDecision.Outcome.NAV && !nameless) return null;"));
         assertTrue("a button with no name asks before NAV or ordinary lets it go",
                 src.contains("if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard("));
+        assertTrue("OK or Submit asks while words wait", src.contains("&& ApprovalRules.vagueGo(labels)\n                && wordsWait())")
+                || src.contains("&& ApprovalRules.vagueGo(labels)\r\n                && wordsWait())"));
         assertTrue("ordinary GO continues to old net",
                 src.contains("return null; // ordinary: ask list, floor, risky words still run"));
         assertTrue("approved card is not asked twice", src.contains("return r == null ? \"\" : r;"));
@@ -314,7 +316,7 @@ public class SafetyNetTest {
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
         assertTrue("a web button with no name counts as Send while words wait",
-                browser.contains("(t.optBoolean(\"nameless\") && t.optInt(\"unsent\") > 0)"));
+                browser.contains("(t.optInt(\"unsent\") > 0 && (t.optBoolean(\"nameless\") || (ApprovalRules.vagueGo(label)"));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));
         assertFalse("browser approve does not spend a stored confirm",
                 browser.contains("SafetyNet.spendStoredApproval"));
