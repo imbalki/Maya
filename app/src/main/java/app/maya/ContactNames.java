@@ -43,9 +43,68 @@ final class ContactNames {
         }
     }
 
+    /** People from a contacts read, and whether that read finished. */
+    static final class Read {
+        final List<Person> people;
+        final boolean complete;
+
+        Read(List<Person> people, boolean complete) {
+            this.people = people == null ? Collections.<Person>emptyList() : people;
+            this.complete = complete;
+        }
+
+        static Read of(List<Person> people) {
+            return new Read(people, true);
+        }
+
+        static Read incomplete(List<Person> people) {
+            return new Read(people, false);
+        }
+
+        static Read failed() {
+            return new Read(Collections.<Person>emptyList(), false);
+        }
+    }
+
+    /** Title and contact numbers compared in full international form. */
+    interface NumberNorm {
+        String toE164(String raw, String region);
+    }
+
+    /** Already-international numbers only: no country and no '+' cannot resolve. */
+    static final NumberNorm PLUS_ONLY = (raw, region) -> plusE164(raw);
+
+    static String plusE164(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        if (!t.startsWith("+")) return null;
+        String d = t.replaceAll("[^0-9]", "");
+        if (d.length() < 8 || d.length() > 15) return null;
+        return "+" + d;
+    }
+
+    /** PhoneNumberUtils.formatNumberToE164 with this region, else a leading '+'. */
+    static NumberNorm e164(final String region) {
+        return (raw, ignored) -> {
+            if (raw == null) return null;
+            String t = raw.trim();
+            if (t.isEmpty()) return null;
+            try {
+                String formatted = android.telephony.PhoneNumberUtils.formatNumberToE164(t, region);
+                if (formatted != null && !formatted.isEmpty()) return formatted;
+            } catch (Throwable ignoredErr) {
+            }
+            return plusE164(t);
+        };
+    }
+
     /** The few fields the card needs. Tests inject a list; the phone reads ContactsContract. */
     interface Book {
         List<Person> people();
+
+        default boolean complete() {
+            return true;
+        }
     }
 
     static final class Verdict {
@@ -74,6 +133,26 @@ final class ContactNames {
         }
         if (context == null) return null;
         return displayedName;
+    }
+
+    /** SIM country, else network country, as a two-letter region for E164. */
+    static String regionOf(Context c) {
+        if (c == null) return null;
+        try {
+            android.telephony.TelephonyManager tm =
+                    (android.telephony.TelephonyManager) c.getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm == null) return null;
+            String sim = tm.getSimCountryIso();
+            if (sim != null && sim.trim().length() >= 2) {
+                return sim.trim().toUpperCase(java.util.Locale.US);
+            }
+            String net = tm.getNetworkCountryIso();
+            if (net != null && net.trim().length() >= 2) {
+                return net.trim().toUpperCase(java.util.Locale.US);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     static Access access(Context c) {
@@ -113,36 +192,66 @@ final class ContactNames {
         return () -> people == null ? Collections.<Person>emptyList() : people;
     }
 
-    /** Phone book: DISPLAY_NAME and numbers only. The card waits a short limit; empty on timeout or failure. */
+    static Book incompleteBook(final List<Person> people) {
+        return new Book() {
+            @Override
+            public List<Person> people() {
+                return people == null ? Collections.<Person>emptyList() : people;
+            }
+
+            @Override
+            public boolean complete() {
+                return false;
+            }
+        };
+    }
+
+    /** Phone book: DISPLAY_NAME and numbers only. The card waits a short limit. */
     static Book phoneBook(final Context c) {
-        return () -> readPhone(c);
+        return new Book() {
+            private Read last = Read.failed();
+
+            @Override
+            public List<Person> people() {
+                last = readPhone(c);
+                return last.people;
+            }
+
+            @Override
+            public boolean complete() {
+                return last.complete;
+            }
+        };
     }
 
     static List<Person> load(Context c, long timeoutMs) {
         if (c == null) return Collections.emptyList();
-        return peopleTimed(() -> readPhone(c), timeoutMs);
+        return peopleTimed(phoneBook(c), timeoutMs).people;
     }
 
-    private static List<Person> peopleTimed(Book book, long timeoutMs) {
-        if (book == null) return Collections.emptyList();
-        Future<List<Person>> f = LOOKUP.submit(() -> {
+    private static Read peopleTimed(Book book, long timeoutMs) {
+        if (book == null) return Read.failed();
+        Future<Read> f = LOOKUP.submit(() -> {
             List<Person> p = book.people();
-            return p == null ? Collections.<Person>emptyList() : p;
+            List<Person> list = p == null ? Collections.<Person>emptyList() : p;
+            return new Read(list, book.complete());
         });
         try {
-            List<Person> got = f.get(Math.max(1L, timeoutMs), TimeUnit.MILLISECONDS);
-            return got == null ? Collections.<Person>emptyList() : got;
+            Read got = f.get(Math.max(1L, timeoutMs), TimeUnit.MILLISECONDS);
+            return got == null ? Read.failed() : got;
         } catch (Exception e) {
             f.cancel(true);
-            return Collections.emptyList();
+            return Read.failed();
         }
     }
 
-    private static List<Person> readPhone(Context c) {
-        if (access(c) != Access.GRANTED) return Collections.emptyList();
+    private static Read readPhone(Context c) {
+        if (access(c) != Access.GRANTED) return Read.failed();
         Map<String, Person> byId = new LinkedHashMap<>();
         android.database.Cursor cur = null;
         long start = SystemClock.elapsedRealtime();
+        boolean timedOut = false;
+        boolean hitLimit = false;
         try {
             cur = c.getContentResolver().query(
                     ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -153,10 +262,17 @@ final class ContactNames {
                             ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER
                     },
                     null, null, null);
-            if (cur == null) return Collections.emptyList();
+            if (cur == null) return Read.failed();
             int rows = 0;
-            while (cur.moveToNext() && rows < MAX_ROWS) {
-                if (SystemClock.elapsedRealtime() - start > LOOKUP_MS) break;
+            while (cur.moveToNext()) {
+                if (SystemClock.elapsedRealtime() - start > LOOKUP_MS) {
+                    timedOut = true;
+                    break;
+                }
+                if (rows >= MAX_ROWS) {
+                    hitLimit = true;
+                    break;
+                }
                 rows++;
                 String id = cur.getString(0);
                 String name = cur.getString(1);
@@ -173,14 +289,15 @@ final class ContactNames {
                 else if (number != null && !number.isEmpty()) p.numbers.add(number);
             }
         } catch (Exception e) {
-            return Collections.emptyList();
+            return Read.failed();
         } finally {
             if (cur != null) try {
                 cur.close();
             } catch (Exception ignored) {
             }
         }
-        return new ArrayList<>(byId.values());
+        List<Person> people = new ArrayList<>(byId.values());
+        return (timedOut || hitLimit) ? Read.incomplete(people) : Read.of(people);
     }
 
     /** Allow contacts on the card opens Android's question only from a physical tap. */
@@ -193,10 +310,20 @@ final class ContactNames {
      * only when permission is already granted. Partial names are never the person.
      */
     static Verdict decide(String title, Book book, Access access, boolean askedThisTask) {
-        return decide(SendRules.TitlePick.shown(title), book, access, askedThisTask);
+        return decide(SendRules.TitlePick.shown(title), book, access, askedThisTask, PLUS_ONLY, null);
     }
 
     static Verdict decide(SendRules.TitlePick pick, Book book, Access access, boolean askedThisTask) {
+        return decide(pick, book, access, askedThisTask, PLUS_ONLY, null);
+    }
+
+    static Verdict decide(String title, Book book, Access access, boolean askedThisTask,
+                          NumberNorm numbers, String region) {
+        return decide(SendRules.TitlePick.shown(title), book, access, askedThisTask, numbers, region);
+    }
+
+    static Verdict decide(SendRules.TitlePick pick, Book book, Access access, boolean askedThisTask,
+                          NumberNorm numbers, String region) {
         if (pick == null || pick.shown == null || pick.shown.trim().isEmpty()) {
             return unknown(null, false);
         }
@@ -204,11 +331,14 @@ final class ContactNames {
         if (SendRules.groupish(t) || SendRules.groupish(SendRules.visiblePrefix(t))) {
             return unknown(t, false);
         }
+        Read read = access == Access.GRANTED && book != null ? peopleTimed(book, LOOKUP_MS) : null;
+        boolean complete = read != null && read.complete;
+        List<Person> people = read == null ? Collections.<Person>emptyList() : read.people;
+        NumberNorm norm = numbers == null ? PLUS_ONLY : numbers;
         if (pick.completed != null && !pick.completed.trim().isEmpty()
                 && !SendRules.groupish(pick.completed)) {
             String done = pick.completed.trim();
-            List<Person> people = peopleOrEmpty(book, access);
-            if (access == Access.GRANTED && namesakeCount(done, people) == 1) {
+            if (complete && namesakeCount(done, people) == 1) {
                 return new Verdict(Kind.NAMED, done, done, true, true, false);
             }
             return new Verdict(Kind.SUGGESTION, done, done, false, false, false);
@@ -217,26 +347,37 @@ final class ContactNames {
             return unknown(t, false);
         }
         boolean cut = SendRules.cutShort(t);
+        String e164 = norm.toE164(t, region);
         String digits = SendRules.digits(t);
         boolean needsBook = cut || digits != null;
         if (!needsBook) {
-            int namesakes = namesakeCount(t, peopleOrEmpty(book, access));
-            boolean unique = namesakes <= 1;
+            if (access != Access.GRANTED) {
+                return new Verdict(Kind.NAMED, t, t, true, true, false);
+            }
+            if (!complete) {
+                return new Verdict(Kind.NAMED, t, t, false, false, false);
+            }
+            boolean unique = namesakeCount(t, people) <= 1;
             return new Verdict(Kind.NAMED, t, t, unique, unique, false);
         }
         if (access != Access.GRANTED) {
             return unknown(t, needsAsk(true, access, askedThisTask));
         }
-        List<Person> people = peopleTimed(book, LOOKUP_MS);
-        if (digits != null) {
-            Person one = uniqueNumber(digits, people);
+        if (!complete) {
+            return unknown(t, false);
+        }
+        if (e164 != null) {
+            Person one = uniqueNumber(e164, people, norm, region);
             if (one == null) return unknown(t, false);
             boolean uniqueName = namesakeCount(one.name, people) <= 1;
             return new Verdict(Kind.NAMED, one.name, one.name, uniqueName, uniqueName, false);
         }
-        Person one = uniquePrefix(SendRules.visiblePrefix(t), people);
-        if (one == null) return unknown(t, false);
-        return new Verdict(Kind.SUGGESTION, one.name, one.name, false, false, false);
+        if (cut) {
+            Person one = uniquePrefix(SendRules.visiblePrefix(t), people);
+            if (one == null) return unknown(t, false);
+            return new Verdict(Kind.SUGGESTION, one.name, one.name, false, false, false);
+        }
+        return unknown(t, false);
     }
 
     private static boolean needsAsk(boolean needsBook, Access access, boolean askedThisTask) {
@@ -244,27 +385,20 @@ final class ContactNames {
         return access != Access.GRANTED;
     }
 
-    private static List<Person> peopleOrEmpty(Book book, Access access) {
-        if (access != Access.GRANTED || book == null) return Collections.emptyList();
-        return peopleTimed(book, LOOKUP_MS);
-    }
-
     private static Verdict unknown(String title, boolean ask) {
         return new Verdict(Kind.UNKNOWN, title, title, false, false, ask);
     }
 
-    private static Person uniqueNumber(String digits, List<Person> people) {
+    private static Person uniqueNumber(String titleE164, List<Person> people, NumberNorm norm, String region) {
+        if (titleE164 == null || titleE164.isEmpty()) return null;
         Person found = null;
         int n = 0;
         for (Person p : people) {
             if (p == null || p.numbers == null) continue;
             for (String num : p.numbers) {
-                String d = SendRules.digits(num);
-                if (d == null) {
-                    String raw = num == null ? "" : num.replaceAll("[^0-9]", "");
-                    d = raw.length() >= 7 && raw.length() <= 15 ? raw : null;
-                }
-                if (d != null && SendRules.sameNumber(digits, d)) {
+                String e = norm.toE164(num, region);
+                if (e == null) e = plusE164(num);
+                if (e != null && titleE164.equals(e)) {
                     n++;
                     found = p;
                     break;

@@ -85,23 +85,72 @@ public class ContactNamesTest {
         assertTrue(v.offerAlways);
         assertTrue(v.alwaysCounts);
         assertFalse(v.askContacts);
-        ContactNames.Verdict local = ContactNames.decide("0555 010 1234", b, ContactNames.Access.GRANTED, false);
+        ContactNames.NumberNorm in = (raw, region) -> {
+            String plus = ContactNames.plusE164(raw);
+            if (plus != null) return plus;
+            if (raw == null) return null;
+            String d = raw.replaceAll("[^0-9]", "");
+            if (d.startsWith("0") && d.length() >= 11) d = d.substring(1);
+            return d.length() == 10 ? "+91" + d : null;
+        };
+        ContactNames.Verdict local = ContactNames.decide("0555 010 1234", b, ContactNames.Access.GRANTED, false,
+                in, "IN");
         assertEquals("Anna Example", local.display);
-        ContactNames.Verdict spaced = ContactNames.decide("555-010-1234", b, ContactNames.Access.GRANTED, false);
+        ContactNames.Verdict spaced = ContactNames.decide("555-010-1234", b, ContactNames.Access.GRANTED, false,
+                in, "IN");
         assertEquals("Anna Example", spaced.display);
+        ContactNames.Verdict noCountry = ContactNames.decide("555-010-1234", b, ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.UNKNOWN, noCountry.kind);
     }
 
     @Test
     public void numberWithTwoContactsOrNoneStaysUnknown() {
         ContactNames.Book two = book(
-                p("Anna Example", "5550101234"),
-                p("Ravi Kumar", "5550101234"));
-        ContactNames.Verdict v = ContactNames.decide("555 010 1234", two, ContactNames.Access.GRANTED, false);
+                p("Anna Example", "+915550101234"),
+                p("Ravi Kumar", "+915550101234"));
+        ContactNames.Verdict v = ContactNames.decide("+91 555 010 1234", two, ContactNames.Access.GRANTED, false);
         assertEquals(ContactNames.Kind.UNKNOWN, v.kind);
         assertFalse(v.offerAlways);
-        ContactNames.Verdict none = ContactNames.decide("555 010 9999", book(p("Anna Example", "5550101234")),
+        ContactNames.Verdict none = ContactNames.decide("+91 555 010 9999", book(p("Anna Example", "+915550101234")),
                 ContactNames.Access.GRANTED, false);
         assertEquals(ContactNames.Kind.UNKNOWN, none.kind);
+    }
+
+    @Test
+    public void plus44AndPlus91WithTheSameTenDigitsDoNotMatch() {
+        ContactNames.Book b = book(p("Anna Example", "+445550101234"));
+        ContactNames.Verdict v = ContactNames.decide("+91 555 010 1234", b, ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.UNKNOWN, v.kind);
+        ContactNames.Book india = book(p("Ravi Kumar", "+915550101234"));
+        ContactNames.Verdict same = ContactNames.decide("+91 5550101234", india, ContactNames.Access.GRANTED, false);
+        assertEquals("Ravi Kumar", same.display);
+        assertEquals(ContactNames.Kind.NAMED, same.kind);
+    }
+
+    @Test
+    public void twoAnnasWithAReadCutShortOfferNoAlwaysAndDoNotResolve() {
+        ContactNames.Book partial = ContactNames.incompleteBook(Collections.singletonList(
+                p("Anna Example", "+915550101234")));
+        ContactNames.Verdict named = ContactNames.decide("Anna Example", partial, ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.NAMED, named.kind);
+        assertFalse(named.offerAlways);
+        assertFalse(named.alwaysCounts);
+        ContactNames.Verdict number = ContactNames.decide("+91 555 010 1234", partial,
+                ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.UNKNOWN, number.kind);
+        assertFalse(number.offerAlways);
+        ContactNames.Verdict cut = ContactNames.decide("Anna\u2026", partial, ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.UNKNOWN, cut.kind);
+        assertEquals(Arrays.asList("This time", "Don't"), SendRules.options(true));
+        ContactNames.Verdict clearNoPermission = ContactNames.decide("Anna Example", partial,
+                ContactNames.Access.NOT_ASKED, false);
+        assertTrue(clearNoPermission.offerAlways);
+        assertTrue(clearNoPermission.alwaysCounts);
+        ContactNames.Verdict completed = ContactNames.decide(
+                new SendRules.TitlePick("Anna Exa\u2026", "Anna Example"), partial,
+                ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.SUGGESTION, completed.kind);
+        assertFalse(completed.offerAlways);
     }
 
     @Test

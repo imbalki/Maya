@@ -517,6 +517,29 @@ final class SendRules {
             return null;
         }
 
+        /**
+         * A saved Always for a number counts only when the stored number is the same in full
+         * international form. A saved Never may stay broad (last ten digits). Names use the key.
+         */
+        synchronized boolean alwaysApplies(Channel ch, String contact, ContactNames.NumberNorm numbers,
+                                           String region) {
+            if (vague(contact) || get(ch, contact) != Choice.ALWAYS) return false;
+            String k = key(contact);
+            for (Rule r : all()) {
+                if (r.channel != ch || r.choice != Choice.ALWAYS || !r.key.equals(k)) continue;
+                if (digits(contact) == null && digits(r.name) == null) return true;
+                ContactNames.NumberNorm n = numbers == null ? ContactNames.PLUS_ONLY : numbers;
+                String a = n.toE164(r.name, region);
+                String b = n.toE164(contact, region);
+                return a != null && a.equals(b);
+            }
+            return false;
+        }
+
+        synchronized boolean neverApplies(Channel ch, String contact) {
+            return get(ch, contact) == Choice.NEVER;
+        }
+
         /** Keeps an answer for this one contact and channel (a vague recipient is never kept). */
         synchronized boolean put(Channel ch, String contact, Choice choice) {
             if (vague(contact)) return false;

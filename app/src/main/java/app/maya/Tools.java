@@ -4635,7 +4635,10 @@ final class Tools {
         SendRules.TitlePick screen = titlePickOnScreen();
         SendRules.TitlePick pick = (screen != null && who != null && who.equals(screen.shown))
                 ? screen : SendRules.TitlePick.shown(who);
-        ContactNames.Verdict v = ContactNames.decide(pick, book, acc, ContactNames.askedThisTask() || permissionTried);
+        String region = ContactNames.regionOf(svc);
+        ContactNames.NumberNorm numbers = ContactNames.e164(region);
+        ContactNames.Verdict v = ContactNames.decide(pick, book, acc, ContactNames.askedThisTask() || permissionTried,
+                numbers, region);
         boolean vague = v.kind != ContactNames.Kind.NAMED || !v.offerAlways;
         String display = v.display != null && !v.display.trim().isEmpty() ? v.display.trim() : who;
         String what = ch == SendRules.Channel.CALL ? "call" : ch == SendRules.Channel.MAIL ? "email" : ch == SendRules.Channel.SMS
@@ -4644,7 +4647,8 @@ final class Tools {
                 : (!vague && display != null && !SendRules.vague(display) ? display : null);
         String saveWho = neverWho != null ? neverWho : (!vague && display != null && !SendRules.vague(display) ? display : null);
         if (neverWho != null) {
-            SendRules.Choice saved = rules.get(ch, neverWho);
+            SendRules.Choice saved = rules.neverApplies(ch, neverWho) ? SendRules.Choice.NEVER
+                    : (rules.alwaysApplies(ch, neverWho, numbers, region) ? SendRules.Choice.ALWAYS : null);
             boolean counts = v.alwaysCounts && saved == SendRules.Choice.ALWAYS && SendRules.alwaysCounts(ch, task == null
                     && ch == SendRules.Channel.CALL ? taskWords() : task, neverWho);
             ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL

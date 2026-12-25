@@ -216,7 +216,15 @@ public class SendRulesTest {
     @Test
     public void ap6_numbersCompareByLastTenDigits() throws Exception {
         SendRules.Store s = new SendRules.Store(new File(tmp.getRoot(), "rules.tsv"));
-        s.put(SendRules.Channel.CALL, "+91 98765 43210", SendRules.Choice.ALWAYS);
-        assertEquals(SendRules.Choice.ALWAYS, s.get(SendRules.Channel.CALL, "098765-43210"));
+        s.put(SendRules.Channel.CALL, "+91 5550101234", SendRules.Choice.NEVER);
+        assertEquals(SendRules.Choice.NEVER, s.get(SendRules.Channel.CALL, "+44 5550101234"));
+        assertTrue(s.neverApplies(SendRules.Channel.CALL, "+44 5550101234"));
+        SendRules.Store always = new SendRules.Store(new File(tmp.getRoot(), "always.tsv"));
+        always.put(SendRules.Channel.CALL, "+91 5550101234", SendRules.Choice.ALWAYS);
+        assertEquals(SendRules.Choice.ALWAYS, always.get(SendRules.Channel.CALL, "+44 5550101234"));
+        assertFalse(always.alwaysApplies(SendRules.Channel.CALL, "+44 5550101234",
+                ContactNames.PLUS_ONLY, null));
+        assertTrue(always.alwaysApplies(SendRules.Channel.CALL, "+91 555 010 1234",
+                ContactNames.PLUS_ONLY, null));
     }
 }
