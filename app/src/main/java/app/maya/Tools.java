@@ -2978,7 +2978,7 @@ final class Tools {
             f.getBoundsInScreen(box);
             same = SafetyNet.focusedIsComposer(scr, box.left, box.top, box.right, box.bottom, false);
             CharSequence hint = f.getHintText();
-            kind = SafetyNet.postFieldKind(str(f.getText()), f.getViewIdResourceName(),
+            kind = SafetyNet.postFieldKind(descOf(f), f.getViewIdResourceName(),
                     hint == null ? "" : hint.toString(), ScreenWalk.inputTypeName(f.getInputType()));
         }
         return SafetyNet.cardDraft(scr, text, same, kind);

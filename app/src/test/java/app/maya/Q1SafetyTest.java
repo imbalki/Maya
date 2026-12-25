@@ -538,4 +538,35 @@ public class Q1SafetyTest {
         if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/" + Paths.get(rel).getFileName());
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
+
+    @Test
+    public void barThatIsNotReadyYetIsReadAgainAndThenNamed() {
+        ScreenWalk.Tree page = ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.button("Colour 1", 20, 400, 500, 460));
+        ScreenWalk.Tree clock = ScreenWalk.Tree.group(0, 0, W, 72,
+                ScreenWalk.Tree.button("2:33", 10, 10, 90, 60));
+        List<ScreenWalk.Win> cold = new ArrayList<>();
+        cold.add(win(page, "com.android.chrome"));
+        cold.add(new ScreenWalk.Win(ScreenDecision.WIN_SYSTEM, 3, "", null, 0, 0, W, 72, false, false));
+        List<ScreenWalk.Win> warm = new ArrayList<>();
+        warm.add(win(page, "com.android.chrome"));
+        warm.add(new ScreenWalk.Win(ScreenDecision.WIN_SYSTEM, 3, "com.android.systemui", clock, 0, 0, W, 72,
+                false, false));
+        final int[] reads = {0};
+        ScreenWalk.Walk named = ScreenWalk.collectRetrying(() -> reads[0]++ == 0 ? cold : warm,
+                null, W, H, -1L, -1L, null);
+        assertEquals(2, reads[0]);
+        assertFalse("a real bar that was only slow leaves the page read", named.partMissing);
+        ScreenWalk.Walk never = ScreenWalk.collectRetrying(() -> cold, null, W, H, -1L, -1L, null);
+        assertTrue("still no name after the second read: unread", never.partMissing);
+    }
+
+    @Test
+    public void whatWasTypedNeverDecidesTheKindOfBox() throws Exception {
+        assertFalse(SafetyNet.neverPostField(SafetyNet.postFieldKind("", "", "Post text", "textMultiLine")));
+        assertTrue(SafetyNet.neverPostField(SafetyNet.postFieldKind("", "", "Search or type web address", "uri")));
+        assertTrue(SafetyNet.neverPostField(SafetyNet.postFieldKind("Subject", "", "", "text")));
+        String tools = read("app/src/main/java/app/maya/Tools.java");
+        assertFalse(tools.contains("postFieldKind(str(f.getText())"));
+    }
 }

@@ -375,13 +375,17 @@ final class SafetyNet {
                 || k.equals("address") || k.equals("to");
     }
 
-    static String postFieldKind(String words, String viewId, String hint, String inputType) {
-        String blob = ((words == null ? "" : words) + " " + (viewId == null ? "" : viewId)
+    /**
+     * What kind of box this is, from its own name (id, hint, description) and input type. Never from what was
+     * typed in it: a post about "my new address" is still a post.
+     */
+    static String postFieldKind(String desc, String viewId, String hint, String inputType) {
+        String blob = ((desc == null ? "" : desc) + " " + (viewId == null ? "" : viewId)
                 + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
         String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
         if (in.equals("search") || blob.contains("search")) return "search";
         if (in.equals("address") || blob.contains("address")) return "address";
-        return ScreenDecision.editKind(words, viewId, hint, inputType);
+        return ScreenDecision.editKind(desc, viewId, hint, inputType);
     }
 
     /** Card line for {@link #cardDraft}: the words, or the cannot-read / cannot-tell sentence unquoted. */

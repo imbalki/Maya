@@ -360,7 +360,8 @@ final class ScreenWalk {
     static boolean shouldRetry(Walk w) {
         if (w == null || !w.partMissing) return false;
         if (w.overtime) return true;
-        return "no_root".equals(w.cutCause) || "no_windows".equals(w.cutCause);
+        // (a window whose root isn't ready yet has no package name either, so a real bar looks unnamed at first)
+        return "no_root".equals(w.cutCause) || "no_windows".equals(w.cutCause) || "unnamed".equals(w.cutCause);
     }
 
     private static boolean chromeWindow(Win win, int screenW, int screenH) {
