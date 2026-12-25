@@ -930,7 +930,7 @@ public class E2FlowTest {
         assertEquals(Arrays.asList(r1.id, r2.id), started);
         // the first's late pong can't answer the second
         assertFalse(book[0].pong(r1.id, true));
-        assertTrue(done.isEmpty());
+        assertEquals("only the first's own answer is there", Collections.singletonList("r1:true"), done);
         // an older helper echoes no id: its pong counts for the request in flight, which started after everything
         // before it had ended
         assertTrue(book[0].pong("", false));
