@@ -59,8 +59,13 @@ public class BrowserFocusTest {
         assertTrue("Node is not used in CI; pageFacts logic stays in this source assertion",
                 body.contains("truncated = truncated") || body.contains("truncated = true"));
         assertTrue("open shadow roots are walked", body.contains("shadowRoot"));
+        assertTrue("document fragments of open shadows are walked",
+                body.contains("nodeType === 11") || body.contains("nodeType===11"));
         assertTrue("same-origin frames are walked", body.contains("contentDocument"));
         assertTrue("a canvas in a deciding place is unread", body.contains("canvas"));
+        assertTrue("unread frames report where they sit", body.contains("unread"));
+        assertFalse("selling place is not a second URL list in pageFacts",
+                body.contains("function shopOrPayPage"));
         assertTrue("input types are recorded", body.contains("edits"));
     }
 

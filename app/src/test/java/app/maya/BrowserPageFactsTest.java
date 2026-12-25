@@ -255,6 +255,7 @@ public class BrowserPageFactsTest {
         String json = pageFacts("advert");
         assertFalse("an advert frame on an ordinary page is not cut-short: " + json,
                 json.contains("\"truncated\":true"));
+        assertFalse("an advert frame is not in the unread list: " + json, BrowserTools.hasUnreadList(json));
         ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Markets today",
                 "https://news.example.com/markets", "", false, false, json);
         assertTrue(silentOrNav(ScreenDecision.decide(
@@ -275,6 +276,66 @@ public class BrowserPageFactsTest {
                 "https://unknown-shop.example/cart", "", false, false, sticky);
         assertTrue(payBar.totalNear || payBar.placeOrderShown || ScreenDecision.totalAmount(payBar.text));
         assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(complete, payBar));
+    }
+
+    @Test
+    public void openShadowTotalOnAProductPageStops() throws Exception {
+        String json = pageFacts("shadow-open");
+        assertTrue("open shadow total is in the page text: " + json,
+                json.toLowerCase().contains("total") || json.contains("850"));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Blue shirt",
+                "https://unknown-shop.example/product/shirt", "", false, false, json);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Confirm", "btn", "button", false, false, false), s));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Add to cart", "btn", "button", false, false, false), s)));
+    }
+
+    @Test
+    public void middleCrossOriginFrameOnAProductPageStops() throws Exception {
+        String json = pageFacts("product-frame");
+        assertTrue("the unread frame is reported: " + json, json.contains("\"unread\""));
+        assertTrue(BrowserTools.hasUnreadList(json));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Blue shirt",
+                "https://unknown-shop.example/product/shirt", "", false, false, json);
+        assertTrue(s.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Confirm", "btn", "button", false, false, false), s));
+    }
+
+    @Test
+    public void middleSameSiteFrameTotalOnAProductPageStops() throws Exception {
+        String json = pageFacts("product-samesite");
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Blue shirt",
+                "https://unknown-shop.example/product/shirt", "", false, false, json);
+        assertTrue("middle same-site frame can hold a total: " + json,
+                ScreenDecision.totalAmount(s.text) || s.totalNear);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Confirm", "btn", "button", false, false, false), s));
+    }
+
+    @Test
+    public void emptyVisibleDialogIsUnread() throws Exception {
+        String json = pageFacts("empty-dialog");
+        assertTrue("a visible dialog with no stored text is truncated: " + json,
+                json.contains("\"truncated\":true"));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Checkout",
+                "https://shop.example/checkout", "", false, false, json);
+        ScreenDecision.Outcome o = ScreenDecision.decide(
+                ScreenDecision.control("Confirm", "btn", "button", false, false, false), s);
+        assertTrue("unread checkout confirm is the person's or unseen: " + o,
+                o == ScreenDecision.Outcome.PERSON || o == ScreenDecision.Outcome.UNSEEN);
+    }
+
+    @Test
+    public void closedShadowOnAProductPageStops() throws Exception {
+        String json = pageFacts("closed-shadow");
+        assertTrue("a closed shadow is reported unread: " + json, BrowserTools.hasUnreadList(json));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Blue shirt",
+                "https://unknown-shop.example/product/shirt", "", false, false, json);
+        assertTrue(s.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Confirm", "btn", "button", false, false, false), s));
     }
 
     @Test

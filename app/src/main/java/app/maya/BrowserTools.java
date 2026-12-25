@@ -732,12 +732,13 @@ final class BrowserTools {
         List<ScreenDecision.EditBox> edits = editsFromFactsJson(factsJson);
         boolean cut = jsonFlag(factsJson, "truncated");
         boolean miss = jsonFlag(factsJson, "missing");
+        boolean unreadAnywhere = hasUnreadList(factsJson);
         String title = jsonString(factsJson, "title");
         if (pageTitle == null || pageTitle.isEmpty()) pageTitle = title == null ? "" : title;
         ScreenDecision.Scene scene = ScreenDecision.sceneOf(null, 0, 0, 0, 0, edits, "", false,
                 ScreenDecision.hasMailFields(edits), false, 0);
         return ScreenDecision.browserPageSnippets(pageTitle, pageUrl, form, payForm, deleteForm, snips, cut, miss,
-                scene);
+                scene, unreadAnywhere);
     }
 
     static List<ScreenDecision.Snippet> snippetsFromFactsJson(String json) {
@@ -833,6 +834,21 @@ final class BrowserTools {
     static boolean jsonFlag(String json, String name) {
         String v = jsonRaw(json, name);
         return "true".equals(v);
+    }
+
+    /** True when pageFacts reported at least one visible unreadable frame, canvas or closed shadow. */
+    static boolean hasUnreadList(String json) {
+        if (json == null) return false;
+        int k = indexOfJsonKey(json, "unread");
+        if (k < 0) return false;
+        int lb = json.indexOf('[', k);
+        if (lb < 0) return false;
+        for (int i = lb + 1; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (Character.isWhitespace(c)) continue;
+            return c != ']';
+        }
+        return false;
     }
 
     static String jsonString(String json, String name) {

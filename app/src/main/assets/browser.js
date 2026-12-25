@@ -209,6 +209,10 @@
         cur += n.nodeValue;
         return;
       }
+      if (n.nodeType === 11) {
+        for (var s = n.firstChild; s; s = s.nextSibling) walk(s, depth + 1);
+        return;
+      }
       if (n.nodeType !== 1) return;
       if (SKIP[n.tagName.toUpperCase()]) {
         // a bare icon that's clicked (an <svg> with a handler) is an item; other drawings say nothing
@@ -271,7 +275,7 @@
   // A long page, many headings, a shortened long text, or a hidden dialog is not that.
   B.pageFacts = function (ref) {
     var MAX_NODES = 350, MAX_CHARS = 20000, MAX_HEADS = 24, MAX_BOTTOM = 40;
-    var texts = [], chars = 0, truncated = false, missing = false, edits = [];
+    var texts = [], chars = 0, truncated = false, missing = false, edits = [], unread = [];
     var SIGN_RE = /(?:pay|paid|payment|total|amount|order|checkout|upi|₹|rs\.?|card|cvv|\bpin\b|delete|unsubscribe|purchase|\bbuy\b|wallet|grand total|complete order|place order|रकम|राशि|தொகை)/ig;
     function add(s, band) {
       s = (s || '').replace(/\s+/g, ' ').trim();
@@ -311,10 +315,6 @@
       var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
       return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
     }
-    function shopOrPayPage() {
-      var u = (location.href || '') + ' ' + (document.title || '');
-      return /checkout|\/cart\b|\/cart\/|payment|purchase|billing|kasse|paiement|pago|pagamento/i.test(u);
-    }
     function isAdOrVideo(el) {
       var src = (el.src || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.id || '') + ' ' + (el.className || '');
       return /ads?|doubleclick|googlesyndication|adservice|youtube|vimeo|player|advert/i.test(src);
@@ -324,6 +324,10 @@
       function walk(node) {
         if (!node) return;
         if (node.nodeType === 3) { parts.push(node.nodeValue); return; }
+        if (node.nodeType === 11) {
+          for (var s = node.firstChild; s; s = s.nextSibling) walk(s);
+          return;
+        }
         if (node.nodeType !== 1) return;
         var tag = node.tagName;
         if (SKIP[tag]) return;
@@ -374,61 +378,72 @@
     }
     var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
     var elRect = el ? rectOf(el) : null;
-    var shopPage = shopOrPayPage();
 
-    function opaqueUnread(node, why) {
-      if (!node || !onScreen(node)) return false;
+    function bandOf(node) {
       var r = rectOf(node);
-      var holds = el && (node === el || (node.contains && node.contains(el)));
-      var dialog = inDialog(node);
-      var near = elRect && nearRect(r, elRect, Math.max(80, elRect.width || 80));
-      var bottom = atBottom(r, vh);
-      var tag = node.tagName || '';
-      var ad = (tag === 'IFRAME' || tag === 'FRAME') && isAdOrVideo(node);
-      if (ad && !shopPage && !holds && !dialog && !near && !bottom) return false;
-      if (holds || dialog || near || bottom || shopPage) {
-        truncated = true;
-        return true;
+      if (inDialog(node) || (el && (node === el || (node.contains && node.contains(el))))) return 'dialog';
+      if (elRect && nearRect(r, elRect, Math.max(80, elRect.width || 80))) return 'around';
+      if (atBottom(r, vh)) return 'bottom';
+      return 'rest';
+    }
+    function reportUnread(node, why) {
+      if (!node || !onScreen(node)) return false;
+      if (isAdOrVideo(node)) return false;
+      var band = bandOf(node);
+      unread.push({why: why, band: band});
+      if (band !== 'rest') truncated = true;
+      return true;
+    }
+    function forEachDeep(fn) {
+      function walk(root) {
+        if (!root || !root.querySelectorAll) return;
+        var all = root.querySelectorAll('*');
+        for (var i = 0; i < all.length; i++) {
+          fn(all[i]);
+          if (all[i].shadowRoot) walk(all[i].shadowRoot);
+        }
       }
-      return false;
+      walk(document);
     }
 
-    var canvases = document.querySelectorAll('canvas');
-    for (var cv = 0; cv < canvases.length; cv++) opaqueUnread(canvases[cv], 'canvas');
-    var all = document.querySelectorAll('*');
-    for (var cs = 0; cs < all.length; cs++) {
-      if (closedShadow(all[cs])) opaqueUnread(all[cs], 'shadow');
-    }
-    var frames = document.querySelectorAll('iframe,frame');
-    for (var fr = 0; fr < frames.length; fr++) {
-      var f = frames[fr];
-      if (!onScreen(f)) continue;
-      var doc = frameDoc(f);
-      if (!doc) {
-        opaqueUnread(f, 'frame');
-        continue;
+    forEachDeep(function (n) {
+      var tag = n.tagName || '';
+      if (tag === 'CANVAS') reportUnread(n, 'canvas');
+      else if (closedShadow(n)) reportUnread(n, 'shadow');
+      else if (tag === 'IFRAME' || tag === 'FRAME') {
+        if (!onScreen(n)) return;
+        var doc = frameDoc(n);
+        if (!doc) {
+          reportUnread(n, 'frame');
+          return;
+        }
+        if (doc.body) {
+          var ft = deepText(doc.body);
+          var band = bandOf(n);
+          if (ft) addBand(ft, band);
+          else reportUnread(n, 'frame');
+        } else {
+          reportUnread(n, 'frame');
+        }
       }
-      if (doc.body) {
-        var ft = deepText(doc.body);
-        var frRect = rectOf(f);
-        var band = 'rest';
-        if (inDialog(f) || (el && (f.contains && f.contains(el)))) band = 'dialog';
-        else if (elRect && nearRect(frRect, elRect, 80)) band = 'around';
-        else if (atBottom(frRect, vh)) band = 'bottom';
-        if (band !== 'rest' && ft) addBand(ft, band);
-      }
-    }
+    });
 
     var dialogs = document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog');
     for (var i = 0; i < dialogs.length; i++) {
       if (!onScreen(dialogs[i])) continue;
       var dtxt = deepText(dialogs[i]);
-      if (dtxt) addBand(dtxt, 'dialog');
+      if (dtxt) {
+        if (!addBand(dtxt, 'dialog')) truncated = true;
+      } else {
+        truncated = true;
+      }
     }
     if (el) {
       var box = el.closest('form,section,article,[role=main]') || el.parentElement || el;
       var aroundTxt = deepText(box);
-      if (aroundTxt) addBand(aroundTxt, 'around');
+      if (aroundTxt) {
+        if (!addBand(aroundTxt, 'around')) truncated = true;
+      }
     }
     var bottomHas = false, bottomOk = false, bottomAllSigns = true;
     if (vh && document.body) {
@@ -504,7 +519,7 @@
       });
     }
     if (!document.body) missing = true;
-    return {texts: texts, truncated: truncated, missing: missing, title: document.title || '', edits: edits};
+    return {texts: texts, truncated: truncated, missing: missing, title: document.title || '', edits: edits, unread: unread};
   };
 
   B.signals = function () {

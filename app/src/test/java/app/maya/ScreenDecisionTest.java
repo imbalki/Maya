@@ -1077,6 +1077,60 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void unreadFrameAnywhereOnAShopOrPayingPlaceStops() {
+        assertTrue(ScreenDecision.unreadOnSellingPlace(ScreenDecision.Place.SHOP, true));
+        assertTrue(ScreenDecision.unreadOnSellingPlace(ScreenDecision.Place.PAYING, true));
+        assertFalse(ScreenDecision.unreadOnSellingPlace(ScreenDecision.Place.ORDINARY, true));
+        assertFalse(ScreenDecision.unreadOnSellingPlace(ScreenDecision.Place.SHOP, false));
+
+        ScreenDecision.Control confirm = ScreenDecision.control("Confirm", "btn", "button", false, false, false);
+        ScreenDecision.Control story = ScreenDecision.control("Read the full story", "a", "link",
+                false, false, false);
+        String restFrame = "{\"title\":\"Blue shirt\",\"truncated\":false,\"missing\":false,"
+                + "\"unread\":[{\"why\":\"frame\",\"band\":\"rest\"}],"
+                + "\"texts\":[{\"text\":\"Blue shirt size M\",\"band\":\"rest\"}]}";
+        ScreenDecision.Screen product = BrowserTools.pageFactsToScreen("Blue shirt",
+                "https://unknown-shop.example/product/shirt", "", false, false, restFrame);
+        assertEquals(ScreenDecision.Place.SHOP, product.place);
+        assertTrue(product.cutShort);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(confirm, product));
+
+        ScreenDecision.Screen news = BrowserTools.pageFactsToScreen("Markets today",
+                "https://news.example.com/markets", "", false, false, restFrame);
+        assertEquals(ScreenDecision.Place.ORDINARY, news.place);
+        assertFalse(news.cutShort);
+        assertTrue(silentOrNav(ScreenDecision.decide(story, news)));
+
+        String shadowJson = "{\"title\":\"Blue shirt\",\"truncated\":false,\"missing\":false,"
+                + "\"unread\":[],\"texts\":[{\"text\":\"Total ₹ 850\",\"band\":\"rest\"}]}";
+        ScreenDecision.Screen openShadow = BrowserTools.pageFactsToScreen("Blue shirt",
+                "https://unknown-shop.example/product/shirt", "", false, false, shadowJson);
+        assertTrue(ScreenDecision.totalAmount(openShadow.text));
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(confirm, openShadow));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Add to cart", "btn", "button", false, false, false), openShadow)));
+
+        String hindi = "{\"title\":\"नीली शर्ट\",\"truncated\":false,\"missing\":false,"
+                + "\"unread\":[{\"why\":\"shadow\",\"band\":\"rest\"}],"
+                + "\"texts\":[{\"text\":\"कुल राशि ₹ 850\",\"band\":\"rest\"}]}";
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(confirm,
+                BrowserTools.pageFactsToScreen("नीली शर्ट", "https://unknown-shop.example/product/shirt",
+                        "", false, false, hindi)));
+        String tamil = "{\"title\":\"நீல சட்டை\",\"truncated\":false,\"missing\":false,"
+                + "\"unread\":[{\"why\":\"canvas\",\"band\":\"rest\"}],"
+                + "\"texts\":[{\"text\":\"மொத்தம் ₹ 850\",\"band\":\"rest\"}]}";
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(confirm,
+                BrowserTools.pageFactsToScreen("நீல சட்டை", "https://unknown-shop.example/product/shirt",
+                        "", false, false, tamil)));
+        assertFalse(BrowserTools.hasUnreadList("{\"unread\":[]}"));
+        assertTrue(BrowserTools.hasUnreadList("{\"unread\":[{\"why\":\"frame\",\"band\":\"rest\"}]}"));
+    }
+
+    private static boolean silentOrNav(ScreenDecision.Outcome o) {
+        return o == ScreenDecision.Outcome.SILENT || o == ScreenDecision.Outcome.NAV;
+    }
+
+    @Test
     public void checkoutIsNotTakenFromRestArticleText() {
         ScreenDecision.Screen article = ScreenDecision.browserPageSnippets("Markets today",
                 "https://news.example.com/markets", "", false, false,

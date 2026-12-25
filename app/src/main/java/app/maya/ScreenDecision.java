@@ -1215,6 +1215,13 @@ final class ScreenDecision {
 
     static Screen browserPageSnippets(String pageTitle, String url, String form, boolean payForm, boolean deleteForm,
                                       List<Snippet> body, boolean cutShort, boolean partMissing, Scene scene) {
+        return browserPageSnippets(pageTitle, url, form, payForm, deleteForm, body, cutShort, partMissing, scene,
+                false);
+    }
+
+    static Screen browserPageSnippets(String pageTitle, String url, String form, boolean payForm, boolean deleteForm,
+                                      List<Snippet> body, boolean cutShort, boolean partMissing, Scene scene,
+                                      boolean unreadAnywhere) {
         List<Snippet> snips = new ArrayList<>();
         if (form != null && !form.trim().isEmpty()) {
             snips.add(new Snippet(form.trim(), 0, BAND_AROUND));
@@ -1224,7 +1231,8 @@ final class ScreenDecision {
                 (url == null ? "" : url) + " " + (form == null ? "" : form));
         Screen s = gather(pageTitle, snips, url, form, shop, payForm, deleteForm, null, partMissing, -1L, true,
                 false, null, scene == null ? Scene.NONE : scene);
-        if (cutShort && !s.cutShort) {
+        boolean unread = cutShort || unreadOnSellingPlace(s.place, unreadAnywhere);
+        if (unread && !s.cutShort) {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, false, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
@@ -1237,6 +1245,16 @@ final class ScreenDecision {
                     s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox);
         }
         return s;
+    }
+
+    /**
+     * One selling-place rule for unread browser frames: on a shop or paying place, an unreadable
+     * frame, canvas or closed shadow anywhere on the screen counts as unread. Adverts and video
+     * are already left out of the unread list by pageFacts.
+     */
+    static boolean unreadOnSellingPlace(Place place, boolean unreadAnywhere) {
+        if (!unreadAnywhere || place == null) return false;
+        return place == Place.PAYING || place == Place.SHOP;
     }
 
     /**
@@ -1296,7 +1314,9 @@ final class ScreenDecision {
         if (place == Place.SHOP) {
             if (isPayingNav(c) || isNav(c)) return Outcome.NAV;
             if (isShopBrowse(c)) return Outcome.SILENT;
-            if ((commit || unknown) && (s.totalNear || s.payCoherent)) return Outcome.PERSON;
+            if ((commit || unknown) && (s.totalNear || s.payCoherent || totalAmount(s.text))) {
+                return Outcome.PERSON;
+            }
             return Outcome.SILENT;
         }
         if (commit && s.payCoherent) return Outcome.PERSON;
