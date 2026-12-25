@@ -2379,6 +2379,9 @@ final class FreeModels {
             default String unavailableReason(String chatId) {
                 return MSG_CHECK_FAILED;
             }
+            /** Called when an existing saved send's reason changed (late save failure or later save success). */
+            default void onSavedReasonChanged(String chatId) {
+            }
         }
 
         private static final class Entry {
@@ -2401,6 +2404,7 @@ final class FreeModels {
         private final Scheduler scheduler;
         private final Replay replay;
         private final Map<String, Entry> entries = new HashMap<>();
+        private final Map<String, Map<String, String>> savedReasonBeforeSaveFail = new HashMap<>();
         private int nextToken = 1;
 
         SendGate(Store store, Network network, Scheduler scheduler, Replay replay) {
@@ -2709,6 +2713,9 @@ final class FreeModels {
 
         /** This very send was accepted: it leaves the chat's saved list. */
         private void accepted(String chatId, QueuedSend item) {
+            synchronized (this) {
+                clearSavedReasonLocked(chatId, item.id);
+            }
             List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
             for (int i = 0; i < all.size(); i++) {
                 if (all.get(i).id.equals(item.id)) {
@@ -2721,6 +2728,11 @@ final class FreeModels {
 
         /** This very send was not accepted: it stays, whole, as not sent with the reason. */
         private void refused(String chatId, QueuedSend item, String reason) {
+            if (!MSG_SAVE_FAILED.equals(reason)) {
+                synchronized (this) {
+                    clearSavedReasonLocked(chatId, item.id);
+                }
+            }
             List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
             boolean found = false;
             for (int i = 0; i < all.size(); i++) {
@@ -2741,25 +2753,98 @@ final class FreeModels {
 
         /**
          * Called when the asynchronous initial save of a chat containing a waiting send fails.
-         * Aborts the check immediately with {@link #MSG_SAVE_FAILED} (no new waiting step) so the UI
-         * never claims the message is kept on disk.
+         * While checking, aborts the check immediately with {@link #MSG_SAVE_FAILED} (no new waiting step).
+         * After the check ended, if that entry is still {@link SendState#NOT_SENT}, changes only that
+         * entry's reason to {@link #MSG_SAVE_FAILED} so the card never claims it is kept on disk.
+         * If the message was already launched, sent, or removed, changes nothing.
          */
         boolean onSaveFailed(String chatId, String sendId) {
+            if (chatId == null || sendId == null || sendId.isEmpty()) return false;
             final int token;
+            final boolean abortChecking;
             synchronized (this) {
                 Entry e = entries.get(chatId);
-                if (e == null || !e.checking) return false;
-                boolean found = false;
-                for (QueuedSend q : e.queue) {
-                    if (q != null && sendId != null && sendId.equals(q.id)) {
-                        found = true;
-                        break;
-                    }
+                if (e != null && e.checking && containsSend(e.queue, sendId)) {
+                    token = e.token;
+                    abortChecking = true;
+                } else {
+                    token = -1;
+                    abortChecking = false;
                 }
-                if (!found) return false;
-                token = e.token;
             }
-            return abortWithReason(chatId, token, MSG_SAVE_FAILED, true);
+            if (abortChecking) {
+                return abortWithReason(chatId, token, MSG_SAVE_FAILED, true);
+            }
+            if (!store.chatExists(chatId)) return false;
+            List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
+            boolean updated = false;
+            for (int i = 0; i < all.size(); i++) {
+                SavedSend s = all.get(i);
+                if (s != null && sendId.equals(s.id)) {
+                    if (s.state == SendState.NOT_SENT && !MSG_SAVE_FAILED.equals(s.reason)) {
+                        synchronized (this) {
+                            Map<String, String> byId = savedReasonBeforeSaveFail.get(chatId);
+                            if (byId == null) {
+                                byId = new HashMap<>();
+                                savedReasonBeforeSaveFail.put(chatId, byId);
+                            }
+                            byId.put(sendId, s.reason);
+                        }
+                        all.set(i, s.notSentWith(MSG_SAVE_FAILED));
+                        updated = true;
+                    }
+                    break;
+                }
+            }
+            if (!updated) return false;
+            store.saveSends(chatId, all);
+            replay.onSavedReasonChanged(chatId);
+            return true;
+        }
+
+        /**
+         * Called when a later save succeeds with {@code sendIds} in it. Takes {@link #MSG_SAVE_FAILED}
+         * off any matching {@link SendState#NOT_SENT} entry (restoring its prior reason, or
+         * {@link #MSG_CHECK_FAILED}) so the card stops claiming the message could not be saved.
+         */
+        boolean onSaveSucceeded(String chatId, java.util.Collection<String> sendIds) {
+            if (chatId == null || sendIds == null || sendIds.isEmpty() || !store.chatExists(chatId)) return false;
+            List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
+            boolean updated = false;
+            for (int i = 0; i < all.size(); i++) {
+                SavedSend s = all.get(i);
+                if (s == null || !sendIds.contains(s.id)) continue;
+                String prev;
+                synchronized (this) {
+                    prev = clearSavedReasonLocked(chatId, s.id);
+                }
+                if (s.state == SendState.NOT_SENT && MSG_SAVE_FAILED.equals(s.reason)) {
+                    String restored = (prev == null || prev.isEmpty() || MSG_SAVE_FAILED.equals(prev))
+                            ? MSG_CHECK_FAILED : prev;
+                    all.set(i, s.notSentWith(restored));
+                    updated = true;
+                }
+            }
+            if (!updated) return false;
+            store.saveSends(chatId, all);
+            replay.onSavedReasonChanged(chatId);
+            return true;
+        }
+
+        private String clearSavedReasonLocked(String chatId, String sendId) {
+            Map<String, String> byId = savedReasonBeforeSaveFail.get(chatId);
+            if (byId == null) return null;
+            String prev = byId.remove(sendId);
+            if (byId.isEmpty()) savedReasonBeforeSaveFail.remove(chatId);
+            return prev;
+        }
+
+        private static boolean containsSend(List<QueuedSend> queue, String sendId) {
+            if (queue == null || sendId == null) return false;
+            for (QueuedSend q : queue) {
+                if (q != null && sendId.equals(q.id)) return true;
+            }
+            return false;
         }
 
         /** User tapped Stop while checking (or waiting for STARTING to reach disk before launch). */
@@ -2811,6 +2896,7 @@ final class FreeModels {
         void deleted(String chatId) {
             final Runnable pendingAbort;
             synchronized (this) {
+                savedReasonBeforeSaveFail.remove(chatId);
                 pendingAbort = dropEntryLocked(chatId);
             }
             if (pendingAbort != null) pendingAbort.run();

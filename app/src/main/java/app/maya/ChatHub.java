@@ -3103,6 +3103,15 @@ final class ChatHub {
         s.pendingFreeCheckError = FreeModels.SavedSend.firstRetryReason(s.pendingSends);
     }
 
+    private static List<String> sendIdsOf(List<FreeModels.SavedSend> sends) {
+        List<String> ids = new ArrayList<>();
+        if (sends == null) return ids;
+        for (FreeModels.SavedSend s : sends) {
+            if (s != null && s.id != null && !s.id.isEmpty()) ids.add(s.id);
+        }
+        return ids;
+    }
+
     private final FreeModels.SendGate sendGate = new FreeModels.SendGate(
             new FreeModels.SendGate.Store() {
                 @Override
@@ -3206,8 +3215,11 @@ final class ChatHub {
                     // Observe completion asynchronously (no new waiting step) so a failed save warns the person.
                     applyPendingSends(s, sends);
                     final String savedId = item.id;
+                    final List<String> savedIds = sendIdsOf(sends);
                     sessions.add(s, um, ok -> {
-                        if (!Boolean.TRUE.equals(ok)) {
+                        if (Boolean.TRUE.equals(ok)) {
+                            main.post(() -> sendGate.onSaveSucceeded(chatId, savedIds));
+                        } else {
                             main.post(() -> sendGate.onSaveFailed(chatId, savedId));
                         }
                     });
@@ -3224,8 +3236,12 @@ final class ChatHub {
                         return;
                     }
                     applyPendingSends(s, sends);
+                    final List<String> savedIds = sendIdsOf(sends);
                     sessions.saveThen(s, ok -> {
-                        if (onDone != null) main.post(() -> onDone.accept(ok));
+                        main.post(() -> {
+                            if (Boolean.TRUE.equals(ok)) sendGate.onSaveSucceeded(chatId, savedIds);
+                            if (onDone != null) onDone.accept(ok);
+                        });
                     });
                 }
 
@@ -3370,6 +3386,11 @@ final class ChatHub {
                     return Models.opencodeUpdating()
                             ? app.getString(R.string.maya_opencode_updating)
                             : FreeModels.MSG_CHECK_FAILED;
+                }
+
+                @Override
+                public void onSavedReasonChanged(String chatId) {
+                    changed();
                 }
 
                 @Override
