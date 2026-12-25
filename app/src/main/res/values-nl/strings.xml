@@ -62,10 +62,13 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">Installeren en inloggen</string>
+    <string name="onboarding_agents_title_no_signin">Installeren</string>
     <string name="onboarding_agents_done_title">Klaar</string>
     <string name="onboarding_agents_done">%1$s is geïnstalleerd en ingelogd.</string>
+    <string name="onboarding_agents_done_no_signin">%1$s is geïnstalleerd en klaar.</string>
     <string name="onboarding_agents_done_both">Claude Code en Codex zijn geïnstalleerd en ingelogd.</string>
     <string name="onboarding_agents_text">Maya installeert %1$s in de app, daarna log je één keer in. Termux is niet nodig.</string>
+    <string name="onboarding_agents_text_no_signin">Maya installeert %1$s in de app. Termux is niet nodig.</string>
     <string name="onboarding_agent_names_both">Claude Code en Codex</string>
     <!-- Agent card status lines: small lowercase mono text, one line. -->
     <string name="onboarding_agent_ready">klaar · %1$s</string>

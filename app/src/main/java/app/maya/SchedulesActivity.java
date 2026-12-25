@@ -19,16 +19,11 @@ import static app.maya.Ui.*;
 public class SchedulesActivity extends Screen implements ChatHub.Listener {
     private LinearLayout body;
     private ChatHub hub;
-    private String pendingRunSessionId;
-    private boolean pendingRunPaused;
+    private final NotifyPrompt.Pending<Sessions.Session> notifyWait = new NotifyPrompt.Pending<>();
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state != null) {
-            pendingRunSessionId = state.getString("prs_id", null);
-            pendingRunPaused = state.getBoolean("prs_paused", false);
-        }
         hub = ChatHub.get(this);
         LinearLayout root = column(this);
         root.setBackgroundColor(BG);
@@ -56,50 +51,35 @@ public class SchedulesActivity extends Screen implements ChatHub.Listener {
     }
 
     @Override
-    protected void onSaveInstanceState(Bundle out) {
-        super.onSaveInstanceState(out);
-        if (pendingRunSessionId != null) {
-            out.putString("prs_id", pendingRunSessionId);
-            out.putBoolean("prs_paused", pendingRunPaused);
-        }
-    }
-
-    @Override
     protected void onResume() {
         super.onResume();
+        notifyWait.clear();
         hub.addListener(this);
         render();
-        if (pendingRunSessionId != null && pendingRunPaused) flushPendingRun();
     }
 
     @Override
     protected void onPause() {
-        if (pendingRunSessionId != null) pendingRunPaused = true;
         super.onPause();
         hub.removeListener(this);
     }
 
     @Override
     protected void onDestroy() {
-        if (pendingRunSessionId != null && !isChangingConfigurations()) flushPendingRun();
+        notifyWait.clear();
         super.onDestroy();
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
-        if (code == NotifyPrompt.REQUEST_CODE) flushPendingRun();
-    }
-
-    private void flushPendingRun() {
-        String id = pendingRunSessionId;
-        pendingRunSessionId = null;
-        pendingRunPaused = false;
-        if (id == null || hub == null) return;
-        Sessions.Session s = hub.sessions.find(id);
-        if (s == null || s.schedule == null) return;
-        Schedules.runNow(this, s);
-        android.widget.Toast.makeText(this, R.string.schedules_started, android.widget.Toast.LENGTH_SHORT).show();
+        if (code == NotifyPrompt.REQUEST_CODE) {
+            Sessions.Session s = notifyWait.consumeResult(code, !isFinishing() && !isDestroyed());
+            if (s != null && hub != null && hub.sessions.find(s.id) == s && s.schedule != null) {
+                Schedules.runNow(this, s);
+                android.widget.Toast.makeText(this, R.string.schedules_started, android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     @Override
@@ -151,11 +131,11 @@ public class SchedulesActivity extends Screen implements ChatHub.Listener {
             Button run = button(this, getString(R.string.schedules_run_now), false);
             run.setEnabled(!s.running);
             run.setOnClickListener(v -> {
+                if (notifyWait.isWaiting()) return;
                 if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) {
-                    pendingRunSessionId = s.id;
-                    pendingRunPaused = false;
-                    NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK);
-                    return;
+                    if (!notifyWait.begin(s)) return;
+                    if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) return;
+                    notifyWait.clear();
                 }
                 Schedules.runNow(this, s);
                 android.widget.Toast.makeText(this, R.string.schedules_started, android.widget.Toast.LENGTH_SHORT).show();

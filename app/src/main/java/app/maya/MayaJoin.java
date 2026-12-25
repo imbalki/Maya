@@ -134,17 +134,47 @@ final class MayaJoin {
     static final float NAV_LABEL_GAP_DP = 6f;
     static final float NAV_BADGE_EXTRA_DP = 24f;
 
-    /**
-     * True when Ui.bottomNav should stack each tab's icon above its label (like MayaLook.tabBar)
-     * so labels never truncate at large text sizes (e.g. 200% on 360dp) or in wider scripts.
-     */
-    static boolean stackBottomNav(float fontScale, float screenWidthDp, float maxLabelWidthDp, boolean hasBadge) {
-        if (fontScale >= 1.25f) return true;
+    /** Available width (dp) inside Ui.bottomNav's horizontal pill for all tabs combined. */
+    static float bottomNavInnerWidthDp(float screenWidthDp) {
         int n = BAR_ITEMS.size();
         float barWidth = screenWidthDp - 2f * NAV_OUTER_PAD_DP;
-        float itemWidth = (barWidth - 2f * NAV_INNER_PAD_DP - (n - 1) * NAV_ITEM_GAP_DP) / n;
-        float chrome = 2f * NAV_ITEM_PAD_DP + NAV_ICON_DP + NAV_LABEL_GAP_DP + (hasBadge ? NAV_BADGE_EXTRA_DP : 0f);
-        return maxLabelWidthDp + chrome > itemWidth;
+        return barWidth - 2f * NAV_INNER_PAD_DP - (n - 1) * NAV_ITEM_GAP_DP;
+    }
+
+    /** Measured horizontal width (dp) a single tab needs in the side-by-side layout. */
+    static float bottomNavItemWidthDp(float labelWidthDp, float badgeExtraDp) {
+        return 2f * NAV_ITEM_PAD_DP + NAV_ICON_DP + NAV_LABEL_GAP_DP + labelWidthDp + badgeExtraDp;
+    }
+
+    /**
+     * True only when Ui.bottomNav's measured side-by-side labels (plus icon, padding, and any badge
+     * on its tab) do not fit in the pill width and must stack icon over label to avoid truncation.
+     */
+    static boolean stackBottomNav(float screenWidthDp, float[] labelWidthsDp, float badgeExtraDp) {
+        float inner = bottomNavInnerWidthDp(screenWidthDp);
+        float total = 0f;
+        int n = Math.min(BAR_ITEMS.size(), labelWidthsDp.length);
+        for (int i = 0; i < n; i++) {
+            float extra = BAR_ITEMS.get(i).showsRunningBadge ? badgeExtraDp : 0f;
+            total += bottomNavItemWidthDp(labelWidthsDp[i], extra);
+        }
+        return total > inner;
+    }
+
+    /**
+     * True when every tab fits within an equal third of the horizontal pill (keeping the exact
+     * original 0dp + weight=1 layout). When false while {@link #stackBottomNav} is also false,
+     * Ui.bottomNav uses wrap_content + weight=1 so the wider tab (e.g. Activity with badge) gets
+     * the room it needs while staying side-by-side.
+     */
+    static boolean bottomNavEqualThirds(float screenWidthDp, float[] labelWidthsDp, float badgeExtraDp) {
+        float third = bottomNavInnerWidthDp(screenWidthDp) / BAR_ITEMS.size();
+        int n = Math.min(BAR_ITEMS.size(), labelWidthsDp.length);
+        for (int i = 0; i < n; i++) {
+            float extra = BAR_ITEMS.get(i).showsRunningBadge ? badgeExtraDp : 0f;
+            if (bottomNavItemWidthDp(labelWidthsDp[i], extra) > third) return false;
+        }
+        return true;
     }
 
     static boolean routeToMaya(String key) {

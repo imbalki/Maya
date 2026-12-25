@@ -36,25 +36,21 @@ public class RoutinesActivity extends Screen {
     private final Runnable refresh = this::render;
     /** The launcher can take buttons on the home screen (asked at each render: the launcher may change). */
     private boolean canPin;
-    private String pendingRoutineName;
-    private JSONObject pendingRoutineValues;
-    private boolean pendingRoutinePaused;
+    private static final class PendingRoutine {
+        final String name;
+        final JSONObject values;
+
+        PendingRoutine(String name, JSONObject values) {
+            this.name = name;
+            this.values = values == null ? new JSONObject() : values;
+        }
+    }
+
+    private final NotifyPrompt.Pending<PendingRoutine> notifyWait = new NotifyPrompt.Pending<>();
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state != null) {
-            pendingRoutineName = state.getString("pr_name", null);
-            String vals = state.getString("pr_vals", null);
-            if (vals != null) {
-                try {
-                    pendingRoutineValues = new JSONObject(vals);
-                } catch (Exception ignored) {
-                    pendingRoutineValues = new JSONObject();
-                }
-            }
-            pendingRoutinePaused = state.getBoolean("pr_paused", false);
-        }
         String draft = getIntent().getStringExtra("finish");
         if (draft != null) { // from the "stopped" notification: a new chat with what's left, for an agent
             ChatHub hub = ChatHub.get(this);
@@ -146,52 +142,36 @@ public class RoutinesActivity extends Screen {
     }
 
     @Override
-    protected void onSaveInstanceState(Bundle out) {
-        super.onSaveInstanceState(out);
-        if (pendingRoutineName != null) {
-            out.putString("pr_name", pendingRoutineName);
-            out.putString("pr_vals", pendingRoutineValues == null ? "{}" : pendingRoutineValues.toString());
-            out.putBoolean("pr_paused", pendingRoutinePaused);
-        }
-    }
-
-    @Override
     protected void onResume() {
         super.onResume();
+        notifyWait.clear();
         Routines.Listeners.add(refresh);
         render();
-        if (pendingRoutineName != null && pendingRoutinePaused) flushPendingRoutine();
     }
 
     @Override
     protected void onPause() {
-        if (pendingRoutineName != null) pendingRoutinePaused = true;
         super.onPause();
         Routines.Listeners.remove(refresh);
     }
 
     @Override
     protected void onDestroy() {
-        if (pendingRoutineName != null && !isChangingConfigurations()) flushPendingRoutine();
+        notifyWait.clear();
         super.onDestroy();
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
-        if (code == NotifyPrompt.REQUEST_CODE) flushPendingRoutine();
-    }
-
-    private void flushPendingRoutine() {
-        String name = pendingRoutineName;
-        JSONObject values = pendingRoutineValues == null ? new JSONObject() : pendingRoutineValues;
-        pendingRoutineName = null;
-        pendingRoutineValues = null;
-        pendingRoutinePaused = false;
-        if (name == null) return;
-        String say = said(this, runNow(this, name, values), name, false);
-        if (say != null) Toast.makeText(this, say, Toast.LENGTH_LONG).show();
-        render();
+        if (code == NotifyPrompt.REQUEST_CODE) {
+            PendingRoutine p = notifyWait.consumeResult(code, !isFinishing() && !isDestroyed());
+            if (p != null && Routines.find(this, p.name) != null) {
+                String say = said(this, runNow(this, p.name, p.values), p.name, false);
+                if (say != null) Toast.makeText(this, say, Toast.LENGTH_LONG).show();
+                render();
+            }
+        }
     }
 
     private void render() {
@@ -363,12 +343,11 @@ public class RoutinesActivity extends Screen {
 
     /** Runs it now, off the main thread; the notification says how it went. */
     private void start(String name, JSONObject values) {
+        if (notifyWait.isWaiting()) return;
         if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) {
-            pendingRoutineName = name;
-            pendingRoutineValues = values == null ? new JSONObject() : values;
-            pendingRoutinePaused = false;
-            NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK);
-            return;
+            if (!notifyWait.begin(new PendingRoutine(name, values))) return;
+            if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) return;
+            notifyWait.clear();
         }
         String say = said(this, runNow(this, name, values), name, false);
         if (say != null) Toast.makeText(this, say, Toast.LENGTH_LONG).show();

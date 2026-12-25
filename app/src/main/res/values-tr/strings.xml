@@ -62,10 +62,13 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">Yükleyin ve giriş yapın</string>
+    <string name="onboarding_agents_title_no_signin">Yükleyin</string>
     <string name="onboarding_agents_done_title">Hazır</string>
     <string name="onboarding_agents_done">%1$s yüklendi ve giriş yapıldı.</string>
+    <string name="onboarding_agents_done_no_signin">%1$s yüklendi.</string>
     <string name="onboarding_agents_done_both">Claude Code ve Codex yüklendi ve giriş yapıldı.</string>
     <string name="onboarding_agents_text">%1$s, Maya tarafından uygulamanın içine yüklenir; ardından bir kez giriş yaparsınız. Termux gerekmez.</string>
+    <string name="onboarding_agents_text_no_signin">%1$s, Maya tarafından uygulamanın içine yüklenir. Termux gerekmez.</string>
     <string name="onboarding_agent_names_both">Claude Code ve Codex</string>
     <!-- Agent card status lines: small lowercase mono text, one line. -->
     <string name="onboarding_agent_ready">hazır · %1$s</string>

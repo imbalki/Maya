@@ -81,14 +81,17 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">Installa e accedi</string>
+    <string name="onboarding_agents_title_no_signin">Installa</string>
     <!-- Title once every chosen agent is installed and signed in. -->
     <string name="onboarding_agents_done_title">Pronto</string>
     <!-- %1$s = the agent's name (Claude Code, Codex or OpenCode). -->
     <string name="onboarding_agents_done">%1$s è installato e connesso.</string>
+    <string name="onboarding_agents_done_no_signin">%1$s è installato e pronto.</string>
     <!-- Same as onboarding_agents_done, when both Claude Code and Codex are set up. -->
     <string name="onboarding_agents_done_both">Claude Code e Codex sono installati e connessi.</string>
     <!-- %1$s = the agent's name (Claude Code, Codex, OpenCode) or onboarding_agent_names_both. -->
     <string name="onboarding_agents_text">Maya installa %1$s nell\'app, poi accedi una volta sola. Non serve Termux.</string>
+    <string name="onboarding_agents_text_no_signin">Maya installa %1$s nell\'app. Non serve Termux.</string>
     <!-- Both agents together, inserted as %1$s into onboarding_agents_text. -->
     <string name="onboarding_agent_names_both">Claude Code e Codex</string>
     <!-- Agent card status lines: small lowercase mono text, one line. -->

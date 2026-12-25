@@ -219,14 +219,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             return;
         }
         pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
-        if (state != null && state.getBoolean("pns_set", false)) {
-            pendingNotifySend = new PendingNotifySend(
-                    state.getString("pns_text", ""),
-                    state.getStringArrayList("pns_files"),
-                    state.getStringArrayList("pns_linux"),
-                    state.getStringArrayList("pns_to"));
-            pendingNotifySend.pausedWhileWaiting = state.getBoolean("pns_paused", false);
-        }
         SCREENS.put(ses.id, this);
         maxBubble = (int) (getResources().getDisplayMetrics().widthPixels * 0.82f);
 
@@ -937,6 +929,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     protected void onResume() {
         if (stepFull != null) stepFull.resume();
         super.onResume();
+        notifyWait.clear();
         if (ses == null || isFinishing()) return;
         hub.addListener(this);
         Account.addListener(agentsChanged);
@@ -973,16 +966,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (found != null && foundView != null) showFound(); // opened from Search: at the message, not the end
         // back from another screen or app while reading further up: it stays there (issue #146)
         else if (following) scrollToEnd();
-        if (pendingNotifySend != null && pendingNotifySend.pausedWhileWaiting) {
-            flushPendingNotifySend();
-        }
     }
 
     @Override
     protected void onDestroy() {
-        if (pendingNotifySend != null && !isChangingConfigurations()) {
-            flushPendingNotifySend();
-        }
+        notifyWait.clear();
         if (stepFull != null) stepFull.close();
         if (livePane != null) livePane.detach();
         // This screen's mic: with its bar up (paused, its words maybe still coming) it waits for this chat's next
@@ -1073,14 +1061,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (pendingNotifySend != null) {
-            out.putBoolean("pns_set", true);
-            out.putString("pns_text", pendingNotifySend.text);
-            out.putStringArrayList("pns_files", new java.util.ArrayList<>(pendingNotifySend.files));
-            out.putStringArrayList("pns_linux", new java.util.ArrayList<>(pendingNotifySend.linux));
-            out.putStringArrayList("pns_to", new java.util.ArrayList<>(pendingNotifySend.to));
-            out.putBoolean("pns_paused", pendingNotifySend.pausedWhileWaiting);
-        }
         out.putStringArrayList("attached", new java.util.ArrayList<>(pending));
         if (input == null) return;
         out.putString("typed", input.getText().toString());
@@ -1100,7 +1080,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     @Override
     protected void onPause() {
-        if (pendingNotifySend != null) pendingNotifySend.pausedWhileWaiting = true;
         Account.removeListener(agentsChanged);
         KEPT.flush(); // (the box's text on disk now: the app may be closed from here)
         if (helpersBox != null) helpersBox.removeCallbacks(helperTick);
@@ -1210,46 +1189,25 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         slashList.setVisibility(View.VISIBLE);
     }
 
-    /** Held first chat message while Android's one-time notification prompt is open. */
-    private static final class PendingNotifySend {
-        final String text;
-        final java.util.List<String> files;
-        final java.util.List<String> linux;
-        final java.util.List<String> to;
-        boolean pausedWhileWaiting;
-
-        PendingNotifySend(String text, java.util.List<String> files, java.util.List<String> linux, java.util.List<String> to) {
-            this.text = text == null ? "" : text;
-            this.files = files == null ? new java.util.ArrayList<>() : files;
-            this.linux = linux == null ? new java.util.ArrayList<>() : linux;
-            this.to = to == null ? new java.util.ArrayList<>() : to;
-        }
-    }
-
-    private PendingNotifySend pendingNotifySend;
+    /** Plain in-memory guard while Android's one-time notification prompt is open; never saved. */
+    private final NotifyPrompt.Pending<Sessions.Session> notifyWait = new NotifyPrompt.Pending<>();
 
     private void send() {
-        if (pendingNotifySend != null) flushPendingNotifySend();
+        if (notifyWait.isWaiting()) return;
         String text = input.getText().toString().trim();
         if (text.isEmpty() && pending.isEmpty() && pendingLinux.isEmpty()) return;
+        // Ask BEFORE handing the message to ChatHub so the agent cannot open another app or tap
+        // while Android's notification dialog is on screen. Leave the draft untouched in the composer.
+        if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)) {
+            if (!notifyWait.begin(ses)) return;
+            if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.FIRST_TASK)) return;
+            notifyWait.clear();
+        }
         text = quoting.around(text); // (under the quote, if there is one)
         sentAt = android.os.SystemClock.uptimeMillis(); // (its message shows, wherever the user was reading)
-        java.util.List<String> filesCopy = new java.util.ArrayList<>(pending);
-        java.util.List<String> linuxCopy = new java.util.ArrayList<>(pendingLinux);
-        java.util.List<String> toCopy = new java.util.ArrayList<>(sendTo);
-        // Ask BEFORE handing the message to ChatHub so the agent cannot open another app or tap
-        // while Android's notification dialog is on screen; dispatch runs whether allowed or refused.
-        if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)) {
-            pendingNotifySend = new PendingNotifySend(text, filesCopy, linuxCopy, toCopy);
-            input.setText("");
-            quoting.set(null);
-            pending.clear();
-            pendingLinux.clear();
-            renderTray();
-            NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.FIRST_TASK);
-            return;
-        }
-        String err = hub.sendFromUser(ses, text, filesCopy, linuxCopy, toCopy);
+        // (files in Linux tools stay chips on the message; the agent gets their paths with it)
+        // (a member's own chat: as a message ticked for it in the team's chat; a team's chat: to the ones ticked)
+        String err = hub.sendFromUser(ses, text, pending, new java.util.ArrayList<>(pendingLinux), new java.util.ArrayList<>(sendTo));
         if (err != null) {
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
@@ -1259,25 +1217,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         pending.clear();
         pendingLinux.clear();
         renderTray();
-    }
-
-    private void flushPendingNotifySend() {
-        PendingNotifySend p = pendingNotifySend;
-        if (p == null) return;
-        pendingNotifySend = null;
-        if (ses == null || hub == null) return;
-        String err = hub.sendFromUser(ses, p.text, p.files, p.linux, p.to);
-        if (err != null) {
-            Toast.makeText(this, err, Toast.LENGTH_LONG).show();
-            if (!isFinishing() && !isDestroyed() && input != null
-                    && input.getText().toString().trim().isEmpty()
-                    && pending.isEmpty() && pendingLinux.isEmpty()) {
-                input.setText(p.text);
-                pending.addAll(p.files);
-                pendingLinux.addAll(p.linux);
-                renderTray();
-            }
-        }
     }
 
     @Override
@@ -4077,7 +4016,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
-        if (code == NotifyPrompt.REQUEST_CODE) flushPendingNotifySend();
+        if (code == NotifyPrompt.REQUEST_CODE) {
+            Sessions.Session target = notifyWait.consumeResult(code, !isFinishing() && !isDestroyed());
+            if (target != null && hub != null && ses == target && hub.sessions.find(target.id) == target) {
+                send();
+            }
+        }
         if (code == 3 && Voice.micAllowed(this)) manualMic.tap(); // (the mic's tap asked for it)
         if (code == 4 && Voice.micAllowed(this)) startLive();
         if (code == ASK_EVENTS && eventsPaint != null) eventsPaint.run(); // the network's name, the paired devices

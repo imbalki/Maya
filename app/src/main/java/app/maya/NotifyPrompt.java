@@ -89,6 +89,45 @@ final class NotifyPrompt {
         }
     }
 
+    /**
+     * In-memory, never-saved guard for one user action (first chat Send, routine Run, schedule Run now)
+     * waiting on Android's one-time {@code POST_NOTIFICATIONS} permission dialog.
+     */
+    static final class Pending<T> {
+        private boolean waiting;
+        private T item;
+
+        boolean isWaiting() {
+            return waiting;
+        }
+
+        /** Begins waiting if not already waiting. Returns false if a tap is already in flight. */
+        boolean begin(T item) {
+            if (waiting) return false;
+            this.waiting = true;
+            this.item = item;
+            return true;
+        }
+
+        /** Clears waiting state (ask failed, returned to front without a result, or screen destroyed). */
+        void clear() {
+            waiting = false;
+            item = null;
+        }
+
+        /**
+         * Handles {@code onRequestPermissionsResult} (allowed, refused or empty). Clears the flag
+         * and returns the pending item once when the code matches and the screen is alive; returns
+         * null otherwise (dropping the item if the code matched while closing).
+         */
+        T consumeResult(int requestCode, boolean screenAlive) {
+            if (requestCode != REQUEST_CODE || !waiting) return null;
+            T current = item;
+            clear();
+            return screenAlive ? current : null;
+        }
+    }
+
     private static boolean isGranted(Context context) {
         return Build.VERSION.SDK_INT < 33
                 || context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)

@@ -78,17 +78,37 @@ public class MayaQ1LooksTest {
 
     @Test
     public void bottomNavStacksAtLargeTextOrOverflowAndKeepsNormalUnchanged() {
-        // Normal English 100% text on 360dp and 411dp keeps the horizontal pill.
-        assertFalse(MayaJoin.stackBottomNav(1.0f, 360f, 46f, false));
-        assertFalse(MayaJoin.stackBottomNav(1.0f, 411f, 46f, false));
-        // 200% text and 130% text always stack so Home, Activity, You are shown in full.
-        assertTrue(MayaJoin.stackBottomNav(2.0f, 360f, 46f, false));
-        assertTrue(MayaJoin.stackBottomNav(2.0f, 411f, 46f, false));
-        assertTrue(MayaJoin.stackBottomNav(1.3f, 360f, 46f, false));
-        // Wide translated labels (e.g. Hindi/Tamil) or a running badge at 360dp also stack instead of clipping.
-        assertTrue(MayaJoin.stackBottomNav(1.0f, 360f, 60f, false));
-        assertTrue(MayaJoin.stackBottomNav(1.0f, 360f, 46f, true));
-        assertTrue(MayaJoin.stackBottomNav(1.0f, 320f, 46f, false));
+        // Measured approximate widths (dp) of "Home", "Activity", "You" at 14sp sans 600.
+        float[] en100 = {39f, 46.5f, 24.5f};
+        float[] en130 = {39f * 1.3f, 46.5f * 1.3f, 24.5f * 1.3f};
+        float[] en200 = {39f * 2.0f, 46.5f * 2.0f, 24.5f * 2.0f};
+        float badge1 = 24f; // 18dp pill + 6dp start margin
+        float badge2 = 30f; // 2-digit badge
+
+        // 360dp at 100% WITHOUT badge: stays side-by-side in equal thirds (exact old layout).
+        assertFalse(MayaJoin.stackBottomNav(360f, en100, 0f));
+        assertTrue(MayaJoin.bottomNavEqualThirds(360f, en100, 0f));
+        // 360dp at 100% WITH badge (1-digit or 2-digit): stays side-by-side (wrap_content + weight=1).
+        assertFalse(MayaJoin.stackBottomNav(360f, en100, badge1));
+        assertFalse(MayaJoin.bottomNavEqualThirds(360f, en100, badge1));
+        assertFalse(MayaJoin.stackBottomNav(360f, en100, badge2));
+        // 411dp at 100% without badge keeps equal thirds side-by-side.
+        assertFalse(MayaJoin.stackBottomNav(411f, en100, 0f));
+        assertTrue(MayaJoin.bottomNavEqualThirds(411f, en100, 0f));
+
+        // 360dp at 130%: no badge still fits side-by-side (293dp <= 308dp); with badge overflows and stacks.
+        assertFalse(MayaJoin.stackBottomNav(360f, en130, 0f));
+        assertFalse(MayaJoin.bottomNavEqualThirds(360f, en130, 0f));
+        assertTrue(MayaJoin.stackBottomNav(360f, en130, badge1));
+
+        // 360dp and 411dp at 200%: measured labels overflow and stack with or without badge.
+        assertTrue(MayaJoin.stackBottomNav(360f, en200, 0f));
+        assertTrue(MayaJoin.stackBottomNav(360f, en200, badge1));
+        assertTrue(MayaJoin.stackBottomNav(411f, en200, 0f));
+
+        // Wide translated labels at 360dp 100% or narrow 320dp screen stack instead of clipping.
+        assertTrue(MayaJoin.stackBottomNav(360f, new float[]{60f, 60f, 60f}, 0f));
+        assertTrue(MayaJoin.stackBottomNav(320f, new float[]{46f, 46f, 46f}, 0f));
     }
 
     @Test
@@ -150,13 +170,30 @@ public class MayaQ1LooksTest {
         assertTrue(NotifyPrompt.shouldMarkPending(35, false, false));
 
         // Source guards: setup downloads, schedule/routine screens, headless starters, and safe send ordering.
-        assertTrue(readSource("OnboardingActivity.java").contains("Trigger.SETUP_DOWNLOAD"));
-        assertTrue(readSource("SignInActivity.java").contains("Trigger.SETUP_DOWNLOAD"));
-        assertTrue(readSource("SchedulesActivity.java").contains("Trigger.BACKGROUND_WORK"));
-        assertTrue(readSource("RoutinesActivity.java").contains("Trigger.BACKGROUND_WORK"));
-        assertTrue(readSource("RoutinesActivity.java").contains("NotifyPrompt.markPending("));
+        String onboarding = readSource("OnboardingActivity.java");
+        String signIn = readSource("SignInActivity.java");
+        assertTrue(onboarding.contains("if (acc.install(this))"));
+        assertTrue(onboarding.contains("Trigger.SETUP_DOWNLOAD"));
+        assertTrue(signIn.contains("if (acc.install(this))"));
+        assertTrue(signIn.contains("Trigger.SETUP_DOWNLOAD"));
+        assertTrue(readSource("Account.java").contains("boolean install(Context c)"));
+
+        String schedules = readSource("SchedulesActivity.java");
+        String routines = readSource("RoutinesActivity.java");
+        assertTrue(schedules.contains("Trigger.BACKGROUND_WORK"));
+        assertTrue(routines.contains("Trigger.BACKGROUND_WORK"));
+        assertTrue(routines.contains("NotifyPrompt.markPending("));
         assertTrue(readSource("ChatHub.java").contains("NotifyPrompt.markPending("));
         assertTrue(readSource("CodexLive.java").contains("NotifyPrompt.markPending("));
+
+        assertFalse("SchedulesActivity must not save pending run state", schedules.contains("\"prs_"));
+        assertFalse("SchedulesActivity must not dispatch from onSaveInstanceState", schedules.contains("onSaveInstanceState"));
+        assertTrue("SchedulesActivity must verify schedule still exists before running",
+                schedules.contains("hub.sessions.find(s.id) == s && s.schedule != null"));
+        assertFalse("RoutinesActivity must not save pending routine state", routines.contains("\"pr_"));
+        assertFalse("RoutinesActivity must not dispatch from onSaveInstanceState", routines.contains("onSaveInstanceState"));
+        assertTrue("RoutinesActivity must verify routine still exists before running",
+                routines.contains("Routines.find(this, p.name) != null"));
 
         String main = readSource("MainActivity.java");
         assertTrue(main.contains("Trigger.DEFERRED_HOME"));
@@ -168,16 +205,148 @@ public class MayaQ1LooksTest {
 
         String chat = readSource("ChatActivity.java");
         assertTrue(chat.contains("Trigger.BACKGROUND_WORK"));
+        assertFalse("PendingNotifySend must be removed", chat.contains("PendingNotifySend"));
+        assertFalse("pns_ saved state must be removed", chat.contains("\"pns_"));
+        assertFalse("flushPendingNotifySend must be removed", chat.contains("flushPendingNotifySend"));
         int sendIdx = chat.indexOf("private void send() {");
         assertTrue(sendIdx >= 0);
         int askIdx = chat.indexOf("NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)", sendIdx);
         int dispatchIdx = chat.indexOf("hub.sendFromUser(", sendIdx);
+        int clearComposerIdx = chat.indexOf("input.setText(\"\")", sendIdx);
         assertTrue("FIRST_TASK must be asked before dispatching to ChatHub", askIdx > sendIdx && askIdx < dispatchIdx);
-        assertTrue("ChatActivity must flush pending send on permission result",
-                chat.contains("if (code == NotifyPrompt.REQUEST_CODE) flushPendingNotifySend();"));
+        assertTrue("Composer must stay intact while asking notification permission", clearComposerIdx > dispatchIdx);
+        assertTrue("ChatActivity must consume in-memory notifyWait on permission result",
+                chat.contains("notifyWait.consumeResult(code, !isFinishing() && !isDestroyed())"));
+        assertTrue("ChatActivity must check chat still exists before sending",
+                chat.contains("hub.sessions.find(target.id) == target"));
         assertTrue("NotifyPrompt clears pending and marks asked before requestPermissions",
                 readSource("NotifyPrompt.java").indexOf("Prefs.setNotifyAsked(activity, true)")
                         < readSource("NotifyPrompt.java").indexOf("activity.requestPermissions("));
+    }
+
+    @Test
+    public void pendingNotifyGateHandlesLifecycleAndEdgeCases() {
+        final String chatA = "chat-a";
+        final String[] currentChat = {chatA};
+        final boolean[] needsAsk = {true};
+        final String[] draft = {"hello"};
+        final int[] asks = {0};
+        final int[] sends = {0};
+        final String[] sendError = {null};
+        final NotifyPrompt.Pending<String> gate = new NotifyPrompt.Pending<>();
+
+        Runnable tapSend = () -> {
+            if (gate.isWaiting()) return;
+            if (draft[0].isEmpty()) return;
+            if (needsAsk[0]) {
+                if (!gate.begin(chatA)) return;
+                needsAsk[0] = false;
+                asks[0]++;
+                return;
+            }
+            sends[0]++;
+            if (sendError[0] == null) draft[0] = "";
+        };
+
+        // First tap leaves draft intact, sets flag, asks once, does not send.
+        tapSend.run();
+        assertTrue(gate.isWaiting());
+        assertEquals("hello", draft[0]);
+        assertEquals(1, asks[0]);
+        assertEquals(0, sends[0]);
+
+        // Second tap while waiting does nothing more.
+        tapSend.run();
+        assertTrue(gate.isWaiting());
+        assertEquals(1, asks[0]);
+        assertEquals(0, sends[0]);
+
+        // Wrong request code leaves waiting intact.
+        assertEquals(null, gate.consumeResult(99, true));
+        assertTrue(gate.isWaiting());
+
+        // Allowed result clears flag and sends once.
+        String t1 = gate.consumeResult(NotifyPrompt.REQUEST_CODE, true);
+        assertEquals(chatA, t1);
+        assertFalse(gate.isWaiting());
+        if (t1 != null && t1.equals(currentChat[0])) tapSend.run();
+        assertEquals(1, sends[0]);
+        assertEquals("", draft[0]);
+        // Duplicate result does nothing (never sends twice).
+        assertEquals(null, gate.consumeResult(NotifyPrompt.REQUEST_CODE, true));
+        assertEquals(1, sends[0]);
+
+        // Refused result still sends once (NotifyPrompt.Pending does not inspect grantResults).
+        draft[0] = "refused-msg";
+        needsAsk[0] = true;
+        tapSend.run();
+        String tRefused = gate.consumeResult(NotifyPrompt.REQUEST_CODE, true);
+        assertEquals(chatA, tRefused);
+        if (tRefused != null && tRefused.equals(currentChat[0])) tapSend.run();
+        assertEquals(2, sends[0]);
+        assertEquals("", draft[0]);
+
+        // Empty result still clears flag and sends once.
+        draft[0] = "empty-res-msg";
+        needsAsk[0] = true;
+        tapSend.run();
+        String tEmpty = gate.consumeResult(NotifyPrompt.REQUEST_CODE, true);
+        assertEquals(chatA, tEmpty);
+        if (tEmpty != null && tEmpty.equals(currentChat[0])) tapSend.run();
+        assertEquals(3, sends[0]);
+        assertEquals("", draft[0]);
+
+        // Deleted chat: result clears flag, nothing sent, draft remains.
+        draft[0] = "deleted-chat-msg";
+        needsAsk[0] = true;
+        tapSend.run();
+        currentChat[0] = null;
+        String tDeleted = gate.consumeResult(NotifyPrompt.REQUEST_CODE, true);
+        assertFalse(gate.isWaiting());
+        if (tDeleted != null && tDeleted.equals(currentChat[0])) tapSend.run();
+        assertEquals(3, sends[0]);
+        assertEquals("deleted-chat-msg", draft[0]);
+        currentChat[0] = chatA;
+
+        // Closed/finishing screen: result clears flag, returns null, nothing sent, draft remains.
+        draft[0] = "closed-screen-msg";
+        needsAsk[0] = true;
+        tapSend.run();
+        String tClosed = gate.consumeResult(NotifyPrompt.REQUEST_CODE, false);
+        assertEquals(null, tClosed);
+        assertFalse(gate.isWaiting());
+        assertEquals(3, sends[0]);
+        assertEquals("closed-screen-msg", draft[0]);
+
+        // No result then back to front (onResume clears flag): nothing sent, Send is unblocked.
+        draft[0] = "no-result-msg";
+        needsAsk[0] = true;
+        tapSend.run();
+        assertTrue(gate.isWaiting());
+        gate.clear(); // onResume without result
+        assertFalse(gate.isWaiting());
+        assertEquals(3, sends[0]);
+        assertEquals("no-result-msg", draft[0]);
+        // User taps Send again -> sends normally.
+        tapSend.run();
+        assertEquals(4, sends[0]);
+        assertEquals("", draft[0]);
+
+        // Send fails: draft stays intact and flag is cleared so user can retry.
+        draft[0] = "fail-msg";
+        needsAsk[0] = true;
+        sendError[0] = "offline";
+        tapSend.run();
+        String tFail = gate.consumeResult(NotifyPrompt.REQUEST_CODE, true);
+        if (tFail != null && tFail.equals(currentChat[0])) tapSend.run();
+        assertFalse(gate.isWaiting());
+        assertEquals(5, sends[0]);
+        assertEquals("fail-msg", draft[0]);
+        sendError[0] = null;
+        // Recreated screen has a fresh gate with nothing waiting.
+        NotifyPrompt.Pending<String> recreated = new NotifyPrompt.Pending<>();
+        assertFalse(recreated.isWaiting());
+        assertEquals(null, recreated.consumeResult(NotifyPrompt.REQUEST_CODE, true));
     }
 
     @Test
@@ -199,6 +368,27 @@ public class MayaQ1LooksTest {
         assertFalse(noSignDone.toLowerCase(Locale.ROOT).contains("sign in"));
         assertTrue(noSignText.contains("%1$s"));
         assertTrue(noSignDone.contains("%1$s"));
+
+        // Every translated locale folder with onboarding_agents_* must also have the three no_signin strings.
+        File resDir = new File(appDir(), "res");
+        File[] folders = resDir.listFiles((d, name) -> name.startsWith("values-"));
+        assertTrue("Expected values-* folders", folders != null && folders.length > 0);
+        int checked = 0;
+        for (File folder : folders) {
+            File sf = new File(folder, "strings.xml");
+            if (!sf.isFile()) continue;
+            String xml = read(sf);
+            if (!xml.contains("name=\"onboarding_agents_title\"")) continue;
+            String t = extractString(xml, "onboarding_agents_title_no_signin");
+            String d = extractString(xml, "onboarding_agents_done_no_signin");
+            String x = extractString(xml, "onboarding_agents_text_no_signin");
+            assertFalse(folder.getName() + " title_no_signin empty", t.trim().isEmpty());
+            assertFalse(folder.getName() + " title_no_signin has placeholder", t.contains("%1$s"));
+            assertTrue(folder.getName() + " done_no_signin missing %1$s", d.contains("%1$s"));
+            assertTrue(folder.getName() + " text_no_signin missing %1$s", x.contains("%1$s"));
+            checked++;
+        }
+        assertEquals("Expected all 18 translated locale folders", 18, checked);
     }
 
     @Test

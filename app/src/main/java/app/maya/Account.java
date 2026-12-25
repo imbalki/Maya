@@ -1026,10 +1026,10 @@ final class Account {
         }
     }
 
-    /** Installs Maya's Linux (4 MB) if needed, then the agent: Claude Code (~230 MB) or Codex. */
-    void install(Context c) {
+    /** Installs Maya's Linux (4 MB) if needed, then the agent: Claude Code (~230 MB) or Codex. Returns true when started. */
+    boolean install(Context c) {
         app = c.getApplicationContext();
-        if (busy()) return;
+        if (busy()) return false;
         final Context app = c.getApplicationContext();
         errorDetail = "";
         // an agent, node and Alpine's packages take a few hundred MB: ask for about 1 GB before starting
@@ -1037,7 +1037,7 @@ final class Account {
         if (free < 1024L * 1024 * 1024) {
             set(Step.ERROR, app.getString(R.string.account_install_space_needed,
                     android.text.format.Formatter.formatShortFileSize(app, free)));
-            return;
+            return false;
         }
         set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
         installCancelled = false;
@@ -1167,6 +1167,7 @@ final class Account {
                 if (lockHeld) releaseInstallLock();
             }
         }).start();
+        return true;
     }
 
     /**

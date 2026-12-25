@@ -2272,19 +2272,28 @@ final class Ui {
     /** Home · Activity · You as a floating pill; stacks icon over label when text is large or labels are wide. */
     static LinearLayout bottomNav(Activity a, int active, int sessionsBadge) {
         android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
-        float fontScale = a.getResources().getConfiguration().fontScale;
         float screenWidthDp = dm.widthPixels / Math.max(0.5f, dm.density);
         java.util.List<MayaJoin.BarItem> defs = MayaJoin.BAR_ITEMS;
         android.text.TextPaint measurePaint = new android.text.TextPaint();
         measurePaint.setTypeface(sans(a, 600));
         measurePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, dm));
-        float maxLabelDp = 0f;
-        for (MayaJoin.BarItem def : defs) {
+        float[] labelWidthsDp = new float[defs.size()];
+        for (int i = 0; i < defs.size(); i++) {
+            MayaJoin.BarItem def = defs.get(i);
             int labelRes = def.tab == MayaJoin.BarTab.HOME ? R.string.maya_tab_home
                     : def.tab == MayaJoin.BarTab.ACTIVITY ? R.string.maya_tab_activity : R.string.maya_tab_you;
-            maxLabelDp = Math.max(maxLabelDp, measurePaint.measureText(a.getString(labelRes)) / dm.density);
+            labelWidthsDp[i] = measurePaint.measureText(a.getString(labelRes)) / dm.density;
         }
-        boolean stack = MayaJoin.stackBottomNav(fontScale, screenWidthDp, maxLabelDp, sessionsBadge > 0);
+        float badgeExtraDp = 0f;
+        if (sessionsBadge > 0) {
+            android.text.TextPaint badgePaint = new android.text.TextPaint();
+            badgePaint.setTypeface(sans(a, 700));
+            badgePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, dm));
+            float badgeTextDp = badgePaint.measureText(String.valueOf(sessionsBadge)) / dm.density;
+            badgeExtraDp = Math.max(18f, badgeTextDp + 10f) + 6f;
+        }
+        boolean stack = MayaJoin.stackBottomNav(screenWidthDp, labelWidthsDp, badgeExtraDp);
+        boolean equalThirds = !stack && MayaJoin.bottomNavEqualThirds(screenWidthDp, labelWidthsDp, badgeExtraDp);
         // When stacked on a narrow screen at 200% text, pick the largest label size (12..14sp) that fits on one line.
         float stackSp = 14f;
         if (stack) {
@@ -2379,7 +2388,8 @@ final class Ui {
                 a.overridePendingTransition(0, 0);
                 if (!(a instanceof MainActivity)) a.finish();
             });
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0,
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                    !stack && !equalThirds ? ViewGroup.LayoutParams.WRAP_CONTENT : 0,
                     stack ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(a, 56), 1);
             if (i > 0) ip.setMarginStart(dp(a, stack ? 2 : 4));
             bar.addView(it, ip);

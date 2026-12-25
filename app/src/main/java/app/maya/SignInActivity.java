@@ -147,8 +147,9 @@ public class SignInActivity extends Screen implements Account.Listener {
                         : acc.hermes() ? R.string.signin_install_size_hermes
                         : R.string.signin_install_size_codex)));
                 primary(getString(R.string.signin_install, acc.name()), v -> {
-                    acc.install(this);
-                    NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.SETUP_DOWNLOAD);
+                    if (acc.install(this)) {
+                        NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.SETUP_DOWNLOAD);
+                    }
                 });
                 break;
             case INSTALLING:
