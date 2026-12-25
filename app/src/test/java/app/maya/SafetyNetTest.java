@@ -296,7 +296,9 @@ public class SafetyNetTest {
         assertTrue("Enter uses oldNet", src.contains("oldNet(target, null, str(target.getPackageName())"));
         assertTrue("swipe uses oldNet", src.contains("oldNet(n, n, pkg,"));
         assertTrue("ordinary NAV continues to old net",
-                src.contains("if (payOut == ScreenDecision.Outcome.NAV) return null;"));
+                src.contains("if (payOut == ScreenDecision.Outcome.NAV && !nameless) return null;"));
+        assertTrue("a button with no name asks before NAV or ordinary lets it go",
+                src.contains("if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard("));
         assertTrue("ordinary GO continues to old net",
                 src.contains("return null; // ordinary: ask list, floor, risky words still run"));
         assertTrue("approved card is not asked twice", src.contains("return r == null ? \"\" : r;"));
@@ -311,6 +313,8 @@ public class SafetyNetTest {
                 src.contains("if (!already && !ruleRun() && Guard.listed(svc, \"allow\""));
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
+        assertTrue("a web button with no name counts as Send while words wait",
+                browser.contains("(t.optBoolean(\"nameless\") && t.optInt(\"unsent\") > 0)"));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));
         assertFalse("browser approve does not spend a stored confirm",
                 browser.contains("SafetyNet.spendStoredApproval"));
