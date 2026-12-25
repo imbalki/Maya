@@ -1,5 +1,7 @@
 package app.maya;
 
+import org.json.JSONArray;
+import org.junit.After;
 import org.junit.Test;
 
 import java.util.ArrayDeque;
@@ -17,9 +19,15 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /** Pure JVM tests for N12 Tools screens: counts, state specs, key hiding, server queue and plain skill text. */
 public class MayaToolsLogicTest {
+
+    @After
+    public void resetMcpServersCache() {
+        McpServers.resetCacheForTest(new ArrayList<McpServers.S>());
+    }
 
     // ------------------------------------------------------------------ Phone tools counts and states
 
@@ -36,8 +44,6 @@ public class MayaToolsLogicTest {
         assertEquals(7, total.total);
         assertEquals(86, total.percent());
         assertEquals(MayaToolsLogic.SummaryKey.COUNT, MayaToolsLogic.toolsSummaryKey(true, total));
-        assertEquals("6 of 7 tools on", MayaToolsLogic.toolsSummaryText(total));
-        assertEquals("6 of 7 on", MayaToolsLogic.toolsShortText(total));
         assertEquals(MayaToolsLogic.BarKind.SOME, MayaToolsLogic.barKind(total));
 
         MayaToolsLogic.ToolCounts screen = MayaToolsLogic.countGroup(groups[0], t -> !off.contains(t));
@@ -61,11 +67,6 @@ public class MayaToolsLogicTest {
         assertEquals(MayaToolsLogic.SummaryKey.EMPTY, MayaToolsLogic.toolsSummaryKey(true, empty));
         assertEquals(MayaToolsLogic.SummaryKey.UNKNOWN, MayaToolsLogic.toolsSummaryKey(null, empty));
         assertEquals(MayaToolsLogic.SummaryKey.UNKNOWN, MayaToolsLogic.toolsSummaryKey(false, empty));
-        assertEquals("No tools listed", MayaToolsLogic.toolsSummaryText(empty));
-        assertEquals("No tools listed", MayaToolsLogic.toolsShortText(empty));
-        assertEquals("Not checked yet", MayaToolsLogic.toolsSummaryText(null, empty));
-        assertEquals("Not checked yet", MayaToolsLogic.toolsSummaryText(false, empty));
-        assertEquals("No tools listed", MayaToolsLogic.toolsSummaryText(true, empty));
         assertEquals(0, MayaToolsLogic.countGroup(new String[]{"only_key"}, t -> true).total);
         assertEquals(0, MayaToolsLogic.countGroup(null, t -> true).total);
     }
@@ -77,9 +78,9 @@ public class MayaToolsLogicTest {
         assertEquals(58, allOn.on);
         MayaToolsLogic.ToolCounts defaults = MayaToolsLogic.countTools(ToolSwitch.GROUPS,
                 t -> !"call_log".equals(t) && !"sms_list".equals(t));
-        assertEquals("56 of 58 tools on", MayaToolsLogic.toolsSummaryText(defaults));
-        assertEquals(Arrays.asList("screen", "apps", "info", "quick", "talk", "browser", "schedule", "advanced"),
-                MayaToolsLogic.visibleGroupKeys(ToolSwitch.GROUPS));
+        assertEquals(56, defaults.on);
+        assertEquals(58, defaults.total);
+        assertEquals(MayaToolsLogic.SummaryKey.COUNT, MayaToolsLogic.toolsSummaryKey(true, defaults));
     }
 
     @Test
@@ -112,7 +113,6 @@ public class MayaToolsLogicTest {
         assertEquals(MayaToolsLogic.GroupNote.BROWSER_OFF, MayaToolsLogic.groupNote("browser", false));
         assertEquals(MayaToolsLogic.GroupNote.NONE, MayaToolsLogic.groupNote("browser", true));
         assertEquals(MayaToolsLogic.GroupNote.NONE, MayaToolsLogic.groupNote("screen", false));
-        assertFalse(MayaToolsLogic.shouldOfferSmsCodes());
         assertEquals("Read screen", MayaToolsLogic.plainToolFallback("read_screen"));
     }
 
@@ -149,9 +149,6 @@ public class MayaToolsLogicTest {
 
         assertEquals("Saved address", MayaToolsLogic.safeHostLabel("not-a-url", "Saved address"));
         assertFalse(MayaToolsLogic.canPrefillAddress(""));
-        assertFalse(MayaToolsLogic.canExportUrlsSafely(Arrays.asList(clean, withQuery)));
-        assertTrue(MayaToolsLogic.canExportUrlsSafely(Collections.singletonList(clean)));
-        assertFalse(MayaToolsLogic.canExportUrlsSafely(Collections.<String>emptyList()));
     }
 
     @Test
@@ -244,9 +241,8 @@ public class MayaToolsLogicTest {
     @Test
     public void connectedStatesHandleUnknownEmptyAndLive() {
         assertEquals(MayaToolsLogic.AccessibilityState.UNKNOWN, MayaToolsLogic.accessibilityState(null));
-        assertEquals("Not checked yet", MayaToolsLogic.accessibilityText(MayaToolsLogic.AccessibilityState.UNKNOWN));
-        assertEquals("On", MayaToolsLogic.accessibilityText(MayaToolsLogic.AccessibilityState.ON));
-        assertEquals("Off", MayaToolsLogic.accessibilityText(MayaToolsLogic.AccessibilityState.OFF));
+        assertEquals(MayaToolsLogic.AccessibilityState.ON, MayaToolsLogic.accessibilityState(true));
+        assertEquals(MayaToolsLogic.AccessibilityState.OFF, MayaToolsLogic.accessibilityState(false));
 
         assertEquals(MayaToolsLogic.GitHubState.UNKNOWN, MayaToolsLogic.githubState(null, "IDLE", null));
         assertEquals(MayaToolsLogic.GitHubState.NEEDS_WORKSPACE, MayaToolsLogic.githubState(false, "IDLE", null));
@@ -263,27 +259,27 @@ public class MayaToolsLogicTest {
                 MayaToolsLogic.githubActionKey(MayaToolsLogic.GitHubState.NOT_CONNECTED));
         assertEquals(MayaToolsLogic.GitHubActionKey.OPEN,
                 MayaToolsLogic.githubActionKey(MayaToolsLogic.GitHubState.NEEDS_WORKSPACE));
-        assertEquals("Connected as @sample-user",
-                MayaToolsLogic.githubSummary(MayaToolsLogic.GitHubState.CONNECTED, "sample-user"));
-        assertEquals("Not connected",
-                MayaToolsLogic.githubSummary(MayaToolsLogic.GitHubState.NOT_CONNECTED, ""));
-        assertEquals("Needs Maya's workspace",
-                MayaToolsLogic.githubSummary(MayaToolsLogic.GitHubState.NEEDS_WORKSPACE, null));
 
         String url = "https://tools.example.com/mcp?api_key=hidden";
-        MayaToolsLogic.ServerSubtitleSpec spec = MayaToolsLogic.serverSubtitleSpec(url, true, 3, false, "Saved address");
+        MayaToolsLogic.ServerSubtitleSpec spec = MayaToolsLogic.serverSubtitleSpec(
+                url, true, 3, false, false, "Saved address");
         assertEquals("tools.example.com", spec.host);
         assertEquals(MayaToolsLogic.ServerSubtitleKey.ON_MANY, spec.key);
         assertEquals(3, spec.toolCount);
-        assertEquals("tools.example.com · Checking tools…", MayaToolsLogic.serverSubtitle(url, true, 0, true));
-        assertEquals("tools.example.com · On · 3 tools", MayaToolsLogic.serverSubtitle(url, true, 3, false));
-        assertEquals("tools.example.com · On · 1 tool", MayaToolsLogic.serverSubtitle(url, true, 1, false));
-        assertEquals("tools.example.com · On · No tools found yet", MayaToolsLogic.serverSubtitle(url, true, 0, false));
-        assertEquals("tools.example.com · On · Tools not checked yet", MayaToolsLogic.serverSubtitle(url, true, -1, false));
-        assertEquals("tools.example.com · Off · 2 tools", MayaToolsLogic.serverSubtitle(url, false, 2, false));
-        String tb = MayaToolsLogic.serverTalkBack("notes", url, true, 3, false);
-        assertFalse(tb.contains("hidden"));
-        assertFalse(tb.contains("api_key"));
+        assertEquals(MayaToolsLogic.ServerSubtitleKey.CHECKING,
+                MayaToolsLogic.serverSubtitleSpec(url, true, 0, true, false, "Saved address").key);
+        assertEquals(MayaToolsLogic.ServerSubtitleKey.ON_ONE,
+                MayaToolsLogic.serverSubtitleSpec(url, true, 1, false, false, "Saved address").key);
+        assertEquals(MayaToolsLogic.ServerSubtitleKey.ON_NONE,
+                MayaToolsLogic.serverSubtitleSpec(url, true, 0, false, false, "Saved address").key);
+        assertEquals(MayaToolsLogic.ServerSubtitleKey.ON_CHECK_FAILED,
+                MayaToolsLogic.serverSubtitleSpec(url, true, 0, false, true, "Saved address").key);
+        assertEquals(MayaToolsLogic.ServerSubtitleKey.ON_UNKNOWN,
+                MayaToolsLogic.serverSubtitleSpec(url, true, -1, false, false, "Saved address").key);
+        assertEquals(MayaToolsLogic.ServerSubtitleKey.OFF_MANY,
+                MayaToolsLogic.serverSubtitleSpec(url, false, 2, false, false, "Saved address").key);
+        assertFalse(spec.host.contains("hidden"));
+        assertFalse(spec.host.contains("api_key"));
 
         assertEquals(Arrays.asList(MayaToolsLogic.ConnectedRow.PHONE_TOOLS, MayaToolsLogic.ConnectedRow.GITHUB),
                 MayaToolsLogic.connectedRows(true, false, true));
@@ -321,6 +317,13 @@ public class MayaToolsLogicTest {
         @Override
         public boolean isFree(String id) {
             return id != null && !id.isEmpty() && !"phone".equals(id) && !servers.containsKey(id);
+        }
+
+        @Override
+        public boolean editChangesUrlOrKey(String id, Object expectedInstance, String url, String newKey) {
+            FakeServer s = servers.get(id);
+            if (s == null || s != expectedInstance) return true;
+            return MayaToolsLogic.editChangesUrlOrKey(s.url, url, newKey);
         }
 
         private void maybeFail() throws Exception {
@@ -365,7 +368,6 @@ public class MayaToolsLogicTest {
             if (s == null || s != expectedInstance) throw new IllegalStateException("gone");
             String oldUrl = s.url;
             String oldTools = s.tools;
-            String oldKey = s.key;
             s.url = url;
             s.tools = (String) tools;
             if (newKey != null) s.key = newKey;
@@ -374,7 +376,7 @@ public class MayaToolsLogicTest {
             } catch (Exception e) {
                 s.url = oldUrl;
                 s.tools = oldTools;
-                s.key = oldKey;
+                // Key is not put back here: McpServers.save must restore it.
                 throw e;
             }
         }
@@ -392,8 +394,10 @@ public class MayaToolsLogicTest {
         }
 
         @Override
-        public void remove(String id, Object expectedInstance) {
-            if (servers.get(id) == expectedInstance) servers.remove(id);
+        public void remove(String id, Object expectedInstance) throws Exception {
+            if (servers.get(id) != expectedInstance) return;
+            maybeFail();
+            servers.remove(id);
         }
     }
 
@@ -499,7 +503,7 @@ public class MayaToolsLogicTest {
         assertFalse(res2.get(0).succeeded());
         assertEquals("https://orig.example.com/mcp", notes.url);
         assertEquals("orig-tools", notes.tools);
-        assertEquals("orig-key", notes.key);
+        assertEquals("new-key", notes.key);
 
         // Failed add save
         store.failNextSave = true;
@@ -612,15 +616,15 @@ public class MayaToolsLogicTest {
         assertTrue(MayaToolsLogic.isBuiltInSkill("android-app", "android-app"));
         assertFalse(MayaToolsLogic.canRemoveSkill("android-app", "android-app"));
         assertTrue(MayaToolsLogic.canRemoveSkill("weekly-report", "android-app"));
-        assertEquals("Built into Maya",
-                MayaToolsLogic.skillOriginText(MayaToolsLogic.skillOrigin("android-app", "android-app")));
-        assertEquals("In Maya's workspace",
-                MayaToolsLogic.skillOriginText(MayaToolsLogic.skillOrigin("weekly-report", "android-app")));
-        assertEquals("No description saved · Ready · In Maya's workspace",
-                MayaToolsLogic.skillSubtitle("", "weekly-report", "android-app"));
-        assertEquals("No skills yet", MayaToolsLogic.skillCountText(0));
-        assertEquals("1 skill", MayaToolsLogic.skillCountText(1));
-        assertEquals("4 skills", MayaToolsLogic.skillCountText(4));
+        assertEquals(MayaToolsLogic.SkillOrigin.BUILT_IN,
+                MayaToolsLogic.skillOrigin("android-app", "android-app"));
+        assertEquals(MayaToolsLogic.SkillOrigin.WORKSPACE,
+                MayaToolsLogic.skillOrigin("weekly-report", "android-app"));
+        MayaToolsLogic.SkillRowSpec emptySpec = MayaToolsLogic.skillRowSpec(
+                "weekly-report", "", "android-app", "Skill", "No description saved");
+        assertEquals("No description saved", emptySpec.description);
+        assertEquals(MayaToolsLogic.SkillAvailability.READY, emptySpec.availability);
+        assertEquals(MayaToolsLogic.SkillOrigin.WORKSPACE, emptySpec.origin);
 
         // Strips control and bidi override chars, preserves normal text and newlines.
         String tricky = "<b>Hello</b>\r\n\u202Eevil\u0007\tline\n";
@@ -684,5 +688,352 @@ public class MayaToolsLogicTest {
         StringBuilder sb = new StringBuilder(s.length() * count);
         for (int i = 0; i < count; i++) sb.append(s);
         return sb.toString();
+    }
+
+    // ------------------------------------------------------------------ Atomic McpServers.save
+
+    private static final class FakePersist implements McpServers.StoreBackend {
+        final Map<String, String> keys = new HashMap<>();
+        String prefs = "[]";
+        boolean linux = true;
+        boolean helperExists = true;
+        String helper = "[]";
+        String failOn = "";
+        String failKeyName = "";
+        int putKeyCount = 0;
+        int writePrefsCount = 0;
+        int writeHelperCount = 0;
+
+        @Override
+        public boolean hasKey(String name) {
+            return keys.containsKey(name);
+        }
+
+        @Override
+        public String getKey(String name) {
+            return keys.get(name);
+        }
+
+        @Override
+        public void putKey(String name, String value) throws Exception {
+            putKeyCount++;
+            if (failKeyName.equals(name)) throw new Exception("key write failed");
+            if ("putKey".equals(failOn) && putKeyCount == 1) throw new Exception("key write failed");
+            if ("restoreKey".equals(failOn) && putKeyCount > 1) throw new Exception("key restore failed");
+            keys.put(name, value);
+        }
+
+        @Override
+        public void removeKey(String name) throws Exception {
+            if ("restoreKey".equals(failOn) && putKeyCount >= 1) throw new Exception("key restore failed");
+            keys.remove(name);
+        }
+
+        @Override
+        public String prefsJson() {
+            return prefs;
+        }
+
+        @Override
+        public void writePrefs(String json) throws Exception {
+            writePrefsCount++;
+            if ("writePrefs".equals(failOn) && writePrefsCount == 1) throw new Exception("prefs write failed");
+            if ("restorePrefs".equals(failOn) && writePrefsCount > 1) throw new Exception("prefs restore failed");
+            prefs = json;
+        }
+
+        @Override
+        public boolean linuxInstalled() {
+            return linux;
+        }
+
+        @Override
+        public boolean helperExists() {
+            return helperExists;
+        }
+
+        @Override
+        public String readHelper() {
+            return helper;
+        }
+
+        @Override
+        public void writeHelper(String json) throws Exception {
+            writeHelperCount++;
+            if (("writeHelper".equals(failOn) || "restoreKey".equals(failOn) || "restorePrefs".equals(failOn)
+                    || "restoreHelper".equals(failOn)) && writeHelperCount == 1) {
+                throw new Exception("helper write failed");
+            }
+            if ("restoreHelper".equals(failOn) && writeHelperCount > 1) throw new Exception("helper restore failed");
+            helper = json;
+            helperExists = true;
+        }
+
+        @Override
+        public void deleteHelper() {
+            helperExists = false;
+            helper = null;
+        }
+    }
+
+    private static McpServers.S notesServer(String url) {
+        McpServers.S s = new McpServers.S("notes");
+        s.url = url;
+        s.on = true;
+        s.tools = new JSONArray();
+        return s;
+    }
+
+    private static String notesPrefs(String url) {
+        return "[{\"id\":\"notes\",\"url\":\"" + url + "\",\"on\":true,\"tools\":[]}]";
+    }
+
+    @Test
+    public void saveFailsAtKeyLeavesStateUnchanged() throws Exception {
+        McpServers.resetCacheForTest(new ArrayList<McpServers.S>());
+        FakePersist b = new FakePersist();
+        b.failOn = "putKey";
+        McpServers.S s = notesServer("https://notes.example.com/mcp");
+        try {
+            McpServers.saveWith(b, s, "secret-key");
+            fail("expected key write to fail");
+        } catch (McpServers.RestoreFailedException e) {
+            fail("restore should succeed when the key was never written");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("key write failed"));
+        }
+        assertTrue(McpServers.all().isEmpty());
+        assertFalse(b.keys.containsKey("mcp_notes"));
+        assertEquals("[]", b.prefs);
+        assertEquals("[]", b.helper);
+    }
+
+    @Test
+    public void saveFailsAtPrefsLeavesStateUnchanged() throws Exception {
+        McpServers.resetCacheForTest(new ArrayList<McpServers.S>());
+        FakePersist b = new FakePersist();
+        b.failOn = "writePrefs";
+        McpServers.S s = notesServer("https://notes.example.com/mcp");
+        try {
+            McpServers.saveWith(b, s, "secret-key");
+            fail("expected prefs write to fail");
+        } catch (Exception e) {
+            assertFalse(e instanceof McpServers.RestoreFailedException);
+            assertTrue(e.getMessage().contains("prefs write failed"));
+        }
+        assertTrue(McpServers.all().isEmpty());
+        assertFalse(b.keys.containsKey("mcp_notes"));
+        assertEquals("[]", b.prefs);
+        assertEquals("[]", b.helper);
+    }
+
+    @Test
+    public void saveFailsAtHelperFileLeavesStateUnchanged() throws Exception {
+        McpServers.S s = notesServer("https://old.example.com/mcp");
+        List<McpServers.S> list = new ArrayList<>();
+        list.add(s);
+        McpServers.resetCacheForTest(list);
+        FakePersist b = new FakePersist();
+        b.prefs = notesPrefs("https://old.example.com/mcp");
+        b.keys.put("mcp_notes", "old-key");
+        b.helper = "[old]";
+        b.failOn = "writeHelper";
+        s.url = "https://new.example.com/mcp";
+        try {
+            McpServers.saveWith(b, s, "new-key");
+            fail("expected helper write to fail");
+        } catch (Exception e) {
+            assertFalse(e instanceof McpServers.RestoreFailedException);
+            assertTrue(e.getMessage().contains("helper write failed"));
+        }
+        assertEquals("https://old.example.com/mcp", s.url);
+        assertEquals("old-key", b.keys.get("mcp_notes"));
+        assertEquals(notesPrefs("https://old.example.com/mcp"), b.prefs);
+        assertEquals("[old]", b.helper);
+        assertEquals(s, McpServers.find("notes"));
+    }
+
+    @Test
+    public void saveRestoreFailureIsReported() throws Exception {
+        McpServers.S s = notesServer("https://old.example.com/mcp");
+        List<McpServers.S> list = new ArrayList<>();
+        list.add(s);
+        McpServers.resetCacheForTest(list);
+        FakePersist b = new FakePersist();
+        b.prefs = notesPrefs("https://old.example.com/mcp");
+        b.keys.put("mcp_notes", "old-key");
+        b.failOn = "restoreKey";
+        s.url = "https://new.example.com/mcp";
+        try {
+            McpServers.saveWith(b, s, "new-key");
+            fail("expected restore failure");
+        } catch (McpServers.RestoreFailedException e) {
+            assertTrue(e.getMessage().contains("putting the previous state back also failed"));
+        }
+    }
+
+    @Test
+    public void importedNamedReportsAddedAndNotAddedByNameOnly() throws Exception {
+        McpServers.resetCacheForTest(new ArrayList<McpServers.S>());
+        FakePersist b = new FakePersist();
+        b.failKeyName = "mcp_mail";
+        String json = "{\"mcpServers\":{"
+                + "\"Notes\":{\"url\":\"https://notes.example.com/mcp\"},"
+                + "\"Mail\":{\"url\":\"https://mail.example.com/mcp\"},"
+                + "\"Cmd\":{\"command\":\"npx foo\"}"
+                + "}}";
+        MayaToolsLogic.ImportReport report = McpServers.importedNamedWith(b, json);
+        assertEquals(Collections.singletonList("Notes"), report.added);
+        assertEquals(Collections.singletonList("Mail"), report.notAdded);
+        assertEquals(1, report.skipped);
+        assertEquals("Notes, Mail", MayaToolsLogic.joinNames(Arrays.asList("Notes", "Mail")));
+        String joined = MayaToolsLogic.joinNames(report.added) + MayaToolsLogic.joinNames(report.notAdded);
+        assertFalse(joined.contains("https://"));
+        assertFalse(joined.contains("example.com"));
+    }
+
+    @Test
+    public void toggleDuringTestStillSavesTools() {
+        ManualQueue queue = new ManualQueue();
+        MayaToolsLogic.ServerCoordinator ops = new MayaToolsLogic.ServerCoordinator(queue);
+        FakeStore store = new FakeStore();
+        FakeServer notes = new FakeServer("notes", "https://notes.example.com/mcp", true, "old", "k1");
+        store.servers.put("notes", notes);
+        int start = ops.currentVersion("notes");
+        List<MayaToolsLogic.ServerOpResult> results = new ArrayList<>();
+        ops.toggle(store, "notes", notes, false, results::add);
+        ops.commitTools(store, "notes", notes, start, "discovered", 4, "k1", notes.url, results::add);
+        queue.drain();
+        assertEquals(MayaToolsLogic.ServerOpStatus.OK, results.get(0).status);
+        assertEquals(MayaToolsLogic.ServerOpStatus.OK, results.get(1).status);
+        assertEquals("discovered", notes.tools);
+        assertFalse(notes.on);
+    }
+
+    @Test
+    public void toggleDuringImportStillFillsTools() {
+        ManualQueue queue = new ManualQueue();
+        MayaToolsLogic.ServerCoordinator ops = new MayaToolsLogic.ServerCoordinator(queue);
+        FakeStore store = new FakeStore();
+        FakeServer notes = new FakeServer("notes", "https://notes.example.com/mcp", true, "", null);
+        store.servers.put("notes", notes);
+        Map<String, Integer> started = ops.recordImported(Collections.singletonList("notes"));
+        int start = started.get("notes");
+        List<MayaToolsLogic.ServerOpResult> results = new ArrayList<>();
+        ops.toggle(store, "notes", notes, false, results::add);
+        ops.commitTools(store, "notes", notes, start, "imported-tools", 2, null, notes.url, results::add);
+        queue.drain();
+        assertEquals(MayaToolsLogic.ServerOpStatus.OK, results.get(0).status);
+        assertEquals(MayaToolsLogic.ServerOpStatus.OK, results.get(1).status);
+        assertEquals("imported-tools", notes.tools);
+    }
+
+    @Test
+    public void editStartedBeforeTestThatFinishesFirstStillSaves() {
+        ManualQueue queue = new ManualQueue();
+        MayaToolsLogic.ServerCoordinator ops = new MayaToolsLogic.ServerCoordinator(queue);
+        FakeStore store = new FakeStore();
+        FakeServer notes = new FakeServer("notes", "https://old.example.com/mcp", true, "t0", "k0");
+        store.servers.put("notes", notes);
+        int editStart = ops.currentVersion("notes");
+        int testStart = ops.currentVersion("notes");
+        List<MayaToolsLogic.ServerOpResult> results = new ArrayList<>();
+        ops.commitTools(store, "notes", notes, testStart, "from-test", 3, "k0", notes.url, results::add);
+        ops.commitEdit(store, "notes", notes, editStart, "https://new.example.com/mcp", "from-edit", 1, "k1", "k0", results::add);
+        queue.drain();
+        assertEquals(MayaToolsLogic.ServerOpStatus.OK, results.get(0).status);
+        assertEquals(MayaToolsLogic.ServerOpStatus.OK, results.get(1).status);
+        assertEquals("https://new.example.com/mcp", notes.url);
+        assertEquals("from-edit", notes.tools);
+        assertEquals("k1", notes.key);
+    }
+
+    @Test
+    public void toolsOnlyEditDoesNotStaleALaterTest() {
+        ManualQueue queue = new ManualQueue();
+        MayaToolsLogic.ServerCoordinator ops = new MayaToolsLogic.ServerCoordinator(queue);
+        FakeStore store = new FakeStore();
+        FakeServer notes = new FakeServer("notes", "https://notes.example.com/mcp", true, "t0", "k0");
+        store.servers.put("notes", notes);
+        int editStart = ops.currentVersion("notes");
+        List<MayaToolsLogic.ServerOpResult> results = new ArrayList<>();
+        ops.commitEdit(store, "notes", notes, editStart, notes.url, "same-url-tools", 2, null, "k0", results::add);
+        int testStart = ops.currentVersion("notes");
+        ops.commitTools(store, "notes", notes, testStart, "later-test", 5, "k0", notes.url, results::add);
+        queue.drain();
+        assertEquals(MayaToolsLogic.ServerOpStatus.OK, results.get(0).status);
+        assertEquals(MayaToolsLogic.ServerOpStatus.OK, results.get(1).status);
+        assertEquals("later-test", notes.tools);
+        assertFalse(MayaToolsLogic.editChangesUrlOrKey(notes.url, notes.url, null));
+        assertTrue(MayaToolsLogic.editChangesUrlOrKey(notes.url, "https://other.example.com/mcp", null));
+        assertTrue(MayaToolsLogic.editChangesUrlOrKey(notes.url, notes.url, "new-key"));
+    }
+
+    @Test
+    public void dialogStateAfterLeaveSuccessAndFailure() {
+        MayaToolsLogic.DialogOpState op = new MayaToolsLogic.DialogOpState();
+        op.start(MayaToolsLogic.DialogOpState.Kind.TEST, "notes", "Testing connection…");
+        MayaToolsLogic.DialogOpState.Snapshot running = op.snapshot();
+        assertTrue(running.isRunning());
+        assertFalse(running.primaryEnabled);
+        assertEquals("Testing connection…", running.statusText);
+
+        op.succeed("Connected · found 3 tools", false);
+        MayaToolsLogic.DialogOpState.Snapshot afterSuccess = op.snapshot();
+        assertTrue(afterSuccess.isFinished());
+        assertTrue(afterSuccess.primaryEnabled);
+        assertEquals("Connected · found 3 tools", afterSuccess.statusText);
+        assertFalse(afterSuccess.error);
+
+        op.start(MayaToolsLogic.DialogOpState.Kind.TEST, "notes", "Testing connection…");
+        op.fail("Could not connect: timeout");
+        MayaToolsLogic.DialogOpState.Snapshot afterFail = op.snapshot();
+        assertEquals(MayaToolsLogic.DialogOpState.Phase.FAILURE, afterFail.phase);
+        assertTrue(afterFail.primaryEnabled);
+        assertTrue(afterFail.error);
+        assertEquals("Could not connect: timeout", afterFail.statusText);
+        assertFalse(afterFail.statusText.contains("Testing"));
+    }
+
+    @Test
+    public void failedImportCheckUsesCheckFailedKey() {
+        MayaToolsLogic.ServerCoordinator ops = new MayaToolsLogic.ServerCoordinator(new ManualQueue());
+        ops.markCheckFailed("notes", true);
+        assertTrue(ops.isCheckFailed("notes"));
+        MayaToolsLogic.ServerSubtitleSpec spec = MayaToolsLogic.serverSubtitleSpec(
+                "https://notes.example.com/mcp", true, 0, false, ops.isCheckFailed("notes"), "Saved address");
+        assertEquals(MayaToolsLogic.ServerSubtitleKey.ON_CHECK_FAILED, spec.key);
+        ops.markCheckFailed("notes", false);
+        assertEquals(MayaToolsLogic.ServerSubtitleKey.ON_NONE,
+                MayaToolsLogic.serverSubtitleSpec(
+                        "https://notes.example.com/mcp", true, 0, false, ops.isCheckFailed("notes"),
+                        "Saved address").key);
+    }
+
+    @Test
+    public void bannerClearedAfterSuccess() {
+        MayaToolsLogic.BannerState error = new MayaToolsLogic.BannerState("Could not save that change: disk", true);
+        MayaToolsLogic.BannerState ignored = MayaToolsLogic.BannerState.apply(error, "", false, false);
+        assertEquals("Could not save that change: disk", ignored.message);
+        assertTrue(ignored.error);
+        MayaToolsLogic.BannerState cleared = MayaToolsLogic.BannerState.apply(error, "", false, true);
+        assertTrue(cleared.isEmpty());
+        assertFalse(cleared.error);
+    }
+
+    @Test
+    public void twoResultsWaitingAreDeliveredInOrder() {
+        MayaToolsLogic.ResultSlot<String> slot = new MayaToolsLogic.ResultSlot<>();
+        List<String> got = new ArrayList<>();
+        MayaToolsLogic.Callback<String> cb = got::add;
+        slot.attach(cb);
+        slot.beginWork();
+        slot.beginWork();
+        slot.detach(cb);
+        slot.complete("first");
+        slot.complete("second");
+        assertTrue(got.isEmpty());
+        slot.attach(cb);
+        assertEquals(Arrays.asList("first", "second"), got);
     }
 }
