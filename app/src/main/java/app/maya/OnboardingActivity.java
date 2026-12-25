@@ -99,6 +99,13 @@ public class OnboardingActivity extends Screen implements Account.Listener {
     }
 
     @Override
+    protected void onDestroy() {
+        // (leaving setup: an install that is still waiting for another setup to finish gives up its wait)
+        if (isFinishing()) for (String a : wanted(this)) Account.of(a).cancelInstallWait();
+        super.onDestroy();
+    }
+
+    @Override
     public void onAccountChanged() {
         if (isFinishing() || isDestroyed()) return;
         render();

@@ -917,7 +917,8 @@ final class Account {
     static volatile String installLockOwner = "";
     static volatile long installLockProgressMs;
     static volatile long installLockStepDeadlineMs;
-    private static volatile boolean installCancelled;
+    /** This agent's own install gave up waiting for the lock (the person left its setup): not another agent's. */
+    private volatile boolean installCancelled;
 
     /** Signals the lock holder made forward progress so waiting installers reset their idle timer. */
     static void touchInstallLock() {
@@ -939,9 +940,14 @@ final class Account {
         return Math.max(progressMs, Math.min(nowMs, stepDeadlineMs));
     }
 
-    /** Cancels a waiting {@link #install(Context)} call (Finding 10). */
+    /** Cancels a waiting {@link #install(Context)} call (Finding 10): the screens call it when setup is left. */
     void cancelInstallWait() {
         installCancelled = true;
+    }
+
+    /** The cancel check a waiting {@link #install(Context)} really uses, so a test can drive it. */
+    boolean installWaitCancelled() {
+        return installCancelled;
     }
 
     /**
@@ -1039,9 +1045,9 @@ final class Account {
             boolean lockHeld = false;
             try {
                 lockHeld = acquireInstallLock("Account install", EarlyDownload.INSTALL_LOCK_WAIT_MS,
-                        () -> installCancelled, reason -> set(Step.INSTALLING, reason));
+                        this::installWaitCancelled, reason -> set(Step.INSTALLING, reason));
                 if (!lockHeld) {
-                    if (installCancelled) {
+                    if (installWaitCancelled()) {
                         set(Step.SIGNED_OUT, "");
                         return;
                     }
