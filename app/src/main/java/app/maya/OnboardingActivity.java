@@ -131,8 +131,9 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             case AGENTS:
                 for (String a : wanted(c)) if (!SetupState.signedIn(c, a)) return false;
                 if (Prefs.localSetup(c)) return localServer() != null; // "Local model": its server too
-                // Maya's default set-up: the OpenRouter key too (its model is picked on the service's screen)
-                return !"opencode".equals(Prefs.agents(c)) || OpenRouterSetup.ready(c);
+                // free AI needs no key; a person who picked OpenRouter stays here until its key is added (or taps Skip)
+                return MayaJoin.agentsStepDone("opencode".equals(Prefs.agents(c)), OpenRouterSetup.on(c),
+                        OpenRouterSetup.service() != null);
             case BACKGROUND:
                 return SetupState.batteryOk(c);
             default:
@@ -271,8 +272,8 @@ public class OnboardingActivity extends Screen implements Account.Listener {
         list.setPaddingRelative(0, dp(this, 28), 0, 0);
         bullet(list, R.drawable.ms_chat_bubble, getString(R.string.onboarding_welcome_ask_title),
                 getString(R.string.onboarding_welcome_ask_text));
-        bullet(list, R.drawable.ms_shield_person, getString(R.string.onboarding_welcome_plan_title),
-                getString(R.string.onboarding_welcome_plan_text));
+        bullet(list, R.drawable.ms_shield_person, getString(R.string.maya_onboarding_welcome_plan_title),
+                getString(R.string.maya_onboarding_welcome_plan_text));
         bullet(list, R.drawable.ms_check, getString(R.string.onboarding_welcome_control_title),
                 getString(R.string.onboarding_welcome_control_text));
         body.addView(list, full());
@@ -284,7 +285,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
     }
 
     private void brain() {
-        header(R.drawable.ms_forum, getString(R.string.onboarding_brain_title), getString(R.string.onboarding_brain_text), false);
+        header(R.drawable.ms_forum, getString(R.string.onboarding_brain_title), getString(R.string.maya_onboarding_brain_text), false);
         String cur = Prefs.agents(this);
         String[][] opts = {
                 // Maya's default: OpenCode on free models with no account (E2)

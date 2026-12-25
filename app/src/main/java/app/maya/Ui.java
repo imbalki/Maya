@@ -2299,9 +2299,9 @@ final class Ui {
             it.setSelected(on);
             it.setOnClickListener(v -> {
                 if (idx == active && a.getClass() == target) return;
-                Intent in = new Intent(a, target).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                // Home is the root: go back to it instead of stacking another copy
-                if (idx == NAV_CHATS) in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                // a screen that is already open below comes back instead of a second copy on top of it
+                Intent in = new Intent(a, target).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 a.startActivity(in);
                 a.overridePendingTransition(0, 0);
                 if (!(a instanceof MainActivity)) a.finish();

@@ -64,6 +64,14 @@ public class MayaJoinTest {
     }
 
     @Test
+    public void setupWaitsForTheKeyOnlyWhenOpenRouterWasPicked() {
+        assertTrue("free AI needs no key", MayaJoin.agentsStepDone(true, false, false));
+        assertFalse("OpenRouter picked, no key yet", MayaJoin.agentsStepDone(true, true, false));
+        assertTrue("OpenRouter key added", MayaJoin.agentsStepDone(true, true, true));
+        assertTrue("another agent", MayaJoin.agentsStepDone(false, true, false));
+    }
+
+    @Test
     public void barTargetsAndBadgeMatchDesign() {
         assertEquals(3, MayaJoin.BAR_ITEMS.size());
 

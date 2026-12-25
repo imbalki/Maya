@@ -111,6 +111,11 @@ final class MayaJoin {
         return null;
     }
 
+    /** Setup's agents step, once the agents are signed in: only a person who picked OpenRouter still needs its key. */
+    static boolean agentsStepDone(boolean openCode, boolean openRouterPicked, boolean openRouterSaved) {
+        return !openCode || !openRouterPicked || openRouterSaved;
+    }
+
     static boolean routeToMaya(String key) {
         ScreenPair p = pair(key);
         return p != null && p.routeToMaya;

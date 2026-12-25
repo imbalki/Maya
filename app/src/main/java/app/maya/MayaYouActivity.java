@@ -239,7 +239,8 @@ public class MayaYouActivity extends Activity {
             finish();
         } else if (MayaLook.TAB_ACTIVITY.equals(tab)) {
             startActivity(new Intent(this, MayaActivityActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            | Intent.FLAG_ACTIVITY_NO_ANIMATION));
             overridePendingTransition(0, 0);
             finish();
         }

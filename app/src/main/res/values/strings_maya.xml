@@ -59,5 +59,8 @@
     <string name="maya_activity_live_sessions_desc">Live sessions, opens terminal and running processes</string>
     <string name="maya_how_asks_first_sub">Chosen during setup (Show me how).</string>
     <string name="maya_onboarding_access_privacy_opencode">Maya\'s free AI sees your messages and screen while it works, and some free models may keep this to improve themselves. Sending, posting, buying and deleting always ask for your OK first.</string>
+    <string name="maya_onboarding_welcome_plan_title">Free to start, no account needed</string>
+    <string name="maya_onboarding_welcome_plan_text">Maya can use free AI models right away. You can also use an account you already have, such as Claude, ChatGPT, Google, Grok, GitHub Copilot or OpenRouter.</string>
+    <string name="maya_onboarding_brain_text">Who answers your chats. You can add others later in You → All settings.</string>
     <string name="maya_onboarding_safety_note">You can see per-app levels in You → All settings → Safety and approvals → App permissions. Paying, deleting, public posts and new contacts always ask first.</string>
 </resources>
