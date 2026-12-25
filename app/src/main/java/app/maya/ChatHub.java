@@ -196,23 +196,21 @@ final class ChatHub {
             return retryPendingFreeCheck(ses);
         }
         boolean was = userSend;
+        FreeModels.ContinuationRecord prevCont = sendingContinuation;
         userSend = true; // (the user's tap: in a chat set to Auto, Auto picks the route, and a limit hands it on)
         resuming = true;
-        // (lite: the agent starts a conversation of its own, with no record of the task: it is told the task again)
-        boolean lite = Lite.on(ses) && !ses.liteAsk.isEmpty();
+        FreeModels.ContinuationRecord sessionCont = ses.hasPendingContinuation()
+                ? new FreeModels.ContinuationRecord(ses.pendingContModel, ses.pendingContDone, ses.pendingContPrompt)
+                : null;
+        FreeModels.ContinuePlan plan = FreeModels.ContinuePlan.build(sessionCont, Lite.on(ses), ses.liteAsk);
+        sendingContinuation = plan.continuation;
         try {
-            String resumePrompt = ses.hasPendingContinuation() && !ses.pendingContPrompt.trim().isEmpty()
-                    ? ses.pendingContPrompt
-                    : "(From Maya, not the user) Android closed Maya "
-                    + "in the middle of your last task, and stopped you with it. Check what is already done (the screen, the "
-                    + (lite ? "files" : "files, the conversation so far") + "), then carry on from where you stopped. Don't "
-                    + "redo steps that already happened, such as sending a message again."
-                    + (lite ? "\n\nThe task you were doing:\n\n" + ses.liteAsk : "");
             return sendWithKind(FreeModels.SendGate.SenderKind.CONTINUE, ses,
-                    app.getString(R.string.hub_resume_message), null, resumePrompt, false, false);
+                    app.getString(R.string.hub_resume_message), null, plan.prompt, false, false);
         } finally {
             userSend = was;
             resuming = false;
+            sendingContinuation = prevCont;
         }
     }
 
@@ -520,6 +518,8 @@ final class ChatHub {
     private boolean replayingFromGate;
     private boolean replayingBubbleShown;
     private FreeModels.SendGate.SenderKind replayingKind;
+    private FreeModels.ContinuationRecord sendingContinuation;
+    private FreeModels.ContinuationRecord replayingContinuation;
     /** Non-null only while {@link SendGate.Replay#prepareLaunch} is validating a saved send before persisting STARTING. */
     private FreeModels.SendGate.PreparedSend[] preparingOut;
     private final java.util.Set<String> ruleRuns = new java.util.HashSet<>();
@@ -1034,12 +1034,14 @@ final class ChatHub {
         final String filesArg = hasFiles ? android.text.TextUtils.join(",", files) : "";
         final String dev = rule ? "rule" : devArg(ses);
         final String rawRequest = ask;
-        final FreeModels.ContinuationRecord contRec = ses.hasPendingContinuation()
+        final FreeModels.ContinuationRecord sendCont = replayingFromGate ? replayingContinuation : sendingContinuation;
+        final FreeModels.ContinuationRecord sessionCont = ses.hasPendingContinuation()
                 ? new FreeModels.ContinuationRecord(ses.pendingContModel, ses.pendingContDone, ses.pendingContPrompt)
                 : null;
-        if (contRec != null) {
-            forAgent = FreeModels.buildPromptWithContinuation(contRec, resuming, forAgent);
-        }
+        final FreeModels.ContinuePlan.LaunchPrompt launchPrompt =
+                FreeModels.ContinuePlan.applyAtLaunch(sendCont, sessionCont, resuming, forAgent);
+        forAgent = launchPrompt.prompt;
+        final boolean consumeSessionCont = launchPrompt.consumeSessionContinuation;
         final String finalForAgent = forAgent;
         final String finalRunModel = runModel;
         final FreeModels.Selection finalOcSel = ocSel;
@@ -1063,8 +1065,8 @@ final class ChatHub {
                 autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
                 return e.getMessage();
             }
-            // Only consume a saved continuation AFTER the new run has started.
-            if (contRec != null) ses.clearPendingContinuation();
+            // Only consume a saved continuation AFTER the new run has started (and only if it matches or was used).
+            if (consumeSessionCont) ses.clearPendingContinuation();
             // (the person's own sends this chat still holds stay: each leaves the saved list only when its own send
             // has been accepted, which the gate does. A new message never clears or silently sends them.)
             if ("opencode".equals(ses.backend) && finalOcSel != null) {
@@ -3222,6 +3224,7 @@ final class ChatHub {
                     String prevTo = sendingTo;
                     String prevAlso = sendingAlso;
                     boolean prevToLeader = sendingToLeader;
+                    FreeModels.ContinuationRecord prevRepCont = replayingContinuation;
                     FreeModels.SendGate.PreparedSend[] prevOut = preparingOut;
                     FreeModels.SendGate.PreparedSend[] out = {null};
                     replayingFromGate = true;
@@ -3235,6 +3238,7 @@ final class ChatHub {
                     sendingTo = item.sendingTo;
                     sendingAlso = item.sendingAlso;
                     sendingToLeader = item.sendingToLeader;
+                    replayingContinuation = item.continuation;
                     preparingOut = out;
                     try {
                         String err;
@@ -3263,6 +3267,7 @@ final class ChatHub {
                         sendingTo = prevTo;
                         sendingAlso = prevAlso;
                         sendingToLeader = prevToLeader;
+                        replayingContinuation = prevRepCont;
                         preparingOut = prevOut;
                     }
                 }
@@ -3367,9 +3372,9 @@ final class ChatHub {
             else if (resuming) kind = FreeModels.SendGate.SenderKind.CONTINUE;
             else kind = FreeModels.SendGate.SenderKind.USER;
         }
-        return new FreeModels.SendGate.QueuedSend(kind, text, prompt, files, sendingLinux,
+        return new FreeModels.SendGate.QueuedSend(FreeModels.newSendId(), kind, text, prompt, files, sendingLinux,
                 scheduled, rule, sendingOwn, resuming, sendingQuiet,
-                sendingTo, sendingAlso, sendingToLeader, false);
+                sendingTo, sendingAlso, sendingToLeader, false, sendingContinuation);
     }
 
     /**
@@ -3532,9 +3537,9 @@ final class ChatHub {
         FreeModels.ContinuationRecord noteCont = ses.hasPendingContinuation()
                 ? new FreeModels.ContinuationRecord(ses.pendingContModel, ses.pendingContDone, ses.pendingContPrompt)
                 : null;
-        if (noteCont != null) {
-            notePrompt = FreeModels.buildPromptWithContinuation(noteCont, false, notePrompt);
-        }
+        FreeModels.ContinuePlan.LaunchPrompt noteLp =
+                FreeModels.ContinuePlan.applyAtLaunch(null, noteCont, false, notePrompt);
+        notePrompt = noteLp.prompt;
         String noteDev = devArg(ses);
         boolean noteLite = Lite.on(ses);
         try {
@@ -3546,7 +3551,7 @@ final class ChatHub {
             add(ses, Bubble.Kind.ERROR, e.getMessage());
             return;
         }
-        if (noteCont != null) ses.clearPendingContinuation();
+        if (noteLp.consumeSessionContinuation) ses.clearPendingContinuation();
         if ("opencode".equals(ses.backend) && noteSel != null) {
             String swapNote = FreeModels.takeModelSwapNotice(ses, noteSel);
             if (swapNote != null) add(ses, Bubble.Kind.NOTE, swapNote);

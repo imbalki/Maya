@@ -981,6 +981,76 @@ final class FreeModels {
         return formatContinuationPrompt(rec.failedModel, rec.doneSummary, target);
     }
 
+    /**
+     * Assembles a Continue send and applies its continuation warning exactly once, at launch
+     * (E2 review-final2 point 2). Plain Java: {@link ChatHub#resume}, {@link ChatHub#send} and
+     * {@link ChatHub#sendNoteAsMessage} call this, and JVM tests drive it directly.
+     */
+    static final class ContinuePlan {
+        final ContinuationRecord continuation;
+        final String prompt;
+
+        ContinuePlan(ContinuationRecord continuation, String prompt) {
+            this.continuation = (continuation != null && continuation.present()) ? continuation : null;
+            this.prompt = safe(prompt);
+        }
+
+        static final class LaunchPrompt {
+            final String prompt;
+            final boolean consumeSessionContinuation;
+
+            LaunchPrompt(String prompt, boolean consumeSessionContinuation) {
+                this.prompt = safe(prompt);
+                this.consumeSessionContinuation = consumeSessionContinuation;
+            }
+        }
+
+        /** Builds the Continue send from session state. Never pre-wraps the done-work warning into {@code prompt}. */
+        static ContinuePlan build(ContinuationRecord sessionCont, boolean lite, String liteAsk) {
+            if (sessionCont != null && sessionCont.present()) {
+                return new ContinuePlan(sessionCont, sessionCont.originalPrompt);
+            }
+            boolean useLite = lite && liteAsk != null && !liteAsk.isEmpty();
+            String ordinary = "(From Maya, not the user) Android closed Maya "
+                    + "in the middle of your last task, and stopped you with it. Check what is already done (the screen, the "
+                    + (useLite ? "files" : "files, the conversation so far") + "), then carry on from where you stopped. Don't "
+                    + "redo steps that already happened, such as sending a message again."
+                    + (useLite ? "\n\nThe task you were doing:\n\n" + liteAsk : "");
+            return new ContinuePlan(null, ordinary);
+        }
+
+        /**
+         * Builds the agent prompt with the done-work warning exactly once, at launch.
+         * Prefers the send's own {@code sendCont} (survives Dismiss, newer messages and restarts);
+         * otherwise uses {@code sessionCont}. Never wraps a prompt that already contains the header.
+         */
+        static LaunchPrompt applyAtLaunch(ContinuationRecord sendCont, ContinuationRecord sessionCont,
+                                          boolean isResume, String forAgent) {
+            boolean hasSend = sendCont != null && sendCont.present();
+            boolean hasSession = sessionCont != null && sessionCont.present();
+            ContinuationRecord use = hasSend ? sendCont : hasSession ? sessionCont : null;
+            if (use == null) return new LaunchPrompt(safe(forAgent), false);
+            String target = (isResume && !use.originalPrompt.trim().isEmpty())
+                    ? use.originalPrompt : safe(forAgent);
+            String prompt = alreadyWrapped(target) ? target
+                    : formatContinuationPrompt(use.failedModel, use.doneSummary, target);
+            boolean consumeSession = hasSession && (!hasSend || sameRecord(sendCont, sessionCont));
+            return new LaunchPrompt(prompt, consumeSession);
+        }
+
+        private static boolean alreadyWrapped(String text) {
+            return text != null && text.startsWith("Previous attempt with ")
+                    && text.contains("\nDo NOT repeat any step that is already done. Carry on from where it stopped for this request:\n");
+        }
+
+        private static boolean sameRecord(ContinuationRecord a, ContinuationRecord b) {
+            if (a == null || b == null) return false;
+            return safe(a.failedModel).equals(safe(b.failedModel))
+                    && safe(a.doneSummary).equals(safe(b.doneSummary))
+                    && safe(a.originalPrompt).equals(safe(b.originalPrompt));
+        }
+    }
+
     // ------------------------------------------------------------------ pure failure classification
 
     /** True when the error text clearly indicates offline / DNS / unreachable network (not busy/limit). */
@@ -1268,17 +1338,26 @@ final class FreeModels {
         final boolean notSent;
         /** Why it was not sent or is uncertain ("" while waiting or starting). */
         final String reason;
+        /** Full STOP_AFTER_ACTION continuation record carried by a saved Continue (null otherwise). */
+        final ContinuationRecord continuation;
 
         SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
                   List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
                   boolean sendingToLeader, boolean notSent, String reason) {
             this(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso, sendingToLeader,
-                    notSent ? SendState.NOT_SENT : SendState.WAITING, reason);
+                    notSent ? SendState.NOT_SENT : SendState.WAITING, reason, null);
         }
 
         SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
                   List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
                   boolean sendingToLeader, SendState state, String reason) {
+            this(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso, sendingToLeader,
+                    state, reason, null);
+        }
+
+        SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
+                  List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
+                  boolean sendingToLeader, SendState state, String reason, ContinuationRecord continuation) {
             this.id = id == null || id.isEmpty() ? newSendId() : id;
             this.kind = kind == null ? SendGate.SenderKind.USER : kind;
             this.text = safe(text);
@@ -1292,6 +1371,7 @@ final class FreeModels {
             this.state = state == null ? SendState.WAITING : state;
             this.notSent = this.state == SendState.NOT_SENT;
             this.reason = safe(reason);
+            this.continuation = (continuation != null && continuation.present()) ? continuation : null;
         }
 
         static SavedSend of(SendGate.QueuedSend q, boolean notSent, String reason) {
@@ -1300,25 +1380,25 @@ final class FreeModels {
 
         static SavedSend of(SendGate.QueuedSend q, SendState state, String reason) {
             return new SavedSend(q.id, q.kind, q.text, q.prompt, q.files, q.linux, q.resuming,
-                    q.sendingTo, q.sendingAlso, q.sendingToLeader, state, reason);
+                    q.sendingTo, q.sendingAlso, q.sendingToLeader, state, reason, q.continuation);
         }
 
         /** The same send, now not sent, with why. */
         SavedSend notSentWith(String why) {
             return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
-                    sendingToLeader, SendState.NOT_SENT, why);
+                    sendingToLeader, SendState.NOT_SENT, why, continuation);
         }
 
         /** The same send, saved on disk right before launching. */
         SavedSend starting() {
             return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
-                    sendingToLeader, SendState.STARTING, "");
+                    sendingToLeader, SendState.STARTING, "", continuation);
         }
 
         /** The same send after a restart while it was still STARTING: never called "not sent", never auto-resent. */
         SavedSend uncertain() {
             return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
-                    sendingToLeader, SendState.UNCERTAIN, MSG_CHECK_UNCERTAIN);
+                    sendingToLeader, SendState.UNCERTAIN, MSG_CHECK_UNCERTAIN, continuation);
         }
 
         boolean needsRetry() {
@@ -1373,7 +1453,7 @@ final class FreeModels {
         /** The send to replay: its bubble is already in the chat, so no second one is made. */
         SendGate.QueuedSend toQueued() {
             return new SendGate.QueuedSend(id, kind, text, prompt, files, linux, false, false, false,
-                    resuming, false, sendingTo, sendingAlso, sendingToLeader, true);
+                    resuming, false, sendingTo, sendingAlso, sendingToLeader, true, continuation);
         }
 
         boolean hasAnything() {
@@ -1407,8 +1487,14 @@ final class FreeModels {
                     .append(",\"tl\":").append(s.sendingToLeader)
                     .append(",\"st\":").append(json(s.state.wire()))
                     .append(",\"ns\":").append(s.notSent)
-                    .append(",\"why\":").append(json(s.reason))
-                    .append('}');
+                    .append(",\"why\":").append(json(s.reason));
+            if (s.continuation != null && s.continuation.present()) {
+                b.append(",\"cont\":{\"m\":").append(json(s.continuation.failedModel))
+                        .append(",\"d\":").append(json(s.continuation.doneSummary))
+                        .append(",\"p\":").append(json(s.continuation.originalPrompt))
+                        .append('}');
+            }
+            b.append('}');
         }
         return b.append(']').toString();
     }
@@ -1424,12 +1510,19 @@ final class FreeModels {
                 Map<String, Object> m = asMap(o);
                 if (m == null) continue;
                 SendState st = SendState.fromWire(text(m.get("st")), Boolean.TRUE.equals(m.get("ns")));
+                ContinuationRecord cont = null;
+                Map<String, Object> cm = asMap(m.get("cont"));
+                if (cm != null) {
+                    ContinuationRecord parsed = new ContinuationRecord(
+                            text(cm.get("m")), text(cm.get("d")), text(cm.get("p")));
+                    if (parsed.present()) cont = parsed;
+                }
                 SavedSend s = new SavedSend(text(m.get("id")),
                         "continue".equals(text(m.get("k"))) ? SendGate.SenderKind.CONTINUE : SendGate.SenderKind.USER,
                         text(m.get("t")), m.get("p") instanceof String ? (String) m.get("p") : null,
                         texts(m.get("f")), texts(m.get("l")), Boolean.TRUE.equals(m.get("r")),
                         text(m.get("to")), text(m.get("also")), Boolean.TRUE.equals(m.get("tl")),
-                        st, text(m.get("why")));
+                        st, text(m.get("why")), cont);
                 if (s.hasAnything()) out.add(s);
             }
         } catch (RuntimeException ignored) {
@@ -1662,6 +1755,8 @@ final class FreeModels {
             final String sendingAlso;
             final boolean sendingToLeader;
             final boolean bubbleAlreadyShown;
+            /** Full STOP_AFTER_ACTION continuation record carried by this send (null otherwise). */
+            final ContinuationRecord continuation;
 
             QueuedSend(SenderKind kind, String text, String prompt,
                        List<String> files, List<String> linux,
@@ -1670,7 +1765,7 @@ final class FreeModels {
                        String sendingTo, String sendingAlso, boolean sendingToLeader,
                        boolean bubbleAlreadyShown) {
                 this(newSendId(), kind, text, prompt, files, linux, scheduled, rule, sendingOwn, resuming,
-                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown);
+                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown, null);
             }
 
             QueuedSend(String id, SenderKind kind, String text, String prompt,
@@ -1679,6 +1774,16 @@ final class FreeModels {
                        boolean resuming, boolean quiet,
                        String sendingTo, String sendingAlso, boolean sendingToLeader,
                        boolean bubbleAlreadyShown) {
+                this(id, kind, text, prompt, files, linux, scheduled, rule, sendingOwn, resuming,
+                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown, null);
+            }
+
+            QueuedSend(String id, SenderKind kind, String text, String prompt,
+                       List<String> files, List<String> linux,
+                       boolean scheduled, boolean rule, boolean sendingOwn,
+                       boolean resuming, boolean quiet,
+                       String sendingTo, String sendingAlso, boolean sendingToLeader,
+                       boolean bubbleAlreadyShown, ContinuationRecord continuation) {
                 this.id = id == null || id.isEmpty() ? newSendId() : id;
                 this.kind = kind == null ? SenderKind.USER : kind;
                 this.text = safe(text);
@@ -1694,6 +1799,7 @@ final class FreeModels {
                 this.sendingAlso = sendingAlso;
                 this.sendingToLeader = sendingToLeader;
                 this.bubbleAlreadyShown = bubbleAlreadyShown;
+                this.continuation = (continuation != null && continuation.present()) ? continuation : null;
             }
 
             /** What a person sent: their own message, or Continue. The chat saves these whole. */
@@ -1709,7 +1815,7 @@ final class FreeModels {
             /** The same send, its bubble already in the chat: the replay never shows it a second time. */
             QueuedSend shown() {
                 return new QueuedSend(id, kind, text, prompt, files, linux, scheduled, rule, sendingOwn,
-                        resuming, quiet, sendingTo, sendingAlso, sendingToLeader, true);
+                        resuming, quiet, sendingTo, sendingAlso, sendingToLeader, true, continuation);
             }
         }
 
