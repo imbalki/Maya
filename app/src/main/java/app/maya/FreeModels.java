@@ -1250,6 +1250,7 @@ final class FreeModels {
 
     static final String MSG_CHECKING = "Checking today's free AI…";
     static final String MSG_CHECK_FAILED = "Maya couldn't check today's free AI models right now. Try again.";
+    static final String MSG_OPENCODE_UPDATING = "OpenCode is being updated right now. Try again when it finishes.";
     static final String MSG_CHECK_TIMEOUT = "Checking today's free AI took too long. Try again.";
     static final String MSG_CHECK_STOPPED = "Stopped checking today's free AI.";
     static final String MSG_CHECK_RESTARTED = "Maya restarted while checking today's free AI. Tap Try again.";
@@ -1262,9 +1263,9 @@ final class FreeModels {
 
     /**
      * Longest time a single pending free-AI check may wait (45 s).
-     * {@code maya-run ping} gives {@code opencode models} 30 s and {@code models.dev} fetch has a
-     * 30 s total deadline; they run in parallel so 45 s gives 15 s slack for cold start and pong
-     * delivery without ever hanging.
+     * {@code maya-run ping-opencode} gives {@code opencode models} 28 s (inside the 35 s {@link #PING_DEADLINE_MS})
+     * and {@code models.dev} fetch has a 30 s total deadline; they run in parallel so 45 s gives slack for
+     * cold start and pong delivery without ever hanging.
      */
     static final long CHECK_TIMEOUT_MS = 45_000L;
 
@@ -1796,23 +1797,31 @@ final class FreeModels {
          * Returns true when it answered the in-flight request.
          */
         boolean pong(String id, boolean ok) {
+            return pong(id, ok, null);
+        }
+
+        /**
+         * Same as {@link #pong(String, boolean)}, running {@code beforeDone} strictly after claiming
+         * this request under the lock and strictly before invoking {@code onDone} (and outside the lock).
+         */
+        boolean pong(String id, boolean ok, Runnable beforeDone) {
             if (id == null || id.isEmpty()) return false;
             final Request r;
             synchronized (lock) {
                 r = inFlight;
                 if (r == null || r.answered || r.over || !id.equals(r.id)) return false;
             }
-            return finish(r, ok, true, false);
+            return finish(r, ok, true, false, beforeDone);
         }
 
         /** This request's helper exited and its grace ran out without an answer. True when it ended one. */
         boolean ended(Request r) {
-            return finish(r, false, false, false);
+            return finish(r, false, false, false, null);
         }
 
         /** This request reached its deadline without an answer. True when it ended one. */
         boolean timeout(Request r) {
-            return finish(r, false, false, true);
+            return finish(r, false, false, true, null);
         }
 
         private void begin(final Request r) {
@@ -1832,7 +1841,7 @@ final class FreeModels {
             if (start != null) start.accept(r);
         }
 
-        private boolean finish(Request r, boolean ok, boolean isPong, boolean timedOut) {
+        private boolean finish(Request r, boolean ok, boolean isPong, boolean timedOut, Runnable beforeDone) {
             if (r == null) return false;
             Object handleToCancel;
             Request nextToStart = null;
@@ -1853,12 +1862,99 @@ final class FreeModels {
             // All callbacks and scheduler calls run outside lock.
             if (handleToCancel != null && scheduler != null) scheduler.cancel(handleToCancel);
             try {
+                if (beforeDone != null) beforeDone.run();
                 if (timedOut && onTimeoutKill != null) onTimeoutKill.accept(r);
                 if (r.onDone != null) r.onDone.accept(ok);
             } finally {
                 if (nextToStart != null) begin(nextToStart);
             }
             return true;
+        }
+    }
+
+    /**
+     * Guards OpenCode's model list against concurrent {@code ping} and {@code ping-opencode} races:
+     * an older full ping can never overwrite a newer list, and a full ping never marks an untrusted list trusted.
+     */
+    static final class OpencodeListGuard {
+        private final Object lock = new Object();
+        private long lastSeq;
+
+        /** Returns true if a quick check's list update should be persisted/applied. */
+        boolean acceptQuick(long seq, boolean ocOk) {
+            synchronized (lock) {
+                if (seq > 0) {
+                    if (seq < lastSeq) return false;
+                    lastSeq = seq;
+                    return ocOk;
+                }
+                return lastSeq == 0 && ocOk;
+            }
+        }
+
+        /** Returns true if a full ping's OpenCode list update should be persisted/applied (picker only). */
+        boolean acceptFullPing(long seq, boolean ocOk) {
+            synchronized (lock) {
+                if (seq > 0) {
+                    if (seq <= lastSeq) return false;
+                    lastSeq = seq;
+                    return ocOk;
+                }
+                return lastSeq == 0 && ocOk;
+            }
+        }
+
+        /** True if {@code seq} is strictly older than an already-observed OpenCode query. */
+        boolean isStale(long seq) {
+            synchronized (lock) {
+                return seq > 0 && seq < lastSeq;
+            }
+        }
+
+        long lastSeq() {
+            synchronized (lock) {
+                return lastSeq;
+            }
+        }
+    }
+
+    /**
+     * Plain-Java router for {@code maya_opencode_pong} and {@code maya_pong} so {@link MayaService#onEvent}
+     * commits only the OpenCode fields for the quick check, and JVM tests can verify the production path.
+     */
+    static final class PongRouter {
+        interface Sink {
+            void onOpencodePong(String omJson, boolean ocOk, boolean hasNonEmptyList,
+                                boolean ocUpdating, long ocSeq, String req);
+            void onFullPingStart();
+            void onFullPingOpencode(String omJson, boolean ocOk, long ocSeq);
+            void onFullPingOtherModels();
+        }
+
+        private PongRouter() {
+        }
+
+        static boolean isOpencodePong(String type) {
+            return "maya_opencode_pong".equals(type);
+        }
+
+        static boolean isFullPong(String type) {
+            return "maya_pong".equals(type);
+        }
+
+        static boolean route(String type, String omJson, boolean ocOk, boolean hasNonEmptyList,
+                             boolean ocUpdating, long ocSeq, String req, Sink sink) {
+            if (isOpencodePong(type)) {
+                sink.onOpencodePong(omJson, ocOk, hasNonEmptyList, ocUpdating, ocSeq, req);
+                return true;
+            }
+            if (isFullPong(type)) {
+                sink.onFullPingStart();
+                sink.onFullPingOpencode(omJson, ocOk, ocSeq);
+                sink.onFullPingOtherModels();
+                return true;
+            }
+            return false;
         }
     }
 
@@ -2121,6 +2217,10 @@ final class FreeModels {
             String replayOne(String chatId, QueuedSend item);
             void onUserFailed(String chatId, QueuedSend item, String error, boolean offerRetry);
             void onNonUserFailed(String chatId, QueuedSend item, String error);
+            /** Reason shown when the live OpenCode list refresh fails (e.g. OpenCode is updating). */
+            default String unavailableReason(String chatId) {
+                return MSG_CHECK_FAILED;
+            }
         }
 
         private static final class Entry {
@@ -2263,7 +2363,8 @@ final class FreeModels {
                     Selection sel = replay.resolveNow(chatId);
                     boolean userChoiceAllowed = sel != null && sel.isUserChoice && sel.allowed();
                     if (!userChoiceAllowed && (!liveOk || !catOk)) {
-                        failQueue(chatId, drained, MSG_CHECK_FAILED, true);
+                        String why = !liveOk ? replay.unavailableReason(chatId) : MSG_CHECK_FAILED;
+                        failQueue(chatId, drained, why, true);
                         return false;
                     }
                     if (sel == null || !sel.allowed()) {

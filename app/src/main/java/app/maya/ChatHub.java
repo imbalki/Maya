@@ -3346,6 +3346,13 @@ final class ChatHub {
                 }
 
                 @Override
+                public String unavailableReason(String chatId) {
+                    return Models.opencodeUpdating()
+                            ? app.getString(R.string.maya_opencode_updating)
+                            : FreeModels.MSG_CHECK_FAILED;
+                }
+
+                @Override
                 public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item, String error) {
                     Sessions.Session s = sessions.find(chatId);
                     if (s == null) return;
