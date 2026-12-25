@@ -303,7 +303,8 @@ public class MayaTranscriptActivity extends Activity {
                     if (res.accepted) {
                         feedback = "";
                         dialog.dismiss();
-                        Intent i = new Intent(this, MayaTaskActivity.class);
+                        Intent i = new Intent(this, MayaTaskActivity.class)
+                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
                         i.putExtra(MayaTaskLogic.EXTRA_CHAT_ID, chatId);
                         startActivity(i);
                     } else {

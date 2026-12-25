@@ -5136,7 +5136,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             Work w = m.work;
             if (w == null) return;
             if (w.kind == Work.WEB) { // the page, to use (as the work window's picture did)
-                startActivity(new android.content.Intent(ChatActivity.this, BrowserActivity.class).putExtra("key", ses.id));
+                startActivity(new android.content.Intent(ChatActivity.this,
+                        MayaJoin.routeToMaya("browser_live") ? MayaBrowserLiveActivity.class : BrowserActivity.class)
+                        .putExtra("key", ses.id));
                 return;
             }
             if (Background.displayOf(ses.id) == android.view.Display.DEFAULT_DISPLAY) {

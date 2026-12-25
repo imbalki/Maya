@@ -2382,7 +2382,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             how.addView(text(this, getString(R.string.browser_sign_in_help), 13, MUTED));
             LinearLayout btns = row(this);
             Button open = button(this, getString(R.string.browser_open), false);
-            open.setOnClickListener(v -> startActivity(new Intent(this, BrowserActivity.class).putExtra("key", Browser.USER)));
+            open.setOnClickListener(v -> startActivity(new Intent(this, MayaJoin.routeToMaya("browser_live") ? MayaBrowserLiveActivity.class : BrowserActivity.class).putExtra("key", Browser.USER)));
             btns.addView(open, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
             how.addView(btns, topGap(12));
             Button wipe = button(this, getString(R.string.browser_wipe), false);

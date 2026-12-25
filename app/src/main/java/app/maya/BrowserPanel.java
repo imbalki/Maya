@@ -102,7 +102,9 @@ final class BrowserPanel extends LinearLayout implements Browser.Listener {
         head.addView(kb, new LayoutParams(dp(a, 40), dp(a, 40)));
         if (!full) {
             ImageButton expand = iconButton(a, R.drawable.ms_open_in_full, a.getString(R.string.browser_full_screen), MUTED);
-            expand.setOnClickListener(v -> a.startActivity(new Intent(a, BrowserActivity.class).putExtra("key", key)));
+            expand.setOnClickListener(v -> a.startActivity(new Intent(a,
+                MayaJoin.routeToMaya("browser_live") ? MayaBrowserLiveActivity.class : BrowserActivity.class)
+                .putExtra("key", key)));
             head.addView(expand, new LayoutParams(dp(a, 40), dp(a, 40)));
             fold = iconButton(a, R.drawable.ms_expand_less, a.getString(R.string.browser_fold), MUTED);
             fold.setOnClickListener(v -> {

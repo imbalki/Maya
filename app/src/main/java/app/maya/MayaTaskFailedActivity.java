@@ -216,7 +216,8 @@ public class MayaTaskFailedActivity extends Activity {
     }
 
     private void goToTask() {
-        Intent i = new Intent(this, MayaTaskActivity.class);
+        Intent i = new Intent(this, MayaTaskActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         i.putExtra(MayaTaskLogic.EXTRA_CHAT_ID, chatId);
         startActivity(i);
         finish();
