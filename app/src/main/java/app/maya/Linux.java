@@ -48,12 +48,151 @@ final class Linux {
         return !java.nio.file.Files.notExists(new File(root(c), "etc/alpine-release").toPath());
     }
 
+    /** Optional progress callback for resumable downloads (EarlyDownload). */
+    interface Progress {
+        void onProgress(long readBytes, long totalBytes);
+    }
+
     /** Downloads, verifies and unpacks Alpine. Safe to call again; it starts over if a previous try didn't finish. */
     static synchronized void install(Context c) throws IOException {
+        installResumable(c, null);
+    }
+
+    /** Overall deadline for a single Alpine tarball download (10 minutes) so a trickling peer cannot stall installs. */
+    static final long MAX_DOWNLOAD_MS = 10 * 60_000L;
+    /** Hard limit on HTTP 416 retries (non-recursive loop). */
+    static final int MAX_416_RETRIES = 2;
+    /** Poll interval while waiting for a cancellable process so pause/cancel reacts promptly. */
+    static final long CANCEL_POLL_MS = 250L;
+
+    /** Optional cancellation hook checked during downloads and cancellable exec calls. */
+    interface CancelCheck {
+        boolean cancelled();
+    }
+
+    /** Clock abstraction for JVM unit tests. */
+    interface Clock {
+        long nowMs();
+    }
+
+    /** Minimal process facade so cancellation races can be unit-tested on the JVM without spawning real processes. */
+    interface ProcessLike {
+        boolean waitFor(long timeoutMs) throws InterruptedException;
+        void kill();
+    }
+
+    /**
+     * Atomically tracks a running cancellable process together with a cancellation latch so a
+     * Wi-Fi drop or cancel occurring right after {@code start()} kills the process immediately
+     * instead of missing a null holder.
+     */
+    static final class ProcessHolder {
+        private final Object lock = new Object();
+        private final java.util.function.Consumer<Object> killer;
+        private boolean cancelled;
+        private Object process;
+
+        ProcessHolder() {
+            this(o -> {
+                if (o instanceof Process) killTree((Process) o);
+                else if (o instanceof ProcessLike) ((ProcessLike) o).kill();
+            });
+        }
+
+        ProcessHolder(java.util.function.Consumer<Object> killer) {
+            this.killer = killer == null ? o -> { } : killer;
+        }
+
+        /** Clears any prior cancellation before starting a fresh attempt. */
+        void reset() {
+            synchronized (lock) {
+                cancelled = false;
+                process = null;
+            }
+        }
+
+        /**
+         * Atomically publishes {@code p} if not cancelled; otherwise leaves holder empty and kills
+         * {@code p} immediately. Returns {@code true} only when {@code p} was published.
+         */
+        boolean publishOrKill(Object p) {
+            if (p == null) return false;
+            boolean killNow;
+            synchronized (lock) {
+                if (cancelled) {
+                    process = null;
+                    killNow = true;
+                } else {
+                    process = p;
+                    killNow = false;
+                }
+            }
+            if (killNow) {
+                killer.accept(p);
+                return false;
+            }
+            return true;
+        }
+
+        /** Clears {@code p} only if it is still the active process. */
+        void clear(Object p) {
+            synchronized (lock) {
+                if (process == p) process = null;
+            }
+        }
+
+        void set(Process p) {
+            if (p == null) {
+                synchronized (lock) {
+                    process = null;
+                }
+            } else {
+                publishOrKill(p);
+            }
+        }
+
+        /** Atomically marks cancelled and kills any currently published process. */
+        void cancelAndKill() {
+            Object toKill;
+            synchronized (lock) {
+                cancelled = true;
+                toKill = process;
+                process = null;
+            }
+            if (toKill != null) killer.accept(toKill);
+        }
+
+        void kill() {
+            cancelAndKill();
+        }
+
+        boolean isCancelled() {
+            synchronized (lock) {
+                return cancelled;
+            }
+        }
+    }
+
+    /**
+     * Same as {@link #install(Context)} but downloads to a {@code .part} file using HTTP Range
+     * so an interrupted download carries on where it stopped, and reports progress if provided.
+     */
+    static synchronized void installResumable(Context c, Progress progress) throws IOException {
+        installResumable(c, progress, null, null);
+    }
+
+    /**
+     * Same as {@link #installResumable(Context, Progress)} but binds the HTTP download to {@code boundNet}
+     * (when non-null, e.g. Wi-Fi only) and aborts cleanly if {@code cancel} reports true.
+     */
+    static synchronized void installResumable(Context c, Progress progress,
+                                              android.net.Network boundNet,
+                                              CancelCheck cancel) throws IOException {
         if (installed(c)) return;
         File root = root(c); // (what is there stays until the new one is unpacked: a failed download loses nothing)
         File tgz = new File(c.getCacheDir(), "alpine.tar.gz");
-        download(Mirrors.alpine(c) + ALPINE_PATH, tgz);
+        File part = new File(c.getCacheDir(), "alpine.tar.gz.part");
+        downloadResumable(Mirrors.alpine(c) + ALPINE_PATH, part, tgz, progress, boundNet, cancel);
         String sum = sha256(tgz);
         if (!ALPINE_SHA256.equals(sum)) {
             tgz.delete();
@@ -139,7 +278,77 @@ final class Linux {
     }
 
     static String exec(Context c, String shell, int timeoutSec) throws Exception {
-        Process p = builder(c, "/bin/sh", "-c", shell).start();
+        return execCancellable(c, shell, timeoutSec, null, null);
+    }
+
+    /**
+     * Pure-Java wait loop for cancellable processes: publishes and checks cancellation atomically,
+     * and polls {@link ProcessLike#waitFor(long)} every {@code pollMs} so a pause/cancel kills the
+     * process immediately instead of blocking for the full timeout.
+     *
+     * @return {@code true} if the process exited before timeout, {@code false} if timed out.
+     */
+    static boolean awaitCancellable(ProcessLike p, long timeoutMs, long pollMs,
+                                    CancelCheck cancel, ProcessHolder holder, Clock clock)
+            throws IOException, InterruptedException {
+        boolean published = holder == null || holder.publishOrKill(p);
+        if (!published || (cancel != null && cancel.cancelled())) {
+            p.kill();
+            if (holder != null) holder.clear(p);
+            throw new IOException("Cancelled");
+        }
+        long step = Math.max(10L, pollMs);
+        long deadline = clock.nowMs() + Math.max(0L, timeoutMs);
+        try {
+            while (true) {
+                if ((cancel != null && cancel.cancelled()) || (holder != null && holder.isCancelled())) {
+                    p.kill();
+                    throw new IOException("Cancelled");
+                }
+                long remaining = deadline - clock.nowMs();
+                if (remaining <= 0) {
+                    p.kill();
+                    return false;
+                }
+                long wait = Math.min(remaining, step);
+                if (p.waitFor(wait)) {
+                    if ((cancel != null && cancel.cancelled()) || (holder != null && holder.isCancelled())) {
+                        throw new IOException("Cancelled");
+                    }
+                    return true;
+                }
+            }
+        } finally {
+            if (holder != null) holder.clear(p);
+        }
+    }
+
+    /** Same as {@link #exec} but exposes the running process so callers can stop it immediately (e.g. Wi-Fi dropped). */
+    static String execCancellable(Context c, String shell, int timeoutSec,
+                                  CancelCheck cancel, ProcessHolder holder) throws Exception {
+        if ((cancel != null && cancel.cancelled()) || (holder != null && holder.isCancelled())) {
+            throw new IOException("Cancelled");
+        }
+        final Process p = builder(c, "/bin/sh", "-c", shell).start();
+        ProcessLike adapter = new ProcessLike() {
+            @Override
+            public boolean waitFor(long timeoutMs) throws InterruptedException {
+                return p.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+            }
+
+            @Override
+            public void kill() {
+                killTree(p);
+            }
+        };
+        if (holder != null && !holder.publishOrKill(adapter)) {
+            throw new IOException("Cancelled");
+        }
+        if (cancel != null && cancel.cancelled()) {
+            adapter.kill();
+            if (holder != null) holder.clear(adapter);
+            throw new IOException("Cancelled");
+        }
         p.getOutputStream().close();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Thread reader = new Thread(() -> {
@@ -155,8 +364,15 @@ final class Linux {
             }
         });
         reader.start();
-        boolean done = p.waitFor(timeoutSec, TimeUnit.SECONDS);
-        if (!done) killTree(p);
+        boolean done;
+        try {
+            done = awaitCancellable(adapter, timeoutSec * 1000L, CANCEL_POLL_MS, cancel, holder,
+                    System::currentTimeMillis);
+        } catch (IOException cancelled) {
+            killTree(p);
+            reader.join(2000);
+            throw cancelled;
+        }
         if (CUT.get() != null && (!done || p.exitValue() > 128 && p.exitValue() < 160)) CUT.set(true);
         reader.join(2000);
         String text;
@@ -232,28 +448,155 @@ final class Linux {
 
     // ------------------------------------------------------------------ helpers
 
-    private static void download(String url, File to) throws IOException {
-        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
-        con.setConnectTimeout(20000);
-        con.setReadTimeout(60000);
-        try (InputStream in = openOk(con); OutputStream out = new FileOutputStream(to)) {
-            byte[] buf = new byte[64 * 1024];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        } finally {
-            con.disconnect();
+    /** Minimal HTTP response abstraction so resumable download loops can be tested on the JVM. */
+    interface HttpResponse extends AutoCloseable {
+        int code() throws IOException;
+        long contentLength();
+        InputStream stream() throws IOException;
+        @Override
+        void close();
+    }
+
+    /** Opens an HTTP GET with optional Range header and bounded connect/read timeouts. */
+    interface HttpFetcher {
+        HttpResponse open(String url, String rangeHeader, int connectTimeoutMs, int readTimeoutMs)
+                throws IOException;
+    }
+
+    /** Partial-file storage abstraction for JVM tests. */
+    interface PartialStore {
+        long existingBytes();
+        void reset();
+        OutputStream open(boolean append) throws IOException;
+    }
+
+    /**
+     * Non-recursive resumable download loop with a hard overall deadline ({@code maxTotalMs})
+     * and bounded HTTP 416 retries ({@code max416Retries}).
+     */
+    static void downloadResumableLoop(String url, HttpFetcher fetcher, PartialStore store,
+                                      Progress progress, CancelCheck cancel, Clock clock,
+                                      long maxTotalMs, int max416Retries) throws IOException {
+        long deadline = clock.nowMs() + Math.max(1L, maxTotalMs);
+        int retries416 = 0;
+        while (true) {
+            if (cancel != null && cancel.cancelled()) {
+                throw new IOException("Download paused for network change");
+            }
+            long remaining = deadline - clock.nowMs();
+            if (remaining <= 0) {
+                throw new IOException("Download timed out. Check your connection and try again.");
+            }
+            long existing = Math.max(0L, store.existingBytes());
+            String range = EarlyDownload.resumeHeader(existing);
+            int connectMs = (int) Math.min(20_000L, Math.max(1_000L, remaining));
+            int readMs = (int) Math.min(60_000L, Math.max(1_000L, remaining));
+            try (HttpResponse res = fetcher.open(url, range, connectMs, readMs)) {
+                int code = res.code();
+                if (code == 416) {
+                    store.reset();
+                    if (retries416 >= max416Retries) {
+                        throw new IOException("Download failed: server kept rejecting resume request (HTTP 416).");
+                    }
+                    retries416++;
+                    continue;
+                }
+                if (code != 200 && code != 206) {
+                    throw new IOException("HTTP " + code);
+                }
+                boolean append = code == 206 && existing > 0;
+                if (EarlyDownload.shouldResetPartial(code)) {
+                    store.reset();
+                    existing = 0;
+                }
+                long contentLen = res.contentLength();
+                long total = contentLen > 0 ? existing + contentLen : -1;
+                long read = existing;
+                try (InputStream in = res.stream();
+                     OutputStream out = store.open(append)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        if (cancel != null && cancel.cancelled()) {
+                            throw new IOException("Download paused for network change");
+                        }
+                        if (clock.nowMs() > deadline) {
+                            throw new IOException("Download timed out. Check your connection and try again.");
+                        }
+                        out.write(buf, 0, n);
+                        read += n;
+                        if (progress != null) progress.onProgress(read, total);
+                    }
+                }
+                return;
+            }
         }
     }
 
-    private static InputStream openOk(HttpURLConnection con) throws IOException {
-        try {
-            if (con.getResponseCode() != 200) {
-                throw new IOException(MayaApp.str(R.string.linux_download_failed_http, con.getResponseCode()));
+    private static void downloadResumable(String url, final File part, File to, Progress progress,
+                                          final android.net.Network boundNet, CancelCheck cancel) throws IOException {
+        HttpFetcher fetcher = (targetUrl, rangeHeader, connectMs, readMs) -> {
+            URL u = new URL(targetUrl);
+            final HttpURLConnection con = boundNet != null
+                    ? (HttpURLConnection) boundNet.openConnection(u)
+                    : (HttpURLConnection) u.openConnection();
+            con.setConnectTimeout(connectMs);
+            con.setReadTimeout(readMs);
+            if (rangeHeader != null) con.setRequestProperty("Range", rangeHeader);
+            return new HttpResponse() {
+                @Override
+                public int code() throws IOException {
+                    return con.getResponseCode();
+                }
+
+                @Override
+                public long contentLength() {
+                    return con.getContentLengthLong();
+                }
+
+                @Override
+                public InputStream stream() throws IOException {
+                    return con.getInputStream();
+                }
+
+                @Override
+                public void close() {
+                    con.disconnect();
+                }
+            };
+        };
+        PartialStore store = new PartialStore() {
+            @Override
+            public long existingBytes() {
+                return part.isFile() ? part.length() : 0L;
             }
-            return con.getInputStream();
+
+            @Override
+            public void reset() {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+            }
+
+            @Override
+            public OutputStream open(boolean append) throws IOException {
+                return new FileOutputStream(part, append);
+            }
+        };
+        try {
+            downloadResumableLoop(url, fetcher, store, progress, cancel, System::currentTimeMillis,
+                    MAX_DOWNLOAD_MS, MAX_416_RETRIES);
         } catch (IOException e) {
-            con.disconnect();
+            String msg = String.valueOf(e.getMessage());
+            if (msg.startsWith("HTTP ")) {
+                throw new IOException(MayaApp.str(R.string.linux_download_failed_http,
+                        Integer.parseInt(msg.substring(5))));
+            }
             throw e;
+        }
+        if (to.exists()) to.delete();
+        if (!part.renameTo(to)) {
+            copy(part, to);
+            part.delete();
         }
     }
 

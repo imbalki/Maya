@@ -228,11 +228,10 @@ final class TeamUi {
         List<View> cards = new ArrayList<>();
         for (final Team.Member m : t.members) {
             cards.add(node(a, m.name, Team.color(a, m.color), null, false, m.agent, m.model, agent -> {
-                m.agent = agent;
-                m.model = "";
+                Team.setMemberAgent(m, agent);
                 render.run();
             }, model -> {
-                m.model = model;
+                Team.setMemberModel(m, model);
                 render.run();
             }, () -> rename(a, m, t, render), () -> {
                 t.members.remove(m);

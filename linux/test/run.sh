@@ -227,8 +227,8 @@ else echo "FAIL run pi-user-files: the user's own models.json or settings.json c
 
 # OpenCode in lite mode (a small model): every message is a conversation of its own (no -s; the id before goes to
 # .old), named by Maya (--title, so the model writes no title first), with no compaction; a failed lite run isn't
-# tried again. Not in lite, a chat goes on with its one conversation and the config has no compaction key. A stand-in
-# for OpenCode 2.3 (where its npm package puts it) logs what it was given and answers with a new id, or the one in -s.
+# tried again. Not in lite, a chat goes on with its one conversation and automatic compaction on, pinned to its model.
+# A stand-in for OpenCode 2.3 (where its npm package puts it) logs what it was given and answers with a new id, or the one in -s.
 OC=$H/.local/lib/node_modules/@opencode/cli
 mkdir -p "$OC/bin"
 echo '{"name":"@opencode/cli","version":"2.3.0"}' > "$OC/package.json"
@@ -253,7 +253,7 @@ ln -sf "$OC/bin/opencode" "$H/.local/bin/opencode"
 for t in sort dirname readlink; do p=$(command -v "$t") && ln -sf "$p" "$H/bin/$t"; done
 oc_run() { # oc_run <chat> [lite]: one message; prints the stand-in's log line for it
   : > "$H/oc-log"
-  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$1" opencode 0 hi "" "" "" "" "${2:-}" >/dev/null 2>&1
+  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$1" opencode 0 hi "opencode/test-model" "" "" "" "${2:-}" >/dev/null 2>&1
   cat "$H/oc-log"
 }
 oc_check() { # oc_check <case> <got> <want>
@@ -267,15 +267,137 @@ oc_check opencode-lite-first "$(oc_run runlite lite | jq -r "$q")" 'ses_new1 May
 oc_check opencode-lite-second "$(oc_run runlite lite | jq -r "$q")" 'ses_new2 Maya {"auto":false} phone'
 oc_check opencode-lite-ids "$(cat "$H/.maya/sessions/runlite/opencode-session") $(paste -sd, "$H/.maya/sessions/runlite/opencode-session.old")" \
   'ses_new2 ses_new1'
-oc_check opencode-full-first "$(oc_run runfull | jq -r "$q")" 'ses_new3 - null phone'
-oc_check opencode-full-second "$(oc_run runfull | jq -r "$q")" 'ses_new3 - null phone'
+oc_check opencode-full-first "$(oc_run runfull | jq -r "$q")" 'ses_new3 Maya {"auto":true} phone'
+oc_check opencode-full-second "$(oc_run runfull | jq -r "$q")" 'ses_new3 - {"auto":true} phone'
 oc_check opencode-full-ids "$(cat "$H/.maya/sessions/runfull/opencode-session") $([ -e "$H/.maya/sessions/runfull/opencode-session.old" ] && echo old || echo none)" \
   'ses_new3 none'
+# E2: every generated OPENCODE_CONFIG_CONTENT pins model, small_model, and all hidden agents
+# (title, summary, compaction, plan, build, general, explore) in both agents (v2) and agent (v1).
+# Normal runs keep automatic compaction ON with compaction pinned and enabled; LITE runs turn it OFF.
+oc_cfg_check() { # oc_cfg_check <case> <chat> <model> [lite]
+  local log line mode="${4:-}" expect_auto=true expect_cdis=false
+  if [ "$mode" = lite ]; then expect_auto=false; expect_cdis=true; fi
+  : > "$H/oc-log"
+  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$2" opencode 0 hi "$3" "" "" "" "$mode" >/dev/null 2>&1
+  log=$(cat "$H/oc-log")
+  line=$(printf '%s' "$log" | jq -r --arg m "$3" --argjson auto "$expect_auto" --argjson cdis "$expect_cdis" '
+    (.config.model == $m)
+    and (.config.small_model == $m)
+    and (.config.compaction.auto == $auto)
+    and (.config.agents.title.model == $m and .config.agents.title.disable == true)
+    and (.config.agents.summary.model == $m and .config.agents.summary.disable == true)
+    and (.config.agents.compaction.model == $m and ((.config.agents.compaction.disable // false) == $cdis))
+    and (.config.agents.plan.model == $m and .config.agents.build.model == $m
+         and .config.agents.general.model == $m and .config.agents.explore.model == $m)
+    and (.config.agent.title.model == $m and .config.agent.title.disable == true)
+    and (.config.agent.summary.model == $m and .config.agent.summary.disable == true)
+    and (.config.agent.compaction.model == $m and ((.config.agent.compaction.disable // false) == $cdis))')
+  oc_check "$1" "$line" "true"
+}
+oc_cfg_check opencode-cfg-free runcfgfree "opencode/deepseek-v4.1-flash-free"
+oc_cfg_check opencode-cfg-own runcfgown "anthropic/claude-sonnet-4-5"
+oc_cfg_check opencode-cfg-resumed runcfgown "anthropic/claude-sonnet-4-5"
+oc_cfg_check opencode-cfg-helper runcfghelper "opencode/hy4-flash-free"
+oc_cfg_check opencode-cfg-lite runcfglite "opencode/hy4-flash-free" lite
+rm -rf "$H/.maya/sessions/runcfgfree" "$H/.maya/sessions/runcfgown" "$H/.maya/sessions/runcfghelper" "$H/.maya/sessions/runcfglite"
 # a failed run whose error names a session: tried again as a new conversation, but never in lite (that one was new)
 oc_run runlite lite >/dev/null
 oc_check opencode-lite-failed-once "$(OC_FAIL=1 oc_run runlite lite | wc -l | tr -d ' ')" 1
 oc_check opencode-full-failed-retried "$(OC_FAIL=1 oc_run runfull | jq -r .resumed | paste -sd, -)" "ses_new3,ses_new$(( $(cat "$H/oc-calls") ))"
-rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull"
+# E2: refusing to start OpenCode with an empty model name (never lets OpenCode choose a billed model by itself)
+: > "$H/oc-log"; : > "$H/events-oc"
+HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask runempty opencode 0 hi "" "" "" "" "" >/dev/null 2>&1
+oc_check opencode-no-model-refused "$(wc -l < "$H/oc-log" | tr -d ' '):$(grep -c 'model was not specified' "$H/events-oc" || true)" "0:1"
+# E2: OpenCode 2's opaque `execute` tool MUST emit a maya_action marker instead of being silently dropped
+exec_ev=$(printf '%s\n' '{"type":"tool_use","sessionID":"s1","part":{"tool":"execute","id":"c1","state":{"status":"completed","input":{"code":"x"}}}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x | jq -c '{type, tool}')
+oc_check opencode-execute-action-marker "$exec_ev" '{"type":"maya_action","tool":"execute"}'
+rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull" "$H/.maya/sessions/runempty"
+
+# E2: ping-opencode uses the shared OpenCode-only query (never waits for slow other agents, echoes req,
+# reports updating/empty/failing/slow truthfully, and concurrent older full ping cannot overwrite a newer list).
+p=$(command -v flock 2>/dev/null) && ln -sf "$p" "$H/bin/flock"
+oc_ping_check() { # oc_ping_check <case> <max_seconds> <req> <expected_jq_expr>
+  local name=$1 allowed=$2 req=$3 expr=$4 ev="$H/events-ocp-$1" start=$SECONDS took ok
+  : > "$ev"
+  HOME=$H MAYA_TEST_EVENTS=$ev MAYA_TEST_OPENCODE_TIMEOUT="${MAYA_TEST_OPENCODE_TIMEOUT:-}" \
+    bash ../maya-run test ping-opencode "$req" >/dev/null 2>&1
+  took=$((SECONDS - start))
+  ok=$(jq -r "$expr" "$ev" 2>/dev/null)
+  n=$((n + 1))
+  if [ "$ok" = "true" ] && [ "$took" -le "$allowed" ]; then
+    echo "ok   run $name"
+  else
+    echo "FAIL run $name: took ${took}s (max ${allowed}s), expr='$ok', event='$(cat "$ev")'"
+    failed=$((failed + 1))
+  fi
+}
+mkdir -p "$H/.local/bin" "$H/.maya" "$H/bin"
+# Slow fake other agents: ping-opencode must never invoke or wait on them.
+for other in claude agy grok; do
+  printf '#!%s\nsleep 30\n' "$H/bin/bash" > "$H/.local/bin/$other"
+  chmod +x "$H/.local/bin/$other"
+done
+# 1. Good OpenCode list alongside slow other agents (only OpenCode fields emitted).
+printf '#!%s\necho opencode/alpha-free\necho opencode/beta-free\n' "$H/bin/bash" > "$H/.local/bin/opencode"
+chmod +x "$H/.local/bin/opencode"
+oc_ping_check ping-opencode-good 10 "r-good" \
+  '(.type == "maya_opencode_pong") and (.req == "r-good") and (.opencode_models_ok == true) and (.opencode_updating == false) and (.opencode_models_seq > 0) and (.opencode_models == [["opencode/alpha-free","alpha-free"],["opencode/beta-free","beta-free"]]) and ((keys | sort) == ["opencode_models","opencode_models_ok","opencode_models_seq","opencode_updating","req","type"])'
+# 2. Empty OpenCode list (exit 0, no output) clears stale cached file.
+printf 'opencode/stale-free\n' > "$H/.maya/opencode-models"
+printf '#!%s\nexit 0\n' "$H/bin/bash" > "$H/.local/bin/opencode"
+chmod +x "$H/.local/bin/opencode"
+oc_ping_check ping-opencode-empty 10 "r-empty" \
+  '(.type == "maya_opencode_pong") and (.req == "r-empty") and (.opencode_models_ok == true) and (.opencode_updating == false) and (.opencode_models == [])'
+n=$((n + 1))
+if [ ! -s "$H/.maya/opencode-models" ]; then echo "ok   run ping-opencode-empty-clears-file"
+else echo "FAIL run ping-opencode-empty-clears-file: stale file kept: '$(cat "$H/.maya/opencode-models")'"; failed=$((failed + 1)); fi
+# 3. Failing OpenCode (exit 1) reports ok:false and keeps previous cached file.
+printf 'opencode/kept-free\n' > "$H/.maya/opencode-models"
+printf '#!%s\nexit 1\n' "$H/bin/bash" > "$H/.local/bin/opencode"
+chmod +x "$H/.local/bin/opencode"
+oc_ping_check ping-opencode-fail 10 "r-fail" \
+  '(.type == "maya_opencode_pong") and (.req == "r-fail") and (.opencode_models_ok == false) and (.opencode_updating == false) and (.opencode_models == [])'
+n=$((n + 1))
+if [ "$(cat "$H/.maya/opencode-models" 2>/dev/null)" = "opencode/kept-free" ]; then echo "ok   run ping-opencode-fail-keeps-file"
+else echo "FAIL run ping-opencode-fail-keeps-file: got '$(cat "$H/.maya/opencode-models" 2>/dev/null)'"; failed=$((failed + 1)); fi
+# 4. Slow OpenCode exceeds its timeout and fails cleanly inside budget.
+printf '#!%s\nsleep 10\necho opencode/late-free\n' "$H/bin/bash" > "$H/.local/bin/opencode"
+chmod +x "$H/.local/bin/opencode"
+MAYA_TEST_OPENCODE_TIMEOUT=1 oc_ping_check ping-opencode-slow 6 "r-slow" \
+  '(.type == "maya_opencode_pong") and (.req == "r-slow") and (.opencode_models_ok == false) and (.opencode_updating == false) and (.opencode_models == [])'
+# 5. Updating OpenCode (npm_settled returns non-zero): reports opencode_updating:true, ok:false, does not run opencode.
+printf '#!%s\necho opencode/must-not-run\n' "$H/bin/bash" > "$H/.local/bin/opencode"
+chmod +x "$H/.local/bin/opencode"
+printf '#!%s\nexit 1\n' "$H/bin/bash" > "$H/bin/maya-update"
+chmod +x "$H/bin/maya-update"
+oc_ping_check ping-opencode-updating 10 "r-upd" \
+  '(.type == "maya_opencode_pong") and (.req == "r-upd") and (.opencode_models_ok == false) and (.opencode_updating == true) and (.opencode_models == [])'
+n=$((n + 1))
+if [ "$(cat "$H/.maya/opencode-models" 2>/dev/null)" = "opencode/kept-free" ]; then echo "ok   run ping-opencode-updating-keeps-file"
+else echo "FAIL run ping-opencode-updating-keeps-file: got '$(cat "$H/.maya/opencode-models" 2>/dev/null)'"; failed=$((failed + 1)); fi
+rm -f "$H/bin/maya-update"
+# 6. Concurrent full ping (starts first, slow, old model) vs quick ping-opencode (starts second, fast, new model):
+#    older full ping must NOT overwrite the newer opencode-models file on disk, and seq reflects start order.
+rm -f "$H/.local/bin/claude" "$H/.local/bin/agy" "$H/.local/bin/grok"
+printf '#!%s\nif [ ! -f "%s/oc-first-seen" ]; then : > "%s/oc-first-seen"; sleep 2; echo opencode/old-free; else echo opencode/new-free; fi\n' "$H/bin/bash" "$H" "$H" > "$H/.local/bin/opencode"
+chmod +x "$H/.local/bin/opencode"
+rm -f "$H/oc-first-seen" "$H/events-conc-full" "$H/events-conc-quick" "$H/.maya/opencode-models.seq" "$H/.maya/opencode-models.written"
+: > "$H/events-conc-full"; : > "$H/events-conc-quick"
+HOME=$H MAYA_TEST_EVENTS="$H/events-conc-full" bash ../maya-run test ping "r-full" >/dev/null 2>&1 &
+full_pid=$!
+for _ in $(seq 1 50); do [ -f "$H/oc-first-seen" ] && break; sleep 0.05; done
+HOME=$H MAYA_TEST_EVENTS="$H/events-conc-quick" bash ../maya-run test ping-opencode "r-quick" >/dev/null 2>&1
+wait "$full_pid" 2>/dev/null
+conc_ok=$(jq -r -s '
+  (.[0] | .type == "maya_pong" and .opencode_models == [["opencode/old-free","old-free"]])
+  and (.[1] | .type == "maya_opencode_pong" and .opencode_models == [["opencode/new-free","new-free"]])
+  and (.[1].opencode_models_seq > .[0].opencode_models_seq)' "$H/events-conc-full" "$H/events-conc-quick" 2>/dev/null)
+disk_oc=$(cat "$H/.maya/opencode-models" 2>/dev/null)
+n=$((n + 1))
+if [ "$conc_ok" = "true" ] && [ "$disk_oc" = "opencode/new-free" ]; then echo "ok   run ping-opencode-concurrent-no-overwrite"
+else echo "FAIL run ping-opencode-concurrent-no-overwrite: conc_ok='$conc_ok', disk='$disk_oc', full='$(cat "$H/events-conc-full")', quick='$(cat "$H/events-conc-quick")'"; failed=$((failed + 1)); fi
+rm -f "$H/.local/bin/opencode" "$H/oc-first-seen" "$H/events-conc-full" "$H/events-conc-quick" "$H/events-ocp-"* "$H/.maya/opencode-models"*
 
 # OpenCode's database for backups, without its sign-ins (linux/opencode-db.js)
 n=$((n + 1))

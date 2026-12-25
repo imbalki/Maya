@@ -55,14 +55,14 @@ final class Auto {
     /** Every route, in the user's order of the rows, ticked as this chat has them (ses null: all ticked). */
     static List<AutoPlan.Route> routes(Context c, Sessions.Session ses) {
         List<AutoPlan.Route> out = new ArrayList<>();
-        // OpenCode's free models: one route each, Big Pickle first (it answers fastest), then as OpenCode lists them
+        // OpenCode's free models through the single FreeModels gatekeeper (requires verified-fresh
+        // catalogue + live list; approved models first, retention-fallback only with consent).
         boolean oc = SetupState.signedIn(c, "opencode");
         List<String[]> free = new ArrayList<>();
-        if (oc) for (String[] m : Models.forBackend("opencode")) if (freeOpenCode(c, m[0])) free.add(m);
-        for (int i = 0; i < free.size(); i++) {
-            if (!"opencode/big-pickle".equals(free.get(i)[0])) continue;
-            free.add(0, free.remove(i));
-            break;
+        if (oc) {
+            for (String id : FreeModels.allowedFreeModels(c)) {
+                free.add(new String[]{id, FreeModels.displayName(id)});
+            }
         }
         for (String[] m : free) {
             String id = m[0].substring(m[0].indexOf('/') + 1);
@@ -105,9 +105,8 @@ final class Auto {
      */
     static boolean freeOpenCode(Context c, String id) {
         if (id == null || !id.startsWith("opencode/")) return false;
-        if (Prefs.opencodeFreeOnly(c)) return true;
-        Models.zenPrices(c);
-        return Models.freeZen(id);
+        // Require verified-fresh catalogue (cost=0) and non-empty live list via FreeModels gatekeeper.
+        return FreeModels.isVerifiedFree(c, id);
     }
 
     /** The service's free model Auto uses: its own pick when that is free, else the first free one offered. */

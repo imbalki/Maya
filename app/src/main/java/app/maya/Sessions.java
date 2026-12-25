@@ -351,8 +351,56 @@ final class Sessions {
          * backend and model are the route in use (autoRoute). autoOff: the rows of Auto's agents the user unticked here.
          */
         boolean auto;
+        /**
+         * Positive fail-safe marker (E2 finding 2): true ONLY when a person explicitly picked
+         * {@link #model} by hand. {@link #userPickedModelKnown} distinguishes "no mark saved"
+         * (legacy chat/member before this field) from "mark saved as false" (Auto/leader/cleared).
+         */
+        boolean userPickedModel;
+        boolean userPickedModelKnown;
+        /** Saved {@link #userPickedModel} and mark presence for {@link #handover}. */
+        boolean handoverUserPickedModel;
+        boolean handoverUserPickedModelKnown;
+        /** Dedupe key ("shown->chosen") so a free-AI model swap posts one plain note per change. */
+        String lastModelSwapKey = "";
         final java.util.Set<String> autoOff = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
         String autoRoute = "";
+        /**
+         * E2: saved continuation after STOP_AFTER_ACTION (persisted only for non-incognito chats,
+         * matching Buddy's privacy rules). Cleared only after a resumed/new run starts.
+         */
+        String pendingContModel = "", pendingContDone = "", pendingContPrompt = "";
+        /**
+         * E2: the sends a person made that this chat has not accepted yet, oldest first, each whole (kind, shown
+         * text, exact prompt, files, Linux paths, resuming, who it goes to). Persisted only for non-incognito chats,
+         * matching Buddy's privacy rules. An entry leaves the list only when its own send has been accepted.
+         * {@link #pendingFreeCheck} is runtime-only (a check in flight right now; NOT {@link #running}).
+         */
+        transient boolean pendingFreeCheck;
+        boolean pendingFreeCheckFailed;
+        String pendingFreeCheckError = "";
+        final List<FreeModels.SavedSend> pendingSends = new ArrayList<>();
+
+        boolean hasPendingContinuation() {
+            return !pendingContDone.trim().isEmpty() || !pendingContPrompt.trim().isEmpty();
+        }
+
+        void clearPendingContinuation() {
+            pendingContModel = "";
+            pendingContDone = "";
+            pendingContPrompt = "";
+        }
+
+        boolean hasPendingFreeCheck() {
+            return !pendingSends.isEmpty();
+        }
+
+        void clearPendingFreeCheck() {
+            pendingFreeCheck = false;
+            pendingFreeCheckFailed = false;
+            pendingFreeCheckError = "";
+            pendingSends.clear();
+        }
         /**
          * The user's message Auto carries (saved, for a wait across a restart): what its agent got (before any
          * hand-over), its attachments, where its bubble is, the routes it went to and hit their limit with, and the
@@ -399,6 +447,11 @@ final class Sessions {
     private final java.io.File dir;
     /** A fingerprint of what each chat's file holds, so a save writes only the chats that changed. */
     private final java.util.Map<String, Long> written = new java.util.HashMap<>();
+    /** Monotonic sequence of each queued write per chat, and the latest sequence synced and renamed onto disk. */
+    private long writeSeq;
+    private final java.util.Map<String, Long> lastQueuedSeq = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> waitingSeq = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> onDiskSeq = new java.util.concurrent.ConcurrentHashMap<>();
     /** Chat files are written here, one after the other, off the main thread. */
     private final java.util.concurrent.ExecutorService writer = java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile boolean frozen;
@@ -471,9 +524,14 @@ final class Sessions {
             o.remove("allowed");
             o.remove("later");
             o.remove("lite_groups"); // its agent starts fresh: it loads what it needs again
-            // (Auto stays on, as the chat had it; the message it carried and a wait are the first chat's)
+            // (Auto stays on, as the chat had it; user_picked_model stays with the model so a copy
+            // never turns an Auto-assigned choice into the user's own model.)
             for (String k : new String[]{"auto_prompt", "auto_steps", "auto_msg_at", "auto_files", "auto_tried",
-                    "auto_wait_at", "auto_tried_at"}) o.remove(k);
+                    "auto_wait_at", "auto_tried_at", "auto_assigned_model",
+                    "pending_cont_model", "pending_cont_done", "pending_cont_prompt",
+                    "pending_sends", "pending_check_text", "pending_check_files", "pending_check_linux",
+                    "pending_check_failed", "pending_check_resuming",
+                    "pending_check_error", "last_model_swap_key"}) o.remove(k);
             o.remove("lite_ask");
             o.remove("lite_earlier");
             // nor a team: its members' memory stays with this chat (the copy's messages keep who said what)
@@ -517,6 +575,9 @@ final class Sessions {
         ChatActivity.Kept.drop(s.id); // (its unsent text too: an incognito one's leaves nothing)
         synchronized (this) {
             written.remove(s.id);
+            lastQueuedSeq.remove(s.id);
+            waitingSeq.remove(s.id);
+            onDiskSeq.remove(s.id);
         }
         final String id = s.id;
         writer.execute(() -> {
@@ -555,6 +616,11 @@ final class Sessions {
 
     /** A message made beforehand (a thinking step, see ChatHub.think). */
     void add(Session s, Msg m) {
+        add(s, m, null);
+    }
+
+    /** Same as {@link #add(Session, Msg)}, reporting whether the chat save succeeded (non-blocking). */
+    void add(Session s, Msg m, java.util.function.Consumer<Boolean> onSaved) {
         final Bubble.Kind kind = m.kind;
         final String text = m.text;
         final List<String> files = m.files;
@@ -571,6 +637,7 @@ final class Sessions {
         all.remove(s);
         all.add(0, s);
         if (kind == Bubble.Kind.STEP) saveSoon(s);
+        else if (onSaved != null) saveThen(s, onSaved);
         else save(s);
     }
 
@@ -630,6 +697,33 @@ final class Sessions {
         saveOrder();
     }
 
+    /**
+     * Saves this chat (when it changed) and the list's order, then invokes {@code onDone} on the writer thread
+     * strictly after that snapshot is fsync'd and renamed onto disk ({@code true}), or {@code false} if writing
+     * failed or saving is frozen. Never blocks the caller thread.
+     */
+    void saveThen(final Session s, final java.util.function.Consumer<Boolean> onDone) {
+        final long targetSeq;
+        final String id = s == null ? null : s.id;
+        synchronized (this) {
+            if (frozen || s == null || !all.contains(s)) {
+                if (onDone != null) writer.execute(() -> onDone.accept(false));
+                return;
+            }
+            targetSeq = writeLocked(s);
+        }
+        saveOrder();
+        if (onDone == null) return;
+        if (targetSeq < 0) {
+            writer.execute(() -> onDone.accept(false));
+            return;
+        }
+        writer.execute(() -> {
+            Long disk = onDiskSeq.get(id);
+            onDone.accept(disk != null && disk >= targetSeq);
+        });
+    }
+
     private synchronized void saveOrder() {
         if (frozen) return;
         JSONArray ids = new JSONArray();
@@ -653,22 +747,38 @@ final class Sessions {
      * chat), the file is written by the writer thread through a temporary file, so a cut-off write loses nothing.
      */
     private synchronized void write(Session s) {
+        writeLocked(s);
+    }
+
+    /** Caller holds {@code this}. Returns the queued write sequence (or {@code -1} if frozen / serialization failed). */
+    private long writeLocked(Session s) {
         soon.remove(s);
-        if (frozen) return;
+        if (frozen) return -1;
         final String made;
         try {
             made = toJson(s).toString();
         } catch (Exception e) {
-            return; // kept in memory; the next save tries again
+            return -1; // kept in memory; the next save tries again
         }
         long fp = fingerprint(made);
         Long had = written.get(s.id);
-        if (had != null && had == fp) return;
+        if (had != null && had == fp) {
+            Long prev = lastQueuedSeq.get(s.id);
+            return prev == null ? 0L : prev;
+        }
         written.put(s.id, fp);
         final String id = s.id;
-        if (waiting.put(id, made) != null) return; // (an older state of it waits for its turn: this one goes instead)
+        final long seq = ++writeSeq;
+        lastQueuedSeq.put(id, seq);
+        waitingSeq.put(id, seq);
+        if (waiting.put(id, made) != null) return seq; // (an older state of it waits for its turn: this one goes instead)
         writer.execute(() -> {
-            String json = waiting.remove(id);
+            final String json;
+            final Long mySeq;
+            synchronized (Sessions.this) {
+                json = waiting.remove(id);
+                mySeq = waitingSeq.remove(id);
+            }
             if (frozen || json == null) return;
             java.io.File f = file(id), tmp = new java.io.File(dir, id + ".json.tmp");
             try (java.io.FileOutputStream o = new java.io.FileOutputStream(tmp)) {
@@ -678,8 +788,13 @@ final class Sessions {
                 failed(id);
                 return;
             }
-            if (!tmp.renameTo(f)) failed(id);
+            if (!tmp.renameTo(f)) {
+                failed(id);
+                return;
+            }
+            if (mySeq != null) onDiskSeq.put(id, mySeq);
         });
+        return seq;
     }
 
     /** A chat's file couldn't be written: the next save of that chat writes it again. */
@@ -750,10 +865,22 @@ final class Sessions {
             o.put("later", l);
         }
         if (s.auto) o.put("auto", true);
+        if (s.userPickedModelKnown) o.put("user_picked_model", s.userPickedModel);
+        if (s.handoverUserPickedModelKnown) o.put("handover_user_picked_model", s.handoverUserPickedModel);
+        if (s.lastModelSwapKey != null && !s.lastModelSwapKey.isEmpty()) o.put("last_model_swap_key", s.lastModelSwapKey);
         synchronized (s.autoOff) {
             if (!s.autoOff.isEmpty()) o.put("auto_off", new JSONArray(s.autoOff));
         }
         if (!s.autoRoute.isEmpty()) o.put("auto_route", s.autoRoute);
+        // E2: private (incognito) chats keep continuation and pending-check details in memory only.
+        if (!s.incognito && s.hasPendingContinuation()) {
+            o.put("pending_cont_model", s.pendingContModel)
+                    .put("pending_cont_done", s.pendingContDone)
+                    .put("pending_cont_prompt", s.pendingContPrompt);
+        }
+        if (!s.incognito && !s.pendingSends.isEmpty()) {
+            o.put("pending_sends", FreeModels.encodeSavedSends(s.pendingSends));
+        }
         if (!s.autoPrompt.isEmpty()) {
             o.put("auto_prompt", s.autoPrompt).put("auto_steps", s.autoSteps).put("auto_msg_at", s.autoMsgAt)
                     .put("auto_files", new JSONArray(s.autoFiles)).put("auto_tried", new JSONArray(s.autoTried));
@@ -830,9 +957,44 @@ final class Sessions {
             if (m != null) s.later.add(m);
         }
         s.auto = o.optBoolean("auto");
+        // Distinguish "no mark saved" (legacy) from "mark saved as false" (Auto/leader/cleared).
+        s.userPickedModelKnown = o.has("user_picked_model");
+        s.userPickedModel = o.optBoolean("user_picked_model");
+        s.handoverUserPickedModelKnown = o.has("handover_user_picked_model");
+        s.handoverUserPickedModel = o.optBoolean("handover_user_picked_model");
+        s.lastModelSwapKey = o.optString("last_model_swap_key", "");
         JSONArray ao = o.optJSONArray("auto_off");
         for (int j = 0; ao != null && j < ao.length(); j++) s.autoOff.add(ao.optString(j));
         s.autoRoute = o.optString("auto_route", "");
+        s.pendingContModel = o.optString("pending_cont_model", "");
+        s.pendingContDone = o.optString("pending_cont_done", "");
+        s.pendingContPrompt = o.optString("pending_cont_prompt", "");
+        // E2: the person's sends this chat has not accepted yet, oldest first. A chat saved before the list keeps
+        // its one pending send, read once from the old single fields.
+        s.pendingSends.addAll(FreeModels.decodeSavedSends(o.optString("pending_sends", "")));
+        if (s.pendingSends.isEmpty()) {
+            List<String> files = new ArrayList<>(), linux = new ArrayList<>();
+            JSONArray pcf = o.optJSONArray("pending_check_files");
+            for (int j = 0; pcf != null && j < pcf.length(); j++) files.add(pcf.optString(j));
+            JSONArray pcl = o.optJSONArray("pending_check_linux");
+            for (int j = 0; pcl != null && j < pcl.length(); j++) linux.add(pcl.optString(j));
+            FreeModels.SavedSend old = FreeModels.legacySavedSend(o.optString("pending_check_text", ""),
+                    files, linux, o.optBoolean("pending_check_resuming"));
+            if (old != null) {
+                s.pendingSends.add(old);
+                s.pendingFreeCheckFailed = o.optBoolean("pending_check_failed");
+                s.pendingFreeCheckError = o.optString("pending_check_error", "");
+            }
+        }
+        // App restarted while a check was going on or while a send was STARTING:
+        // WAITING becomes NOT_SENT (restarted); STARTING becomes UNCERTAIN (never called "not sent", never auto-resent).
+        List<FreeModels.SavedSend> normalized = FreeModels.SavedSend.afterRestart(s.pendingSends);
+        s.pendingSends.clear();
+        s.pendingSends.addAll(normalized);
+        // (the card and Try again follow the list: a chat holds something to retry while any entry is NOT_SENT or UNCERTAIN)
+        s.pendingFreeCheckFailed = FreeModels.SavedSend.hasRetryable(s.pendingSends);
+        s.pendingFreeCheckError = FreeModels.SavedSend.firstRetryReason(s.pendingSends);
+        if (s.pendingFreeCheckFailed) s.interrupted = true;
         s.autoPrompt = o.optString("auto_prompt", "");
         s.liteAsk = o.optString("lite_ask", "");
         s.liteEarlier = o.optString("lite_earlier", "");
@@ -967,6 +1129,8 @@ final class Sessions {
             if (!s.id.equals(id)) return false;
             all.add(s);
             written.put(id, fingerprint(json));
+            lastQueuedSeq.put(id, 0L);
+            onDiskSeq.put(id, 0L);
             return true;
         } catch (Exception e) {
             return false;

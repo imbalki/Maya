@@ -586,9 +586,15 @@ public final class Schedules extends BroadcastReceiver {
                 for (String id : new ArrayList<>(running)) {
                     Sessions.Session s = hub.sessions.find(id);
                     // (or its leader's turn is over and its team isn't done: the run goes on, see Team.carryOn)
-                    if (s != null && ((s.running && s.scheduledRun) || s.carryScheduled)) continue;
+                    if (s != null && (s.carryScheduled || (s.running && s.scheduledRun))) continue;
+                    // (a check for the send it waits on: its wake lock is held until that has really ended)
+                    if (s != null && hub.checking(s)) continue;
                     running.remove(id);
                     if (needScreen.remove(id) != null) clearNotice(app, id);
+                    if (s != null) { // (its check failed, or its send was refused: it never began. Failed, never done)
+                        String why = hub.takeGateFailure(id, FreeModels.SendGate.SenderKind.SCHEDULED);
+                        if (why != null) notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), why);
+                    }
                 }
                 if (running.isEmpty()) {
                     releaseWake();

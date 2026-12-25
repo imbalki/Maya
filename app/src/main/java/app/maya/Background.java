@@ -481,7 +481,7 @@ final class Background {
                 Sessions.Session s = ChatHub.get(c).sessions.find(chat);
                 if (s == null || !s.background) {
                     close(c, chat);
-                } else if (s.running) {
+                } else if (ChatHub.get(c).busy(s)) { // (its run, or a check for the message it is about to send)
                     try {
                         call(c, "keep\t" + chat);
                     } catch (IOException e) {

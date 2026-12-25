@@ -32,50 +32,61 @@ final class Models {
 
     /**
      * Reads the prices from OpenCode's catalogue in Maya's Linux (~/.cache/opencode/models.json, several MB) on a thread
-     * of its own, again whenever the file changed; until it is read, freeZen goes by the names.
+     * of its own, again whenever the file changed. Clears the cached map if the file disappears or cannot be read.
      */
     static void zenPrices(android.content.Context c) {
-        java.io.File f = new java.io.File(Linux.root(c), "root/.cache/opencode/models.json");
-        long stamp = f.lastModified() ^ f.length();
-        if (stamp == zenStamp || !f.isFile() || !zenReading.compareAndSet(false, true)) return;
+        if (!zenReading.compareAndSet(false, true)) return;
+        final android.content.Context app = c.getApplicationContext();
         new Thread(() -> {
             java.util.Map<String, Boolean> out = new java.util.HashMap<>();
-            try (android.util.JsonReader r = new android.util.JsonReader(new java.io.InputStreamReader(
-                    new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
-                r.beginObject();
-                while (r.hasNext()) {
-                    if (!"opencode".equals(r.nextName())) { r.skipValue(); continue; }
+            try {
+                FreeModels.refreshCatalogue(app);
+                java.io.File f = new java.io.File(Linux.root(app), "root/.cache/opencode/models.json");
+                if (!f.isFile() || !f.canRead()) {
+                    zenFree = new java.util.HashMap<>();
+                    zenStamp = -1;
+                    return;
+                }
+                long stamp = f.lastModified() ^ f.length();
+                if (stamp == zenStamp && !zenFree.isEmpty()) return;
+                try (android.util.JsonReader r = new android.util.JsonReader(new java.io.InputStreamReader(
+                        new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
                     r.beginObject();
                     while (r.hasNext()) {
-                        if (!"models".equals(r.nextName())) { r.skipValue(); continue; }
+                        if (!"opencode".equals(r.nextName())) { r.skipValue(); continue; }
                         r.beginObject();
                         while (r.hasNext()) {
-                            String id = r.nextName();
-                            Double in = null, outP = null;
+                            if (!"models".equals(r.nextName())) { r.skipValue(); continue; }
                             r.beginObject();
                             while (r.hasNext()) {
-                                if (!"cost".equals(r.nextName()) || r.peek() != android.util.JsonToken.BEGIN_OBJECT) { r.skipValue(); continue; }
+                                String id = r.nextName();
+                                Double in = null, outP = null;
                                 r.beginObject();
                                 while (r.hasNext()) {
-                                    String k = r.nextName();
-                                    if (r.peek() != android.util.JsonToken.NUMBER) r.skipValue();
-                                    else if ("input".equals(k)) in = r.nextDouble();
-                                    else if ("output".equals(k)) outP = r.nextDouble();
-                                    else r.skipValue();
+                                    if (!"cost".equals(r.nextName()) || r.peek() != android.util.JsonToken.BEGIN_OBJECT) { r.skipValue(); continue; }
+                                    r.beginObject();
+                                    while (r.hasNext()) {
+                                        String k = r.nextName();
+                                        if (r.peek() != android.util.JsonToken.NUMBER) r.skipValue();
+                                        else if ("input".equals(k)) in = r.nextDouble();
+                                        else if ("output".equals(k)) outP = r.nextDouble();
+                                        else r.skipValue();
+                                    }
+                                    r.endObject();
                                 }
                                 r.endObject();
+                                if (in != null && outP != null) out.put("opencode/" + id, in == 0 && outP == 0);
                             }
                             r.endObject();
-                            if (in != null && outP != null) out.put("opencode/" + id, in == 0 && outP == 0);
                         }
                         r.endObject();
                     }
-                    r.endObject();
+                    zenFree = out;
+                    zenStamp = stamp;
                 }
-                zenFree = out;
-                zenStamp = stamp;
             } catch (Exception | OutOfMemoryError e) {
-                zenStamp = stamp; // (a file OpenCode is still writing, or one in another shape: the names decide)
+                zenFree = new java.util.HashMap<>();
+                zenStamp = -1;
             } finally {
                 zenReading.set(false);
             }
@@ -103,15 +114,199 @@ final class Models {
         refresh(c, null);
     }
 
-    /** changed: a service's list came back different (see Providers.refresh). */
+    /** Re-reads the agents' model lists (new free OpenCode models appear often) when the picker opens, at most every
+     *  10 minutes; the helper's answer updates the lists. Runs outside PingBook's 35 s deadline so it never holds up
+     *  a free-AI check. The services' lists too. */
     static void refresh(android.content.Context c, Runnable changed) {
         Providers.refresh(c, changed);
         long now = System.currentTimeMillis();
         if (now - refreshedAt < 600_000 || !Linux.installed(c)) return;
         refreshedAt = now;
+        if (!FULL_PING_RUNNING.compareAndSet(false, true)) return;
+        final android.content.Context app = c.getApplicationContext();
         try {
-            Helper.run(c, "ping");
+            Helper.run(app, code -> FULL_PING_RUNNING.set(false), "ping");
         } catch (Exception ignored) {
+            FULL_PING_RUNNING.set(false);
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean FULL_PING_RUNNING =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final FreeModels.OpencodeListGuard OPENCODE_GUARD = new FreeModels.OpencodeListGuard();
+    private static volatile long opencodeListOkAt;
+    private static volatile boolean opencodeUpdating;
+    private static volatile android.content.Context pingApp;
+    private static final java.util.concurrent.ScheduledExecutorService PING_TIMER =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "maya-ping-deadline");
+                t.setDaemon(true);
+                return t;
+            });
+    private static final java.util.Map<String, Linux.ProcessHolder> PING_HOLDERS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, Long> PING_EPOCHS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final FreeModels.SendGate.Scheduler PING_SCHEDULER = new FreeModels.SendGate.Scheduler() {
+        @Override
+        public Object schedule(long delayMs, Runnable task) {
+            return PING_TIMER.schedule(task, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
+        @Override
+        public void cancel(Object handle) {
+            if (handle instanceof java.util.concurrent.ScheduledFuture) {
+                ((java.util.concurrent.ScheduledFuture<?>) handle).cancel(false);
+            }
+        }
+    };
+    /** The pings asked for and the one in flight: bounded deadline, single lock, callbacks outside lock. */
+    private static final FreeModels.PingBook PINGS = new FreeModels.PingBook(
+            FreeModels.PING_DEADLINE_MS, PING_SCHEDULER, Models::startPing, Models::onPingTimeout);
+
+    /** Resets OpenCode's sequence guard after Linux is installed again with a fresh home directory. */
+    static void resetOpencodeGuard() {
+        OPENCODE_GUARD.reset();
+        opencodeUpdating = false;
+        opencodeListOkAt = 0L;
+        FreeModels.onLiveListResult(false);
+    }
+
+    /**
+     * Called by MayaService on {@code maya_opencode_pong}: updates only OpenCode's model list (when not older than
+     * an already-observed query and not from before a Linux reinstall), records whether OpenCode is updating, and
+     * completes the matching PingBook request.
+     */
+    static boolean handleOpencodePong(android.content.Context c, String omJson, boolean ocOk,
+                                      boolean hasNonEmptyList, boolean ocUpdating, long ocSeq, String requestId) {
+        // (a full ping that started later and answered first makes this list the older one of two just fetched: it is
+        //  not written over the newer one, but this check was asked and answered now, so it counts. A query started
+        //  before a Linux reinstall reset is rejected so it cannot raise lastSeq or trust the old list.)
+        final Long qEpoch = requestId == null ? null : PING_EPOCHS.get(requestId);
+        final boolean staleEpoch = qEpoch != null && qEpoch != OPENCODE_GUARD.epoch();
+        final boolean trustedOk = !staleEpoch && hasNonEmptyList && !ocUpdating;
+        return PINGS.pong(requestId, trustedOk, () -> {
+            final Long removedEpoch = requestId == null ? null : PING_EPOCHS.remove(requestId);
+            if (staleEpoch || (removedEpoch != null && removedEpoch != OPENCODE_GUARD.epoch())) {
+                opencodeUpdating = false;
+                opencodeListOkAt = 0L;
+                FreeModels.onLiveListResult(false);
+                return;
+            }
+            final long epochToCheck = removedEpoch != null ? removedEpoch : OPENCODE_GUARD.epoch();
+            if (OPENCODE_GUARD.acceptQuick(epochToCheck, ocSeq, ocOk) && omJson != null && c != null) {
+                Prefs.setOpencodeModels(c, omJson);
+                set("opencode", omJson);
+            }
+            opencodeUpdating = ocUpdating;
+            opencodeListOkAt = trustedOk ? System.currentTimeMillis() : 0L;
+            FreeModels.onLiveListResult(trustedOk);
+        });
+    }
+
+    /**
+     * Called by MayaService on a full {@code maya_pong}: updates the picker's cached OpenCode list only when newer
+     * than any already-observed query. Never touches PingBook and never makes an untrusted list trusted.
+     */
+    static boolean handleFullPingOpencode(android.content.Context c, String omJson, boolean ocOk, long ocSeq) {
+        if (!OPENCODE_GUARD.acceptFullPing(ocSeq, ocOk)) return false;
+        if (omJson != null && c != null) {
+            Prefs.setOpencodeModels(c, omJson);
+            set("opencode", omJson);
+        }
+        return true;
+    }
+
+    /** True when the last quick OpenCode check saw OpenCode being updated (npm_settled returned false). */
+    static boolean opencodeUpdating() {
+        return opencodeUpdating;
+    }
+
+    /**
+     * Legacy helper entry point kept for compatibility: routes through {@link #PINGS} without overwriting lists.
+     */
+    static void notifyOpencodePong(boolean hasNonEmptyList, String requestId) {
+        if (!PINGS.pong(requestId, hasNonEmptyList)) return;
+        opencodeUpdating = false;
+        opencodeListOkAt = hasNonEmptyList ? System.currentTimeMillis() : 0L;
+        FreeModels.onLiveListResult(hasNonEmptyList);
+    }
+
+    /** Timestamp when OpenCode last reported a non-empty live model list (0 if empty/failed/never). */
+    static long opencodeListOkAt() {
+        return opencodeListOkAt;
+    }
+
+    /**
+     * Unthrottled quick OpenCode-only refresh for free-AI checks (bypasses the 10-minute picker throttle).
+     * Waits for {@code maya_opencode_pong} within {@link FreeModels#PING_DEADLINE_MS} (35 s).
+     */
+    static void refreshNow(android.content.Context c, Runnable onDone) {
+        refreshNow(c, onDone == null ? null : ok -> onDone.run());
+    }
+
+    /** Unthrottled quick OpenCode-only refresh reporting whether a fresh non-empty list arrived. */
+    static void refreshNow(android.content.Context c, java.util.function.Consumer<Boolean> onDone) {
+        if (c == null || !Linux.installed(c)) {
+            opencodeUpdating = false;
+            opencodeListOkAt = 0L;
+            FreeModels.onLiveListResult(false); // (no list came: nothing free may be decided on the old one)
+            if (onDone != null) onDone.accept(false);
+            return;
+        }
+        ping(c, onDone);
+    }
+
+    /** One quick OpenCode ping at a time, each with an id the helper echoes back. */
+    private static void ping(android.content.Context c, java.util.function.Consumer<Boolean> onDone) {
+        pingApp = c.getApplicationContext();
+        PINGS.add(onDone);
+    }
+
+    private static void startPing(final FreeModels.PingBook.Request r) {
+        final android.content.Context app = pingApp;
+        if (r == null || app == null) {
+            PINGS.ended(r);
+            return;
+        }
+        final Linux.ProcessHolder holder = new Linux.ProcessHolder();
+        PING_HOLDERS.put(r.id, holder);
+        PING_EPOCHS.put(r.id, OPENCODE_GUARD.epoch());
+        try {
+            Helper.run(app, holder, code -> new Thread(() -> {
+                PING_HOLDERS.remove(r.id);
+                // Brief grace so an already-in-flight maya_opencode_pong event on MayaService finishes first.
+                try {
+                    Thread.sleep(500L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                if (!PINGS.ended(r)) return; // (it was answered by its own pong or timed out)
+                PING_EPOCHS.remove(r.id);
+                opencodeUpdating = false;
+                opencodeListOkAt = 0L;
+                FreeModels.onLiveListResult(false); // (the helper ended without answering: the list check failed)
+            }, "maya-pong-grace").start(), "ping-opencode", r.id);
+        } catch (Exception ignored) {
+            PING_HOLDERS.remove(r.id);
+            PING_EPOCHS.remove(r.id);
+            if (PINGS.ended(r)) {
+                opencodeUpdating = false;
+                opencodeListOkAt = 0L;
+                FreeModels.onLiveListResult(false);
+            }
+        }
+    }
+
+    /** Deadline reached: stop the hung helper process off the timer thread and mark the list untrusted. */
+    private static void onPingTimeout(final FreeModels.PingBook.Request r) {
+        if (r != null) PING_EPOCHS.remove(r.id);
+        opencodeUpdating = false;
+        opencodeListOkAt = 0L;
+        FreeModels.onLiveListResult(false);
+        final Linux.ProcessHolder holder = r == null ? null : PING_HOLDERS.remove(r.id);
+        if (holder != null) {
+            new Thread(holder::cancelAndKill, "maya-ping-kill").start();
         }
     }
 
@@ -358,21 +553,29 @@ final class Models {
         live.remove(key(backend));
     }
 
-    /** An agent's model list as it reported it: JSON [[id, name, efforts?], …]. An empty or broken one changes nothing. */
+    /** An agent's model list as it reported it: JSON [[id, name, efforts?], …]. For OpenCode, an empty or broken list clears the cached list so stale models are never trusted. */
     static void set(String backend, String json) {
+        String k = key(backend);
         try {
             org.json.JSONArray a = new org.json.JSONArray(json);
-            if (a.length() == 0) return;
+            if (a.length() == 0) {
+                if ("opencode".equals(k)) live.remove(k);
+                return;
+            }
             String[][] m = new String[a.length() + 1][];
             m[0] = NONE[0];
             for (int i = 0; i < a.length(); i++) {
                 org.json.JSONArray e = a.getJSONArray(i);
                 m[i + 1] = new String[]{e.getString(0), e.getString(1), e.optString(2, "")};
             }
-            String[][] was = live.put(key(backend), m);
+            String[][] was = live.put(k, m);
+            if ("opencode".equals(k) && MayaApp.context() != null) {
+                FreeModels.refreshCatalogueAsync(MayaApp.context(), null);
+            }
             // (a list that changed is told: a chat's picker and the line after an update show it at once)
             if (was == null || !java.util.Arrays.deepEquals(was, m)) Account.changedNow();
         } catch (Exception ignored) {
+            if ("opencode".equals(k)) live.remove(k);
         }
     }
 
