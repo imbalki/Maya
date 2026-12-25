@@ -62,10 +62,13 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">설치 및 로그인</string>
+    <string name="onboarding_agents_title_no_signin">설치</string>
     <string name="onboarding_agents_done_title">준비 완료</string>
     <string name="onboarding_agents_done">%1$s의 설치와 로그인을 마쳤어요.</string>
+    <string name="onboarding_agents_done_no_signin">%1$s의 설치를 마쳤어요.</string>
     <string name="onboarding_agents_done_both">Claude Code와 Codex의 설치와 로그인을 마쳤어요.</string>
     <string name="onboarding_agents_text">Maya가 앱 안에 %1$s를 설치해요. 그다음 한 번만 로그인하면 돼요. Termux는 필요 없어요.</string>
+    <string name="onboarding_agents_text_no_signin">Maya가 앱 안에 %1$s를 설치해요. Termux는 필요 없어요.</string>
     <string name="onboarding_agent_names_both">Claude Code와 Codex</string>
     <!-- Agent card status lines: small lowercase mono text, one line. -->
     <string name="onboarding_agent_ready">준비됨 · %1$s</string>

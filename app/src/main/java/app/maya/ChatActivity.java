@@ -929,6 +929,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     protected void onResume() {
         if (stepFull != null) stepFull.resume();
         super.onResume();
+        notifyWait.clear();
         if (ses == null || isFinishing()) return;
         hub.addListener(this);
         Account.addListener(agentsChanged);
@@ -969,6 +970,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     @Override
     protected void onDestroy() {
+        notifyWait.clear();
         if (stepFull != null) stepFull.close();
         if (livePane != null) livePane.detach();
         // This screen's mic: with its bar up (paused, its words maybe still coming) it waits for this chat's next
@@ -1187,9 +1189,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         slashList.setVisibility(View.VISIBLE);
     }
 
+    /** Plain in-memory guard while Android's one-time notification prompt is open; never saved. */
+    private final NotifyPrompt.Pending<Sessions.Session> notifyWait = new NotifyPrompt.Pending<>();
+
     private void send() {
+        if (notifyWait.isWaiting()) return;
         String text = input.getText().toString().trim();
         if (text.isEmpty() && pending.isEmpty() && pendingLinux.isEmpty()) return;
+        // Ask BEFORE handing the message to ChatHub so the agent cannot open another app or tap
+        // while Android's notification dialog is on screen. Leave the draft untouched in the composer.
+        if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)) {
+            if (!notifyWait.begin(ses)) return;
+            if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.FIRST_TASK)) return;
+            notifyWait.clear();
+        }
         text = quoting.around(text); // (under the quote, if there is one)
         sentAt = android.os.SystemClock.uptimeMillis(); // (its message shows, wherever the user was reading)
         // (files in Linux tools stay chips on the message; the agent gets their paths with it)
@@ -3484,6 +3497,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             d[0].dismiss();
             hub.setSchedule(ses, p);
+            NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK);
             Toast.makeText(this, p.timed ? getString(R.string.schedule_next, Schedules.when(this, p.next(System.currentTimeMillis())))
                     : getString(R.string.schedule_on_events, Events.summary(this, p)), Toast.LENGTH_SHORT).show();
         });
@@ -4002,6 +4016,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
+        if (code == NotifyPrompt.REQUEST_CODE) {
+            Sessions.Session target = notifyWait.consumeResult(code, !isFinishing() && !isDestroyed());
+            if (target != null && hub != null && ses == target && hub.sessions.find(target.id) == target) {
+                send();
+            }
+        }
         if (code == 3 && Voice.micAllowed(this)) manualMic.tap(); // (the mic's tap asked for it)
         if (code == 4 && Voice.micAllowed(this)) startLive();
         if (code == ASK_EVENTS && eventsPaint != null) eventsPaint.run(); // the network's name, the paired devices

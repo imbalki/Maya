@@ -307,6 +307,9 @@ final class WarmUp {
                 .setVisibility(Notification.VISIBILITY_PUBLIC); // (its text says nothing private: seen on the lock screen)
         if (percent < 0) b.setContentText(c.getString(R.string.onphone_prepare_starting)).setProgress(0, 0, true);
         else b.setContentText(c.getString(R.string.onphone_prepare_text, percent)).setProgress(100, percent, false);
-        nm.notify(NOTE, b.build());
+        try {
+            nm.notify(NOTE, b.build());
+        } catch (SecurityException ignored) { // notifications off: the Models page still shows progress
+        }
     }
 }

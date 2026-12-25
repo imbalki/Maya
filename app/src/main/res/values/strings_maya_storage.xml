@@ -100,7 +100,6 @@
     <string name="maya_browser_wipe_failed">Could not clear browser data: %1$s</string>
     <string name="maya_browser_wipe_try_again">Try again</string>
     <string name="maya_browser_clearing">Clearing browser data…</string>
-    <string name="maya_browser_note_missing_switches">This screen shows the browser options available in this build.</string>
 
     <!-- Browser live view (BrowserLive.dc.html, BrowserPaused.dc.html) -->
     <string name="maya_browser_live_sub">Live view</string>

@@ -62,10 +62,13 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">التثبيت وتسجيل الدخول</string>
+    <string name="onboarding_agents_title_no_signin">التثبيت</string>
     <string name="onboarding_agents_done_title">جاهز</string>
     <string name="onboarding_agents_done">تم تثبيت %1$s وتسجيل الدخول إليه.</string>
+    <string name="onboarding_agents_done_no_signin">تم تثبيت %1$s.</string>
     <string name="onboarding_agents_done_both">تم تثبيت Claude Code وCodex وتسجيل الدخول إليهما.</string>
     <string name="onboarding_agents_text">يتم تثبيت %1$s داخل التطبيق، ثم تسجّل الدخول مرة واحدة فقط. لا حاجة إلى Termux.</string>
+    <string name="onboarding_agents_text_no_signin">يتم تثبيت %1$s داخل التطبيق. لا حاجة إلى Termux.</string>
     <string name="onboarding_agent_names_both">Claude Code وCodex</string>
     <string name="onboarding_agent_ready">جاهز · %1$s</string>
     <string name="onboarding_agent_free_models">نماذج مجانية</string>

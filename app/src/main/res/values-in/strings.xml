@@ -81,14 +81,17 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">Instal dan login</string>
+    <string name="onboarding_agents_title_no_signin">Instal</string>
     <!-- Title once every chosen agent is installed and signed in. -->
     <string name="onboarding_agents_done_title">Siap</string>
     <!-- %1$s = the agent's name (Claude Code, Codex or OpenCode). -->
     <string name="onboarding_agents_done">%1$s sudah terinstal dan login.</string>
+    <string name="onboarding_agents_done_no_signin">%1$s sudah terinstal dan siap.</string>
     <!-- Same as onboarding_agents_done, when both Claude Code and Codex are set up. -->
     <string name="onboarding_agents_done_both">Claude Code dan Codex sudah terinstal dan login.</string>
     <!-- %1$s = the agent's name (Claude Code, Codex, OpenCode) or onboarding_agent_names_both. -->
     <string name="onboarding_agents_text">Maya menginstal %1$s di dalam aplikasi, lalu Anda cukup login sekali. Tidak perlu Termux.</string>
+    <string name="onboarding_agents_text_no_signin">Maya menginstal %1$s di dalam aplikasi. Tidak perlu Termux.</string>
     <!-- Both agents together, inserted as %1$s into onboarding_agents_text. -->
     <string name="onboarding_agent_names_both">Claude Code dan Codex</string>
     <!-- Agent card status lines: small lowercase mono text, one line. -->

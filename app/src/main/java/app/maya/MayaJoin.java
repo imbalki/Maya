@@ -116,6 +116,82 @@ final class MayaJoin {
         return !openCode || !openRouterPicked || openRouterSaved;
     }
 
+    /**
+     * Setup step 3 wording: only agents that require an account/sign-in show the "sign in once" sentence.
+     * OpenCode's free AI and local model mode need no account; OpenCode with OpenRouter needs a key/sign-in.
+     */
+    static boolean agentNeedsSignIn(String agents, boolean localSetup, boolean openRouterPicked) {
+        if ("opencode".equals(agents)) return openRouterPicked && !localSetup;
+        return true;
+    }
+
+    /** Bottom bar geometry (dp), kept in sync with Ui.bottomNav's normal horizontal pill. */
+    static final float NAV_OUTER_PAD_DP = 16f;
+    static final float NAV_INNER_PAD_DP = 6f;
+    static final float NAV_ITEM_GAP_DP = 4f;
+    static final float NAV_ITEM_PAD_DP = 8f;
+    static final float NAV_ICON_DP = 28f;
+    static final float NAV_LABEL_GAP_DP = 6f;
+    static final float NAV_BADGE_EXTRA_DP = 24f;
+
+    /** The running badge's height (dp): 18 as designed, taller when large text needs it, so digits are never cut. */
+    static float badgeHeightDp(float textHeightDp) {
+        return Math.max(18f, (float) Math.ceil(textHeightDp));
+    }
+
+    /** Stacked tab's icon box: wide enough that a wider badge still covers only the icon's corner (44 as designed). */
+    static float badgeBoxWidthDp(float badgeWidthDp) {
+        return Math.max(44f, 2f * (badgeWidthDp + 4f));
+    }
+
+    /** Stacked tab's icon box: tall enough for the badge (26 as designed). */
+    static float badgeBoxHeightDp(float badgeHeightDp) {
+        return Math.max(26f, badgeHeightDp + 8f);
+    }
+
+    /** Available width (dp) inside Ui.bottomNav's horizontal pill for all tabs combined. */
+    static float bottomNavInnerWidthDp(float screenWidthDp) {
+        int n = BAR_ITEMS.size();
+        float barWidth = screenWidthDp - 2f * NAV_OUTER_PAD_DP;
+        return barWidth - 2f * NAV_INNER_PAD_DP - (n - 1) * NAV_ITEM_GAP_DP;
+    }
+
+    /** Measured horizontal width (dp) a single tab needs in the side-by-side layout. */
+    static float bottomNavItemWidthDp(float labelWidthDp, float badgeExtraDp) {
+        return 2f * NAV_ITEM_PAD_DP + NAV_ICON_DP + NAV_LABEL_GAP_DP + labelWidthDp + badgeExtraDp;
+    }
+
+    /**
+     * True only when Ui.bottomNav's measured side-by-side labels (plus icon, padding, and any badge
+     * on its tab) do not fit in the pill width and must stack icon over label to avoid truncation.
+     */
+    static boolean stackBottomNav(float screenWidthDp, float[] labelWidthsDp, float badgeExtraDp) {
+        float inner = bottomNavInnerWidthDp(screenWidthDp);
+        float total = 0f;
+        int n = Math.min(BAR_ITEMS.size(), labelWidthsDp.length);
+        for (int i = 0; i < n; i++) {
+            float extra = BAR_ITEMS.get(i).showsRunningBadge ? badgeExtraDp : 0f;
+            total += bottomNavItemWidthDp(labelWidthsDp[i], extra);
+        }
+        return total > inner;
+    }
+
+    /**
+     * True when every tab fits within an equal third of the horizontal pill (keeping the exact
+     * original 0dp + weight=1 layout). When false while {@link #stackBottomNav} is also false,
+     * Ui.bottomNav uses wrap_content + weight=1 so the wider tab (e.g. Activity with badge) gets
+     * the room it needs while staying side-by-side.
+     */
+    static boolean bottomNavEqualThirds(float screenWidthDp, float[] labelWidthsDp, float badgeExtraDp) {
+        float third = bottomNavInnerWidthDp(screenWidthDp) / BAR_ITEMS.size();
+        int n = Math.min(BAR_ITEMS.size(), labelWidthsDp.length);
+        for (int i = 0; i < n; i++) {
+            float extra = BAR_ITEMS.get(i).showsRunningBadge ? badgeExtraDp : 0f;
+            if (bottomNavItemWidthDp(labelWidthsDp[i], extra) > third) return false;
+        }
+        return true;
+    }
+
     static boolean routeToMaya(String key) {
         ScreenPair p = pair(key);
         return p != null && p.routeToMaya;

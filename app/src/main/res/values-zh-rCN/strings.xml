@@ -81,14 +81,17 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">安装并登录</string>
+    <string name="onboarding_agents_title_no_signin">安装</string>
     <!-- Title once every chosen agent is installed and signed in. -->
     <string name="onboarding_agents_done_title">准备就绪</string>
     <!-- %1$s = the agent's name (Claude Code, Codex or OpenCode). -->
     <string name="onboarding_agents_done">%1$s 已安装并登录。</string>
+    <string name="onboarding_agents_done_no_signin">%1$s 已安装。</string>
     <!-- Same as onboarding_agents_done, when both Claude Code and Codex are set up. -->
     <string name="onboarding_agents_done_both">Claude Code 和 Codex 已安装并登录。</string>
     <!-- %1$s = the agent's name (Claude Code, Codex, OpenCode) or onboarding_agent_names_both. -->
     <string name="onboarding_agents_text">Maya 会在应用内安装 %1$s，之后你只需登录一次。无需 Termux。</string>
+    <string name="onboarding_agents_text_no_signin">Maya 会在应用内安装 %1$s。无需 Termux。</string>
     <!-- Both agents together, inserted as %1$s into onboarding_agents_text. -->
     <string name="onboarding_agent_names_both">Claude Code 和 Codex</string>
     <!-- Agent card status lines: small lowercase mono text, one line. -->

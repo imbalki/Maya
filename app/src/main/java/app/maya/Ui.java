@@ -110,6 +110,9 @@ final class Ui {
     /** The quiet "free · limited" tag beside an agent's name in the pickers (Account.freeTier). */
     static TextView freeTag(Context c) {
         TextView tag = monoText(c, c.getString(R.string.agent_tag_free), 11, MUTED);
+        tag.setSingleLine(true);
+        tag.setMaxLines(1);
+        tag.setEllipsize(null);
         tag.setPaddingRelative(dp(c, 6), dp(c, 1), dp(c, 6), dp(c, 1));
         tag.setBackground(rounded(c, CARD2, 6));
         return tag;
@@ -574,20 +577,33 @@ final class Ui {
         protected void onLayout(boolean changed, int l, int t, int r, int b) {
             int max = r - l - getPaddingLeft() - getPaddingRight();
             boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-            int x = 0, y = getPaddingTop(), rowH = 0;
-            for (int i = 0; i < getChildCount(); i++) {
-                View v = getChildAt(i);
-                if (v.getVisibility() == GONE) continue;
-                int w = v.getMeasuredWidth(), h = v.getMeasuredHeight();
-                if (x > 0 && x + w > max) {
-                    x = 0;
-                    y += rowH + gap;
-                    rowH = 0;
+            int count = getChildCount();
+            int i = 0, y = getPaddingTop();
+            while (i < count) {
+                int start = i, x = 0, rowH = 0;
+                while (i < count) {
+                    View v = getChildAt(i);
+                    if (v.getVisibility() == GONE) {
+                        i++;
+                        continue;
+                    }
+                    int w = v.getMeasuredWidth(), h = v.getMeasuredHeight();
+                    if (x > 0 && x + w > max) break;
+                    x += w + gap;
+                    rowH = Math.max(rowH, h);
+                    i++;
                 }
-                int left = rtl ? r - l - getPaddingRight() - x - w : getPaddingLeft() + x;
-                v.layout(left, y, left + w, y + h);
-                x += w + gap;
-                rowH = Math.max(rowH, h);
+                int rx = 0;
+                for (int j = start; j < i; j++) {
+                    View v = getChildAt(j);
+                    if (v.getVisibility() == GONE) continue;
+                    int w = v.getMeasuredWidth(), h = v.getMeasuredHeight();
+                    int left = rtl ? r - l - getPaddingRight() - rx - w : getPaddingLeft() + rx;
+                    int top = y + (rowH - h) / 2;
+                    v.layout(left, top, left + w, top + h);
+                    rx += w + gap;
+                }
+                if (rowH > 0) y += rowH + gap;
             }
         }
     }
@@ -2253,14 +2269,57 @@ final class Ui {
     static final int NAV_NONE = MayaJoin.NAV_NONE, NAV_CHATS = MayaJoin.NAV_HOME,
             NAV_SESSIONS = MayaJoin.NAV_ACTIVITY, NAV_SETTINGS = MayaJoin.NAV_YOU;
 
-    /** Home · Activity · You as a floating pill; the active item is a filled capsule with its label. */
+    /** Home · Activity · You as a floating pill; stacks icon over label when text is large or labels are wide. */
     static LinearLayout bottomNav(Activity a, int active, int sessionsBadge) {
+        android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
+        float screenWidthDp = dm.widthPixels / Math.max(0.5f, dm.density);
+        java.util.List<MayaJoin.BarItem> defs = MayaJoin.BAR_ITEMS;
+        android.text.TextPaint measurePaint = new android.text.TextPaint();
+        measurePaint.setTypeface(sans(a, 600));
+        measurePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, dm));
+        float[] labelWidthsDp = new float[defs.size()];
+        for (int i = 0; i < defs.size(); i++) {
+            MayaJoin.BarItem def = defs.get(i);
+            int labelRes = def.tab == MayaJoin.BarTab.HOME ? R.string.maya_tab_home
+                    : def.tab == MayaJoin.BarTab.ACTIVITY ? R.string.maya_tab_activity : R.string.maya_tab_you;
+            labelWidthsDp[i] = measurePaint.measureText(a.getString(labelRes)) / dm.density;
+        }
+        float badgeExtraDp = 0f, badgeWidthDp = 0f, badgeHeightDp = MayaJoin.badgeHeightDp(0f);
+        if (sessionsBadge > 0) {
+            android.text.TextPaint badgePaint = new android.text.TextPaint();
+            badgePaint.setTypeface(sans(a, 700));
+            badgePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, dm));
+            float badgeTextDp = badgePaint.measureText(String.valueOf(sessionsBadge)) / dm.density;
+            badgeWidthDp = Math.max(18f, badgeTextDp + 10f);
+            badgeExtraDp = badgeWidthDp + 6f;
+            android.graphics.Paint.FontMetrics fm = badgePaint.getFontMetrics();
+            badgeHeightDp = MayaJoin.badgeHeightDp((fm.bottom - fm.top) / dm.density);
+        }
+        boolean stack = MayaJoin.stackBottomNav(screenWidthDp, labelWidthsDp, badgeExtraDp);
+        boolean equalThirds = !stack && MayaJoin.bottomNavEqualThirds(screenWidthDp, labelWidthsDp, badgeExtraDp);
+        // When stacked on a narrow screen at 200% text, pick the largest label size (12..14sp) that fits on one line.
+        float stackSp = 14f;
+        if (stack) {
+            float tabTextWidthDp = (screenWidthDp - 16f - 8f - (defs.size() - 1) * 2f) / defs.size() - 6f;
+            for (float sp : new float[]{14f, 13f, 12f}) {
+                measurePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, dm));
+                float w = 0f;
+                for (MayaJoin.BarItem def : defs) {
+                    int labelRes = def.tab == MayaJoin.BarTab.HOME ? R.string.maya_tab_home
+                            : def.tab == MayaJoin.BarTab.ACTIVITY ? R.string.maya_tab_activity : R.string.maya_tab_you;
+                    w = Math.max(w, measurePaint.measureText(a.getString(labelRes)) / dm.density);
+                }
+                stackSp = sp;
+                if (w <= tabTextWidthDp) break;
+            }
+        }
+
         LinearLayout bar = row(a);
         bar.setGravity(Gravity.CENTER);
-        bar.setPaddingRelative(dp(a, 6), dp(a, 6), dp(a, 6), dp(a, 6));
+        int barPadH = dp(a, stack ? 4 : 6);
+        bar.setPaddingRelative(barPadH, dp(a, 6), barPadH, dp(a, 6));
         bar.setBackground(DARK ? rounded(a, NAV, 34) : outlined(a, NAV, 34, LINE, 1));
         bar.setElevation(dp(a, DARK ? 8 : 4));
-        java.util.List<MayaJoin.BarItem> defs = MayaJoin.BAR_ITEMS;
         for (int i = 0; i < defs.size(); i++) {
             final MayaJoin.BarItem def = defs.get(i);
             final int idx = def.index;
@@ -2271,30 +2330,57 @@ final class Ui {
             int labelRes = def.tab == MayaJoin.BarTab.HOME ? R.string.maya_tab_home
                     : def.tab == MayaJoin.BarTab.ACTIVITY ? R.string.maya_tab_activity : R.string.maya_tab_you;
             boolean on = idx == active;
-            LinearLayout it = row(a);
+            LinearLayout it = stack ? column(a) : row(a);
             it.setGravity(Gravity.CENTER);
-            it.setPaddingRelative(dp(a, 8), 0, dp(a, 8), 0);
+            if (stack) it.setPaddingRelative(dp(a, 2), dp(a, 6), dp(a, 2), dp(a, 6));
+            else it.setPaddingRelative(dp(a, 8), 0, dp(a, 8), 0);
             it.setMinimumHeight(dp(a, 56));
             if (on) it.setBackground(rounded(a, Theme.withAlpha(ACCENT, 0x29), 28));
             else it.setBackgroundResource(ripple(a, true));
             FrameLayout iconBox = new FrameLayout(a);
             iconBox.addView(icon(a, iconRes, on ? TEXT : MUTED, 20),
                     new FrameLayout.LayoutParams(dp(a, 20), dp(a, 20), Gravity.CENTER));
-            it.addView(iconBox, new LinearLayout.LayoutParams(dp(a, 28), dp(a, 28)));
-            TextView label = single(text(a, a.getString(labelRes), 14, on ? TEXT : MUTED));
-            label.setTypeface(sans(a, on ? 600 : 500));
-            label.setPaddingRelative(dp(a, 6), 0, 0, 0);
-            it.addView(label);
-            if (def.showsRunningBadge && sessionsBadge > 0) {
+            boolean showBadge = def.showsRunningBadge && sessionsBadge > 0;
+            if (stack && showBadge) {
                 TextView b = text(a, String.valueOf(sessionsBadge), 11, ON_ACCENT);
                 b.setTypeface(sans(a, 700));
                 b.setGravity(Gravity.CENTER);
                 b.setMinWidth(dp(a, 18));
-                b.setBackground(rounded(a, ACCENT, 9));
+                b.setBackground(rounded(a, ACCENT, Math.round(badgeHeightDp / 2f)));
                 b.setPaddingRelative(dp(a, 5), 0, dp(a, 5), 0);
-                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, 18));
-                bp.setMarginStart(dp(a, 6));
-                it.addView(b, bp);
+                iconBox.addView(b, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, Math.round(badgeHeightDp)),
+                        Gravity.TOP | Gravity.END));
+                it.addView(iconBox, new LinearLayout.LayoutParams(
+                        dp(a, Math.round(MayaJoin.badgeBoxWidthDp(badgeWidthDp))), dp(a, Math.round(MayaJoin.badgeBoxHeightDp(badgeHeightDp)))));
+            } else {
+                it.addView(iconBox, new LinearLayout.LayoutParams(dp(a, 28), dp(a, 28)));
+            }
+            TextView label;
+            if (stack) {
+                label = text(a, a.getString(labelRes), Math.round(stackSp), on ? TEXT : MUTED);
+                label.setTextSize(TypedValue.COMPLEX_UNIT_SP, stackSp);
+                label.setGravity(Gravity.CENTER_HORIZONTAL);
+                label.setMaxLines(2);
+                label.setEllipsize(null);
+                label.setTypeface(sans(a, on ? 600 : 500));
+                label.setPaddingRelative(0, dp(a, 2), 0, 0);
+                it.addView(label, wrap());
+            } else {
+                label = single(text(a, a.getString(labelRes), 14, on ? TEXT : MUTED));
+                label.setTypeface(sans(a, on ? 600 : 500));
+                label.setPaddingRelative(dp(a, 6), 0, 0, 0);
+                it.addView(label);
+                if (showBadge) {
+                    TextView b = text(a, String.valueOf(sessionsBadge), 11, ON_ACCENT);
+                    b.setTypeface(sans(a, 700));
+                    b.setGravity(Gravity.CENTER);
+                    b.setMinWidth(dp(a, 18));
+                    b.setBackground(rounded(a, ACCENT, Math.round(badgeHeightDp / 2f)));
+                    b.setPaddingRelative(dp(a, 5), 0, dp(a, 5), 0);
+                    LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, Math.round(badgeHeightDp)));
+                    bp.setMarginStart(dp(a, 6));
+                    it.addView(b, bp);
+                }
             }
             it.setSelected(on);
             it.setOnClickListener(v -> {
@@ -2306,13 +2392,16 @@ final class Ui {
                 a.overridePendingTransition(0, 0);
                 if (!(a instanceof MainActivity)) a.finish();
             });
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, dp(a, 56), 1);
-            if (i > 0) ip.setMarginStart(dp(a, 4));
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                    !stack && !equalThirds ? ViewGroup.LayoutParams.WRAP_CONTENT : 0,
+                    stack ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(a, 56), 1);
+            if (i > 0) ip.setMarginStart(dp(a, stack ? 2 : 4));
             bar.addView(it, ip);
         }
         LinearLayout wrap = column(a);
         wrap.setBackgroundColor(BG);
-        wrap.setPaddingRelative(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 14));
+        int outerPadH = dp(a, stack ? 8 : 16);
+        wrap.setPaddingRelative(outerPadH, dp(a, 8), outerPadH, dp(a, 14));
         wrap.setClipToPadding(false);
         wrap.addView(bar, full());
         return wrap;

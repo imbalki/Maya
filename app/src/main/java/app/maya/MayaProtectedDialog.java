@@ -121,11 +121,14 @@ final class MayaProtectedDialog {
             Window w = dialog.getWindow();
             if (w != null) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
+        final MayaLook.Style style = MayaLook.style(dialog.getContext());
         dialog.setOnShowListener(d -> {
+            MayaDialog.apply(dialog, style);
             protectDialog(dialog, body);
             if (onShown != null) onShown.run();
         });
         dialog.show();
+        MayaDialog.apply(dialog, style);
         if (secureWindow) {
             Window w = dialog.getWindow();
             if (w != null) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);

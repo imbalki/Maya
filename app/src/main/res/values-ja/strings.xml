@@ -62,10 +62,13 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">インストールとログイン</string>
+    <string name="onboarding_agents_title_no_signin">インストール</string>
     <string name="onboarding_agents_done_title">準備完了</string>
     <string name="onboarding_agents_done">%1$s のインストールとログインが完了しました。</string>
+    <string name="onboarding_agents_done_no_signin">%1$s のインストールが完了しました。</string>
     <string name="onboarding_agents_done_both">Claude Code と Codex のインストールとログインが完了しました。</string>
     <string name="onboarding_agents_text">Maya がアプリ内に %1$s をインストールします。あとは一度ログインするだけです。Termux は不要です。</string>
+    <string name="onboarding_agents_text_no_signin">Maya がアプリ内に %1$s をインストールします。Termux は不要です。</string>
     <string name="onboarding_agent_names_both">Claude Code と Codex</string>
     <!-- Agent card status lines: small lowercase mono text, one line. -->
     <string name="onboarding_agent_ready">準備完了 · %1$s</string>

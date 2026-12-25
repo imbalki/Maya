@@ -36,6 +36,17 @@ public class RoutinesActivity extends Screen {
     private final Runnable refresh = this::render;
     /** The launcher can take buttons on the home screen (asked at each render: the launcher may change). */
     private boolean canPin;
+    private static final class PendingRoutine {
+        final String name;
+        final JSONObject values;
+
+        PendingRoutine(String name, JSONObject values) {
+            this.name = name;
+            this.values = values == null ? new JSONObject() : values;
+        }
+    }
+
+    private final NotifyPrompt.Pending<PendingRoutine> notifyWait = new NotifyPrompt.Pending<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -133,6 +144,7 @@ public class RoutinesActivity extends Screen {
     @Override
     protected void onResume() {
         super.onResume();
+        notifyWait.clear();
         Routines.Listeners.add(refresh);
         render();
     }
@@ -143,13 +155,35 @@ public class RoutinesActivity extends Screen {
         Routines.Listeners.remove(refresh);
     }
 
+    @Override
+    protected void onDestroy() {
+        notifyWait.clear();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (code == NotifyPrompt.REQUEST_CODE) {
+            PendingRoutine p = notifyWait.consumeResult(code, !isFinishing() && !isDestroyed());
+            if (p != null && Routines.find(this, p.name) != null) {
+                String say = said(this, runNow(this, p.name, p.values), p.name, false);
+                if (say != null) Toast.makeText(this, say, Toast.LENGTH_LONG).show();
+                render();
+            }
+        }
+    }
+
     private void render() {
         if (body == null) return;
         body.removeAllViews();
         body.addView(text(this, getString(R.string.routines_intro), 13, MUTED), full());
         if (Background.setUp(this)) { // where Run here does them: the user's screen, or a hidden one of their own
             LinearLayout sw = switchRow(this, getString(R.string.routines_hidden), getString(R.string.routines_hidden_info),
-                    Prefs.routinesHidden(this), on -> Prefs.setRoutinesHidden(this, on));
+                    Prefs.routinesHidden(this), on -> {
+                        Prefs.setRoutinesHidden(this, on);
+                        if (on) NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK);
+                    });
             sw.setBackground(outlined(this, CARD, 16, OUTLINE, 1));
             body.addView(sw, gap(14));
         }
@@ -309,6 +343,12 @@ public class RoutinesActivity extends Screen {
 
     /** Runs it now, off the main thread; the notification says how it went. */
     private void start(String name, JSONObject values) {
+        if (notifyWait.isWaiting()) return;
+        if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) {
+            if (!notifyWait.begin(new PendingRoutine(name, values))) return;
+            if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) return;
+            notifyWait.clear();
+        }
         String say = said(this, runNow(this, name, values), name, false);
         if (say != null) Toast.makeText(this, say, Toast.LENGTH_LONG).show();
         render();
@@ -322,6 +362,7 @@ public class RoutinesActivity extends Screen {
      * checks and cards, on the hidden screen if the user chose that; the notification says how it went. Main thread.
      */
     static int runNow(Context c, String name, JSONObject values) {
+        NotifyPrompt.markPending(c);
         MayaService svc = MayaService.get();
         if (svc == null || svc.tools() == null) return NO_ACCESS;
         if (!Routines.RUNNING.compareAndSet(null, name)) return BUSY;

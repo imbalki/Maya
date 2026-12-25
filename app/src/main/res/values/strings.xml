@@ -90,14 +90,20 @@
 
     <!-- Guide, step: install the agent inside Maya and sign in. -->
     <string name="onboarding_agents_title">Install and sign in</string>
+    <!-- Guide, step: install an agent that needs no account (e.g. OpenCode free AI). -->
+    <string name="onboarding_agents_title_no_signin">Install</string>
     <!-- Title once every chosen agent is installed and signed in. -->
     <string name="onboarding_agents_done_title">Ready</string>
     <!-- %1$s = the agent's name (Claude Code, Codex, OpenCode, Antigravity or Grok). -->
     <string name="onboarding_agents_done">%1$s is installed and signed in.</string>
+    <!-- Same as onboarding_agents_done, for agents that need no account. -->
+    <string name="onboarding_agents_done_no_signin">%1$s is installed and ready.</string>
     <!-- Same as onboarding_agents_done, when both Claude Code and Codex are set up. -->
     <string name="onboarding_agents_done_both">Claude Code and Codex are installed and signed in.</string>
     <!-- %1$s = the agent's name (Claude Code, Codex, OpenCode, Antigravity, Grok) or onboarding_agent_names_both. -->
     <string name="onboarding_agents_text">Maya installs %1$s inside the app, then you sign in once. No Termux needed.</string>
+    <!-- Same as onboarding_agents_text, for agents that need no account. -->
+    <string name="onboarding_agents_text_no_signin">Maya installs %1$s inside the app. No Termux needed.</string>
     <!-- Both agents together, inserted as %1$s into onboarding_agents_text. -->
     <string name="onboarding_agent_names_both">Claude Code and Codex</string>
     <!-- Agent card status lines: small lowercase mono text, one line. -->

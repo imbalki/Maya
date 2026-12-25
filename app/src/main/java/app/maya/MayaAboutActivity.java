@@ -189,14 +189,16 @@ public class MayaAboutActivity extends Activity {
     private void confirmBackup() {
         // The Continue button starts a backup: the whole dialog window is protected, buttons included,
         // because Ui.protect on the content alone would not cover them.
-        AlertDialog d = new AlertDialog.Builder(this)
+        MayaLook.Style s = MayaLook.style(this);
+        AlertDialog d = MayaDialog.builder(this, s)
                 .setTitle(R.string.maya_about_backup_title)
                 .setMessage(getString(R.string.maya_about_backup_what) + "\n\n"
                         + getString(R.string.maya_about_backup_warning))
                 .setPositiveButton(R.string.maya_about_backup_continue,
                         (dlg, w) -> MayaYouUi.open(this, BackupActivity.class))
                 .setNegativeButton(R.string.maya_about_cancel, null)
-                .show();
+                .create();
+        MayaDialog.show(d, s);
         Ui.protect(d.getWindow().getDecorView());
     }
 
@@ -213,12 +215,14 @@ public class MayaAboutActivity extends Activity {
                 int pad = MayaLook.dp(this, 16);
                 tv.setPadding(pad, pad, pad, pad);
                 ScrollView sv = new ScrollView(this);
+                sv.setBackgroundColor(s.p.card);
                 sv.addView(tv);
-                new AlertDialog.Builder(this)
+                AlertDialog d = MayaDialog.builder(this, s)
                         .setTitle(R.string.maya_about_licences_title)
                         .setView(sv)
                         .setPositiveButton(R.string.maya_done, null)
-                        .show();
+                        .create();
+                MayaDialog.show(d, s);
             });
         }, "maya-licences").start();
     }

@@ -55,10 +55,13 @@
     <string name="onboarding_access_restricted_steps">१. तलको एप जानकारी ट्याप गर्नुहोस्।\n२. माथि दायाँको ⋮ → प्रतिबन्धित सेटिङहरूलाई अनुमति दिनुहोस् ट्याप गर्नुहोस्।\n३. फर्केर आउनुहोस् र फेरि एक्सेसिबिलिटी सेटिङ खोल्नुहोस्।</string>
     <string name="onboarding_app_info">एप जानकारी</string>
     <string name="onboarding_agents_title">इन्स्टल र साइन इन गर्नुहोस्</string>
+    <string name="onboarding_agents_title_no_signin">इन्स्टल गर्नुहोस्</string>
     <string name="onboarding_agents_done_title">तयार</string>
     <string name="onboarding_agents_done">%1$s इन्स्टल भयो र साइन इन भयो।</string>
+    <string name="onboarding_agents_done_no_signin">%1$s इन्स्टल भयो।</string>
     <string name="onboarding_agents_done_both">Claude Code र Codex इन्स्टल भए र साइन इन भए।</string>
     <string name="onboarding_agents_text">Maya ले %1$s लाई एपभित्रै इन्स्टल गर्छ, त्यसपछि तपाईं एक पटक साइन इन गर्नुहुन्छ। Termux चाहिँदैन।</string>
+    <string name="onboarding_agents_text_no_signin">Maya ले %1$s लाई एपभित्रै इन्स्टल गर्छ। Termux चाहिँदैन।</string>
     <string name="onboarding_agent_names_both">Claude Code र Codex</string>
     <string name="onboarding_agent_ready">तयार · %1$s</string>
     <string name="onboarding_agent_free_models">निःशुल्क मोडेलहरू</string>

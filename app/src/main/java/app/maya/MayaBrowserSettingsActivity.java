@@ -238,9 +238,6 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
             content.addView(wipeCard);
         }
 
-        // Honest note about switches omitted because Buddy lacks preferences for them
-        content.addView(MayaLook.secondary(this, s, getString(R.string.maya_browser_note_missing_switches)));
-
         View root = MayaLook.screen(this, s, content, null);
         setContentView(MayaProtectedDialog.protect(root));
     }
@@ -312,7 +309,7 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
         scroll.addView(body);
 
         final Runnable[] refreshRef = new Runnable[1];
-        AlertDialog dialog = new AlertDialog.Builder(activity)
+        AlertDialog dialog = MayaDialog.builder(activity, s)
                 .setTitle(R.string.maya_browser_download_title)
                 .setView(scroll)
                 .setNegativeButton(R.string.maya_storage_cancel, null)
@@ -441,7 +438,7 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
         scroll.setFillViewport(false);
         scroll.addView(body);
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = MayaDialog.builder(this, s)
                 .setTitle(R.string.maya_browser_wipe_title)
                 .setView(scroll)
                 .setNegativeButton(R.string.maya_storage_cancel, null)

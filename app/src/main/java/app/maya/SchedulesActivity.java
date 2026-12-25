@@ -19,6 +19,7 @@ import static app.maya.Ui.*;
 public class SchedulesActivity extends Screen implements ChatHub.Listener {
     private LinearLayout body;
     private ChatHub hub;
+    private final NotifyPrompt.Pending<Sessions.Session> notifyWait = new NotifyPrompt.Pending<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -52,6 +53,7 @@ public class SchedulesActivity extends Screen implements ChatHub.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        notifyWait.clear();
         hub.addListener(this);
         render();
     }
@@ -60,6 +62,24 @@ public class SchedulesActivity extends Screen implements ChatHub.Listener {
     protected void onPause() {
         super.onPause();
         hub.removeListener(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        notifyWait.clear();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (code == NotifyPrompt.REQUEST_CODE) {
+            Sessions.Session s = notifyWait.consumeResult(code, !isFinishing() && !isDestroyed());
+            if (s != null && hub != null && hub.sessions.find(s.id) == s && s.schedule != null) {
+                Schedules.runNow(this, s);
+                android.widget.Toast.makeText(this, R.string.schedules_started, android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     @Override
@@ -111,11 +131,21 @@ public class SchedulesActivity extends Screen implements ChatHub.Listener {
             Button run = button(this, getString(R.string.schedules_run_now), false);
             run.setEnabled(!s.running);
             run.setOnClickListener(v -> {
+                if (notifyWait.isWaiting()) return;
+                if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) {
+                    if (!notifyWait.begin(s)) return;
+                    if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK)) return;
+                    notifyWait.clear();
+                }
                 Schedules.runNow(this, s);
                 android.widget.Toast.makeText(this, R.string.schedules_started, android.widget.Toast.LENGTH_SHORT).show();
             });
             Button pause = button(this, getString(p.paused ? R.string.schedules_resume : R.string.schedules_pause), false);
-            pause.setOnClickListener(v -> Schedules.setPaused(this, s, !p.paused));
+            pause.setOnClickListener(v -> {
+                boolean resuming = p.paused;
+                Schedules.setPaused(this, s, !p.paused);
+                if (resuming) NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.BACKGROUND_WORK);
+            });
             btns.addView(run, new LinearLayout.LayoutParams(0, dp(this, 40), 1));
             LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0, dp(this, 40), 1);
             pp.setMarginStart(dp(this, 8));

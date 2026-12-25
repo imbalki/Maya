@@ -69,9 +69,6 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         if (state == null && Prefs.onboarded(this)) reopenLeftChat(getIntent()); // (also when Android had closed the app)
         if (getIntent().getBooleanExtra("askMic", false) && !Voice.micAllowed(this)) {
             Voice.askMic(this, 3);
-        } else if (android.os.Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2);
         }
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BG);
@@ -104,7 +101,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(this, 56),
                 Gravity.BOTTOM | Gravity.END);
         fp.setMarginEnd(dp(this, 16));
-        fp.bottomMargin = dp(this, 104); // above the floating nav
+        fp.bottomMargin = dp(this, getResources().getConfiguration().fontScale >= 1.25f ? 124 : 104); // above the floating nav
         root.addView(fab, fp);
         setContentView(root);
         // New chat from the home screen: same as the button, so the user's choice (#141) applies too
@@ -127,6 +124,14 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         Waiting.listener = waitingChanged;
         Providers.refresh(this); // fresh model lists before a picker opens (a local server's every time)
         render();
+        if (list != null && !(getIntent() != null && getIntent().getBooleanExtra("askMic", false)
+                && !Voice.micAllowed(this))) {
+            list.post(() -> {
+                if (shown && !isFinishing() && !isDestroyed()) {
+                    NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.DEFERRED_HOME);
+                }
+            });
+        }
         Account.addListener(this);
         Account.CLAUDE.refreshIfStale(this);
         Account.CODEX.refreshIfStale(this);
@@ -679,22 +684,19 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             r.addView(agentTile(this, a[0]));
             LinearLayout t = column(this);
             t.setPaddingRelative(dp(this, 14), 0, 0, 0);
-            LinearLayout tr = row(this);
+            Ui.Flow tr = new Ui.Flow(this, 6);
             tr.addView(title(this, a[1], 15));
             if (a[0].equals(def)) {
                 TextView tag = monoText(this, getString(R.string.main_new_chat_default), 11, ACCENT_TEXT);
+                tag.setSingleLine(true);
                 tag.setPaddingRelative(dp(this, 6), dp(this, 1), dp(this, 6), dp(this, 1));
                 tag.setBackground(rounded(this, ACCENT_SOFT, 6));
-                LinearLayout.LayoutParams tp = wrap();
-                tp.setMarginStart(dp(this, 8));
-                tr.addView(tag, tp);
+                tr.addView(tag, wrap());
             }
             if (acc.freeTier()) {
-                LinearLayout.LayoutParams tp = wrap();
-                tp.setMarginStart(dp(this, 8));
-                tr.addView(freeTag(this), tp);
+                tr.addView(freeTag(this), wrap());
             }
-            t.addView(tr);
+            t.addView(tr, full());
             t.addView(text(this, a[2], 13, MUTED));
             r.addView(t, weight1());
             r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
