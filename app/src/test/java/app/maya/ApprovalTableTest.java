@@ -235,7 +235,7 @@ public class ApprovalTableTest {
 
     private static String source(String path) throws Exception {
         Path p = Paths.get(path);
-        if (!Files.isRegularFile(p)) p = Paths.get(path.replace("app/", ""));
+        if (!Files.isRegularFile(p) && path.startsWith("app/")) p = Paths.get(path.substring(4));
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 
