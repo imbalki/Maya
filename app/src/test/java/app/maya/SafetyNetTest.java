@@ -9,6 +9,7 @@ import java.nio.file.Paths;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -96,35 +97,28 @@ public class SafetyNetTest {
     }
 
     @Test
-    public void genericSubmitSilentOnOrdinaryFullyReadFormAndOtherRiskyWordsStillAsk() {
-        ScreenDecision.Screen form = ScreenDecision.screen("Newsletter",
-                java.util.Arrays.asList("Name", "Email", "Join our list"),
-                "https://news.example/form", "signup", false);
-        assertTrue("Submit", SafetyNet.genericSubmitSilent("Submit", form));
-        assertTrue("Confirm", SafetyNet.genericSubmitSilent("Confirm", form));
-        assertTrue("Done", SafetyNet.genericSubmitSilent("Done", form));
-        assertTrue("Hindi", SafetyNet.genericSubmitSilent("पुष्टि करें", form));
-        assertTrue("Tamil", SafetyNet.genericSubmitSilent("உறுதி", form));
-        assertFalse("place order is never generic", SafetyNet.genericSubmit("Place order"));
-        assertFalse(SafetyNet.genericSubmitSilent("Place order", form));
-        assertFalse("remove still asks", SafetyNet.genericSubmitSilent("Remove", form));
-        assertFalse(SafetyNet.genericSubmitSilent("Delete", form));
-        assertFalse(SafetyNet.genericSubmitSilent("Block", form));
-        assertFalse(SafetyNet.genericSubmitSilent("Report", form));
-        assertFalse(SafetyNet.genericSubmitSilent("Sign out", form));
-        assertFalse(SafetyNet.genericSubmitSilent("Subscribe", form));
-        assertFalse("no screen stays guarded", SafetyNet.genericSubmitSilent("Submit", null));
-        assertFalse("after silence, ordinary ask is silent",
-                SafetyNet.browserOrdinaryAsk(false, false, true, false));
-        ScreenDecision.Screen shop = ScreenDecision.screen("Checkout",
-                java.util.Arrays.asList("Total ₹ 499", "Pay with UPI"),
-                "https://shop.example/checkout", "pay-form", true, true);
-        assertFalse("selling place stays guarded", SafetyNet.genericSubmitSilent("Confirm", shop));
-        ScreenDecision.Screen unread = ScreenDecision.browserPage("Article", "https://news.example/article",
-                "", false, false, null, true, true);
-        assertFalse("unread stays guarded", SafetyNet.genericSubmitSilent("Confirm", unread));
-        assertTrue("remove still hits the risky list", Guard.riskyText("Remove") != null
-                || Guard.riskyText("Delete") != null);
+    public void genericSubmitWordsAskAgainOnOrdinaryForm() throws Exception {
+        assertNotNull("Submit", Guard.riskyText("Submit"));
+        assertNotNull("Confirm", Guard.riskyText("Confirm"));
+        assertNotNull("Hindi confirm", Guard.riskyText("पुष्टि करें"));
+        assertNull("Tamil உறுதி is not a Buddy risky whole-label", Guard.riskyText("உறுதி"));
+        assertTrue("Submit asks", SafetyNet.stillAsk(false, false, false, false, true, true, false));
+        assertTrue("Confirm asks on the web", SafetyNet.browserOrdinaryAsk(false, false, true, true));
+        assertNull("Done is not on Buddy's risky list", Guard.riskyText("Done"));
+        assertFalse("Done stays ordinary", SafetyNet.browserOrdinaryAsk(false, false, true, false));
+        assertNotNull("place order still asks", Guard.riskyText("Place order"));
+        assertNotNull("remove still asks", Guard.riskyText("Remove"));
+        assertNotNull(Guard.riskyText("Delete"));
+        assertNotNull(Guard.riskyText("Block"));
+        assertNotNull(Guard.riskyText("Report"));
+        assertNotNull(Guard.riskyText("Sign out"));
+        assertNotNull(Guard.riskyText("Subscribe"));
+        String src = safetyNetSource();
+        assertFalse("genericSubmit is gone", src.contains("genericSubmitSilent") || src.contains("GENERIC_SUBMIT"));
+        String tools = toolsSource();
+        String browser = browserSource();
+        assertFalse(tools.contains("genericSubmitSilent"));
+        assertFalse(browser.contains("genericSubmitSilent"));
     }
 
     @Test
@@ -180,6 +174,14 @@ public class SafetyNetTest {
                 "payment-loader", "ad", ""));
         assertFalse("upload is not ad", SafetyNet.adOrVideoToken("upload"));
         assertFalse("loader is not ad", SafetyNet.adOrVideoToken("payment-loader"));
+        assertTrue("adservice.google.com", SafetyNet.adOrVideoHost("adservice.google.com"));
+        assertTrue("adservice.google.co.uk", SafetyNet.adOrVideoHost("adservice.google.co.uk"));
+        assertTrue("adservice.google.de", SafetyNet.adOrVideoHost("adservice.google.de"));
+        assertTrue("pagead.adservice.google.com", SafetyNet.adOrVideoHost("pagead.adservice.google.com"));
+        assertFalse("lookalike adservice.google.evil.example",
+                SafetyNet.adOrVideoHost("adservice.google.evil.example"));
+        assertFalse("lookalike is not an advert frame",
+                SafetyNet.isAdOrVideo("https://adservice.google.evil.example/frame", "", "", ""));
     }
 
     @Test
@@ -259,10 +261,9 @@ public class SafetyNetTest {
         assertFalse("browser approve does not spend a stored confirm",
                 browser.contains("SafetyNet.spendStoredApproval"));
         assertTrue("browser Enter uses enterIsMessage", browser.contains("SafetyNet.enterIsMessage"));
-        assertTrue("tap uses genericSubmitSilent", src.contains("SafetyNet.genericSubmitSilent(label, scr)"));
-        assertTrue("browser click uses genericSubmitSilent", browser.contains("SafetyNet.genericSubmitSilent(label, page)"));
-        assertTrue("browser Enter uses genericSubmitSilent",
-                browser.contains("SafetyNet.genericSubmitSilent(sendLabel, page)"));
+        assertFalse("tap no longer silences generic submit", src.contains("genericSubmitSilent"));
+        assertFalse("browser click no longer silences generic submit", browser.contains("genericSubmitSilent"));
+        assertFalse("browser Enter no longer silences generic submit", browser.contains("genericSubmitSilent"));
     }
 
     private static String browserSource() throws Exception {
@@ -274,6 +275,12 @@ public class SafetyNetTest {
     private static String toolsSource() throws Exception {
         Path p = Paths.get("app/src/main/java/app/maya/Tools.java");
         if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/Tools.java");
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+    }
+
+    private static String safetyNetSource() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/SafetyNet.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/SafetyNet.java");
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 }

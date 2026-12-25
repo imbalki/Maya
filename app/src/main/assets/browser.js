@@ -338,7 +338,7 @@
       host = String(host || '').toLowerCase();
       if (host.indexOf('www.') === 0) host = host.slice(4);
       if (!host) return false;
-      if (host.indexOf('adservice.google.') === 0 || host.indexOf('.adservice.google.') !== -1) return true;
+      if (/^(?:.+\.)?adservice\.google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(host)) return true;
       var names = ['doubleclick.net','googlesyndication.com','googleadservices.com','googletagservices.com',
         '2mdn.net','adnxs.com','adsrvr.org','advertising.com','criteo.com','taboola.com','outbrain.com',
         'youtube.com','youtube-nocookie.com','youtu.be','vimeo.com','dailymotion.com'];
@@ -559,7 +559,7 @@
     function aroundRoot(el) {
       if (!el) return null;
       var form = el.closest && el.closest('form');
-      if (form && form !== document.body && form !== document.documentElement && !pageLikeAround(form)) return form;
+      if (form && form !== document.body && form !== document.documentElement) return form;
       var skip = aroundSkip(el);
       for (var n = el.parentElement; n; n = n.parentElement) {
         if (pageLikeAround(n)) continue;
@@ -852,22 +852,22 @@
       var blob = fieldBlob(n);
       if (isSearchField(n)) continue;
       var val = fieldValue(n);
+      var inRoot = within(n, root);
       if (isRecipientField(n, blob)) {
-        if (val) to = to ? to + ',' + val : val;
+        if (inRoot && val) to = to ? to + ',' + val : val;
         continue;
       }
       if (isSubjectField(blob)) {
-        if (val) subject = val;
+        if (inRoot && val) subject = val;
         continue;
       }
       if (isNeverComposer(n)) continue;
       var nr = n.getBoundingClientRect();
       var row = nr.bottom >= er.top - Math.max(er.height, 48) && nr.top <= er.bottom + Math.max(er.height, 48);
       var strong = isStrongComposer(n, blob);
-      var inRoot = within(n, root);
       if (strong || inRoot || row) {
         found.push({n: n, val: val, named: strong, inRoot: inRoot, row: row, strong: strong});
-        if (strong && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
+        if (strong && inRoot && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
       }
     }
     function select(pred) {
@@ -892,7 +892,7 @@
     for (var k = 0; k < pick.length; k++) if (pick[k].val) filled.push(pick[k]);
     var count, draft, chosen = null;
     if (filled.length === 1) {
-      count = 1; chosen = filled[0]; draft = clean(filled[0].val, 300);
+      count = 1; chosen = filled[0]; draft = filled[0].val;
     } else if (filled.length > 1) {
       count = filled.length; draft = '';
     } else if (pick.length === 1) {
@@ -911,7 +911,7 @@
     var focusedIsSearch = isSearchField(active);
     var focusedText = '';
     if (active && active !== document.body && !B.sensitive(active)) {
-      focusedText = clean(fieldValue(active), 300);
+      focusedText = fieldValue(active);
     }
     return {
       count: count, draft: draft, to: to, subject: subject, body: body,

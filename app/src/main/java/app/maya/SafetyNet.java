@@ -104,12 +104,21 @@ final class SafetyNet {
         if (host == null || host.isEmpty()) return false;
         String h = host.toLowerCase(Locale.ROOT);
         if (h.startsWith("www.")) h = h.substring(4);
-        if (h.startsWith("adservice.google.")) return true;
+        if (googleAdServiceHost(h)) return true;
         for (int i = 0; i < AD_VIDEO_HOSTS.length; i++) {
             String n = AD_VIDEO_HOSTS[i];
             if (h.equals(n) || h.endsWith("." + n)) return true;
         }
         return false;
+    }
+
+    /**
+     * Exact adservice.google host, or a true subdomain of one, with a real Google country ending:
+     * com, two letters, co.xx or com.xx. Lookalikes such as adservice.google.evil.example are not.
+     */
+    static boolean googleAdServiceHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        return host.matches("(?:.+\\.)?adservice\\.google\\.(?:com|[a-z]{2}|co\\.[a-z]{2}|com\\.[a-z]{2})");
     }
 
     static boolean adOrVideoToken(String s) {
@@ -291,61 +300,6 @@ final class SafetyNet {
         return web != null && web.enterIsMessage();
     }
 
-    /**
-     * Whole-label generic submit/confirm/validate/apply/done (and Buddy's translations, including
-     * Hindi and Tamil). "place order" is never generic.
-     */
-    private static final Pattern GENERIC_SUBMIT = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:submit|confirm|validate|apply|done|"
-                    + "valider|confirmer|"
-                    + "bestätigen|"
-                    + "conferma|"
-                    + "confirmar|"
-                    + "bevestigen|"
-                    + "potwierdź|"
-                    + "подтвердить|"
-                    + "підтвердити|"
-                    + "onayla|"
-                    + "पुष्टि करें|"
-                    + "உறுதி|சமர்ப்பி|"
-                    + "konfirmasi|"
-                    + "確定(?:する)?|"
-                    + "확인|"
-                    + "确认|"
-                    + "تأكيد|"
-                    + "xác nhận"
-                    + ")[^\\p{L}]*$");
-
-    static boolean genericSubmit(String label) {
-        if (label == null) return false;
-        String s = label.trim();
-        if (s.isEmpty() || s.length() > 30) return false;
-        if (s.toLowerCase(Locale.ROOT).contains("place order") || s.toLowerCase(Locale.ROOT).contains("placeorder")) {
-            return false;
-        }
-        return GENERIC_SUBMIT.matcher(s).matches();
-    }
-
-    /**
-     * A generic submit is silent on a completely-read ordinary screen or page: Maya's rules already
-     * called the step ordinary, and there is no money, total, order, delete, account closing,
-     * message, public post or selling/unread place near it. Used by tap, Enter, browser click and
-     * browser Enter.
-     */
-    static boolean genericSubmitSilent(String label, ScreenDecision.Screen scr) {
-        if (!genericSubmit(label)) return false;
-        if (scr == null) return false;
-        if (scr.cutShort || !scr.readable) return false;
-        if (scr.text == null || scr.text.trim().isEmpty()) return false;
-        if (scr.place == ScreenDecision.Place.SHOP || scr.place == ScreenDecision.Place.PAYING) return false;
-        if (scr.shopOrPayApp || scr.checkoutPage || scr.paymentSigns || scr.totalNear || scr.placeOrderShown) {
-            return false;
-        }
-        if (scr.amountOnScreen || scr.priceNear || scr.payCoherent) return false;
-        if (scr.deleteSigns || scr.accountDelete || scr.inlineDelete) return false;
-        if (scr.composerSend || scr.hasMessageBox) return false;
-        return true;
-    }
 
     static boolean mayaApp(String pkg) {
         if (pkg == null) return false;

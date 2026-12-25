@@ -1027,14 +1027,18 @@ final class ScreenDecision {
                 if (c != null && isSendLike(c) && onSameRow(ctlT, ctlB, e.t, e.b) && message
                         && !hasAmount && !hasUnknown) {
                     composer = true;
-                    sameRowN++;
-                    sameRowList.add(e);
-                    if (sameRow == null) sameRow = e;
+                    if (!alreadyBox(sameRowList, e)) {
+                        sameRowN++;
+                        sameRowList.add(e);
+                        if (sameRow == null) sameRow = e;
+                    }
                 }
                 if (message) {
-                    namedN++;
-                    namedList.add(e);
-                    if (named == null) named = e;
+                    if (!alreadyBox(namedList, e)) {
+                        namedN++;
+                        namedList.add(e);
+                        if (named == null) named = e;
+                    }
                 }
             }
         }
@@ -1071,6 +1075,15 @@ final class ScreenDecision {
                 && (deleteSigns(containerText) || accountDeleteSigns(containerText));
         return new Scene(composer, hasBox, inline, containerText, hasAmount, hasUnknown,
                 composerText, decided, unreadable, composerUnknown);
+    }
+
+    /** The same box collected twice (around walk, then rest walk) is one composer. */
+    private static boolean alreadyBox(List<EditBox> list, EditBox e) {
+        for (int i = 0; i < list.size(); i++) {
+            EditBox a = list.get(i);
+            if (a.l == e.l && a.t == e.t && a.r == e.r && a.b == e.b) return true;
+        }
+        return false;
     }
 
     /**

@@ -1215,12 +1215,13 @@ final class WebDevices {
             else if (in.has("option")) return b.pickFromRemote(cardId, in.getString("option")) ? "" : VoiceAnswers.CARD_GONE;
             else if (in.has("change")) return b.changeFromRemote(cardId, in.getString("change")) ? "" : VoiceAnswers.CARD_GONE;
             else {
+                MayaCards.Action pending = b.pendingAction();
                 boolean wantApprove = in.optBoolean("approve");
                 boolean applied = false;
-                if (!(wantApprove && !VoiceAnswers.offersApprove(b.pendingAction(), VoiceAnswers.Place.WEB))) {
+                if (!(wantApprove && !VoiceAnswers.offersApprove(pending, VoiceAnswers.Place.WEB))) {
                     applied = b.answerFromRemote(cardId, wantApprove);
                 }
-                return VoiceAnswers.webAnswerError(b.pendingAction(), wantApprove, applied);
+                return VoiceAnswers.webAnswerError(pending, wantApprove, applied);
             }
             return "";
         });

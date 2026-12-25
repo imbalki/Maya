@@ -267,8 +267,9 @@ final class VoiceAnswers {
      * gets the on-phone sentence, not {@link #CARD_GONE}. Empty means the answer was applied.
      */
     static String webAnswerError(MayaCards.Action action, boolean approveRequested, boolean applied) {
+        if (applied) return "";
         if (approveRequested && !offersApprove(action, Place.WEB)) return WEB_ON_PHONE;
-        return applied ? "" : CARD_GONE;
+        return CARD_GONE;
     }
 
     /** The This time / Just this time button on a contact or Always-confirm card, or null. */

@@ -1101,6 +1101,14 @@ public class ScreenDecisionTest {
                 Arrays.asList(namedFilled, namedEmpty), "", false, true);
         assertFalse(namedOne.composerUnknown);
         assertEquals("hello", namedOne.composerText);
+
+        ScreenDecision.EditBox copy1 = new ScreenDecision.EditBox("Meet at 5", "message", 20, 1800, 880, 1920, true);
+        ScreenDecision.EditBox copy2 = new ScreenDecision.EditBox("Meet at 5", "message", 20, 1800, 880, 1920, true);
+        ScreenDecision.Scene sameBoxTwice = ScreenDecision.sceneOf(send, SEND_L, SEND_T, SEND_R, SEND_B,
+                Arrays.asList(copy1, copy2), "", false, false, true, CHAT_H);
+        assertFalse("the same box collected twice is one composer", sameBoxTwice.composerUnknown);
+        assertEquals("Meet at 5", sameBoxTwice.composerText);
+        assertTrue(sameBoxTwice.composerDecided);
     }
 
     @Test

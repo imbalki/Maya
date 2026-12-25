@@ -254,7 +254,6 @@ final class BrowserTools {
         String risky = riskyTap(t, pageUrl);
         ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, t.optString("form", ""),
                 t.optBoolean("payForm"), t.optBoolean("deleteForm"));
-        if (risky != null && SafetyNet.genericSubmitSilent(label, page)) risky = null;
         SafetyMode.Kept kept = SafetyMode.browserKept(label, t.optString("title", ""), t.optString("ids", ""),
                 pageUrl, t.optString("form", ""), t.optBoolean("submits"), t.optBoolean("payForm"),
                 t.optBoolean("deleteForm"), pageTitle);
@@ -402,7 +401,6 @@ final class BrowserTools {
         }
         boolean risky = !(read0.search || f.optBoolean("search"))
                 && (read0.multiline || f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
-        if (risky && SafetyNet.genericSubmitSilent(sendLabel, page)) risky = false;
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
         ScreenDecision.Bound bound = boundFromFieldRead(read0, page, pageUrl, sendLabel);

@@ -196,7 +196,8 @@ public class ApprovalTableTest {
                     VoiceAnswers.originMayApprove(action, CardAnswer.Origin.REMOTE, false));
             if (handsOn) {
                 assertEquals(VoiceAnswers.WEB_ON_PHONE, VoiceAnswers.webAnswerError(action, true, false));
-                assertEquals(VoiceAnswers.WEB_ON_PHONE, VoiceAnswers.webAnswerError(action, true, true));
+                assertEquals("applied is success, whatever card comes next",
+                        "", VoiceAnswers.webAnswerError(action, true, true));
                 assertEquals("", VoiceAnswers.webAnswerError(action, false, true));
             } else {
                 assertEquals("", VoiceAnswers.webAnswerError(action, true, true));
@@ -221,6 +222,14 @@ public class ApprovalTableTest {
         String webSrc = source("app/src/main/java/app/maya/WebDevices.java");
         assertTrue(webSrc.contains("VoiceAnswers.offersApprove(bubble.pendingAction(), VoiceAnswers.Place.WEB)"));
         assertTrue(webSrc.contains("VoiceAnswers.webAnswerError"));
+        assertTrue("answer captures pending before apply",
+                webSrc.contains("MayaCards.Action pending = b.pendingAction();"));
+        assertTrue("captured pending is used for the answer",
+                webSrc.contains("VoiceAnswers.webAnswerError(pending, wantApprove, applied)"));
+        int captureAt = webSrc.indexOf("MayaCards.Action pending = b.pendingAction();");
+        int applyAt = webSrc.indexOf("b.answerFromRemote(cardId, wantApprove)");
+        assertTrue("pending is read once before the answer is applied",
+                captureAt >= 0 && applyAt > captureAt);
         String html = source("app/src/main/assets/web/index.html");
         assertTrue(html.contains("card.approve !== false"));
         assertTrue(html.contains("card.approve === false"));

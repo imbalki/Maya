@@ -9,6 +9,7 @@ import java.nio.file.Paths;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -230,6 +231,65 @@ public class BrowserEnterTest {
         assertTrue(ScreenDecision.namedMessage("id/chat", "संदेश"));
         assertTrue(ScreenDecision.namedMessage("id/body", "செய்தி"));
         assertFalse(ScreenDecision.namedMessage("q", "Search"));
+    }
+
+    @Test
+    public void mailFieldsStayOnTheComposerFormAndALongDraftIsBoundInFull() throws Exception {
+        String js = new String(Files.readAllBytes(browserJs()), StandardCharsets.UTF_8);
+        int facts = js.indexOf("function messageFacts");
+        assertTrue(facts >= 0);
+        String body = js.substring(facts, Math.min(js.length(), facts + 6000));
+        int inRootAt = body.indexOf("var inRoot = within(n, root);");
+        int toAt = body.indexOf("if (isRecipientField");
+        assertTrue("inRoot is known before To/Cc are collected", inRootAt >= 0 && toAt > inRootAt);
+        assertTrue(body.contains("if (inRoot && val) to = to ? to + ',' + val : val;"));
+        assertTrue(body.contains("if (inRoot && val) subject = val;"));
+        assertTrue(body.contains("if (strong && inRoot && val &&"));
+
+        SafetyNet.WebDraft a = SafetyNet.WebDraft.pick(1, "hello A", false, false, "",
+                "a@x.com", "Sub A", "hello A", true);
+        SafetyNet.WebDraft b = SafetyNet.WebDraft.pick(1, "hello B", false, false, "",
+                "b@x.com", "Sub B", "hello B", true);
+        assertEquals("a@x.com", a.to);
+        assertEquals("Sub A\nhello A", a.boundText());
+        assertEquals("Sub A\nhello A", a.quotedOnCard());
+        assertEquals("b@x.com", b.to);
+        assertEquals("Sub B\nhello B", b.boundText());
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Mail", "https://mail.example/compose",
+                "compose", false);
+        ScreenDecision.Control send = ScreenDecision.control("Send", "send", "button", false, false, false);
+        ScreenDecision.Bound judgedA = ScreenDecision.boundWithText(send, page, "web|Send",
+                "https://mail.example/compose", a.to, a.boundText(), "https://mail.example/compose", false, true);
+        ScreenDecision.Bound sameA = ScreenDecision.boundWithText(send, page, "web|Send",
+                "https://mail.example/compose", a.to, a.boundText(), "https://mail.example/compose", false, true);
+        assertNull(ScreenDecision.refuseIfChanged(judgedA, sameA, "changed"));
+        ScreenDecision.Bound fromB = ScreenDecision.boundWithText(send, page, "web|Send",
+                "https://mail.example/compose", b.to, b.boundText(), "https://mail.example/compose", false, true);
+        assertNotNull("A's Send does not bind B's text or receivers",
+                ScreenDecision.refuseIfChanged(judgedA, fromB, "changed"));
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 80; i++) sb.append("word ");
+        String prefix = sb.toString();
+        assertEquals(400, prefix.length());
+        String first = prefix + "alpha";
+        String later = prefix + "omega";
+        SafetyNet.WebDraft longDraft = SafetyNet.WebDraft.pick(1, first, false, false, "",
+                "", "", "", false);
+        assertEquals(first, longDraft.boundText());
+        assertTrue(longDraft.boundText().length() > 300);
+        ScreenDecision.Screen chat = ScreenDecision.browserPage("Chat", "https://chat.example", "chat", false);
+        ScreenDecision.Bound judged = ScreenDecision.boundWithText(send, chat, "web|Send",
+                "https://chat.example", "", longDraft.boundText(), "https://chat.example", false, true);
+        assertEquals(first, judged.draft);
+        SafetyNet.WebDraft changed = SafetyNet.WebDraft.pick(1, later, false, false, "",
+                "", "", "", false);
+        ScreenDecision.Bound now = ScreenDecision.boundWithText(send, chat, "web|Send",
+                "https://chat.example", "", changed.boundText(), "https://chat.example", false, true);
+        assertNotNull("a 400 character draft whose last word changes is refused",
+                ScreenDecision.refuseIfChanged(judged, now, "changed"));
+        assertFalse("draft is not clipped at 300 in messageFacts",
+                js.contains("draft = clean(filled[0].val, 300)") || js.contains("draft = clean(val, 300)"));
     }
 
     @Test
