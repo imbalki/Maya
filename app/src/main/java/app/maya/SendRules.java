@@ -224,18 +224,51 @@ final class SendRules {
                     + "new message|new conversation|compose|inbox|drafts?|sent|favou?rites?|recents?|contacts?|keypad)$");
 
     /**
+     * One title node on the screen: its view id, visible text, content description, and the rest of its row.
+     * Maya stores these uncut; WhatsApp may already have shortened the visible text.
+     */
+    static final class TitleBit {
+        final String viewId, text, desc, row;
+
+        TitleBit(String viewId, String text, String desc, String row) {
+            this.viewId = viewId;
+            this.text = text;
+            this.desc = desc;
+            this.row = row;
+        }
+    }
+
+    /**
      * The one contact named by a conversation's title on the screen: (view id, text) pairs, top of the screen first.
      * null when none, or when the screen shows several (a list, a picker): then the card offers no Always.
      */
     static String titleContact(List<String[]> idText) {
-        Map<String, String> names = new LinkedHashMap<>();
+        if (idText == null) return null;
+        List<TitleBit> bits = new ArrayList<>();
         for (String[] it : idText) {
-            if (it == null || it.length < 2 || it[0] == null || it[1] == null) continue;
-            String raw = it[0].substring(it[0].lastIndexOf('/') + 1);
+            if (it == null || it.length < 2) continue;
+            bits.add(new TitleBit(it[0], it[1], it.length > 2 ? it[2] : null, it.length > 3 ? it[3] : null));
+        }
+        return titleFromBits(bits);
+    }
+
+    /**
+     * The conversation title, preferring an uncut content description or row over a shortened text.
+     * Several different names: null (no Always).
+     */
+    static String titleFromBits(List<TitleBit> bits) {
+        if (bits == null) return null;
+        Map<String, String> names = new LinkedHashMap<>();
+        for (TitleBit it : bits) {
+            if (it == null || it.viewId == null) continue;
+            String raw = it.viewId.substring(it.viewId.lastIndexOf('/') + 1);
             if (!TITLE_ID.matcher(raw).find()) continue;
-            String n = cleanName(it[1]);
+            String n = preferUncut(preferUncut(it.text, it.desc), it.row);
             if (n == null) continue;
-            if (!names.containsKey(normName(n))) names.put(normName(n), n);
+            String k = normName(n);
+            if (k.isEmpty()) continue;
+            if (!names.containsKey(k)) names.put(k, n);
+            else names.put(k, preferUncut(names.get(k), n));
         }
         return names.size() == 1 ? names.values().iterator().next() : null;
     }
@@ -243,7 +276,7 @@ final class SendRules {
     static String cleanName(String text) {
         if (text == null) return null;
         String s = text.replaceAll("\\s+", " ").replaceAll("\\s*\\(\\d+[^)]*\\)\\s*$", "").trim();
-        if (s.isEmpty() || s.length() > 60 || NOT_A_NAME.matcher(s).matches()) return null;
+        if (s.isEmpty() || s.length() > 80 || NOT_A_NAME.matcher(s).matches()) return null;
         return s;
     }
 
@@ -273,14 +306,53 @@ final class SendRules {
     }
 
     private static final Pattern GROUPISH = Pattern.compile(
-            "(?iu)(?:^|\\s)(?:everyone|everybody|all|group|team|family|friends|contacts|people|someone|somebody|anyone)(?:$|\\s)|,|;|\\s&\\s|\\sand\\s");
+            "(?iu)(?:^|\\s)(?:everyone|everybody|all|group|team|family|friends|contacts|people|someone|somebody|anyone|"
+                    + "broadcast|broadcast list)(?:$|\\s)|,|;|\\s&\\s|\\sand\\s");
+
+    /** Several people, a group, a broadcast list: no Always. */
+    static boolean groupish(String contact) {
+        if (contact == null) return false;
+        String c = contact.trim();
+        return !c.isEmpty() && GROUPISH.matcher(c).find();
+    }
+
+    /** A name WhatsApp (or Maya's old 40-char cut) shortened with "…" or "...". */
+    static boolean cutShort(String contact) {
+        if (contact == null) return false;
+        String c = contact.trim();
+        return c.endsWith("...") || c.endsWith("\u2026");
+    }
+
+    /** The visible part of a cut name, without the trailing ellipsis. */
+    static String visiblePrefix(String contact) {
+        if (contact == null) return "";
+        String c = contact.trim();
+        if (c.endsWith("...")) c = c.substring(0, c.length() - 3);
+        else if (c.endsWith("\u2026")) c = c.substring(0, c.length() - 1);
+        return c.trim();
+    }
+
+    /**
+     * Prefer the uncut string. Maya itself must not cut a title; if one candidate is shortened
+     * and the other is whole, keep the whole one.
+     */
+    static String preferUncut(String a, String b) {
+        String ca = cleanName(a), cb = cleanName(b);
+        boolean aCut = cutShort(a), bCut = cutShort(b);
+        if (ca == null && cb == null) return null;
+        if (ca == null) return cb;
+        if (cb == null) return ca;
+        if (aCut && !bCut) return cb;
+        if (bCut && !aCut) return ca;
+        return cb.length() > ca.length() ? cb : ca;
+    }
 
     /** A recipient Maya can't hold an Always for: none, several, a group or list word, a name cut short. */
     static boolean vague(String contact) {
         if (contact == null) return true;
         String c = contact.trim();
-        if (c.isEmpty() || c.endsWith("...") || c.endsWith("\u2026")) return true;
-        return GROUPISH.matcher(c).find();
+        if (c.isEmpty() || cutShort(c)) return true;
+        return groupish(c);
     }
 
     // ------------------------------------------------------------------ names and numbers

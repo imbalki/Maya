@@ -454,8 +454,15 @@ final class ScreenWalk {
         Tree(String words, String viewId, String hint, String pkg, String inputType, String className,
              int l, int t, int r, int b, boolean clickable, boolean editable, boolean scrollable,
              boolean visible, boolean dialog) {
+            this(words, "", viewId, hint, pkg, inputType, className, l, t, r, b, clickable, editable,
+                    scrollable, visible, dialog);
+        }
+
+        Tree(String words, String desc, String viewId, String hint, String pkg, String inputType, String className,
+             int l, int t, int r, int b, boolean clickable, boolean editable, boolean scrollable,
+             boolean visible, boolean dialog) {
             this.words = words == null ? "" : words;
-            this.desc = "";
+            this.desc = desc == null ? "" : desc;
             this.hint = hint == null ? "" : hint;
             this.viewId = viewId == null ? "" : viewId;
             this.pkg = pkg == null ? "" : pkg;
@@ -520,6 +527,15 @@ final class ScreenWalk {
             return new Tree(words, "", "", "", "", "", l, t, r, b, false, false, false, true, false);
         }
 
+        /** A conversation title node: visible text may be cut; desc or viewId can hold the whole name. */
+        static Tree title(String words, String desc, String viewId, int l, int t, int r, int b) {
+            return new Tree(words, desc, viewId, "", "", "", "", l, t, r, b, false, false, false, true, false);
+        }
+
+        static Tree button(String words, String desc, String viewId, int l, int t, int r, int b) {
+            return new Tree(words, desc, viewId, "", "", "", "", l, t, r, b, true, false, false, true, false);
+        }
+
         static Tree button(String words, int l, int t, int r, int b) {
             return new Tree(words, "", "", "", "", "", l, t, r, b, true, false, false, true, false);
         }
@@ -562,6 +578,60 @@ final class ScreenWalk {
         @Override public boolean sameAs(N other) {
             return other instanceof Tree && id == ((Tree) other).id;
         }
+    }
+
+    /**
+     * Title nodes for {@link SendRules#titleFromBits}: view id, uncut text, content description, row.
+     * Tests and Tools use the same walk.
+     */
+    static void collectTitleBits(N n, List<SendRules.TitleBit> out, int depth) {
+        if (n == null || depth > 40 || out.size() > 800 || !n.visible()) return;
+        String id = n.viewId();
+        if (id != null && !id.isEmpty()) {
+            out.add(new SendRules.TitleBit(id, n.words(), n.desc(), rowText(n)));
+        }
+        for (int i = 0; i < n.childCount(); i++) collectTitleBits(n.child(i), out, depth + 1);
+    }
+
+    private static String rowText(N n) {
+        N p = n.parent();
+        if (p == null) return "";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < p.childCount() && b.length() < 80; i++) {
+            N ch = p.child(i);
+            if (ch == null) continue;
+            String w = ch.words();
+            if (w == null || w.trim().isEmpty()) w = ch.desc();
+            if (w == null || w.trim().isEmpty()) continue;
+            if (b.length() > 0) b.append(' ');
+            b.append(w.trim());
+        }
+        return b.toString();
+    }
+
+    /**
+     * The tap target sits beside a filled message box (hint gone, text present), same geometry Tools uses.
+     */
+    static boolean besideFilledMessage(N target, N root) {
+        if (target == null || root == null) return false;
+        int[] box = new int[]{target.l(), target.t(), target.r(), target.b()};
+        return filledBeside(root, box, 0);
+    }
+
+    private static boolean filledBeside(N n, int[] tap, int depth) {
+        if (n == null || depth > 40) return false;
+        if (n.visible() && n.editable()) {
+            String t = n.words();
+            if (t != null && t.trim().length() > 0) {
+                if (ApprovalRules.isBeside(n.l(), n.t(), n.r(), n.b(), tap[0], tap[1], tap[2], tap[3])) {
+                    return true;
+                }
+            }
+        }
+        for (int i = 0; i < n.childCount(); i++) {
+            if (filledBeside(n.child(i), tap, depth + 1)) return true;
+        }
+        return false;
     }
 
     static String inputTypeName(int androidInputType) {

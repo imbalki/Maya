@@ -181,7 +181,10 @@ final class ApprovalRules {
         if (editable) return Kind.OTHER;
         if (socialApp(pkg) && matchesId(POST_ID, viewId)) return Kind.PUBLIC_POST;
         if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) {
-            if (besideFilledMessageBox && isUnclearComposerButton(labels, viewId)) return Kind.SEND;
+            if (ComposerSend.isSend(channel, enter, false, false, labels, viewId,
+                    besideFilledMessageBox, false)) {
+                return Kind.SEND;
+            }
             return Kind.OTHER;
         }
         if (channel == SendRules.Channel.MAIL) {
@@ -202,7 +205,7 @@ final class ApprovalRules {
             if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
             return Kind.OTHER;
         }
-        if ((besideFilledMessageBox || composerSend) && isUnclearComposerButton(labels, viewId)) {
+        if ((besideFilledMessageBox || composerSend) && isUnclearComposerButton(labels, viewId, besideFilledMessageBox)) {
             return Kind.SEND;
         }
         if (socialApp(pkg)) {
@@ -231,7 +234,29 @@ final class ApprovalRules {
         return matchesId(SAFE_NAV_ID, viewId);
     }
 
+    /**
+     * SMS/WhatsApp: a control beside a filled box is Send unless it is a known non-send composer
+     * control (emoji, attach, camera). A voice/record label or id while the box holds text is Send.
+     */
+    static boolean unclearSendBesideFilled(List<String> labels, String viewId) {
+        return isUnclearComposerButton(labels, viewId, true);
+    }
+
+    /** Share or picker in SMS/WhatsApp: one tap can send; known nav stays silent. */
+    static boolean unclearOnSharePicker(List<String> labels, String viewId) {
+        if (hasSafeNavLabel(labels, viewId)) return false;
+        if (labelsEmpty(labels) && matchesId(SAFE_COMPOSER_ID, viewId) && !ComposerSend.voiceHolding(labels, viewId)) {
+            return false;
+        }
+        return true;
+    }
+
     private static boolean isUnclearComposerButton(List<String> labels, String viewId) {
+        return isUnclearComposerButton(labels, viewId, false);
+    }
+
+    private static boolean isUnclearComposerButton(List<String> labels, String viewId, boolean filledComposer) {
+        if (filledComposer && ComposerSend.voiceHolding(labels, viewId)) return true;
         if (labels != null) {
             for (String l : labels) {
                 if (l != null && SAFE_NAV_LABEL.matcher(l.trim()).matches()) return false;
