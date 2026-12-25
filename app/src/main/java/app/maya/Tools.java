@@ -4632,7 +4632,10 @@ final class Tools {
         ContactNames.Access acc = ContactNames.access(svc);
         ContactNames.Book book = acc == ContactNames.Access.GRANTED ? ContactNames.phoneBook(svc)
                 : ContactNames.emptyBook();
-        ContactNames.Verdict v = ContactNames.decide(who, book, acc, ContactNames.askedThisTask() || permissionTried);
+        SendRules.TitlePick screen = titlePickOnScreen();
+        SendRules.TitlePick pick = (screen != null && who != null && who.equals(screen.shown))
+                ? screen : SendRules.TitlePick.shown(who);
+        ContactNames.Verdict v = ContactNames.decide(pick, book, acc, ContactNames.askedThisTask() || permissionTried);
         boolean vague = v.kind != ContactNames.Kind.NAMED || !v.offerAlways;
         String display = v.display != null && !v.display.trim().isEmpty() ? v.display.trim() : who;
         String what = ch == SendRules.Channel.CALL ? "call" : ch == SendRules.Channel.MAIL ? "email" : ch == SendRules.Channel.SMS
@@ -4763,8 +4766,13 @@ final class Tools {
         return out[0];
     }
 
-    /** Conversation title: uncut text, content description and row from the same walk tests use. */
+    /** Conversation title as shown. Completions come from {@link #titlePickOnScreen}. */
     private String titleOnScreen() {
+        SendRules.TitlePick p = titlePickOnScreen();
+        return p == null ? null : p.shown;
+    }
+
+    private SendRules.TitlePick titlePickOnScreen() {
         List<SendRules.TitleBit> bits = new ArrayList<>();
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
@@ -4772,7 +4780,7 @@ final class Tools {
             if (root == null || Guard.isMaya(root)) continue;
             ScreenWalk.collectTitleBits(new A11yN(root), bits, 0);
         }
-        return SendRules.titleFromBits(bits);
+        return SendRules.titlePick(bits);
     }
 
     /** The addresses in the mail's To field on the screen (its text and its chips). */

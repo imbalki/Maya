@@ -581,32 +581,16 @@ final class ScreenWalk {
     }
 
     /**
-     * Title nodes for {@link SendRules#titleFromBits}: view id, uncut text, content description, row.
-     * Tests and Tools use the same walk.
+     * Title nodes for {@link SendRules#titleFromBits}: view id, visible text, content description.
+     * The parent row is not a source of names. Tests and Tools use the same walk.
      */
     static void collectTitleBits(N n, List<SendRules.TitleBit> out, int depth) {
         if (n == null || depth > 40 || out.size() > 800 || !n.visible()) return;
         String id = n.viewId();
         if (id != null && !id.isEmpty()) {
-            out.add(new SendRules.TitleBit(id, n.words(), n.desc(), rowText(n)));
+            out.add(new SendRules.TitleBit(id, n.words(), n.desc(), null));
         }
         for (int i = 0; i < n.childCount(); i++) collectTitleBits(n.child(i), out, depth + 1);
-    }
-
-    private static String rowText(N n) {
-        N p = n.parent();
-        if (p == null) return "";
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < p.childCount() && b.length() < 80; i++) {
-            N ch = p.child(i);
-            if (ch == null) continue;
-            String w = ch.words();
-            if (w == null || w.trim().isEmpty()) w = ch.desc();
-            if (w == null || w.trim().isEmpty()) continue;
-            if (b.length() > 0) b.append(' ');
-            b.append(w.trim());
-        }
-        return b.toString();
     }
 
     /**

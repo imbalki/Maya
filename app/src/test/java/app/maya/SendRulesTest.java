@@ -141,14 +141,24 @@ public class SendRulesTest {
     }
 
     @Test
-    public void titleFromBitsPrefersUncutDescriptionOverEllipsis() {
-        assertEquals("Anna Example", SendRules.titleFromBits(java.util.Collections.singletonList(
+    public void titleFromBitsKeepsVisibleTextAndMayCompleteFromDescription() {
+        SendRules.TitlePick cut = SendRules.titlePick(java.util.Collections.singletonList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
+                        "Anna Example", null)));
+        assertEquals("Anna Exa\u2026", cut.shown);
+        assertEquals("Anna Example", cut.completed);
+        assertEquals("Anna Exa\u2026", SendRules.titleFromBits(java.util.Collections.singletonList(
                 new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
                         "Anna Example", null))));
         assertEquals("Anna Example", SendRules.preferUncut("Anna Exa\u2026", "Anna Example"));
         assertTrue(SendRules.cutShort("Anna Exa\u2026"));
         assertFalse(SendRules.cutShort("Anna Example"));
         assertEquals("Anna Exa", SendRules.visiblePrefix("Anna Exa\u2026"));
+        assertNull(SendRules.completeCutName("Anna", "Video call Anna"));
+        assertEquals("Anna Example", SendRules.completeCutName("Anna Exa\u2026", "Anna Example"));
+        assertNull(SendRules.completeCutName("Anna\u2026", "Anna\u2026 Business account"));
+        assertNull(SendRules.completeCutName("Anna\u2026", "Anna, Ravi"));
+        assertEquals("Anna Online", SendRules.cleanName("Anna Online"));
     }
 
     @Test

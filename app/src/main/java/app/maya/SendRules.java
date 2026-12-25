@@ -218,14 +218,26 @@ final class SendRules {
             "(?i)(?:^|[_/.:])(?:conversation_contact_name|contact_name|conversation_title|conversation_name|chat_title|"
                     + "chat_name|thread_title|contact_title|toolbar_title|action_bar_title|top_app_bar_title|title_view|"
                     + "name|contact_display_name|caller_name|primary_name)$");
+    /** Status nodes that must never be taken as the conversation title. */
+    private static final Pattern STATUS_ID = Pattern.compile(
+            "(?i)(?:^|[_/.:])(?:conversation_contact_status|contact_status|conversation_status|last_seen|"
+                    + "online_status|presence|status_text|tv_status|contact_online)$");
+    /** Conversation chrome (not a share-picker toolbar) that means a chat is on screen. */
+    private static final Pattern CONVERSATION_TITLE_ID = Pattern.compile(
+            "(?i)(?:^|[_/.:])(?:conversation_contact_name|conversation_title|conversation_name|chat_title|"
+                    + "chat_name|thread_title|contact_display_name|caller_name|primary_name)$");
     private static final Pattern NOT_A_NAME = Pattern.compile(
             "(?iu)^(?:online|offline|typing\u2026?|typing\\.\\.\\.|recording audio\u2026?|last seen.*|tap here for contact info|"
                     + "click here for contact info|\\d+ (?:members|participants|unread).*|chats?|messages?|calls?|status|updates|"
                     + "new message|new conversation|compose|inbox|drafts?|sent|favou?rites?|recents?|contacts?|keypad)$");
+    /** Words that mean a content description is not a name completion. */
+    private static final Pattern STATUS_WORDING = Pattern.compile(
+            "(?iu)(?:^|[\\s,])(?:online|offline|typing\u2026?|typing\\.\\.\\.|last seen|recording audio|"
+                    + "business account|tap here for contact info|click here for contact info)(?:$|[\\s,])");
 
     /**
-     * One title node on the screen: its view id, visible text, content description, and the rest of its row.
-     * Maya stores these uncut; WhatsApp may already have shortened the visible text.
+     * One title node on the screen: its view id, visible text and content description.
+     * The parent row is not a source of names.
      */
     static final class TitleBit {
         final String viewId, text, desc, row;
@@ -235,6 +247,26 @@ final class SendRules {
             this.text = text;
             this.desc = desc;
             this.row = row;
+        }
+    }
+
+    /**
+     * The visible conversation title, and an optional completion of a cut title from that same
+     * node's content description.
+     */
+    static final class TitlePick {
+        final String shown;
+        final String completed;
+
+        TitlePick(String shown, String completed) {
+            this.shown = shown;
+            this.completed = completed;
+        }
+
+        static TitlePick shown(String shown) {
+            if (shown == null) return null;
+            String s = shown.trim();
+            return s.isEmpty() ? null : new TitlePick(s, null);
         }
     }
 
@@ -249,35 +281,77 @@ final class SendRules {
             if (it == null || it.length < 2) continue;
             bits.add(new TitleBit(it[0], it[1], it.length > 2 ? it[2] : null, it.length > 3 ? it[3] : null));
         }
-        return titleFromBits(bits);
+        TitlePick p = titlePick(bits);
+        return p == null ? null : p.shown;
     }
 
     /**
-     * The conversation title, preferring an uncut content description or row over a shortened text.
+     * The conversation title as shown. Whole visible text always wins; a parent row is never a name.
      * Several different names: null (no Always).
      */
     static String titleFromBits(List<TitleBit> bits) {
+        TitlePick p = titlePick(bits);
+        return p == null ? null : p.shown;
+    }
+
+    /** Visible title plus an optional content-description completion of a cut name. */
+    static TitlePick titlePick(List<TitleBit> bits) {
         if (bits == null) return null;
-        Map<String, String> names = new LinkedHashMap<>();
+        Map<String, TitleBit> names = new LinkedHashMap<>();
         for (TitleBit it : bits) {
             if (it == null || it.viewId == null) continue;
             String raw = it.viewId.substring(it.viewId.lastIndexOf('/') + 1);
+            if (STATUS_ID.matcher(raw).find()) continue;
             if (!TITLE_ID.matcher(raw).find()) continue;
-            String n = preferUncut(it.text, it.desc);
-            if (n == null || cutShort(n)) n = preferUncut(n, it.row);
+            String n = cleanName(it.text);
             if (n == null) continue;
             String k = normName(n);
             if (k.isEmpty()) continue;
-            if (!names.containsKey(k)) names.put(k, n);
-            else names.put(k, preferUncut(names.get(k), n));
+            if (!names.containsKey(k)) names.put(k, it);
         }
-        return names.size() == 1 ? names.values().iterator().next() : null;
+        if (names.size() != 1) return null;
+        TitleBit it = names.values().iterator().next();
+        String shown = cleanName(it.text);
+        if (shown == null) return null;
+        return new TitlePick(shown, completeCutName(it.text, it.desc));
+    }
+
+    /** A chat's own title view is on screen (not a share-picker toolbar). */
+    static boolean conversationTitleOnScreen(List<TitleBit> bits) {
+        if (bits == null) return false;
+        for (TitleBit it : bits) {
+            if (it == null || it.viewId == null) continue;
+            String raw = it.viewId.substring(it.viewId.lastIndexOf('/') + 1);
+            if (STATUS_ID.matcher(raw).find()) continue;
+            if (!CONVERSATION_TITLE_ID.matcher(raw).find()) continue;
+            if (cleanName(it.text) != null) return true;
+        }
+        return false;
+    }
+
+    /**
+     * A content description of the same title node may complete a cut visible text: it is not cut
+     * itself, begins with the visible part, and has no comma, line break or status wording.
+     */
+    static String completeCutName(String visible, String desc) {
+        if (!cutShort(visible) || desc == null) return null;
+        String vis = visiblePrefix(visible);
+        if (vis.isEmpty()) return null;
+        String d = desc.replace('\u00a0', ' ').trim();
+        if (d.isEmpty() || cutShort(d)) return null;
+        if (d.indexOf(',') >= 0 || d.indexOf('\n') >= 0 || d.indexOf('\r') >= 0) return null;
+        if (STATUS_WORDING.matcher(" " + d + " ").find()) return null;
+        String cleaned = cleanName(d);
+        if (cleaned == null || cutShort(cleaned)) return null;
+        if (cleaned.startsWith(vis)) return cleaned;
+        String nv = normName(vis), nc = normName(cleaned);
+        if (!nv.isEmpty() && nc.startsWith(nv)) return cleaned;
+        return null;
     }
 
     static String cleanName(String text) {
         if (text == null) return null;
-        String s = text.replaceAll("\\s+", " ").replaceAll("\\s*\\(\\d+[^)]*\\)\\s*$", "")
-                .replaceAll("(?iu)\\s+(?:online|offline|typing\\u2026?|typing\\.\\.\\.|last seen.*)$", "").trim();
+        String s = text.replaceAll("\\s+", " ").replaceAll("\\s*\\(\\d+[^)]*\\)\\s*$", "").trim();
         if (s.isEmpty() || s.length() > 80 || NOT_A_NAME.matcher(s).matches()) return null;
         return s;
     }

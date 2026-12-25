@@ -255,26 +255,30 @@ public class ContactNamesTest {
     }
 
     @Test
-    public void screenTitlePrefersUncutDescriptionAndRow() {
+    public void screenTitleKeepsVisibleTextAndDropsTheRow() {
         List<SendRules.TitleBit> bits = Arrays.asList(
                 new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
                         "Anna Example", "Anna Example online"));
-        assertEquals("Anna Example", SendRules.titleFromBits(bits));
-        assertEquals("Anna Example", SendRules.titleContact(Collections.singletonList(
+        SendRules.TitlePick pick = SendRules.titlePick(bits);
+        assertEquals("Anna Exa\u2026", pick.shown);
+        assertEquals("Anna Example", pick.completed);
+        assertEquals("Anna Exa\u2026", SendRules.titleFromBits(bits));
+        assertEquals("Anna Exa\u2026", SendRules.titleContact(Collections.singletonList(
                 new String[]{"com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026", "Anna Example"})));
         assertTrue(SendRules.cutShort("Anna Exa\u2026"));
         assertEquals("Anna Exa", SendRules.visiblePrefix("Anna Exa\u2026"));
-        assertEquals("Anna Example", SendRules.preferUncut("Anna Exa\u2026", "Anna Example"));
         ScreenWalk.Tree title = ScreenWalk.Tree.title("Anna Exa\u2026", "Anna Example",
                 "com.whatsapp:id/conversation_contact_name", 40, 20, 700, 80);
         ScreenWalk.Tree root = ScreenWalk.Tree.win(0, 0, 1080, 1920, title);
         List<SendRules.TitleBit> walked = new java.util.ArrayList<>();
         ScreenWalk.collectTitleBits(root, walked, 0);
-        assertEquals("Anna Example", SendRules.titleFromBits(walked));
+        assertEquals("Anna Exa\u2026", SendRules.titleFromBits(walked));
+        assertEquals("Anna Example", SendRules.titlePick(walked).completed);
         List<SendRules.TitleBit> fromRow = Arrays.asList(
                 new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
                         "", "Anna Example online"));
-        assertEquals("Anna Example", SendRules.titleFromBits(fromRow));
+        assertEquals("Anna Exa\u2026", SendRules.titleFromBits(fromRow));
+        assertNull(SendRules.titlePick(fromRow).completed);
         boolean foundUncut = false;
         for (SendRules.TitleBit bit : walked) {
             if (bit.desc != null && bit.desc.contains("Anna Example") && !SendRules.cutShort(bit.desc)) {
@@ -282,6 +286,68 @@ public class ContactNamesTest {
             }
         }
         assertTrue(foundUncut);
+    }
+
+    @Test
+    public void videoCallDescriptionDoesNotReplaceAnna() {
+        List<SendRules.TitleBit> bits = Collections.singletonList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna",
+                        "Video call Anna", null));
+        SendRules.TitlePick pick = SendRules.titlePick(bits);
+        assertEquals("Anna", pick.shown);
+        assertNull(pick.completed);
+        ContactNames.Verdict v = ContactNames.decide(pick, book(p("Anna Example", "5550101234")),
+                ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.NAMED, v.kind);
+        assertEquals("Anna", v.display);
+        assertTrue(v.offerAlways);
+    }
+
+    @Test
+    public void cutTitlePlusBusinessAccountRowStaysCut() {
+        List<SendRules.TitleBit> bits = Collections.singletonList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna\u2026",
+                        "Anna\u2026 Business account", "Anna\u2026 Business account"));
+        SendRules.TitlePick pick = SendRules.titlePick(bits);
+        assertEquals("Anna\u2026", pick.shown);
+        assertNull(pick.completed);
+        ContactNames.Verdict v = ContactNames.decide(pick, book(p("Anna Example", "5550101234")),
+                ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.SUGGESTION, v.kind);
+        assertEquals("Anna Example", v.display);
+        assertFalse(v.offerAlways);
+    }
+
+    @Test
+    public void completedDescriptionIsASuggestionUnlessOneExactContact() {
+        SendRules.TitlePick pick = new SendRules.TitlePick("Anna Exa\u2026", "Anna Example");
+        ContactNames.Verdict suggest = ContactNames.decide(pick, book(p("Ravi Kumar", "5550105678")),
+                ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.SUGGESTION, suggest.kind);
+        assertEquals("Anna Example", suggest.display);
+        assertFalse(suggest.offerAlways);
+        assertEquals(Arrays.asList("This time", "Don't"), SendRules.options(true));
+        ContactNames.Verdict named = ContactNames.decide(pick, book(p("Anna Example", "5550101234")),
+                ContactNames.Access.GRANTED, false);
+        assertEquals(ContactNames.Kind.NAMED, named.kind);
+        assertEquals("Anna Example", named.display);
+        assertTrue(named.offerAlways);
+    }
+
+    @Test
+    public void annaOnlineStaysTheWholeTitle() {
+        assertEquals("Anna Online", SendRules.cleanName("Anna Online"));
+        assertEquals("Anna Online", SendRules.titleFromBits(Collections.singletonList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Online",
+                        null, null))));
+        SendRules.Store s = new SendRules.Store(new java.io.File(
+                System.getProperty("java.io.tmpdir"), "s2-anna-online-" + System.nanoTime() + ".tsv"));
+        assertTrue(s.put(SendRules.Channel.WHATSAPP, "Anna", SendRules.Choice.ALWAYS));
+        assertNull(s.get(SendRules.Channel.WHATSAPP, "Anna Online"));
+        ContactNames.Verdict v = ContactNames.decide("Anna Online", book(p("Anna", "5550101234")),
+                ContactNames.Access.NOT_ASKED, false);
+        assertEquals("Anna Online", v.display);
+        assertEquals(ContactNames.Kind.NAMED, v.kind);
     }
 
     @Test

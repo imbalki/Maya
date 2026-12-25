@@ -183,22 +183,35 @@ final class ContactNames {
         return new ArrayList<>(byId.values());
     }
 
-    /**
-     * Who the card is for. A clear whole name does not read contacts. A number or a cut name does,
-     * only when permission is already granted. Partial names are never the person.
-     */
     /** Allow contacts on the card opens Android's question only from a physical tap. */
     static boolean tapOpensPermission(CardAnswer.Origin origin) {
         return origin == CardAnswer.Origin.TAP;
     }
 
+    /**
+     * Who the card is for. A clear whole name does not read contacts. A number or a cut name does,
+     * only when permission is already granted. Partial names are never the person.
+     */
     static Verdict decide(String title, Book book, Access access, boolean askedThisTask) {
-        if (title == null || title.trim().isEmpty()) {
+        return decide(SendRules.TitlePick.shown(title), book, access, askedThisTask);
+    }
+
+    static Verdict decide(SendRules.TitlePick pick, Book book, Access access, boolean askedThisTask) {
+        if (pick == null || pick.shown == null || pick.shown.trim().isEmpty()) {
             return unknown(null, false);
         }
-        String t = title.trim();
+        String t = pick.shown.trim();
         if (SendRules.groupish(t) || SendRules.groupish(SendRules.visiblePrefix(t))) {
             return unknown(t, false);
+        }
+        if (pick.completed != null && !pick.completed.trim().isEmpty()
+                && !SendRules.groupish(pick.completed)) {
+            String done = pick.completed.trim();
+            List<Person> people = peopleOrEmpty(book, access);
+            if (access == Access.GRANTED && namesakeCount(done, people) == 1) {
+                return new Verdict(Kind.NAMED, done, done, true, true, false);
+            }
+            return new Verdict(Kind.SUGGESTION, done, done, false, false, false);
         }
         if (SendRules.vague(t) && !SendRules.cutShort(t) && SendRules.digits(t) == null) {
             return unknown(t, false);
