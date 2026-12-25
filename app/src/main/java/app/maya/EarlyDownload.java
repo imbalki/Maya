@@ -514,6 +514,7 @@ final class EarlyDownload {
                                     REQUIRED_BYTES, allowCellular(app), true));
                         }
                     }, wifiNet, cancelCheck);
+                    Models.resetOpencodeGuard();
                     markStepDone(app, Step.LINUX);
                 } else {
                     markStepDone(app, Step.LINUX);

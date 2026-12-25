@@ -2055,10 +2055,32 @@ final class FreeModels {
     static final class OpencodeListGuard {
         private final Object lock = new Object();
         private long lastSeq;
+        private long epoch;
+
+        /** Current install generation: captured before starting a query so pre-reset answers are ignored. */
+        long epoch() {
+            synchronized (lock) {
+                return epoch;
+            }
+        }
+
+        /** Resets the sequence counter after Linux is installed again with a fresh home directory. */
+        void reset() {
+            synchronized (lock) {
+                lastSeq = 0L;
+                epoch++;
+            }
+        }
 
         /** Returns true if a quick check's list update should be persisted/applied. */
         boolean acceptQuick(long seq, boolean ocOk) {
+            return acceptQuick(epoch(), seq, ocOk);
+        }
+
+        /** Epoch-checked quick check: rejects any answer from before the most recent {@link #reset()}. */
+        boolean acceptQuick(long queryEpoch, long seq, boolean ocOk) {
             synchronized (lock) {
+                if (queryEpoch != epoch) return false;
                 if (seq > 0) {
                     if (seq < lastSeq) return false;
                     lastSeq = seq;
@@ -2070,7 +2092,13 @@ final class FreeModels {
 
         /** Returns true if a full ping's OpenCode list update should be persisted/applied (picker only). */
         boolean acceptFullPing(long seq, boolean ocOk) {
+            return acceptFullPing(epoch(), seq, ocOk);
+        }
+
+        /** Epoch-checked full ping: rejects any answer from before the most recent {@link #reset()}. */
+        boolean acceptFullPing(long queryEpoch, long seq, boolean ocOk) {
             synchronized (lock) {
+                if (queryEpoch != epoch) return false;
                 if (seq > 0) {
                     if (seq <= lastSeq) return false;
                     lastSeq = seq;

@@ -145,6 +145,8 @@ final class Models {
             });
     private static final java.util.Map<String, Linux.ProcessHolder> PING_HOLDERS =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, Long> PING_EPOCHS =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private static final FreeModels.SendGate.Scheduler PING_SCHEDULER = new FreeModels.SendGate.Scheduler() {
         @Override
         public Object schedule(long delayMs, Runnable task) {
@@ -162,17 +164,37 @@ final class Models {
     private static final FreeModels.PingBook PINGS = new FreeModels.PingBook(
             FreeModels.PING_DEADLINE_MS, PING_SCHEDULER, Models::startPing, Models::onPingTimeout);
 
+    /** Resets OpenCode's sequence guard after Linux is installed again with a fresh home directory. */
+    static void resetOpencodeGuard() {
+        OPENCODE_GUARD.reset();
+        opencodeUpdating = false;
+        opencodeListOkAt = 0L;
+        FreeModels.onLiveListResult(false);
+    }
+
     /**
      * Called by MayaService on {@code maya_opencode_pong}: updates only OpenCode's model list (when not older than
-     * an already-observed query), records whether OpenCode is updating, and completes the matching PingBook request.
+     * an already-observed query and not from before a Linux reinstall), records whether OpenCode is updating, and
+     * completes the matching PingBook request.
      */
     static boolean handleOpencodePong(android.content.Context c, String omJson, boolean ocOk,
                                       boolean hasNonEmptyList, boolean ocUpdating, long ocSeq, String requestId) {
         // (a full ping that started later and answered first makes this list the older one of two just fetched: it is
-        //  not written over the newer one, but this check was asked and answered now, so it counts)
-        final boolean trustedOk = hasNonEmptyList && !ocUpdating;
+        //  not written over the newer one, but this check was asked and answered now, so it counts. A query started
+        //  before a Linux reinstall reset is rejected so it cannot raise lastSeq or trust the old list.)
+        final Long qEpoch = requestId == null ? null : PING_EPOCHS.get(requestId);
+        final boolean staleEpoch = qEpoch != null && qEpoch != OPENCODE_GUARD.epoch();
+        final boolean trustedOk = !staleEpoch && hasNonEmptyList && !ocUpdating;
         return PINGS.pong(requestId, trustedOk, () -> {
-            if (OPENCODE_GUARD.acceptQuick(ocSeq, ocOk) && omJson != null && c != null) {
+            final Long removedEpoch = requestId == null ? null : PING_EPOCHS.remove(requestId);
+            if (staleEpoch || (removedEpoch != null && removedEpoch != OPENCODE_GUARD.epoch())) {
+                opencodeUpdating = false;
+                opencodeListOkAt = 0L;
+                FreeModels.onLiveListResult(false);
+                return;
+            }
+            final long epochToCheck = removedEpoch != null ? removedEpoch : OPENCODE_GUARD.epoch();
+            if (OPENCODE_GUARD.acceptQuick(epochToCheck, ocSeq, ocOk) && omJson != null && c != null) {
                 Prefs.setOpencodeModels(c, omJson);
                 set("opencode", omJson);
             }
@@ -249,6 +271,7 @@ final class Models {
         }
         final Linux.ProcessHolder holder = new Linux.ProcessHolder();
         PING_HOLDERS.put(r.id, holder);
+        PING_EPOCHS.put(r.id, OPENCODE_GUARD.epoch());
         try {
             Helper.run(app, holder, code -> new Thread(() -> {
                 PING_HOLDERS.remove(r.id);
@@ -259,12 +282,14 @@ final class Models {
                     Thread.currentThread().interrupt();
                 }
                 if (!PINGS.ended(r)) return; // (it was answered by its own pong or timed out)
+                PING_EPOCHS.remove(r.id);
                 opencodeUpdating = false;
                 opencodeListOkAt = 0L;
                 FreeModels.onLiveListResult(false); // (the helper ended without answering: the list check failed)
             }, "maya-pong-grace").start(), "ping-opencode", r.id);
         } catch (Exception ignored) {
             PING_HOLDERS.remove(r.id);
+            PING_EPOCHS.remove(r.id);
             if (PINGS.ended(r)) {
                 opencodeUpdating = false;
                 opencodeListOkAt = 0L;
@@ -275,6 +300,7 @@ final class Models {
 
     /** Deadline reached: stop the hung helper process off the timer thread and mark the list untrusted. */
     private static void onPingTimeout(final FreeModels.PingBook.Request r) {
+        if (r != null) PING_EPOCHS.remove(r.id);
         opencodeUpdating = false;
         opencodeListOkAt = 0L;
         FreeModels.onLiveListResult(false);

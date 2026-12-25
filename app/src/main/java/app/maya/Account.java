@@ -1056,7 +1056,9 @@ final class Account {
                 { // held for the ENTIRE install including OC_REMOVE and npm install
                     noteInstallStep(Linux.MAX_DOWNLOAD_MS);
                     set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
+                    boolean wasLinuxInstalled = Linux.installed(app);
                     Linux.install(app);
+                    if (!wasLinuxInstalled) Models.resetOpencodeGuard();
                     Helper.sync(app); // (also points apk and npm at the chosen download server, see Mirrors)
                     noteInstallStep(1200_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_installing_tools));
