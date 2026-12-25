@@ -54,11 +54,16 @@ public class SafetyNetTest {
     public void browserOrdinaryKeepsAskListAndRiskyAndHonoursAllow() {
         assertTrue(SafetyNet.browserOrdinaryAsk(false, true, false, false));
         assertTrue(SafetyNet.browserOrdinaryAsk(false, false, true, true));
-        assertFalse(SafetyNet.browserOrdinaryAsk(true, true, true, true));
+        // Changed: always-ask wins over never-ask. Allow skips only built-in risky words.
+        assertTrue("always-ask wins over never-ask", SafetyNet.browserOrdinaryAsk(true, true, true, true));
+        assertFalse("allow skips only builtin risky", SafetyNet.browserOrdinaryAsk(true, false, true, true));
         assertFalse(SafetyNet.browserOrdinaryAsk(false, false, true, false));
         assertTrue(SafetyMode.browserMustAsk(null, false, true, true, false));
         assertTrue(SafetyMode.browserMustAsk(null, false, true, false, true));
-        assertFalse(SafetyMode.browserMustAsk(null, true, true, true, true));
+        assertTrue("always-ask wins over never-ask in browserMustAsk",
+                SafetyMode.browserMustAsk(null, true, true, true, true));
+        assertFalse("allow still skips a risky word with no ask list",
+                SafetyMode.browserMustAsk(null, true, true, false, true));
         assertTrue(SafetyMode.shellAlwaysAsks());
     }
 
@@ -212,6 +217,9 @@ public class SafetyNetTest {
         assertTrue("one-shot chat card", src.contains("chatOnceCard("));
         assertTrue("guardAction uses spendStoredApproval", src.contains("SafetyNet.spendStoredApproval"));
         assertTrue("oldNet uses ruleMaySkip", src.contains("SafetyNet.ruleMaySkip"));
+        assertTrue("oldNet passes allowListed into stillAsk", src.contains("allowListed"));
+        assertFalse("guard does not return early on the never-ask list",
+                src.contains("if (!already && !ruleRun() && Guard.listed(svc, \"allow\""));
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));

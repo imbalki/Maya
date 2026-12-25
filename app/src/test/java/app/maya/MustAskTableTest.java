@@ -214,6 +214,24 @@ public class MustAskTableTest {
         askList("ask-list/browser-click", false, true, false, true);
         askList("ask-list/browser-enter", false, true, true, true);
         askList("ask-list/already-approved-not-twice", true, true, true, true, true, true, true, false);
+        assertTrue("ask-list/wins-over-never-ask",
+                SafetyNet.stillAsk(false, true, false, false, true, true, true, true));
+        rows++;
+        assertTrue("permission/allow-list-does-not-skip-floor",
+                SafetyNet.stillAsk(false, false, true, false, true, false, false, true));
+        rows++;
+        assertTrue("settings-switch/allow-list-does-not-skip-floor",
+                SafetyNet.stillAsk(false, false, false, true, true, false, false, true));
+        rows++;
+        assertFalse("ordinary/never-ask-skips-only-risky-words",
+                SafetyNet.stillAsk(false, false, false, false, true, true, true, true));
+        rows++;
+        assertTrue("ask-list/browser-click/wins-over-never-ask",
+                SafetyNet.browserOrdinaryAsk(true, true, true, true));
+        rows++;
+        assertTrue("ask-list/browser-enter/wins-over-never-ask",
+                SafetyNet.browserOrdinaryAsk(true, true, true, false));
+        rows++;
 
         // ONE APPROVAL, ONE CARD: a stored confirm never covers the next action
         assertFalse("pay/token/bluetooth-then-delete", SafetyNet.spendStoredApproval());
@@ -307,6 +325,10 @@ public class MustAskTableTest {
                 540, 960, W, H, false, false, "com.google.android.GoogleCamera");
         assertNull("camera shutter", shutter);
 
+        assertTrue("never-ask does not skip a permission Allow",
+                SafetyNet.stillAsk(false, false, true, false, true, false, false, true));
+        assertFalse("never-ask skips a built-in risky word",
+                SafetyNet.stillAsk(false, false, false, false, true, true, false, true));
         assertFalse("upload is not an advert", SafetyNet.isAdOrVideo("", "upload", "header", "shadow"));
         assertTrue("real advert host stays an advert",
                 SafetyNet.isAdOrVideo("https://pagead2.googlesyndication.com/x", "", "ad", ""));

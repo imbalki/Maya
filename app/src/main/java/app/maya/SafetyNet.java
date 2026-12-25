@@ -42,14 +42,21 @@ final class SafetyNet {
     }
 
     /**
-     * After Maya called the step ordinary (OTHER or NAV): still ask when the person listed the
-     * button, the floor hits, or a built-in risky word hits. An already-approved card is not asked
-     * twice.
+     * After Maya called the step ordinary (OTHER or NAV): always-ask, then Guard.floor, and only
+     * then the never-ask list, which skips nothing but the built-in risky words. An already-approved
+     * card is not asked twice. Tools and BrowserTools both call this.
      */
     static boolean stillAsk(boolean alreadyApproved, boolean userAsks, boolean floorTarget, boolean floorHit,
                             boolean builtin, boolean riskyTarget, boolean riskyHit) {
+        return stillAsk(alreadyApproved, userAsks, floorTarget, floorHit, builtin, riskyTarget, riskyHit, false);
+    }
+
+    static boolean stillAsk(boolean alreadyApproved, boolean userAsks, boolean floorTarget, boolean floorHit,
+                            boolean builtin, boolean riskyTarget, boolean riskyHit, boolean allowListed) {
         if (alreadyApproved) return false;
-        return userAsks || floorTarget || floorHit || (builtin && (riskyTarget || riskyHit));
+        if (userAsks || floorTarget || floorHit) return true;
+        if (allowListed) return false;
+        return builtin && (riskyTarget || riskyHit);
     }
 
     /**
@@ -162,10 +169,9 @@ final class SafetyNet {
         }
     }
 
-    /** Ordinary web click: ask list or built-in risky words, unless the person allow-listed it. */
+    /** Ordinary web click: always-ask, then never-ask (which skips only built-in risky words). */
     static boolean browserOrdinaryAsk(boolean allowListed, boolean askListed, boolean builtin, boolean risky) {
-        if (allowListed) return false;
-        return stillAsk(false, askListed, false, false, builtin, risky, false);
+        return stillAsk(false, askListed, false, false, builtin, risky, false, allowListed);
     }
 
     /**

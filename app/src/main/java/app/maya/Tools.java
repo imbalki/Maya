@@ -2786,7 +2786,6 @@ final class Tools {
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
-        if (!already && !ruleRun() && Guard.listed(svc, "allow", label, pkg)) return null;
         AccessibilityNodeInfo field = findFocusedInput();
         CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
         String what = "Tap “" + (label == null ? "this" : label) + "”";
@@ -2809,7 +2808,9 @@ final class Tools {
         boolean floorH = hit != null && Guard.floor(str(hit.getPackageName()), hit);
         boolean riskyT = Guard.riskyLabel(target) != null;
         boolean riskyH = hit != null && Guard.riskyLabel(hit) != null;
-        if (!SafetyNet.stillAsk(already, userAsks, floorT, floorH, Prefs.guardBuiltin(svc), riskyT, riskyH)) {
+        boolean allowListed = Guard.listed(svc, "allow", label, pkg);
+        if (!SafetyNet.stillAsk(already, userAsks, floorT, floorH, Prefs.guardBuiltin(svc), riskyT, riskyH,
+                allowListed)) {
             return null;
         }
         boolean send = Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
