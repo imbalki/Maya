@@ -710,7 +710,7 @@
     }
     var m = messageFacts(el);
     // (only a button that doesn't say what it does needs them: no name, or a short word such as "OK")
-    var noName = nameless(el), words = noName || label(el).length <= 24 ? unsentWords() : [];
+    var noName = nameless(el), words = noName || label(el).replace(/[^\p{L}]/gu, '').length <= 24 ? unsentWords() : [];
     return {
       nameless: noName, unsent: words.length, unsentText: words.length === 1 ? words[0] : '',
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),

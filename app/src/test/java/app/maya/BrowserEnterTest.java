@@ -538,6 +538,12 @@ public class BrowserEnterTest {
         assertEquals("a receiver and a number count, a password's letters are not passed on", "3",
                 BrowserTools.jsonRaw(chromeJson("post-picture-form.target.pic"), "unsent").trim());
         assertFalse(chromeJson("post-picture-form.target.pic").contains("hunter2"));
+        for (String b : new String[]{"pic", "submit", "decorated"}) { // a note in one form, a link sent by the other
+            String json = chromeJson("post-picture-two-forms.target." + b);
+            assertEquals(b, "2", BrowserTools.jsonRaw(json, "unsent").trim());
+            assertTrue(b, SafetyNet.namelessDraft(draftFromChrome(json), BrowserTools.jsonFlag(json, "nameless")
+                    || ApprovalRules.vagueGo(BrowserTools.jsonString(json, "label")), 2, "").unknown);
+        }
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));

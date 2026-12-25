@@ -1,5 +1,6 @@
 package app.maya;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -303,11 +304,11 @@ final class SafetyNet {
     }
 
     /**
-     * A web button with no name may send any words on the page, not only those in its own form: with no readable
-     * composer of its own, the page's one filled box is the draft, and several are {@link WebDraft#CANNOT_TELL}.
+     * A web button that doesn't say what it does may send any words on the page. The page's one filled box is the
+     * draft; with several, the box that looks like its own may not be the one it sends: {@link WebDraft#CANNOT_TELL}.
      */
     static WebDraft namelessDraft(WebDraft own, boolean nameless, int unsent, String unsentText) {
-        if (!nameless || unsent <= 0 || (own != null && own.countsAsTyped() && !own.unread)) return own;
+        if (!nameless || unsent <= 0) return own;
         return WebDraft.pick(unsent, unsent == 1 ? unsentText : "", false, false, "", "", "", "", false);
     }
 
@@ -350,6 +351,21 @@ final class SafetyNet {
         if (!focusedIsComposer || neverPostField(focusedKind)) return WebDraft.CANNOT_READ;
         String t = focused == null ? "" : focused.trim();
         return t.isEmpty() ? WebDraft.CANNOT_READ : t;
+    }
+
+    /**
+     * The words on the card of a phone button that doesn't say what it does. filled: the boxes it could send
+     * ({@link ScreenWalk#filledBoxes}), null when not all could be read. The composer is quoted only when it is the
+     * one filled box; otherwise another box may be what goes: {@link WebDraft#CANNOT_TELL}.
+     */
+    static String unclearDraft(String composer, List<String> filled) {
+        if (filled == null || filled.size() > 1) return WebDraft.CANNOT_TELL;
+        if (filled.isEmpty() || composer == null || WebDraft.CANNOT_READ.equals(composer)) return composer;
+        return squash(composer).equals(squash(filled.get(0))) ? composer : WebDraft.CANNOT_TELL;
+    }
+
+    private static String squash(String s) {
+        return s == null ? "" : s.trim().replaceAll("\\s+", " ");
     }
 
     /**

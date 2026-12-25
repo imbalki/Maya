@@ -733,18 +733,25 @@ final class ScreenWalk {
      * the end may hold one too, so that is a yes.
      */
     static boolean unsentWords(List<Win> windows, long deadlineNs) {
-        if (windows == null || windows.isEmpty()) return true;
+        List<String> filled = filledBoxes(windows, deadlineNs, 1);
+        return filled == null || !filled.isEmpty();
+    }
+
+    /** The words in those boxes, up to max of them; null when the screen could not be read to the end before that. */
+    static List<String> filledBoxes(List<Win> windows, long deadlineNs, int max) {
+        if (windows == null || windows.isEmpty()) return null;
+        List<String> out = new ArrayList<>();
         int seen = 0;
         for (Win win : windows) {
             if (win == null || win.type != ScreenDecision.WIN_APPLICATION) continue;
-            if (win.root == null) return true;
+            if (win.root == null) return null;
             if (isMaya(win.root)) continue;
             List<N> todo = new ArrayList<>();
             List<Boolean> web = new ArrayList<>();
             todo.add(win.root);
             web.add(false);
             while (!todo.isEmpty()) {
-                if (++seen > ScreenDecision.MAX_VISIT || System.nanoTime() - deadlineNs > 0) return true;
+                if (++seen > ScreenDecision.MAX_VISIT || System.nanoTime() - deadlineNs > 0) return null;
                 N n = todo.remove(todo.size() - 1);
                 boolean inPage = web.remove(web.size() - 1) || webPage(n);
                 if (!n.visible()) continue;
@@ -752,17 +759,20 @@ final class ScreenWalk {
                     String t = n.words() == null ? "" : n.words().trim();
                     String hint = n.hint() == null ? "" : n.hint().trim();
                     if (!t.equals(hint) && SafetyNet.pressMaySend(t, n.desc(), n.viewId(), hint, n.inputType(),
-                            n.pkg(), inPage)) return true;
+                            n.pkg(), inPage)) {
+                        out.add(t);
+                        if (out.size() >= max) return out;
+                    }
                 }
                 for (int i = 0; i < n.childCount(); i++) {
                     N c = n.child(i);
-                    if (c == null) return true;
+                    if (c == null) return null;
                     todo.add(c);
                     web.add(inPage);
                 }
             }
         }
-        return false;
+        return out;
     }
 
     static boolean isSliderLike(N n) {

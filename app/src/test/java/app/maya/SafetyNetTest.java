@@ -300,8 +300,10 @@ public class SafetyNetTest {
         assertTrue("a button with no name asks before NAV or ordinary lets it go",
                 src.contains("if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard("));
         assertTrue("OK, Next or Submit asks while words wait", src.contains("ApprovalRules.vagueGo(labels)")
-                && src.contains("&& !ScreenDecision.shopNav(ctl, scr) && wordsWait();")
+                && src.contains("&& !ScreenDecision.addressStep(ctl, scr) && wordsWait();")
                 && src.contains("if (vague && kind == ApprovalRules.Kind.OTHER) {"));
+        String gate = src.substring(src.indexOf("private String mayaGate("), src.indexOf("private ScreenDecision.Screen screenFor("));
+        assertFalse("every tap card in the gate checks for other filled boxes", gate.contains("composerCardDraft("));
         assertTrue("ordinary GO continues to old net",
                 src.contains("return null; // ordinary: ask list, floor, risky words still run"));
         assertTrue("approved card is not asked twice", src.contains("return r == null ? \"\" : r;"));

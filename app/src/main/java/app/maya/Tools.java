@@ -2998,6 +2998,19 @@ final class Tools {
     }
 
     /**
+     * Draft for a tap's card. A button with no name, or just "OK", may send any filled box on the screen, so its
+     * card quotes the composer only when that is the one filled box ({@link SafetyNet#unclearDraft}).
+     */
+    private String pressDraft(ScreenDecision.Screen scr, AccessibilityNodeInfo target, AccessibilityNodeInfo hit,
+                              List<String> labels, boolean enter) {
+        String draft = composerCardDraft(scr, target);
+        if (enter || !(ApprovalRules.vagueGo(labels) || ScreenWalk.namelessPress(new A11yN(target),
+                hit == null || hit == target ? null : new A11yN(hit)))) return draft;
+        return SafetyNet.unclearDraft(draft, ScreenWalk.filledBoxes(wrapWindows(windows()),
+                System.nanoTime() + ScreenDecision.READ_BUDGET_NS, 2));
+    }
+
+    /**
      * Visible typed words, never the hint. Chrome web textareas often keep isShowingHintText after
      * a paste while getText already holds the body: only drop the text when it equals the hint.
      */
@@ -4424,7 +4437,7 @@ final class Tools {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
-            final String postDraft = composerCardDraft(scr, target);
+            final String postDraft = pressDraft(scr, target, hit, labels, enter);
             MayaCards.next(MayaCards.Action.PUBLIC_POST);
             String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     in -> postCard(false, l, in, postDraft), null, false, false, true);
@@ -4467,7 +4480,7 @@ final class Tools {
         if (chat == SafetyNet.ChatAsk.ONCE) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), composerCardDraft(scr, target));
+            return chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter));
         }
         // 4. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
         SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
@@ -4480,7 +4493,7 @@ final class Tools {
                 final String l = label;
                 MayaCards.next(MayaCards.of(k, ch));
                 final String keptDraft = k == ApprovalRules.Kind.PUBLIC_POST
-                        ? composerCardDraft(scr, target) : null;
+                        ? pressDraft(scr, target, hit, labels, enter) : null;
                 String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                         k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, keptDraft) : in -> tapCard(l, in),
                         k == ApprovalRules.Kind.PUBLIC_POST ? null : keptDraft, false, false, true);
@@ -4492,7 +4505,7 @@ final class Tools {
         boolean nameless = !enter && !SafetyNet.mayaApp(pkg) && namelessMaySend(target, hit);
         // "OK", "Next" or "Submit" doesn't say either that it sends what is written
         boolean vague = !enter && !nameless && !SafetyNet.mayaApp(pkg) && ApprovalRules.vagueGo(labels)
-                && !ScreenDecision.shopNav(ctl, scr) && wordsWait();
+                && !ScreenDecision.addressStep(ctl, scr) && wordsWait();
         if (payOut == ScreenDecision.Outcome.NAV && !nameless && !vague) return null;
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
@@ -4500,10 +4513,10 @@ final class Tools {
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
                 target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
-        if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, composerCardDraft(scr, target));
+        if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, pressDraft(scr, target, hit, labels, enter));
         if (vague && kind == ApprovalRules.Kind.OTHER) {
             String label = Guard.buttonLabel(target);
-            return namelessCard(label == null ? labels.get(0) : label, composerCardDraft(scr, target));
+            return namelessCard(label == null ? labels.get(0) : label, pressDraft(scr, target, hit, labels, enter));
         }
         // Enter in a filled box that nothing names as something else may send a chat message: it asks
         if (enter && kind == ApprovalRules.Kind.OTHER && !lookingUp && !SafetyNet.mayaApp(pkg)
@@ -4517,7 +4530,7 @@ final class Tools {
         if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), composerCardDraft(scr, target));
+            return chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter));
         }
         ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
         if (step == ApprovalRules.Step.ASK) {
@@ -4537,8 +4550,9 @@ final class Tools {
             final String l = label;
             MayaCards.next(MayaCards.of(kind, ch));
             final String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST
-                    ? composerCardDraft(scr, target)
-                    : (kind != ApprovalRules.Kind.UNKNOWN ? null : !enter ? focusedDraft()
+                    ? pressDraft(scr, target, hit, labels, enter)
+                    : (kind != ApprovalRules.Kind.UNKNOWN ? null : !enter
+                    ? (nameless || vague ? pressDraft(scr, target, hit, labels, false) : focusedDraft())
                     : SafetyNet.secretBox(descOf(target), viewId, hintOf(target),
                     ScreenWalk.inputTypeName(target.getInputType())) ? null : fieldText(target));
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
@@ -4812,13 +4826,8 @@ final class Tools {
     /** Nothing says what this press does, and there are words on the screen that it could send or post. */
     private boolean namelessMaySend(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
         A11yN t = new A11yN(target), h = hit == null || hit == target ? null : new A11yN(hit);
-        if (!ScreenWalk.namelessPress(t, h)) return false;
-        AccessibilityNodeInfo pressed = h == null ? target : hit;
-        if (!inWeb(pressed) && (ApprovalRules.harmlessId(pressed.getViewIdResourceName())
-                || (h != null && ScreenWalk.nameless(t) && ApprovalRules.harmlessId(target.getViewIdResourceName())))) {
-            return false;
-        }
-        return wordsWait();
+        // (whatever its id says: "photo" or "close" may still post)
+        return ScreenWalk.namelessPress(t, h) && wordsWait();
     }
 
     private boolean wordsWait() {

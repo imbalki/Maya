@@ -216,10 +216,10 @@ public class Q1SafetyTest {
         ScreenWalk.Tree row = press("Asha", "", 0, 0, W, 200);
         assertTrue("a nameless button lying on a named row", ScreenWalk.namelessPress(row, press("", "", 900, 50, 990, 140)));
         assertFalse("the row's own picture", ScreenWalk.namelessPress(row, ScreenWalk.Tree.group(10, 10, 90, 90)));
-        assertTrue(ApprovalRules.harmlessId("com.x:id/btn_back"));
-        assertTrue(ApprovalRules.harmlessId("com.x:id/emoji"));
-        for (String id : new String[]{"", null, "com.x:id/fab", "com.x:id/compose_send", "com.x:id/post_image", "com.x:id/menu_submit"}) {
-            assertFalse(String.valueOf(id), ApprovalRules.harmlessId(id));
+        // review of 735fa08: "photo" beside a filled note may post it, so an id is no name
+        for (String id : new String[]{"com.notes:id/photo", "com.x:id/btn_back", "com.x:id/emoji", "com.x:id/fab"}) {
+            assertTrue(id, ScreenWalk.namelessPress(new ScreenWalk.Tree("", "", "", id, "", "", "android.widget.ImageButton",
+                    900, 50, 990, 140, true, false, false, true, false), null));
         }
     }
 
@@ -269,22 +269,56 @@ public class Q1SafetyTest {
         for (String s : new String[]{null, "", "Back", "Cancel", "Search", "Add photo", "Save", "Done today", "Share location", "Settings"}) {
             assertFalse(String.valueOf(s), ApprovalRules.vagueGo(s));
         }
-        // the address step of a shop goes on; an id that says "close" or "checkout" on an ordinary page is no pass
+        // only a checkout's address step goes on; an id is no pass, on an ordinary page or in a shop
         ScreenDecision.Control next = ScreenDecision.control("Next", "", "button", false, false, false);
         ScreenDecision.Control ok = ScreenDecision.control("OK", "com.x:id/close_checkout", "button", false, false, false);
-        assertFalse(ScreenDecision.shopNav(next, place(ScreenDecision.Place.ORDINARY)));
-        assertEquals(ScreenDecision.Outcome.NAV, ScreenDecision.decide(ok, place(ScreenDecision.Place.ORDINARY)));
-        assertFalse(ScreenDecision.shopNav(ok, place(ScreenDecision.Place.ORDINARY)));
-        assertFalse(ScreenDecision.shopNav(ok, null));
-        assertTrue(ScreenDecision.shopNav(ScreenDecision.control("Save address", "", "button", false, false, false),
-                place(ScreenDecision.Place.SHOP)));
+        ScreenDecision.Control navNext = ScreenDecision.control("Next", "nav_next", "button", false, false, false);
+        assertEquals(ScreenDecision.Outcome.NAV, ScreenDecision.decide(ok, place(ScreenDecision.Place.ORDINARY, false, false, false)));
+        assertEquals("a shop's review page", ScreenDecision.Outcome.NAV,
+                ScreenDecision.decide(navNext, place(ScreenDecision.Place.SHOP, false, false, false)));
+        for (ScreenDecision.Place p : ScreenDecision.Place.values()) {
+            for (ScreenDecision.Control c : new ScreenDecision.Control[]{next, ok, navNext}) {
+                assertFalse(p + " " + c.words, ScreenDecision.addressStep(c, place(p, false, false, false)));
+            }
+        }
+        assertFalse(ScreenDecision.addressStep(next, null));
+        assertTrue("the address step", ScreenDecision.addressStep(next, place(ScreenDecision.Place.PAYING, true, false, false)));
+        assertFalse("OK is not one of its words", ScreenDecision.addressStep(ok, place(ScreenDecision.Place.PAYING, true, false, false)));
+        assertFalse("a shop page that only mentions an address",
+                ScreenDecision.addressStep(navNext, place(ScreenDecision.Place.SHOP, true, false, false)));
+        assertFalse("a message is written there too",
+                ScreenDecision.addressStep(next, place(ScreenDecision.Place.PAYING, true, true, false)));
+        assertFalse("not read to the end",
+                ScreenDecision.addressStep(next, place(ScreenDecision.Place.PAYING, true, false, true)));
     }
 
-    private static ScreenDecision.Screen place(ScreenDecision.Place p) {
-        return new ScreenDecision.Screen("Page", "", "", "", false, true, false, false, false, false,
-                false, false, p, false, false, true, false,
-                false, false, false, false, false, false, false, false,
+    private static ScreenDecision.Screen place(ScreenDecision.Place p, boolean address, boolean message, boolean cut) {
+        return new ScreenDecision.Screen("Page", "", "", "", false, true, false, false, address, false,
+                cut, false, p, false, false, true, false,
+                false, false, message, false, false, false, false, false,
                 "", false, false, false);
+    }
+
+    /** Review of 735fa08: a note in one form, a link in the other; the button with no name sends the link. */
+    @Test
+    public void theCardQuotesABoxOnlyWhenItIsTheOneFilledBox() {
+        long soon = System.nanoTime() + 60_000_000_000L;
+        ScreenWalk.Tree note = ScreenWalk.Tree.edit("my note", "", "Message", "textMultiLine", 40, 300, 1040, 500);
+        ScreenWalk.Tree link = ScreenWalk.Tree.edit("https://a.example", "", "Link", "uri", 40, 900, 1040, 980);
+        ScreenWalk.Tree page = ScreenWalk.Tree.group(0, 0, W, H, ScreenWalk.Tree.group(0, 250, W, 520, note));
+        List<ScreenWalk.Win> one = Collections.singletonList(win(page, "com.x"));
+        assertEquals("my note", SafetyNet.unclearDraft("my note", ScreenWalk.filledBoxes(one, soon, 2)));
+        page.add(ScreenWalk.Tree.group(0, 850, W, 1100, link, press("", "", 900, 1000, 1000, 1090)));
+        List<ScreenWalk.Win> two = Collections.singletonList(win(page, "com.x"));
+        assertEquals(2, ScreenWalk.filledBoxes(two, soon, 2).size());
+        assertEquals(SafetyNet.WebDraft.CANNOT_TELL, SafetyNet.unclearDraft("my note", ScreenWalk.filledBoxes(two, soon, 2)));
+        assertEquals("not read to the end", SafetyNet.WebDraft.CANNOT_TELL,
+                SafetyNet.unclearDraft("my note", ScreenWalk.filledBoxes(two, System.nanoTime() - 1, 2)));
+        assertEquals("the one filled box is another one", SafetyNet.WebDraft.CANNOT_TELL,
+                SafetyNet.unclearDraft("my note", Collections.singletonList("https://a.example")));
+        assertEquals("line breaks are no difference", "a\nb", SafetyNet.unclearDraft("a\nb", Collections.singletonList("a b")));
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ,
+                SafetyNet.unclearDraft(SafetyNet.WebDraft.CANNOT_READ, Collections.singletonList("1234")));
     }
 
     @Test
@@ -296,7 +330,13 @@ public class Q1SafetyTest {
         assertFalse(SafetyNet.namelessDraft(none, false, 1, "hello test").countsAsTyped());
         assertFalse(SafetyNet.namelessDraft(none, true, 0, "").countsAsTyped());
         SafetyNet.WebDraft own = SafetyNet.WebDraft.pick(1, "mine", false, false, "", "", "", "", false);
-        assertEquals("mine", SafetyNet.namelessDraft(own, true, 2, "").quotedOnCard());
+        assertTrue("its own box may not be the one it sends", SafetyNet.namelessDraft(own, true, 2, "").unknown);
+        assertEquals("theirs", SafetyNet.namelessDraft(own, true, 1, "theirs").quotedOnCard());
+        assertEquals("mine", SafetyNet.namelessDraft(own, false, 2, "").quotedOnCard());
+        SafetyNet.WebDraft mail = SafetyNet.WebDraft.pick(1, "mine", false, false, "", "a@example", "Hi", "mine", true);
+        SafetyNet.WebDraft other = SafetyNet.namelessDraft(mail, true, 3, "");
+        assertEquals("no receiver from another form", "", other.to);
+        assertEquals(SafetyNet.WebDraft.CANNOT_TELL, other.cardSentence());
     }
 
     @Test

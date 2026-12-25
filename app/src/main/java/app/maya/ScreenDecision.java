@@ -1618,11 +1618,13 @@ final class ScreenDecision {
     }
 
     /**
-     * A step that {@link #decide} lets go on a real shop or checkout screen (its address step). Elsewhere a button
-     * called "OK" isn't navigation just because its id says "close" or "checkout".
+     * The one place where "Next" or "Continue" may go on with words written on the screen: a checkout's address step,
+     * read to the end, with no message box on it. The button's own words decide, never its id: a shop's review page
+     * has "Next" buttons too.
      */
-    static boolean shopNav(Control c, Screen s) {
-        return s != null && (s.place == Place.SHOP || s.place == Place.PAYING) && decide(c, s) == Outcome.NAV;
+    static boolean addressStep(Control c, Screen s) {
+        return s != null && s.readable && !s.cutShort && !s.hasMessageBox && !s.composerSend
+                && addressStepAllowed(c, s);
     }
 
     /**
