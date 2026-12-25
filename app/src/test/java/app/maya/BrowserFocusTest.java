@@ -90,13 +90,13 @@ public class BrowserFocusTest {
         assertTrue("search is never a composer", js.contains("isSearchField"));
         assertTrue("mail keeps subject and body", js.contains("isSubjectField"));
         assertTrue("one strong composer takes mail fields from the page",
-                js.contains("function strongComposerCount") && js.contains("takeMail"));
-        assertTrue("To follows takeMail",
-                js.contains("if (takeMail && val) to = to ? to + ',' + val : val;"));
-        assertTrue("subject follows takeMail",
-                js.contains("if (takeMail && val) subject = val;"));
-        assertTrue("body follows takeMail",
-                js.contains("if (strong && takeMail && val &&"));
+                js.contains("function strongComposerCount") && js.contains("if (!ownsPage && !mf.inRoot) continue;"));
+        assertTrue("To follows the page or root rule",
+                js.contains("mailFields.push({kind: 'to', val: val, inRoot: inRoot})"));
+        assertTrue("subject follows the page or root rule",
+                js.contains("mailFields.push({kind: 'subject', val: val, inRoot: inRoot})"));
+        assertTrue("body follows the page or root rule",
+                js.contains("mailFields.push({kind: 'body', val: val, inRoot: inRoot})"));
         assertFalse("draft is the full normalised text",
                 js.contains("draft = clean(filled[0].val, 300)") || js.contains("draft = clean(val, 300)"));
         assertFalse("focused text is the full normalised text",

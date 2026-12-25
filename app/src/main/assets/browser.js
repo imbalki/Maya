@@ -909,15 +909,14 @@
   // button, number, tel, url, password, hidden and date/time inputs never are. An unnamed text
   // input is one only when it is the only text field and the root has a send-like control, or
   // when that field sits beside an unlabelled icon (cannot tell: ask). Named wins unnamed in
-  // the same area. Search is never a composer. Mail keeps to, subject and body. One strong
-  // composer on the page owns every mail field on the page; more than one keeps only the
-  // fields in this control's form or area.
+  // the same area. Search is never a composer. Mail keeps to, subject and body. The mail fields
+  // of the whole page belong to this control only when its own composer is a multi-line one and
+  // the only strong composer on the page; else only the fields in its form or area count.
   function messageFacts(el) {
     var root = composerRoot(el);
-    var pageWide = strongComposerCount() === 1;
     var er = el.getBoundingClientRect();
     var inputs = document.querySelectorAll('input,textarea,[contenteditable=true]');
-    var found = [];
+    var found = [], mailFields = [];
     var to = '', subject = '', body = '';
     var active = document.activeElement;
     for (var i = 0; i < inputs.length; i++) {
@@ -928,13 +927,12 @@
       if (isSearchField(n)) continue;
       var val = fieldValue(n);
       var inRoot = within(n, root);
-      var takeMail = pageWide || inRoot;
       if (isRecipientField(n, blob)) {
-        if (takeMail && val) to = to ? to + ',' + val : val;
+        if (val) mailFields.push({kind: 'to', val: val, inRoot: inRoot});
         continue;
       }
       if (isSubjectField(blob)) {
-        if (takeMail && val) subject = val;
+        if (val) mailFields.push({kind: 'subject', val: val, inRoot: inRoot});
         continue;
       }
       if (isNeverComposer(n)) continue;
@@ -943,7 +941,9 @@
       var strong = isStrongComposer(n, blob);
       if (strong || inRoot || row) {
         found.push({n: n, val: val, named: strong, inRoot: inRoot, row: row, strong: strong});
-        if (strong && takeMail && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) body = val;
+        if (strong && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) {
+          mailFields.push({kind: 'body', val: val, inRoot: inRoot});
+        }
       }
     }
     function select(pred) {
@@ -976,6 +976,15 @@
       count = 1; chosen = pick[0]; draft = '';
     } else {
       count = pick.length; draft = '';
+    }
+    var ownsPage = !!(chosen && chosen.strong && strongComposerCount() === 1
+      && ((chosen.n.tagName || '').toUpperCase() === 'TEXTAREA' || chosen.n.isContentEditable));
+    for (var m = 0; m < mailFields.length; m++) {
+      var mf = mailFields[m];
+      if (!ownsPage && !mf.inRoot) continue;
+      if (mf.kind === 'to') to = to ? to + ',' + mf.val : mf.val;
+      else if (mf.kind === 'subject') subject = mf.val;
+      else body = mf.val;
     }
     if (chosen && !body) body = chosen.val || '';
     var focusedIsComposer = false;

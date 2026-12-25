@@ -260,13 +260,14 @@ public class BrowserEnterTest {
         assertTrue(facts >= 0);
         String body = js.substring(facts);
         int inRootAt = body.indexOf("var inRoot = within(n, root);");
-        int takeAt = body.indexOf("var takeMail = pageWide || inRoot;");
+        int ownsAt = body.indexOf("var ownsPage = !!(chosen && chosen.strong && strongComposerCount() === 1");
         int toAt = body.indexOf("if (isRecipientField");
         assertTrue("inRoot is known before To/Cc are collected", inRootAt >= 0 && toAt > inRootAt);
-        assertTrue("takeMail is known before To/Cc are collected", takeAt >= 0 && toAt > takeAt);
-        assertTrue(body.contains("if (takeMail && val) to = to ? to + ',' + val : val;"));
-        assertTrue(body.contains("if (takeMail && val) subject = val;"));
-        assertTrue(body.contains("if (strong && takeMail && val &&"));
+        int skipAt = body.indexOf("if (!ownsPage && !mf.inRoot) continue;");
+        assertTrue("the composer is chosen before any To, subject or body is used", ownsAt >= 0 && skipAt > ownsAt);
+        assertTrue(body.indexOf("to = to ? to + ',' + mf.val : mf.val;") > skipAt);
+        assertTrue(body.indexOf("subject = mf.val;") > skipAt);
+        assertTrue(body.indexOf("else body = mf.val;") > skipAt);
         assertTrue(js.contains("function strongComposerCount"));
         assertTrue(js.contains("focusedMultiline"));
         assertTrue(js.contains("focusedMailField"));
@@ -377,11 +378,32 @@ public class BrowserEnterTest {
         SafetyNet.WebDraft chat = draftFromChrome(chatJson);
         assertTrue("one-line Type a message with a filled e-mail field", SafetyNet.enterIsMessage(chat));
         assertEquals("hi there", chat.quotedOnCard());
+        assertEquals("a newsletter address is not the receiver", "", chat.to);
+        for (boolean mailOnPage : new boolean[]{false, true}) {
+            assertTrue("asks as BrowserTools calls it, mail " + mailOnPage, SafetyNet.ChatAsk.NONE
+                    != SafetyNet.webEnterAsk(false, mailOnPage, false, SafetyNet.enterIsMessage(chat)));
+        }
         String mailJson = chromeJson("mail-textarea.field.body");
         SafetyNet.WebDraft mail = draftFromChrome(mailJson);
         assertFalse("textarea of a mail", SafetyNet.enterIsMessage(mail));
         assertTrue(mail.mail);
         assertTrue(mail.quotedOnCard().contains("Please call me"));
+        assertEquals("Enter in a mail adds a line", SafetyNet.ChatAsk.NONE,
+                SafetyNet.webEnterAsk(false, true, false, SafetyNet.enterIsMessage(mail)));
+        assertTrue(browserTools().contains(
+                "SafetyNet.webEnterAsk(searchEnter, mailEnter, sendLikeEnter, typedEnter)"));
+    }
+
+    @Test
+    public void aChatBoxBesideAMailNeverShowsTheMailsReceiverOrText() throws Exception {
+        SafetyNet.WebDraft chat = draftFromChrome(chromeJson("mail-beside-chat.target.chat"));
+        assertEquals("chat A", chat.quotedOnCard());
+        assertEquals("", chat.to);
+        assertFalse(chat.mail);
+        SafetyNet.WebDraft mail = draftFromChrome(chromeJson("mail-beside-chat.target.mail"));
+        assertEquals("b@example.com", mail.to);
+        assertEquals("Plan\nmail B", mail.quotedOnCard());
+        assertTrue(SafetyNet.enterIsMessage(draftFromChrome(chromeJson("mail-beside-chat.field.chat"))));
     }
 
     @Test

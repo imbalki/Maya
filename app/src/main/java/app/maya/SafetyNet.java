@@ -317,6 +317,14 @@ final class SafetyNet {
         return WebDraft.pick(1, scr.composerText, false, false, "", "", "", "", false);
     }
 
+    /**
+     * The card for Enter on a web page. typed is {@link #enterIsMessage}: it is already false where Enter in a
+     * mail only adds a line, so a mail field on the page never silences Enter in a one-line message box.
+     */
+    static ChatAsk webEnterAsk(boolean search, boolean mail, boolean sendLike, boolean typed) {
+        return chatAsk(false, search, mail, mail && !typed, sendLike, true, false, typed);
+    }
+
     /** Enter is a message only when the focused field is the composer (or one of the equal ones). */
     static boolean enterIsMessage(WebDraft web) {
         return web != null && web.enterIsMessage();

@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Mail and chat</title>
+<style>
+html,body { margin:0; font-family:sans-serif; }
+.row { padding:8px; }
+.gap { height:400px; }
+</style></head>
+<body>
+<div class="row"><input name="to" value="b@example.com" aria-label="To"></div>
+<div class="row"><input name="subject" value="Plan" aria-label="Subject"></div>
+<div class="row"><textarea placeholder="Message">mail B</textarea></div>
+<div class="row"><button type="button" data-maya-target="mail">Send</button></div>
+<div class="gap"></div>
+<div class="row"><input type="text" value="chat A" data-maya-field="chat"><button type="button" data-maya-target="chat" data-maya-control>Send</button></div>
+</body></html>

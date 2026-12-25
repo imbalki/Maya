@@ -413,8 +413,7 @@ final class BrowserTools {
         boolean typedEnter = SafetyNet.enterIsMessage(webEnter);
         boolean mailEnter = webEnter.mail || !(read0.to == null || read0.to.isEmpty());
         SafetyNet.ChatAsk chatEnter = kept != null ? SafetyNet.ChatAsk.NONE
-                : SafetyNet.chatAsk(false, searchEnter, mailEnter, mailEnter, sendLikeEnter, true,
-                false, typedEnter);
+                : SafetyNet.webEnterAsk(searchEnter, mailEnter, sendLikeEnter, typedEnter);
         if (chatEnter != SafetyNet.ChatAsk.NONE) {
             MayaCards.Action action = chatEnter == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
                     : MayaCards.Action.MESSAGE;
