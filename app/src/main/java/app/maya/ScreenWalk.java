@@ -145,15 +145,32 @@ final class ScreenWalk {
         }
         N p = target.parent();
         while (p != null) {
-            int a = Math.max(0, p.r() - p.l()) * Math.max(0, p.b() - p.t());
-            boolean whole = a >= (winA * 9) / 10;
-            if (!p.scrollable() && !whole) {
+            if (!pageLikeContainer(p, winA)) {
                 String extra = wordsBeyond(p, skip);
                 if (!extra.isEmpty()) return extra;
             }
             p = p.parent();
         }
         return "";
+    }
+
+    /**
+     * Article, main, a scrolling list, or the whole window: not the control's local around-area.
+     */
+    static boolean pageLikeContainer(N n, int winA) {
+        if (n == null) return true;
+        if (n.scrollable()) return true;
+        int a = Math.max(0, n.r() - n.l()) * Math.max(0, n.b() - n.t());
+        if (a >= (winA * 9) / 10) return true;
+        String cls = n.className() == null ? "" : n.className();
+        int dot = cls.lastIndexOf('.');
+        String last = dot >= 0 ? cls.substring(dot + 1) : cls;
+        if ("Article".equalsIgnoreCase(last) || "Main".equalsIgnoreCase(last)
+                || "article".equalsIgnoreCase(last) || "main".equalsIgnoreCase(last)) {
+            return true;
+        }
+        String id = ScreenDecision.idLastSegment(n.viewId());
+        return "article".equalsIgnoreCase(id) || "main".equalsIgnoreCase(id);
     }
 
     private static boolean skipped(List<N> skip, N n) {

@@ -66,6 +66,10 @@ public class BrowserFocusTest {
         assertTrue("unread frames report where they sit", body.contains("unread"));
         assertFalse("selling place is not a second URL list in pageFacts",
                 body.contains("function shopOrPayPage"));
+        assertFalse("around is not the article or main wrapper",
+                body.contains("form,section,article"));
+        assertTrue("around climbs to local UI, never the article",
+                body.contains("aroundRoot") || body.contains("pageLikeAround"));
         assertTrue("input types are recorded", body.contains("edits"));
     }
 

@@ -438,9 +438,69 @@
         truncated = true;
       }
     }
+    function pageLikeAround(n) {
+      if (!n || n === document.body || n === document.documentElement) return true;
+      var tag = (n.tagName || '').toUpperCase();
+      if (tag === 'ARTICLE' || tag === 'MAIN' || tag === 'SECTION' || tag === 'HTML' || tag === 'BODY') return true;
+      var role = (n.getAttribute && n.getAttribute('role') || '').toLowerCase();
+      if (role === 'main' || role === 'article' || role === 'document') return true;
+      try {
+        var r = n.getBoundingClientRect();
+        var ah = window.innerHeight || 0, aw = window.innerWidth || 0;
+        if (ah && aw && r.width * r.height >= (aw * ah * 9) / 10) return true;
+      } catch (e) {}
+      return false;
+    }
+    function aroundSkip(el) {
+      var skip = [el];
+      var p = el.parentElement;
+      if (p) {
+        for (var si = 0; si < p.children.length; si++) {
+          var k = p.children[si];
+          if (k === el) continue;
+          var kr = role(k);
+          if (kr === 'button' || kr === 'link' || k.tagName === 'BUTTON'
+              || (k.tagName === 'A' && k.getAttribute('href'))) skip.push(k);
+        }
+      }
+      return skip;
+    }
+    function extraAround(node, skip) {
+      var parts = [];
+      function skipped(n) {
+        for (var i = 0; i < skip.length; i++) if (skip[i] === n) return true;
+        return false;
+      }
+      function walk(n) {
+        if (!n || skipped(n)) return;
+        if (n.nodeType === 3) { parts.push(n.nodeValue); return; }
+        if (n.nodeType === 11) {
+          for (var s = n.firstChild; s; s = s.nextSibling) walk(s);
+          return;
+        }
+        if (n.nodeType !== 1) return;
+        if (SKIP[n.tagName]) return;
+        if (n.shadowRoot) walk(n.shadowRoot);
+        for (var c = n.firstChild; c; c = c.nextSibling) walk(c);
+      }
+      walk(node);
+      return parts.join(' ').replace(/\s+/g, ' ').trim();
+    }
+    function aroundRoot(el) {
+      if (!el) return null;
+      var form = el.closest && el.closest('form');
+      if (form && form !== document.body && form !== document.documentElement) return form;
+      var skip = aroundSkip(el);
+      for (var n = el.parentElement; n; n = n.parentElement) {
+        if (pageLikeAround(n)) continue;
+        if (extraAround(n, skip)) return n;
+      }
+      return el.parentElement || el;
+    }
     if (el) {
-      var box = el.closest('form,section,article,[role=main]') || el.parentElement || el;
-      var aroundTxt = deepText(box);
+      var box = aroundRoot(el);
+      var aroundTxt = box ? extraAround(box, aroundSkip(el)) : '';
+      if (!aroundTxt && box) aroundTxt = deepText(box);
       if (aroundTxt) {
         if (!addBand(aroundTxt, 'around')) truncated = true;
       }

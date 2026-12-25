@@ -328,6 +328,29 @@ public class BrowserPageFactsTest {
     }
 
     @Test
+    public void articleAndSectionWrappersKeepPaymentProseOutOfAround() throws Exception {
+        String article = pageFacts("article-wrap");
+        ScreenDecision.Screen news = BrowserTools.pageFactsToScreen("How UPI works in shops",
+                "https://news.example.com/upi-explainer", "", false, false, article);
+        assertFalse(news.place == ScreenDecision.Place.PAYING);
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Read the full story", "a", "link", false, false, false), news)));
+        String around = aroundText(article);
+        assertFalse("article prose is not around the link: " + around,
+                around.toLowerCase().contains("payment method") || around.contains("850"));
+
+        String section = pageFacts("section-wrap");
+        ScreenDecision.Screen col = BrowserTools.pageFactsToScreen("How UPI works in shops",
+                "https://news.example.com/upi-explainer", "", false, false, section);
+        assertFalse(col.place == ScreenDecision.Place.PAYING);
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Read the full story", "a", "link", false, false, false), col)));
+        String secAround = aroundText(section);
+        assertFalse("section prose is not around the link: " + secAround,
+                secAround.toLowerCase().contains("payment method") || secAround.contains("850"));
+    }
+
+    @Test
     public void closedShadowOnAProductPageStops() throws Exception {
         String json = pageFacts("closed-shadow");
         assertTrue("a closed shadow is reported unread: " + json, BrowserTools.hasUnreadList(json));
@@ -358,6 +381,14 @@ public class BrowserPageFactsTest {
 
     private static boolean hasBand(String json, String band) {
         return json.contains("\"band\":\"" + band + "\"") || json.contains("\"band\": \"" + band + "\"");
+    }
+
+    private static String aroundText(String json) {
+        StringBuilder b = new StringBuilder();
+        for (ScreenDecision.Snippet sn : BrowserTools.snippetsFromFactsJson(json)) {
+            if (sn.band == ScreenDecision.BAND_AROUND) b.append(sn.words).append('\n');
+        }
+        return b.toString();
     }
 
     private static boolean silentOrNav(ScreenDecision.Outcome o) {

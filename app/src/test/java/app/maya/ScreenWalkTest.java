@@ -182,6 +182,24 @@ public class ScreenWalkTest {
     }
 
     @Test
+    public void articleOrMainWrapperIsNotTheAroundArea() {
+        ScreenWalk.Tree link = ScreenWalk.Tree.button("Read more", 40, 1600, 400, 1680);
+        ScreenWalk.Tree prose = ScreenWalk.Tree.text("payment method UPI Total ₹ 850", 40, 200, 1000, 400);
+        ScreenWalk.Tree article = new ScreenWalk.Tree("", "id/article", "", "com.news", "", "Article",
+                0, 80, W, 1700, false, false, false, true, false).add(prose, link);
+        ScreenWalk.Tree root = ScreenWalk.Tree.group(0, 0, W, H, article);
+        String c = ScreenWalk.containerText(new ScreenWalk.Tree(link), W, H);
+        assertFalse("article prose is not around the link: " + c, c.contains("payment method"));
+        assertFalse(c.contains("₹ 850"));
+        assertTrue(ScreenWalk.pageLikeContainer(article, W * H));
+
+        ScreenWalk.Tree local = ScreenWalk.Tree.group(40, 1500, 500, 1700,
+                ScreenWalk.Tree.text("Continue reading", 40, 1500, 400, 1560), link);
+        String around = ScreenWalk.containerText(new ScreenWalk.Tree(link), W, H);
+        assertTrue(around, around.contains("Continue reading"));
+    }
+
+    @Test
     public void keyboardOpenUnnamedComposerStaysAMessage() {
         ScreenWalk.Tree box = ScreenWalk.Tree.edit("hello", "", "", "text", 20, 1000, 880, 1140);
         ScreenWalk.Tree send = ScreenWalk.Tree.button("Send", 900, 1000, 1080, 1140);
