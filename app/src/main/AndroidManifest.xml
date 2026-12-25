@@ -194,6 +194,17 @@
             android:exported="false" />
 
         <activity
+            android:name=".MayaStorageActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaBrowserSettingsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaBrowserLiveActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".MayaActivityActivity"
             android:exported="false" />
         <activity
