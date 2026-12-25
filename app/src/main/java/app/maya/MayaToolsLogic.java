@@ -116,18 +116,6 @@ final class MayaToolsLogic {
         return new ToolCounts(on, total);
     }
 
-    /** Returns valid group keys in display order. */
-    static List<String> visibleGroupKeys(String[][] groups) {
-        List<String> keys = new ArrayList<>();
-        if (groups == null) return keys;
-        for (String[] g : groups) {
-            if (g != null && g.length > 0 && g[0] != null && !g[0].trim().isEmpty()) {
-                keys.add(g[0]);
-            }
-        }
-        return keys;
-    }
-
     static BarKind barKind(ToolCounts counts) {
         if (counts == null || counts.total <= 0 || counts.on <= 0) return BarKind.NONE;
         return counts.on >= counts.total ? BarKind.ALL : BarKind.SOME;
@@ -137,23 +125,6 @@ final class MayaToolsLogic {
         if (known == null || !known) return SummaryKey.UNKNOWN;
         if (counts == null || counts.total <= 0) return SummaryKey.EMPTY;
         return SummaryKey.COUNT;
-    }
-
-    static String toolsSummaryText(ToolCounts counts) {
-        if (counts == null || counts.total <= 0) return "No tools listed";
-        return counts.on + " of " + counts.total + " tools on";
-    }
-
-    static String toolsShortText(ToolCounts counts) {
-        if (counts == null || counts.total <= 0) return "No tools listed";
-        return counts.on + " of " + counts.total + " on";
-    }
-
-    static String toolsSummaryText(Boolean known, ToolCounts counts) {
-        SummaryKey key = toolsSummaryKey(known, counts);
-        if (key == SummaryKey.UNKNOWN) return "Not checked yet";
-        if (key == SummaryKey.EMPTY) return "No tools listed";
-        return toolsSummaryText(counts);
     }
 
     static TileKind tileKindForGroup(String group) {
@@ -186,14 +157,6 @@ final class MayaToolsLogic {
     static GroupNote groupNote(String group, boolean browserAvailable) {
         if ("browser".equals(group) && !browserAvailable) return GroupNote.BROWSER_OFF;
         return GroupNote.NONE;
-    }
-
-    /**
-     * Never offer Buddy's "Show codes in SMS" switch on Maya's screen because allowing
-     * one-time codes and PINs in SMS would weaken safety rules.
-     */
-    static boolean shouldOfferSmsCodes() {
-        return false;
     }
 
     /** Locked tools ("confirm", "ask") may never be turned off. */
@@ -264,6 +227,7 @@ final class MayaToolsLogic {
         OFF_MANY,
         ON_UNKNOWN,
         ON_NONE,
+        ON_CHECK_FAILED,
         ON_ONE,
         ON_MANY
     }
@@ -280,8 +244,34 @@ final class MayaToolsLogic {
         }
     }
 
-    static final String IMPORT_ERROR_FIXED =
-            "Could not read that list. Check that it is JSON like {\"mcpServers\": {...}}.";
+    static int importErrorRes(Throwable ignoredError) {
+        // Never includes anything from the pasted text or the exception message.
+        return R.string.maya_conn_import_failed;
+    }
+
+    /** Safe plain name list for import messages (names only, joined for display). */
+    static String joinNames(List<String> names) {
+        if (names == null || names.isEmpty()) return "";
+        StringBuilder b = new StringBuilder();
+        for (String n : names) {
+            if (n == null || n.trim().isEmpty()) continue;
+            if (b.length() > 0) b.append(", ");
+            b.append(n.trim());
+        }
+        return b.toString();
+    }
+
+    /** Result of one import: names only, never addresses, keys or exception text. */
+    static final class ImportReport {
+        final List<String> added = new ArrayList<>();
+        final List<String> notAdded = new ArrayList<>();
+        int skipped = 0;
+        boolean restoreFailed = false;
+
+        boolean isPartial() {
+            return !notAdded.isEmpty();
+        }
+    }
 
     private static final Pattern SECRET_PARAM = Pattern.compile(
             "(?i)([?&;])(api[_-]?key|apikey|key|token|access[_-]?token|auth|secret|password|passwd|pwd|sig|signature|x-api-key)=([^&#;\\s]*)");
@@ -436,15 +426,6 @@ final class MayaToolsLogic {
         return !hasSensitiveUrlPart(url) && !safeHost(url).isEmpty();
     }
 
-    /** Safe to export a list of server URLs only when none of them might hold a key or token. */
-    static boolean canExportUrlsSafely(List<String> urls) {
-        if (urls == null || urls.isEmpty()) return false;
-        for (String u : urls) {
-            if (u == null || u.trim().isEmpty() || hasSensitiveUrlPart(u)) return false;
-        }
-        return true;
-    }
-
     /**
      * Fixed safe message shown for any failed server list import.
      * Never includes anything from the pasted text or from the exception message.
@@ -505,11 +486,6 @@ final class MayaToolsLogic {
         return enabled ? AccessibilityState.ON : AccessibilityState.OFF;
     }
 
-    static String accessibilityText(AccessibilityState state) {
-        if (state == null || state == AccessibilityState.UNKNOWN) return "Not checked yet";
-        return state == AccessibilityState.ON ? "On" : "Off";
-    }
-
     static GitHubState githubState(Boolean linuxInstalled, String stepName, String login) {
         if (linuxInstalled == null) return GitHubState.UNKNOWN;
         if (!linuxInstalled) return GitHubState.NEEDS_WORKSPACE;
@@ -529,21 +505,6 @@ final class MayaToolsLogic {
         return GitHubActionKey.OPEN;
     }
 
-    static String githubSummary(GitHubState state, String login) {
-        if (state == null) return "Not checked yet";
-        switch (state) {
-            case NEEDS_WORKSPACE: return "Needs Maya's workspace";
-            case SIGNING_IN: return "Signing in…";
-            case ERROR: return "Sign-in didn't finish";
-            case NOT_CONNECTED: return "Not connected";
-            case CONNECTED: {
-                String clean = sanitizeHandle(login);
-                return clean.isEmpty() ? "Connected" : "Connected as @" + clean;
-            }
-            default: return "Checking…";
-        }
-    }
-
     static String sanitizeHandle(String login) {
         if (login == null) return "";
         String t = login.trim();
@@ -559,7 +520,8 @@ final class MayaToolsLogic {
     }
 
     static ServerSubtitleSpec serverSubtitleSpec(String url, boolean on, int toolCount,
-                                                   boolean checking, String hiddenFallback) {
+                                                   boolean checking, boolean checkFailed,
+                                                   String hiddenFallback) {
         String host = safeHostLabel(url, hiddenFallback);
         ServerState st = serverState(on, toolCount, checking);
         switch (st) {
@@ -572,31 +534,14 @@ final class MayaToolsLogic {
             case ON_UNKNOWN_TOOLS:
                 return new ServerSubtitleSpec(host, ServerSubtitleKey.ON_UNKNOWN, toolCount);
             case ON_NO_TOOLS:
-                return new ServerSubtitleSpec(host, ServerSubtitleKey.ON_NONE, 0);
+                return checkFailed
+                        ? new ServerSubtitleSpec(host, ServerSubtitleKey.ON_CHECK_FAILED, 0)
+                        : new ServerSubtitleSpec(host, ServerSubtitleKey.ON_NONE, 0);
             default:
                 return toolCount == 1
                         ? new ServerSubtitleSpec(host, ServerSubtitleKey.ON_ONE, 1)
                         : new ServerSubtitleSpec(host, ServerSubtitleKey.ON_MANY, toolCount);
         }
-    }
-
-    static String serverSubtitle(String url, boolean on, int toolCount, boolean checking) {
-        ServerSubtitleSpec spec = serverSubtitleSpec(url, on, toolCount, checking, "Saved address");
-        switch (spec.key) {
-            case CHECKING: return spec.host + " · Checking tools…";
-            case OFF_ONE: return spec.host + " · Off · 1 tool";
-            case OFF_MANY: return spec.host + " · Off · " + spec.toolCount + " tools";
-            case OFF_NONE: return spec.host + " · Off · No tools listed";
-            case ON_UNKNOWN: return spec.host + " · On · Tools not checked yet";
-            case ON_NONE: return spec.host + " · On · No tools found yet";
-            case ON_ONE: return spec.host + " · On · 1 tool";
-            default: return spec.host + " · On · " + spec.toolCount + " tools";
-        }
-    }
-
-    static String serverTalkBack(String id, String url, boolean on, int toolCount, boolean checking) {
-        String name = (id == null || id.trim().isEmpty()) ? "Server" : id.trim();
-        return name + ", " + serverSubtitle(url, on, toolCount, checking);
     }
 
     /** Every Connected row is backed by a real screen or Android settings intent (no dead rows). */
@@ -640,6 +585,7 @@ final class MayaToolsLogic {
     interface ServerStore {
         Object find(String id);
         boolean isFree(String id);
+        boolean editChangesUrlOrKey(String id, Object expectedInstance, String url, String newKey);
         void saveToggle(String id, Object expectedInstance, boolean on) throws Exception;
         void saveTools(String id, Object expectedInstance, Object tools) throws Exception;
         void saveEdit(String id, Object expectedInstance, String url, Object tools, String newKey) throws Exception;
@@ -656,6 +602,7 @@ final class MayaToolsLogic {
         private final Executor queue;
         private final Map<String, Integer> versions = new HashMap<>();
         private final Set<String> testing = new HashSet<>();
+        private final Set<String> checkFailed = new HashSet<>();
 
         ServerCoordinator() {
             this(Executors.newSingleThreadExecutor(r -> {
@@ -694,11 +641,22 @@ final class MayaToolsLogic {
             return !testing.isEmpty();
         }
 
+        /** Remembers a failed tool check so the row says so instead of "No tools found yet". */
+        synchronized void markCheckFailed(String id, boolean failed) {
+            if (id == null) return;
+            if (failed) checkFailed.add(id);
+            else checkFailed.remove(id);
+        }
+
+        synchronized boolean isCheckFailed(String id) {
+            return id != null && checkFailed.contains(id);
+        }
+
         void submit(Runnable task) {
             queue.execute(task);
         }
 
-        /** Runs a switch toggle in FIFO queue order; drops only if the server was removed. */
+        /** Runs a switch toggle in FIFO order. A toggle is not a conflicting change: tests/imports keep going. */
         void toggle(ServerStore store, String id, Object expectedInstance, boolean on,
                     Callback<ServerOpResult> callback) {
             queue.execute(() -> {
@@ -709,7 +667,6 @@ final class MayaToolsLogic {
                 } else {
                     try {
                         store.saveToggle(id, expectedInstance, on);
-                        bumpVersion(id);
                         res = new ServerOpResult(ServerOpStatus.OK, id, -1, null);
                     } catch (Exception e) {
                         String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -720,7 +677,7 @@ final class MayaToolsLogic {
             });
         }
 
-        /** Commits discovered tools only if the server still exists at startVersion. */
+        /** Commits discovered tools only if the server still exists at startVersion. A tools-only result never conflicts. */
         void commitTools(ServerStore store, String id, Object expectedInstance, int startVersion,
                          Object tools, int toolCount, String secretKey, String rawUrl,
                          Callback<ServerOpResult> callback) {
@@ -732,7 +689,6 @@ final class MayaToolsLogic {
                 } else {
                     try {
                         store.saveTools(id, expectedInstance, tools);
-                        bumpVersion(id);
                         res = new ServerOpResult(ServerOpStatus.OK, id, toolCount, null);
                     } catch (Exception e) {
                         String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -755,8 +711,9 @@ final class MayaToolsLogic {
                     res = new ServerOpResult(ServerOpStatus.DROPPED_STALE, id, -1, null);
                 } else {
                     try {
+                        boolean conflicts = store.editChangesUrlOrKey(id, expectedInstance, url, newKey);
                         store.saveEdit(id, expectedInstance, url, tools, newKey);
-                        bumpVersion(id);
+                        if (conflicts) bumpVersion(id);
                         res = new ServerOpResult(ServerOpStatus.OK, id, toolCount, null);
                     } catch (Exception e) {
                         String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -804,6 +761,7 @@ final class MayaToolsLogic {
                         store.remove(id, expectedInstance);
                         bumpVersion(id);
                         markTesting(id, false);
+                        markCheckFailed(id, false);
                         res = new ServerOpResult(ServerOpStatus.OK, id, -1, null);
                     } catch (Exception e) {
                         String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -819,6 +777,7 @@ final class MayaToolsLogic {
             Map<String, Integer> started = new HashMap<>();
             if (addedIds == null) return started;
             for (String id : addedIds) {
+                markCheckFailed(id, false);
                 started.put(id, bumpVersion(id));
             }
             return started;
@@ -956,20 +915,6 @@ final class MayaToolsLogic {
         return state == SkillsScreenState.EMPTY || state == SkillsScreenState.LIST;
     }
 
-    static String skillCountText(int count) {
-        if (count <= 0) return "No skills yet";
-        if (count == 1) return "1 skill";
-        return count + " skills";
-    }
-
-    static String skillOriginText(SkillOrigin origin) {
-        return origin == SkillOrigin.BUILT_IN ? "Built into Maya" : "In Maya's workspace";
-    }
-
-    static String skillAvailabilityText(SkillAvailability availability) {
-        return availability == SkillAvailability.ALWAYS_READY ? "Always ready" : "Ready";
-    }
-
     static SkillRowSpec skillRowSpec(String rawName, String rawDescription,
                                      String ownName, String fallbackName, String emptyDesc) {
         String safeName = safeSkillName(rawName, fallbackName);
@@ -982,12 +927,6 @@ final class MayaToolsLogic {
                 skillAvailability(rawName, ownName),
                 skillOrigin(rawName, ownName),
                 canRemoveSkill(rawName, ownName));
-    }
-
-    static String skillSubtitle(String description, String name, String ownName) {
-        SkillRowSpec spec = skillRowSpec(name, description, ownName, "Skill", "No description saved");
-        return spec.description + " · " + skillAvailabilityText(spec.availability)
-                + " · " + skillOriginText(spec.origin);
     }
 
     static boolean isSkillFileTooLarge(long sizeBytes) {
