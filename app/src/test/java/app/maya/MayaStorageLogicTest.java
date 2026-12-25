@@ -199,6 +199,23 @@ public class MayaStorageLogicTest {
     }
 
     @Test
+    public void zeroFreedWithNothingSkippedOrFailedIsFreedZero() {
+        MayaStorageLogic.CleanResult cleanZero = MayaStorageLogic.summarizeCleanup(
+                2, 0L, Collections.emptyList(), Collections.emptyList());
+        assertEquals(MayaStorageLogic.OutcomeKind.FREED_ZERO, cleanZero.kind);
+        assertTrue(cleanZero.failures.isEmpty());
+        assertTrue(cleanZero.busySkipped.isEmpty());
+
+        MayaStorageLogic.CleanResult zeroWithFailure = MayaStorageLogic.summarizeCleanup(
+                1, 0L, Collections.singletonList("Download caches (failed)"), Collections.emptyList());
+        assertEquals(MayaStorageLogic.OutcomeKind.FAILED, zeroWithFailure.kind);
+
+        MayaStorageLogic.CleanResult zeroWithSkip = MayaStorageLogic.summarizeCleanup(
+                1, 0L, Collections.emptyList(), Collections.singletonList("Temporary files"));
+        assertEquals(MayaStorageLogic.OutcomeKind.SKIPPED_BUSY, zeroWithSkip.kind);
+    }
+
+    @Test
     public void summarizeCleanupCoversSuccessZeroPartialSkippedFailedAndBusy() {
         MayaStorageLogic.CleanResult ok = MayaStorageLogic.summarizeCleanup(
                 2, 50_000_000L, Collections.emptyList(), Collections.emptyList());

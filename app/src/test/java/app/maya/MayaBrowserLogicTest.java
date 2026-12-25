@@ -208,19 +208,90 @@ public class MayaBrowserLogicTest {
         Object second = new Object();
 
         // Normal onPause -> onResume handoff
-        assertEquals("user", token.acquire(first, "user"));
-        assertTrue(token.release(first, "user", "user"));
-        assertEquals("user", token.acquire(second, "user"));
+        String firstToken = token.acquire(first, "user");
+        assertEquals("user", firstToken);
+        assertTrue(token.release(first, firstToken, firstToken));
+        String secondToken = token.acquire(second, "user");
+        assertEquals("user", secondToken);
         assertEquals(second, token.owner());
 
         // Out-of-order stale release must NOT clear newer owner's token.
-        assertFalse(token.release(first, "user", "user"));
+        assertFalse(token.release(first, firstToken, secondToken));
         assertEquals(second, token.owner());
         assertEquals("user", token.currentKey());
 
         // External Buddy activity changed front string: owner clears ref without falsely claiming clear.
-        assertFalse(token.release(second, "user", "chat-2"));
+        assertFalse(token.release(second, secondToken, "chat-2"));
         assertNull(token.owner());
+
+        // Buddy's screen sets the same key text as a different String instance: Maya's release must
+        // not clear it and must forget its own token.
+        String thirdToken = token.acquire(first, "user");
+        String buddySameKey = new String("user");
+        assertFalse(token.release(first, thirdToken, buddySameKey));
+        assertNull(token.owner());
+        assertEquals("user", buddySameKey);
+    }
+
+    @Test
+    public void pausedPreviewStateAlwaysShowsPausedNotLoading() {
+        MayaBrowserLogic.LiveViewState browserPause = MayaBrowserLogic.resolveLiveView(
+                true, true, true, MayaBrowserLogic.EngineState.READY, true, true, true, false, false);
+        assertEquals(MayaBrowserLogic.ControlState.PAUSED_BROWSER, browserPause.controlState);
+        assertTrue(MayaBrowserLogic.isPausedControl(browserPause.controlState));
+        assertTrue(browserPause.showCarryOn);
+
+        // A phone pause still pauses globally; the preview must not fall through to "Starting browser…".
+        MayaBrowserLogic.LiveViewState phonePause = MayaBrowserLogic.resolveLiveView(
+                true, true, true, MayaBrowserLogic.EngineState.READY, true, true, false, false, false);
+        assertEquals(MayaBrowserLogic.ControlState.PAUSED_OTHER, phonePause.controlState);
+        assertTrue(MayaBrowserLogic.isPausedControl(phonePause.controlState));
+        assertTrue(phonePause.showCarryOn);
+
+        // Paused with an engine issue keeps the paused primary state; the issue is shown as an extra notice.
+        MayaBrowserLogic.LiveViewState pausedOff = MayaBrowserLogic.resolveLiveView(
+                true, false, true, MayaBrowserLogic.EngineState.OFF, false, true, true, false, false);
+        assertEquals(MayaBrowserLogic.ControlState.PAUSED_BROWSER, pausedOff.controlState);
+        assertTrue(MayaBrowserLogic.isPausedControl(pausedOff.controlState));
+        assertEquals(MayaBrowserLogic.ControlState.OFF, pausedOff.engineNotice);
+
+        assertFalse(MayaBrowserLogic.isPausedControl(MayaBrowserLogic.ControlState.MAYA_WORKING));
+        assertFalse(MayaBrowserLogic.isPausedControl(MayaBrowserLogic.ControlState.USER_IDLE));
+        assertFalse(MayaBrowserLogic.isPausedControl(MayaBrowserLogic.ControlState.OFF));
+    }
+
+    @Test
+    public void signinsOnlyCountsAsBrowserDataAndCanBeWiped() {
+        assertFalse(MayaBrowserLogic.hasBrowserData(false, false, false));
+        assertTrue(MayaBrowserLogic.hasBrowserData(true, false, false));
+        assertTrue(MayaBrowserLogic.hasBrowserData(false, true, false));
+        assertTrue(MayaBrowserLogic.hasBrowserData(false, false, true));
+
+        assertTrue(MayaBrowserLogic.canWipe(true, false, false, true, false,
+                MayaBrowserLogic.EngineState.OFF));
+        assertTrue(MayaBrowserLogic.canWipe(false, false, false, true, false,
+                MayaBrowserLogic.EngineState.OFF));
+        assertFalse(MayaBrowserLogic.canWipe(true, false, false, true, true,
+                MayaBrowserLogic.EngineState.OFF));
+        assertFalse(MayaBrowserLogic.canWipe(true, false, false, true, false,
+                MayaBrowserLogic.EngineState.INSTALLING));
+    }
+
+    @Test
+    public void downloadActionIsDisabledWhileOfflineAndEnabledWhenConnectionReturns() {
+        MayaBrowserLogic.NetworkInfo offline = MayaBrowserLogic.downloadNetworkInfo(
+                false, false, false, false, false);
+        assertFalse(MayaBrowserLogic.downloadAllowed(offline));
+        assertFalse(MayaBrowserLogic.downloadAllowed(null));
+
+        // The dialog re-evaluates the current network on every connection change or reopen.
+        MayaBrowserLogic.NetworkInfo backOnline = MayaBrowserLogic.downloadNetworkInfo(
+                false, true, true, false, false);
+        assertTrue(MayaBrowserLogic.downloadAllowed(backOnline));
+        assertTrue(MayaBrowserLogic.downloadAllowed(MayaBrowserLogic.downloadNetworkInfo(
+                false, true, false, true, true)));
+        assertTrue(MayaBrowserLogic.downloadAllowed(MayaBrowserLogic.downloadNetworkInfo(
+                true, false, false, false, false)));
     }
 
     @Test

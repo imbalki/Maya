@@ -43,7 +43,7 @@
     <string name="maya_storage_confirm_skipped_busy">Skipped because Maya is busy: %1$s.</string>
     <string name="maya_storage_confirm_action">Free up space</string>
     <string name="maya_storage_result_freed">Freed %1$s.</string>
-    <string name="maya_storage_result_freed_zero">Freed 0 B. Newer temporary files or running tasks kept their files.</string>
+    <string name="maya_storage_result_freed_zero">Nothing needed removing.</string>
     <string name="maya_storage_result_partial_skipped">Freed %1$s. Skipped because Maya is busy: %2$s.</string>
     <string name="maya_storage_result_partial">Freed %1$s. Could not clear: %2$s.</string>
     <string name="maya_storage_result_partial_both">Freed %1$s. Could not clear: %2$s. Skipped because Maya is busy: %3$s.</string>
@@ -111,6 +111,7 @@
     <string name="maya_browser_go">Open</string>
     <string name="maya_browser_page_desc">Live view of the page Maya is on</string>
     <string name="maya_browser_page_loading">Starting browser…</string>
+    <string name="maya_browser_page_paused">Maya is paused.</string>
     <string name="maya_browser_page_installing">Downloading browser (about 300 MB)…</string>
     <string name="maya_browser_page_not_installed">Browser is not downloaded yet. Confirm the ~300 MB download to open pages here.</string>
     <string name="maya_browser_page_off">Turn on Maya\'s browser in settings to view pages here.</string>
@@ -118,10 +119,10 @@
     <string name="maya_browser_page_error">Could not open the browser: %1$s</string>
     <string name="maya_browser_control_working_title">Maya is working on this page</string>
     <string name="maya_browser_control_working_body">Watch it, or tap and type on the page to take over.</string>
-    <string name="maya_browser_control_paused_title">You are in control — Maya is paused</string>
-    <string name="maya_browser_control_paused_body">Maya is paused while you use the browser. Tap Carry on when you are done. Maya stays paused for up to 5 minutes.</string>
-    <string name="maya_browser_control_paused_other_title">You are in control — Maya is paused</string>
-    <string name="maya_browser_control_paused_other_body">Maya is paused outside the browser. Tap Carry on when you are ready.</string>
+    <string name="maya_browser_control_paused_title">You are in control. Maya is paused.</string>
+    <string name="maya_browser_control_paused_body">Maya\'s browser work is paused in every chat while you use the browser. Carry on starts all of it again. Maya waits up to 5 minutes.</string>
+    <string name="maya_browser_control_paused_other_title">You are in control. Maya is paused.</string>
+    <string name="maya_browser_control_paused_other_body">Maya\'s phone actions are paused while you use the phone. Browser work can continue in any chat. Tap Carry on when you are ready. Maya waits up to 5 minutes.</string>
     <string name="maya_browser_control_card_title">Waiting for your answer</string>
     <string name="maya_browser_control_card_body">Use the approval card shown above this screen.</string>
     <string name="maya_browser_control_marks_title">Your turn on this page</string>

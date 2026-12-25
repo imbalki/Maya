@@ -93,6 +93,7 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
     };
 
     private String key = Browser.USER;
+    private String frontToken;
     private boolean guided;
     private boolean started;
     private boolean watching;
@@ -170,7 +171,8 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
     protected void onResume() {
         super.onResume();
         // Mirror BrowserActivity: own the shared front token in onResume/onPause.
-        BrowserActivity.front = FRONT_TOKEN.acquire(this, key);
+        frontToken = FRONT_TOKEN.acquire(this, key);
+        BrowserActivity.front = frontToken;
         notifyBubbleScreen();
         // If browser is enabled but Chromium is missing, ask once before starting any download.
         boolean linux = Linux.installed(this);
@@ -187,11 +189,17 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
 
     @Override
     protected void onPause() {
-        if (FRONT_TOKEN.release(this, key, BrowserActivity.front)) {
+        releaseFront();
+        super.onPause();
+    }
+
+    private void releaseFront() {
+        String token = frontToken;
+        frontToken = null;
+        if (token != null && FRONT_TOKEN.release(this, token, BrowserActivity.front)) {
             BrowserActivity.front = null;
             notifyBubbleScreen();
         }
-        super.onPause();
     }
 
     @Override
@@ -217,10 +225,7 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         clearTypedText();
         dismissAddressDialog();
         dismissDownloadDialog();
-        if (FRONT_TOKEN.release(this, key, BrowserActivity.front)) {
-            BrowserActivity.front = null;
-            notifyBubbleScreen();
-        }
+        releaseFront();
         super.onDestroy();
     }
 
@@ -580,7 +585,7 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
         else if (!canWatch && watching) stopWatching();
 
         if (frameView != null) {
-            updatePlaceholder(view.engineNotice != null ? view.engineNotice : view.controlState, Browser.detail);
+            updatePlaceholder(view.controlState, Browser.detail);
             frameView.invalidate();
         }
     }
@@ -630,13 +635,17 @@ public class MayaBrowserLiveActivity extends Activity implements Browser.Listene
             return;
         }
         int msgRes;
-        switch (cs) {
-            case LINUX_MISSING: msgRes = R.string.maya_browser_page_linux_missing; break;
-            case OFF: msgRes = R.string.maya_browser_page_off; break;
-            case INSTALLING: msgRes = R.string.maya_browser_page_installing; break;
-            case NOT_INSTALLED: msgRes = R.string.maya_browser_page_not_installed; break;
-            case ERROR: msgRes = R.string.maya_browser_page_error; break;
-            default: msgRes = R.string.maya_browser_page_loading; break;
+        if (MayaBrowserLogic.isPausedControl(cs)) {
+            msgRes = R.string.maya_browser_page_paused;
+        } else {
+            switch (cs) {
+                case LINUX_MISSING: msgRes = R.string.maya_browser_page_linux_missing; break;
+                case OFF: msgRes = R.string.maya_browser_page_off; break;
+                case INSTALLING: msgRes = R.string.maya_browser_page_installing; break;
+                case NOT_INSTALLED: msgRes = R.string.maya_browser_page_not_installed; break;
+                case ERROR: msgRes = R.string.maya_browser_page_error; break;
+                default: msgRes = R.string.maya_browser_page_loading; break;
+            }
         }
         String msg = msgRes == R.string.maya_browser_page_error
                 ? getString(msgRes, MayaBrowserLogic.safeDetail(detail, getString(R.string.maya_storage_unknown)))

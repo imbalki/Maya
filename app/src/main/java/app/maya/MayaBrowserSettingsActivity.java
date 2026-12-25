@@ -48,6 +48,7 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
     private boolean linuxInstalled;
     private boolean chromiumInstalled;
     private boolean hasProfileData;
+    private boolean hasSigninsData;
     private String feedback = "";
     private boolean feedbackError;
     private boolean feedbackOfferRetryWipe;
@@ -110,14 +111,17 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
             final boolean linux = Linux.installed(app);
             final boolean installed = linux && Browser.installed(app);
             final boolean profile = linux && hasProfileLeftovers(new File(Linux.root(app), "root/.maya/browser"));
+            final boolean signins = app.getSharedPreferences("browser", 0).contains("signins");
             main.post(() -> {
                 if (!started || isFinishing() || isDestroyed()) return;
                 boolean changed = linux != linuxInstalled
                         || installed != chromiumInstalled
-                        || profile != hasProfileData;
+                        || profile != hasProfileData
+                        || signins != hasSigninsData;
                 linuxInstalled = linux;
                 chromiumInstalled = installed;
                 hasProfileData = profile;
+                hasSigninsData = signins;
                 if (changed) render();
             });
         });
@@ -188,7 +192,8 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
         content.addView(switchCard);
 
         // Feedback banner (with retry button when browser data could not be completely cleared)
-        boolean canWipe = MayaBrowserLogic.canWipe(linuxInstalled, chromiumInstalled, hasProfileData, busy, engineState);
+        boolean canWipe = MayaBrowserLogic.canWipe(linuxInstalled, chromiumInstalled, hasProfileData,
+                hasSigninsData, busy, engineState);
         if (!feedback.isEmpty()) {
             LinearLayout banner = MayaLook.card(this, s, 10,
                     MayaLook.text(this, s, feedback, 16f, 600, feedbackError ? s.p.red : s.p.ink));
@@ -217,8 +222,8 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
             content.addView(hint);
         }
 
-        // Wipe browser data row (only when browser or profile exists)
-        if (chromiumInstalled || hasProfileData) {
+        // Wipe browser data row (when the browser, profile or saved sign-ins note exists)
+        if (MayaBrowserLogic.hasBrowserData(chromiumInstalled, hasProfileData, hasSigninsData)) {
             LinearLayout wipeCard = MayaLook.listCard(this, s);
             String wipeTitle = wiping ? getString(R.string.maya_browser_clearing)
                     : getString(R.string.maya_browser_wipe);
@@ -298,25 +303,84 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
                 || net.kind == MayaBrowserLogic.NetworkKind.MOBILE
                 || net.kind == MayaBrowserLogic.NetworkKind.OFFLINE
                 || net.kind == MayaBrowserLogic.NetworkKind.UNKNOWN;
-        body.addView(MayaLook.text(activity, s, netLine, 16f, 600, warn ? s.p.orange : s.p.ink));
+        TextView netView = MayaLook.text(activity, s, netLine, 16f, 600, warn ? s.p.orange : s.p.ink);
+        body.addView(netView);
         body.addView(MayaLook.secondary(activity, s, activity.getString(R.string.maya_browser_download_note)));
 
         ScrollView scroll = new ScrollView(activity);
         scroll.setFillViewport(false);
         scroll.addView(body);
 
+        final Runnable[] refreshRef = new Runnable[1];
         AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(R.string.maya_browser_download_title)
                 .setView(scroll)
                 .setNegativeButton(R.string.maya_storage_cancel, null)
                 .setPositiveButton(R.string.maya_browser_download_start, (d, which) -> {
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                    if (!MayaBrowserLogic.downloadAllowed(detectNetwork(activity))) return;
                     if (onConfirm != null) onConfirm.run();
                 })
                 .create();
+
+        Handler main = new Handler(Looper.getMainLooper());
+        Runnable refresh = () -> {
+            if (!dialog.isShowing()) return;
+            MayaBrowserLogic.NetworkInfo now = detectNetwork(activity);
+            boolean warnNow = now.mayCostData()
+                    || now.kind == MayaBrowserLogic.NetworkKind.MOBILE
+                    || now.kind == MayaBrowserLogic.NetworkKind.OFFLINE
+                    || now.kind == MayaBrowserLogic.NetworkKind.UNKNOWN;
+            netView.setText(networkLine(activity, now));
+            netView.setTextColor(warnNow ? s.p.orange : s.p.ink);
+            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (positive != null) {
+                boolean allowed = MayaBrowserLogic.downloadAllowed(now);
+                positive.setEnabled(allowed);
+                positive.setAlpha(allowed ? 1f : 0.5f);
+            }
+        };
+        refreshRef[0] = refresh;
+
+        final ConnectivityManager cm = activity.getSystemService(ConnectivityManager.class);
+        final ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                main.post(refresh);
+            }
+
+            @Override
+            public void onLost(Network network) {
+                main.post(refresh);
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                main.post(refresh);
+            }
+        };
+        boolean registered = false;
+        if (cm != null) {
+            try {
+                cm.registerDefaultNetworkCallback(callback);
+                registered = true;
+            } catch (Exception ignored) {
+                // The dialog still evaluates the connection whenever it is opened or the button is tapped.
+            }
+        }
+        final boolean callbackRegistered = registered;
         dialog.setOnDismissListener(d -> {
+            if (callbackRegistered && cm != null) {
+                try {
+                    cm.unregisterNetworkCallback(callback);
+                } catch (Exception ignored) {
+                }
+            }
+            main.removeCallbacksAndMessages(null);
             if (onDismiss != null) onDismiss.onDismiss(d);
         });
         MayaProtectedDialog.show(dialog, scroll, false, null);
+        refresh.run();
         return dialog;
     }
 
@@ -328,7 +392,8 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
             if (active == null) return MayaBrowserLogic.downloadNetworkInfo(false, false, false, false, false);
             NetworkCapabilities caps = cm.getNetworkCapabilities(active);
             if (caps == null) return MayaBrowserLogic.downloadNetworkInfo(true, false, false, false, false);
-            boolean connected = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            boolean connected = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
             boolean onWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
             boolean onCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
             boolean metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
@@ -430,6 +495,7 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
                     live.linuxInstalled = linux;
                     live.chromiumInstalled = installed;
                     live.hasProfileData = profileRemains;
+                    live.hasSigninsData = signinsRemain;
                     switch (outcome) {
                         case BUSY:
                             live.feedback = live.getString(R.string.maya_browser_wipe_busy);

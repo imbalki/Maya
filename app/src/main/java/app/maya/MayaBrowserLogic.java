@@ -98,6 +98,11 @@ final class MayaBrowserLogic {
         }
     }
 
+    /** The download action is disabled while the active network is offline. */
+    static boolean downloadAllowed(NetworkInfo info) {
+        return info != null && info.kind != NetworkKind.OFFLINE;
+    }
+
     /**
      * Classifies the active network from Android transport flags and metered capability.
      * Never infers Wi-Fi vs mobile from the metered flag alone.
@@ -133,10 +138,22 @@ final class MayaBrowserLogic {
         return enabled && linuxInstalled;
     }
 
+    static boolean hasBrowserData(boolean chromiumInstalled, boolean hasProfileData,
+                                   boolean hasSigninsData) {
+        return chromiumInstalled || hasProfileData || hasSigninsData;
+    }
+
+    static boolean canWipe(boolean linuxInstalled, boolean chromiumInstalled, boolean hasProfileData,
+                           boolean hasSigninsData, boolean busy, EngineState state) {
+        if (busy || state == EngineState.INSTALLING) return false;
+        if (hasSigninsData) return true; // the saved sign-ins note can be removed without the workspace
+        if (!linuxInstalled) return false;
+        return chromiumInstalled || hasProfileData;
+    }
+
     static boolean canWipe(boolean linuxInstalled, boolean chromiumInstalled, boolean hasProfileData,
                            boolean busy, EngineState state) {
-        if (!linuxInstalled || busy || state == EngineState.INSTALLING) return false;
-        return chromiumInstalled || hasProfileData;
+        return canWipe(linuxInstalled, chromiumInstalled, hasProfileData, false, busy, state);
     }
 
     /** Outcome of clearing browser data. DONE is only valid when nothing remains on disk or in prefs. */
@@ -248,6 +265,11 @@ final class MayaBrowserLogic {
         return cs == ControlState.PAUSED_BROWSER || cs == ControlState.PAUSED_OTHER;
     }
 
+    /** True for both paused states so a paused preview never shows "Starting browser…". */
+    static boolean isPausedControl(ControlState cs) {
+        return cs == ControlState.PAUSED_BROWSER || cs == ControlState.PAUSED_OTHER;
+    }
+
     static boolean showTakeOverButton(ControlState cs) {
         return cs == ControlState.MAYA_WORKING;
     }
@@ -272,26 +294,36 @@ final class MayaBrowserLogic {
     /**
      * Tracks ownership of {@code BrowserActivity.front} across {@code onResume}/{@code onPause}
      * transitions so an older activity can never clear a newer activity's token.
+     *
+     * <p>{@link #acquire} returns a fresh String instance with the same key text. Buddy's
+     * {@code BrowserActivity} compares {@code front} by {@code equals}, so the bubble still hides
+     * its thumbnail for that tab, while {@link #release} compares by identity so a same-key String
+     * set by Buddy's own screen is not mistaken for Maya's token.
      */
     static final class FrontToken<T> {
         private T owner;
         private String currentKey;
+        private String token;
 
         String acquire(T self, String key) {
             owner = self;
             currentKey = key;
-            return key;
+            token = key == null ? null : new String(key);
+            return token;
         }
 
-        /** Returns true when this instance owned the token and released it. */
-        boolean release(T self, String key, String externalFront) {
+        /**
+         * Returns true only when this instance still owns {@code token} and that exact instance
+         * is still the external front. A stale owner, stale token, or a same-key String set by
+         * another screen returns false and is left untouched.
+         */
+        boolean release(T self, String token, String externalFront) {
             if (owner != self) return false;
+            if (token == null || token != this.token) return false;
             owner = null;
-            if (key != null && key.equals(externalFront)) {
-                currentKey = null;
-                return true;
-            }
-            return false;
+            this.token = null;
+            currentKey = null;
+            return token == externalFront;
         }
 
         T owner() {
