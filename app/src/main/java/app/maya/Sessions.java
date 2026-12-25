@@ -371,15 +371,15 @@ final class Sessions {
          */
         String pendingContModel = "", pendingContDone = "", pendingContPrompt = "";
         /**
-         * E2: pending first-message free-AI check state (persisted only for non-incognito chats).
-         * {@link #pendingFreeCheck} is runtime-only (in flight right now; NOT {@link #running}).
+         * E2: the sends a person made that this chat has not accepted yet, oldest first, each whole (kind, shown
+         * text, exact prompt, files, Linux paths, resuming, who it goes to). Persisted only for non-incognito chats,
+         * matching Buddy's privacy rules. An entry leaves the list only when its own send has been accepted.
+         * {@link #pendingFreeCheck} is runtime-only (a check in flight right now; NOT {@link #running}).
          */
         transient boolean pendingFreeCheck;
         boolean pendingFreeCheckFailed;
-        boolean pendingFreeCheckResuming;
-        String pendingFreeCheckText = "", pendingFreeCheckError = "";
-        final List<String> pendingFreeCheckFiles = new ArrayList<>();
-        final List<String> pendingFreeCheckLinux = new ArrayList<>();
+        String pendingFreeCheckError = "";
+        final List<FreeModels.SavedSend> pendingSends = new ArrayList<>();
 
         boolean hasPendingContinuation() {
             return !pendingContDone.trim().isEmpty() || !pendingContPrompt.trim().isEmpty();
@@ -392,19 +392,14 @@ final class Sessions {
         }
 
         boolean hasPendingFreeCheck() {
-            return !pendingFreeCheckText.trim().isEmpty()
-                    || !pendingFreeCheckFiles.isEmpty()
-                    || !pendingFreeCheckLinux.isEmpty();
+            return !pendingSends.isEmpty();
         }
 
         void clearPendingFreeCheck() {
             pendingFreeCheck = false;
             pendingFreeCheckFailed = false;
-            pendingFreeCheckResuming = false;
-            pendingFreeCheckText = "";
             pendingFreeCheckError = "";
-            pendingFreeCheckFiles.clear();
-            pendingFreeCheckLinux.clear();
+            pendingSends.clear();
         }
         /**
          * The user's message Auto carries (saved, for a wait across a restart): what its agent got (before any
@@ -529,7 +524,7 @@ final class Sessions {
             for (String k : new String[]{"auto_prompt", "auto_steps", "auto_msg_at", "auto_files", "auto_tried",
                     "auto_wait_at", "auto_tried_at", "auto_assigned_model",
                     "pending_cont_model", "pending_cont_done", "pending_cont_prompt",
-                    "pending_check_text", "pending_check_files", "pending_check_linux",
+                    "pending_sends", "pending_check_text", "pending_check_files", "pending_check_linux",
                     "pending_check_failed", "pending_check_resuming",
                     "pending_check_error", "last_model_swap_key"}) o.remove(k);
             o.remove("lite_ask");
@@ -821,13 +816,8 @@ final class Sessions {
                     .put("pending_cont_done", s.pendingContDone)
                     .put("pending_cont_prompt", s.pendingContPrompt);
         }
-        if (!s.incognito && s.hasPendingFreeCheck()) {
-            o.put("pending_check_text", s.pendingFreeCheckText)
-                    .put("pending_check_files", new JSONArray(s.pendingFreeCheckFiles))
-                    .put("pending_check_linux", new JSONArray(s.pendingFreeCheckLinux))
-                    .put("pending_check_failed", s.pendingFreeCheckFailed)
-                    .put("pending_check_resuming", s.pendingFreeCheckResuming)
-                    .put("pending_check_error", s.pendingFreeCheckError);
+        if (!s.incognito && !s.pendingSends.isEmpty()) {
+            o.put("pending_sends", FreeModels.encodeSavedSends(s.pendingSends));
         }
         if (!s.autoPrompt.isEmpty()) {
             o.put("auto_prompt", s.autoPrompt).put("auto_steps", s.autoSteps).put("auto_msg_at", s.autoMsgAt)
@@ -917,20 +907,38 @@ final class Sessions {
         s.pendingContModel = o.optString("pending_cont_model", "");
         s.pendingContDone = o.optString("pending_cont_done", "");
         s.pendingContPrompt = o.optString("pending_cont_prompt", "");
-        s.pendingFreeCheckText = o.optString("pending_check_text", "");
-        s.pendingFreeCheckFailed = o.optBoolean("pending_check_failed");
-        s.pendingFreeCheckResuming = o.optBoolean("pending_check_resuming");
-        s.pendingFreeCheckError = o.optString("pending_check_error", "");
-        JSONArray pcf = o.optJSONArray("pending_check_files");
-        for (int j = 0; pcf != null && j < pcf.length(); j++) s.pendingFreeCheckFiles.add(pcf.optString(j));
-        JSONArray pcl = o.optJSONArray("pending_check_linux");
-        for (int j = 0; pcl != null && j < pcl.length(); j++) s.pendingFreeCheckLinux.add(pcl.optString(j));
-        if (s.hasPendingFreeCheck() && !s.pendingFreeCheckFailed) {
-            // App restarted while checking today's free AI: offer Try again with the same message.
-            s.pendingFreeCheckFailed = true;
-            s.pendingFreeCheckError = FreeModels.MSG_CHECK_RESTARTED;
-            s.interrupted = true;
+        // E2: the person's sends this chat has not accepted yet, oldest first. A chat saved before the list keeps
+        // its one pending send, read once from the old single fields.
+        s.pendingSends.addAll(FreeModels.decodeSavedSends(o.optString("pending_sends", "")));
+        if (s.pendingSends.isEmpty()) {
+            List<String> files = new ArrayList<>(), linux = new ArrayList<>();
+            JSONArray pcf = o.optJSONArray("pending_check_files");
+            for (int j = 0; pcf != null && j < pcf.length(); j++) files.add(pcf.optString(j));
+            JSONArray pcl = o.optJSONArray("pending_check_linux");
+            for (int j = 0; pcl != null && j < pcl.length(); j++) linux.add(pcl.optString(j));
+            FreeModels.SavedSend old = FreeModels.legacySavedSend(o.optString("pending_check_text", ""),
+                    files, linux, o.optBoolean("pending_check_resuming"));
+            if (old != null) {
+                s.pendingSends.add(old);
+                s.pendingFreeCheckFailed = o.optBoolean("pending_check_failed");
+                s.pendingFreeCheckError = o.optString("pending_check_error", "");
+            }
         }
+        // App restarted while a check was going on (or a send was never accepted): every entry is not sent, and
+        // Try again sends exactly these.
+        for (int i = 0; i < s.pendingSends.size(); i++) {
+            FreeModels.SavedSend p = s.pendingSends.get(i);
+            if (!p.notSent) s.pendingSends.set(i, p.notSentWith(FreeModels.MSG_CHECK_RESTARTED));
+        }
+        // (the card and Try again follow the list: a chat holds something to retry while any entry is not sent)
+        s.pendingFreeCheckFailed = false;
+        s.pendingFreeCheckError = "";
+        for (FreeModels.SavedSend p : s.pendingSends) {
+            if (!p.notSent) continue;
+            s.pendingFreeCheckFailed = true;
+            if (s.pendingFreeCheckError.isEmpty()) s.pendingFreeCheckError = p.reason;
+        }
+        if (s.pendingFreeCheckFailed) s.interrupted = true;
         s.autoPrompt = o.optString("auto_prompt", "");
         s.liteAsk = o.optString("lite_ask", "");
         s.liteEarlier = o.optString("lite_earlier", "");

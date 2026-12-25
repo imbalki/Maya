@@ -1192,17 +1192,305 @@ final class FreeModels {
      */
     static final long CHECK_TIMEOUT_MS = 45_000L;
 
+    // ------------------------------------------------------------------ one send a person made, as the chat saves it
+
+    private static final java.util.concurrent.atomic.AtomicLong SEND_IDS =
+            new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+
+    /** A mark for one send, so that the one that was accepted is the one that leaves the saved list. */
+    static String newSendId() {
+        return Long.toHexString(SEND_IDS.incrementAndGet());
+    }
+
     /**
-     * Plain-Java gate in front of {@link ChatHub#send} (E2 review-3 Findings 1, 3, 4, 5, 6, 8).
+     * One send a person made that the chat has not accepted yet, as the chat's own saved record keeps it: the whole
+     * send, never a part of one (review-final findings 2, 3, 4). Plain Java, JVM-tested; {@link Sessions} saves and
+     * reads the list through {@link #encodeSavedSends} / {@link #decodeSavedSends}.
+     */
+    static final class SavedSend {
+        final String id;
+        final SendGate.SenderKind kind;
+        /** The text shown in the chat. */
+        final String text;
+        /** The exact prompt the agent gets (a /skill's or Continue's instructions included), or null for the text. */
+        final String prompt;
+        final List<String> files;
+        final List<String> linux;
+        final boolean resuming;
+        final String sendingTo;
+        final String sendingAlso;
+        final boolean sendingToLeader;
+        /** True once the check failed or the send was refused: it waits for the person's Try again. */
+        final boolean notSent;
+        /** Why it was not sent ("" while it waits on a check). */
+        final String reason;
+
+        SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
+                  List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
+                  boolean sendingToLeader, boolean notSent, String reason) {
+            this.id = id == null || id.isEmpty() ? newSendId() : id;
+            this.kind = kind == null ? SendGate.SenderKind.USER : kind;
+            this.text = safe(text);
+            this.prompt = prompt;
+            this.files = files == null ? new ArrayList<String>() : new ArrayList<>(files);
+            this.linux = linux == null ? new ArrayList<String>() : new ArrayList<>(linux);
+            this.resuming = resuming;
+            this.sendingTo = sendingTo;
+            this.sendingAlso = sendingAlso;
+            this.sendingToLeader = sendingToLeader;
+            this.notSent = notSent;
+            this.reason = safe(reason);
+        }
+
+        static SavedSend of(SendGate.QueuedSend q, boolean notSent, String reason) {
+            return new SavedSend(q.id, q.kind, q.text, q.prompt, q.files, q.linux, q.resuming,
+                    q.sendingTo, q.sendingAlso, q.sendingToLeader, notSent, reason);
+        }
+
+        /** The same send, now not sent, with why. */
+        SavedSend notSentWith(String why) {
+            return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
+                    sendingToLeader, true, why);
+        }
+
+        /** The send to replay: its bubble is already in the chat, so no second one is made. */
+        SendGate.QueuedSend toQueued() {
+            return new SendGate.QueuedSend(id, kind, text, prompt, files, linux, false, false, false,
+                    resuming, false, sendingTo, sendingAlso, sendingToLeader, true);
+        }
+
+        boolean hasAnything() {
+            return !text.trim().isEmpty() || !files.isEmpty() || !linux.isEmpty();
+        }
+    }
+
+    /** A chat saved before the list: its one pending send, read once from the old single fields. */
+    static SavedSend legacySavedSend(String text, List<String> files, List<String> linux, boolean resuming) {
+        SavedSend s = new SavedSend(newSendId(),
+                resuming ? SendGate.SenderKind.CONTINUE : SendGate.SenderKind.USER,
+                text, null, files, linux, resuming, null, null, true, false, "");
+        return s.hasAnything() ? s : null;
+    }
+
+    /** The chat's saved sends as one small JSON list ("" when there are none). */
+    static String encodeSavedSends(List<SavedSend> sends) {
+        if (sends == null || sends.isEmpty()) return "";
+        StringBuilder b = new StringBuilder("[");
+        for (SavedSend s : sends) {
+            if (b.length() > 1) b.append(',');
+            b.append("{\"id\":").append(json(s.id))
+                    .append(",\"k\":").append(json(s.kind == SendGate.SenderKind.CONTINUE ? "continue" : "user"))
+                    .append(",\"t\":").append(json(s.text))
+                    .append(",\"p\":").append(s.prompt == null ? "null" : json(s.prompt))
+                    .append(",\"f\":").append(jsonList(s.files))
+                    .append(",\"l\":").append(jsonList(s.linux))
+                    .append(",\"r\":").append(s.resuming)
+                    .append(",\"to\":").append(json(s.sendingTo))
+                    .append(",\"also\":").append(json(s.sendingAlso))
+                    .append(",\"tl\":").append(s.sendingToLeader)
+                    .append(",\"ns\":").append(s.notSent)
+                    .append(",\"why\":").append(json(s.reason))
+                    .append('}');
+        }
+        return b.append(']').toString();
+    }
+
+    /** The chat's saved sends back from {@link #encodeSavedSends}; an unreadable list is none (never a wrong one). */
+    static List<SavedSend> decodeSavedSends(String saved) {
+        List<SavedSend> out = new ArrayList<>();
+        if (saved == null || saved.trim().isEmpty()) return out;
+        try {
+            Object v = new MiniJson(saved).parseValue();
+            if (!(v instanceof List)) return out;
+            for (Object o : (List<?>) v) {
+                Map<String, Object> m = asMap(o);
+                if (m == null) continue;
+                SavedSend s = new SavedSend(text(m.get("id")),
+                        "continue".equals(text(m.get("k"))) ? SendGate.SenderKind.CONTINUE : SendGate.SenderKind.USER,
+                        text(m.get("t")), m.get("p") instanceof String ? (String) m.get("p") : null,
+                        texts(m.get("f")), texts(m.get("l")), Boolean.TRUE.equals(m.get("r")),
+                        text(m.get("to")), text(m.get("also")), Boolean.TRUE.equals(m.get("tl")),
+                        Boolean.TRUE.equals(m.get("ns")), text(m.get("why")));
+                if (s.hasAnything()) out.add(s);
+            }
+        } catch (RuntimeException ignored) {
+            out.clear();
+        }
+        return out;
+    }
+
+    private static String text(Object o) {
+        return o instanceof String ? (String) o : "";
+    }
+
+    private static List<String> texts(Object o) {
+        List<String> out = new ArrayList<>();
+        if (o instanceof List) for (Object item : (List<?>) o) if (item instanceof String) out.add((String) item);
+        return out;
+    }
+
+    private static String jsonList(List<String> l) {
+        StringBuilder b = new StringBuilder("[");
+        if (l != null) for (String s : l) {
+            if (b.length() > 1) b.append(',');
+            b.append(json(s));
+        }
+        return b.append(']').toString();
+    }
+
+    private static String json(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder b = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"':
+                    b.append("\\\"");
+                    break;
+                case '\\':
+                    b.append("\\\\");
+                    break;
+                case '\n':
+                    b.append("\\n");
+                    break;
+                case '\r':
+                    b.append("\\r");
+                    break;
+                case '\t':
+                    b.append("\\t");
+                    break;
+                default:
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+            }
+        }
+        return b.append('"').toString();
+    }
+
+    // ------------------------------------------------------------------ one meaning of busy (review-final finding 1)
+
+    /**
+     * One meaning of busy, and what an owner of a job hears when its chat stops being busy. Plain Java:
+     * {@link ChatHub#busy}, {@link Triggers} and {@link Schedules} call this, and the JVM tests drive it.
+     */
+    static final class Busy {
+        private Busy() {
+        }
+
+        /** A chat is busy while its agent runs, or while a free-AI check is going on for a send that waits. */
+        static boolean isBusy(boolean running, boolean checking) {
+            return running || checking;
+        }
+
+        /** What an owner of a job (a rule, a scheduled task) hears when its chat stops being busy. */
+        enum End {
+            /** Still going: the job's wake lock stays. */
+            NOT_OVER,
+            /** It really ended. */
+            OVER,
+            /** Its check failed, or its send was refused: it never began, and this is why. */
+            FAILED
+        }
+
+        static End end(boolean busy, boolean failedBeforeStart) {
+            if (busy) return End.NOT_OVER;
+            return failedBeforeStart ? End.FAILED : End.OVER;
+        }
+    }
+
+    // ------------------------------------------------------------------ which request a pong answers (finding 6)
+
+    /**
+     * The pings asked for and the one in flight, so that a pong counts only for the request it answers.
+     * Plain Java: {@link Models} calls this, and the JVM tests drive it.
+     *
+     * <p>Every ping carries an id the helper echoes back, and only one ping runs at a time. A pong with an id
+     * answers the request in flight only when the id is its own; a pong from an older helper, which echoes none,
+     * counts only for the request in flight, which started after everything before it had ended.
+     */
+    static final class PingBook {
+        static final class Request {
+            final String id;
+            private final java.util.function.Consumer<Boolean> onDone;
+            boolean answered, over;
+
+            Request(String id, java.util.function.Consumer<Boolean> onDone) {
+                this.id = id;
+                this.onDone = onDone;
+            }
+        }
+
+        private final java.util.ArrayDeque<Request> waiting = new java.util.ArrayDeque<>();
+        private Request inFlight;
+        private long seq;
+        private final Runnable start;
+
+        PingBook(Runnable start) {
+            this.start = start;
+        }
+
+        /** A new request: it starts now when nothing is in flight, else when the one before it has ended. */
+        Request add(java.util.function.Consumer<Boolean> onDone) {
+            Request r = new Request("m" + (++seq), onDone);
+            waiting.add(r);
+            startIfIdle();
+            return r;
+        }
+
+        /** The request in flight, or null. */
+        Request inFlight() {
+            return inFlight;
+        }
+
+        /** True while a request is in flight or waits its turn. */
+        boolean busy() {
+            return inFlight != null || !waiting.isEmpty();
+        }
+
+        /** A pong came (id: the request it answers; "" from a helper that echoes none). True when it answered one. */
+        boolean pong(String id, boolean ok) {
+            Request r = inFlight;
+            if (r == null || r.answered || r.over) return false;
+            if (id != null && !id.isEmpty() && !id.equals(r.id)) return false;
+            r.answered = true;
+            finish(r, ok);
+            return true;
+        }
+
+        /** This request's helper exited and its grace ran out without an answer. True when it ended one. */
+        boolean ended(Request r) {
+            if (r == null || r.over) return false;
+            finish(r, false);
+            return true;
+        }
+
+        private void finish(Request r, boolean ok) {
+            r.over = true;
+            if (inFlight == r) inFlight = null;
+            if (r.onDone != null) r.onDone.accept(ok);
+            startIfIdle();
+        }
+
+        private void startIfIdle() {
+            if (inFlight != null) return;
+            inFlight = waiting.poll();
+            if (inFlight != null && start != null) start.run();
+        }
+    }
+
+    /**
+     * Plain-Java gate in front of {@link ChatHub#send} (E2 review-3 Findings 1, 3, 4, 5, 6, 8; review-final 1-4).
      *
      * <p>Used directly in production by {@link ChatHub} and driven directly in JVM tests.
-     * Checking is its own state (never {@code ses.running}). Every waiting send keeps its exact
-     * sender kind, text, prompt, files, Linux files, and flags. Only consecutive {@code USER}
-     * messages merge together; Maya's own sends (rules, rechecks, schedules, helpers, members,
-     * carry-on, late notes) are never merged with each other or counted/shown as the person's.
-     * When the check finishes (or the chat switches away from OpenCode), items drain in order
-     * through the ordinary {@code send} path so every guard, {@code dev="rule"}, Auto route,
-     * team brief, lite history, handover, and continuation apply identically.
+     * Checking is its own state (never {@code ses.running}). The gate holds an ordered list of complete
+     * sends: no two sends are ever merged, so each keeps its exact sender kind, shown text, prompt
+     * (a /skill's or Continue's instructions included), files, Linux paths, resuming flag and who it
+     * goes to. What a person sent (USER and CONTINUE) is saved whole, as the list, in the chat's own
+     * record; an entry leaves that list only when its send has been accepted. A failed check leaves
+     * every entry as "not sent"; "Try again" sends exactly those, in order, with no second bubble,
+     * and a new message never overwrites, clears or silently sends them. When the check passes, the
+     * sends drain in order through the ordinary {@code send} path, so every guard, {@code dev="rule"},
+     * Auto route, team brief, lite history, handover and continuation apply identically.
      */
     static final class SendGate {
         enum SenderKind {
@@ -1218,6 +1506,8 @@ final class FreeModels {
         }
 
         static final class QueuedSend {
+            /** This send's own mark in the chat's saved list (it leaves only when this very send is accepted). */
+            final String id;
             final SenderKind kind;
             final String text;
             final String prompt;
@@ -1239,6 +1529,17 @@ final class FreeModels {
                        boolean resuming, boolean quiet,
                        String sendingTo, String sendingAlso, boolean sendingToLeader,
                        boolean bubbleAlreadyShown) {
+                this(newSendId(), kind, text, prompt, files, linux, scheduled, rule, sendingOwn, resuming,
+                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown);
+            }
+
+            QueuedSend(String id, SenderKind kind, String text, String prompt,
+                       List<String> files, List<String> linux,
+                       boolean scheduled, boolean rule, boolean sendingOwn,
+                       boolean resuming, boolean quiet,
+                       String sendingTo, String sendingAlso, boolean sendingToLeader,
+                       boolean bubbleAlreadyShown) {
+                this.id = id == null || id.isEmpty() ? newSendId() : id;
                 this.kind = kind == null ? SenderKind.USER : kind;
                 this.text = safe(text);
                 this.prompt = prompt;
@@ -1255,40 +1556,24 @@ final class FreeModels {
                 this.bubbleAlreadyShown = bubbleAlreadyShown;
             }
 
-            boolean canMergeWithUser() {
-                return kind == SenderKind.USER;
-            }
-
-            boolean isUserRetryable() {
+            /** What a person sent: their own message, or Continue. The chat saves these whole. */
+            boolean isPersonSend() {
                 return kind == SenderKind.USER || kind == SenderKind.CONTINUE;
             }
 
+            /** The send goes as the person's own message (Auto picks its route, a limit hands it on). */
             boolean isUserSend() {
-                return kind == SenderKind.USER || kind == SenderKind.CONTINUE;
-            }
-
-            QueuedSend mergedWith(QueuedSend next) {
-                String mergedText = text.isEmpty() ? next.text
-                        : next.text.isEmpty() ? text : text + "\n" + next.text;
-                List<String> mergedFiles = new ArrayList<>(files);
-                mergedFiles.addAll(next.files);
-                List<String> mergedLinux = new ArrayList<>(linux);
-                mergedLinux.addAll(next.linux);
-                return new QueuedSend(SenderKind.USER, mergedText, null,
-                        mergedFiles, mergedLinux, false, false, false, false, false,
-                        sendingTo != null ? sendingTo : next.sendingTo,
-                        sendingAlso != null ? sendingAlso : next.sendingAlso,
-                        sendingToLeader && next.sendingToLeader,
-                        bubbleAlreadyShown || next.bubbleAlreadyShown);
+                return isPersonSend();
             }
         }
 
         interface Store {
             boolean chatExists(String chatId);
             String backendOf(String chatId);
-            void saveUserPending(String chatId, String text, List<String> files, List<String> linux,
-                                 boolean resuming, boolean failed, String error);
-            void clearUserPending(String chatId);
+            /** The person's sends this chat holds as not accepted, oldest first. */
+            List<SavedSend> savedSends(String chatId);
+            /** Replaces the chat's saved list with these sends, in this order. */
+            void saveSends(String chatId, List<SavedSend> sends);
         }
 
         interface RefreshDone {
@@ -1306,9 +1591,15 @@ final class FreeModels {
 
         interface Replay {
             Selection resolveNow(String chatId);
-            void onCheckStateChanged(String chatId, boolean checking, String status);
+            /** The check began: the chat shows it. */
+            void onChecking(String chatId, String status);
+            /**
+             * The check is over. Nothing is told to anyone here: a send starting or failing below is the one step
+             * from checking to running, or to failed (no listener hears a chat that is neither).
+             */
+            void onCheckSettled(String chatId);
             void onQueuedUserBubble(String chatId, QueuedSend item);
-            /** Replays through the ordinary send path. Returns null on success, else plain error text. */
+            /** Replays through the ordinary send path. Null: the send was accepted; else the plain reason it was not. */
             String replayOne(String chatId, QueuedSend item);
             void onUserFailed(String chatId, QueuedSend item, String error, boolean offerRetry);
             void onNonUserFailed(String chatId, QueuedSend item, String error);
@@ -1323,7 +1614,7 @@ final class FreeModels {
             Entry(int token, QueuedSend first) {
                 this.token = token;
                 this.checking = true;
-                this.queue.add(first);
+                if (first != null) this.queue.add(first);
             }
         }
 
@@ -1351,7 +1642,7 @@ final class FreeModels {
             return e == null ? 0 : e.queue.size();
         }
 
-        /** Queues an incoming send into an already-running check for {@code chatId}. */
+        /** A send that arrives while a check is going on: it joins the list whole, and never merges with another. */
         synchronized void enqueue(String chatId, QueuedSend incoming) {
             if (chatId == null || incoming == null || !store.chatExists(chatId)) return;
             Entry e = entries.get(chatId);
@@ -1359,44 +1650,49 @@ final class FreeModels {
                 beginCheck(chatId, incoming);
                 return;
             }
-            QueuedSend last = e.queue.isEmpty() ? null : e.queue.get(e.queue.size() - 1);
-            if (incoming.canMergeWithUser() && last != null && last.canMergeWithUser()) {
-                QueuedSend merged = last.mergedWith(incoming);
-                e.queue.set(e.queue.size() - 1, merged);
-                if (!incoming.bubbleAlreadyShown) {
-                    replay.onQueuedUserBubble(chatId, incoming);
-                }
-                store.saveUserPending(chatId, merged.text, merged.files, merged.linux, false, false, "");
-                return;
-            }
             e.queue.add(incoming);
-            if (incoming.isUserRetryable()) {
-                if (!incoming.bubbleAlreadyShown) {
-                    replay.onQueuedUserBubble(chatId, incoming);
-                }
-                store.saveUserPending(chatId, incoming.text, incoming.files, incoming.linux,
-                        incoming.resuming, false, "");
-            }
+            held(chatId, incoming, false, "");
+        }
+
+        /** What a person sent joins the chat's saved list whole (its bubble shows now, unless it is already there). */
+        private void held(String chatId, QueuedSend item, boolean notSent, String reason) {
+            if (!item.isPersonSend()) return;
+            if (!item.bubbleAlreadyShown) replay.onQueuedUserBubble(chatId, item);
+            List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
+            all.add(SavedSend.of(item, notSent, reason));
+            store.saveSends(chatId, all);
         }
 
         /** Starts a fresh unthrottled check for {@code chatId} holding {@code first} at the head. */
         synchronized int beginCheck(final String chatId, QueuedSend first) {
             if (chatId == null || first == null || !store.chatExists(chatId)) return -1;
-            Entry prev = entries.remove(chatId);
-            if (prev != null && prev.timeoutHandle != null && scheduler != null) {
-                scheduler.cancel(prev.timeoutHandle);
-            }
+            dropEntryLocked(chatId);
             final int token = nextToken++;
             Entry e = new Entry(token, first);
             entries.put(chatId, e);
-            if (first.isUserRetryable()) {
-                if (!first.bubbleAlreadyShown) {
-                    replay.onQueuedUserBubble(chatId, first);
-                }
-                store.saveUserPending(chatId, first.text, first.files, first.linux,
-                        first.resuming, false, "");
-            }
-            replay.onCheckStateChanged(chatId, true, MSG_CHECKING);
+            held(chatId, first, false, "");
+            return start(chatId, e, token);
+        }
+
+        /**
+         * "Try again": the check is repeated for exactly the sends the chat still holds as not accepted, in order,
+         * with no second bubble. Nothing else is sent, and nothing a person did not tap is ever resent.
+         */
+        synchronized int retry(String chatId) {
+            if (chatId == null || !store.chatExists(chatId)) return -1;
+            if (isChecking(chatId)) return -1;
+            List<SavedSend> saved = store.savedSends(chatId);
+            if (saved.isEmpty()) return -1;
+            dropEntryLocked(chatId);
+            final int token = nextToken++;
+            Entry e = new Entry(token, null);
+            for (SavedSend s : saved) e.queue.add(s.toQueued());
+            entries.put(chatId, e);
+            return start(chatId, e, token);
+        }
+
+        private int start(final String chatId, Entry e, final int token) {
+            replay.onChecking(chatId, MSG_CHECKING);
             if (scheduler != null) {
                 e.timeoutHandle = scheduler.schedule(CHECK_TIMEOUT_MS,
                         () -> onTimeout(chatId, token));
@@ -1404,17 +1700,6 @@ final class FreeModels {
             network.startRefresh(chatId, token,
                     (liveOk, catOk) -> onRefreshComplete(chatId, token, liveOk, catOk));
             return token;
-        }
-
-        /** Repeats the unthrottled check for the same saved user message without adding a second bubble. */
-        synchronized int retry(String chatId, QueuedSend item) {
-            if (chatId == null || item == null || !store.chatExists(chatId)) return -1;
-            if (isChecking(chatId)) return -1;
-            QueuedSend alreadyShown = new QueuedSend(item.kind, item.text, item.prompt,
-                    item.files, item.linux, item.scheduled, item.rule, item.sendingOwn,
-                    item.resuming, item.quiet, item.sendingTo, item.sendingAlso,
-                    item.sendingToLeader, true);
-            return beginCheck(chatId, alreadyShown);
         }
 
         /** Called when both live list and catalogue refresh have completed (or failed). */
@@ -1442,7 +1727,7 @@ final class FreeModels {
                 drained = new ArrayList<>(e.queue);
                 backend = store.backendOf(chatId);
             }
-            replay.onCheckStateChanged(chatId, false, "");
+            replay.onCheckSettled(chatId);
             // Finding 4: if backend changed away from opencode, send on the new backend instead of dropping.
             if ("opencode".equals(backend)) {
                 Selection sel = replay.resolveNow(chatId);
@@ -1458,22 +1743,50 @@ final class FreeModels {
                     return false;
                 }
             }
-            store.clearUserPending(chatId);
+            // In order, each through the ordinary send path. A send that finds the chat busy takes the way a
+            // message takes today in a busy chat; when that way refuses it, it stays saved as not sent, never lost.
             boolean anyStarted = false;
             for (QueuedSend item : drained) {
                 if (!store.chatExists(chatId)) break;
                 String err = replay.replayOne(chatId, item);
                 if (err == null) {
                     anyStarted = true;
-                } else if (item.isUserRetryable()) {
-                    store.saveUserPending(chatId, item.text, item.files, item.linux,
-                            item.resuming, true, err);
+                    if (item.isPersonSend()) accepted(chatId, item);
+                } else if (item.isPersonSend()) {
+                    refused(chatId, item, err);
                     replay.onUserFailed(chatId, item, err, true);
                 } else {
                     replay.onNonUserFailed(chatId, item, err);
                 }
             }
             return anyStarted;
+        }
+
+        /** This very send was accepted: it leaves the chat's saved list. */
+        private void accepted(String chatId, QueuedSend item) {
+            List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
+            for (int i = 0; i < all.size(); i++) {
+                if (all.get(i).id.equals(item.id)) {
+                    all.remove(i);
+                    break;
+                }
+            }
+            store.saveSends(chatId, all);
+        }
+
+        /** This very send was not accepted: it stays, whole, as not sent with the reason. */
+        private void refused(String chatId, QueuedSend item, String reason) {
+            List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
+            boolean found = false;
+            for (int i = 0; i < all.size(); i++) {
+                if (all.get(i).id.equals(item.id)) {
+                    all.set(i, all.get(i).notSentWith(reason));
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) all.add(SavedSend.of(item, true, reason));
+            store.saveSends(chatId, all);
         }
 
         /** Watchdog fired: always ends checking cleanly so nothing ever sticks. */
@@ -1513,24 +1826,20 @@ final class FreeModels {
                 entries.remove(chatId);
                 drained = new ArrayList<>(e.queue);
             }
-            replay.onCheckStateChanged(chatId, false, "");
+            replay.onCheckSettled(chatId);
             failQueue(chatId, drained, reason, offerRetry);
             return true;
         }
 
+        /** Every waiting send ends as it was, one by one: a person's stays saved as not sent, never merged. */
         private void failQueue(String chatId, List<QueuedSend> drained, String reason, boolean offerRetry) {
-            QueuedSend savedUser = null;
             for (QueuedSend item : drained) {
-                if (item.isUserRetryable()) {
-                    savedUser = savedUser == null ? item : savedUser.mergedWith(item);
+                if (item.isPersonSend()) {
+                    refused(chatId, item, reason);
+                    replay.onUserFailed(chatId, item, reason, offerRetry);
                 } else {
                     replay.onNonUserFailed(chatId, item, reason);
                 }
-            }
-            if (savedUser != null) {
-                store.saveUserPending(chatId, savedUser.text, savedUser.files, savedUser.linux,
-                        savedUser.resuming, true, reason);
-                replay.onUserFailed(chatId, savedUser, reason, offerRetry);
             }
         }
     }
@@ -1560,6 +1869,22 @@ final class FreeModels {
     private static final Map<String, Integer> CHECK_TOKENS = new ConcurrentHashMap<>();
     private static final java.util.concurrent.atomic.AtomicInteger NEXT_CHECK_TOKEN =
             new java.util.concurrent.atomic.AtomicInteger(1);
+    /**
+     * A list check failed (the ping said so, or never answered): OpenCode's model ids are not trusted for any free
+     * model decision until a good list arrives (review-final finding 5). A person's own picked model is not affected:
+     * it is named before the list is ever looked at.
+     */
+    private static volatile boolean liveListUntrusted;
+
+    /** The answer of a list check: a good non-empty list makes the ids trusted again, any other answer untrusts them. */
+    static void onLiveListResult(boolean ok) {
+        liveListUntrusted = !ok;
+    }
+
+    /** True while the last list check came back good (or none has failed since). */
+    static boolean liveListTrusted() {
+        return !liveListUntrusted;
+    }
 
     private static boolean isMainThread() {
         try {
@@ -1876,6 +2201,8 @@ final class FreeModels {
     }
 
     static List<String> liveIds(Context c) {
+        // a failed list check untrusts the ids for every free-model decision until a good one arrives
+        if (!liveListTrusted()) return Collections.emptyList();
         List<String[]> listed = Models.listed("opencode");
         List<String> ids = new ArrayList<>(listed.size());
         for (String[] row : listed) {

@@ -784,7 +784,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 Prefs.setOpencodeModels(this, om.toString());
                 Models.set("opencode", om.toString());
             }
-            Models.notifyOpencodePong(ocOk && om != null && om.length() > 0);
+            Models.notifyOpencodePong(ocOk && om != null && om.length() > 0, event.optString("req", ""));
             org.json.JSONArray am = event.optJSONArray("agy_models");
             if (am != null && am.length() > 0) {
                 Prefs.setAgyModels(this, am.toString());

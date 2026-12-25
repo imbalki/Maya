@@ -43,7 +43,9 @@ final class ChatCards {
 
     /** Android closed Maya while the chat's agent worked, a free AI check failed, or STOP_AFTER_ACTION paused. Null when none apply. */
     static View interrupted(Context c, ChatHub hub, Sessions.Session ses) {
-        if ((!ses.interrupted && !ses.hasPendingContinuation() && !ses.pendingFreeCheckFailed) || ses.running) return null;
+        // (not while a check is going on: the sends it waits for are on their way, and Try again would do nothing)
+        if ((!ses.interrupted && !ses.hasPendingContinuation() && !ses.pendingFreeCheckFailed) || ses.running
+                || ses.pendingFreeCheck) return null;
         LinearLayout card = column(c);
         card.setBackground(rounded(c, CARD, 14));
         card.setPaddingRelative(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 10));

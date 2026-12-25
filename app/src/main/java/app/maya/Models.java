@@ -120,31 +120,23 @@ final class Models {
         long now = System.currentTimeMillis();
         if (now - refreshedAt < 600_000 || !Linux.installed(c)) return;
         refreshedAt = now;
-        try {
-            Helper.run(c, "ping");
-        } catch (Exception ignored) {
-        }
+        if (PINGS.busy()) return; // (one is in flight or waits its turn: its pong will do)
+        ping(c, null);
     }
 
-    private static final java.util.List<java.util.function.Consumer<Boolean>> PONG_WAITERS =
-            new java.util.ArrayList<>();
     private static volatile long opencodeListOkAt;
+    private static android.content.Context pingApp;
+    /** The pings asked for and the one in flight: a pong counts only for the request it answers (finding 6). */
+    private static final FreeModels.PingBook PINGS = new FreeModels.PingBook(Models::startPing);
 
-    /** Called by MayaService on every maya_pong with whether OpenCode reported a non-empty list. */
-    static void notifyOpencodePong(boolean hasNonEmptyList) {
+    /**
+     * Called by MayaService on every maya_pong with whether OpenCode reported a non-empty list, and the id of the
+     * request it answers ("" from a helper that echoes none).
+     */
+    static void notifyOpencodePong(boolean hasNonEmptyList, String requestId) {
         opencodeListOkAt = hasNonEmptyList ? System.currentTimeMillis() : 0L;
-        java.util.List<java.util.function.Consumer<Boolean>> snap;
-        synchronized (PONG_WAITERS) {
-            if (PONG_WAITERS.isEmpty()) return;
-            snap = new java.util.ArrayList<>(PONG_WAITERS);
-            PONG_WAITERS.clear();
-        }
-        for (java.util.function.Consumer<Boolean> cb : snap) {
-            try {
-                cb.accept(hasNonEmptyList);
-            } catch (Exception ignored) {
-            }
-        }
+        FreeModels.onLiveListResult(hasNonEmptyList);
+        PINGS.pong(requestId, hasNonEmptyList);
     }
 
     /** Timestamp when OpenCode last reported a non-empty live model list (0 if empty/failed/never). */
@@ -163,38 +155,37 @@ final class Models {
     /** Unthrottled refresh reporting whether OpenCode sent a fresh non-empty list in {@code maya_pong}. */
     static void refreshNow(android.content.Context c, java.util.function.Consumer<Boolean> onDone) {
         if (c == null || !Linux.installed(c)) {
+            FreeModels.onLiveListResult(false); // (no list came: nothing free may be decided on the old one)
             if (onDone != null) onDone.accept(false);
             return;
         }
         refreshedAt = System.currentTimeMillis();
-        final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
-        final java.util.function.Consumer<Boolean> finish = ok -> {
-            if (done.compareAndSet(false, true) && onDone != null) onDone.accept(ok);
-        };
-        final java.util.function.Consumer<Boolean> pongCb = finish::accept;
-        synchronized (PONG_WAITERS) {
-            PONG_WAITERS.add(pongCb);
-        }
+        ping(c, onDone);
+    }
+
+    /** One ping at a time, each with an id the helper echoes back, so a pong can only answer the request in flight. */
+    private static void ping(android.content.Context c, java.util.function.Consumer<Boolean> onDone) {
+        pingApp = c.getApplicationContext();
+        PINGS.add(onDone);
+    }
+
+    private static void startPing() {
+        final FreeModels.PingBook.Request r = PINGS.inFlight();
+        if (r == null || pingApp == null) return;
         try {
-            Helper.run(c, code -> {
+            Helper.run(pingApp, code -> new Thread(() -> {
                 // Brief grace so an already-in-flight maya_pong event on MayaService finishes first.
-                new Thread(() -> {
-                    try {
-                        Thread.sleep(500L);
-                    } catch (InterruptedException ignored) {
-                        Thread.currentThread().interrupt();
-                    }
-                    synchronized (PONG_WAITERS) {
-                        PONG_WAITERS.remove(pongCb);
-                    }
-                    finish.accept(false);
-                }, "maya-pong-grace").start();
-            }, "ping");
+                try {
+                    Thread.sleep(500L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                if (!PINGS.ended(r)) return; // (it was answered by its own pong)
+                FreeModels.onLiveListResult(false); // (the helper ended without answering: the list check failed)
+            }, "maya-pong-grace").start(), "ping", r.id);
         } catch (Exception ignored) {
-            synchronized (PONG_WAITERS) {
-                PONG_WAITERS.remove(pongCb);
-            }
-            finish.accept(false);
+            PINGS.ended(r);
+            FreeModels.onLiveListResult(false);
         }
     }
 

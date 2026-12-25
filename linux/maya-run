@@ -30,6 +30,9 @@ W=$D/work
 mkdir -p "$W" "$D/sessions"
 TOKEN=${1:-}
 CMD=${2:-}
+# the id of the ping this one answers (see the app's Models): it comes back in maya_pong, so a pong can only
+# be taken for the request it answers; an older helper without this argument sends none
+REQ=${3:-}
 URL=http://127.0.0.1:8765
 
 post() { # post one JSON event to the bubble
@@ -336,8 +339,8 @@ case "$CMD" in
     hm=$(jq -c 'select(type == "array")' "$D/hermes-models" 2>/dev/null)
     jq -cn --arg s "${agents:-none}" --arg g "${signed:-none}" --argjson v "$HELPER_VERSION" --argjson cm "${cm:-[]}" \
       --argjson om "${om:-[]}" --argjson oc_ok "${oc_ok:-false}" --argjson am "${am:-[]}" --argjson gm "${gm:-[]}" --argjson pm "${pm:-[]}" --argjson im "${im:-[]}" --argjson lm "${lm:-[]}" --arg ld "${ld:-}" \
-      --argjson vm "${vm:-[]}" --argjson um "${um:-[]}" --argjson hm "${hm:-[]}" \
-      '{type:"maya_pong",text:$s,signed:$g,helper:$v,claude_models:$lm,claude_default:$ld,codex_models:$cm,opencode_models:$om,opencode_models_ok:$oc_ok,agy_models:$am,grok_models:$gm,copilot_models:$pm,pi_models:$im,vibe_models:$vm,muse_models:$um,hermes_models:$hm}' | post
+      --argjson vm "${vm:-[]}" --argjson um "${um:-[]}" --argjson hm "${hm:-[]}" --arg req "${REQ:-}" \
+      '{type:"maya_pong",req:$req,text:$s,signed:$g,helper:$v,claude_models:$lm,claude_default:$ld,codex_models:$cm,opencode_models:$om,opencode_models_ok:$oc_ok,agy_models:$am,grok_models:$gm,copilot_models:$pm,pi_models:$im,vibe_models:$vm,muse_models:$um,hermes_models:$hm}' | post
     exit 0 ;;
   procs)
     # map every process started by a Maya chat to that chat

@@ -390,6 +390,7 @@ final class ChatHub {
         final String rel = s.folder;
         savedFiles.remove(s.id);
         sendGate.deleted(s.id);
+        gateFailures.remove(s.id);
         FreeModels.cancelPendingCheck(s.id);
         ruleRuns.remove(s.id);
         s.clearPendingFreeCheck();
@@ -482,14 +483,17 @@ final class ChatHub {
     String send(final Sessions.Session ses, String text, List<String> files, List<String> linux) {
         if (linux == null || linux.isEmpty()) return send(ses, text, files);
         if (ses.running) return app.getString(R.string.hub_still_working_attachments);
-        // If a free-AI check is already running, queue with the original text + Linux paths intact
-        // so switching backend or replaying runs the exact same send(ses, text, files, linux).
+        // A free-AI check is already running: queue this send whole, with the same prompt it would have had
+        // (a /skill's instructions included) and its Linux paths, so replaying it is the exact same send.
         if (!replayingFromGate && sendGate.isChecking(ses.id)) {
+            String skill = Skills.prompt(app, ses.backend, text);
+            String forAgent = (skill != null ? skill : text.isEmpty() ? "Have a look at these files." : text)
+                    + "\n\nFiles in Linux tools:\n" + android.text.TextUtils.join("\n", linux);
             sendingLinux = linux;
             boolean was = userSend;
             userSend = true;
             try {
-                return send(ses, text, files, null, false, false);
+                return send(ses, text, files, forAgent, false, false);
             } finally {
                 sendingLinux = null;
                 userSend = was;
@@ -869,6 +873,9 @@ final class ChatHub {
                     if (scheduled) KeepAwake.notifyEnded(app, ses);
                     return null;
                 }
+                // (the way a message takes in a busy chat: its attachments can't go with a note, so it is refused
+                // and said, and it stays saved as not sent, never lost)
+                if (hasFilesNow || hasLinuxNow) return app.getString(R.string.hub_still_working_attachments);
                 return "Maya was busy with another message.";
             }
             if (files != null && !files.isEmpty()) return app.getString(R.string.hub_still_working_attachments);
@@ -1036,12 +1043,10 @@ final class ChatHub {
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
             return e.getMessage();
         }
-        // Only consume a saved continuation or pending free-AI check AFTER the new run has started.
+        // Only consume a saved continuation AFTER the new run has started.
         if (contRec != null) ses.clearPendingContinuation();
-        if (!replayingFromGate || replayingKind == FreeModels.SendGate.SenderKind.USER
-                || replayingKind == FreeModels.SendGate.SenderKind.CONTINUE) {
-            ses.clearPendingFreeCheck();
-        }
+        // (the person's own sends this chat still holds stay: each leaves the saved list only when its own send
+        // has been accepted, which the gate does. A new message never clears or silently sends them.)
         if ("opencode".equals(ses.backend) && ocSel != null) {
             String swapNote = FreeModels.takeModelSwapNotice(ses, ocSel);
             if (swapNote != null) add(ses, Bubble.Kind.NOTE, swapNote);
@@ -2814,6 +2819,28 @@ final class ChatHub {
     }
 
     /**
+     * One meaning of busy (E2 review-final finding 1): a chat is busy while its agent runs, or while a free-AI
+     * check is going on for a send that waits. Everything that owns a job, and everything that must not happen
+     * while a send is waiting, asks this and not {@code ses.running}.
+     */
+    boolean busy(Sessions.Session ses) {
+        return ses != null && FreeModels.Busy.isBusy(ses.running, sendGate.isChecking(ses.id));
+    }
+
+    /** Why the last waiting send of this chat that was not the person's own could not go; its owner reports it. */
+    private final java.util.Map<String, String> gateFailures = new java.util.HashMap<>();
+
+    /** True when a send of this chat that is not the person's own failed before it began. */
+    boolean hasGateFailure(String chatId) {
+        return chatId != null && gateFailures.containsKey(chatId);
+    }
+
+    /** Why it failed, taken once (its owner reports it as failed, never as done). */
+    String takeGateFailure(String chatId) {
+        return chatId == null ? null : gateFailures.remove(chatId);
+    }
+
+    /**
      * For the smart reviewer, from the chat that's working (call on the main thread): {agent backend, the
      * user's latest request, the agent's latest note}, or null when no chat is running (an outside agent).
      */
@@ -2994,27 +3021,25 @@ final class ChatHub {
                 }
 
                 @Override
-                public void saveUserPending(String chatId, String text, List<String> files,
-                                            List<String> linux, boolean resuming,
-                                            boolean failed, String error) {
+                public List<FreeModels.SavedSend> savedSends(String chatId) {
                     Sessions.Session s = sessions.find(chatId);
-                    if (s == null) return;
-                    s.pendingFreeCheckText = text == null ? "" : text;
-                    s.pendingFreeCheckFiles.clear();
-                    if (files != null) s.pendingFreeCheckFiles.addAll(files);
-                    s.pendingFreeCheckLinux.clear();
-                    if (linux != null) s.pendingFreeCheckLinux.addAll(linux);
-                    s.pendingFreeCheckResuming = resuming;
-                    s.pendingFreeCheckFailed = failed;
-                    s.pendingFreeCheckError = error == null ? "" : error;
-                    sessions.save(s);
+                    return s == null ? new ArrayList<FreeModels.SavedSend>() : new ArrayList<>(s.pendingSends);
                 }
 
                 @Override
-                public void clearUserPending(String chatId) {
+                public void saveSends(String chatId, List<FreeModels.SavedSend> sends) {
                     Sessions.Session s = sessions.find(chatId);
                     if (s == null) return;
-                    s.clearPendingFreeCheck();
+                    s.pendingSends.clear();
+                    if (sends != null) s.pendingSends.addAll(sends);
+                    // (the card and Try again follow the list: a chat holds something to retry while one is not sent)
+                    s.pendingFreeCheckFailed = false;
+                    s.pendingFreeCheckError = "";
+                    for (FreeModels.SavedSend p : s.pendingSends) {
+                        if (!p.notSent) continue;
+                        s.pendingFreeCheckFailed = true;
+                        if (s.pendingFreeCheckError.isEmpty()) s.pendingFreeCheckError = p.reason;
+                    }
                     sessions.save(s);
                 }
             },
@@ -3043,18 +3068,24 @@ final class ChatHub {
                 }
 
                 @Override
-                public void onCheckStateChanged(String chatId, boolean checking, String status) {
+                public void onChecking(String chatId, String status) {
                     Sessions.Session s = sessions.find(chatId);
                     if (s == null) return;
-                    s.pendingFreeCheck = checking;
-                    if (checking) {
-                        s.outcome = null;
-                        s.status = status;
-                        add(s, Bubble.Kind.NOTE, status);
-                    } else if (!s.running) {
-                        s.status = "";
-                    }
+                    s.pendingFreeCheck = true;
+                    s.outcome = null;
+                    s.status = status;
+                    add(s, Bubble.Kind.NOTE, status);
                     changed();
+                }
+
+                @Override
+                public void onCheckSettled(String chatId) {
+                    // Nothing is told here: the send that starts, or the failure below, is the one step from
+                    // checking to running or to failed, so no listener ever hears a chat that is neither.
+                    Sessions.Session s = sessions.find(chatId);
+                    if (s == null) return;
+                    s.pendingFreeCheck = false;
+                    if (!s.running) s.status = "";
                 }
 
                 @Override
@@ -3142,10 +3173,13 @@ final class ChatHub {
                     Sessions.Session s = sessions.find(chatId);
                     if (s == null) return;
                     if (!s.running) s.outcome = "failed";
-                    s.pendingFreeCheckFailed = offerRetry;
-                    s.pendingFreeCheckError = error == null ? FreeModels.MSG_CHECK_FAILED : error;
                     s.interrupted = offerRetry;
-                    add(s, Bubble.Kind.NOTE, s.pendingFreeCheckError);
+                    String why = error == null ? FreeModels.MSG_CHECK_FAILED : error;
+                    // (one line for the failure, however many sends waited on it; the card follows the saved list)
+                    Sessions.Msg last = s.messages.isEmpty() ? null : s.messages.get(s.messages.size() - 1);
+                    if (last == null || last.kind != Bubble.Kind.NOTE || !why.equals(last.text)) {
+                        add(s, Bubble.Kind.NOTE, why);
+                    }
                     sessions.save(s);
                     changed();
                 }
@@ -3154,7 +3188,10 @@ final class ChatHub {
                 public void onNonUserFailed(String chatId, FreeModels.SendGate.QueuedSend item, String error) {
                     Sessions.Session s = sessions.find(chatId);
                     if (s == null) return;
-                    add(s, Bubble.Kind.ERROR, error == null ? FreeModels.MSG_CHECK_FAILED : error);
+                    String why = error == null ? FreeModels.MSG_CHECK_FAILED : error;
+                    // (its owner must hear that it failed, never that it is done: see Triggers and Schedules)
+                    gateFailures.put(chatId, why);
+                    add(s, Bubble.Kind.ERROR, why);
                     if (item.kind == FreeModels.SendGate.SenderKind.CARRY_ON && item.scheduled) {
                         KeepAwake.notifyEnded(app, s);
                     }
@@ -3190,7 +3227,7 @@ final class ChatHub {
         return null;
     }
 
-    /** Retries an unthrottled free-AI check for the exact same pending message (no duplicate bubble). */
+    /** "Try again": the check is repeated for exactly the sends the chat still holds, in order, with no second bubble. */
     String retryPendingFreeCheck(Sessions.Session ses) {
         if (ses == null || !ses.hasPendingFreeCheck()) return "Nothing to retry.";
         if (ses.running || sendGate.isChecking(ses.id)) return null;
@@ -3199,18 +3236,7 @@ final class ChatHub {
             return app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
                     : R.string.hub_accessibility_off);
         }
-        FreeModels.SendGate.SenderKind kind = ses.pendingFreeCheckResuming
-                ? FreeModels.SendGate.SenderKind.CONTINUE
-                : FreeModels.SendGate.SenderKind.USER;
-        String prompt = ses.pendingFreeCheckResuming && ses.hasPendingContinuation()
-                ? ses.pendingContPrompt : null;
-        FreeModels.SendGate.QueuedSend q = new FreeModels.SendGate.QueuedSend(
-                kind, ses.pendingFreeCheckText, prompt,
-                new ArrayList<>(ses.pendingFreeCheckFiles),
-                new ArrayList<>(ses.pendingFreeCheckLinux),
-                false, false, false, ses.pendingFreeCheckResuming, false,
-                null, null, true, true);
-        sendGate.retry(ses.id, q);
+        sendGate.retry(ses.id); // (the sends it holds: each whole, with its own prompt, files and who it goes to)
         return null;
     }
 
@@ -3399,12 +3425,12 @@ final class ChatHub {
         watch(ses); // (an agent that stops answering is given up on, as in send)
     }
 
-    /** The user dismissed the offer to continue a cut-off run, STOP_AFTER_ACTION, or failed free-AI check. */
+    /** The user dismissed the offer to continue a cut-off run, or STOP_AFTER_ACTION. A free-AI check's Try again
+     *  stays: its sends are only ever sent by the person's tap, or gone with the chat. */
     void dismissInterrupted(Sessions.Session ses) {
         ses.interrupted = false;
         ses.clearPendingContinuation();
         FreeModels.cancelPendingCheck(ses.id);
-        ses.clearPendingFreeCheck();
         FreeModels.clearChat(ses.id);
         sessions.save(ses);
         changed();
@@ -3657,6 +3683,7 @@ final class ChatHub {
 
     private void startRun(Sessions.Session ses) {
         foldThought(ses); // (one an earlier run left open, which never said it ended)
+        gateFailures.remove(ses.id); // (a run began: whatever failed before it is over)
         ses.running = true;
         ses.stepsShown.clear();
         ses.stepsReported.clear();
