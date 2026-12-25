@@ -392,8 +392,11 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
             if (active == null) return MayaBrowserLogic.downloadNetworkInfo(false, false, false, false, false);
             NetworkCapabilities caps = cm.getNetworkCapabilities(active);
             if (caps == null) return MayaBrowserLogic.downloadNetworkInfo(true, false, false, false, false);
-            boolean connected = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            boolean connected = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            if (connected && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                // Joined, but Android has not checked it yet (or a sign-in page waits): not known, never "offline".
+                return MayaBrowserLogic.downloadNetworkInfo(true, false, false, false, false);
+            }
             boolean onWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
             boolean onCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
             boolean metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
@@ -483,8 +486,9 @@ public class MayaBrowserSettingsActivity extends Activity implements Browser.Lis
             final boolean finalBusy = wasBusy;
             final boolean linux = Linux.installed(app);
             final boolean installed = linux && Browser.installed(app);
-            final boolean profileRemains = linux
-                    && hasProfileLeftovers(new File(Linux.root(app), "root/.maya/browser"));
+            // (looked at also when Linux is not installed: files that could not be deleted are never called cleared)
+            final boolean profileRemains =
+                    hasProfileLeftovers(new File(Linux.root(app), "root/.maya/browser"));
             final boolean signinsRemain = app.getSharedPreferences("browser", 0).contains("signins");
             final MayaBrowserLogic.WipeOutcome outcome = MayaBrowserLogic.wipeOutcome(
                     finalBusy, finalErr != null, profileRemains, signinsRemain);
