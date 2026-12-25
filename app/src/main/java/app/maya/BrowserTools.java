@@ -259,10 +259,13 @@ final class BrowserTools {
                 t.optBoolean("deleteForm"), pageTitle);
         kept = keepWithPage(kept, label, t.optString("ids", ""), page);
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
+        boolean askListed = Guard.listed(svc, "ask", label, null);
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
+        // Ordinary clicks still pass the person's ask list and built-in risky words (SafetyNet).
         ScreenDecision.Bound bound = boundOf(t, page, pageUrl, t.optString("draft", ""));
-        if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc),
-                Guard.listed(svc, "ask", label, null), risky != null)) {
+        if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc), askListed, risky != null)
+                || (kept == null && SafetyNet.browserOrdinaryAsk(allow, askListed, Prefs.guardBuiltin(svc),
+                risky != null))) {
             String name = label.isEmpty() ? (risky != null ? risky : keptName(kept)) : label;
             String card = kept == SafetyMode.Kept.UNSEEN ? ScreenDecision.UNSEEN_CARD
                     : svc.getString(R.string.browser_card_tap, name, host);
@@ -384,6 +387,8 @@ final class BrowserTools {
         boolean approved = false;
         SafetyMode.Kept approvedKept = null;
         ScreenDecision.Bound bound = boundFromFieldRead(read0, page, pageUrl, sendLabel);
+        boolean allowEnter = Guard.listed(svc, "allow", sendLabel, null);
+        boolean askEnter = Guard.listed(svc, "ask", sendLabel, null);
         if (kept != null) {
             String enterCard = kept == SafetyMode.Kept.UNSEEN ? ScreenDecision.UNSEEN_CARD
                     : svc.getString(R.string.browser_card_enter, host(key));
@@ -393,7 +398,7 @@ final class BrowserTools {
             if (blocked != null) return result + " Not sent: " + blocked;
             approved = true;
             approvedKept = kept;
-        } else if (risky && Prefs.guardBuiltin(svc)) {
+        } else if (SafetyNet.browserOrdinaryAsk(allowEnter, askEnter, Prefs.guardBuiltin(svc), risky)) {
             String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), whole,
                     true, false, false, MayaCards.Action.MESSAGE);
             if (blocked != null) return result + " Not sent: " + blocked;

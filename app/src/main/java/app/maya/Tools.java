@@ -2780,34 +2780,42 @@ final class Tools {
         String pkg = str(target.getPackageName());
         // Maya: calls only when asked; per-contact send cards; pay, delete and public posts always ask
         String gate = mayaGate(target, hit, pkg, false);
-        if (gate != null) return gate.isEmpty() ? null : gate;
-        String mode = mode(pkg);
-        if ("trust".equals(mode)) return null;
+        if (gate != null && !gate.isEmpty()) return gate;
+        boolean already = gate != null; // "": a card just approved this step; do not ask twice
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
-        if (!ruleRun() && Guard.listed(svc, "allow", label, pkg)) return null; // the user said: never ask for this one
+        if (!already && !ruleRun() && Guard.listed(svc, "allow", label, pkg)) return null;
         AccessibilityNodeInfo field = findFocusedInput();
         CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
-        String what = "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
-        java.util.function.Function<String, String> card = in -> tapCard(label, in); // the same, on the user's card
+        String what = "Tap “" + (label == null ? "this" : label) + "”";
+        java.util.function.Function<String, String> card = in -> tapCard(label, in);
+        // Ordinary (OTHER/NAV): still the person's ask list, Guard.floor and risky words.
+        // Smart-mode reviewer and Buddy's longer questions stay out.
+        return oldNet(target, hit, pkg, what, card, draft == null ? null : draft.toString(), already);
+    }
+
+    /**
+     * Old Buddy checks after Maya called a step ordinary. already: a card just approved this step.
+     */
+    private String oldNet(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, String what,
+                          java.util.function.Function<String, String> card, String draft, boolean already)
+            throws InterruptedException {
+        if (target == null) return null;
+        String label = Guard.buttonLabel(target);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
-        boolean ask = userAsks || Guard.floor(pkg, target) || (hit != null && Guard.floor(str(hit.getPackageName()), hit))
-                || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)));
-        // the run rule covers a button that only sends, and not one the user listed as always asking
+        boolean floorT = Guard.floor(pkg, target);
+        boolean floorH = hit != null && Guard.floor(str(hit.getPackageName()), hit);
+        boolean riskyT = Guard.riskyLabel(target) != null;
+        boolean riskyH = hit != null && Guard.riskyLabel(hit) != null;
+        if (!SafetyNet.stillAsk(already, userAsks, floorT, floorH, Prefs.guardBuiltin(svc), riskyT, riskyH)) {
+            return null;
+        }
+        boolean send = Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
+        boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
         boolean byRule = !userAsks && Guard.sends(svc, target)
                 && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
-        if (ask) {
-            boolean send = Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
-            // what an OK given only for sending isn't spent on: a button whose own word pays, buys, deletes… Not a
-            // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
-            // switch or a button on the user's list, which have no such word
-            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
-            return guardAction(what, card, draft == null ? null : draft.toString(), send, byRule, other);
-        }
-        if (!"smart".equals(mode)) return null;
-        return review(what, card, target, draft == null ? null : draft.toString(),
-                () -> Guard.runRule(svc, str(target.getPackageName())));
+        return guardAction(what, card, draft, send, byRule, other);
     }
 
     /**
@@ -3061,9 +3069,9 @@ final class Tools {
             ScreenDecision.Bound judged = lookingUp ? null : boundOf(target, true);
             String gate = lookingUp ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
             if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
-            String blocked = search || gate != null ? null
-                    : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean())
-                    : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
+            boolean already = gate != null; // "": a card just approved this Enter
+            String blocked = already ? null
+                    : oldNet(target, null, str(target.getPackageName()), "Press Enter to send", card, text, false);
             if (blocked != null) return result + " Not sent: " + blocked;
             if (judged != null) {
                 String again = lookAgainBeforePress(target, target, new int[]{0, 0}, true, judged, SCREEN_CHANGED_ENTER);
@@ -3344,7 +3352,7 @@ final class Tools {
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
-            if (payOut == ScreenDecision.Outcome.NAV) continue;
+            if (payOut != ScreenDecision.Outcome.NAV) {
             // 1. calls via swipe/slide
             if (SendRules.callButton(pkg, labels, viewId)) {
                 String task = taskWords();
@@ -3405,6 +3413,13 @@ final class Tools {
                 return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> tapCard(l, in), null,
                         false, false, true);
             }
+            }
+            String swipeLabel = Guard.buttonLabel(n);
+            if (swipeLabel == null && !labels.isEmpty()) swipeLabel = labels.get(0);
+            final String sl = swipeLabel;
+            String net = oldNet(n, n, pkg, "Swipe \u201c" + (sl == null ? "this" : sl) + "\u201d",
+                    in -> tapCard(sl, in), null, false);
+            if (net != null) return net;
         }
         return null;
     }
@@ -4099,8 +4114,9 @@ final class Tools {
     }
 
     /**
-     * Maya's own rules for a tap (enter false) or an Enter in a field (enter true), before the upstream ones:
-     * null: carry on with the upstream rules; "": it may go ahead now (no more checks); else why it didn't happen.
+     * Maya's own rules for a tap (enter false) or an Enter in a field (enter true), before the old net:
+     * null: ordinary (OTHER/NAV) — still the person's ask list, Guard.floor and risky words;
+     * "": a card already approved this step, so do not ask twice; else why it didn't happen.
      */
     private String mayaGate(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, boolean enter)
             throws InterruptedException {
@@ -4199,7 +4215,7 @@ final class Tools {
             }
         }
         // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
-        if (payOut == ScreenDecision.Outcome.NAV) return "";
+        if (payOut == ScreenDecision.Outcome.NAV) return null;
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
@@ -4233,7 +4249,7 @@ final class Tools {
                     draft, false, false, true);
             return r == null ? "" : r;
         }
-        return step == ApprovalRules.Step.GO ? "" : null;
+        return null; // ordinary: ask list, floor, risky words still run
     }
 
     /**

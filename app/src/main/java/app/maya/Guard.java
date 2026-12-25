@@ -547,29 +547,26 @@ final class Guard {
     private static final Pattern NEVER_ALLOWED = Pattern.compile(
             "(?i)(settings|permission|security|installer|vending|store|market|fdroid|droidify|obtainium|aptoide|apkpure"
                     + "|uptodown|^com\\.google\\.android\\.gms$)");
-    private static final Pattern DECISION_APP = Pattern.compile("(?i)(permission|installer)");
-    private static final Pattern SETTINGS_APP = Pattern.compile("(?i)(settings|security)");
-
     /**
-     * A tap that asks whatever its label says, in an app that isn't on Trust: anything in a permission dialog or an
-     * installer (their buttons are the decision: Allow, Install), and a switch or checkbox in Settings (accessibility
-     * services, unknown sources, a lock). The built-in words don't know "Allow" or "Install" in every language, and a
-     * switch has no word at all. Moving around in Settings stays free: headings, plain rows.
+     * A tap that asks whatever its label says: anything in a permission dialog or an installer (Allow,
+     * Install), and a switch or checkbox in Settings. Moving around in Settings stays free: headings,
+     * plain rows. {@link SafetyNet#floor} is the same decision tests run.
      */
     static boolean floor(String pkg, AccessibilityNodeInfo n) {
         if (pkg == null || n == null) return false;
-        if (DECISION_APP.matcher(pkg).find()) return true;
-        if (!SETTINGS_APP.matcher(pkg).find()) return false;
+        if (SafetyNet.decisionApp(pkg)) return SafetyNet.floor(pkg, false, false, false);
+        if (!SafetyNet.settingsApp(pkg)) return false;
         // the row this tap is in: the tapped node or the nearest clickable thing around it (not the list itself)
         AccessibilityNodeInfo row = n;
         for (int i = 0; row != null && i < 8; i++, row = row.getParent()) {
-            if (row.isCheckable()) return true; // the switch itself, or a row that is one
+            if (row.isCheckable()) return SafetyNet.floor(pkg, true, false, false);
             if (row.isClickable()) break;
-            if (row.isScrollable()) return false; // reached the list: a heading, plain text
+            if (row.isScrollable()) return SafetyNet.floor(pkg, false, false, true);
         }
         // a row with a switch inside. That also asks for a row that opens a page and has its switch beside it
         // (Wi-Fi): Maya can't tell from outside which of the two a tap on the row does, and asking is the safe side
-        return row != null && row.isClickable() && hasCheckable(row, 4);
+        boolean rowSwitch = row != null && row.isClickable() && hasCheckable(row, 4);
+        return SafetyNet.floor(pkg, false, rowSwitch, false);
     }
 
     private static boolean hasCheckable(AccessibilityNodeInfo n, int depth) {
