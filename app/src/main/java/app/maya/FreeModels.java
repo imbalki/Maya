@@ -1255,11 +1255,18 @@ final class FreeModels {
     static final String MSG_CHECK_STOPPED = "Stopped checking today's free AI.";
     static final String MSG_CHECK_RESTARTED = "Maya restarted while checking today's free AI. Tap Try again.";
     static final String MSG_CHECK_UNCERTAIN =
-            "Maya was closed while sending this. It may have gone through. Check first, then tap Try again if it did not.";
+            "Maya was closed while sending this. It may have gone through. Check first.";
     static final String MSG_SAVE_FAILED =
             "Maya couldn't save this message before sending it. Try again.";
     static final String MSG_UNSENT_KEPT =
             "Your message is still here until Try again works or this chat is deleted.";
+    static final String MSG_UNSENT_KEPT_MANY =
+            "Your messages are still here until Try again works or this chat is deleted.";
+    static final int MAX_PREVIEW_CHARS = 120;
+
+    static String formatWaitingCount(int count) {
+        return count + " messages are waiting.";
+    }
 
     /**
      * Longest time a single pending free-AI check may wait (45 s).
@@ -1451,6 +1458,21 @@ final class FreeModels {
             return "";
         }
 
+        static List<SavedSend> removeUncertain(List<SavedSend> saved, String sendId) {
+            List<SavedSend> kept = new ArrayList<>();
+            if (saved == null) return kept;
+            boolean removed = false;
+            for (SavedSend s : saved) {
+                if (!removed && s != null && s.state == SendState.UNCERTAIN
+                        && sendId != null && sendId.equals(s.id)) {
+                    removed = true;
+                    continue;
+                }
+                kept.add(s);
+            }
+            return kept;
+        }
+
         /** The send to replay: its bubble is already in the chat, so no second one is made. */
         SendGate.QueuedSend toQueued() {
             return new SendGate.QueuedSend(id, kind, text, prompt, files, linux, false, false, false,
@@ -1459,6 +1481,24 @@ final class FreeModels {
 
         boolean hasAnything() {
             return !text.trim().isEmpty() || !files.isEmpty() || !linux.isEmpty();
+        }
+
+        /** One-line start of this message for the UNCERTAIN card preview. */
+        String preview() {
+            String raw = text.trim();
+            if (raw.isEmpty() && !files.isEmpty()) raw = fileName(files.get(0));
+            else if (raw.isEmpty() && !linux.isEmpty()) raw = fileName(linux.get(0));
+            String oneLine = raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
+            while (oneLine.contains("  ")) oneLine = oneLine.replace("  ", " ");
+            return oneLine.length() <= MAX_PREVIEW_CHARS
+                    ? oneLine
+                    : oneLine.substring(0, MAX_PREVIEW_CHARS - 1) + "…";
+        }
+
+        private static String fileName(String path) {
+            if (path == null) return "";
+            int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+            return slash >= 0 && slash + 1 < path.length() ? path.substring(slash + 1) : path;
         }
     }
 
@@ -1654,12 +1694,23 @@ final class FreeModels {
 
         final Kind kind;
         final String body;
+        final String preview;
+        final String entryId;
+        final int waitingCount;
         final boolean showDismiss;
         final boolean retryAction;
 
         CardState(Kind kind, String body, boolean showDismiss, boolean retryAction) {
+            this(kind, body, "", "", 0, showDismiss, retryAction);
+        }
+
+        CardState(Kind kind, String body, String preview, String entryId, int waitingCount,
+                  boolean showDismiss, boolean retryAction) {
             this.kind = kind;
             this.body = safe(body);
+            this.preview = safe(preview);
+            this.entryId = safe(entryId);
+            this.waitingCount = waitingCount;
             this.showDismiss = showDismiss;
             this.retryAction = retryAction;
         }
@@ -1671,19 +1722,45 @@ final class FreeModels {
         static CardState choose(boolean running, boolean checking, boolean interrupted,
                                 boolean hasPendingContinuation, List<SavedSend> pendingSends,
                                 String stoppedText, String interruptedText) {
+            return choose(running, checking, interrupted, hasPendingContinuation, pendingSends,
+                    stoppedText, interruptedText, MSG_CHECK_UNCERTAIN, MSG_UNSENT_KEPT,
+                    MSG_UNSENT_KEPT_MANY, null);
+        }
+
+        static CardState choose(boolean running, boolean checking, boolean interrupted,
+                                boolean hasPendingContinuation, List<SavedSend> pendingSends,
+                                String stoppedText, String interruptedText,
+                                String uncertainText, String keptOneText, String keptManyText,
+                                java.util.function.IntFunction<String> waitingManyText) {
             if (running || checking) return new CardState(Kind.NONE, "", false, false);
             if (pendingSends != null) {
                 for (SavedSend s : pendingSends) {
                     if (s != null && s.state == SendState.UNCERTAIN) {
-                        return new CardState(Kind.RETRY_UNCERTAIN, MSG_CHECK_UNCERTAIN, false, true);
+                        return new CardState(Kind.RETRY_UNCERTAIN, safe(uncertainText),
+                                s.preview(), s.id, 1, false, true);
                     }
                 }
+                SavedSend firstNotSent = null;
+                int notSentCount = 0;
                 for (SavedSend s : pendingSends) {
                     if (s != null && s.state == SendState.NOT_SENT) {
-                        String why = s.reason.isEmpty() ? MSG_CHECK_FAILED : s.reason;
-                        return new CardState(Kind.RETRY_NOT_SENT,
-                                why + " " + MSG_UNSENT_KEPT, false, true);
+                        if (firstNotSent == null) firstNotSent = s;
+                        notSentCount++;
                     }
+                }
+                if (firstNotSent != null) {
+                    String why = firstNotSent.reason.isEmpty() ? MSG_CHECK_FAILED : firstNotSent.reason;
+                    if (notSentCount > 1) {
+                        String countLine = waitingManyText != null
+                                ? waitingManyText.apply(notSentCount)
+                                : formatWaitingCount(notSentCount);
+                        return new CardState(Kind.RETRY_NOT_SENT,
+                                why + " " + countLine + " " + safe(keptManyText),
+                                "", firstNotSent.id, notSentCount, false, true);
+                    }
+                    return new CardState(Kind.RETRY_NOT_SENT,
+                            why + " " + safe(keptOneText),
+                            "", firstNotSent.id, 1, false, true);
                 }
             }
             if (hasPendingContinuation) {
@@ -2298,18 +2375,46 @@ final class FreeModels {
         }
 
         /**
-         * "Try again": the check is repeated for exactly the sends the chat still holds as not accepted, in order,
-         * with no second bubble. Nothing else is sent, and nothing a person did not tap is ever resent.
+         * "Try again": the check is repeated for ONLY the sends marked {@link SendState#NOT_SENT}, in order,
+         * with no second bubble. {@link SendState#UNCERTAIN} entries are NEVER part of Try again and remain
+         * saved until the person chooses "Send again" or "Don't send" for each one.
          */
         synchronized int retry(String chatId) {
             if (chatId == null || !store.chatExists(chatId)) return -1;
             if (isChecking(chatId)) return -1;
             List<SavedSend> saved = store.savedSends(chatId);
-            if (saved.isEmpty()) return -1;
+            List<SavedSend> notSent = new ArrayList<>();
+            for (SavedSend s : saved) {
+                if (s != null && s.state == SendState.NOT_SENT) notSent.add(s);
+            }
+            if (notSent.isEmpty()) return -1;
             dropEntryLocked(chatId);
             final int token = nextToken++;
             Entry e = new Entry(token);
-            for (SavedSend s : saved) e.queue.add(s.toQueued());
+            for (SavedSend s : notSent) e.queue.add(s.toQueued());
+            entries.put(chatId, e);
+            return start(chatId, e, token);
+        }
+
+        /**
+         * "Send again" on one specific {@link SendState#UNCERTAIN} entry: checks and sends ONLY that entry.
+         * Other UNCERTAIN and NOT_SENT entries stay untouched in the chat's saved list.
+         */
+        synchronized int retryUncertain(String chatId, String sendId) {
+            if (chatId == null || sendId == null || sendId.isEmpty() || !store.chatExists(chatId)) return -1;
+            if (isChecking(chatId)) return -1;
+            SavedSend target = null;
+            for (SavedSend s : store.savedSends(chatId)) {
+                if (s != null && s.state == SendState.UNCERTAIN && sendId.equals(s.id)) {
+                    target = s;
+                    break;
+                }
+            }
+            if (target == null) return -1;
+            dropEntryLocked(chatId);
+            final int token = nextToken++;
+            Entry e = new Entry(token);
+            e.queue.add(target.toQueued());
             entries.put(chatId, e);
             return start(chatId, e, token);
         }

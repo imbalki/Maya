@@ -3395,7 +3395,7 @@ final class ChatHub {
         return null;
     }
 
-    /** "Try again": the check is repeated for exactly the sends the chat still holds, in order, with no second bubble. */
+    /** "Try again": the check is repeated for ONLY the NOT_SENT sends in order, with no second bubble. */
     String retryPendingFreeCheck(Sessions.Session ses) {
         if (ses == null || !ses.hasPendingFreeCheck()) return "Nothing to retry.";
         if (busy(ses)) return null; // (its run, or a check already going on: the card isn't shown then)
@@ -3404,8 +3404,34 @@ final class ChatHub {
             return app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
                     : R.string.hub_accessibility_off);
         }
-        sendGate.retry(ses.id); // (the sends it holds: each whole, with its own prompt, files and who it goes to)
+        sendGate.retry(ses.id);
         return null;
+    }
+
+    /** "Send again" on one UNCERTAIN entry: checks and sends ONLY that entry. */
+    String sendUncertainAgain(Sessions.Session ses, String sendId) {
+        if (ses == null || sendId == null || sendId.isEmpty()) return "Nothing to retry.";
+        if (busy(ses)) return null;
+        if (MayaService.get() == null) {
+            MayaService.restoreAccess(app);
+            return app.getString(SetupState.accessibilityEnabled(app) ? R.string.hub_accessibility_dead
+                    : R.string.hub_accessibility_off);
+        }
+        sendGate.retryUncertain(ses.id, sendId);
+        return null;
+    }
+
+    /** "Don't send" on one UNCERTAIN entry: removes only that entry from the saved list; its bubble stays in the chat. */
+    void dontSendUncertain(Sessions.Session ses, String sendId) {
+        if (ses == null || sendId == null || sendId.isEmpty()) return;
+        List<FreeModels.SavedSend> kept = FreeModels.SavedSend.removeUncertain(ses.pendingSends, sendId);
+        if (kept.size() == ses.pendingSends.size()) return;
+        applyPendingSends(ses, kept);
+        if (!ses.pendingFreeCheckFailed && !ses.hasPendingContinuation() && !ses.running) {
+            ses.interrupted = false;
+        }
+        sessions.save(ses);
+        changed();
     }
 
     /** Handles a failed non-Auto OpenCode run according to FreeModels' failure table. Main thread. */

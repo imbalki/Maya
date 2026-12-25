@@ -2374,6 +2374,9 @@ final class Bubble implements ChatHub.Listener {
                 .append('|').append(ses.hasPendingContinuation()).append('|').append(ses.pendingSends.size())
                 .append('|').append(ses.brainName()).append('|').append(ses.autoWaitAt)
                 .append('|').append(ses.autoTriedAt).append('|').append(ses.autoWaitAt != 0 && Auto.applies(svc, ses));
+        for (FreeModels.SavedSend ps : ses.pendingSends) {
+            key.append('|').append(ps.id).append(':').append(ps.state.wire()).append(':').append(ps.reason);
+        }
         for (Schedules.Later l : ses.later) key.append('|').append(l.id).append('@').append(l.at);
         if (!key.toString().equals(stateKey)) {
             stateKey = key.toString();
