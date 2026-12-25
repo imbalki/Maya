@@ -879,7 +879,8 @@ public class MayaToolsLogicTest {
         b.failKeyName = "mcp_mail";
         String json = "{\"mcpServers\":{"
                 + "\"Notes\":{\"url\":\"https://notes.example.com/mcp\"},"
-                + "\"Mail\":{\"url\":\"https://mail.example.com/mcp\"},"
+                + "\"Mail\":{\"url\":\"https://mail.example.com/mcp\","
+                + "\"headers\":{\"Authorization\":\"mail-secret\"}},"
                 + "\"Cmd\":{\"command\":\"npx foo\"}"
                 + "}}";
         MayaToolsLogic.ImportReport report = McpServers.importedNamedWith(b, json);
@@ -890,6 +891,7 @@ public class MayaToolsLogicTest {
         String joined = MayaToolsLogic.joinNames(report.added) + MayaToolsLogic.joinNames(report.notAdded);
         assertFalse(joined.contains("https://"));
         assertFalse(joined.contains("example.com"));
+        assertFalse(joined.contains("mail-secret"));
     }
 
     @Test
