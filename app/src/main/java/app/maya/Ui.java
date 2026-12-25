@@ -2284,13 +2284,16 @@ final class Ui {
                     : def.tab == MayaJoin.BarTab.ACTIVITY ? R.string.maya_tab_activity : R.string.maya_tab_you;
             labelWidthsDp[i] = measurePaint.measureText(a.getString(labelRes)) / dm.density;
         }
-        float badgeExtraDp = 0f;
+        float badgeExtraDp = 0f, badgeWidthDp = 0f, badgeHeightDp = MayaJoin.badgeHeightDp(0f);
         if (sessionsBadge > 0) {
             android.text.TextPaint badgePaint = new android.text.TextPaint();
             badgePaint.setTypeface(sans(a, 700));
             badgePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, dm));
             float badgeTextDp = badgePaint.measureText(String.valueOf(sessionsBadge)) / dm.density;
-            badgeExtraDp = Math.max(18f, badgeTextDp + 10f) + 6f;
+            badgeWidthDp = Math.max(18f, badgeTextDp + 10f);
+            badgeExtraDp = badgeWidthDp + 6f;
+            android.graphics.Paint.FontMetrics fm = badgePaint.getFontMetrics();
+            badgeHeightDp = MayaJoin.badgeHeightDp((fm.bottom - fm.top) / dm.density);
         }
         boolean stack = MayaJoin.stackBottomNav(screenWidthDp, labelWidthsDp, badgeExtraDp);
         boolean equalThirds = !stack && MayaJoin.bottomNavEqualThirds(screenWidthDp, labelWidthsDp, badgeExtraDp);
@@ -2343,11 +2346,12 @@ final class Ui {
                 b.setTypeface(sans(a, 700));
                 b.setGravity(Gravity.CENTER);
                 b.setMinWidth(dp(a, 18));
-                b.setBackground(rounded(a, ACCENT, 9));
+                b.setBackground(rounded(a, ACCENT, Math.round(badgeHeightDp / 2f)));
                 b.setPaddingRelative(dp(a, 5), 0, dp(a, 5), 0);
-                iconBox.addView(b, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, 18),
+                iconBox.addView(b, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, Math.round(badgeHeightDp)),
                         Gravity.TOP | Gravity.END));
-                it.addView(iconBox, new LinearLayout.LayoutParams(dp(a, 44), dp(a, 26)));
+                it.addView(iconBox, new LinearLayout.LayoutParams(
+                        dp(a, Math.round(MayaJoin.badgeBoxWidthDp(badgeWidthDp))), dp(a, Math.round(MayaJoin.badgeBoxHeightDp(badgeHeightDp)))));
             } else {
                 it.addView(iconBox, new LinearLayout.LayoutParams(dp(a, 28), dp(a, 28)));
             }
@@ -2371,9 +2375,9 @@ final class Ui {
                     b.setTypeface(sans(a, 700));
                     b.setGravity(Gravity.CENTER);
                     b.setMinWidth(dp(a, 18));
-                    b.setBackground(rounded(a, ACCENT, 9));
+                    b.setBackground(rounded(a, ACCENT, Math.round(badgeHeightDp / 2f)));
                     b.setPaddingRelative(dp(a, 5), 0, dp(a, 5), 0);
-                    LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, 18));
+                    LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, Math.round(badgeHeightDp)));
                     bp.setMarginStart(dp(a, 6));
                     it.addView(b, bp);
                 }

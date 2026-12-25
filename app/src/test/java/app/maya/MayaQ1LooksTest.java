@@ -425,4 +425,19 @@ public class MayaQ1LooksTest {
         assertTrue("Unterminated string: " + name, end > start);
         return xml.substring(start, end);
     }
+
+    @Test
+    public void runningBadgeGrowsWithLargeTextAndKeepsItsDesignedSizeOtherwise() {
+        // 100%: exactly the designed 18 dp badge in its 44 x 26 dp box
+        assertEquals(18f, MayaJoin.badgeHeightDp(15f), 0f);
+        assertEquals(44f, MayaJoin.badgeBoxWidthDp(18f), 0f);
+        assertEquals(26f, MayaJoin.badgeBoxHeightDp(18f), 0f);
+        // 200%: 11sp digits are about 30 dp tall; badge and box hold them
+        assertTrue(MayaJoin.badgeHeightDp(30f) >= 30f);
+        assertTrue(MayaJoin.badgeBoxHeightDp(MayaJoin.badgeHeightDp(30f)) >= 30f);
+        // two digits at 200%: the badge (36 dp) covers at most the icon's 6 dp corner, inside a 360 dp screen's tab
+        float box = MayaJoin.badgeBoxWidthDp(36f);
+        assertTrue(box / 2f + 10f - (box - 36f) <= 6f);
+        assertTrue(box <= (360f - 16f - 8f - 4f) / 3f);
+    }
 }

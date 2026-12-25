@@ -134,6 +134,21 @@ final class MayaJoin {
     static final float NAV_LABEL_GAP_DP = 6f;
     static final float NAV_BADGE_EXTRA_DP = 24f;
 
+    /** The running badge's height (dp): 18 as designed, taller when large text needs it, so digits are never cut. */
+    static float badgeHeightDp(float textHeightDp) {
+        return Math.max(18f, (float) Math.ceil(textHeightDp));
+    }
+
+    /** Stacked tab's icon box: wide enough that a wider badge still covers only the icon's corner (44 as designed). */
+    static float badgeBoxWidthDp(float badgeWidthDp) {
+        return Math.max(44f, 2f * (badgeWidthDp + 4f));
+    }
+
+    /** Stacked tab's icon box: tall enough for the badge (26 as designed). */
+    static float badgeBoxHeightDp(float badgeHeightDp) {
+        return Math.max(26f, badgeHeightDp + 8f);
+    }
+
     /** Available width (dp) inside Ui.bottomNav's horizontal pill for all tabs combined. */
     static float bottomNavInnerWidthDp(float screenWidthDp) {
         int n = BAR_ITEMS.size();
