@@ -129,13 +129,12 @@ public class E2FlowTest {
             sends.addAll(back);
         }
 
-        /** What Sessions.fromJson does after a restart: nothing is sent by itself, every waiting entry is "not sent". */
+        /** What Sessions.fromJson does after a restart: WAITING -> NOT_SENT, STARTING -> UNCERTAIN (never auto-sent). */
         void restarted() {
             savedAndRead();
-            for (int i = 0; i < sends.size(); i++) {
-                FreeModels.SavedSend p = sends.get(i);
-                if (!p.notSent) sends.set(i, p.notSentWith(FreeModels.MSG_CHECK_RESTARTED));
-            }
+            List<FreeModels.SavedSend> norm = FreeModels.SavedSend.afterRestart(sends);
+            sends.clear();
+            sends.addAll(norm);
         }
 
         FreeModels.SavedSend at(int i) {
@@ -333,10 +332,14 @@ public class E2FlowTest {
                     }
 
                     @Override
-                    public void onQueuedUserBubble(String chatId, FreeModels.SendGate.QueuedSend item) {
+                    public void onQueuedUserBubbleAndSave(String chatId, FreeModels.SendGate.QueuedSend item,
+                                                          List<FreeModels.SavedSend> sends) {
                         userBubbles.add(item.text);
                         saidCount++;
-                        order.add("bubble");
+                        SavedList l = saved(chatId);
+                        l.sends.clear();
+                        if (sends != null) l.sends.addAll(sends);
+                        order.add("bubble+save");
                         changed();
                     }
 

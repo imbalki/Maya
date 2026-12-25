@@ -1183,6 +1183,12 @@ final class FreeModels {
     static final String MSG_CHECK_TIMEOUT = "Checking today's free AI took too long. Try again.";
     static final String MSG_CHECK_STOPPED = "Stopped checking today's free AI.";
     static final String MSG_CHECK_RESTARTED = "Maya restarted while checking today's free AI. Tap Try again.";
+    static final String MSG_CHECK_UNCERTAIN =
+            "Maya was closed while sending this. It may have gone through. Check first, then tap Try again if it did not.";
+    static final String MSG_SAVE_FAILED =
+            "Maya couldn't save this message before sending it. Try again.";
+    static final String MSG_UNSENT_KEPT =
+            "Your message is still here until Try again works or this chat is deleted.";
 
     /**
      * Longest time a single pending free-AI check may wait (45 s).
@@ -1203,9 +1209,46 @@ final class FreeModels {
     }
 
     /**
+     * Lifecycle state of one saved send in a chat's record (E2 review-final2 point 1).
+     * <ul>
+     *   <li>{@link #WAITING}: saved with its bubble while waiting on a free-AI check.</li>
+     *   <li>{@link #STARTING}: persisted on disk right before launching; if Maya closes now, restart marks it {@link #UNCERTAIN}.</li>
+     *   <li>{@link #NOT_SENT}: check failed or launch was refused; waits for the person's Try again.</li>
+     *   <li>{@link #UNCERTAIN}: loaded after a restart while still {@link #STARTING}; never called "not sent" and never resent automatically.</li>
+     * </ul>
+     */
+    enum SendState {
+        WAITING,
+        STARTING,
+        NOT_SENT,
+        UNCERTAIN;
+
+        String wire() {
+            switch (this) {
+                case STARTING:
+                    return "starting";
+                case NOT_SENT:
+                    return "not_sent";
+                case UNCERTAIN:
+                    return "uncertain";
+                default:
+                    return "waiting";
+            }
+        }
+
+        static SendState fromWire(String s, boolean legacyNotSent) {
+            if ("starting".equals(s)) return STARTING;
+            if ("not_sent".equals(s)) return NOT_SENT;
+            if ("uncertain".equals(s)) return UNCERTAIN;
+            if ("waiting".equals(s)) return WAITING;
+            return legacyNotSent ? NOT_SENT : WAITING;
+        }
+    }
+
+    /**
      * One send a person made that the chat has not accepted yet, as the chat's own saved record keeps it: the whole
-     * send, never a part of one (review-final findings 2, 3, 4). Plain Java, JVM-tested; {@link Sessions} saves and
-     * reads the list through {@link #encodeSavedSends} / {@link #decodeSavedSends}.
+     * send, never a part of one (review-final findings 2, 3, 4; review-final2 point 1). Plain Java, JVM-tested;
+     * {@link Sessions} saves and reads the list through {@link #encodeSavedSends} / {@link #decodeSavedSends}.
      */
     static final class SavedSend {
         final String id;
@@ -1220,14 +1263,22 @@ final class FreeModels {
         final String sendingTo;
         final String sendingAlso;
         final boolean sendingToLeader;
-        /** True once the check failed or the send was refused: it waits for the person's Try again. */
+        final SendState state;
+        /** True only when definitely NOT sent (check failed or launch refused); false for WAITING, STARTING and UNCERTAIN. */
         final boolean notSent;
-        /** Why it was not sent ("" while it waits on a check). */
+        /** Why it was not sent or is uncertain ("" while waiting or starting). */
         final String reason;
 
         SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
                   List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
                   boolean sendingToLeader, boolean notSent, String reason) {
+            this(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso, sendingToLeader,
+                    notSent ? SendState.NOT_SENT : SendState.WAITING, reason);
+        }
+
+        SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
+                  List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
+                  boolean sendingToLeader, SendState state, String reason) {
             this.id = id == null || id.isEmpty() ? newSendId() : id;
             this.kind = kind == null ? SendGate.SenderKind.USER : kind;
             this.text = safe(text);
@@ -1238,19 +1289,85 @@ final class FreeModels {
             this.sendingTo = sendingTo;
             this.sendingAlso = sendingAlso;
             this.sendingToLeader = sendingToLeader;
-            this.notSent = notSent;
+            this.state = state == null ? SendState.WAITING : state;
+            this.notSent = this.state == SendState.NOT_SENT;
             this.reason = safe(reason);
         }
 
         static SavedSend of(SendGate.QueuedSend q, boolean notSent, String reason) {
+            return of(q, notSent ? SendState.NOT_SENT : SendState.WAITING, reason);
+        }
+
+        static SavedSend of(SendGate.QueuedSend q, SendState state, String reason) {
             return new SavedSend(q.id, q.kind, q.text, q.prompt, q.files, q.linux, q.resuming,
-                    q.sendingTo, q.sendingAlso, q.sendingToLeader, notSent, reason);
+                    q.sendingTo, q.sendingAlso, q.sendingToLeader, state, reason);
         }
 
         /** The same send, now not sent, with why. */
         SavedSend notSentWith(String why) {
             return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
-                    sendingToLeader, true, why);
+                    sendingToLeader, SendState.NOT_SENT, why);
+        }
+
+        /** The same send, saved on disk right before launching. */
+        SavedSend starting() {
+            return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
+                    sendingToLeader, SendState.STARTING, "");
+        }
+
+        /** The same send after a restart while it was still STARTING: never called "not sent", never auto-resent. */
+        SavedSend uncertain() {
+            return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
+                    sendingToLeader, SendState.UNCERTAIN, MSG_CHECK_UNCERTAIN);
+        }
+
+        boolean needsRetry() {
+            return state == SendState.NOT_SENT || state == SendState.UNCERTAIN;
+        }
+
+        boolean isUncertain() {
+            return state == SendState.UNCERTAIN;
+        }
+
+        boolean isStarting() {
+            return state == SendState.STARTING;
+        }
+
+        /**
+         * Normalizes saved sends loaded after an app restart:
+         * <ul>
+         *   <li>{@link SendState#STARTING} or {@link SendState#UNCERTAIN} becomes {@link SendState#UNCERTAIN} (may have gone through; never called "not sent").</li>
+         *   <li>{@link SendState#WAITING} becomes {@link SendState#NOT_SENT} with {@link #MSG_CHECK_RESTARTED}.</li>
+         *   <li>{@link SendState#NOT_SENT} keeps its own reason.</li>
+         * </ul>
+         */
+        static List<SavedSend> afterRestart(List<SavedSend> saved) {
+            List<SavedSend> out = new ArrayList<>();
+            if (saved == null) return out;
+            for (SavedSend p : saved) {
+                if (p == null) continue;
+                if (p.state == SendState.STARTING || p.state == SendState.UNCERTAIN) {
+                    out.add(p.uncertain());
+                } else if (p.state == SendState.WAITING) {
+                    out.add(p.notSentWith(MSG_CHECK_RESTARTED));
+                } else {
+                    out.add(p);
+                }
+            }
+            return out;
+        }
+
+        static boolean hasRetryable(List<SavedSend> saved) {
+            if (saved == null) return false;
+            for (SavedSend p : saved) if (p != null && p.needsRetry()) return true;
+            return false;
+        }
+
+        static String firstRetryReason(List<SavedSend> saved) {
+            if (saved == null) return "";
+            for (SavedSend p : saved) if (p != null && p.state == SendState.UNCERTAIN) return MSG_CHECK_UNCERTAIN;
+            for (SavedSend p : saved) if (p != null && p.state == SendState.NOT_SENT && !p.reason.isEmpty()) return p.reason;
+            return "";
         }
 
         /** The send to replay: its bubble is already in the chat, so no second one is made. */
@@ -1268,7 +1385,7 @@ final class FreeModels {
     static SavedSend legacySavedSend(String text, List<String> files, List<String> linux, boolean resuming) {
         SavedSend s = new SavedSend(newSendId(),
                 resuming ? SendGate.SenderKind.CONTINUE : SendGate.SenderKind.USER,
-                text, null, files, linux, resuming, null, null, true, false, "");
+                text, null, files, linux, resuming, null, null, true, SendState.WAITING, "");
         return s.hasAnything() ? s : null;
     }
 
@@ -1288,6 +1405,7 @@ final class FreeModels {
                     .append(",\"to\":").append(json(s.sendingTo))
                     .append(",\"also\":").append(json(s.sendingAlso))
                     .append(",\"tl\":").append(s.sendingToLeader)
+                    .append(",\"st\":").append(json(s.state.wire()))
                     .append(",\"ns\":").append(s.notSent)
                     .append(",\"why\":").append(json(s.reason))
                     .append('}');
@@ -1305,12 +1423,13 @@ final class FreeModels {
             for (Object o : (List<?>) v) {
                 Map<String, Object> m = asMap(o);
                 if (m == null) continue;
+                SendState st = SendState.fromWire(text(m.get("st")), Boolean.TRUE.equals(m.get("ns")));
                 SavedSend s = new SavedSend(text(m.get("id")),
                         "continue".equals(text(m.get("k"))) ? SendGate.SenderKind.CONTINUE : SendGate.SenderKind.USER,
                         text(m.get("t")), m.get("p") instanceof String ? (String) m.get("p") : null,
                         texts(m.get("f")), texts(m.get("l")), Boolean.TRUE.equals(m.get("r")),
                         text(m.get("to")), text(m.get("also")), Boolean.TRUE.equals(m.get("tl")),
-                        Boolean.TRUE.equals(m.get("ns")), text(m.get("why")));
+                        st, text(m.get("why")));
                 if (s.hasAnything()) out.add(s);
             }
         } catch (RuntimeException ignored) {
@@ -1603,6 +1722,99 @@ final class FreeModels {
             void saveSends(String chatId, List<SavedSend> sends);
         }
 
+        /** Result of preparing a person's saved send synchronously before persisting {@link SendState#STARTING}. */
+        static final class PreparedSend {
+            /** Accepted immediately without launching a helper (e.g. appended as a note in a running chat). */
+            final boolean acceptedNow;
+            /** Refusal reason if rejected synchronously before launching; null otherwise. */
+            final String error;
+            /** Helper launch action to run strictly AFTER {@link SendState#STARTING} is on disk. */
+            final java.util.function.Supplier<String> launcher;
+
+            private PreparedSend(boolean acceptedNow, String error, java.util.function.Supplier<String> launcher) {
+                this.acceptedNow = acceptedNow;
+                this.error = error;
+                this.launcher = launcher;
+            }
+
+            static PreparedSend accepted() {
+                return new PreparedSend(true, null, null);
+            }
+
+            static PreparedSend refused(String error) {
+                return new PreparedSend(false, error == null ? MSG_CHECK_FAILED : error, null);
+            }
+
+            static PreparedSend launch(java.util.function.Supplier<String> launcher) {
+                return new PreparedSend(false, null, launcher);
+            }
+        }
+
+        /**
+         * The exact "save STARTING -> flush on disk -> launch -> accept / refuse" order for one saved send
+         * (E2 review-final2 point 1). Plain Java: {@link SendGate} and {@link ChatHub} run this, and JVM tests
+         * drive it directly.
+         */
+        static final class LaunchOrder {
+            interface Host {
+                boolean isStillActive();
+                /** Updates the send's saved entry to STARTING and invokes {@code onSaved} once on disk (or false on failure). */
+                void persistStarting(String chatId, String sendId, java.util.function.Consumer<Boolean> onSaved);
+                /** Removes the send from the saved list and saves. */
+                void accept(String chatId, String sendId);
+                /** Moves the send back to NOT_SENT with {@code reason} and saves. */
+                void refuse(String chatId, String sendId, String reason);
+            }
+
+            private LaunchOrder() {
+            }
+
+            static void execute(final String chatId, final QueuedSend item, final PreparedSend prepared,
+                                final Host host, final java.util.function.Consumer<String> onDone) {
+                if (prepared == null) {
+                    host.refuse(chatId, item.id, MSG_CHECK_FAILED);
+                    onDone.accept(MSG_CHECK_FAILED);
+                    return;
+                }
+                if (prepared.acceptedNow) {
+                    host.accept(chatId, item.id);
+                    onDone.accept(null);
+                    return;
+                }
+                if (prepared.error != null) {
+                    host.refuse(chatId, item.id, prepared.error);
+                    onDone.accept(prepared.error);
+                    return;
+                }
+                if (prepared.launcher == null) {
+                    host.refuse(chatId, item.id, MSG_CHECK_FAILED);
+                    onDone.accept(MSG_CHECK_FAILED);
+                    return;
+                }
+                host.persistStarting(chatId, item.id, saved -> {
+                    if (!host.isStillActive()) return;
+                    if (!Boolean.TRUE.equals(saved)) {
+                        host.refuse(chatId, item.id, MSG_SAVE_FAILED);
+                        onDone.accept(MSG_SAVE_FAILED);
+                        return;
+                    }
+                    String err;
+                    try {
+                        err = prepared.launcher.get();
+                    } catch (RuntimeException e) {
+                        err = e.getMessage() == null || e.getMessage().isEmpty()
+                                ? MSG_CHECK_FAILED : e.getMessage();
+                    }
+                    if (err == null) {
+                        host.accept(chatId, item.id);
+                    } else {
+                        host.refuse(chatId, item.id, err);
+                    }
+                    onDone.accept(err);
+                });
+            }
+        }
+
         interface RefreshDone {
             void done(boolean liveOk, boolean catOk);
         }
@@ -1627,7 +1839,27 @@ final class FreeModels {
             void onCheckSettled(String chatId);
             /** The step is over: its sends went, or they failed. Everyone is told once, here. */
             void onDrainEnd(String chatId);
-            void onQueuedUserBubble(String chatId, QueuedSend item);
+            /**
+             * Saves the person's bubble AND the updated saved-send list in one atomic chat save,
+             * so no moment exists where only one of them is on disk (E2 review-final2 point 1).
+             */
+            void onQueuedUserBubbleAndSave(String chatId, QueuedSend item, List<SavedSend> sends);
+            /**
+             * Replaces the chat's saved list with {@code sends} (containing the entry marked
+             * {@link SendState#STARTING}) and invokes {@code onDone} once that snapshot is synced on disk
+             * (or with {@code false} if writing failed), without blocking the caller thread.
+             */
+            default void saveSendsAndWait(String chatId, List<SavedSend> sends,
+                                          java.util.function.Consumer<Boolean> onDone) {
+                if (onDone != null) onDone.accept(true);
+            }
+            /**
+             * Validates and prepares a saved send before persisting {@link SendState#STARTING}.
+             * Defaults to running {@link #replayOne} directly inside the launcher.
+             */
+            default PreparedSend prepareLaunch(String chatId, QueuedSend item) {
+                return PreparedSend.launch(() -> replayOne(chatId, item));
+            }
             /** Replays through the ordinary send path. Null: the send was accepted; else the plain reason it was not. */
             String replayOne(String chatId, QueuedSend item);
             void onUserFailed(String chatId, QueuedSend item, String error, boolean offerRetry);
@@ -1639,6 +1871,8 @@ final class FreeModels {
             final List<QueuedSend> queue = new ArrayList<>();
             Object timeoutHandle;
             boolean checking;
+            boolean draining;
+            boolean cancelled;
 
             Entry(int token) {
                 this.token = token;
@@ -1662,7 +1896,7 @@ final class FreeModels {
 
         synchronized boolean isChecking(String chatId) {
             Entry e = entries.get(chatId);
-            return e != null && e.checking;
+            return e != null && (e.checking || e.draining);
         }
 
         synchronized int queuedCount(String chatId) {
@@ -1670,11 +1904,11 @@ final class FreeModels {
             return e == null ? 0 : e.queue.size();
         }
 
-        /** A send that arrives while a check is going on: it joins the list whole, and never merges with another. */
+        /** A send that arrives while a check or launch-save is going on: it joins the list whole, and never merges with another. */
         synchronized void enqueue(String chatId, QueuedSend incoming) {
             if (chatId == null || incoming == null || !store.chatExists(chatId)) return;
             Entry e = entries.get(chatId);
-            if (e == null || !e.checking) {
+            if (e == null || (!e.checking && !e.draining)) {
                 beginCheck(chatId, incoming);
                 return;
             }
@@ -1682,15 +1916,16 @@ final class FreeModels {
         }
 
         /**
-         * What a person sent joins the chat's saved list whole, and its bubble shows now unless it is already there.
+         * What a person sent joins the chat's saved list whole, and its bubble shows now unless it is already there,
+         * in ONE chat save so no moment exists where only one of them is on disk.
          * Returns the send as the gate's list holds it: once its bubble is in the chat, the replay never adds a second.
          */
         private QueuedSend held(String chatId, QueuedSend item) {
             if (!item.isPersonSend()) return item;
-            if (!item.bubbleAlreadyShown) replay.onQueuedUserBubble(chatId, item);
             List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
-            all.add(SavedSend.of(item, false, ""));
-            store.saveSends(chatId, all);
+            all.add(SavedSend.of(item, SendState.WAITING, ""));
+            if (!item.bubbleAlreadyShown) replay.onQueuedUserBubbleAndSave(chatId, item, all);
+            else store.saveSends(chatId, all);
             return item.shown();
         }
 
@@ -1744,22 +1979,28 @@ final class FreeModels {
          * (unless the chat switched away from OpenCode or now uses the user's own picked model).
          */
         boolean onRefreshComplete(String chatId, int token, boolean liveOk, boolean catOk) {
-            List<QueuedSend> drained;
-            String backend;
+            final Entry e;
+            final List<QueuedSend> drained;
+            final String backend;
             synchronized (this) {
                 if (chatId == null || !store.chatExists(chatId)) {
                     dropEntryLocked(chatId);
                     return false;
                 }
-                Entry e = entries.get(chatId);
+                e = entries.get(chatId);
                 if (e == null || !e.checking || e.token != token) return false;
                 if (e.timeoutHandle != null && scheduler != null) scheduler.cancel(e.timeoutHandle);
-                entries.remove(chatId);
+                e.timeoutHandle = null;
+                e.checking = false;
+                e.draining = true;
                 drained = new ArrayList<>(e.queue);
+                e.queue.clear();
                 backend = store.backendOf(chatId);
             }
-            replay.onCheckSettled(chatId);
+            final boolean[] anyStarted = {false};
+            boolean async = false;
             try {
+                replay.onCheckSettled(chatId);
                 // Finding 4: if backend changed away from opencode, send on the new backend instead of dropping.
                 if ("opencode".equals(backend)) {
                     Selection sel = replay.resolveNow(chatId);
@@ -1775,26 +2016,124 @@ final class FreeModels {
                         return false;
                     }
                 }
-                // In order, each through the ordinary send path. A send that finds the chat busy takes the way a
-                // message takes today in a busy chat; when that way refuses it, it stays saved as not sent, never lost.
-                boolean anyStarted = false;
-                for (QueuedSend item : drained) {
-                    if (!store.chatExists(chatId)) break;
+                async = drainNext(chatId, e, drained, 0, anyStarted);
+                return anyStarted[0];
+            } finally {
+                if (!async) {
+                    finishDrain(chatId, e);
+                }
+            }
+        }
+
+        /**
+         * Drains {@code drained} starting at {@code index}. Returns {@code true} if continuing asynchronously
+         * (waiting for {@link SendState#STARTING} to be synced on disk before calling {@code launcher}).
+         */
+        private boolean drainNext(final String chatId, final Entry e, final List<QueuedSend> drained,
+                                  final int index, final boolean[] anyStarted) {
+            int i = index;
+            while (i < drained.size()) {
+                synchronized (this) {
+                    if (e.cancelled || entries.get(chatId) != e) return false;
+                    // Drain any items enqueued while we were waiting on disk flush.
+                    if (!e.queue.isEmpty()) {
+                        drained.addAll(e.queue);
+                        e.queue.clear();
+                    }
+                }
+                if (!store.chatExists(chatId)) return false;
+                final QueuedSend item = drained.get(i);
+                final int nextIndex = i + 1;
+                if (!item.isPersonSend()) {
                     String err = replay.replayOne(chatId, item);
                     if (err == null) {
-                        anyStarted = true;
-                        if (item.isPersonSend()) accepted(chatId, item);
-                    } else if (item.isPersonSend()) {
-                        refused(chatId, item, err);
-                        replay.onUserFailed(chatId, item, err, true);
+                        anyStarted[0] = true;
                     } else {
                         replay.onNonUserFailed(chatId, item, err);
                     }
+                    i = nextIndex;
+                    continue;
                 }
-                return anyStarted;
-            } finally {
-                replay.onDrainEnd(chatId);
+                PreparedSend prepared = replay.prepareLaunch(chatId, item);
+                final boolean[] completedSync = {false};
+                LaunchOrder.Host host = new LaunchOrder.Host() {
+                    @Override
+                    public boolean isStillActive() {
+                        synchronized (SendGate.this) {
+                            return !e.cancelled && entries.get(chatId) == e && store.chatExists(chatId);
+                        }
+                    }
+
+                    @Override
+                    public void persistStarting(String cid, String sendId,
+                                                java.util.function.Consumer<Boolean> onSaved) {
+                        List<SavedSend> updated = markStarting(cid, item);
+                        replay.saveSendsAndWait(cid, updated, onSaved);
+                    }
+
+                    @Override
+                    public void accept(String cid, String sendId) {
+                        accepted(cid, item);
+                    }
+
+                    @Override
+                    public void refuse(String cid, String sendId, String reason) {
+                        refused(cid, item, reason);
+                    }
+                };
+                LaunchOrder.execute(chatId, item, prepared, host, err -> {
+                    if (err == null) {
+                        anyStarted[0] = true;
+                    } else {
+                        replay.onUserFailed(chatId, item, err, true);
+                    }
+                    if (!completedSync[0]) {
+                        // Still on this call stack: loop continues cleanly without deep recursion.
+                        completedSync[0] = true;
+                    } else {
+                        // Completed asynchronously after saveSendsAndWait returned.
+                        boolean moreAsync = false;
+                        try {
+                            moreAsync = drainNext(chatId, e, drained, nextIndex, anyStarted);
+                        } finally {
+                            if (!moreAsync) finishDrain(chatId, e);
+                        }
+                    }
+                });
+                if (!completedSync[0]) {
+                    // LaunchOrder is waiting asynchronously on disk flush; mark so callback resumes drain.
+                    completedSync[0] = true;
+                    return true;
+                }
+                i = nextIndex;
             }
+            return false;
+        }
+
+        private void finishDrain(String chatId, Entry e) {
+            boolean shouldEnd;
+            synchronized (this) {
+                shouldEnd = !e.cancelled && entries.get(chatId) == e;
+                if (shouldEnd) {
+                    e.draining = false;
+                    entries.remove(chatId);
+                }
+            }
+            if (shouldEnd) replay.onDrainEnd(chatId);
+        }
+
+        private List<SavedSend> markStarting(String chatId, QueuedSend item) {
+            List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
+            boolean found = false;
+            for (int i = 0; i < all.size(); i++) {
+                if (all.get(i).id.equals(item.id)) {
+                    all.set(i, all.get(i).starting());
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) all.add(SavedSend.of(item, SendState.STARTING, ""));
+            return all;
         }
 
         /** This very send was accepted: it leaves the chat's saved list. */
@@ -1820,7 +2159,7 @@ final class FreeModels {
                     break;
                 }
             }
-            if (!found) all.add(SavedSend.of(item, true, reason));
+            if (!found) all.add(SavedSend.of(item, SendState.NOT_SENT, reason));
             store.saveSends(chatId, all);
         }
 
@@ -1829,26 +2168,58 @@ final class FreeModels {
             return abortWithReason(chatId, token, MSG_CHECK_TIMEOUT, true);
         }
 
-        /** User tapped Stop while checking. */
+        /** User tapped Stop while checking (or waiting for STARTING to reach disk before launch). */
         boolean stop(String chatId) {
-            int token;
+            final int token;
+            final boolean wasDraining;
+            final List<QueuedSend> queued;
             synchronized (this) {
                 Entry e = entries.get(chatId);
-                if (e == null || !e.checking) return false;
-                token = e.token;
+                if (e == null || (!e.checking && !e.draining)) return false;
+                if (e.checking) {
+                    token = e.token;
+                    wasDraining = false;
+                    queued = null;
+                } else {
+                    e.cancelled = true;
+                    entries.remove(chatId);
+                    token = e.token;
+                    wasDraining = true;
+                    queued = new ArrayList<>(e.queue);
+                    e.queue.clear();
+                }
             }
-            return abortWithReason(chatId, token, MSG_CHECK_STOPPED, true);
+            if (!wasDraining) return abortWithReason(chatId, token, MSG_CHECK_STOPPED, true);
+            // Any entry left STARTING was not launched yet (cancelled before callback ran): mark NOT_SENT with stopped reason.
+            try {
+                List<SavedSend> all = new ArrayList<>(store.savedSends(chatId));
+                boolean changed = false;
+                for (int i = 0; i < all.size(); i++) {
+                    if (all.get(i).state == SendState.STARTING) {
+                        all.set(i, all.get(i).notSentWith(MSG_CHECK_STOPPED));
+                        changed = true;
+                    }
+                }
+                if (changed) store.saveSends(chatId, all);
+                failQueue(chatId, queued, MSG_CHECK_STOPPED, true);
+            } finally {
+                replay.onDrainEnd(chatId);
+            }
+            return true;
         }
 
-        /** Chat deleted while checking: drop queued sends and ignore late callbacks. */
+        /** Chat deleted while checking or draining: drop queued sends and ignore late callbacks. */
         synchronized void deleted(String chatId) {
             dropEntryLocked(chatId);
         }
 
         private void dropEntryLocked(String chatId) {
             Entry e = entries.remove(chatId);
-            if (e != null && e.timeoutHandle != null && scheduler != null) {
-                scheduler.cancel(e.timeoutHandle);
+            if (e != null) {
+                e.cancelled = true;
+                if (e.timeoutHandle != null && scheduler != null) {
+                    scheduler.cancel(e.timeoutHandle);
+                }
             }
         }
 
@@ -1857,12 +2228,13 @@ final class FreeModels {
             synchronized (this) {
                 Entry e = entries.get(chatId);
                 if (e == null || !e.checking || e.token != token) return false;
+                e.cancelled = true;
                 if (e.timeoutHandle != null && scheduler != null) scheduler.cancel(e.timeoutHandle);
                 entries.remove(chatId);
                 drained = new ArrayList<>(e.queue);
             }
-            replay.onCheckSettled(chatId);
             try {
+                replay.onCheckSettled(chatId);
                 failQueue(chatId, drained, reason, offerRetry);
             } finally {
                 replay.onDrainEnd(chatId);

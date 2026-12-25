@@ -447,6 +447,11 @@ final class Sessions {
     private final java.io.File dir;
     /** A fingerprint of what each chat's file holds, so a save writes only the chats that changed. */
     private final java.util.Map<String, Long> written = new java.util.HashMap<>();
+    /** Monotonic sequence of each queued write per chat, and the latest sequence synced and renamed onto disk. */
+    private long writeSeq;
+    private final java.util.Map<String, Long> lastQueuedSeq = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> waitingSeq = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> onDiskSeq = new java.util.concurrent.ConcurrentHashMap<>();
     /** Chat files are written here, one after the other, off the main thread. */
     private final java.util.concurrent.ExecutorService writer = java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile boolean frozen;
@@ -570,6 +575,9 @@ final class Sessions {
         ChatActivity.Kept.drop(s.id); // (its unsent text too: an incognito one's leaves nothing)
         synchronized (this) {
             written.remove(s.id);
+            lastQueuedSeq.remove(s.id);
+            waitingSeq.remove(s.id);
+            onDiskSeq.remove(s.id);
         }
         final String id = s.id;
         writer.execute(() -> {
@@ -683,6 +691,33 @@ final class Sessions {
         saveOrder();
     }
 
+    /**
+     * Saves this chat (when it changed) and the list's order, then invokes {@code onDone} on the writer thread
+     * strictly after that snapshot is fsync'd and renamed onto disk ({@code true}), or {@code false} if writing
+     * failed or saving is frozen. Never blocks the caller thread.
+     */
+    void saveThen(final Session s, final java.util.function.Consumer<Boolean> onDone) {
+        final long targetSeq;
+        final String id = s == null ? null : s.id;
+        synchronized (this) {
+            if (frozen || s == null || !all.contains(s)) {
+                if (onDone != null) writer.execute(() -> onDone.accept(false));
+                return;
+            }
+            targetSeq = writeLocked(s);
+        }
+        saveOrder();
+        if (onDone == null) return;
+        if (targetSeq < 0) {
+            writer.execute(() -> onDone.accept(false));
+            return;
+        }
+        writer.execute(() -> {
+            Long disk = onDiskSeq.get(id);
+            onDone.accept(disk != null && disk >= targetSeq);
+        });
+    }
+
     private synchronized void saveOrder() {
         if (frozen) return;
         JSONArray ids = new JSONArray();
@@ -706,22 +741,38 @@ final class Sessions {
      * chat), the file is written by the writer thread through a temporary file, so a cut-off write loses nothing.
      */
     private synchronized void write(Session s) {
+        writeLocked(s);
+    }
+
+    /** Caller holds {@code this}. Returns the queued write sequence (or {@code -1} if frozen / serialization failed). */
+    private long writeLocked(Session s) {
         soon.remove(s);
-        if (frozen) return;
+        if (frozen) return -1;
         final String made;
         try {
             made = toJson(s).toString();
         } catch (Exception e) {
-            return; // kept in memory; the next save tries again
+            return -1; // kept in memory; the next save tries again
         }
         long fp = fingerprint(made);
         Long had = written.get(s.id);
-        if (had != null && had == fp) return;
+        if (had != null && had == fp) {
+            Long prev = lastQueuedSeq.get(s.id);
+            return prev == null ? 0L : prev;
+        }
         written.put(s.id, fp);
         final String id = s.id;
-        if (waiting.put(id, made) != null) return; // (an older state of it waits for its turn: this one goes instead)
+        final long seq = ++writeSeq;
+        lastQueuedSeq.put(id, seq);
+        waitingSeq.put(id, seq);
+        if (waiting.put(id, made) != null) return seq; // (an older state of it waits for its turn: this one goes instead)
         writer.execute(() -> {
-            String json = waiting.remove(id);
+            final String json;
+            final Long mySeq;
+            synchronized (Sessions.this) {
+                json = waiting.remove(id);
+                mySeq = waitingSeq.remove(id);
+            }
             if (frozen || json == null) return;
             java.io.File f = file(id), tmp = new java.io.File(dir, id + ".json.tmp");
             try (java.io.FileOutputStream o = new java.io.FileOutputStream(tmp)) {
@@ -731,8 +782,13 @@ final class Sessions {
                 failed(id);
                 return;
             }
-            if (!tmp.renameTo(f)) failed(id);
+            if (!tmp.renameTo(f)) {
+                failed(id);
+                return;
+            }
+            if (mySeq != null) onDiskSeq.put(id, mySeq);
         });
+        return seq;
     }
 
     /** A chat's file couldn't be written: the next save of that chat writes it again. */
@@ -924,20 +980,14 @@ final class Sessions {
                 s.pendingFreeCheckError = o.optString("pending_check_error", "");
             }
         }
-        // App restarted while a check was going on (or a send was never accepted): every entry is not sent, and
-        // Try again sends exactly these.
-        for (int i = 0; i < s.pendingSends.size(); i++) {
-            FreeModels.SavedSend p = s.pendingSends.get(i);
-            if (!p.notSent) s.pendingSends.set(i, p.notSentWith(FreeModels.MSG_CHECK_RESTARTED));
-        }
-        // (the card and Try again follow the list: a chat holds something to retry while any entry is not sent)
-        s.pendingFreeCheckFailed = false;
-        s.pendingFreeCheckError = "";
-        for (FreeModels.SavedSend p : s.pendingSends) {
-            if (!p.notSent) continue;
-            s.pendingFreeCheckFailed = true;
-            if (s.pendingFreeCheckError.isEmpty()) s.pendingFreeCheckError = p.reason;
-        }
+        // App restarted while a check was going on or while a send was STARTING:
+        // WAITING becomes NOT_SENT (restarted); STARTING becomes UNCERTAIN (never called "not sent", never auto-resent).
+        List<FreeModels.SavedSend> normalized = FreeModels.SavedSend.afterRestart(s.pendingSends);
+        s.pendingSends.clear();
+        s.pendingSends.addAll(normalized);
+        // (the card and Try again follow the list: a chat holds something to retry while any entry is NOT_SENT or UNCERTAIN)
+        s.pendingFreeCheckFailed = FreeModels.SavedSend.hasRetryable(s.pendingSends);
+        s.pendingFreeCheckError = FreeModels.SavedSend.firstRetryReason(s.pendingSends);
         if (s.pendingFreeCheckFailed) s.interrupted = true;
         s.autoPrompt = o.optString("auto_prompt", "");
         s.liteAsk = o.optString("lite_ask", "");
@@ -1073,6 +1123,8 @@ final class Sessions {
             if (!s.id.equals(id)) return false;
             all.add(s);
             written.put(id, fingerprint(json));
+            lastQueuedSeq.put(id, 0L);
+            onDiskSeq.put(id, 0L);
             return true;
         } catch (Exception e) {
             return false;
