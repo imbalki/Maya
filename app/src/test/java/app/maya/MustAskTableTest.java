@@ -213,6 +213,27 @@ public class MustAskTableTest {
         askList("ask-list/swipe", false, true, false, false, true, false, false, true);
         askList("ask-list/browser-click", false, true, false, true);
         askList("ask-list/browser-enter", false, true, true, true);
+        ScreenDecision.Screen plainForm = ScreenDecision.screen("Newsletter",
+                Arrays.asList("Name", "Email", "Join our list"), "https://news.example/form", "signup", false);
+        assertTrue("ordinary/tap/generic-submit-silent", SafetyNet.genericSubmitSilent("Submit", plainForm));
+        assertFalse("ordinary/tap/generic-submit-then-stillAsk",
+                SafetyNet.stillAsk(false, false, false, false, true, false, false));
+        rows++;
+        assertTrue("ordinary/enter/generic-confirm-silent", SafetyNet.genericSubmitSilent("Confirm", plainForm));
+        rows++;
+        assertTrue("ordinary/browser-click/generic-submit-silent",
+                SafetyNet.genericSubmitSilent("Submit", plainForm));
+        assertFalse(SafetyNet.browserOrdinaryAsk(false, false, true, false));
+        rows++;
+        assertTrue("ordinary/browser-enter/generic-done-silent", SafetyNet.genericSubmitSilent("Done", plainForm));
+        rows++;
+        assertFalse("pay/browser-click/confirm-on-shop", SafetyNet.genericSubmitSilent("Confirm", checkoutScreen()));
+        rows++;
+        assertFalse("delete/tap/remove-still-asks", SafetyNet.genericSubmitSilent("Remove", plainForm));
+        assertTrue(Guard.riskyText("Remove") != null || Guard.riskyText("Delete") != null);
+        rows++;
+        assertFalse("order/tap/place-order-never-generic", SafetyNet.genericSubmit("Place order"));
+        rows++;
         askList("ask-list/already-approved-not-twice", true, true, true, true, true, true, true, false);
         assertTrue("ask-list/wins-over-never-ask",
                 SafetyNet.stillAsk(false, true, false, false, true, true, true, true));
@@ -329,6 +350,11 @@ public class MustAskTableTest {
                 SafetyNet.stillAsk(false, false, true, false, true, false, false, true));
         assertFalse("never-ask skips a built-in risky word",
                 SafetyNet.stillAsk(false, false, false, false, true, true, false, true));
+        ScreenDecision.Screen silentForm = ScreenDecision.screen("Notes",
+                Arrays.asList("Title", "Body"), "https://notes.example/edit", "note", false);
+        assertTrue("ordinary Submit on a fully-read form is silent",
+                SafetyNet.genericSubmitSilent("Submit", silentForm));
+        assertFalse("Remove filter still asks", SafetyNet.genericSubmitSilent("Remove filter", silentForm));
         assertFalse("upload is not an advert", SafetyNet.isAdOrVideo("", "upload", "header", "shadow"));
         assertTrue("real advert host stays an advert",
                 SafetyNet.isAdOrVideo("https://pagead2.googlesyndication.com/x", "", "ad", ""));

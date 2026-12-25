@@ -95,6 +95,38 @@ public class SafetyNetTest {
     }
 
     @Test
+    public void genericSubmitSilentOnOrdinaryFullyReadFormAndOtherRiskyWordsStillAsk() {
+        ScreenDecision.Screen form = ScreenDecision.screen("Newsletter",
+                java.util.Arrays.asList("Name", "Email", "Join our list"),
+                "https://news.example/form", "signup", false);
+        assertTrue("Submit", SafetyNet.genericSubmitSilent("Submit", form));
+        assertTrue("Confirm", SafetyNet.genericSubmitSilent("Confirm", form));
+        assertTrue("Done", SafetyNet.genericSubmitSilent("Done", form));
+        assertTrue("Hindi", SafetyNet.genericSubmitSilent("पुष्टि करें", form));
+        assertTrue("Tamil", SafetyNet.genericSubmitSilent("உறுதி", form));
+        assertFalse("place order is never generic", SafetyNet.genericSubmit("Place order"));
+        assertFalse(SafetyNet.genericSubmitSilent("Place order", form));
+        assertFalse("remove still asks", SafetyNet.genericSubmitSilent("Remove", form));
+        assertFalse(SafetyNet.genericSubmitSilent("Delete", form));
+        assertFalse(SafetyNet.genericSubmitSilent("Block", form));
+        assertFalse(SafetyNet.genericSubmitSilent("Report", form));
+        assertFalse(SafetyNet.genericSubmitSilent("Sign out", form));
+        assertFalse(SafetyNet.genericSubmitSilent("Subscribe", form));
+        assertFalse("no screen stays guarded", SafetyNet.genericSubmitSilent("Submit", null));
+        assertFalse("after silence, ordinary ask is silent",
+                SafetyNet.browserOrdinaryAsk(false, false, true, false));
+        ScreenDecision.Screen shop = ScreenDecision.screen("Checkout",
+                java.util.Arrays.asList("Total ₹ 499", "Pay with UPI"),
+                "https://shop.example/checkout", "pay-form", true, true);
+        assertFalse("selling place stays guarded", SafetyNet.genericSubmitSilent("Confirm", shop));
+        ScreenDecision.Screen unread = ScreenDecision.browserPage("Article", "https://news.example/article",
+                "", false, false, null, true, true);
+        assertFalse("unread stays guarded", SafetyNet.genericSubmitSilent("Confirm", unread));
+        assertTrue("remove still hits the risky list", Guard.riskyText("Remove") != null
+                || Guard.riskyText("Delete") != null);
+    }
+
+    @Test
     public void storedConfirmNeverCoversALaterAction() throws Exception {
         assertFalse("Bluetooth then Delete", SafetyNet.spendStoredApproval());
         assertFalse("Send hi to Alice then hi to Bob", SafetyNet.spendStoredApproval());
@@ -224,6 +256,10 @@ public class SafetyNetTest {
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));
         assertTrue("browser approve uses spendStoredApproval", browser.contains("SafetyNet.spendStoredApproval"));
+        assertTrue("tap uses genericSubmitSilent", src.contains("SafetyNet.genericSubmitSilent(label, scr)"));
+        assertTrue("browser click uses genericSubmitSilent", browser.contains("SafetyNet.genericSubmitSilent(label, page)"));
+        assertTrue("browser Enter uses genericSubmitSilent",
+                browser.contains("SafetyNet.genericSubmitSilent(sendLabel, page)"));
     }
 
     private static String browserSource() throws Exception {

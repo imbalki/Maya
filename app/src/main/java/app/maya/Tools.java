@@ -2808,6 +2808,13 @@ final class Tools {
         boolean floorH = hit != null && Guard.floor(str(hit.getPackageName()), hit);
         boolean riskyT = Guard.riskyLabel(target) != null;
         boolean riskyH = hit != null && Guard.riskyLabel(hit) != null;
+        WalkReuse reuse = WALK_REUSE.get();
+        ScreenDecision.Screen scr = reuse == null ? null : reuse.screen;
+        if (riskyT && SafetyNet.genericSubmitSilent(label, scr)) riskyT = false;
+        if (riskyH) {
+            String hitLabel = Guard.buttonLabel(hit);
+            if (SafetyNet.genericSubmitSilent(hitLabel != null ? hitLabel : "", scr)) riskyH = false;
+        }
         boolean allowListed = Guard.listed(svc, "allow", label, pkg);
         if (!SafetyNet.stillAsk(already, userAsks, floorT, floorH, Prefs.guardBuiltin(svc), riskyT, riskyH,
                 allowListed)) {
