@@ -1213,12 +1213,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** Held first chat message while Android's one-time notification prompt is open. */
     private static final class PendingNotifySend {
         final String text;
-        final List<String> files;
-        final List<String> linux;
-        final List<String> to;
+        final java.util.List<String> files;
+        final java.util.List<String> linux;
+        final java.util.List<String> to;
         boolean pausedWhileWaiting;
 
-        PendingNotifySend(String text, List<String> files, List<String> linux, List<String> to) {
+        PendingNotifySend(String text, java.util.List<String> files, java.util.List<String> linux, java.util.List<String> to) {
             this.text = text == null ? "" : text;
             this.files = files == null ? new java.util.ArrayList<>() : files;
             this.linux = linux == null ? new java.util.ArrayList<>() : linux;
@@ -1234,9 +1234,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (text.isEmpty() && pending.isEmpty() && pendingLinux.isEmpty()) return;
         text = quoting.around(text); // (under the quote, if there is one)
         sentAt = android.os.SystemClock.uptimeMillis(); // (its message shows, wherever the user was reading)
-        List<String> filesCopy = new java.util.ArrayList<>(pending);
-        List<String> linuxCopy = new java.util.ArrayList<>(pendingLinux);
-        List<String> toCopy = new java.util.ArrayList<>(sendTo);
+        java.util.List<String> filesCopy = new java.util.ArrayList<>(pending);
+        java.util.List<String> linuxCopy = new java.util.ArrayList<>(pendingLinux);
+        java.util.List<String> toCopy = new java.util.ArrayList<>(sendTo);
         // Ask BEFORE handing the message to ChatHub so the agent cannot open another app or tap
         // while Android's notification dialog is on screen; dispatch runs whether allowed or refused.
         if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)) {
