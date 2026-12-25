@@ -28,9 +28,9 @@ final class ComposerSend {
                     + "voice_btn|entry_action)(?:$|[_.:/-])");
 
     private static final Pattern SHARE_TITLE = Pattern.compile(
-            "(?iu)(?:send to|share|forward|select conversation|choose recipient|"
-                    + "भेजें|साझा करें|अग्रेषित|"
-                    + "பகிர்|அனுப்பு)");
+            "(?iu)^(?:send to|share(?: with)?|forward(?: to)?|select conversation|choose recipient|"
+                    + "भेजें|साझा करें(?: के साथ)?|अग्रेषित(?: करें)?|"
+                    + "பகிர்(?:வும்)?|அனுப்பு(?:வும்)?)(?:\\u2026|\\.\\.\\.)?$");
 
     /** Control words that may go in the task record. A name, a number or a draft never matches. */
     private static final Pattern CONTROL_LABEL = Pattern.compile(
@@ -42,11 +42,23 @@ final class ComposerSend {
 
     private static final ThreadLocal<String> LAST_BUTTON = new ThreadLocal<>();
 
-    /** Window title of a share or picker where one tap sends. */
+    /** Window title of a share or picker where one tap sends. Whole title only; never a conversation title. */
     static boolean sharePicker(String windowTitle) {
-        if (windowTitle == null) return false;
-        String t = windowTitle.trim();
-        return !t.isEmpty() && t.length() <= 60 && SHARE_TITLE.matcher(t).find();
+        return sharePicker(windowTitle, false);
+    }
+
+    static boolean sharePicker(String realWindowTitle, boolean conversationTitleOnScreen) {
+        if (conversationTitleOnScreen) return false;
+        if (realWindowTitle == null) return false;
+        String t = realWindowTitle.trim();
+        return !t.isEmpty() && t.length() <= 60 && SHARE_TITLE.matcher(t).matches();
+    }
+
+    /** On a picker these stay silent: fields, search, tabs, scrolling, back/up/close/cancel/more/search. */
+    static boolean pickerControlAsks(java.util.List<String> labels, String viewId, boolean editable,
+                                     boolean scrollable) {
+        if (editable || scrollable) return false;
+        return ApprovalRules.unclearOnSharePicker(labels, viewId);
     }
 
     static boolean sendId(String viewId) {
@@ -119,7 +131,18 @@ final class ComposerSend {
         if (s.replaceAll("[^0-9]", "").length() >= 7) return null;
         if (s.split(" ").length > 8) return null;
         if (CONTROL_LABEL.matcher(s).matches() || VOICE_LABEL.matcher(s).matches()) return s;
-        if (s.length() <= 2) return s; // an icon glyph such as →
+        if (glyph(s)) return s;
         return null;
+    }
+
+    /** A short icon with no letter and no digit, such as →. */
+    static boolean glyph(String s) {
+        if (s == null || s.isEmpty() || s.length() > 2) return false;
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            if (Character.isLetter(cp) || Character.isDigit(cp)) return false;
+            i += Character.charCount(cp);
+        }
+        return true;
     }
 }

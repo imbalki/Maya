@@ -3453,7 +3453,9 @@ final class Tools {
             if ((ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL)
                     && (Guard.sends(svc, n) || ComposerSend.isSend(ch, false, Guard.sends(svc, n),
                     ScreenDecision.isSendLike(ctl), labels, viewId,
-                    isBesideFilledMessageBox(n, n), ComposerSend.sharePicker(windowTitle())))) {
+                    isBesideFilledMessageBox(n, n), ComposerSend.sharePicker(realWindowTitle(),
+                    conversationTitleOnScreen()) && ComposerSend.pickerControlAsks(labels, viewId,
+                    n.isEditable(), n.isScrollable())))) {
                 String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
                 String r = withSendLog(labels, viewId, contactCard(ch, who, null));
                 return r.isEmpty() ? null : r;
@@ -4251,7 +4253,8 @@ final class Tools {
         String draft = typedComposer ? messageDraft() : null;
         boolean filled = draft != null && !draft.isEmpty();
         boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
-        boolean sharePicker = ComposerSend.sharePicker(windowTitle());
+        boolean sharePicker = ComposerSend.sharePicker(realWindowTitle(), conversationTitleOnScreen())
+                && ComposerSend.pickerControlAsks(labels, viewId, target.isEditable(), target.isScrollable());
         boolean guardSends = !enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
         if (ch == SendRules.Channel.MAIL) {
             boolean send = enter ? false // (Enter in a mail's field adds a line or a recipient)
@@ -4524,6 +4527,12 @@ final class Tools {
 
     /** The front application's window title, else the conversation title on screen. */
     private String windowTitle() {
+        String real = realWindowTitle();
+        return real != null ? real : titleOnScreen();
+    }
+
+    /** The real window title only, never the conversation title that {@link #windowTitle()} falls back to. */
+    private String realWindowTitle() {
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
             CharSequence t = w.getTitle();
@@ -4533,7 +4542,18 @@ final class Tools {
                 return t.toString();
             }
         }
-        return titleOnScreen();
+        return null;
+    }
+
+    private boolean conversationTitleOnScreen() {
+        List<SendRules.TitleBit> bits = new ArrayList<>();
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            ScreenWalk.collectTitleBits(new A11yN(root), bits, 0);
+        }
+        return SendRules.conversationTitleOnScreen(bits);
     }
 
     /** Checkout / payment screen from this control or a close ancestor (id or title), not a full extra screen walk. */

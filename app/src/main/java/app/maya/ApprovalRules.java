@@ -243,15 +243,19 @@ final class ApprovalRules {
     }
 
     private static final java.util.regex.Pattern PICKER_NAV = java.util.regex.Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:back|navigate up|up|close|dismiss|cancel)[^\\p{L}]*$");
+            "(?iu)^[^\\p{L}]*(?:back|navigate up|up|close|dismiss|cancel|search|more|more options|"
+                    + "tabs?|scroll)[^\\p{L}]*$");
+    private static final java.util.regex.Pattern PICKER_NAV_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:back|up|close|cancel|search|tab|tabs|more|overflow|scroll)(?:$|[_.:/-])");
 
-    /** Share or picker in SMS/WhatsApp: one tap can send; only Back/Cancel stay silent. */
+    /** Share or picker in SMS/WhatsApp: rows and unclear buttons ask; nav, search and tabs stay silent. */
     static boolean unclearOnSharePicker(List<String> labels, String viewId) {
         if (labels != null) {
             for (String l : labels) {
                 if (l != null && PICKER_NAV.matcher(l.trim()).matches()) return false;
             }
         }
+        if (viewId != null && PICKER_NAV_ID.matcher(viewId).find()) return false;
         return true;
     }
 

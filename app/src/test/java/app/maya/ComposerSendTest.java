@@ -125,6 +125,9 @@ public class ComposerSendTest {
     public void shareOrPickerScreenWhereOneTapSends() {
         assertTrue(ComposerSend.sharePicker("Send to"));
         assertTrue(ComposerSend.sharePicker("Share"));
+        assertTrue(ComposerSend.sharePicker("Share with"));
+        assertTrue(ComposerSend.sharePicker("Forward to\u2026"));
+        assertTrue(ComposerSend.sharePicker("Select conversation"));
         assertTrue(ComposerSend.sharePicker("Forward"));
         assertTrue(ComposerSend.sharePicker("भेजें"));
         assertTrue(ComposerSend.sharePicker("பகிர்"));
@@ -134,6 +137,21 @@ public class ComposerSendTest {
         assertTrue(smsSend(false, false, false, l(), SM + ":id/contact_row", false, true));
         assertFalse(waSend(false, false, false, l("Back"), null, false, true));
         assertFalse(smsSend(false, false, false, l("Cancel"), null, false, true));
+        assertFalse(ComposerSend.pickerControlAsks(l("Search"), null, false, false));
+        assertFalse(ComposerSend.pickerControlAsks(l(), null, true, false));
+        assertFalse(ComposerSend.pickerControlAsks(l(), null, false, true));
+        assertFalse(ComposerSend.pickerControlAsks(l("More options"), null, false, false));
+        assertTrue(ComposerSend.pickerControlAsks(l("Anna Example"), null, false, false));
+    }
+
+    @Test
+    public void aChatNamedShareefIsNotAPicker() {
+        assertFalse(ComposerSend.sharePicker("Shareef"));
+        assertFalse(ComposerSend.sharePicker("Shareef", false));
+        assertFalse(ComposerSend.sharePicker("Send to", true));
+        assertTrue(SendRules.conversationTitleOnScreen(java.util.Collections.singletonList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Shareef", null, null))));
+        assertFalse(waSend(false, false, false, l("Emoji"), "com.whatsapp:id/emoji_picker_btn", false, false));
     }
 
     @Test
@@ -178,6 +196,11 @@ public class ComposerSendTest {
         assertEquals("unlabeled", ComposerSend.logButton(l(), null));
         assertEquals("unlabeled", ComposerSend.logButton(l("Anna Example"), null));
         assertEquals("unlabeled", ComposerSend.logButton(l("555 010 1234"), null));
+        assertEquals("unlabeled", ComposerSend.logButton(l("Al"), null));
+        assertEquals("unlabeled", ComposerSend.logButton(l("12"), null));
+        assertEquals("→", ComposerSend.logButton(l("→"), null));
+        assertNull(ComposerSend.safeLabel("Al"));
+        assertNull(ComposerSend.safeLabel("12"));
         assertEquals("send", ComposerSend.logButton(l(), "com.whatsapp:id/send"));
         assertNull(ComposerSend.safeLabel("555 010 1234"));
         assertNull(ComposerSend.safeLabel("Anna Example"));
