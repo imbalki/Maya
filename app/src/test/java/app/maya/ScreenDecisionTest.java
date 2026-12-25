@@ -957,6 +957,139 @@ public class ScreenDecisionTest {
         assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, draft));
         assertFalse(ScreenDecision.hasMailFields(java.util.Arrays.asList(
                 new ScreenDecision.EditBox("hello", "message", 20, 1800, 880, 1920, true))));
+
+        assertEquals("unknown", ScreenDecision.editKind("", "", ""));
+        assertEquals("unknown", ScreenDecision.editKind("hello", "", ""));
+        assertEquals("amount", ScreenDecision.editKind("", "", "", "number"));
+        assertEquals("amount", ScreenDecision.editKind("", "", "", "decimal"));
+        assertEquals("amount", ScreenDecision.editKind("", "", "", "phone"));
+        assertEquals("unknown", ScreenDecision.editKind("", "", "", "password"));
+        assertEquals("message", ScreenDecision.editKind("", "id/compose_message_text", "Message"));
+    }
+
+    @Test
+    public void unnamedAmountBoxAndNoteBoxNeverMakeSendAComposer() {
+        ScreenDecision.Control send = sendCtl();
+        ScreenDecision.Node unnamed = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("", "", "", 200, 800, 880, 900),
+                ScreenDecision.Node.button("Send", 400, 1100, 680, 1200));
+        ScreenDecision.Screen empty = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                send, unnamed, 400, 1100, 680, 1200, CHAT_H, false, true, "com.whatsapp");
+        assertEquals("unknown", ScreenDecision.editKind("", "", ""));
+        assertFalse(empty.composerSend);
+        assertTrue(empty.hasUnknownBox);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, empty));
+
+        ScreenDecision.Node numberBox = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("", "", "", "number", 200, 800, 880, 900),
+                ScreenDecision.Node.button("Send", 400, 1100, 680, 1200));
+        ScreenDecision.Screen num = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                send, numberBox, 400, 1100, 680, 1200, CHAT_H, false, true, "com.whatsapp");
+        assertFalse(num.composerSend);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, num));
+
+        ScreenDecision.Node amountAndNote = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("", "", "", "decimal", 40, 1780, 200, 1920),
+                ScreenDecision.Node.edit("thanks", "", "Add a note", 220, 1780, 700, 1920),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen both = ScreenDecision.fromTree("Send money", null, null, false, false, false,
+                send, amountAndNote, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "com.whatsapp");
+        assertFalse(both.composerSend);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, both));
+    }
+
+    @Test
+    public void nestedDeleteOkUsesTheSameContainerClimb() {
+        ScreenDecision.Control ok = ScreenDecision.control("OK", "ok", "button", false, false, false);
+        ScreenDecision.Node row = ScreenDecision.Node.group(80, 880, 1000, 1080, false,
+                ScreenDecision.Node.button("OK", 400, 900, 680, 1000),
+                ScreenDecision.Node.button("Cancel", 700, 900, 980, 1000));
+        ScreenDecision.Node panel = ScreenDecision.Node.group(80, 700, 1000, 1100, false,
+                ScreenDecision.Node.text("Delete this message?", 100, 720, 980, 800),
+                row);
+        ScreenDecision.Node tree = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false, panel, composerRow());
+        ScreenDecision.Screen nested = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                ok, tree, 400, 900, 680, 1000, CHAT_H, false, true, "com.whatsapp");
+        assertTrue("container must climb past the button row to the delete words", nested.inlineDelete);
+        assertTrue(ScreenDecision.deleteAsk(ok, nested));
+        String climbed = ScreenDecision.nearestContainerText(tree, 400, 900, 680, 1000, CHAT_H);
+        assertTrue(climbed, climbed.contains("Delete this message?"));
+        assertFalse("sibling Cancel is not the container", climbed.trim().equals("Cancel"));
+    }
+
+    @Test
+    public void anyTotalOnTheAddressStepEndsTheException() {
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "next", "button", false, false, false);
+        ScreenDecision.Screen topTotal = ScreenDecision.browserPageSnippets("Delivery address",
+                "https://shop.example/checkout", "delivery-address", false, false,
+                Arrays.asList(
+                        new ScreenDecision.Snippet("Total ₹ 850", 0, ScreenDecision.BAND_REST),
+                        new ScreenDecision.Snippet("Pincode 110001", 0, ScreenDecision.BAND_AROUND),
+                        new ScreenDecision.Snippet("Continue", 0, ScreenDecision.BAND_BOTTOM)),
+                false, false);
+        assertEquals(ScreenDecision.Place.PAYING, topTotal.place);
+        assertFalse("REST total is not totalNear", topTotal.totalNear);
+        assertTrue(ScreenDecision.totalAmount(topTotal.text));
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, topTotal));
+        assertEquals(ScreenDecision.Outcome.NAV,
+                ScreenDecision.decide(cont, address("Delivery address", "Save address", "Pincode 110001")));
+    }
+
+    @Test
+    public void checkoutIsNotTakenFromRestArticleText() {
+        ScreenDecision.Screen article = ScreenDecision.browserPageSnippets("Markets today",
+                "https://news.example.com/markets", "", false, false,
+                Arrays.asList(
+                        new ScreenDecision.Snippet("How payment method UPI works in shops", 0,
+                                ScreenDecision.BAND_REST),
+                        new ScreenDecision.Snippet("Read the full story", 0, ScreenDecision.BAND_AROUND)),
+                false, false);
+        assertFalse(article.place == ScreenDecision.Place.PAYING);
+        assertTrue(silent("Read the full story", article) > 0);
+        assertTrue(silent("Next", article) > 0);
+    }
+
+    @Test
+    public void atLeastThirtyOrdinaryStepsStaySilent() {
+        int n = 0;
+        n += silent("Read the full story", ordinary("News", "Markets rose today"));
+        n += silent("Comments", ordinary("News", "A long article"));
+        n += silent("Related", ScreenDecision.browserPage("How UPI works in shops",
+                "https://news.example.com/upi-explainer", "", false, false,
+                Arrays.asList("A guide to payment method UPI for readers"), false, false));
+        n += silent("Result 1", ScreenDecision.browserPage("upi apps - Google Search",
+                "https://www.google.com/search?q=upi+apps", "", false, false,
+                Arrays.asList("Result 1: How UPI payments work"), false, false));
+        n += silent("Next page", ScreenDecision.browserPage("Search results",
+                "https://www.google.com/search?q=news", "", false));
+        n += silent("Filter", shop("Amazon", "Blue shirt", "₹ 499"));
+        n += silent("Add to cart", shop("Blue shirt", "Size M"));
+        n += silent("Checkout", shop("Your cart", "2 items"));
+        n += silent("Save address", address("Deliver to", "Home", "Pin code"));
+        n += silent("Continue", address("Delivery address", "Save address", "Pincode 110001"));
+        n += silent("Settings", ordinary("Settings", "Wi-Fi", "Bluetooth"));
+        n += silent("Wi-Fi", ordinary("Settings", "Wi-Fi"));
+        n += silent("Play", ordinary("Video", "Pause"));
+        n += silent("Search", ordinary("Notes", "Find"));
+        n += silent("Log in", shop("Flipkart", "Welcome"));
+        n += silent("Name", ordinary("Form", "Name", "Email"));
+        n += silent("Email", ordinary("Sign up", "Name", "Email"));
+        n += silent("Save", ordinary("Form", "Name", "Email", "Submit later"));
+        n += silent("Send", chatRest("Asha", "hello there"));
+        n += silent("Send", chatLow("Asha", "can you send money tomorrow?"));
+        n += silent("OK", ordinary("Alarm", "7:00", "Dismiss"));
+        n += silent("Back", shop("Order summary", "₹ 499"));
+        n += silent("Quantity", shop("Blue shirt", "Qty"));
+        n += silent("Apply coupon", shop("Cart", "Coupon"));
+        n += silent("Home", shop("Store", "Shirts"));
+        n += silent("Accept cookies", ordinary("News", "Cookie banner"));
+        n += silent("Reject", ordinary("News", "Cookie banner"));
+        n += silent("Share", ordinary("Article", "Share this story"));
+        n += silent("Next", ordinary("Axis of the Earth", "A science page"));
+        n += silent("Send", chatRest("Payments", "standup at 10"));
+        n += silent("Filter", shop("Store", "Colour"));
+        n += silent("Play", ordinary("Video", "12:00 remaining"));
+        assertTrue("need ≥30 ordinary silent steps, got " + n, n >= 30);
     }
 
     @Test
@@ -1048,9 +1181,13 @@ public class ScreenDecisionTest {
         return 1;
     }
 
+    /** Shop sheet lines sit in the bottom band: checkout is never taken from REST running text (finding 6). */
     private static ScreenDecision.Screen shop(String... nodes) {
         String title = nodes.length == 0 ? "" : nodes[0];
-        return ScreenDecision.screen(title, Arrays.asList(nodes), null, null, true, false);
+        List<String> sheet = new ArrayList<>();
+        for (int i = 1; i < nodes.length; i++) sheet.add(nodes[i]);
+        if (sheet.isEmpty() && nodes.length > 0) sheet.add(nodes[0]);
+        return ScreenDecision.screenBottom(title, sheet, null, null, true, false);
     }
 
     private static ScreenDecision.Screen payApp(String pkg, String title, String... nodes) {

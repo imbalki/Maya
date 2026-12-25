@@ -204,6 +204,80 @@ public class BrowserPageFactsTest {
     }
 
     @Test
+    public void addressStepWithTotalAtTheTopIsThePerson() throws Exception {
+        String json = pageFacts("address-total");
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Delivery address",
+                "https://shop.example/checkout", "delivery-address", false, false, json);
+        ScreenDecision.Control cont = ScreenDecision.control("Continue", "next", "button",
+                false, false, false);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(cont, s));
+        assertTrue("the total must be in the page text", ScreenDecision.totalAmount(s.text)
+                || s.totalNear);
+    }
+
+    @Test
+    public void twoDialogsWithOneUnreadFailClosed() throws Exception {
+        String json = pageFacts("two-dialogs");
+        assertTrue("one unread dialog is truncated: " + json, json.contains("\"truncated\":true"));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Checkout",
+                "https://shop.example/checkout", "", false, false, json);
+        ScreenDecision.Control confirm = ScreenDecision.control("Confirm", "btn", "button",
+                false, false, false);
+        ScreenDecision.Outcome o = ScreenDecision.decide(confirm, s);
+        assertTrue("unread checkout confirm is the person's or unseen: " + o,
+                o == ScreenDecision.Outcome.PERSON || o == ScreenDecision.Outcome.UNSEEN);
+    }
+
+    @Test
+    public void paymentArticleAndSearchStaySilentForLinks() throws Exception {
+        String article = pageFacts("payment-article");
+        ScreenDecision.Screen news = BrowserTools.pageFactsToScreen("How UPI works in shops",
+                "https://news.example.com/upi-explainer", "", false, false, article);
+        assertFalse(news.place == ScreenDecision.Place.PAYING);
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Read the full story", "a", "link", false, false, false), news)));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Related coverage", "a", "link", false, false, false), news)));
+
+        String search = pageFacts("payment-search");
+        ScreenDecision.Screen results = BrowserTools.pageFactsToScreen("upi apps - Search",
+                "https://www.google.com/search?q=upi+apps", "", false, false, search);
+        assertFalse(results.place == ScreenDecision.Place.PAYING);
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Result 1: How UPI payments work", "a", "link", false, false, false),
+                results)));
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Next page", "a", "link", false, false, false), results)));
+    }
+
+    @Test
+    public void ordinaryPageWithAdvertFrameStaysSilent() throws Exception {
+        String json = pageFacts("advert");
+        assertFalse("an advert frame on an ordinary page is not cut-short: " + json,
+                json.contains("\"truncated\":true"));
+        ScreenDecision.Screen s = BrowserTools.pageFactsToScreen("Markets today",
+                "https://news.example.com/markets", "", false, false, json);
+        assertTrue(silentOrNav(ScreenDecision.decide(
+                ScreenDecision.control("Read the full story", "a", "link", false, false, false), s)));
+    }
+
+    @Test
+    public void iframeTotalOnACartAndTallStickyPayStop() throws Exception {
+        String iframe = pageFacts("iframe-pay");
+        ScreenDecision.Screen cart = BrowserTools.pageFactsToScreen("Your cart",
+                "https://unknown-shop.example/cart", "", false, false, iframe);
+        ScreenDecision.Control complete = ScreenDecision.control("Complete order", "btn", "button",
+                false, false, false);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(complete, cart));
+
+        String sticky = pageFacts("sticky-tall");
+        ScreenDecision.Screen payBar = BrowserTools.pageFactsToScreen("Your cart",
+                "https://unknown-shop.example/cart", "", false, false, sticky);
+        assertTrue(payBar.totalNear || payBar.placeOrderShown || ScreenDecision.totalAmount(payBar.text));
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(complete, payBar));
+    }
+
+    @Test
     public void missingPageFactsFails() {
         try {
             BrowserTools.pageFactsToScreen("Store", "https://unknown-shop.example/cart",

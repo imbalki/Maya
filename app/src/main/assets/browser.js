@@ -271,7 +271,7 @@
   // A long page, many headings, a shortened long text, or a hidden dialog is not that.
   B.pageFacts = function (ref) {
     var MAX_NODES = 350, MAX_CHARS = 20000, MAX_HEADS = 24, MAX_BOTTOM = 40;
-    var texts = [], chars = 0, truncated = false, missing = false;
+    var texts = [], chars = 0, truncated = false, missing = false, edits = [];
     var SIGN_RE = /(?:pay|paid|payment|total|amount|order|checkout|upi|₹|rs\.?|card|cvv|\bpin\b|delete|unsubscribe|purchase|\bbuy\b|wallet|grand total|complete order|place order|रकम|राशि|தொகை)/ig;
     function add(s, band) {
       s = (s || '').replace(/\s+/g, ' ').trim();
@@ -311,25 +311,126 @@
       var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
       return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
     }
+    function shopOrPayPage() {
+      var u = (location.href || '') + ' ' + (document.title || '');
+      return /checkout|\/cart\b|\/cart\/|payment|purchase|billing|kasse|paiement|pago|pagamento/i.test(u);
+    }
+    function isAdOrVideo(el) {
+      var src = (el.src || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.id || '') + ' ' + (el.className || '');
+      return /ads?|doubleclick|googlesyndication|adservice|youtube|vimeo|player|advert/i.test(src);
+    }
+    function deepText(root) {
+      var parts = [];
+      function walk(node) {
+        if (!node) return;
+        if (node.nodeType === 3) { parts.push(node.nodeValue); return; }
+        if (node.nodeType !== 1) return;
+        var tag = node.tagName;
+        if (SKIP[tag]) return;
+        if (node.shadowRoot) walk(node.shadowRoot);
+        if (tag === 'IFRAME' || tag === 'FRAME') {
+          try {
+            var d = node.contentDocument;
+            if (d && d.body) walk(d.body);
+          } catch (e) {}
+          return;
+        }
+        for (var c = node.firstChild; c; c = c.nextSibling) walk(c);
+      }
+      walk(root);
+      return parts.join(' ').replace(/\s+/g, ' ').trim();
+    }
+    function frameDoc(iframe) {
+      try { return iframe.contentDocument || null; } catch (e) { return null; }
+    }
+    function closedShadow(el) {
+      if (!el || el.shadowRoot) return false;
+      var tag = (el.tagName || '');
+      if (tag.indexOf('-') < 0 && !el.getAttribute('is')) return false;
+      if (el.childElementCount > 0) return false;
+      var r = el.getBoundingClientRect();
+      return r.width >= 24 && r.height >= 24 && onScreen(el);
+    }
+    function rectOf(el) {
+      try { return el.getBoundingClientRect(); } catch (e) { return {left:0,top:0,right:0,bottom:0,width:0,height:0}; }
+    }
+    function nearRect(a, b, pad) {
+      pad = pad || 80;
+      return a.left < b.right + pad && b.left < a.right + pad && a.top < b.bottom + pad && b.top < a.bottom + pad;
+    }
+    function atBottom(r, vh) {
+      return r.top >= vh * 0.7 && r.bottom > vh * 0.7;
+    }
+    function inDialog(el) {
+      for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
+        if (n.getAttribute && (n.getAttribute('role') === 'dialog' || n.getAttribute('aria-modal') === 'true' || n.tagName === 'DIALOG')) return true;
+      }
+      return false;
+    }
     var el = null;
     if (ref != null && ref >= 0) {
       el = B.find(ref);
       if (!el) missing = true;
     }
+    var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
+    var elRect = el ? rectOf(el) : null;
+    var shopPage = shopOrPayPage();
+
+    function opaqueUnread(node, why) {
+      if (!node || !onScreen(node)) return false;
+      var r = rectOf(node);
+      var holds = el && (node === el || (node.contains && node.contains(el)));
+      var dialog = inDialog(node);
+      var near = elRect && nearRect(r, elRect, Math.max(80, elRect.width || 80));
+      var bottom = atBottom(r, vh);
+      var tag = node.tagName || '';
+      var ad = (tag === 'IFRAME' || tag === 'FRAME') && isAdOrVideo(node);
+      if (ad && !shopPage && !holds && !dialog && !near && !bottom) return false;
+      if (holds || dialog || near || bottom || shopPage) {
+        truncated = true;
+        return true;
+      }
+      return false;
+    }
+
+    var canvases = document.querySelectorAll('canvas');
+    for (var cv = 0; cv < canvases.length; cv++) opaqueUnread(canvases[cv], 'canvas');
+    var all = document.querySelectorAll('*');
+    for (var cs = 0; cs < all.length; cs++) {
+      if (closedShadow(all[cs])) opaqueUnread(all[cs], 'shadow');
+    }
+    var frames = document.querySelectorAll('iframe,frame');
+    for (var fr = 0; fr < frames.length; fr++) {
+      var f = frames[fr];
+      if (!onScreen(f)) continue;
+      var doc = frameDoc(f);
+      if (!doc) {
+        opaqueUnread(f, 'frame');
+        continue;
+      }
+      if (doc.body) {
+        var ft = deepText(doc.body);
+        var frRect = rectOf(f);
+        var band = 'rest';
+        if (inDialog(f) || (el && (f.contains && f.contains(el)))) band = 'dialog';
+        else if (elRect && nearRect(frRect, elRect, 80)) band = 'around';
+        else if (atBottom(frRect, vh)) band = 'bottom';
+        if (band !== 'rest' && ft) addBand(ft, band);
+      }
+    }
+
     var dialogs = document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog');
-    var dialogN = 0, dialogOk = 0;
     for (var i = 0; i < dialogs.length; i++) {
       if (!onScreen(dialogs[i])) continue;
-      dialogN++;
-      if (addBand(dialogs[i].innerText, 'dialog')) dialogOk++;
+      var dtxt = deepText(dialogs[i]);
+      if (dtxt) addBand(dtxt, 'dialog');
     }
-    if (dialogN && !dialogOk) truncated = true;
     if (el) {
       var box = el.closest('form,section,article,[role=main]') || el.parentElement || el;
-      addBand(box.innerText, 'around');
+      var aroundTxt = deepText(box);
+      if (aroundTxt) addBand(aroundTxt, 'around');
     }
-    var vh = window.innerHeight || 0;
-    var bottomHas = false, bottomOk = false;
+    var bottomHas = false, bottomOk = false, bottomAllSigns = true;
     if (vh && document.body) {
       var nodes = document.body.querySelectorAll('button,a,span,p,label,li,h1,h2,h3,div');
       var cand = [];
@@ -338,43 +439,70 @@
         var r = nodes[j].getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) continue;
         if (r.bottom <= vh * 0.7 || r.top >= vh) continue;
-        if (r.height > 240) continue;
         cand.push(nodes[j]);
       }
       var bits = [];
+      var leaf = [];
       for (var a = 0; a < cand.length; a++) {
         var node = cand[a], inner = false;
         for (var b = 0; b < cand.length; b++) {
           if (a !== b && node.contains(cand[b])) { inner = true; break; }
         }
         if (inner) continue;
-        var own = '';
-        for (var c = node.firstChild; c; c = c.nextSibling) {
-          if (c.nodeType === 3) own += c.nodeValue;
+        leaf.push(node);
+      }
+      for (var li = 0; li < leaf.length; li++) {
+        var node = leaf[li];
+        var wfull = deepText(node);
+        if (!wfull) {
+          var own = '';
+          for (var c = node.firstChild; c; c = c.nextSibling) {
+            if (c.nodeType === 3) own += c.nodeValue;
+          }
+          wfull = own.replace(/\s+/g, ' ').trim();
         }
-        var w = own.replace(/\s+/g, ' ').trim();
-        if (!w) w = (node.innerText || '').replace(/\s+/g, ' ').trim();
+        var extra = signBits(wfull);
+        if (wfull && !extra && wfull.length > 80 && leaf.length > MAX_BOTTOM) bottomAllSigns = false;
+        var w = wfull;
         if (w.length > 80) {
-          var extra = signBits(w);
           if (extra) bits.push(extra);
           w = w.slice(0, 80);
         }
-        if (w) bits.push(w);
-        if (bits.length >= MAX_BOTTOM) break;
+        if (w && bits.length < MAX_BOTTOM) bits.push(w);
+        else if (wfull && bits.length >= MAX_BOTTOM) {
+          if (!extra) bottomAllSigns = false;
+        }
       }
       if (cand.length) bottomHas = true;
       if (bits.length) bottomOk = add(bits.join(' '), 'bottom');
+      if (leaf.length > MAX_BOTTOM && !bottomAllSigns) truncated = true;
     }
     if (bottomHas && !bottomOk) truncated = true;
     var heads = document.querySelectorAll('h1,h2,h3,[role=heading]');
     for (var h = 0; h < heads.length && h < MAX_HEADS; h++) add(heads[h].innerText, 'rest');
-    var raw = document.body ? (document.body.innerText || '') : '';
+    var raw = document.body ? deepText(document.body) : '';
     var rawFlat = raw.replace(/\s+/g, ' ').trim();
     var restSigns = signBits(rawFlat);
     if (restSigns) add(restSigns, 'rest');
     add(rawFlat, 'rest');
+    var inputs = document.querySelectorAll('input,textarea,[contenteditable=true]');
+    for (var ei = 0; ei < inputs.length; ei++) {
+      var inp = inputs[ei];
+      if (!onScreen(inp)) continue;
+      var ty = (inp.getAttribute('type') || inp.type || (inp.isContentEditable ? 'text' : 'text')).toLowerCase();
+      if (ty === 'hidden' || ty === 'submit' || ty === 'button' || ty === 'reset' || ty === 'image' || ty === 'checkbox' || ty === 'radio') continue;
+      if (ty === 'tel') ty = 'phone';
+      if (ty === 'number') ty = inp.getAttribute('inputmode') === 'decimal' || inp.step && String(inp.step).indexOf('.') >= 0 ? 'decimal' : 'number';
+      edits.push({
+        type: ty,
+        name: inp.getAttribute('name') || '',
+        id: inp.id || '',
+        hint: inp.getAttribute('placeholder') || inp.getAttribute('aria-label') || '',
+        value: inp.value || ''
+      });
+    }
     if (!document.body) missing = true;
-    return {texts: texts, truncated: truncated, missing: missing, title: document.title || ''};
+    return {texts: texts, truncated: truncated, missing: missing, title: document.title || '', edits: edits};
   };
 
   B.signals = function () {

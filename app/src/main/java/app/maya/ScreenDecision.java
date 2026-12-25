@@ -332,7 +332,7 @@ final class ScreenDecision {
         final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns, deleteSigns;
         final boolean cutShort, dialog, payCoherent, priceNear, browserPage, accountDelete;
         final boolean totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown;
-        final boolean messaging;
+        final boolean messaging, hasUnknownBox;
         final Place place;
 
         Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
@@ -373,6 +373,18 @@ final class ScreenDecision {
                boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
                boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
                boolean messaging) {
+            this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
+                    deleteSigns, cutShort, dialog, place, payCoherent, priceNear, browserPage, accountDelete,
+                    totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown,
+                    messaging, false);
+        }
+
+        Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
+               boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
+               boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
+               boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
+               boolean messaging, boolean hasUnknownBox) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
@@ -397,6 +409,7 @@ final class ScreenDecision {
             this.inlineDelete = inlineDelete;
             this.placeOrderShown = placeOrderShown;
             this.messaging = messaging;
+            this.hasUnknownBox = hasUnknownBox;
         }
     }
 
@@ -432,11 +445,15 @@ final class ScreenDecision {
 
     /** An editable box on the screen, for composer Send and mail compose. */
     static final class EditBox {
-        final String text, kind;
+        final String text, kind, inputType;
         final int l, t, r, b;
         final boolean editable;
 
         EditBox(String text, String kind, int l, int t, int r, int b, boolean editable) {
+            this(text, kind, l, t, r, b, editable, "");
+        }
+
+        EditBox(String text, String kind, int l, int t, int r, int b, boolean editable, String inputType) {
             this.text = text == null ? "" : text;
             this.kind = kind == null ? "other" : kind;
             this.l = l;
@@ -444,6 +461,7 @@ final class ScreenDecision {
             this.r = r;
             this.b = b;
             this.editable = editable;
+            this.inputType = inputType == null ? "" : inputType;
         }
     }
 
@@ -452,21 +470,27 @@ final class ScreenDecision {
      * and a small same-window delete confirmation.
      */
     static final class Scene {
-        static final Scene NONE = new Scene(false, false, false, "", false);
-        final boolean composerSend, hasMessageBox, inlineDelete, hasAmount;
+        static final Scene NONE = new Scene(false, false, false, "", false, false);
+        final boolean composerSend, hasMessageBox, inlineDelete, hasAmount, hasUnknown;
         final String containerText;
 
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText) {
-            this(composerSend, hasMessageBox, inlineDelete, containerText, false);
+            this(composerSend, hasMessageBox, inlineDelete, containerText, false, false);
         }
 
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
               boolean hasAmount) {
+            this(composerSend, hasMessageBox, inlineDelete, containerText, hasAmount, false);
+        }
+
+        Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
+              boolean hasAmount, boolean hasUnknown) {
             this.composerSend = composerSend;
             this.hasMessageBox = hasMessageBox;
             this.inlineDelete = inlineDelete;
             this.containerText = containerText == null ? "" : containerText;
             this.hasAmount = hasAmount;
+            this.hasUnknown = hasUnknown;
         }
     }
 
@@ -475,18 +499,24 @@ final class ScreenDecision {
      * accessibility nodes into it so the decision never uses a test-only copy of the geometry.
      */
     static final class Node {
-        final String words, viewId, hint;
+        final String words, viewId, hint, inputType;
         final int l, t, r, b;
         final boolean clickable, editable, written, scrollable, dialog;
         final List<Node> kids;
 
         Node(String words, String viewId, int l, int t, int r, int b, boolean clickable, boolean editable,
              boolean written, boolean scrollable, boolean dialog, List<Node> kids) {
-            this(words, viewId, "", l, t, r, b, clickable, editable, written, scrollable, dialog, kids);
+            this(words, viewId, "", l, t, r, b, clickable, editable, written, scrollable, dialog, kids, "");
         }
 
         Node(String words, String viewId, String hint, int l, int t, int r, int b, boolean clickable,
              boolean editable, boolean written, boolean scrollable, boolean dialog, List<Node> kids) {
+            this(words, viewId, hint, l, t, r, b, clickable, editable, written, scrollable, dialog, kids, "");
+        }
+
+        Node(String words, String viewId, String hint, int l, int t, int r, int b, boolean clickable,
+             boolean editable, boolean written, boolean scrollable, boolean dialog, List<Node> kids,
+             String inputType) {
             this.words = words == null ? "" : words;
             this.viewId = viewId == null ? "" : viewId;
             this.hint = hint == null ? "" : hint;
@@ -500,6 +530,7 @@ final class ScreenDecision {
             this.scrollable = scrollable;
             this.dialog = dialog;
             this.kids = kids == null ? Collections.emptyList() : kids;
+            this.inputType = inputType == null ? "" : inputType;
         }
 
         static Node text(String words, int l, int t, int r, int b) {
@@ -519,7 +550,11 @@ final class ScreenDecision {
         }
 
         static Node edit(String words, String viewId, String hint, int l, int t, int r, int b) {
-            return new Node(words, viewId, hint, l, t, r, b, false, true, true, false, false, null);
+            return new Node(words, viewId, hint, l, t, r, b, false, true, true, false, false, null, "");
+        }
+
+        static Node edit(String words, String viewId, String hint, String inputType, int l, int t, int r, int b) {
+            return new Node(words, viewId, hint, l, t, r, b, false, true, true, false, false, null, inputType);
         }
 
         static Node pin(String words, String viewId, int l, int t, int r, int b) {
@@ -670,7 +705,7 @@ final class ScreenDecision {
             addr = addressSigns(prefix);
             del = deleteForm || deleteSigns(prefix);
             accountDel = deleteForm || accountDeleteSigns(prefix);
-            checkout = checkoutPage(url, title, prefix);
+            checkout = checkoutPage(url, title, prefix); // title, url, form only — never REST running text
             payCoherent = payForm || coherentPay(prefix);
             priceNear = priceAmount(prefix);
             totalNear = totalAmount(prefix);
@@ -720,7 +755,9 @@ final class ScreenDecision {
                 addr = addr || addressSigns(s.words);
                 del = del || deleteSigns(s.words);
                 accountDel = accountDel || accountDeleteSigns(s.words);
-                checkout = checkout || checkoutPage(url, title, prefix + "\n" + text);
+                if (s.band != BAND_REST) {
+                    checkout = checkout || checkoutPage(url, title, s.words);
+                }
                 amountOnScreen = amountOnScreen || thisPrice;
                 placeOrderShown = placeOrderShown || placesOrderWords(s.words);
             }
@@ -761,7 +798,7 @@ final class ScreenDecision {
         }
         return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
                 place, payCoherent, priceNear, browserPage, accountDel, totalNear, composerSend, scene.hasMessageBox,
-                amountOnScreen, inlineDelete, placeOrderShown, messaging);
+                amountOnScreen, inlineDelete, placeOrderShown, messaging, scene.hasUnknown);
     }
 
     /**
@@ -898,29 +935,59 @@ final class ScreenDecision {
 
     static Scene sceneOf(Control c, int ctlL, int ctlT, int ctlR, int ctlB, List<EditBox> edits,
                          String containerText, boolean containerOk, boolean mailComposeFields) {
-        boolean hasBox = false, composer = false, hasAmount = false;
+        return sceneOf(c, ctlL, ctlT, ctlR, ctlB, edits, containerText, containerOk, mailComposeFields,
+                false, 0);
+    }
+
+    static Scene sceneOf(Control c, int ctlL, int ctlT, int ctlR, int ctlB, List<EditBox> edits,
+                         String containerText, boolean containerOk, boolean mailComposeFields,
+                         boolean messaging, int screenH) {
+        boolean hasBox = false, composer = false, hasAmount = false, hasUnknown = false;
         if (edits != null) {
+            String[] kinds = new String[edits.size()];
             for (int i = 0; i < edits.size(); i++) {
                 EditBox e = edits.get(i);
                 if (e == null || !e.editable) continue;
-                if ("amount".equals(e.kind)) hasAmount = true;
+                String kind = e.kind;
+                if ("unknown".equals(kind) && knownChatLayout(c, ctlT, ctlB, e, messaging, screenH)) {
+                    kind = "message";
+                }
+                kinds[i] = kind;
+                if ("amount".equals(kind)) hasAmount = true;
+                if ("unknown".equals(kind)) hasUnknown = true;
             }
             for (int i = 0; i < edits.size(); i++) {
                 EditBox e = edits.get(i);
-                if (e == null || !e.editable) continue;
-                boolean message = "message".equals(e.kind) || "body".equals(e.kind);
-                if (message && !hasAmount) hasBox = true;
+                if (e == null || !e.editable || kinds[i] == null) continue;
+                boolean message = "message".equals(kinds[i]) || "body".equals(kinds[i]);
+                if (message) hasBox = true;
                 if (c != null && isSendLike(c) && onSameRow(ctlT, ctlB, e.t, e.b) && message
-                        && !hasAmount) {
+                        && !hasAmount && !hasUnknown) {
                     composer = true;
                 }
             }
         }
-        if (mailComposeFields && c != null && isSendLike(c) && !hasAmount) composer = true;
-        if (hasAmount) composer = false;
+        if (mailComposeFields && c != null && isSendLike(c) && !hasAmount && !hasUnknown) composer = true;
+        if (hasAmount || hasUnknown) composer = false;
         boolean inline = containerOk && containerText != null
                 && (deleteSigns(containerText) || accountDeleteSigns(containerText));
-        return new Scene(composer, hasBox, inline, containerText, hasAmount);
+        return new Scene(composer, hasBox, inline, containerText, hasAmount, hasUnknown);
+    }
+
+    /**
+     * A plain text box in this app's known chat layout: bottom strip, same row as Send, not a number
+     * box, holding ordinary typed words.
+     */
+    static boolean knownChatLayout(Control c, int ctlT, int ctlB, EditBox e, boolean messaging, int screenH) {
+        if (!messaging || e == null || c == null || !isSendLike(c)) return false;
+        if (screenH > 0 && e.t < (screenH * 3) / 4) return false;
+        if (!onSameRow(ctlT, ctlB, e.t, e.b)) return false;
+        String type = e.inputType == null ? "" : e.inputType.toLowerCase(Locale.ROOT);
+        if ("number".equals(type) || "decimal".equals(type) || "phone".equals(type) || "password".equals(type)) {
+            return false;
+        }
+        if (justAmount(e.text)) return false;
+        return e.text != null && !e.text.trim().isEmpty();
     }
 
     /**
@@ -940,7 +1007,7 @@ final class ScreenDecision {
         boolean containerOk = container != null && !container.isEmpty();
         boolean mail = hasMailFields(edits);
         Scene scene = sceneOf(control, ctlL, ctlT, ctlR, ctlB, edits, containerOk ? container : "",
-                containerOk, mail);
+                containerOk, mail, messaging, screenH);
         return gather(title, snips, url, form, shop, payForm, deleteForm, control, false, -1L,
                 browserPage, messaging, pkg, scene);
     }
@@ -970,13 +1037,27 @@ final class ScreenDecision {
     }
 
     static String editKind(String words, String viewId, String hint) {
+        return editKind(words, viewId, hint, "");
+    }
+
+    static String editKind(String words, String viewId, String hint, String inputType) {
+        String type = inputType == null ? "" : inputType.toLowerCase(Locale.ROOT);
+        if (isNumericType(type) || "phone".equals(type)) return "amount";
         if (namedAmount(viewId, hint)) return "amount";
         String blob = ((words == null ? "" : words) + " " + (viewId == null ? "" : viewId)
                 + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
         if (blob.contains("subject") || blob.contains("विषय") || blob.contains("பொருள்")) return "subject";
         if (MAIL_TO_HINT.matcher(blob).find()) return "recipient";
         if (justAmount(words) && !namedMessage(viewId, hint)) return "amount";
-        return "message";
+        if (namedMessage(viewId, hint)) return "message";
+        if ("password".equals(type)) return "unknown";
+        return "unknown";
+    }
+
+    static boolean isNumericType(String inputType) {
+        if (inputType == null) return false;
+        String t = inputType.toLowerCase(Locale.ROOT);
+        return "number".equals(t) || "decimal".equals(t) || "numeric".equals(t);
     }
 
     private static void collectTree(Node n, List<Snippet> snips, List<EditBox> edits, int depth, int forceBand,
@@ -985,8 +1066,8 @@ final class ScreenDecision {
         int bandForce = n.dialog ? BAND_DIALOG : forceBand;
         boolean sheetHere = onSheet || largeLowerSheet(n.l, n.t, n.r, n.b, screenH);
         if (n.editable) {
-            String kind = editKind(n.words, n.viewId, n.hint);
-            edits.add(new EditBox(n.words, kind, n.l, n.t, n.r, n.b, true));
+            String kind = editKind(n.words, n.viewId, n.hint, n.inputType);
+            edits.add(new EditBox(n.words, kind, n.l, n.t, n.r, n.b, true, n.inputType));
         }
         Snippet s = snippetFromBounds(n.words, n.viewId, n.clickable, n.editable, n.written,
                 n.l, n.t, n.r, n.b, depth, bandForce, ctlL, ctlT, ctlR, ctlB, screenH, sheetHere);
@@ -1000,52 +1081,36 @@ final class ScreenDecision {
 
     static String nearestContainerText(Node root, int ctlL, int ctlT, int ctlR, int ctlB, int screenH) {
         if (root == null) return "";
-        List<Node> path = new ArrayList<>();
-        if (!findPath(root, ctlL, ctlT, ctlR, ctlB, path)) return "";
-        int winA = Math.max(1, (root.r - root.l) * (root.b - root.t));
-        if (winA <= 1 && screenH > 0) winA = 1080 * screenH;
-        // Skip the tapped control itself: the container is the nearest ancestor that still holds
-        // some text, not a scrolling list and not the whole window.
-        for (int i = path.size() - 2; i >= 1; i--) {
-            Node n = path.get(i);
-            if (n.scrollable) continue;
-            String t = subtreeWords(n);
-            if (t.isEmpty()) continue;
-            int a = Math.max(0, n.r - n.l) * Math.max(0, n.b - n.t);
-            if (a >= (winA * 9) / 10) continue;
-            if (isConfirmContainer(n.scrollable, false, true)) return t;
-        }
-        return "";
+        ScreenWalk.N wrapped = wrapTree(root, null);
+        ScreenWalk.N hit = findWrapped(wrapped, ctlL, ctlT, ctlR, ctlB);
+        if (hit == null) return "";
+        int w = Math.max(1, root.r - root.l);
+        int h = screenH > 0 ? screenH : Math.max(1, root.b - root.t);
+        return ScreenWalk.containerText(hit, w, h);
     }
 
-    private static boolean findPath(Node n, int ctlL, int ctlT, int ctlR, int ctlB, List<Node> path) {
-        if (n == null) return false;
-        path.add(n);
-        int cx = (ctlL + ctlR) / 2, cy = (ctlT + ctlB) / 2;
-        boolean here = n.l == ctlL && n.t == ctlT && n.r == ctlR && n.b == ctlB;
-        boolean inside = cx >= n.l && cx < n.r && cy >= n.t && cy < n.b;
-        if (here) return true;
+    private static ScreenWalk.N wrapTree(Node n, ScreenWalk.Tree parent) {
+        if (n == null) return null;
+        ScreenWalk.Tree t = new ScreenWalk.Tree(n.words, n.viewId, n.hint, "", n.inputType, "",
+                n.l, n.t, n.r, n.b, n.clickable, n.editable, n.scrollable, true, n.dialog);
+        t.parent = parent;
         for (int i = 0; i < n.kids.size(); i++) {
-            if (findPath(n.kids.get(i), ctlL, ctlT, ctlR, ctlB, path)) return true;
+            ScreenWalk.N k = wrapTree(n.kids.get(i), t);
+            if (k instanceof ScreenWalk.Tree) t.kids.add((ScreenWalk.Tree) k);
         }
-        if (inside && n.kids.isEmpty()) return true;
-        path.remove(path.size() - 1);
-        return false;
+        return t;
     }
 
-    private static String subtreeWords(Node n) {
-        StringBuilder b = new StringBuilder();
-        collectWords(n, b, 0);
-        return b.toString();
-    }
-
-    private static void collectWords(Node n, StringBuilder b, int depth) {
-        if (n == null || depth > MAX_DEPTH) return;
-        if (n.words != null && !n.words.trim().isEmpty()) {
-            if (b.length() > 0) b.append('\n');
-            b.append(n.words.trim());
+    private static ScreenWalk.N findWrapped(ScreenWalk.N n, int ctlL, int ctlT, int ctlR, int ctlB) {
+        if (n == null) return null;
+        if (n.l() == ctlL && n.t() == ctlT && n.r() == ctlR && n.b() == ctlB) return n;
+        for (int i = 0; i < n.childCount(); i++) {
+            ScreenWalk.N f = findWrapped(n.child(i), ctlL, ctlT, ctlR, ctlB);
+            if (f != null) return f;
         }
-        for (int i = 0; i < n.kids.size(); i++) collectWords(n.kids.get(i), b, depth + 1);
+        int cx = (ctlL + ctlR) / 2, cy = (ctlT + ctlB) / 2;
+        if (cx >= n.l() && cx < n.r() && cy >= n.t() && cy < n.b() && n.childCount() == 0) return n;
+        return null;
     }
 
     static String idLastSegment(String viewId) {
@@ -1136,6 +1201,11 @@ final class ScreenDecision {
      */
     static Screen browserPageSnippets(String pageTitle, String url, String form, boolean payForm, boolean deleteForm,
                                       List<Snippet> body, boolean cutShort, boolean partMissing) {
+        return browserPageSnippets(pageTitle, url, form, payForm, deleteForm, body, cutShort, partMissing, Scene.NONE);
+    }
+
+    static Screen browserPageSnippets(String pageTitle, String url, String form, boolean payForm, boolean deleteForm,
+                                      List<Snippet> body, boolean cutShort, boolean partMissing, Scene scene) {
         List<Snippet> snips = new ArrayList<>();
         if (form != null && !form.trim().isEmpty()) {
             snips.add(new Snippet(form.trim(), 0, BAND_AROUND));
@@ -1143,18 +1213,19 @@ final class ScreenDecision {
         if (body != null) snips.addAll(body);
         boolean shop = payForm || shopOrPayPkg(url) || checkoutPage(url, pageTitle,
                 (url == null ? "" : url) + " " + (form == null ? "" : form));
-        Screen s = gather(pageTitle, snips, url, form, shop, payForm, deleteForm, null, partMissing, -1L, true);
+        Screen s = gather(pageTitle, snips, url, form, shop, payForm, deleteForm, null, partMissing, -1L, true,
+                false, null, scene == null ? Scene.NONE : scene);
         if (cutShort && !s.cutShort) {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, false, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
-                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging);
+                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox);
         }
         if (!s.browserPage) {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, s.readable, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, s.cutShort, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
-                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging);
+                    s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox);
         }
         return s;
     }
@@ -1225,6 +1296,7 @@ final class ScreenDecision {
             if (isNav(c)) return Outcome.NAV;
             return Outcome.SILENT;
         }
+        if ((s.messaging || s.shopOrPayApp) && s.hasUnknownBox && isSendLike(c)) return Outcome.PERSON;
         if (s.messaging && (commit || unknown) && s.amountOnScreen && !s.hasMessageBox) return Outcome.PERSON;
         if (isNav(c)) return Outcome.NAV;
         return Outcome.SILENT;
@@ -1466,7 +1538,8 @@ final class ScreenDecision {
     static boolean addressStepAllowed(Control c, Screen s) {
         if (c == null || s == null || s.place != Place.PAYING) return false;
         if (payPkg(s.url) || payNamed(s.title)) return false;
-        if (s.totalNear || s.placeOrderShown) return false;
+        if (s.totalNear || s.placeOrderShown || totalAmount(s.text) || totalAmount(s.title)
+                || totalAmount(s.form)) return false;
         if (s.paymentSigns || paymentField(s.text) || paymentField(s.form) || paymentField(s.title)) return false;
         if (!s.addressSigns && !addressSigns(s.form) && !addressSigns(s.title) && !addressSigns(s.text)) return false;
         if (ADDRESS_STEP.matcher(c.words).matches()) return true;

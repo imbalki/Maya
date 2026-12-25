@@ -2657,6 +2657,13 @@ final class Tools {
                     + "there on purpose, give x and y.";
         }
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
+        String gated = gateTouch(longPress ? ScreenWalk.Kind.LONG_PRESS : ScreenWalk.Kind.TAP, x, y, x, y,
+                "Tap this");
+        if (gated != null) return gated;
+        if (n == null && hit == null) {
+            hit = Guard.nodeAt(windows(), x, y);
+            if (hit == null) return unseenHandsOn("Tap this");
+        }
         CARD_SHOWN.set(false);
         WAITED.set(false);
         forgetWalk();
@@ -3143,6 +3150,12 @@ final class Tools {
         WAITED.set(false);
         forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
+        String gated = gateTouch(ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3], "Scroll this");
+        if (gated != null) return gated;
+        if (at == null) {
+            at = Guard.nodeAt(windows(), xy[0], xy[1]);
+            if (at == null) return unseenHandsOn("Scroll this");
+        }
         ScreenDecision.Bound judged = boundOf(at, false);
         String blocked = guardStroke(ws, n, xy);
         if (blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
@@ -3171,6 +3184,13 @@ final class Tools {
         WAITED.set(false);
         forgetWalk();
         AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
+        String gated = gateTouch(tap ? ScreenWalk.Kind.TAP : ScreenWalk.Kind.SWIPE, x1, y1, x2, y2,
+                tap ? "Tap this" : "Swipe this");
+        if (gated != null) return gated;
+        if (at == null) {
+            at = Guard.nodeAt(windows(), x1, y1);
+            if (at == null) return unseenHandsOn(tap ? "Tap this" : "Swipe this");
+        }
         ScreenDecision.Bound judged = boundOf(at, false);
         String blocked;
         if (tap) {
@@ -3219,6 +3239,53 @@ final class Tools {
             }
         }
         return off ? ownScreen("touches") : null;
+    }
+
+    /**
+     * Every gesture goes through {@link ScreenWalk#missingOrBlank} first: no root, no node, or a large
+     * unlabeled surface. A missing node is re-read once, then UNSEEN. A shop/money swipe over a blank
+     * surface is the person's; an ordinary app's is silent.
+     */
+    private String gateTouch(ScreenWalk.Kind kind, int x, int y, int x2, int y2, String verb)
+            throws InterruptedException {
+        int[] sz = screenSize();
+        List<ScreenWalk.Win> wins = wrapWindows(windows());
+        ScreenWalk.N at = ScreenWalk.nodeAt(wins, x, y);
+        String pkg = at != null ? at.pkg() : "";
+        boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+        boolean money = Guard.moneyApp(svc, pkg);
+        ScreenWalk.Touch t = ScreenWalk.missingOrBlank(kind, wins, x, y, sz[0], sz[1], shop, money, pkg);
+        if (t != null && t.rereadThenUnseen) {
+            wins = wrapWindows(windows());
+            at = ScreenWalk.nodeAt(wins, x, y);
+            pkg = at != null ? at.pkg() : "";
+            shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
+            money = Guard.moneyApp(svc, pkg);
+            t = ScreenWalk.missingOrBlank(kind, wins, x, y, sz[0], sz[1], shop, money, pkg);
+            if (t != null && t.rereadThenUnseen) return unseenHandsOn(verb);
+        }
+        if (t == null) return null;
+        if (t.outcome == ScreenDecision.Outcome.UNSEEN) return unseenHandsOn(verb);
+        if (t.outcome == ScreenDecision.Outcome.PERSON) {
+            MayaCards.next(MayaCards.Action.PAYMENT);
+            return guardAction(verb, in -> tapCard(null, in), null, false, false, true);
+        }
+        return null;
+    }
+
+    private String unseenHandsOn(String verb) throws InterruptedException {
+        MayaCards.next(MayaCards.Action.UNSEEN);
+        String r = guardAction(verb, in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
+        return r == null ? "" : r;
+    }
+
+    private int[] screenSize() {
+        try {
+            DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+            return new int[]{dm.widthPixels, dm.heightPixels};
+        } catch (Exception e) {
+            return new int[]{1080, 1920};
+        }
     }
 
     /**
@@ -4199,8 +4266,9 @@ final class Tools {
         String container = inlineContainerText(target, screenW, screenH);
         boolean containerOk = container != null && !container.isEmpty();
         boolean mail = ScreenDecision.hasMailFields(w.edits);
+        boolean messaging = SendRules.messaging(pkg);
         ScreenDecision.Scene scene = ScreenDecision.sceneOf(ctl, control.left, control.top, control.right,
-                control.bottom, w.edits, containerOk ? container : "", containerOk, mail);
+                control.bottom, w.edits, containerOk ? container : "", containerOk, mail, messaging, screenH);
         ScreenDecision.Screen scr = ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
                 w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg), pkg, scene);
         WALK_REUSE.set(new WalkReuse(target, ctl, shop, scr));
@@ -4221,155 +4289,133 @@ final class Tools {
     }
 
     private Walk collectWalk(AccessibilityNodeInfo around, long deadlineNs) {
-        Walk w = new Walk();
-        w.deadlineNs = deadlineNs;
-        Rect control = new Rect();
-        if (around != null) around.getBoundsInScreen(control);
-        int screenH = 0;
+        int screenH = 0, screenW = 0;
         try {
             screenH = svc.getResources().getDisplayMetrics().heightPixels;
-        } catch (Exception ignored) {
-        }
-        int screenW = 0;
-        try {
             screenW = svc.getResources().getDisplayMetrics().widthPixels;
         } catch (Exception ignored) {
         }
-        String controlPkg = around == null ? "" : str(around.getPackageName());
-        int cx = control.centerX(), cy = control.centerY();
-        List<AccessibilityWindowInfo> wins = windows();
-        for (AccessibilityWindowInfo win : wins) {
-            if (overtime(w)) break;
-            int type = win.getType();
-            AccessibilityNodeInfo root = win.getRoot();
-            String winPkg = root == null ? "" : str(root.getPackageName());
-            Rect wr = new Rect();
-            win.getBoundsInScreen(wr);
-            if (!ScreenDecision.countsAsDialog(type, winPkg, wr.left, wr.top, wr.right, wr.bottom,
-                    win.isFocused(), win.isActive(), controlPkg, cx, cy, screenW, screenH)) continue;
-            if (root == null) {
-                w.partMissing = true;
-                continue;
-            }
-            if (Guard.isMaya(root)) continue;
-            int before = w.snippets.size();
-            collectSnippets(root, w, 0, ScreenDecision.BAND_DIALOG, control, screenH, false);
-            if (w.snippets.size() == before) w.partMissing = true;
-        }
-        boolean sawApp = false;
-        for (AccessibilityWindowInfo win : wins) {
-            if (overtime(w)) break;
-            if (win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-            AccessibilityNodeInfo root = win.getRoot();
-            if (root == null) {
-                w.partMissing = true;
-                continue;
-            }
-            if (Guard.isMaya(root)) continue;
-            sawApp = true;
-            collectSnippets(root, w, 0, -2, control, screenH, false);
-        }
-        if (!overtime(w)) {
-            for (AccessibilityWindowInfo win : wins) {
-                if (overtime(w)) break;
-                if (win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-                AccessibilityNodeInfo root = win.getRoot();
-                if (root == null || Guard.isMaya(root)) continue;
-                collectSnippets(root, w, 0, -3, control, screenH, false);
-            }
-        }
-        if (!sawApp && !w.partMissing) w.partMissing = true;
+        ScreenWalk.Walk sw = ScreenWalk.collect(wrapWindows(windows()),
+                around == null ? null : new A11yN(around), screenW, screenH, deadlineNs);
+        Walk w = new Walk();
+        w.snippets.addAll(sw.snippets);
+        w.edits.addAll(sw.edits);
+        w.partMissing = sw.partMissing;
+        w.overtime = sw.overtime;
+        w.visits = sw.visits;
+        w.deadlineNs = sw.deadlineNs;
         if (w.overtime) WAITED.set(true);
         return w;
     }
 
-    private static boolean overtime(Walk w) {
-        if (w.deadlineNs > 0 && System.nanoTime() >= w.deadlineNs) {
-            w.overtime = true;
-            w.partMissing = true;
-            return true;
-        }
-        return w.overtime;
-    }
-
-    private static void collectSnippets(AccessibilityNodeInfo node, Walk w, int depth, int forceBand,
-                                       Rect control, int screenH, boolean onSheet) {
-        if (node == null) return;
-        if (overtime(w)) return;
-        if (w.visits >= ScreenDecision.MAX_VISIT) {
-            w.partMissing = true;
-            return;
-        }
-        w.visits++;
-        if (!node.isVisibleToUser()) return;
-        Rect r = new Rect();
-        node.getBoundsInScreen(r);
-        boolean sheetHere = onSheet || ScreenDecision.largeLowerSheet(r.left, r.top, r.right, r.bottom, screenH);
-        CharSequence t = node.isEditable() ? null : node.getText();
-        CharSequence d = node.getContentDescription(), h = node.getHintText();
-        String words = ScreenDecision.nodeText(t == null ? null : t.toString(), d == null ? null : d.toString(),
-                h == null ? null : h.toString(), node.getViewIdResourceName());
-        if (node.isEditable()) {
-            CharSequence et = node.getText();
-            String kind = ScreenDecision.editKind(et == null ? "" : et.toString(), node.getViewIdResourceName(),
-                    h == null ? "" : h.toString());
-            w.edits.add(new ScreenDecision.EditBox(et == null ? "" : et.toString(), kind,
-                    r.left, r.top, r.right, r.bottom, true));
-        }
-        if (!words.isEmpty()) {
-            ScreenDecision.Snippet snip = ScreenDecision.snippetFromBounds(words, node.getViewIdResourceName(),
-                    node.isClickable(), node.isEditable(), false, r.left, r.top, r.right, r.bottom, depth,
-                    forceBand, control.left, control.top, control.right, control.bottom, screenH, sheetHere);
-            if (snip != null) w.snippets.add(snip);
-        }
-        if (depth > ScreenDecision.MAX_DEPTH) return;
-        for (int i = 0; i < node.getChildCount(); i++) {
-            if (overtime(w) || w.visits >= ScreenDecision.MAX_VISIT) {
-                w.partMissing = true;
-                return;
-            }
-            collectSnippets(node.getChild(i), w, depth + 1, forceBand, control, screenH, sheetHere);
-        }
-    }
-
     /**
      * Nearest ancestor that holds the control and some text, but not a scrolling list or the whole window.
+     * Same climb as {@link ScreenWalk#containerText}.
      */
     private String inlineContainerText(AccessibilityNodeInfo target, int screenW, int screenH) {
         if (target == null) return "";
-        Rect win = new Rect(0, 0, screenW > 0 ? screenW : 1080, screenH > 0 ? screenH : 1920);
-        int winA = Math.max(1, win.width() * win.height());
-        AccessibilityNodeInfo p = target.getParent();
-        while (p != null) {
-            Rect pr = new Rect();
-            p.getBoundsInScreen(pr);
-            int a = Math.max(0, pr.width()) * Math.max(0, pr.height());
-            boolean whole = a >= (winA * 9) / 10;
-            boolean scroll = p.isScrollable();
-            String text = subtreeNodeText(p, 0);
-            if (ScreenDecision.isConfirmContainer(scroll, whole, text.length() > 0)) return text;
-            AccessibilityNodeInfo next = p.getParent();
-            p = next;
-        }
-        return "";
+        return ScreenWalk.containerText(new A11yN(target), screenW, screenH);
     }
 
-    private static String subtreeNodeText(AccessibilityNodeInfo n, int depth) {
-        if (n == null || depth > 8) return "";
-        StringBuilder b = new StringBuilder();
-        CharSequence t = n.isEditable() ? null : n.getText();
-        CharSequence d = n.getContentDescription();
-        String words = ScreenDecision.nodeText(t == null ? null : t.toString(), d == null ? null : d.toString(),
-                null, n.getViewIdResourceName());
-        if (!words.isEmpty()) b.append(words);
-        int cap = Math.min(n.getChildCount(), 12);
-        for (int i = 0; i < cap; i++) {
-            String c = subtreeNodeText(n.getChild(i), depth + 1);
-            if (c.isEmpty()) continue;
-            if (b.length() > 0) b.append('\n');
-            b.append(c);
+    private List<ScreenWalk.Win> wrapWindows(List<AccessibilityWindowInfo> wins) {
+        List<ScreenWalk.Win> out = new ArrayList<>();
+        if (wins == null) return out;
+        for (int i = 0; i < wins.size(); i++) {
+            AccessibilityWindowInfo w = wins.get(i);
+            if (w == null) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            Rect r = new Rect();
+            w.getBoundsInScreen(r);
+            String pkg = root == null ? "" : str(root.getPackageName());
+            out.add(new ScreenWalk.Win(w.getType(), w.getLayer(), pkg, root == null ? null : new A11yN(root),
+                    r.left, r.top, r.right, r.bottom, w.isFocused(), w.isActive()));
         }
-        return b.toString();
+        return out;
+    }
+
+    /** Accessibility node as {@link ScreenWalk.N} so the phone walk is the same as the tests. */
+    private static final class A11yN implements ScreenWalk.N {
+        final AccessibilityNodeInfo n;
+
+        A11yN(AccessibilityNodeInfo n) {
+            this.n = n;
+        }
+
+        @Override public String words() {
+            CharSequence t = n.getText();
+            return t == null ? "" : t.toString();
+        }
+
+        @Override public String desc() {
+            CharSequence d = n.getContentDescription();
+            return d == null ? "" : d.toString();
+        }
+
+        @Override public String hint() {
+            CharSequence h = n.getHintText();
+            return h == null ? "" : h.toString();
+        }
+
+        @Override public String viewId() {
+            String id = n.getViewIdResourceName();
+            return id == null ? "" : id;
+        }
+
+        @Override public String pkg() {
+            CharSequence p = n.getPackageName();
+            return p == null ? "" : p.toString();
+        }
+
+        @Override public String inputType() {
+            return ScreenWalk.inputTypeName(n.getInputType());
+        }
+
+        @Override public String className() {
+            CharSequence c = n.getClassName();
+            return c == null ? "" : c.toString();
+        }
+
+        @Override public boolean clickable() { return n.isClickable(); }
+        @Override public boolean editable() { return n.isEditable(); }
+        @Override public boolean scrollable() { return n.isScrollable(); }
+        @Override public boolean visible() { return n.isVisibleToUser(); }
+        @Override public boolean dialog() { return false; }
+
+        @Override public int l() {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            return r.left;
+        }
+
+        @Override public int t() {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            return r.top;
+        }
+
+        @Override public int r() {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            return r.right;
+        }
+
+        @Override public int b() {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            return r.bottom;
+        }
+
+        @Override public int childCount() { return n.getChildCount(); }
+
+        @Override public ScreenWalk.N child(int i) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            return c == null ? null : new A11yN(c);
+        }
+
+        @Override public ScreenWalk.N parent() {
+            AccessibilityNodeInfo p = n.getParent();
+            return p == null ? null : new A11yN(p);
+        }
     }
 
     /** The front application's window title, else the conversation title on screen. */

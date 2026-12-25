@@ -681,11 +681,15 @@ final class BrowserTools {
             throw new IllegalStateException("pageFacts output missing");
         }
         List<ScreenDecision.Snippet> snips = snippetsFromFactsJson(factsJson);
+        List<ScreenDecision.EditBox> edits = editsFromFactsJson(factsJson);
         boolean cut = jsonFlag(factsJson, "truncated");
         boolean miss = jsonFlag(factsJson, "missing");
         String title = jsonString(factsJson, "title");
         if (pageTitle == null || pageTitle.isEmpty()) pageTitle = title == null ? "" : title;
-        return ScreenDecision.browserPageSnippets(pageTitle, pageUrl, form, payForm, deleteForm, snips, cut, miss);
+        ScreenDecision.Scene scene = ScreenDecision.sceneOf(null, 0, 0, 0, 0, edits, "", false,
+                ScreenDecision.hasMailFields(edits), false, 0);
+        return ScreenDecision.browserPageSnippets(pageTitle, pageUrl, form, payForm, deleteForm, snips, cut, miss,
+                scene);
     }
 
     static List<ScreenDecision.Snippet> snippetsFromFactsJson(String json) {
@@ -720,6 +724,41 @@ final class BrowserTools {
                 if (text != null && !text.isEmpty()) {
                     out.add(new ScreenDecision.Snippet(text, 0, ScreenDecision.bandName(band)));
                 }
+                p = end;
+            }
+        }
+        return out;
+    }
+
+    static List<ScreenDecision.EditBox> editsFromFactsJson(String json) {
+        List<ScreenDecision.EditBox> out = new ArrayList<>();
+        if (json == null) return out;
+        int key = indexOfJsonKey(json, "edits");
+        if (key < 0) return out;
+        int lb = json.indexOf('[', key);
+        if (lb < 0) return out;
+        int depth = 0;
+        for (int p = lb; p < json.length(); p++) {
+            char c = json.charAt(p);
+            if (c == '"') {
+                p = skipJsonString(json, p);
+                continue;
+            }
+            if (c == '[') depth++;
+            else if (c == ']') {
+                depth--;
+                if (depth == 0) break;
+            } else if (c == '{' && depth == 1) {
+                int end = skipJsonObject(json, p);
+                String obj = json.substring(p, end + 1);
+                String type = jsonString(obj, "type");
+                String name = jsonString(obj, "name");
+                String id = jsonString(obj, "id");
+                String hint = jsonString(obj, "hint");
+                String value = jsonString(obj, "value");
+                String kind = ScreenDecision.editKind(value, id == null ? name : id, hint, type);
+                out.add(new ScreenDecision.EditBox(value == null ? "" : value, kind, 0, 0, 0, 0, true,
+                        type == null ? "" : type));
                 p = end;
             }
         }
