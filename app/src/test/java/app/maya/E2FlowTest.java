@@ -1881,6 +1881,7 @@ public class E2FlowTest {
     public void pingBookHandlesConcurrentPongsAndEndingsSafelyWithCallbacksOutsideLock() throws Exception {
         final AtomicInteger reentrantChecks = new AtomicInteger();
         final AtomicInteger callbacks = new AtomicInteger();
+        final java.util.Map<String, Integer> starts = new java.util.HashMap<>();
         final FreeModels.PingBook[] holder = new FreeModels.PingBook[1];
         holder[0] = new FreeModels.PingBook(
                 0L, null,
@@ -1888,6 +1889,9 @@ public class E2FlowTest {
                     // Must be able to query PingBook re-entrantly without deadlocking.
                     holder[0].busy();
                     reentrantChecks.incrementAndGet();
+                    synchronized (starts) {
+                        starts.merge(r.id, 1, Integer::sum);
+                    }
                 },
                 null
         );
@@ -1933,7 +1937,12 @@ public class E2FlowTest {
             assertEquals("Request " + i + " completed != 1 time", 1, perReqDone[i]);
         }
         assertFalse(holder[0].busy());
-        assertEquals(count, reentrantChecks.get());
+        // A request that was ended before its turn is never started, so how many start depends on timing.
+        assertTrue("The first request always starts", starts.containsKey(reqs.get(0).id));
+        assertTrue(reentrantChecks.get() <= count);
+        for (java.util.Map.Entry<String, Integer> e : starts.entrySet()) {
+            assertEquals("Request " + e.getKey() + " started more than once", 1, (int) e.getValue());
+        }
     }
 
     @Test
