@@ -11,8 +11,8 @@ import android.widget.LinearLayout;
  * Autonomous is the way of working, and it reflects the real first-setup setting
  * (Prefs.autonomousDefault, review finding 5): when the person chose asking first, the screen says
  * "Autonomous, asks first in new apps". Showing this screen never writes the setting. Voice guided is
- * not built: its card says so to TalkBack (not selected, not available) and cannot be chosen. There is
- * no "Fewer checks" row.
+ * not built: its card says "Voice guided, not available yet" and is plain text, disabled, with no radio
+ * or checkable role. There is no "Fewer checks" row.
  */
 public class MayaHowWorkActivity extends Activity {
     private int scrollY = 0;
@@ -50,25 +50,19 @@ public class MayaHowWorkActivity extends Activity {
         boolean asksFirst = MayaYouLogic.wayOfWorking(Prefs.autonomousDefault(this))
                 == MayaYouLogic.WayOfWorking.AUTONOMOUS_ASKS_FIRST;
         LinearLayout cards = MayaLook.column(this, 8);
-        LinearLayout autonomousCard = modeCard(s, getString(R.string.maya_how_autonomous),
-                getString(R.string.maya_how_autonomous_sub), true);
-        MayaLook.applyRadioChoice(autonomousCard, true, 0, 0);
-        cards.addView(autonomousCard);
-        LinearLayout voiceCard = modeCard(s, getString(R.string.maya_how_voice_guided),
-                getString(R.string.maya_how_voice_guided_sub), false);
-        MayaLook.applyRadioChoice(voiceCard, false, 1, 0);
-        cards.addView(voiceCard);
-        MayaLook.applyChoiceGroup(cards, 2, 1);
+        for (MayaYouLogic.ModeCard card : MayaYouLogic.modeCards(MayaYouLogic.voiceGuidedWorks())) {
+            boolean autonomous = card.mode == MayaYouLogic.Mode.AUTONOMOUS;
+            cards.addView(modeCard(s,
+                    getString(autonomous ? R.string.maya_how_autonomous : R.string.maya_how_voice_guided),
+                    getString(autonomous ? R.string.maya_how_autonomous_sub : R.string.maya_how_voice_guided_sub),
+                    card.inUse, card.available));
+        }
         content.addView(cards);
         if (asksFirst) {
             // The setting's page: it lives in OnboardingActivity's safety step, which no intent opens on its
             // own, so the row only says the state (reported: nothing to open).
             content.addView(MayaLook.card(this, s, 0, MayaLook.listRow(this, s, "user", s.p.blueBg, s.p.blue,
                     getString(R.string.maya_how_asks_first), "", false, null)));
-        }
-        if (!MayaYouLogic.modeSelectable(MayaYouLogic.Mode.VOICE_GUIDED, MayaYouLogic.voiceGuidedWorks())) {
-            content.addView(MayaLook.secondary(this, s,
-                    getString(R.string.maya_how_voice_guided_unavailable), 16f));
         }
 
         content.addView(MayaLook.sectionTitle(this, s, getString(R.string.maya_how_stops)));
@@ -92,16 +86,27 @@ public class MayaHowWorkActivity extends Activity {
         MayaYouUi.restoreScroll(root, scrollY);
     }
 
-    /** A mode card is not clickable and not a button: TalkBack reads it as a radio choice with its state. */
-    private LinearLayout modeCard(MayaLook.Style s, String title, String sub, boolean selected) {
+    /**
+     * A mode card is plain text for TalkBack, not a radio choice or button (N4 second review, finding 8). The
+     * status is in its title; an unavailable card and its text are disabled.
+     */
+    private LinearLayout modeCard(MayaLook.Style s, String title, String sub, boolean inUse, boolean available) {
         LinearLayout row = MayaLook.row(this, 12);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setEnabled(available);
         LinearLayout texts = MayaLook.column(this, 2);
-        texts.addView(MayaLook.text(this, s, title, 19f, 700, s.p.ink));
-        texts.addView(MayaLook.secondary(this, s, sub, 16f));
+        android.widget.TextView titleView = MayaLook.text(this, s, title, 19f, 700, s.p.ink);
+        titleView.setEnabled(available);
+        android.widget.TextView subView = MayaLook.secondary(this, s, sub, 16f);
+        subView.setEnabled(available);
+        texts.addView(titleView);
+        texts.addView(subView);
+        texts.setEnabled(available);
         row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        if (selected) row.addView(MayaLook.iconView(this, "check", 22, s.p.ink));
-        return MayaLook.card(this, s, 0, row);
+        if (inUse) row.addView(MayaLook.iconView(this, "check", 22, s.p.ink));
+        LinearLayout card = MayaLook.card(this, s, 0, row);
+        card.setEnabled(available);
+        return card;
     }
 
     private String stopLabel(MayaYouLogic.Stop stop) {

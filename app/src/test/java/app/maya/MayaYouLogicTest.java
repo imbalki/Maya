@@ -95,6 +95,38 @@ public class MayaYouLogicTest {
     }
 
     @Test
+    public void youSnapshotResetsBothChecksOnEveryStart() {
+        // New (N4 second review, finding 5): returning to You never shows old saved choices or automatic counts
+        // as current: onStart clears both values and puts both checking flags back to true before render.
+        MayaYouLogic.YouSnapshot snap = new MayaYouLogic.YouSnapshot();
+        assertEquals(MayaYouLogic.SavedState.CHECKING,
+                MayaYouLogic.savedChoices(snap.savedChecking, snap.savedPeople));
+        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.CHECKING),
+                MayaYouLogic.extrasSummary(snap.automaticOn, true, snap.automaticChecking));
+        snap.finished(3, 4);
+        assertEquals(MayaYouLogic.SavedState.MANY,
+                MayaYouLogic.savedChoices(snap.savedChecking, snap.savedPeople));
+        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.AUTOMATIC_TASKS,
+                        MayaYouLogic.ExtraSummary.BUBBLE),
+                MayaYouLogic.extrasSummary(snap.automaticOn, true, snap.automaticChecking));
+        snap.onStart();
+        assertNull(snap.savedPeople);
+        assertNull(snap.automaticOn);
+        assertTrue(snap.savedChecking);
+        assertTrue(snap.automaticChecking);
+        assertEquals(MayaYouLogic.SavedState.CHECKING,
+                MayaYouLogic.savedChoices(snap.savedChecking, snap.savedPeople));
+        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.CHECKING),
+                MayaYouLogic.extrasSummary(snap.automaticOn, true, snap.automaticChecking));
+        // A read that fails after the reset still shows unknown, not an old value.
+        snap.finished(null, null);
+        assertEquals(MayaYouLogic.SavedState.UNKNOWN,
+                MayaYouLogic.savedChoices(snap.savedChecking, snap.savedPeople));
+        assertEquals(Arrays.asList(MayaYouLogic.ExtraSummary.UNKNOWN),
+                MayaYouLogic.extrasSummary(snap.automaticOn, true, snap.automaticChecking));
+    }
+
+    @Test
     public void savedChoicesStateChoices() {
         // New (N4 review finding 9): the row says it is checking until the rules file has been read, and
         // unknown when it could not be.
@@ -195,6 +227,30 @@ public class MayaYouLogicTest {
         // New (N4 review finding 5): the screen reflects the real first-setup setting, both values.
         assertEquals(MayaYouLogic.WayOfWorking.AUTONOMOUS, MayaYouLogic.wayOfWorking(true));
         assertEquals(MayaYouLogic.WayOfWorking.AUTONOMOUS_ASKS_FIRST, MayaYouLogic.wayOfWorking(false));
+        // New (N4 second review, finding 8): two plain cards; Autonomous is in use, Voice guided is not available.
+        List<MayaYouLogic.ModeCard> cards = MayaYouLogic.modeCards(MayaYouLogic.voiceGuidedWorks());
+        assertEquals(2, cards.size());
+        assertEquals(MayaYouLogic.Mode.AUTONOMOUS, cards.get(0).mode);
+        assertTrue(cards.get(0).inUse);
+        assertTrue(cards.get(0).available);
+        assertEquals(MayaYouLogic.Mode.VOICE_GUIDED, cards.get(1).mode);
+        assertFalse(cards.get(1).inUse);
+        assertFalse(cards.get(1).available);
+    }
+
+    @Test
+    public void howMayaWorksCardsArePlainDisabledTextNotRadioChoices() throws Exception {
+        File f = new File("src/main/res/values/strings_maya_you.xml");
+        if (!f.isFile()) f = new File("app/src/main/res/values/strings_maya_you.xml");
+        String xml = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        assertTrue(xml.contains(">Autonomous, in use<"));
+        assertTrue(xml.contains(">Voice guided, not available yet<"));
+        File src = new File("src/main/java/app/maya/MayaHowWorkActivity.java");
+        if (!src.isFile()) src = new File("app/src/main/java/app/maya/MayaHowWorkActivity.java");
+        String code = new String(Files.readAllBytes(src.toPath()), StandardCharsets.UTF_8);
+        assertFalse(code.contains("applyRadioChoice"));
+        assertFalse(code.contains("applyChoiceGroup"));
+        assertTrue(code.contains("setEnabled(available)"));
     }
 
     @Test
@@ -259,6 +315,13 @@ public class MayaYouLogicTest {
         assertEquals(MayaYouLogic.AiUse.FREE_OPENCODE,
                 MayaYouLogic.newChatAi(true, true, false, false, false, true, "", "OpenCode",
                         MayaYouLogic.AiPlace.COMPANY).use);
+
+        // Restored (N4 second review, finding 9): ready OpenCode, no own account, non-empty non-free model, no saved
+        // service, agent name OpenCode: the removed assertion with the new signature and AiPlace.COMPANY.
+        MayaYouLogic.AiInUse plainOpenCode = MayaYouLogic.newChatAi(true, true, false, false, false, false, "",
+                "OpenCode", MayaYouLogic.AiPlace.COMPANY);
+        assertEquals(MayaYouLogic.AiUse.AGENT, plainOpenCode.use);
+        assertEquals("OpenCode", plainOpenCode.name);
 
         // Own OpenCode account or Go key: the provider is OpenCode.
         MayaYouLogic.AiInUse own = MayaYouLogic.newChatAi(true, true, false, true, true, false, "", "OpenCode",

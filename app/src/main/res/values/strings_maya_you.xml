@@ -36,9 +36,9 @@
 
     <!-- How Maya works -->
     <string name="maya_how_title">How Maya works</string>
-    <string name="maya_how_autonomous">Autonomous</string>
+    <string name="maya_how_autonomous">Autonomous, in use</string>
     <string name="maya_how_autonomous_sub">Ask once. Maya does the rest.</string>
-    <string name="maya_how_voice_guided">Voice guided</string>
+    <string name="maya_how_voice_guided">Voice guided, not available yet</string>
     <string name="maya_how_voice_guided_sub">Keep talking. Maya moves the screen as you speak.</string>
     <string name="maya_how_voice_guided_unavailable">Voice guided cannot work yet.</string>
     <string name="maya_how_stops">Maya always stops for</string>

@@ -91,6 +91,32 @@ final class MayaYouLogic {
 
     enum SavedState { CHECKING, UNKNOWN, NONE, ONE, MANY }
 
+    /**
+     * The You screen's slow-read state: saved choices and the automatic count. onStart() clears both values and
+     * sets both checking flags true before the screen renders, so a return to the screen never shows old values as
+     * current (N4 second review, finding 5); finished() stores the worker's result.
+     */
+    static final class YouSnapshot {
+        Integer savedPeople;
+        boolean savedChecking = true;
+        Integer automaticOn;
+        boolean automaticChecking = true;
+
+        void onStart() {
+            savedPeople = null;
+            savedChecking = true;
+            automaticOn = null;
+            automaticChecking = true;
+        }
+
+        void finished(Integer people, Integer count) {
+            savedPeople = people;
+            savedChecking = false;
+            automaticOn = count;
+            automaticChecking = false;
+        }
+    }
+
     /** The saved choices row: checking while the rules file is being read, unknown when it could not be read. */
     static SavedState savedChoices(boolean checking, Integer people) {
         if (checking) return SavedState.CHECKING;
@@ -271,6 +297,26 @@ final class MayaYouLogic {
         if (mode == null) return false;
         if (mode == Mode.AUTONOMOUS) return true;
         return mode == Mode.VOICE_GUIDED && voiceGuidedWorks;
+    }
+
+    /** One How Maya works card: plain text, with its state in the title, and Voice guided disabled. */
+    static final class ModeCard {
+        final Mode mode;
+        final boolean inUse;
+        final boolean available;
+
+        ModeCard(Mode mode, boolean inUse, boolean available) {
+            this.mode = mode;
+            this.inUse = inUse;
+            this.available = available;
+        }
+    }
+
+    /** The two cards in the approved order. Autonomous is in use; Voice guided is not available until it works. */
+    static List<ModeCard> modeCards(boolean voiceGuidedWorks) {
+        return Collections.unmodifiableList(Arrays.asList(
+                new ModeCard(Mode.AUTONOMOUS, true, true),
+                new ModeCard(Mode.VOICE_GUIDED, false, modeSelectable(Mode.VOICE_GUIDED, voiceGuidedWorks))));
     }
 
     /** The one fixed list, in the approved order. There is no "Fewer checks". */
