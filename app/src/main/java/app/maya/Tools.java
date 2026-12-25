@@ -2868,6 +2868,57 @@ final class Tools {
         return svc.getString(R.string.maya_public_post_card_to, tap, dest);
     }
 
+    /**
+     * One-shot message card for every app that is not SMS, WhatsApp or mail: the typed text and,
+     * when known, the receiver. No Always.
+     */
+    private String chatOnceCard(String label, String who, String draft) throws InterruptedException {
+        MayaCards.next(MayaCards.Action.MESSAGE);
+        String what = label == null || label.trim().isEmpty() ? "Send a message"
+                : "Send \u201c" + label + "\u201d";
+        String r = guardAction(what, in -> chatOnceLine(who), draft, true, false, false);
+        return r == null ? "" : r;
+    }
+
+    private String chatOnceLine(String who) {
+        if (who == null || who.trim().isEmpty() || SendRules.vague(who)) {
+            return svc.getString(R.string.maya_chat_card);
+        }
+        return svc.getString(R.string.maya_chat_card_to, who.trim());
+    }
+
+    /** Typed text in a message box, for the one-shot chat card. */
+    private String messageDraft() {
+        String d = focusedDraft();
+        if (d != null) return d;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            String found = firstFilledMessage(root, 0);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static String firstFilledMessage(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 40 || !n.isVisibleToUser()) return null;
+        if (n.isEditable() && !n.isShowingHintText()) {
+            CharSequence t = n.getText();
+            if (t != null && t.toString().trim().length() > 0) {
+                String kind = ScreenDecision.editKind(t.toString(), n.getViewIdResourceName(),
+                        n.getHintText() == null ? "" : n.getHintText().toString(),
+                        ScreenWalk.inputTypeName(n.getInputType()));
+                if ("message".equals(kind) || "body".equals(kind)) return t.toString().trim();
+            }
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            String found = firstFilledMessage(n.getChild(i), depth + 1);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     /** Typed text in the focused field, or null. Used so a public-post card can show what will be posted. */
     private String focusedDraft() {
         AccessibilityNodeInfo field = findFocusedInput();
@@ -4187,8 +4238,15 @@ final class Tools {
                     in -> postCard(l, in), focusedDraft(), false, false, true);
             return r == null ? "" : r;
         }
-        // 3. a text, a WhatsApp message or a mail to a person: the contact's card
+        // 3. a text, a WhatsApp message or a mail to a person: the contact's card.
+        // Every other app (on the chat list or not): Send or Enter that sends beside typed
+        // text is a one-shot card with the draft and receiver, no Always.
         SendRules.Channel ch = SendRules.channelOf(pkg);
+        boolean sendLike = ScreenDecision.isSendLike(ctl)
+                || (!enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))));
+        boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox);
+        String draft = typedComposer ? messageDraft() : null;
+        boolean filled = draft != null && !draft.isEmpty();
         if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
             boolean send = enter ? ch != SendRules.Channel.MAIL // (Enter in a mail's field adds a line or a recipient)
                     : Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
@@ -4196,6 +4254,14 @@ final class Tools {
                 String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
                 return contactCard(ch, who, null);
             }
+        }
+        SafetyNet.ChatAsk chat = SafetyNet.chatAsk(SafetyNet.mayaApp(pkg), lookingUp,
+                SafetyNet.contactChannel(ch), ch == SendRules.Channel.MAIL, sendLike, enter,
+                !enter && filled && isBesideFilledMessageBox(target, hit), filled && typedComposer);
+        if (chat == SafetyNet.ChatAsk.ONCE) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            return chatOnceCard(label, titleOnScreen(), draft);
         }
         // 4. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
         SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
@@ -4207,10 +4273,10 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.of(k, ch));
-                String draft = k == ApprovalRules.Kind.PUBLIC_POST ? focusedDraft() : null;
+                String keptDraft = k == ApprovalRules.Kind.PUBLIC_POST ? focusedDraft() : null;
                 String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                         k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in),
-                        draft, false, false, true);
+                        keptDraft, false, false, true);
                 return r == null ? "" : r;
             }
         }
@@ -4221,9 +4287,14 @@ final class Tools {
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
-                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp);
+                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer);
         if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
             return contactCard(ch, titleOnScreen(), null);
+        }
+        if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
+            String label = Guard.buttonLabel(target);
+            if (label == null && !labels.isEmpty()) label = labels.get(0);
+            return chatOnceCard(label, titleOnScreen(), draft);
         }
         ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
         if (step == ApprovalRules.Step.ASK) {
@@ -4242,11 +4313,11 @@ final class Tools {
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.of(kind, ch));
-            String draft = kind == ApprovalRules.Kind.PUBLIC_POST || kind == ApprovalRules.Kind.UNKNOWN
+            String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST || kind == ApprovalRules.Kind.UNKNOWN
                     ? focusedDraft() : null;
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(l, in) : in -> tapCard(l, in),
-                    draft, false, false, true);
+                    askDraft, false, false, true);
             return r == null ? "" : r;
         }
         return null; // ordinary: ask list, floor, risky words still run

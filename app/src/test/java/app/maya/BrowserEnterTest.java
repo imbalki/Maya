@@ -31,6 +31,9 @@ public class BrowserEnterTest {
         assertTrue(body.contains("value"));
         assertTrue(body.contains("submitLabel"));
         assertTrue(body.contains("missing"));
+        assertTrue("Send click reads a nearby typed message", js.contains("function messageFacts"));
+        assertTrue(js.contains("message:"));
+        assertTrue("contenteditable values are stored", js.contains("inp.isContentEditable"));
     }
 
     @Test
@@ -105,6 +108,18 @@ public class BrowserEnterTest {
                 SafetyMode.Kept.PUBLIC_POST, judged, same);
         assertFalse(otherKind.ok);
         assertTrue(otherKind.ask);
+    }
+
+    @Test
+    public void webChatEnterAsksAndSearchStaysSilent() {
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, true, false, true));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true, false, true));
+        assertEquals(SafetyNet.ChatAsk.CONTACT, SafetyNet.chatAsk(false, false, true, true, true, false, true, true));
+        assertFalse(SafetyNet.allowsAlways(SafetyNet.ChatAsk.ONCE));
+        assertTrue(ScreenDecision.namedMessage("compose_message_text", "Type a message"));
+        assertTrue(ScreenDecision.namedMessage("id/chat", "संदेश"));
+        assertTrue(ScreenDecision.namedMessage("id/body", "செய்தி"));
+        assertFalse(ScreenDecision.namedMessage("q", "Search"));
     }
 
     @Test

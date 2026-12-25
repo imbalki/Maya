@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -62,6 +63,33 @@ public class SafetyNetTest {
     }
 
     @Test
+    public void messageToAPersonAsksInEveryAppWithoutAlways() {
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(true, false, false, false, true, false, true, true));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true, true, true));
+        assertEquals(SafetyNet.ChatAsk.CONTACT, SafetyNet.chatAsk(false, false, true, false, true, false, true, true));
+        assertEquals(SafetyNet.ChatAsk.CONTACT, SafetyNet.chatAsk(false, false, true, false, true, true, false, true));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, false, true, true, true, true, true, true));
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, false, true, true));
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, false, true, false));
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, false, true, false, true));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, false, false, false, true, false, false, false));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, false, false, false, false, false, true, true));
+        assertEquals("Send", true, ScreenDecision.isSendLike(ScreenDecision.control("Send", "send", "button", false, false, false)));
+        assertEquals("भेजें", true, ScreenDecision.isSendLike(ScreenDecision.control("भेजें", "send", "button", false, false, false)));
+        assertEquals("அனுப்பு", true, ScreenDecision.isSendLike(ScreenDecision.control("அனுப்பு", "send", "button", false, false, false)));
+        assertTrue(SafetyNet.contactChannel(SendRules.Channel.SMS));
+        assertTrue(SafetyNet.contactChannel(SendRules.Channel.WHATSAPP));
+        assertTrue(SafetyNet.contactChannel(SendRules.Channel.MAIL));
+        assertFalse(SafetyNet.contactChannel(null));
+        assertTrue(SafetyNet.allowsAlways(SafetyNet.ChatAsk.CONTACT));
+        assertFalse(SafetyNet.allowsAlways(SafetyNet.ChatAsk.ONCE));
+        assertFalse(SafetyNet.allowsAlways(SafetyNet.ChatAsk.NONE));
+        assertTrue(SafetyNet.mayaApp("app.maya"));
+        assertTrue(SafetyNet.mayaApp("app.maya.github"));
+        assertFalse(SafetyNet.mayaApp("org.telegram.messenger"));
+    }
+
+    @Test
     public void toolsReallyCallsStillAskOnTapEnterAndSwipe() throws Exception {
         String src = toolsSource();
         assertTrue("guard uses SafetyNet.stillAsk", src.contains("SafetyNet.stillAsk"));
@@ -75,6 +103,17 @@ public class SafetyNetTest {
         assertTrue("approved card is not asked twice", src.contains("return r == null ? \"\" : r;"));
         assertTrue("reviewer stays out after ordinary",
                 src.contains("Smart-mode reviewer and Buddy's longer questions stay out"));
+        assertTrue("mayaGate uses chatAsk", src.contains("SafetyNet.chatAsk"));
+        assertTrue("one-shot chat card", src.contains("chatOnceCard("));
+        String browser = browserSource();
+        assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
+        assertTrue("browser chat card has no Always", browser.contains("chatLine("));
+    }
+
+    private static String browserSource() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/BrowserTools.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/BrowserTools.java");
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 
     private static String toolsSource() throws Exception {

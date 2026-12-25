@@ -265,24 +265,62 @@ public class ApprovalRulesTest {
 
     @Test
     public void socialUnclearButtonBesideFilledTextAsksWithNoAlways() {
-        // Instagram DM "Send" (unclear beside filled) is UNKNOWN: ask, no Always. S2 owns contact channels.
-        assertEquals(ApprovalRules.Kind.UNKNOWN,
+        // Instagram / Messenger Send beside a filled box is a message (SEND). The one-shot
+        // card has no Always because there is no SMS/WhatsApp/mail channel (SafetyNet.ChatAsk.ONCE).
+        assertEquals(ApprovalRules.Kind.SEND,
                 ApprovalRules.classifyUnclassified(false, "com.instagram.android", false, null,
                         Arrays.asList("Send"), "com.instagram.android:id/row_thread_composer_send",
                         false, true, false, false));
-        assertEquals(ApprovalRules.Kind.UNKNOWN,
+        assertEquals(ApprovalRules.Kind.SEND,
                 ApprovalRules.classifyUnclassified(false, "com.facebook.katana", false, null,
                         Arrays.asList(), "com.facebook.katana:id/btn_xyz", false, true, false, false));
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, false, true, true));
+        assertFalse(SafetyNet.allowsAlways(SafetyNet.ChatAsk.ONCE));
         // WhatsApp "Send" beside filled still follows contact rules
         assertEquals(ApprovalRules.Kind.SEND,
                 ApprovalRules.classifyUnclassified(false, "com.whatsapp", false, SendRules.Channel.WHATSAPP,
                         Arrays.asList(), "com.whatsapp:id/btn_xyz", false, true, false, false));
-        // Social Enter (cannot tell) asks
+        // Social Enter without a composer is still unclear (a public post, not a DM send)
         assertEquals(ApprovalRules.Kind.UNKNOWN,
                 ApprovalRules.classifyUnclassified(true, "com.instagram.android", false, null,
                         Arrays.asList(), null, true, false, false, false));
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(true, "com.instagram.android", false, null,
+                        Arrays.asList(), null, true, false, false, false, false, false, true));
         assertFalse(ApprovalRules.allowsAlways(ApprovalRules.Kind.UNKNOWN));
         assertFalse(ApprovalRules.allowsAlways(ApprovalRules.Kind.PUBLIC_POST));
+    }
+
+    @Test
+    public void telegramAndUnknownAppsAskForSendBesideTypedComposer() {
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "org.telegram.messenger", false, null,
+                        Arrays.asList("Send"), "org.telegram.messenger:id/chat_send",
+                        false, true, false, false));
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "org.telegram.messenger", false, null,
+                        Arrays.asList("भेजें"), null, false, true, false, false));
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "org.telegram.messenger", false, null,
+                        Arrays.asList("அனுப்பு"), null, false, true, false, false));
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, "com.unknown.chat", false, null,
+                        Arrays.asList("Send"), null, false, true, false, false));
+        assertEquals(ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(true, "org.telegram.messenger", false, null,
+                        Arrays.asList(), null, true, false, false, false, false, false, true));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(true, "com.google.android.keep", false, null,
+                        Arrays.asList(), null, true, false, false, false, false, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "app.maya", false, null,
+                        Arrays.asList("Send"), null, false, true, false, false));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(true, "org.telegram.messenger", false, null,
+                        Arrays.asList(), null, true, false, false, false, false, true, true));
+        assertEquals(ApprovalRules.Kind.OTHER,
+                ApprovalRules.classifyUnclassified(false, "org.telegram.messenger", false, null,
+                        Arrays.asList("Emoji"), "id/emoji", false, true, false, false));
     }
 
     @Test

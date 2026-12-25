@@ -20,6 +20,8 @@
     <string name="maya_contact_card_mail">Send this email to %1$s?</string>
     <string name="maya_contact_card_unknown_call">Place this call? Maya can\'t tell who it goes to.</string>
     <string name="maya_contact_card_unknown_send">Send this? Maya can\'t tell who it goes to.</string>
+    <string name="maya_chat_card">Send this message?</string>
+    <string name="maya_chat_card_to">Send this message to %1$s?</string>
     <string name="maya_contact_this_time">This time</string>
     <string name="maya_contact_always">Always</string>
     <string name="maya_contact_never">Never</string>

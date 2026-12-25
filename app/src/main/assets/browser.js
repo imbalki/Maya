@@ -500,7 +500,7 @@
         name: inp.getAttribute('name') || '',
         id: inp.id || '',
         hint: inp.getAttribute('placeholder') || inp.getAttribute('aria-label') || '',
-        value: inp.value || ''
+        value: inp.isContentEditable ? (inp.innerText || '') : (inp.value || '')
       });
     }
     if (!document.body) missing = true;
@@ -574,9 +574,51 @@
       draft: (function (a) {
         if (!a || a === document.body || a === el) return '';
         return clean(a.isContentEditable ? a.innerText : /^(INPUT|TEXTAREA)$/.test(a.tagName) && !B.sensitive(a) ? a.value : '', 300);
-      })(document.activeElement)
+      })(document.activeElement),
+      message: (function () {
+        var m = messageFacts(el);
+        return m.draft;
+      })(),
+      to: (function () {
+        var m = messageFacts(el);
+        return m.to;
+      })(),
+      search: false
     };
   };
+
+  // Typed text in a nearby message box (and To/recipient fields for web mail), so a Send click
+  // still shows the draft after the composer loses focus.
+  function messageFacts(el) {
+    var draft = '', to = '';
+    var er = el.getBoundingClientRect();
+    var inputs = document.querySelectorAll('input,textarea,[contenteditable=true]');
+    for (var i = 0; i < inputs.length; i++) {
+      var n = inputs[i];
+      if (!shown(n)) continue;
+      var blob = ((n.name || '') + ' ' + (n.id || '') + ' ' + (n.getAttribute('placeholder') || '') + ' '
+        + (n.getAttribute('aria-label') || '') + ' ' + (n.getAttribute('autocomplete') || '')).toLowerCase();
+      if (B.sensitive(n)) continue;
+      if (n.getAttribute('role') === 'searchbox' || (n.type || '').toLowerCase() === 'search'
+        || /search|query|^q$|suche|recherche|buscar/i.test(blob)) continue;
+      var val = n.isContentEditable ? (n.innerText || '') : (n.value || '');
+      val = val.replace(/\s+/g, ' ').trim();
+      if (!val) continue;
+      if (/^(to|cc|bcc|recipient|email)$/i.test((n.name || n.id || '').trim())
+        || /(?:^|[_:.-])(?:to|cc|bcc|recipient|email)(?:$|[_:.-])/i.test(blob)
+        || (n.type || '').toLowerCase() === 'email') {
+        to = to ? to + ',' + val : val;
+        continue;
+      }
+      var nr = n.getBoundingClientRect();
+      var sameRow = nr.bottom >= er.top - Math.max(er.height, 48) && nr.top <= er.bottom + Math.max(er.height, 48);
+      var named = /message|compose|caption|reply|chat|sms|type a message|संदेश|செய்தி/.test(blob);
+      if (named || sameRow) {
+        if (!draft || sameRow) draft = clean(val, 300);
+      }
+    }
+    return {draft: draft, to: to};
+  }
 
   // Did the next click reach the item? A page that re-draws under the pointer between the press and the release (a
   // text box losing its focus re-renders the form) loses the click: no click event reaches the item.

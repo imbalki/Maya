@@ -262,15 +262,31 @@ final class BrowserTools {
         boolean askListed = Guard.listed(svc, "ask", label, null);
         // S1: paying and deleting always ask in Maya's browser, also on allow-listed sites or with built-in checks off.
         // Ordinary clicks still pass the person's ask list and built-in risky words (SafetyNet).
-        ScreenDecision.Bound bound = boundOf(t, page, pageUrl, t.optString("draft", ""));
-        if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc), askListed, risky != null)
+        String draft = t.optString("draft", "");
+        if (draft.isEmpty()) draft = t.optString("message", "");
+        String to = t.optString("to", "");
+        boolean sendLike = Guard.sendsText(label) || ScreenDecision.isSendLike(
+                ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false));
+        boolean typed = !draft.isEmpty();
+        boolean mail = !to.isEmpty();
+        SafetyNet.ChatAsk chat = kept != null ? SafetyNet.ChatAsk.NONE
+                : SafetyNet.chatAsk(false, t.optBoolean("search"), mail, mail, sendLike, false, typed, typed);
+        ScreenDecision.Bound bound = boundOf(t, page, pageUrl, draft);
+        if (chat != SafetyNet.ChatAsk.NONE) {
+            MayaCards.Action action = chat == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
+                    : MayaCards.Action.MESSAGE;
+            String card = chatLine(to);
+            String blocked = approve("Send a message", card, draft, true, true, false, action);
+            if (blocked != null) return blocked;
+            approved = true;
+        } else if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc), askListed, risky != null)
                 || (kept == null && SafetyNet.browserOrdinaryAsk(allow, askListed, Prefs.guardBuiltin(svc),
                 risky != null))) {
             String name = label.isEmpty() ? (risky != null ? risky : keptName(kept)) : label;
             String card = kept == SafetyMode.Kept.UNSEEN ? ScreenDecision.UNSEEN_CARD
                     : svc.getString(R.string.browser_card_tap, name, host);
             String blocked = approve("Tap \u201c" + name + "\u201d", card,
-                    t.optString("draft", ""), kept == null && Guard.sendsText(name), kept != null,
+                    draft, kept == null && Guard.sendsText(name), kept != null,
                     kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
             if (blocked != null) return blocked;
             approved = true;
@@ -389,7 +405,26 @@ final class BrowserTools {
         ScreenDecision.Bound bound = boundFromFieldRead(read0, page, pageUrl, sendLabel);
         boolean allowEnter = Guard.listed(svc, "allow", sendLabel, null);
         boolean askEnter = Guard.listed(svc, "ask", sendLabel, null);
-        if (kept != null) {
+        boolean searchEnter = read0.search || f.optBoolean("search");
+        boolean sendLikeEnter = Guard.sendsText(sendLabel) || ScreenDecision.isSendLike(
+                ScreenDecision.control(sendLabel, !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""),
+                        "enter", false, false, true));
+        boolean composerField = ScreenDecision.namedMessage(
+                !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""),
+                !read0.label.isEmpty() ? read0.label : f.optString("label", ""))
+                || (page != null && (page.composerSend || page.hasMessageBox));
+        boolean typedEnter = !whole.isEmpty() && composerField;
+        boolean mailEnter = !(read0.to == null || read0.to.isEmpty());
+        SafetyNet.ChatAsk chatEnter = kept != null ? SafetyNet.ChatAsk.NONE
+                : SafetyNet.chatAsk(false, searchEnter, mailEnter, mailEnter, sendLikeEnter, true,
+                false, typedEnter);
+        if (chatEnter != SafetyNet.ChatAsk.NONE) {
+            MayaCards.Action action = chatEnter == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
+                    : MayaCards.Action.MESSAGE;
+            String blocked = approve("Press Enter to send", chatLine(read0.to), whole, true, true, false, action);
+            if (blocked != null) return result + " Not sent: " + blocked;
+            approved = true;
+        } else if (kept != null) {
             String enterCard = kept == SafetyMode.Kept.UNSEEN ? ScreenDecision.UNSEEN_CARD
                     : svc.getString(R.string.browser_card_enter, host(key));
             String blocked = approve("Press Enter to " + enterWhat(kept),
@@ -515,6 +550,14 @@ final class BrowserTools {
         } catch (Exception e) {
             return "?";
         }
+    }
+
+    /** One-shot chat/mail card: the receiver when known, never Always. */
+    private String chatLine(String who) {
+        if (who == null || who.trim().isEmpty() || SendRules.vague(who)) {
+            return svc.getString(R.string.maya_chat_card);
+        }
+        return svc.getString(R.string.maya_chat_card_to, who.trim());
     }
 
     /**

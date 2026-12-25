@@ -682,7 +682,10 @@ final class ScreenDecision {
                          boolean payForm, boolean deleteForm, Control control, boolean partMissing,
                          long budgetNanos, boolean browserPage, boolean messaging, String pkg, Scene scene) {
         if (scene == null) scene = Scene.NONE;
-        boolean composerSend = messaging && scene.composerSend;
+        // Composer Send is a message in any app (Telegram, web chat, an unlisted messenger),
+        // not only packages on Buddy's chat list. Payment signs still use all snippets when
+        // this is not a messaging app (see !messaging below).
+        boolean composerSend = scene.composerSend;
         long started = System.nanoTime();
         boolean cutShort = partMissing;
         StringBuilder text = new StringBuilder();

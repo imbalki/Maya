@@ -63,4 +63,46 @@ final class SafetyNet {
         String p = pkg.trim().toLowerCase(Locale.ROOT);
         return p.equals("app.maya") || p.startsWith("app.maya.");
     }
+
+    /**
+     * A message to a person asks. Search boxes and Maya's own app are not messages.
+     * SMS, WhatsApp and mail keep the contact card (Always). Every other app's Send,
+     * or Enter that sends, beside typed text uses a one-shot card (text and receiver,
+     * no Always), whether or not the app is on Buddy's chat list.
+     */
+    enum ChatAsk { NONE, CONTACT, ONCE }
+
+    static boolean contactChannel(SendRules.Channel ch) {
+        return ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL;
+    }
+
+    /** Always is only for the contact card, never for a one-shot chat card. */
+    static boolean allowsAlways(ChatAsk ask) {
+        return ask == ChatAsk.CONTACT;
+    }
+
+    /**
+     * @param mayaApp Maya itself (never a message to a person)
+     * @param search a search box (Enter searches; Send beside search is not a message)
+     * @param contactChannel SMS, WhatsApp or mail
+     * @param mail mail specifically: Enter adds a line, it does not send
+     * @param sendLike the control is Send (label, Enter, or a send id)
+     * @param enter IME Enter
+     * @param besideFilled Send sits beside a filled message box
+     * @param typedComposer a named or inferred message box holds typed text
+     */
+    static ChatAsk chatAsk(boolean mayaApp, boolean search, boolean contactChannel, boolean mail,
+                           boolean sendLike, boolean enter, boolean besideFilled, boolean typedComposer) {
+        if (mayaApp || search) return ChatAsk.NONE;
+        boolean sending;
+        if (enter) {
+            if (mail) return ChatAsk.NONE;
+            if (contactChannel) sending = true;
+            else sending = typedComposer;
+        } else {
+            sending = sendLike && (besideFilled || typedComposer);
+        }
+        if (!sending) return ChatAsk.NONE;
+        return contactChannel ? ChatAsk.CONTACT : ChatAsk.ONCE;
+    }
 }

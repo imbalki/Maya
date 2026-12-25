@@ -158,17 +158,28 @@ final class ApprovalRules {
                                        List<String> labels, String viewId, boolean editable,
                                        boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider,
                                        boolean onCheckout, boolean searchField) {
+        return classifyUnclassified(enter, pkg, moneyApp, channel, labels, viewId, editable,
+                besideFilledMessageBox, hasMailRecipients, isSlider, onCheckout, searchField, false);
+    }
+
+    static Kind classifyUnclassified(boolean enter, String pkg, boolean moneyApp, SendRules.Channel channel,
+                                       List<String> labels, String viewId, boolean editable,
+                                       boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider,
+                                       boolean onCheckout, boolean searchField, boolean composerSend) {
         if (pkg == null || pkg.trim().isEmpty()) {
             return hasSafeNavLabel(labels, viewId) ? Kind.OTHER : Kind.UNKNOWN;
         }
+        if (SafetyNet.mayaApp(pkg)) return Kind.OTHER;
         if (enter) {
             if (searchField) return Kind.OTHER;
             if (moneyApp) return Kind.UNKNOWN;
             if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) return Kind.SEND;
+            if (composerSend) return Kind.SEND;
             if (socialApp(pkg)) return Kind.UNKNOWN;
             return Kind.OTHER;
         }
         if (editable) return Kind.OTHER;
+        if (socialApp(pkg) && matchesId(POST_ID, viewId)) return Kind.PUBLIC_POST;
         if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) {
             if (besideFilledMessageBox && isUnclearComposerButton(labels, viewId)) return Kind.SEND;
             return Kind.OTHER;
@@ -191,9 +202,10 @@ final class ApprovalRules {
             if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
             return Kind.OTHER;
         }
+        if ((besideFilledMessageBox || composerSend) && isUnclearComposerButton(labels, viewId)) {
+            return Kind.SEND;
+        }
         if (socialApp(pkg)) {
-            if (matchesId(POST_ID, viewId)) return Kind.PUBLIC_POST;
-            if (besideFilledMessageBox && isUnclearComposerButton(labels, viewId)) return Kind.UNKNOWN;
             if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId) && !matchesId(SAFE_COMPOSER_ID, viewId)) {
                 return Kind.UNKNOWN;
             }

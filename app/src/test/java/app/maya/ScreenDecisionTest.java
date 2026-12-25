@@ -999,6 +999,47 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void composerSendIsAMessageInAnyAppIncludingTheBrowser() {
+        ScreenDecision.Control send = sendCtl();
+        ScreenDecision.Node row = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("hello from Telegram", "id/compose_message_text", "Message",
+                        20, 1800, 880, 1920),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen telegram = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                send, row, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "org.telegram.messenger");
+        assertTrue(telegram.composerSend);
+        assertTrue(telegram.hasMessageBox);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, telegram));
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, false, true, true));
+
+        ScreenDecision.Screen chrome = ScreenDecision.fromTree("Asha", "https://web.whatsapp.com", null, false, false, false,
+                send, row, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, true, false, "com.android.chrome");
+        assertTrue("web chat in another browser still has a composer", chrome.composerSend);
+        assertTrue(chrome.hasMessageBox);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, chrome));
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, false, true, true));
+
+        ScreenDecision.Screen hindi = ScreenDecision.fromTree("आशा", null, null, false, false, false,
+                ScreenDecision.control("भेजें", "send", "button", false, false, false), row,
+                SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, false, "com.unknown.chat");
+        assertTrue(hindi.hasMessageBox);
+        ScreenDecision.Screen tamil = ScreenDecision.fromTree("ஆஷா", null, null, false, false, false,
+                ScreenDecision.control("அனுப்பு", "send", "button", false, false, false), row,
+                SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, false, "com.unknown.chat");
+        assertTrue(tamil.hasMessageBox);
+
+        String facts = "{\"title\":\"Chat\",\"truncated\":false,\"missing\":false,\"texts\":[],"
+                + "\"edits\":[{\"type\":\"text\",\"name\":\"body\",\"id\":\"compose_message_text\","
+                + "\"hint\":\"Type a message\",\"value\":\"hello on the web\"}]}";
+        ScreenDecision.Screen web = BrowserTools.pageFactsToScreen("Chat", "https://web.telegram.org",
+                "", false, false, facts);
+        assertTrue(web.hasMessageBox);
+        assertEquals(SafetyNet.ChatAsk.ONCE, SafetyNet.chatAsk(false, false, false, false, true, false, true, true));
+        assertEquals(SafetyNet.ChatAsk.NONE, SafetyNet.chatAsk(false, true, false, false, true, true, true, true));
+        assertEquals(SafetyNet.ChatAsk.CONTACT, SafetyNet.chatAsk(false, false, true, true, true, false, true, true));
+    }
+
+    @Test
     public void nestedDeleteOkUsesTheSameContainerClimb() {
         ScreenDecision.Control ok = ScreenDecision.control("OK", "ok", "button", false, false, false);
         ScreenDecision.Node row = ScreenDecision.Node.group(80, 880, 1000, 1080, false,
