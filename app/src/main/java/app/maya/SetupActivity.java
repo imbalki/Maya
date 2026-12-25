@@ -2578,7 +2578,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         for (McpServers.S s : McpServers.all()) if (s.on) names.add(s.id);
         return navRow(R.drawable.ms_layers, getString(R.string.mcp_title), names.isEmpty()
                 ? getString(R.string.mcp_row_none) : android.text.TextUtils.join(", ", names), !names.isEmpty(),
-                McpServersActivity.class);
+                MayaConnectedActivity.class);
     }
 
     /** Settings → Tools: every phone tool, each with a switch (ToolsActivity). */
@@ -2591,7 +2591,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             }
         }
         return navRow(R.drawable.ms_tune, getString(R.string.tools_title), getString(R.string.tools_row, on, all),
-                on == all, ToolsActivity.class);
+                on == all, MayaPhoneToolsActivity.class);
     }
 
     /** Settings → Skills: instructions the agents share. */
@@ -2600,7 +2600,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         if (Linux.installed(this)) for (Skills.Skill s : Skills.all(this)) names.add("/" + s.name);
         return navRow(R.drawable.ms_auto_awesome, getString(R.string.skills_title), names.isEmpty()
                 ? getString(R.string.skills_row_none) : android.text.TextUtils.join(" ", names), !names.isEmpty(),
-                SkillsActivity.class);
+                MayaSkillsActivity.class);
     }
 
     private View navRow(int iconRes, String title, String sub, boolean on, Class<?> screen) {
