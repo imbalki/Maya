@@ -509,8 +509,10 @@ final class ScreenWalk {
     /**
      * The list or page that Android's own scroll command moves, from this node outwards, or null when there is
      * none and the caller must use a finger gesture with the full gate. A scroll command has no finger: it cannot
-     * press, slide or drag what is on the page. It is still never sent to a slider, switch, picker or draggable
-     * thing, to Maya's screens, or to a dialer, call, permission, installer or settings app.
+     * press, slide or drag what is on the page. It goes only to Android's own kinds of list and page
+     * ({@link #passiveScroller}), never to a control that an app drew itself, one with paying, deleting, posting or
+     * calling words, a page with "slide to pay" on it, a slider, switch, picker or draggable thing, to Maya's
+     * screens, or to a dialer, call, permission, installer or settings app.
      */
     static ScrollPlan scrollPlan(N start, String dir, int screenW, int screenH) {
         boolean vertical = "down".equals(dir) || "up".equals(dir);
@@ -524,8 +526,13 @@ final class ScreenWalk {
             if (++depth > ScreenDecision.MAX_DEPTH + 20) return null;
             if (isMaya(n) || noScrollCommand(n.pkg()) || pickerLike(n)) return null;
             if (!scrollsLikeAPage(n, vertical, screenW, screenH)) continue;
-            if (SafetyMode.slideAction(nodeLabels(n))) return null;
-            if (!vertical && slideWordsInside(n)) return null;
+            if (!passiveScroller(n)) continue;
+            List<String> own = nodeLabels(n);
+            if (SafetyMode.slideAction(own)) return null;
+            // (a web page's own words are its title, not a button's)
+            if (!webPage(n) && (SafetyMode.keptTap(own, n.pkg()) != null
+                    || SendRules.callButton(n.pkg(), own, n.viewId()))) return null;
+            if (slideInside(n, vertical)) return null;
             int can = n.scrolls();
             boolean named = (can & (DOWN | UP | LEFT | RIGHT)) != 0;
             if ((can & want) != 0) return new ScrollPlan(n, want, false);
@@ -572,18 +579,44 @@ final class ScreenWalk {
         return n.sideways() || last.contains("horizontal") || last.contains("viewpager") || last.contains("carousel");
     }
 
-    /** "Slide to pay" and the like anywhere inside a sideways scroller; too much to read counts as yes. */
-    private static boolean slideWordsInside(N root) {
+    private static boolean webPage(N n) {
+        return classLast(n.className()).equals("webview");
+    }
+
+    /** Android's own lists and pages: all their scroll command does is move what they hold. */
+    private static boolean passiveScroller(N n) {
+        switch (classLast(n.className())) {
+            case "webview":
+                return true;
+            case "scrollview": case "nestedscrollview": case "horizontalscrollview": case "recyclerview":
+            case "listview": case "expandablelistview": case "gridview": case "abslistview":
+            case "viewpager": case "viewpager2":
+                return !n.clickable();
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * "Slide to pay" and the like inside the scroller. Sideways also any slider, and a list too long or not ready to
+     * check counts as yes: a sideways list could be the slide itself. Up and down only the words count, in what can
+     * be read of the first 200 things.
+     */
+    private static boolean slideInside(N root, boolean vertical) {
         List<N> todo = new ArrayList<>();
         todo.add(root);
         for (int seen = 0; !todo.isEmpty(); seen++) {
-            if (seen >= 200) return true;
+            if (seen >= 200) return !vertical;
             N n = todo.remove(todo.size() - 1);
-            if (isSliderLike(n) || SafetyMode.slideAction(nodeLabels(n))) return true;
+            if (SafetyMode.slideAction(nodeLabels(n)) || !vertical && isSliderLike(n)) return true;
             for (int i = 0; i < n.childCount(); i++) {
+                if (seen + todo.size() >= 200) { // enough to look at; each one is a question to the app
+                    if (!vertical) return true;
+                    break;
+                }
                 N c = n.child(i);
-                if (c == null) return true;
-                todo.add(c);
+                if (c != null) todo.add(c);
+                else if (!vertical) return true;
             }
         }
         return false;
@@ -612,8 +645,7 @@ final class ScreenWalk {
                     if (!"search".equals(kind) && !"address".equals(kind)) {
                         if (++found > 1) return false;
                         here = n.l() == l && n.t() == t && n.r() == r && n.b() == b
-                                && !"amount".equals(kind) && !"password".equals(n.inputType())
-                                && !"pin".equals(n.inputType());
+                                && !SafetyNet.neverPostField(kind);
                     }
                 }
                 for (int i = 0; i < n.childCount(); i++) {

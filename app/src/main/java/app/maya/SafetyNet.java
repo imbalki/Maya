@@ -361,7 +361,26 @@ final class SafetyNet {
         if (kind == null) return false;
         String k = kind.trim().toLowerCase(Locale.ROOT);
         return k.equals("search") || k.equals("recipient") || k.equals("subject")
-                || k.equals("address") || k.equals("to");
+                || k.equals("address") || k.equals("to") || k.equals("amount") || k.equals("password");
+    }
+
+    /**
+     * Could Enter in this filled box send or post what was typed? Anything whose own name doesn't say it is
+     * something else (search, address, subject, To, amount, secret) might be a chat box, so Enter there asks.
+     * What was typed never makes it safe: "1234" in a chat box is still a message.
+     */
+    static boolean enterMayPost(String typed, String desc, String viewId, String hint, String inputType) {
+        if (typed == null || typed.trim().isEmpty()) return false;
+        String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
+        if (in.equals("email") || in.equals("uri") || in.equals("datetime")) return false;
+        if (in.equals("password") || in.equals("pin") || ScreenDecision.isNumericType(in) || in.equals("phone")) return false;
+        String kind = postFieldKind(desc, viewId, hint, inputType);
+        if (kind.equals("search")) return false;
+        String name = ((desc == null ? "" : desc) + " " + (hint == null ? "" : hint)).trim();
+        if (ScreenDecision.namedMessage(viewId, name)) return true; // "Message about your card" too
+        // "To" and "Email" are a To box; "Write to Asha" is not
+        if (kind.equals("recipient")) return name.split("\\s+").length > 2;
+        return !neverPostField(kind);
     }
 
     /**
@@ -372,6 +391,8 @@ final class SafetyNet {
         String blob = ((desc == null ? "" : desc) + " " + (viewId == null ? "" : viewId)
                 + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
         String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
+        if (ScreenDecision.secretField(new ScreenDecision.Control("", viewId, "edit", false, false, false, true,
+                hint, desc, "", in, false, ""))) return "password";
         if (in.equals("search") || blob.contains("search")) return "search";
         if (in.equals("address") || blob.contains("address")) return "address";
         return ScreenDecision.editKind("", viewId, hint, inputType, desc);

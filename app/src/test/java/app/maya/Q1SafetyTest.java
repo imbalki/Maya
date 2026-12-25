@@ -125,8 +125,13 @@ public class Q1SafetyTest {
                 ScreenWalk.Tree.group(40, 900, 1040, 1000, ScreenWalk.Tree.text("Slide to pay", 60, 910, 900, 990)))
                 .offers(every);
         assertNull("sideways, a slide-to-pay inside a scroller", ScreenWalk.scrollPlan(track, "right", W, H));
-        assertPlan(track, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(track, "down", W, H));
-        assertNotNull(page);
+        assertNull("up and down too: the person slides it", ScreenWalk.scrollPlan(track, "down", W, H));
+        ScreenWalk.Tree player = ScreenWalk.Tree.list(0, 80, W, H, ScreenWalk.Tree.seekBar("Volume", 40, 900, 1040, 980))
+                .offers(every);
+        win(player, "com.music");
+        assertPlan(player, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(player, "down", W, H));
+        assertNull(ScreenWalk.scrollPlan(player, "right", W, H));
+        win(page, "com.notes");
     }
 
     @Test
@@ -185,6 +190,86 @@ public class Q1SafetyTest {
         assertFalse(ScreenWalk.onlyWritingBox(null, 0, 0, 0, 0));
     }
 
+    @Test
+    public void onlyAndroidsOwnListsTakeTheCommandAndNotOnesThatPayOrAccept() {
+        int every = 63;
+        for (String cls : new String[]{"android.view.View", "com.shop.AcceptPad", "", "androidx.compose.ui.platform.ComposeView"}) {
+            ScreenWalk.Tree own = new ScreenWalk.Tree("Accept", "", "", "", "", cls, 0, 300, W, 1500,
+                    true, false, true, true, false).offers(every);
+            ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H, own).offers(every);
+            win(page, "com.shop");
+            assertPlan(page, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(own, "down", W, H));
+            ScreenWalk.Tree alone = new ScreenWalk.Tree("Accept", "", "", "", "", cls, 0, 300, W, 1500,
+                    true, false, true, true, false).offers(every);
+            win(alone, "com.shop");
+            assertNull(cls, ScreenWalk.scrollPlan(alone, "down", W, H));
+        }
+        for (String words : new String[]{"Pay \u20b9 850", "Delete", "Slide to pay"}) {
+            ScreenWalk.Tree list = new ScreenWalk.Tree(words, "", "", "", "", "android.widget.ScrollView",
+                    0, 80, W, H, false, false, true, true, false).offers(every);
+            win(list, "com.shop");
+            assertNull(words, ScreenWalk.scrollPlan(list, "down", W, H));
+        }
+        ScreenWalk.Tree pressed = new ScreenWalk.Tree("", "", "", "", "", "android.widget.ScrollView",
+                0, 80, W, H, true, false, true, true, false).offers(every);
+        win(pressed, "com.shop");
+        assertNull("a list that is itself a button", ScreenWalk.scrollPlan(pressed, "down", W, H));
+        for (String cls : new String[]{"android.widget.ScrollView", "androidx.core.widget.NestedScrollView",
+                "androidx.recyclerview.widget.RecyclerView", "android.widget.ListView", "android.widget.GridView"}) {
+            ScreenWalk.Tree list = new ScreenWalk.Tree("", "", "", "", "", cls,
+                    0, 80, W, H, false, false, true, true, false).offers(every);
+            win(list, "com.notes");
+            assertPlan(list, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(list, "down", W, H));
+        }
+    }
+
+    @Test
+    public void aLongPageStillScrolls() {
+        ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 80, W, H).offers(ALL_WAYS);
+        for (int i = 0; i < 3000; i++) page.add(ScreenWalk.Tree.text("Row " + i, 0, 100, W, 140));
+        win(page, "com.android.chrome");
+        assertPlan(page, ScreenWalk.DOWN, false, ScreenWalk.scrollPlan(page, "down", W, H));
+    }
+
+    @Test
+    public void enterInABoxThatMayBeAChatAsksWhateverWasTyped() {
+        for (String typed : new String[]{"1234", "hello", "\u20b9 500", "subject"}) {
+            assertTrue(typed, SafetyNet.enterMayPost(typed, "", "", "", ""));
+            assertTrue(typed, SafetyNet.enterMayPost(typed, "", "", "Message", "textMultiLine"));
+            assertTrue(typed, SafetyNet.enterMayPost(typed, "", "", "Reply to Asha", "text"));
+            assertTrue(typed, SafetyNet.enterMayPost(typed, "", "", "Write to Asha", "text"));
+            assertTrue(typed, SafetyNet.enterMayPost(typed, "", "", "Message about your card", "text"));
+        }
+        assertFalse("nothing typed, nothing to send", SafetyNet.enterMayPost("  ", "", "", "", ""));
+        assertFalse(SafetyNet.enterMayPost(null, "", "", "", ""));
+        assertFalse(SafetyNet.enterMayPost("trains", "", "", "Search", "text"));
+        assertFalse(SafetyNet.enterMayPost("notes.example", "", "com.android.chrome:id/url_bar",
+                "Search or type web address", "uri"));
+        assertFalse(SafetyNet.enterMayPost("Hello", "", "id/subject", "Subject", "text"));
+        assertFalse(SafetyNet.enterMayPost("a", "", "", "To", "text"));
+        assertFalse(SafetyNet.enterMayPost("5", "", "id/amount", "Amount", "number"));
+    }
+
+    @Test
+    public void secretAndAmountBoxesAreNeverThePost() throws Exception {
+        for (String type : new String[]{"pin", "password", "number", "phone"}) {
+            String kind = SafetyNet.postFieldKind("", "", "", type);
+            assertTrue(type, SafetyNet.neverPostField(kind));
+            assertEquals(type, SafetyNet.WebDraft.CANNOT_READ, SafetyNet.cardDraft(null, "1234", true, kind));
+        }
+        assertTrue(SafetyNet.neverPostField(SafetyNet.postFieldKind("", "", "Enter OTP", "text")));
+        String tools = read("app/src/main/java/app/maya/Tools.java");
+        assertTrue("only a box in the button's own window",
+                method(tools, "    private String composerCardDraft(").contains("f.getWindowId() == button.getWindowId()"));
+        String gate = method(tools, "    private String mayaGate(");
+        assertTrue("Enter asks before it can count as ordinary",
+                gate.indexOf("SafetyNet.enterMayPost(") < gate.indexOf("ApprovalRules.decide(kind, null, false)"));
+        String sent = method(tools, "    private String scrollCommand(");
+        assertTrue("the ask list comes before the scroll command",
+                sent.indexOf("Guard.listed(svc, \"ask\"") > 0
+                        && sent.indexOf("Guard.listed(svc, \"ask\"") < sent.indexOf("list.performAction("));
+    }
+
     private static void assertPlan(ScreenWalk.Tree node, int action, boolean atEnd, ScreenWalk.ScrollPlan plan) {
         assertNotNull(plan);
         assertTrue("sent to the right list", node.sameAs(plan.node));
@@ -218,7 +303,7 @@ public class Q1SafetyTest {
         assertTrue("routine and do_steps reuse scroll/swipe", tools.contains("case \"scroll\": r = scroll(a);"));
         assertTrue(tools.contains("case \"swipe\": r = swipe(a);"));
         assertTrue("public post uses composer draft only when focus is that composer",
-                tools.contains("composerCardDraft(scr)"));
+                tools.contains("composerCardDraft(scr, target)"));
         assertTrue("one collectWalk retries overtime", tools.contains("ScreenWalk.collectRetrying("));
         assertTrue("Stop still works on the long read", tools.contains("this::stopNow"));
         assertTrue("only a real text field counts as the focused box", tools.contains("if (f != null && f.isEditable()) return f;"));

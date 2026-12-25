@@ -2647,6 +2647,7 @@ final class Tools {
                 used(n.getPackageName());
                 // Off-screen or stale: fall back to an accessibility click.
                 AccessibilityNodeInfo target = clickableAncestor(n, longPress);
+                if (stopNow() || svc.paused()) return "Not tapped: this was stopped.";
                 boolean ok = target != null && target.performAction(longPress
                         ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
                 return appendButtonNote(ok ? "Clicked element via accessibility action."
@@ -2883,10 +2884,6 @@ final class Tools {
     }
 
     /** Public-post card: the action, the text (or that Maya cannot read it), and where it goes. App named once. */
-    private String postCard(String label, String app) {
-        return postCard(false, label, app, composerCardDraft(null));
-    }
-
     private String postCard(boolean swipe, String label, String app, String draft) {
         String tap = strokeCard(swipe, label, null);
         String dest = app != null && !app.trim().isEmpty() ? app : frontName();
@@ -2968,14 +2965,15 @@ final class Tools {
     /**
      * Draft for a post or message card: focused words only when that field is the composer the walk
      * chose or, when it chose none, the only box to write in. Anything else says it can't be read. A focused
-     * search, address, To or Subject box never appears as the post.
+     * search, address, To, Subject, amount or secret box never appears as the post, nor does a box in another
+     * window than the button (null: not known, so no focused words).
      */
-    private String composerCardDraft(ScreenDecision.Screen scr) {
+    private String composerCardDraft(ScreenDecision.Screen scr, AccessibilityNodeInfo button) {
         AccessibilityNodeInfo f = findFocusedInput();
         String text = fieldText(f);
         boolean same = false;
         String kind = "";
-        if (f != null) {
+        if (f != null && button != null && f.getWindowId() == button.getWindowId()) {
             Rect box = new Rect();
             f.getBoundsInScreen(box);
             same = scr != null && scr.composerDecided
@@ -3217,6 +3215,7 @@ final class Tools {
                 if (again != null) return result + " " + again;
             }
             Thread.sleep(150);
+            if (stopNow() || svc.paused()) return result + " Not sent: this was stopped.";
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
             if (sent) used(target.getPackageName());
             result += sent ? " Pressed enter." : " Enter action not supported here; tap the send button instead.";
@@ -3351,6 +3350,18 @@ final class Tools {
         if (blocked != null) return blocked;
         if (plan.atEnd) {
             return scrolled(dir, NOTHING_CHANGED);
+        }
+        // the person's own "always ask" list counts for a scroll too
+        String label = Guard.buttonLabel(list);
+        if (Guard.listed(svc, "ask", label, str(list.getPackageName()))) {
+            String what = "Scroll \u201c" + label + "\u201d";
+            MayaCards.next(MayaCards.Action.UNCLEAR);
+            blocked = guardAction(what, in -> strokeCard(true, label, in), null, false, false, true);
+            if (blocked != null) return blocked;
+            // the answer took time: the same list, still there and still the same kind of thing, or nothing moves
+            if (!list.refresh() || !list.isVisibleToUser() || !java.util.Objects.equals(label, Guard.buttonLabel(list))) {
+                return SCREEN_CHANGED_SWIPE;
+            }
         }
         String before = beforeAction();
         // Last look: a card, Stop or the user's own hand since this call began
@@ -3580,7 +3591,7 @@ final class Tools {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
-                final String postDraft = composerCardDraft(scr);
+                final String postDraft = composerCardDraft(scr, n);
                 MayaCards.next(MayaCards.Action.PUBLIC_POST);
                 return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
                         in -> postCard(true, l, in, postDraft), null, false, false, true);
@@ -4401,7 +4412,7 @@ final class Tools {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
-            final String postDraft = composerCardDraft(scr);
+            final String postDraft = composerCardDraft(scr, target);
             MayaCards.next(MayaCards.Action.PUBLIC_POST);
             String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     in -> postCard(false, l, in, postDraft), null, false, false, true);
@@ -4444,7 +4455,7 @@ final class Tools {
         if (chat == SafetyNet.ChatAsk.ONCE) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), composerCardDraft(scr));
+            return chatOnceCard(label, titleOnScreen(), composerCardDraft(scr, target));
         }
         // 4. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
         SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
@@ -4457,7 +4468,7 @@ final class Tools {
                 final String l = label;
                 MayaCards.next(MayaCards.of(k, ch));
                 final String keptDraft = k == ApprovalRules.Kind.PUBLIC_POST
-                        ? composerCardDraft(scr) : null;
+                        ? composerCardDraft(scr, target) : null;
                 String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                         k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, keptDraft) : in -> tapCard(l, in),
                         k == ApprovalRules.Kind.PUBLIC_POST ? null : keptDraft, false, false, true);
@@ -4472,13 +4483,19 @@ final class Tools {
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
                 target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
+        // Enter in a filled box that nothing names as something else may send a chat message: it asks
+        if (enter && kind == ApprovalRules.Kind.OTHER && !lookingUp && !SafetyNet.mayaApp(pkg)
+                && ch != SendRules.Channel.MAIL && SafetyNet.enterMayPost(fieldText(target), descOf(target), viewId,
+                hintOf(target), ScreenWalk.inputTypeName(target.getInputType()))) {
+            kind = ApprovalRules.Kind.UNKNOWN;
+        }
         if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
             return withSendLog(labels, viewId, contactCard(ch, titleOnScreen(), null));
         }
         if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), composerCardDraft(scr));
+            return chatOnceCard(label, titleOnScreen(), composerCardDraft(scr, target));
         }
         ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
         if (step == ApprovalRules.Step.ASK) {
@@ -4498,8 +4515,8 @@ final class Tools {
             final String l = label;
             MayaCards.next(MayaCards.of(kind, ch));
             final String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST
-                    ? composerCardDraft(scr)
-                    : (kind == ApprovalRules.Kind.UNKNOWN ? focusedDraft() : null);
+                    ? composerCardDraft(scr, target)
+                    : (kind != ApprovalRules.Kind.UNKNOWN ? null : enter ? fieldText(target) : focusedDraft());
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
                     kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, askDraft) : in -> tapCard(l, in),
                     kind == ApprovalRules.Kind.PUBLIC_POST ? null : askDraft, false, false, true);
