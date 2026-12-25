@@ -378,8 +378,35 @@ public class MayaYouLogicTest {
         // absolute that the phone_shell input path could bypass; the note now states only what the typing
         // tools themselves enforce.
         assertTrue(xml.contains("own typing stops at password fields"));
+        // Corrected (N4 second review, finding 1): a key is stored only here and goes only to the service or
+        // address the person set up (a typed relay address receives it too), not "only to the service it belongs to".
+        assertTrue(xml.contains("Your keys and sign-ins are stored only on this phone."));
+        assertTrue(xml.contains("Each key goes only to the service or address you set up for it."));
+        assertFalse(xml.contains("Each one is sent only to the service it belongs to"));
+        assertFalse(xml.contains("Your keys and sign-ins. Maya"));
         // An unknown speech service is named unknown.
         assertTrue(xml.contains("maya_privacy_speech_service_unknown"));
+    }
+
+    @Test
+    public void backupStringsTellTheTruthAboutOwnSecretsAndWhatThePersonPut() throws Exception {
+        // Corrected (N4 second review, findings 2 and 4): only Maya's own stored sign-ins and API keys stay out;
+        // anything the person put in a chat, an attachment or a project is in the backup too, and Hermes's own
+        // memory of a conversation is not in it while the chat in Maya is.
+        File f = new File("src/main/res/values/strings_maya_you.xml");
+        if (!f.isFile()) f = new File("app/src/main/res/values/strings_maya_you.xml");
+        String xml = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        assertTrue(xml.contains("own stored sign-ins and API keys"));
+        assertFalse(xml.contains("Not in it: sign-ins and API keys"));
+        assertTrue(xml.contains("Anything you put in a chat, an attachment or a project is in the backup too, "
+                + "also a password or a key."));
+        assertTrue(xml.contains("maya_about_backup_warning"));
+        assertTrue(xml.contains("its own memory of a conversation is not in the backup; the chat in Maya is"));
+        // The dialog appends the warning as its own paragraph.
+        File about = new File("src/main/java/app/maya/MayaAboutActivity.java");
+        if (!about.isFile()) about = new File("app/src/main/java/app/maya/MayaAboutActivity.java");
+        String code = new String(Files.readAllBytes(about.toPath()), StandardCharsets.UTF_8);
+        assertTrue(code.contains("R.string.maya_about_backup_warning"));
     }
 
     @Test

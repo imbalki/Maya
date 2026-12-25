@@ -191,7 +191,8 @@ public class MayaAboutActivity extends Activity {
         // because Ui.protect on the content alone would not cover them.
         AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle(R.string.maya_about_backup_title)
-                .setMessage(R.string.maya_about_backup_what)
+                .setMessage(getString(R.string.maya_about_backup_what) + "\n\n"
+                        + getString(R.string.maya_about_backup_warning))
                 .setPositiveButton(R.string.maya_about_backup_continue,
                         (dlg, w) -> MayaYouUi.open(this, BackupActivity.class))
                 .setNegativeButton(R.string.maya_about_cancel, null)

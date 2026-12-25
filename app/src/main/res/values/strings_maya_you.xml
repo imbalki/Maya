@@ -88,7 +88,8 @@
     <string name="maya_about_licences_sub">Built on Buddy, open source</string>
     <string name="maya_about_version">Maya %1$s · %2$s</string>
     <string name="maya_about_backup_title">Back up now?</string>
-    <string name="maya_about_backup_what">In it: your chats (not incognito chats), chat attachments (pictures, documents, audio and video), Maya\'s face picture, most settings, notification rules, routines, browser settings, skills, the agents\' projects (without build folders) and what the agents keep of each conversation (OpenCode\'s records without its sign-ins).\n\nNot in it: sign-ins and API keys, incognito chats, this phone\'s own tokens and pairing, your saved Always/Never choices for contacts, and the first-run extras (such as the OpenRouter set-up).</string>
+    <string name="maya_about_backup_what">In it: your chats (not incognito chats), chat attachments (pictures, documents, audio and video), Maya\'s face picture, most settings, notification rules, routines, browser settings, skills, the agents\' projects (without build folders), and what the other agents keep of each conversation (OpenCode\'s records without its sign-ins). For Hermes, its own memory of a conversation is not in the backup; the chat in Maya is.\n\nNot in it: Maya\'s own stored sign-ins and API keys, incognito chats, this phone\'s own tokens and pairing, your saved Always/Never choices for contacts, and the first-run extras (such as the OpenRouter set-up).</string>
+    <string name="maya_about_backup_warning">Anything you put in a chat, an attachment or a project is in the backup too, also a password or a key.</string>
     <string name="maya_about_backup_continue">Continue</string>
     <string name="maya_about_cancel">Cancel</string>
     <string name="maya_about_licences_title">Licences</string>
@@ -149,5 +150,5 @@
     <string name="maya_privacy_makers_title">The people who make Maya</string>
     <string name="maya_privacy_makers_body">Nothing, unless you send a report.</string>
     <string name="maya_privacy_phone_title">Stays on this phone</string>
-    <string name="maya_privacy_phone_body">Your keys and sign-ins. Maya\'s own typing stops at password fields.</string>
+    <string name="maya_privacy_phone_body">Your keys and sign-ins are stored only on this phone. Each key goes only to the service or address you set up for it. Maya\'s own typing stops at password fields.</string>
 </resources>
