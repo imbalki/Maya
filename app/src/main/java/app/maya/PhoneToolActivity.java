@@ -18,19 +18,26 @@ import java.util.concurrent.TimeUnit;
  */
 public class PhoneToolActivity extends Activity {
     static final String CLIPBOARD = "clipboard", PHOTO = "photo", LOCATION_PERMISSION = "location",
-            CALENDAR_PERMISSION = "calendar", PHOTOS_PERMISSION = "photos";
+            CALENDAR_PERMISSION = "calendar", PHOTOS_PERMISSION = "photos",
+            CONTACTS_PERMISSION = "contacts";
     private static final int REQ = 7;
 
     private static CompletableFuture<Object> pending;
     private boolean done;
+    private boolean contactsJob;
+    private boolean leftForDialog;
 
     /** Opens the screen for this job and waits for its result (null when it didn't come in time). One at a time. */
     static synchronized Object run(Context c, String job, String arg, int timeoutSeconds) throws InterruptedException {
         CompletableFuture<Object> f = new CompletableFuture<>();
         pending = f;
-        c.startActivity(new Intent(c, PhoneToolActivity.class).putExtra("job", job).putExtra("arg", arg)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        Intent intent = new Intent(c, PhoneToolActivity.class).putExtra("job", job).putExtra("arg", arg)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         try {
+            if (CONTACTS_PERMISSION.equals(job)) {
+                return ContactNames.runContactsWait(() -> c.startActivity(intent), f, timeoutSeconds, TimeUnit.SECONDS);
+            }
+            c.startActivity(intent);
             return f.get(timeoutSeconds, TimeUnit.SECONDS);
         } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
             return null;
@@ -42,6 +49,7 @@ public class PhoneToolActivity extends Activity {
     private void finish(Object result) {
         if (done) return;
         done = true;
+        if (contactsJob) ContactNames.contactsDialogEnded();
         CompletableFuture<Object> f = pending;
         if (f != null) f.complete(result);
         finish();
@@ -52,6 +60,8 @@ public class PhoneToolActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         String job = getIntent().getStringExtra("job");
+        contactsJob = CONTACTS_PERMISSION.equals(job);
+        if (contactsJob) ContactNames.contactsDialogCreated();
         if (state != null) return; // recreated: the first one already started its job
         if (PHOTO.equals(job)) {
             FilesProvider.captureFile(this).delete();
@@ -74,6 +84,10 @@ public class PhoneToolActivity extends Activity {
         } else if (PHOTOS_PERMISSION.equals(job)) { // Maya: attach_picture reads the gallery
             requestPermissions(new String[]{android.os.Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES"
                     : android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ);
+        } else if (CONTACTS_PERMISSION.equals(job)) {
+            if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
+                android.widget.Toast.makeText(this, R.string.maya_contacts_while_using, android.widget.Toast.LENGTH_LONG).show();
+            requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS}, REQ);
         } else if (!CLIPBOARD.equals(job)) {
             finish(null);
         }
@@ -111,8 +125,25 @@ public class PhoneToolActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (contactsJob && !done) leftForDialog = true;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (ContactNames.contactsDialogDismissedOnResume(contactsJob, leftForDialog, done)) {
+            boolean granted = checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                    == PackageManager.PERMISSION_GRANTED;
+            finish(granted);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (contactsJob) ContactNames.contactsDialogEnded();
         if (!done && isFinishing()) {
             CompletableFuture<Object> f = pending;
             if (f != null) f.complete(null);

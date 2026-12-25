@@ -942,6 +942,8 @@ final class Tools {
         if (cmd.length() > 4000) {
             return "That command is too long (4,000 characters at most). Write a shorter command out plainly.";
         }
+        String permissionShell = ContactCard.refusePermissionShell(ContactNames.contactsDialogOpen(), cmd);
+        if (permissionShell != null) return permissionShell;
         String refused = SafetyMode.shellRefusal(cmd, BuildInfo.class.getPackage().getName());
         if (refused != null) return refused;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
@@ -2644,7 +2646,8 @@ final class Tools {
                 AccessibilityNodeInfo target = clickableAncestor(n, longPress);
                 boolean ok = target != null && target.performAction(longPress
                         ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
-                return ok ? "Clicked element via accessibility action." : "Element is not visible; scroll to it first.";
+                return appendButtonNote(ok ? "Clicked element via accessibility action."
+                        : "Element is not visible; scroll to it first.");
             }
         } else {
             if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
@@ -2687,9 +2690,9 @@ final class Tools {
         String before = beforeAction();
         boolean ok = gesture(p, longPress ? 700 : 60);
         String done = (ok ? (longPress ? "Long-pressed" : "Tapped") : "Gesture was cancelled at") + " (" + x + ", " + y + ")." + note;
-        if (!ok) return done + " Call read_screen to see the result.";
+        if (!ok) return appendButtonNote(done + " Call read_screen to see the result.");
         String after = afterAction(before, 1200);
-        return done + (after.isEmpty() ? " Call read_screen to see the result." : after);
+        return appendButtonNote(done + (after.isEmpty() ? " Call read_screen to see the result." : after));
     }
 
     // ------------------------------------------------------------- did the action do anything?
@@ -2777,8 +2780,10 @@ final class Tools {
             return ownScreen("taps");
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
+        String pkg = target == null ? null : str(target.getPackageName());
+        String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
+        if (permissionRefuse != null) return permissionRefuse;
         if (target == null) return null;
-        String pkg = str(target.getPackageName());
         // Maya: calls only when asked; per-contact send cards; pay, delete and public posts always ask
         String gate = mayaGate(target, hit, pkg, false);
         if (gate != null && !gate.isEmpty()) return gate;
@@ -2808,13 +2813,6 @@ final class Tools {
         boolean floorH = hit != null && Guard.floor(str(hit.getPackageName()), hit);
         boolean riskyT = Guard.riskyLabel(target) != null;
         boolean riskyH = hit != null && Guard.riskyLabel(hit) != null;
-        WalkReuse reuse = WALK_REUSE.get();
-        ScreenDecision.Screen scr = reuse == null ? null : reuse.screen;
-        if (riskyT && SafetyNet.genericSubmitSilent(label, scr)) riskyT = false;
-        if (riskyH) {
-            String hitLabel = Guard.buttonLabel(hit);
-            if (SafetyNet.genericSubmitSilent(hitLabel != null ? hitLabel : "", scr)) riskyH = false;
-        }
         boolean allowListed = Guard.listed(svc, "allow", label, pkg);
         if (!SafetyNet.stillAsk(already, userAsks, floorT, floorH, Prefs.guardBuiltin(svc), riskyT, riskyH,
                 allowListed)) {
@@ -2988,10 +2986,6 @@ final class Tools {
         }
         // S8 must bind an approval to the exact action, app, receiver and text. A stored confirm
         // is never spent here; every action that needs a card shows its own.
-        if (SafetyNet.spendStoredApproval()) {
-            MayaCards.takeNext();
-            return null;
-        }
         if (byRule && SafetyNet.ruleMaySkip(MayaCards.peek(), false, false)) {
             MayaCards.takeNext();
             noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
@@ -3070,6 +3064,9 @@ final class Tools {
         if (target == null)
             throw new IllegalStateException("No text field is focused. Tap the text field first, then type.");
         if (Guard.offLimits(svc, target)) return ownScreen("types in");
+        String permissionType = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(),
+                str(target.getPackageName()));
+        if (permissionType != null) return permissionType;
         // passwords, PINs and codes are the user's to type: Maya doesn't put one in for an agent, and so none ends up
         // in the steps kept of a run
         if (target.isPassword()) {
@@ -3147,7 +3144,7 @@ final class Tools {
             if (sent) used(target.getPackageName());
             result += sent ? " Pressed enter." : " Enter action not supported here; tap the send button instead.";
         }
-        return result;
+        return appendButtonNote(result);
     }
 
     /** Is the node part of a web page (Chrome, an app's WebView)? */
@@ -3282,7 +3279,7 @@ final class Tools {
         long d = Math.max(50, Math.min(3000, a.optLong("duration_ms", 300)));
         String before = beforeAction();
         boolean ok = gesture(p, d);
-        return ok ? "Swiped." + afterAction(before, 1000) : "Swipe was cancelled.";
+        return appendButtonNote(ok ? "Swiped." + afterAction(before, 1000) : "Swipe was cancelled.");
     }
 
     /**
@@ -3376,6 +3373,8 @@ final class Tools {
             if (n == null || seen.contains(n)) continue;
             seen.add(n);
             String pkg = str(n.getPackageName());
+            String permissionSwipe = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
+            if (permissionSwipe != null) return permissionSwipe;
             List<String> labels = new ArrayList<>();
             collectControlLabels(labels, n);
             String viewId = n.getViewIdResourceName();
@@ -3464,9 +3463,13 @@ final class Tools {
             }
             // 4. send button dragged across in SMS/WhatsApp/Mail
             if ((ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL)
-                    && Guard.sends(svc, n)) {
+                    && (Guard.sends(svc, n) || ComposerSend.isSend(ch, false, Guard.sends(svc, n),
+                    ScreenDecision.isSendLike(ctl), labels, viewId,
+                    isBesideFilledMessageBox(n, n), ComposerSend.sharePicker(realWindowTitle(),
+                    conversationTitleOnScreen()), n.isEditable(), n.isScrollable(), n.isClickable(),
+                    inList(n), str(n.getClassName()), roleOf(n)))) {
                 String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
-                String r = contactCard(ch, who, null);
+                String r = withSendLog(labels, viewId, contactCard(ch, who, null));
                 return r.isEmpty() ? null : r;
             }
             // 5. slider / SeekBar in a money app (cannot tell what sliding commits): the person does it
@@ -4185,6 +4188,8 @@ final class Tools {
      */
     private String mayaGate(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, boolean enter)
             throws InterruptedException {
+        String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
+        if (permissionRefuse != null) return permissionRefuse;
         List<String> labels = new ArrayList<>();
         if (!enter) {
             addLabels(labels, target);
@@ -4260,20 +4265,32 @@ final class Tools {
                 || (!enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))));
         boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox || scr.composerDecided);
         SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
-        String draft = phone.countsAsTyped() ? (phone.unread ? phone.boundText() : phone.quotedOnCard())
+        String draft = phone.countsAsTyped()
+                ? ((phone.unread || phone.unknown) ? phone.boundText() : phone.quotedOnCard())
                 : (typedComposer ? messageDraft() : null);
-        boolean filled = (draft != null && !draft.isEmpty()) || phone.unread;
-        if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
-            boolean send = enter ? ch != SendRules.Channel.MAIL // (Enter in a mail's field adds a line or a recipient)
-                    : Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
+        boolean filled = (draft != null && !draft.isEmpty()) || phone.unread || phone.unknown;
+        boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
+        boolean onPicker = ComposerSend.sharePicker(realWindowTitle(), conversationTitleOnScreen());
+        boolean inList = onPicker && inList(target);
+        String targetClass = onPicker ? str(target.getClassName()) : null;
+        String targetRole = onPicker ? roleOf(target) : null;
+        boolean guardSends = !enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
+        if (ch == SendRules.Channel.MAIL) {
+            boolean send = enter ? false // (Enter in a mail's field adds a line or a recipient)
+                    : guardSends;
             if (send) {
-                String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
-                return contactCard(ch, who, null);
+                return withSendLog(labels, viewId, contactCard(ch, singleMailTo(), null));
             }
+        } else if (ComposerSend.isSend(ch, enter, guardSends, sendLike, labels, viewId, besideFilled,
+                onPicker, target.isEditable(), target.isScrollable(), target.isClickable(), inList,
+                targetClass, targetRole)) {
+            String who = titleOnScreen();
+            if (who == null && onPicker) who = SendRules.dialerContact(labels);
+            return withSendLog(labels, viewId, contactCard(ch, who, null));
         }
         SafetyNet.ChatAsk chat = SafetyNet.chatAsk(SafetyNet.mayaApp(pkg), lookingUp,
                 SafetyNet.contactChannel(ch), ch == SendRules.Channel.MAIL, sendLike, enter,
-                !enter && filled && isBesideFilledMessageBox(target, hit), filled && typedComposer);
+                !enter && filled && besideFilled, filled && typedComposer);
         if (chat == SafetyNet.ChatAsk.ONCE) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
@@ -4299,13 +4316,13 @@ final class Tools {
         // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
         if (payOut == ScreenDecision.Outcome.NAV) return null;
         boolean moneyApp = Guard.moneyApp(svc, pkg);
-        boolean besideFilled = !enter && isBesideFilledMessageBox(target, hit);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
-                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer);
+                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
+                onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
         if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
-            return contactCard(ch, titleOnScreen(), null);
+            return withSendLog(labels, viewId, contactCard(ch, titleOnScreen(), null));
         }
         if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
             String label = Guard.buttonLabel(target);
@@ -4532,6 +4549,12 @@ final class Tools {
 
     /** The front application's window title, else the conversation title on screen. */
     private String windowTitle() {
+        String real = realWindowTitle();
+        return real != null ? real : titleOnScreen();
+    }
+
+    /** The real window title only, never the conversation title that {@link #windowTitle()} falls back to. */
+    private String realWindowTitle() {
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
             CharSequence t = w.getTitle();
@@ -4541,7 +4564,18 @@ final class Tools {
                 return t.toString();
             }
         }
-        return titleOnScreen();
+        return null;
+    }
+
+    private boolean conversationTitleOnScreen() {
+        List<SendRules.TitleBit> bits = new ArrayList<>();
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            ScreenWalk.collectTitleBits(new A11yN(root), bits, 0);
+        }
+        return SendRules.conversationTitleOnScreen(bits);
     }
 
     /** Checkout / payment screen from this control or a close ancestor (id or title), not a full extra screen walk. */
@@ -4611,39 +4645,113 @@ final class Tools {
         }
     }
 
+    /** Task record: the button's own words before the tap, never a message, a name or a number. */
+    private static String withSendLog(List<String> labels, String viewId, String result) {
+        ComposerSend.note(labels, viewId);
+        if (result == null || result.isEmpty()) return result;
+        String btn = ComposerSend.take();
+        return btn == null ? result : "Button before tap: " + btn + ". " + result;
+    }
+
+    private static String appendButtonNote(String result) {
+        String btn = ComposerSend.take();
+        if (btn == null || result == null || result.contains("Button before tap:")) return result;
+        return result + " Button before tap: " + btn + ".";
+    }
+
     /**
      * The card for a call, a text, a WhatsApp message or a mail to who (null: Maya can't tell): the contact's saved
      * Never refuses, Always goes ahead (a call's only when the task asks to call them), else This time / Always /
      * Never, or This time / Don't for a vague recipient. "" when it may go ahead, else why not.
      */
     private String contactCard(SendRules.Channel ch, String who, String task) throws InterruptedException {
+        return contactCard(ch, who, task, false);
+    }
+
+    private static boolean inList(AccessibilityNodeInfo n) {
+        if (n == null) return false;
+        AccessibilityNodeInfo p = n.getParent();
+        for (int i = 0; p != null && i < 20; i++, p = p.getParent()) {
+            CharSequence c = p.getClassName();
+            if (ComposerSend.isListClass(c == null ? null : c.toString())) return true;
+        }
+        return false;
+    }
+
+    private static String roleOf(AccessibilityNodeInfo n) {
+        if (n == null) return null;
+        try {
+            android.os.Bundle extras = n.getExtras();
+            if (extras == null) return null;
+            CharSequence role = extras.getCharSequence("AccessibilityNodeInfo.roleDescription");
+            return role == null ? null : role.toString();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String contactCard(SendRules.Channel ch, String who, String task, boolean permissionTried)
+            throws InterruptedException {
         SendRules.Store rules = contactRules(svc);
-        boolean vague = SendRules.vague(who);
+        ContactNames.Access acc = ContactNames.access(svc);
+        ContactNames.Book book = acc == ContactNames.Access.GRANTED ? ContactNames.phoneBook(svc)
+                : ContactNames.emptyBook();
+        SendRules.TitlePick screen = titlePickOnScreen();
+        SendRules.TitlePick pick = (screen != null && who != null && who.equals(screen.shown))
+                ? screen : SendRules.TitlePick.shown(who);
+        String region = ContactNames.regionOf(svc);
+        ContactNames.NumberNorm numbers = ContactNames.e164(region);
+        ContactNames.Verdict v = ContactNames.decide(pick, book, acc, ContactNames.askedThisTask() || permissionTried,
+                numbers, region);
+        boolean vague = v.kind != ContactNames.Kind.NAMED || !v.offerAlways;
+        String display = v.display != null && !v.display.trim().isEmpty() ? v.display.trim() : who;
         String what = ch == SendRules.Channel.CALL ? "call" : ch == SendRules.Channel.MAIL ? "email" : ch == SendRules.Channel.SMS
                 ? "text" : "WhatsApp message";
-        if (!vague) { // the fixed rule (ApprovalRules, UX-AP1): a saved Never refuses, a saved Always that counts goes
-            SendRules.Choice saved = rules.get(ch, who);
-            boolean counts = saved == SendRules.Choice.ALWAYS && SendRules.alwaysCounts(ch, task == null
-                    && ch == SendRules.Channel.CALL ? taskWords() : task, who);
-            ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL
-                    : ApprovalRules.Kind.SEND, saved, counts);
-            if (step == ApprovalRules.Step.REFUSE) {
-                return "BLOCKED by Maya: the user said never to send a " + what + " to " + who + " (Settings keeps that "
-                        + "answer). Nothing was sent. Don't try another way; tell the user.";
+        String resolved = v.matchName != null && !v.matchName.trim().isEmpty() ? v.matchName.trim() : display;
+        String saveWho = resolved != null && !SendRules.vague(resolved) ? resolved
+                : (!vague && display != null && !SendRules.vague(display) ? display : null);
+        if (ContactCard.neverRefuses(rules, ch, who, resolved)) {
+            String n = ContactCard.neverName(rules, ch, who, resolved);
+            return ContactCard.blockedNever(what, n, ContactCard.neverNameFromBook(rules, ch, who, resolved,
+                    v.fromPhoneBook));
+        }
+        if (saveWho != null) {
+            boolean counts = v.alwaysCounts && rules.alwaysApplies(ch, saveWho, numbers, region)
+                    && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL ? taskWords() : task,
+                    saveWho);
+            if (!counts && who != null && !who.equals(saveWho) && v.alwaysCounts
+                    && rules.alwaysApplies(ch, who, numbers, region)
+                    && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL ? taskWords() : task, who)) {
+                counts = true;
             }
+            ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL
+                    : ApprovalRules.Kind.SEND, counts ? SendRules.Choice.ALWAYS : null, counts);
             if (step == ApprovalRules.Step.GO) return "";
         }
-        String q = vague ? svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_unknown_call
-                : R.string.maya_contact_card_unknown_send)
-                : svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_call : ch == SendRules.Channel.SMS
-                ? R.string.maya_contact_card_sms : ch == SendRules.Channel.WHATSAPP ? R.string.maya_contact_card_whatsapp
-                : R.string.maya_contact_card_mail, who);
-        if (vague && who != null && !who.trim().isEmpty()) q += "\n" + who;
+        String q;
+        if (v.kind == ContactNames.Kind.SUGGESTION && display != null && !display.isEmpty()) {
+            q = svc.getString(R.string.maya_contact_looks_like, display);
+        } else if (vague) {
+            q = svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_unknown_call
+                    : R.string.maya_contact_card_unknown_send);
+            if (who != null && !who.trim().isEmpty()) q += "\n" + who;
+        } else {
+            String named = display != null && !display.isEmpty() ? display : who;
+            q = svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_call : ch == SendRules.Channel.SMS
+                    ? R.string.maya_contact_card_sms : ch == SendRules.Channel.WHATSAPP ? R.string.maya_contact_card_whatsapp
+                    : R.string.maya_contact_card_mail, named);
+        }
+        if (v.askContacts) q += "\n" + svc.getString(R.string.maya_contact_allow_line);
         List<String> shown = new ArrayList<>();
         for (String o : SendRules.options(vague)) {
             shown.add(SendRules.THIS_TIME.equals(o) ? svc.getString(R.string.maya_contact_this_time)
                     : SendRules.ALWAYS.equals(o) ? svc.getString(R.string.maya_contact_always)
                     : SendRules.NEVER.equals(o) ? svc.getString(R.string.maya_contact_never) : svc.getString(R.string.maya_contact_dont));
+        }
+        int allowAt = -1;
+        if (v.askContacts) {
+            shown.add(svc.getString(R.string.maya_contact_allow));
+            allowAt = shown.size() - 1;
         }
         CARD_SHOWN.set(true);
         MayaCards.next(ch == SendRules.Channel.CALL ? MayaCards.Action.CALL
@@ -4652,16 +4760,31 @@ final class Tools {
         String answer = first.text;
         String picked = SendRules.picked(answer);
         int i = picked == null ? -1 : shown.indexOf(picked);
-        String choice = i < 0 ? null : SendRules.options(vague).get(i);
+        if (allowAt >= 0 && i == allowAt) {
+            if (!ContactNames.tapOpensPermission(first.origin)) {
+                return svc.getString(R.string.maya_contact_allow_tap);
+            }
+            ContactNames.markAskedThisTask();
+            String draftBefore = ch == SendRules.Channel.CALL ? null : messageDraft();
+            PhoneToolActivity.run(svc, PhoneToolActivity.CONTACTS_PERMISSION, null, 120);
+            String whoNow = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
+            String draftNow = ch == SendRules.Channel.CALL ? null : messageDraft();
+            if (ContactCard.recipientMissingOrChanged(who, whoNow, draftBefore, draftNow)) {
+                return ContactCard.SCREEN_CHANGED;
+            }
+            return contactCard(ch, whoNow, task, true);
+        }
+        String choice = i < 0 || i >= SendRules.options(vague).size() ? null : SendRules.options(vague).get(i);
         if (SendRules.THIS_TIME.equals(choice)) return "";
         if (SendRules.ALWAYS.equals(choice)) { // UX-AP2: Always takes two physical taps on Maya's own cards
             if (!ApprovalRules.canConfirmAlways(first.origin)) {
                 return "Not saved and not sent: saving Always needs two taps on Maya's card (the first answer was not tapped). "
                         + "Ask the user to tap Always and then Yes, always on the screen, or to approve just this time.";
             }
+            String named = saveWho != null ? saveWho : (display != null && !display.isEmpty() ? display : who);
             String c2 = svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_always_confirm_call
                     : ch == SendRules.Channel.SMS ? R.string.maya_always_confirm_sms : ch == SendRules.Channel.WHATSAPP
-                    ? R.string.maya_always_confirm_whatsapp : R.string.maya_always_confirm_mail, who);
+                    ? R.string.maya_always_confirm_whatsapp : R.string.maya_always_confirm_mail, named);
             List<String> shown2 = new ArrayList<>();
             for (String o : ApprovalRules.confirmOptions()) {
                 shown2.add(ApprovalRules.YES_ALWAYS.equals(o) ? svc.getString(R.string.maya_always_confirm_yes)
@@ -4677,7 +4800,7 @@ final class Tools {
             ApprovalRules.AfterAlways after = ApprovalRules.afterAlways(
                     i2 < 0 ? null : ApprovalRules.confirmOptions().get(i2), first.origin, second.origin);
             if (after == ApprovalRules.AfterAlways.SAVE_AND_GO) {
-                rules.put(ch, who, SendRules.Choice.ALWAYS);
+                if (saveWho != null) rules.put(ch, saveWho, SendRules.Choice.ALWAYS);
                 return "";
             }
             if (after == ApprovalRules.AfterAlways.GO_ONCE) return "";
@@ -4689,20 +4812,17 @@ final class Tools {
                 return "Not sent: the user answered the card in their own words instead: "
                         + answer2.substring(answer2.indexOf(':') + 1).trim() + " Do what they say; if it's unclear, ask them.";
             }
-            return "BLOCKED by Maya: the user did not confirm this " + what + " to " + who + ". Nothing was sent. "
-                    + "Don't retry it; ask the user what they want.";
+            return ContactCard.blockedNotConfirmed(what, named, v.fromPhoneBook);
         }
         if (SendRules.NEVER.equals(choice)) {
-            rules.put(ch, who, SendRules.Choice.NEVER);
-            return "BLOCKED by Maya: the user said never to send a " + what + " to " + who + ". Nothing was sent. "
-                    + "Don't try another way; tell the user.";
+            if (saveWho != null) rules.put(ch, saveWho, SendRules.Choice.NEVER);
+            return ContactCard.blockedNever(what, saveWho != null ? saveWho : display, v.fromPhoneBook);
         }
         if (answer != null && answer.startsWith("ANSWER (typed")) {
             return "Not sent: the user answered the card in their own words instead: " + answer.substring(answer.indexOf(':') + 1).trim()
                     + " Do what they say; if it's unclear, ask them.";
         }
-        return "BLOCKED by Maya: the user did not approve this " + what + (vague ? "" : " to " + who) + ". Nothing was sent. "
-                + "Don't retry it; ask the user what they want.";
+        return ContactCard.blockedNotApproved(what, display != null ? display : who, v.fromPhoneBook, vague);
     }
 
     /** The calling chat's latest words from the user (its request and notes added while it works), or null. */
@@ -4722,24 +4842,21 @@ final class Tools {
         return out[0];
     }
 
-    /** (view id, text) of the screen's items, top first, for the conversation's title (SendRules.titleContact). */
+    /** Conversation title as shown. Completions come from {@link #titlePickOnScreen}. */
     private String titleOnScreen() {
-        List<String[]> pairs = new ArrayList<>();
+        SendRules.TitlePick p = titlePickOnScreen();
+        return p == null ? null : p.shown;
+    }
+
+    private SendRules.TitlePick titlePickOnScreen() {
+        List<SendRules.TitleBit> bits = new ArrayList<>();
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
             AccessibilityNodeInfo root = w.getRoot();
             if (root == null || Guard.isMaya(root)) continue;
-            collectIds(root, pairs, 0);
+            ScreenWalk.collectTitleBits(new A11yN(root), bits, 0);
         }
-        return SendRules.titleContact(pairs);
-    }
-
-    private static void collectIds(AccessibilityNodeInfo n, List<String[]> out, int depth) {
-        if (n == null || depth > 40 || out.size() > 800 || !n.isVisibleToUser()) return;
-        String id = n.getViewIdResourceName();
-        CharSequence t = n.getText();
-        if (id != null && t != null) out.add(new String[]{id, t.toString()});
-        for (int i = 0; i < n.getChildCount(); i++) collectIds(n.getChild(i), out, depth + 1);
+        return SendRules.titlePick(bits);
     }
 
     /** The addresses in the mail's To field on the screen (its text and its chips). */

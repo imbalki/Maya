@@ -332,7 +332,7 @@ final class ScreenDecision {
         final boolean shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns, deleteSigns;
         final boolean cutShort, dialog, payCoherent, priceNear, browserPage, accountDelete;
         final boolean totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown;
-        final boolean messaging, hasUnknownBox, composerDecided, composerUnreadable;
+        final boolean messaging, hasUnknownBox, composerDecided, composerUnreadable, composerUnknown;
         final String composerText;
         final Place place;
 
@@ -399,6 +399,19 @@ final class ScreenDecision {
                boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
                boolean messaging, boolean hasUnknownBox, String composerText, boolean composerDecided,
                boolean composerUnreadable) {
+            this(title, text, url, form, shopOrPayApp, readable, checkoutPage, paymentSigns, addressSigns,
+                    deleteSigns, cutShort, dialog, place, payCoherent, priceNear, browserPage, accountDelete,
+                    totalNear, composerSend, hasMessageBox, amountOnScreen, inlineDelete, placeOrderShown,
+                    messaging, hasUnknownBox, composerText, composerDecided, composerUnreadable, false);
+        }
+
+        Screen(String title, String text, String url, String form, boolean shopOrPayApp, boolean readable,
+               boolean checkoutPage, boolean paymentSigns, boolean addressSigns, boolean deleteSigns,
+               boolean cutShort, boolean dialog, Place place, boolean payCoherent, boolean priceNear,
+               boolean browserPage, boolean accountDelete, boolean totalNear, boolean composerSend,
+               boolean hasMessageBox, boolean amountOnScreen, boolean inlineDelete, boolean placeOrderShown,
+               boolean messaging, boolean hasUnknownBox, String composerText, boolean composerDecided,
+               boolean composerUnreadable, boolean composerUnknown) {
             this.title = title == null ? "" : title;
             this.text = text == null ? "" : text;
             this.url = url == null ? "" : url;
@@ -427,6 +440,7 @@ final class ScreenDecision {
             this.composerText = composerText == null ? "" : composerText;
             this.composerDecided = composerDecided;
             this.composerUnreadable = composerUnreadable;
+            this.composerUnknown = composerUnknown;
         }
     }
 
@@ -489,7 +503,7 @@ final class ScreenDecision {
     static final class Scene {
         static final Scene NONE = new Scene(false, false, false, "", false, false);
         final boolean composerSend, hasMessageBox, inlineDelete, hasAmount, hasUnknown;
-        final boolean composerDecided, composerUnreadable;
+        final boolean composerDecided, composerUnreadable, composerUnknown;
         final String containerText, composerText;
 
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText) {
@@ -509,6 +523,13 @@ final class ScreenDecision {
         Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
               boolean hasAmount, boolean hasUnknown, String composerText, boolean composerDecided,
               boolean composerUnreadable) {
+            this(composerSend, hasMessageBox, inlineDelete, containerText, hasAmount, hasUnknown,
+                    composerText, composerDecided, composerUnreadable, false);
+        }
+
+        Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
+              boolean hasAmount, boolean hasUnknown, String composerText, boolean composerDecided,
+              boolean composerUnreadable, boolean composerUnknown) {
             this.composerSend = composerSend;
             this.hasMessageBox = hasMessageBox;
             this.inlineDelete = inlineDelete;
@@ -518,6 +539,7 @@ final class ScreenDecision {
             this.composerText = composerText == null ? "" : composerText;
             this.composerDecided = composerDecided;
             this.composerUnreadable = composerUnreadable;
+            this.composerUnknown = composerUnknown;
         }
     }
 
@@ -829,7 +851,7 @@ final class ScreenDecision {
         return new Screen(title, body, url, form, shopOrPayApp, readable, checkout, pay, addr, del, cutShort, dialog,
                 place, payCoherent, priceNear, browserPage, accountDel, totalNear, composerSend, scene.hasMessageBox,
                 amountOnScreen, inlineDelete, placeOrderShown, messaging, scene.hasUnknown,
-                scene.composerText, scene.composerDecided, scene.composerUnreadable);
+                scene.composerText, scene.composerDecided, scene.composerUnreadable, scene.composerUnknown);
     }
 
     /**
@@ -976,6 +998,8 @@ final class ScreenDecision {
         boolean hasBox = false, composer = false, hasAmount = false, hasUnknown = false;
         EditBox sameRow = null, named = null;
         int sameRowN = 0, namedN = 0;
+        List<EditBox> sameRowList = new ArrayList<>();
+        List<EditBox> namedList = new ArrayList<>();
         if (edits != null) {
             String[] kinds = new String[edits.size()];
             for (int i = 0; i < edits.size(); i++) {
@@ -1003,12 +1027,18 @@ final class ScreenDecision {
                 if (c != null && isSendLike(c) && onSameRow(ctlT, ctlB, e.t, e.b) && message
                         && !hasAmount && !hasUnknown) {
                     composer = true;
-                    sameRowN++;
-                    if (sameRow == null) sameRow = e;
+                    if (!alreadyBox(sameRowList, e)) {
+                        sameRowN++;
+                        sameRowList.add(e);
+                        if (sameRow == null) sameRow = e;
+                    }
                 }
                 if (message) {
-                    namedN++;
-                    if (named == null) named = e;
+                    if (!alreadyBox(namedList, e)) {
+                        namedN++;
+                        namedList.add(e);
+                        if (named == null) named = e;
+                    }
                 }
             }
         }
@@ -1016,16 +1046,44 @@ final class ScreenDecision {
         if (hasAmount || hasUnknown) composer = false;
         EditBox picked = sameRow != null ? sameRow : named;
         boolean decided = composer || picked != null;
+        boolean composerUnknown = false;
         if (sameRowN > 1 || (sameRow == null && namedN > 1)) {
-            decided = composer;
-            if (!composer) picked = null;
+            List<EditBox> cands = sameRowN > 1 ? sameRowList : namedList;
+            EditBox filled = null;
+            int filledN = 0;
+            for (int i = 0; i < cands.size(); i++) {
+                EditBox e = cands.get(i);
+                String t = e.text == null ? "" : e.text.trim();
+                if (!t.isEmpty()) {
+                    filledN++;
+                    filled = e;
+                }
+            }
+            if (filledN == 1) {
+                picked = filled;
+                decided = true;
+                composerUnknown = false;
+            } else {
+                picked = null;
+                composerUnknown = composer;
+                decided = composer;
+            }
         }
         String composerText = picked == null || picked.text == null ? "" : picked.text.trim();
-        boolean unreadable = decided && composerText.isEmpty();
+        boolean unreadable = decided && !composerUnknown && composerText.isEmpty();
         boolean inline = containerOk && containerText != null
                 && (deleteSigns(containerText) || accountDeleteSigns(containerText));
         return new Scene(composer, hasBox, inline, containerText, hasAmount, hasUnknown,
-                composerText, decided, unreadable);
+                composerText, decided, unreadable, composerUnknown);
+    }
+
+    /** The same box collected twice (around walk, then rest walk) is one composer. */
+    private static boolean alreadyBox(List<EditBox> list, EditBox e) {
+        for (int i = 0; i < list.size(); i++) {
+            EditBox a = list.get(i);
+            if (a.l == e.l && a.t == e.t && a.r == e.r && a.b == e.b) return true;
+        }
+        return false;
     }
 
     /**
@@ -1305,14 +1363,14 @@ final class ScreenDecision {
                     s.paymentSigns, s.addressSigns, s.deleteSigns, true, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
                     s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox,
-                    s.composerText, s.composerDecided, s.composerUnreadable);
+                    s.composerText, s.composerDecided, s.composerUnreadable, s.composerUnknown);
         }
         if (!s.browserPage) {
             return new Screen(s.title, s.text, s.url, s.form, s.shopOrPayApp, s.readable, s.checkoutPage,
                     s.paymentSigns, s.addressSigns, s.deleteSigns, s.cutShort, s.dialog, s.place, s.payCoherent,
                     s.priceNear, true, s.accountDelete, s.totalNear, s.composerSend, s.hasMessageBox,
                     s.amountOnScreen, s.inlineDelete, s.placeOrderShown, s.messaging, s.hasUnknownBox,
-                    s.composerText, s.composerDecided, s.composerUnreadable);
+                    s.composerText, s.composerDecided, s.composerUnreadable, s.composerUnknown);
         }
         return s;
     }

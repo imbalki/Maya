@@ -75,13 +75,8 @@ final class SafetyNet {
         return true;
     }
 
-    /**
-     * A stored confirm never covers a later tap, send, reply or link. S8 must bind an approval to
-     * the exact action, app, receiver and text.
-     */
-    static boolean spendStoredApproval() {
-        return false;
-    }
+    // A stored confirm never covers a later tap, send, reply or link. S8 must bind an approval to
+    // the exact action, app, receiver and text.
 
     private static final String[] AD_VIDEO_HOSTS = {
             "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
@@ -109,12 +104,21 @@ final class SafetyNet {
         if (host == null || host.isEmpty()) return false;
         String h = host.toLowerCase(Locale.ROOT);
         if (h.startsWith("www.")) h = h.substring(4);
-        if (h.startsWith("adservice.google.")) return true;
+        if (googleAdServiceHost(h)) return true;
         for (int i = 0; i < AD_VIDEO_HOSTS.length; i++) {
             String n = AD_VIDEO_HOSTS[i];
             if (h.equals(n) || h.endsWith("." + n)) return true;
         }
         return false;
+    }
+
+    /**
+     * Exact adservice.google host, or a true subdomain of one, with a real Google country ending:
+     * com, two letters, co.xx or com.xx. Lookalikes such as adservice.google.evil.example are not.
+     */
+    static boolean googleAdServiceHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        return host.matches("(?:.+\\.)?adservice\\.google\\.(?:com|[a-z]{2}|co\\.[a-z]{2}|com\\.[a-z]{2})");
     }
 
     static boolean adOrVideoToken(String s) {
@@ -186,15 +190,21 @@ final class SafetyNet {
 
         final String quote;
         final String to;
-        final boolean unknown, unread, mail, search;
+        final boolean unknown, unread, mail, search, focusedIsComposer;
 
         WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search) {
+            this(quote, to, unknown, unread, mail, search, false);
+        }
+
+        WebDraft(String quote, String to, boolean unknown, boolean unread, boolean mail, boolean search,
+                 boolean focusedIsComposer) {
             this.quote = quote == null ? "" : quote;
             this.to = to == null ? "" : to;
             this.unknown = unknown;
             this.unread = unread;
             this.mail = mail;
             this.search = search;
+            this.focusedIsComposer = focusedIsComposer;
         }
 
         /** True when this is a message Maya must show a card for. */
@@ -219,6 +229,15 @@ final class SafetyNet {
             return null;
         }
 
+        /**
+         * Enter is a message only when the focused field is the composer (or one of the equal ones).
+         * Search and mail Enter stay as they were: search is never a message, mail Enter adds a line.
+         */
+        boolean enterIsMessage() {
+            if (search || mail || !countsAsTyped()) return false;
+            return focusedIsComposer;
+        }
+
         static WebDraft pick(int composerCount, String composerText, boolean focusedIsComposer,
                              boolean focusedIsSearch, String focusedText, String to,
                              String subject, String body, boolean mail) {
@@ -228,7 +247,7 @@ final class SafetyNet {
             // message even if a search box is focused.
             boolean search = focusedIsSearch && composerCount == 0 && !isMail;
             if (composerCount > 1) {
-                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, false);
+                return new WebDraft(CANNOT_TELL, rec, true, false, isMail, false, focusedIsComposer);
             }
             String text;
             if (isMail) {
@@ -241,12 +260,12 @@ final class SafetyNet {
                     text = nz(composerText);
                 }
             } else {
-                return new WebDraft("", rec, false, false, isMail, search);
+                return new WebDraft("", rec, false, false, isMail, search, focusedIsComposer);
             }
             if (text.isEmpty()) {
-                return new WebDraft(CANNOT_READ, rec, false, true, isMail, false);
+                return new WebDraft(CANNOT_READ, rec, false, true, isMail, false, focusedIsComposer);
             }
-            return new WebDraft(text, rec, false, false, isMail, false);
+            return new WebDraft(text, rec, false, false, isMail, false, focusedIsComposer);
         }
 
         static String mailText(String subject, String body) {
@@ -267,67 +286,20 @@ final class SafetyNet {
      */
     static WebDraft phoneComposer(ScreenDecision.Screen scr) {
         if (scr == null || !scr.composerDecided) return WebDraft.NONE;
+        if (scr.composerUnknown) {
+            return new WebDraft(WebDraft.CANNOT_TELL, "", true, false, false, false);
+        }
         if (scr.composerUnreadable) {
             return new WebDraft(WebDraft.CANNOT_READ, "", false, true, false, false);
         }
         return WebDraft.pick(1, scr.composerText, false, false, "", "", "", "", false);
     }
 
-    /**
-     * Whole-label generic submit/confirm/validate/apply/done (and Buddy's translations, including
-     * Hindi and Tamil). "place order" is never generic.
-     */
-    private static final Pattern GENERIC_SUBMIT = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:submit|confirm|validate|apply|done|"
-                    + "valider|confirmer|"
-                    + "bestätigen|"
-                    + "conferma|"
-                    + "confirmar|"
-                    + "bevestigen|"
-                    + "potwierdź|"
-                    + "подтвердить|"
-                    + "підтвердити|"
-                    + "onayla|"
-                    + "पुष्टि करें|"
-                    + "உறுதி|சமர்ப்பி|"
-                    + "konfirmasi|"
-                    + "確定(?:する)?|"
-                    + "확인|"
-                    + "确认|"
-                    + "تأكيد|"
-                    + "xác nhận"
-                    + ")[^\\p{L}]*$");
-
-    static boolean genericSubmit(String label) {
-        if (label == null) return false;
-        String s = label.trim();
-        if (s.isEmpty() || s.length() > 30) return false;
-        if (s.toLowerCase(Locale.ROOT).contains("place order") || s.toLowerCase(Locale.ROOT).contains("placeorder")) {
-            return false;
-        }
-        return GENERIC_SUBMIT.matcher(s).matches();
+    /** Enter is a message only when the focused field is the composer (or one of the equal ones). */
+    static boolean enterIsMessage(WebDraft web) {
+        return web != null && web.enterIsMessage();
     }
 
-    /**
-     * A generic submit is silent on a completely-read ordinary screen or page: Maya's rules already
-     * called the step ordinary, and there is no money, total, order, delete, account closing,
-     * message, public post or selling/unread place near it. Used by tap, Enter, browser click and
-     * browser Enter.
-     */
-    static boolean genericSubmitSilent(String label, ScreenDecision.Screen scr) {
-        if (!genericSubmit(label)) return false;
-        if (scr == null) return false;
-        if (scr.cutShort || !scr.readable) return false;
-        if (scr.text == null || scr.text.trim().isEmpty()) return false;
-        if (scr.place == ScreenDecision.Place.SHOP || scr.place == ScreenDecision.Place.PAYING) return false;
-        if (scr.shopOrPayApp || scr.checkoutPage || scr.paymentSigns || scr.totalNear || scr.placeOrderShown) {
-            return false;
-        }
-        if (scr.amountOnScreen || scr.priceNear || scr.payCoherent) return false;
-        if (scr.deleteSigns || scr.accountDelete || scr.inlineDelete) return false;
-        if (scr.composerSend || scr.hasMessageBox) return false;
-        return true;
-    }
 
     static boolean mayaApp(String pkg) {
         if (pkg == null) return false;

@@ -33,6 +33,11 @@
     <string name="maya_contact_card_mail">Send this email to %1$s?</string>
     <string name="maya_contact_card_unknown_call">Place this call? Maya can\'t tell who it goes to.</string>
     <string name="maya_contact_card_unknown_send">Send this? Maya can\'t tell who it goes to.</string>
+    <string name="maya_contact_looks_like">Looks like %1$s</string>
+    <string name="maya_contact_allow">Allow contacts</string>
+    <string name="maya_contact_allow_line">Allow contacts to see who this goes to.</string>
+    <string name="maya_contact_allow_tap">Please tap Allow contacts on Maya\'s card. Maya will not press it.</string>
+    <string name="maya_contacts_while_using">Choose “While using the app” so Maya can keep working.</string>
     <string name="maya_chat_card">Send this message?</string>
     <string name="maya_chat_card_to">Send this message to %1$s?</string>
     <string name="maya_contact_this_time">This time</string>

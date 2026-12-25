@@ -132,8 +132,33 @@ public class SendRulesTest {
         assertTrue(SendRules.vague("a@x.com, b@y.com"));
         assertTrue(SendRules.vague("Family group"));
         assertTrue(SendRules.vague("Big Frien\u2026"));
+        assertTrue(SendRules.vague("Broadcast list"));
+        assertTrue(SendRules.groupish("Broadcast list"));
+        assertTrue(SendRules.groupish("Team"));
         assertFalse(SendRules.vague("big friend"));
         assertFalse(SendRules.vague("rb@example.com"));
+        assertFalse(SendRules.groupish("Anna Example"));
+    }
+
+    @Test
+    public void titleFromBitsKeepsVisibleTextAndMayCompleteFromDescription() {
+        SendRules.TitlePick cut = SendRules.titlePick(java.util.Collections.singletonList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
+                        "Anna Example", null)));
+        assertEquals("Anna Exa\u2026", cut.shown);
+        assertEquals("Anna Example", cut.completed);
+        assertEquals("Anna Exa\u2026", SendRules.titleFromBits(java.util.Collections.singletonList(
+                new SendRules.TitleBit("com.whatsapp:id/conversation_contact_name", "Anna Exa\u2026",
+                        "Anna Example", null))));
+        assertEquals("Anna Example", SendRules.preferUncut("Anna Exa\u2026", "Anna Example"));
+        assertTrue(SendRules.cutShort("Anna Exa\u2026"));
+        assertFalse(SendRules.cutShort("Anna Example"));
+        assertEquals("Anna Exa", SendRules.visiblePrefix("Anna Exa\u2026"));
+        assertNull(SendRules.completeCutName("Anna", "Video call Anna"));
+        assertEquals("Anna Example", SendRules.completeCutName("Anna Exa\u2026", "Anna Example"));
+        assertNull(SendRules.completeCutName("Anna\u2026", "Anna\u2026 Business account"));
+        assertNull(SendRules.completeCutName("Anna\u2026", "Anna, Ravi"));
+        assertEquals("Anna Online", SendRules.cleanName("Anna Online"));
     }
 
     @Test
@@ -191,7 +216,43 @@ public class SendRulesTest {
     @Test
     public void ap6_numbersCompareByLastTenDigits() throws Exception {
         SendRules.Store s = new SendRules.Store(new File(tmp.getRoot(), "rules.tsv"));
-        s.put(SendRules.Channel.CALL, "+91 98765 43210", SendRules.Choice.ALWAYS);
-        assertEquals(SendRules.Choice.ALWAYS, s.get(SendRules.Channel.CALL, "098765-43210"));
+        s.put(SendRules.Channel.CALL, "+91 5550101234", SendRules.Choice.NEVER);
+        assertEquals(SendRules.Choice.NEVER, s.get(SendRules.Channel.CALL, "+44 5550101234"));
+        assertTrue(s.neverApplies(SendRules.Channel.CALL, "+44 5550101234"));
+        SendRules.Store always = new SendRules.Store(new File(tmp.getRoot(), "always.tsv"));
+        always.put(SendRules.Channel.CALL, "+91 5550101234", SendRules.Choice.ALWAYS);
+        assertEquals(SendRules.Choice.ALWAYS, always.get(SendRules.Channel.CALL, "+44 5550101234"));
+        assertFalse(always.alwaysApplies(SendRules.Channel.CALL, "+44 5550101234",
+                ContactNames.PLUS_ONLY, null));
+        assertTrue(always.alwaysApplies(SendRules.Channel.CALL, "+91 555 010 1234",
+                ContactNames.PLUS_ONLY, null));
+    }
+
+    @Test
+    public void storeChecksAllRecordsForAKeyNeverWinsAndAnyFullAlwaysMatches() throws Exception {
+        File mixed = new File(tmp.getRoot(), "mixed.tsv");
+        String key = SendRules.key("+91 5550101234");
+        String encodedKey = java.net.URLEncoder.encode(key, "UTF-8");
+        try (java.io.Writer w = new java.io.OutputStreamWriter(
+                new java.io.FileOutputStream(mixed), java.nio.charset.StandardCharsets.UTF_8)) {
+            // ALWAYS precedes NEVER with the same last-10-digit key.
+            w.write("v1\tCALL\tALWAYS\t" + encodedKey + "\t"
+                    + java.net.URLEncoder.encode("+91 5550101234", "UTF-8") + "\n");
+            w.write("v1\tCALL\tNEVER\t" + encodedKey + "\t"
+                    + java.net.URLEncoder.encode("+44 5550101234", "UTF-8") + "\n");
+            // Two ALWAYS records on SMS with the same last-10-digit key; second one matches +91.
+            w.write("v1\tSMS\tALWAYS\t" + encodedKey + "\t"
+                    + java.net.URLEncoder.encode("+44 5550101234", "UTF-8") + "\n");
+            w.write("v1\tSMS\tALWAYS\t" + encodedKey + "\t"
+                    + java.net.URLEncoder.encode("+91 5550101234", "UTF-8") + "\n");
+        }
+        SendRules.Store s = new SendRules.Store(mixed);
+        assertEquals(SendRules.Choice.NEVER, s.get(SendRules.Channel.CALL, "+91 5550101234"));
+        assertTrue(s.neverApplies(SendRules.Channel.CALL, "+91 5550101234"));
+        assertFalse(s.alwaysApplies(SendRules.Channel.CALL, "+91 5550101234", ContactNames.PLUS_ONLY, null));
+        assertEquals(SendRules.Choice.ALWAYS, s.get(SendRules.Channel.SMS, "+91 5550101234"));
+        assertTrue(s.alwaysApplies(SendRules.Channel.SMS, "+91 555 010 1234", ContactNames.PLUS_ONLY, null));
+        assertTrue(s.alwaysApplies(SendRules.Channel.SMS, "+44 555 010 1234", ContactNames.PLUS_ONLY, null));
+        assertFalse(s.alwaysApplies(SendRules.Channel.SMS, "+1 555 010 1234", ContactNames.PLUS_ONLY, null));
     }
 }

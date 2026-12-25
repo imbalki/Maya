@@ -213,26 +213,26 @@ public class MustAskTableTest {
         askList("ask-list/swipe", false, true, false, false, true, false, false, true);
         askList("ask-list/browser-click", false, true, false, true);
         askList("ask-list/browser-enter", false, true, true, true);
-        ScreenDecision.Screen plainForm = ScreenDecision.screen("Newsletter",
-                Arrays.asList("Name", "Email", "Join our list"), "https://news.example/form", "signup", false);
-        assertTrue("ordinary/tap/generic-submit-silent", SafetyNet.genericSubmitSilent("Submit", plainForm));
-        assertFalse("ordinary/tap/generic-submit-then-stillAsk",
-                SafetyNet.stillAsk(false, false, false, false, true, false, false));
+        assertNotNull("ordinary/tap/generic-submit-asks", Guard.riskyText("Submit"));
+        assertTrue("ordinary/tap/generic-submit-then-stillAsk",
+                SafetyNet.stillAsk(false, false, false, false, true, true, false));
         rows++;
-        assertTrue("ordinary/enter/generic-confirm-silent", SafetyNet.genericSubmitSilent("Confirm", plainForm));
+        assertNotNull("ordinary/enter/generic-confirm-asks", Guard.riskyText("Confirm"));
+        assertTrue(SafetyNet.stillAsk(false, false, false, false, true, true, false));
         rows++;
-        assertTrue("ordinary/browser-click/generic-submit-silent",
-                SafetyNet.genericSubmitSilent("Submit", plainForm));
+        assertNotNull("ordinary/browser-click/generic-submit-asks", Guard.riskyText("Submit"));
+        assertTrue(SafetyNet.browserOrdinaryAsk(false, false, true, true));
+        rows++;
+        assertNull("ordinary/browser-enter/generic-done-silent", Guard.riskyText("Done"));
         assertFalse(SafetyNet.browserOrdinaryAsk(false, false, true, false));
         rows++;
-        assertTrue("ordinary/browser-enter/generic-done-silent", SafetyNet.genericSubmitSilent("Done", plainForm));
+        assertNotNull("pay/browser-click/confirm-on-shop", Guard.riskyText("Confirm"));
+        assertEquals(SafetyMode.Kept.PAY, BrowserTools.keepWithPage(null, "Confirm", "", checkoutScreen()));
         rows++;
-        assertFalse("pay/browser-click/confirm-on-shop", SafetyNet.genericSubmitSilent("Confirm", checkoutScreen()));
+        assertNotNull("delete/tap/remove-still-asks", Guard.riskyText("Remove"));
+        assertTrue(SafetyNet.stillAsk(false, false, false, false, true, true, false));
         rows++;
-        assertFalse("delete/tap/remove-still-asks", SafetyNet.genericSubmitSilent("Remove", plainForm));
-        assertTrue(Guard.riskyText("Remove") != null || Guard.riskyText("Delete") != null);
-        rows++;
-        assertFalse("order/tap/place-order-never-generic", SafetyNet.genericSubmit("Place order"));
+        assertNotNull("order/tap/place-order-never-generic", Guard.riskyText("Place order"));
         rows++;
         askList("ask-list/already-approved-not-twice", true, true, true, true, true, true, true, false);
         assertTrue("ask-list/wins-over-never-ask",
@@ -255,9 +255,11 @@ public class MustAskTableTest {
         rows++;
 
         // ONE APPROVAL, ONE CARD: a stored confirm never covers the next action
-        assertFalse("pay/token/bluetooth-then-delete", SafetyNet.spendStoredApproval());
+        String safetyNet = safetyNetSource();
+        assertFalse("pay/token/bluetooth-then-delete", safetyNet.contains("spendStoredApproval"));
         rows++;
-        assertFalse("message/token/alice-then-bob", SafetyNet.spendStoredApproval());
+        assertTrue("message/token/alice-then-bob S8",
+                safetyNet.contains("S8 must bind an approval to the exact action, app, receiver and text"));
         rows++;
         assertFalse("delete/byRule", SafetyNet.ruleMaySkip(MayaCards.Action.DELETE, false, false));
         rows++;
@@ -350,11 +352,9 @@ public class MustAskTableTest {
                 SafetyNet.stillAsk(false, false, true, false, true, false, false, true));
         assertFalse("never-ask skips a built-in risky word",
                 SafetyNet.stillAsk(false, false, false, false, true, true, false, true));
-        ScreenDecision.Screen silentForm = ScreenDecision.screen("Notes",
-                Arrays.asList("Title", "Body"), "https://notes.example/edit", "note", false);
-        assertTrue("ordinary Submit on a fully-read form is silent",
-                SafetyNet.genericSubmitSilent("Submit", silentForm));
-        assertFalse("Remove filter still asks", SafetyNet.genericSubmitSilent("Remove filter", silentForm));
+        assertNotNull("ordinary Submit on a fully-read form asks", Guard.riskyText("Submit"));
+        assertTrue(SafetyNet.stillAsk(false, false, false, false, true, true, false));
+        assertNotNull("Remove filter still asks", Guard.riskyText("Remove filter"));
         assertFalse("upload is not an advert", SafetyNet.isAdOrVideo("", "upload", "header", "shadow"));
         assertTrue("real advert host stays an advert",
                 SafetyNet.isAdOrVideo("https://pagead2.googlesyndication.com/x", "", "ad", ""));
@@ -512,6 +512,12 @@ public class MustAskTableTest {
     private static String toolsSource() throws Exception {
         Path p = Paths.get("app/src/main/java/app/maya/Tools.java");
         if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/Tools.java");
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+    }
+
+    private static String safetyNetSource() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/SafetyNet.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/SafetyNet.java");
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 }

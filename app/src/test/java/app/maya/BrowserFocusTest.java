@@ -71,18 +71,36 @@ public class BrowserFocusTest {
                 body.contains("form,section,article"));
         assertTrue("around climbs to local UI, never the article",
                 body.contains("aroundRoot") || body.contains("pageLikeAround"));
-        assertTrue("a whole-page form is not the control's own area",
-                body.contains("!pageLikeAround(form)"));
+        assertTrue("the control's form is the around area, even when page-like",
+                body.contains("form !== document.body")
+                        && body.contains("form !== document.documentElement")
+                        && !body.contains("!pageLikeAround(form)"));
         assertTrue("input types are recorded", body.contains("edits"));
         assertTrue("adverts split camelCase", body.contains("([a-z])([A-Z])"));
         assertTrue("adverts split at non-letters", body.contains("[^a-z]"));
         assertTrue("payment frames are never adverts", body.contains("payCheckoutOrderTotal"));
         assertTrue("known advert hosts", body.contains("doubleclick.net"));
+        assertTrue("adservice.google uses a country-ending full match",
+                body.contains("/^(?:.+\\.)?adservice\\.google\\.(?:com|[a-z]{2}|co\\.[a-z]{2}|com\\.[a-z]{2})$/"));
+        assertFalse("adservice.google is not a prefix match",
+                body.contains("host.indexOf('adservice.google.') === 0"));
         assertTrue("whole-word ad tokens", body.contains("=== 'advertisement'"));
         assertFalse("no substring ads? on the whole src", body.contains("/ads?|doubleclick"));
         assertTrue("messageFacts names a composer count", js.contains("composerCount"));
         assertTrue("search is never a composer", js.contains("isSearchField"));
         assertTrue("mail keeps subject and body", js.contains("isSubjectField"));
+        assertTrue("mail fields come from the composer root only",
+                js.contains("if (inRoot && val) to = to ? to + ',' + val : val;"));
+        assertTrue("subject is not borrowed from another form",
+                js.contains("if (inRoot && val) subject = val;"));
+        assertTrue("body is not borrowed from another form",
+                js.contains("if (strong && inRoot && val &&"));
+        assertFalse("draft is the full normalised text",
+                js.contains("draft = clean(filled[0].val, 300)") || js.contains("draft = clean(val, 300)"));
+        assertFalse("focused text is the full normalised text",
+                js.contains("focusedText = clean(fieldValue(active), 300)"));
+        assertTrue("checkbox, number and password are never composers", js.contains("function isNeverComposer"));
+        assertTrue("named or textarea wins unnamed", js.contains("function isStrongComposer"));
         assertFalse("focused field is not the default draft",
                 js.contains("draft: (function (a)"));
     }

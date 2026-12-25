@@ -166,6 +166,17 @@ final class ApprovalRules {
                                        List<String> labels, String viewId, boolean editable,
                                        boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider,
                                        boolean onCheckout, boolean searchField, boolean composerSend) {
+        return classifyUnclassified(enter, pkg, moneyApp, channel, labels, viewId, editable,
+                besideFilledMessageBox, hasMailRecipients, isSlider, onCheckout, searchField, composerSend,
+                false, false, false, false, null, null);
+    }
+
+    static Kind classifyUnclassified(boolean enter, String pkg, boolean moneyApp, SendRules.Channel channel,
+                                       List<String> labels, String viewId, boolean editable,
+                                       boolean besideFilledMessageBox, boolean hasMailRecipients, boolean isSlider,
+                                       boolean onCheckout, boolean searchField, boolean composerSend,
+                                       boolean sharePicker, boolean clickable, boolean scrollable,
+                                       boolean inList, String className, String roleDescription) {
         if (pkg == null || pkg.trim().isEmpty()) {
             return hasSafeNavLabel(labels, viewId) ? Kind.OTHER : Kind.UNKNOWN;
         }
@@ -181,7 +192,11 @@ final class ApprovalRules {
         if (editable) return Kind.OTHER;
         if (socialApp(pkg) && matchesId(POST_ID, viewId)) return Kind.PUBLIC_POST;
         if (channel == SendRules.Channel.SMS || channel == SendRules.Channel.WHATSAPP) {
-            if (besideFilledMessageBox && isUnclearComposerButton(labels, viewId)) return Kind.SEND;
+            if (ComposerSend.isSend(channel, enter, false, false, labels, viewId,
+                    besideFilledMessageBox, sharePicker, editable, scrollable, clickable, inList,
+                    className, roleDescription)) {
+                return Kind.SEND;
+            }
             return Kind.OTHER;
         }
         if (channel == SendRules.Channel.MAIL) {
@@ -202,7 +217,7 @@ final class ApprovalRules {
             if (labelsEmpty(labels) && !matchesId(SAFE_NAV_ID, viewId)) return Kind.UNKNOWN;
             return Kind.OTHER;
         }
-        if ((besideFilledMessageBox || composerSend) && isUnclearComposerButton(labels, viewId)) {
+        if ((besideFilledMessageBox || composerSend) && isUnclearComposerButton(labels, viewId, besideFilledMessageBox)) {
             return Kind.SEND;
         }
         if (socialApp(pkg)) {
@@ -231,7 +246,50 @@ final class ApprovalRules {
         return matchesId(SAFE_NAV_ID, viewId);
     }
 
+    /**
+     * SMS/WhatsApp: a control beside a filled box is Send unless it is a known non-send composer
+     * control (emoji, attach, camera). A voice/record label or id while the box holds text is Send.
+     */
+    static boolean unclearSendBesideFilled(List<String> labels, String viewId) {
+        return isUnclearComposerButton(labels, viewId, true);
+    }
+
+    private static final java.util.regex.Pattern PICKER_NAV = java.util.regex.Pattern.compile(
+            "(?iu)^(?:"
+                    + "back|navigate up|close|cancel|search|clear|more options|"
+                    + "पीछे|वापस|ऊपर जाएं|ऊपर जाएँ|ऊपर नेविगेट करें|बंद करें|बंद|रद्द करें|रद्द|"
+                    + "खोजें|खोज|सर्च|साफ़ करें|साफ करें|हटाएं|हटाएँ|अधिक विकल्प|और विकल्प|ज़्यादा विकल्प|ज्यादा विकल्प|"
+                    + "பின்|பின்செல்|பின் செல்லவும்|பின்னோக்கி|மேலே செல்லவும்|மேலே செல்|மூடு|மூடவும்|"
+                    + "ரத்து செய்|ரத்து|ரத்துசெய்|தேடு|தேடல்|தேடவும்|அழி|அழிக்கவும்|துடை|"
+                    + "மேலும் விருப்பங்கள்|கூடுதல் விருப்பங்கள்"
+                    + ")$");
+
+    /** Share or picker in SMS/WhatsApp: a view id alone never silences; everything inside a list asks. */
+    static boolean unclearOnSharePicker(List<String> labels, String viewId) {
+        return unclearOnSharePicker(labels, viewId, false, false);
+    }
+
+    static boolean unclearOnSharePicker(List<String> labels, String viewId, boolean inList, boolean isTab) {
+        if (inList) return true;
+        if (isTab) return false;
+        if (labels == null) return true;
+        boolean sawLabel = false;
+        for (String l : labels) {
+            if (l == null) continue;
+            String t = l.trim();
+            if (t.isEmpty()) continue;
+            sawLabel = true;
+            if (!PICKER_NAV.matcher(t).matches()) return true;
+        }
+        return !sawLabel;
+    }
+
     private static boolean isUnclearComposerButton(List<String> labels, String viewId) {
+        return isUnclearComposerButton(labels, viewId, false);
+    }
+
+    private static boolean isUnclearComposerButton(List<String> labels, String viewId, boolean filledComposer) {
+        if (filledComposer && ComposerSend.voiceHolding(labels, viewId)) return true;
         if (labels != null) {
             for (String l : labels) {
                 if (l != null && SAFE_NAV_LABEL.matcher(l.trim()).matches()) return false;

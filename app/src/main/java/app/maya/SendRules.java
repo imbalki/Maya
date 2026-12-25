@@ -218,32 +218,141 @@ final class SendRules {
             "(?i)(?:^|[_/.:])(?:conversation_contact_name|contact_name|conversation_title|conversation_name|chat_title|"
                     + "chat_name|thread_title|contact_title|toolbar_title|action_bar_title|top_app_bar_title|title_view|"
                     + "name|contact_display_name|caller_name|primary_name)$");
+    /** Status nodes that must never be taken as the conversation title. */
+    private static final Pattern STATUS_ID = Pattern.compile(
+            "(?i)(?:^|[_/.:])(?:conversation_contact_status|contact_status|conversation_status|last_seen|"
+                    + "online_status|presence|status_text|tv_status|contact_online)$");
+    /** Conversation chrome (not a share-picker toolbar) that means a chat is on screen. */
+    private static final Pattern CONVERSATION_TITLE_ID = Pattern.compile(
+            "(?i)(?:^|[_/.:])(?:conversation_contact_name|conversation_title|conversation_name|chat_title|"
+                    + "chat_name|thread_title|contact_display_name|caller_name|primary_name)$");
     private static final Pattern NOT_A_NAME = Pattern.compile(
             "(?iu)^(?:online|offline|typing\u2026?|typing\\.\\.\\.|recording audio\u2026?|last seen.*|tap here for contact info|"
                     + "click here for contact info|\\d+ (?:members|participants|unread).*|chats?|messages?|calls?|status|updates|"
                     + "new message|new conversation|compose|inbox|drafts?|sent|favou?rites?|recents?|contacts?|keypad)$");
+    /** Words that mean a content description is not a name completion. */
+    private static final Pattern STATUS_WORDING = Pattern.compile(
+            "(?iu)(?:^|[\\s,])(?:online|offline|typing\u2026?|typing\\.\\.\\.|last seen|recording audio|"
+                    + "business account|tap here for contact info|click here for contact info)(?:$|[\\s,])");
+
+    /**
+     * One title node on the screen: its view id, visible text and content description.
+     * The parent row is not a source of names.
+     */
+    static final class TitleBit {
+        final String viewId, text, desc, row;
+
+        TitleBit(String viewId, String text, String desc, String row) {
+            this.viewId = viewId;
+            this.text = text;
+            this.desc = desc;
+            this.row = row;
+        }
+    }
+
+    /**
+     * The visible conversation title, and an optional completion of a cut title from that same
+     * node's content description.
+     */
+    static final class TitlePick {
+        final String shown;
+        final String completed;
+
+        TitlePick(String shown, String completed) {
+            this.shown = shown;
+            this.completed = completed;
+        }
+
+        static TitlePick shown(String shown) {
+            if (shown == null) return null;
+            String s = shown.trim();
+            return s.isEmpty() ? null : new TitlePick(s, null);
+        }
+    }
 
     /**
      * The one contact named by a conversation's title on the screen: (view id, text) pairs, top of the screen first.
      * null when none, or when the screen shows several (a list, a picker): then the card offers no Always.
      */
     static String titleContact(List<String[]> idText) {
-        Map<String, String> names = new LinkedHashMap<>();
+        if (idText == null) return null;
+        List<TitleBit> bits = new ArrayList<>();
         for (String[] it : idText) {
-            if (it == null || it.length < 2 || it[0] == null || it[1] == null) continue;
-            String raw = it[0].substring(it[0].lastIndexOf('/') + 1);
-            if (!TITLE_ID.matcher(raw).find()) continue;
-            String n = cleanName(it[1]);
-            if (n == null) continue;
-            if (!names.containsKey(normName(n))) names.put(normName(n), n);
+            if (it == null || it.length < 2) continue;
+            bits.add(new TitleBit(it[0], it[1], it.length > 2 ? it[2] : null, it.length > 3 ? it[3] : null));
         }
-        return names.size() == 1 ? names.values().iterator().next() : null;
+        TitlePick p = titlePick(bits);
+        return p == null ? null : p.shown;
+    }
+
+    /**
+     * The conversation title as shown. Whole visible text always wins; a parent row is never a name.
+     * Several different names: null (no Always).
+     */
+    static String titleFromBits(List<TitleBit> bits) {
+        TitlePick p = titlePick(bits);
+        return p == null ? null : p.shown;
+    }
+
+    /** Visible title plus an optional content-description completion of a cut name. */
+    static TitlePick titlePick(List<TitleBit> bits) {
+        if (bits == null) return null;
+        Map<String, TitleBit> names = new LinkedHashMap<>();
+        for (TitleBit it : bits) {
+            if (it == null || it.viewId == null) continue;
+            String raw = it.viewId.substring(it.viewId.lastIndexOf('/') + 1);
+            if (STATUS_ID.matcher(raw).find()) continue;
+            if (!TITLE_ID.matcher(raw).find()) continue;
+            String n = cleanName(it.text);
+            if (n == null) continue;
+            String k = normName(n);
+            if (k.isEmpty()) continue;
+            if (!names.containsKey(k)) names.put(k, it);
+        }
+        if (names.size() != 1) return null;
+        TitleBit it = names.values().iterator().next();
+        String shown = cleanName(it.text);
+        if (shown == null) return null;
+        return new TitlePick(shown, completeCutName(it.text, it.desc));
+    }
+
+    /** A chat's own title view is on screen (not a share-picker toolbar). */
+    static boolean conversationTitleOnScreen(List<TitleBit> bits) {
+        if (bits == null) return false;
+        for (TitleBit it : bits) {
+            if (it == null || it.viewId == null) continue;
+            String raw = it.viewId.substring(it.viewId.lastIndexOf('/') + 1);
+            if (STATUS_ID.matcher(raw).find()) continue;
+            if (!CONVERSATION_TITLE_ID.matcher(raw).find()) continue;
+            if (cleanName(it.text) != null) return true;
+        }
+        return false;
+    }
+
+    /**
+     * A content description of the same title node may complete a cut visible text: it is not cut
+     * itself, begins with the visible part, and has no comma, line break or status wording.
+     */
+    static String completeCutName(String visible, String desc) {
+        if (!cutShort(visible) || desc == null) return null;
+        String vis = visiblePrefix(visible);
+        if (vis.isEmpty()) return null;
+        String d = desc.replace('\u00a0', ' ').trim();
+        if (d.isEmpty() || cutShort(d)) return null;
+        if (d.indexOf(',') >= 0 || d.indexOf('\n') >= 0 || d.indexOf('\r') >= 0) return null;
+        if (STATUS_WORDING.matcher(" " + d + " ").find()) return null;
+        String cleaned = cleanName(d);
+        if (cleaned == null || cutShort(cleaned)) return null;
+        if (cleaned.startsWith(vis)) return cleaned;
+        String nv = normName(vis), nc = normName(cleaned);
+        if (!nv.isEmpty() && nc.startsWith(nv)) return cleaned;
+        return null;
     }
 
     static String cleanName(String text) {
         if (text == null) return null;
         String s = text.replaceAll("\\s+", " ").replaceAll("\\s*\\(\\d+[^)]*\\)\\s*$", "").trim();
-        if (s.isEmpty() || s.length() > 60 || NOT_A_NAME.matcher(s).matches()) return null;
+        if (s.isEmpty() || s.length() > 80 || NOT_A_NAME.matcher(s).matches()) return null;
         return s;
     }
 
@@ -273,14 +382,53 @@ final class SendRules {
     }
 
     private static final Pattern GROUPISH = Pattern.compile(
-            "(?iu)(?:^|\\s)(?:everyone|everybody|all|group|team|family|friends|contacts|people|someone|somebody|anyone)(?:$|\\s)|,|;|\\s&\\s|\\sand\\s");
+            "(?iu)(?:^|\\s)(?:everyone|everybody|all|group|team|family|friends|contacts|people|someone|somebody|anyone|"
+                    + "broadcast|broadcast list)(?:$|\\s)|,|;|\\s&\\s|\\sand\\s");
+
+    /** Several people, a group, a broadcast list: no Always. */
+    static boolean groupish(String contact) {
+        if (contact == null) return false;
+        String c = contact.trim();
+        return !c.isEmpty() && GROUPISH.matcher(c).find();
+    }
+
+    /** A name WhatsApp (or Maya's old 40-char cut) shortened with "…" or "...". */
+    static boolean cutShort(String contact) {
+        if (contact == null) return false;
+        String c = contact.trim();
+        return c.endsWith("...") || c.endsWith("\u2026");
+    }
+
+    /** The visible part of a cut name, without the trailing ellipsis. */
+    static String visiblePrefix(String contact) {
+        if (contact == null) return "";
+        String c = contact.trim();
+        if (c.endsWith("...")) c = c.substring(0, c.length() - 3);
+        else if (c.endsWith("\u2026")) c = c.substring(0, c.length() - 1);
+        return c.trim();
+    }
+
+    /**
+     * Prefer the uncut string. Maya itself must not cut a title; if one candidate is shortened
+     * and the other is whole, keep the whole one.
+     */
+    static String preferUncut(String a, String b) {
+        String ca = cleanName(a), cb = cleanName(b);
+        boolean aCut = cutShort(a), bCut = cutShort(b);
+        if (ca == null && cb == null) return null;
+        if (ca == null) return cb;
+        if (cb == null) return ca;
+        if (aCut && !bCut) return cb;
+        if (bCut && !aCut) return ca;
+        return cb.length() > ca.length() ? cb : ca;
+    }
 
     /** A recipient Maya can't hold an Always for: none, several, a group or list word, a name cut short. */
     static boolean vague(String contact) {
         if (contact == null) return true;
         String c = contact.trim();
-        if (c.isEmpty() || c.endsWith("...") || c.endsWith("\u2026")) return true;
-        return GROUPISH.matcher(c).find();
+        if (c.isEmpty() || cutShort(c)) return true;
+        return groupish(c);
     }
 
     // ------------------------------------------------------------------ names and numbers
@@ -361,12 +509,40 @@ final class SendRules {
             return out;
         }
 
-        /** The saved answer for this contact on this channel, or null. A vague recipient never has one. */
+        /** The saved answer for this contact on this channel, or null. Any Never of the key wins. */
         synchronized Choice get(Channel ch, String contact) {
             if (vague(contact)) return null;
             String k = key(contact);
-            for (Rule r : all()) if (r.channel == ch && r.key.equals(k)) return r.choice;
-            return null;
+            Choice found = null;
+            for (Rule r : all()) {
+                if (r.channel != ch || !r.key.equals(k)) continue;
+                if (r.choice == Choice.NEVER) return Choice.NEVER;
+                found = r.choice;
+            }
+            return found;
+        }
+
+        /**
+         * A saved Always for a number counts if any Always of that key matches the full
+         * international number, and no Never exists for the key. Names use the key.
+         */
+        synchronized boolean alwaysApplies(Channel ch, String contact, ContactNames.NumberNorm numbers,
+                                           String region) {
+            if (vague(contact) || neverApplies(ch, contact)) return false;
+            String k = key(contact);
+            ContactNames.NumberNorm n = numbers == null ? ContactNames.PLUS_ONLY : numbers;
+            for (Rule r : all()) {
+                if (r.channel != ch || r.choice != Choice.ALWAYS || !r.key.equals(k)) continue;
+                if (digits(contact) == null && digits(r.name) == null) return true;
+                String a = n.toE164(r.name, region);
+                String b = n.toE164(contact, region);
+                if (a != null && a.equals(b)) return true;
+            }
+            return false;
+        }
+
+        synchronized boolean neverApplies(Channel ch, String contact) {
+            return get(ch, contact) == Choice.NEVER;
         }
 
         /** Keeps an answer for this one contact and channel (a vague recipient is never kept). */

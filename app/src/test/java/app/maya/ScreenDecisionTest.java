@@ -1045,6 +1045,73 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void twoComposersOnTheSameRowCannotTellUnlessOneHasText() {
+        ScreenDecision.Control send = sendCtl();
+        ScreenDecision.EditBox left = new ScreenDecision.EditBox("hello", "message", 20, 1800, 400, 1920, true);
+        ScreenDecision.EditBox right = new ScreenDecision.EditBox("other", "message", 420, 1800, 800, 1920, true);
+        ScreenDecision.Scene both = ScreenDecision.sceneOf(send, SEND_L, SEND_T, SEND_R, SEND_B,
+                Arrays.asList(left, right), "", false, false);
+        assertTrue(both.composerSend);
+        assertTrue(both.composerDecided);
+        assertTrue(both.composerUnknown);
+        assertEquals("", both.composerText);
+        ScreenDecision.Screen bothScr = ScreenDecision.gather("Asha", new ArrayList<ScreenDecision.Snippet>(),
+                null, null, false, false, false, send, false, -1L, false, true, "org.telegram.messenger", both);
+        SafetyNet.WebDraft unknown = SafetyNet.phoneComposer(bothScr);
+        assertEquals("Maya cannot tell what will be sent.", unknown.cardSentence());
+        assertEquals("Maya cannot tell what will be sent.", unknown.boundText());
+        assertEquals("", unknown.quotedOnCard());
+        ScreenDecision.Bound judged = ScreenDecision.boundWithText(send, bothScr, "app|Send",
+                "org.telegram.messenger", "Asha", unknown.boundText(), "Asha", false, false);
+        assertEquals("Maya cannot tell what will be sent.", judged.draft);
+        ScreenDecision.Bound same = ScreenDecision.boundWithText(send, bothScr, "app|Send",
+                "org.telegram.messenger", "Asha", unknown.boundText(), "Asha", false, false);
+        assertNull(ScreenDecision.refuseIfChanged(judged, same, "changed"));
+
+        ScreenDecision.EditBox filled = new ScreenDecision.EditBox("hello", "message", 20, 1800, 400, 1920, true);
+        ScreenDecision.EditBox empty = new ScreenDecision.EditBox("", "message", 420, 1800, 800, 1920, true);
+        ScreenDecision.Scene one = ScreenDecision.sceneOf(send, SEND_L, SEND_T, SEND_R, SEND_B,
+                Arrays.asList(filled, empty), "", false, false);
+        assertFalse(one.composerUnknown);
+        assertTrue(one.composerDecided);
+        assertEquals("hello", one.composerText);
+        ScreenDecision.Screen oneScr = ScreenDecision.gather("Asha", new ArrayList<ScreenDecision.Snippet>(),
+                null, null, false, false, false, send, false, -1L, false, true, "org.telegram.messenger", one);
+        assertEquals("hello", SafetyNet.phoneComposer(oneScr).quotedOnCard());
+        assertEquals(null, SafetyNet.phoneComposer(oneScr).cardSentence());
+
+        ScreenDecision.Node row = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("hello", "id/compose_message_text", "Message", 20, 1800, 400, 1920),
+                ScreenDecision.Node.edit("other", "id/caption", "Caption", 420, 1800, 800, 1920),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen tree = ScreenDecision.fromTree("Asha", null, null, false, false, false,
+                send, row, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "org.telegram.messenger");
+        assertTrue(tree.composerUnknown);
+        assertEquals("Maya cannot tell what will be sent.", SafetyNet.phoneComposer(tree).cardSentence());
+
+        ScreenDecision.EditBox upper = new ScreenDecision.EditBox("hello", "message", 20, 400, 800, 500, true);
+        ScreenDecision.EditBox lower = new ScreenDecision.EditBox("other", "message", 20, 600, 800, 700, true);
+        ScreenDecision.Scene named = ScreenDecision.sceneOf(send, SEND_L, SEND_T, SEND_R, SEND_B,
+                Arrays.asList(upper, lower), "", false, true);
+        assertTrue(named.composerSend);
+        assertTrue(named.composerUnknown);
+        ScreenDecision.EditBox namedFilled = new ScreenDecision.EditBox("hello", "message", 20, 400, 800, 500, true);
+        ScreenDecision.EditBox namedEmpty = new ScreenDecision.EditBox("", "message", 20, 600, 800, 700, true);
+        ScreenDecision.Scene namedOne = ScreenDecision.sceneOf(send, SEND_L, SEND_T, SEND_R, SEND_B,
+                Arrays.asList(namedFilled, namedEmpty), "", false, true);
+        assertFalse(namedOne.composerUnknown);
+        assertEquals("hello", namedOne.composerText);
+
+        ScreenDecision.EditBox copy1 = new ScreenDecision.EditBox("Meet at 5", "message", 20, 1800, 880, 1920, true);
+        ScreenDecision.EditBox copy2 = new ScreenDecision.EditBox("Meet at 5", "message", 20, 1800, 880, 1920, true);
+        ScreenDecision.Scene sameBoxTwice = ScreenDecision.sceneOf(send, SEND_L, SEND_T, SEND_R, SEND_B,
+                Arrays.asList(copy1, copy2), "", false, false, true, CHAT_H);
+        assertFalse("the same box collected twice is one composer", sameBoxTwice.composerUnknown);
+        assertEquals("Meet at 5", sameBoxTwice.composerText);
+        assertTrue(sameBoxTwice.composerDecided);
+    }
+
+    @Test
     public void composerSendIsAMessageInAnyAppIncludingTheBrowser() {
         ScreenDecision.Control send = sendCtl();
         ScreenDecision.Node row = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
