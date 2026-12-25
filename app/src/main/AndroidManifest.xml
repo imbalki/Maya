@@ -213,6 +213,17 @@
         <activity
             android:name=".MayaSearchActivity"
             android:exported="false" />
+        <activity
+            android:name=".MayaPhoneToolsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaConnectedActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".MayaSkillsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".MonitorActivity"

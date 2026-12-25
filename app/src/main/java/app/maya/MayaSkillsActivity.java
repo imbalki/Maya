@@ -39,6 +39,8 @@ public class MayaSkillsActivity extends Activity {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final MayaToolsLogic.ResultSlot<JobResult> JOB_SLOT =
             new MayaToolsLogic.ResultSlot<>();
+    private static final MayaToolsLogic.DialogOpState SKILL_READ_OP =
+            new MayaToolsLogic.DialogOpState();
 
     private static final class JobResult {
         final String message;
@@ -70,6 +72,7 @@ public class MayaSkillsActivity extends Activity {
     private AlertDialog activeDialog = null;
     private TextView writeStatusView = null;
     private Button writeSaveBtn = null;
+    private TextView skillBodyView = null;
     private String feedback = "";
     private boolean feedbackError = false;
 
@@ -88,6 +91,7 @@ public class MayaSkillsActivity extends Activity {
         started = true;
         JOB_SLOT.attach(jobListener);
         loadSkills();
+        restoreSkillDialogAfterStart();
     }
 
     @Override
@@ -113,7 +117,7 @@ public class MayaSkillsActivity extends Activity {
 
     private void onJobCompleted(JobResult res) {
         if (res == null) return;
-        if (res.fromWriteDialog && res.error && started && res.dialogGen == dialogGen
+        if (res.fromWriteDialog && res.error && res.dialogGen == dialogGen
                 && activeDialog != null && writeStatusView != null && writeSaveBtn != null) {
             writeSaveBtn.setEnabled(true);
             writeStatusView.setVisibility(View.VISIBLE);
@@ -121,13 +125,15 @@ public class MayaSkillsActivity extends Activity {
             writeStatusView.setText(res.message);
             return;
         }
-        if (res.message != null && !res.message.isEmpty()) {
-            setFeedback(res.message, res.error);
-        }
+        MayaToolsLogic.BannerState next = MayaToolsLogic.BannerState.apply(
+                new MayaToolsLogic.BannerState(feedback, feedbackError),
+                res.message, res.error, res.message != null);
+        setFeedback(next.message, next.error);
         if (res.fromWriteDialog && !res.error && res.dialogGen == dialogGen && activeDialog != null) {
             dismissActiveDialog();
         }
-        if (!started || isFinishing() || isDestroyed()) return;
+        if (isFinishing() || isDestroyed()) return;
+        if (!started) return;
         if (res.reload) loadSkills();
         else render();
     }
@@ -168,6 +174,7 @@ public class MayaSkillsActivity extends Activity {
                     skills = finalList;
                 }
                 render();
+                restoreSkillDialogAfterStart();
             });
         }, "maya-skills-load").start();
     }
@@ -323,9 +330,13 @@ public class MayaSkillsActivity extends Activity {
     }
 
     private void openSkillDialog(final Skills.Skill skill) {
+        openSkillDialog(skill, true);
+    }
+
+    private void openSkillDialog(final Skills.Skill skill, boolean startRead) {
         if (JOB_SLOT.isBusy()) return;
         dismissActiveDialog();
-        final int myDialogGen = ++dialogGen;
+        dialogGen++;
         final MayaLook.Style s = MayaLook.style(this);
         final MayaToolsLogic.SkillRowSpec spec = MayaToolsLogic.skillRowSpec(
                 skill.name, skill.description, Skills.OWN,
@@ -367,8 +378,17 @@ public class MayaSkillsActivity extends Activity {
                 .setNegativeButton(getString(R.string.maya_tools_close), null)
                 .create();
         showProtectedDialog(dialog, sv);
+        skillBodyView = bodyTv;
+        if (!startRead) {
+            applySkillReadSnapshot();
+            return;
+        }
+        SKILL_READ_OP.start(MayaToolsLogic.DialogOpState.Kind.SKILL_READ, spec.name,
+                getString(R.string.maya_tools_checking));
+        applySkillReadSnapshot();
+        final String tooLargeText = getString(R.string.maya_skills_too_large);
+        final String noBodyText = getString(R.string.maya_skills_no_body);
 
-        final int runEpoch = epoch;
         new Thread(() -> {
             final File mdFile = new File(skill.dir, "SKILL.md");
             boolean tooLarge = false;
@@ -383,24 +403,14 @@ public class MayaSkillsActivity extends Activity {
             } catch (Exception ignored) {
                 raw = "";
             }
-            final boolean finalTooLarge = tooLarge;
-            final String safe = finalTooLarge
-                    ? ""
-                    : MayaToolsLogic.plainSkillText(raw, MayaToolsLogic.MAX_SKILL_BODY_CHARS);
-            runOnUiThread(() -> {
-                if (!started || runEpoch != epoch || myDialogGen != dialogGen
-                        || activeDialog != dialog || isFinishing() || isDestroyed()) return;
-                if (finalTooLarge) {
-                    bodyTv.setText(R.string.maya_skills_too_large);
-                    bodyTv.setTextColor(s.p.red);
-                } else if (safe.isEmpty()) {
-                    bodyTv.setText(R.string.maya_skills_no_body);
-                    bodyTv.setTextColor(s.p.sub);
-                } else {
-                    bodyTv.setText(safe);
-                    bodyTv.setTextColor(s.p.ink);
-                }
-            });
+            if (tooLarge) {
+                SKILL_READ_OP.fail(tooLargeText);
+            } else {
+                String safe = MayaToolsLogic.plainSkillText(raw, MayaToolsLogic.MAX_SKILL_BODY_CHARS);
+                if (safe.isEmpty()) SKILL_READ_OP.succeed(noBodyText, false);
+                else SKILL_READ_OP.succeed(safe, false);
+            }
+            MAIN.post(this::applySkillReadSnapshot);
         }, "maya-skill-read").start();
     }
 
@@ -628,6 +638,9 @@ public class MayaSkillsActivity extends Activity {
                 dialogGen++;
                 writeStatusView = null;
                 writeSaveBtn = null;
+                skillBodyView = null;
+                MayaToolsLogic.DialogOpState.Snapshot snap = SKILL_READ_OP.snapshot();
+                if (snap.isFinished()) SKILL_READ_OP.clear();
             }
         });
         MayaConnectedActivity.showDialogProtected(dialog, body, false);
@@ -637,6 +650,7 @@ public class MayaSkillsActivity extends Activity {
         dialogGen++;
         writeStatusView = null;
         writeSaveBtn = null;
+        skillBodyView = null;
         AlertDialog d = activeDialog;
         activeDialog = null;
         if (d != null) {
@@ -644,6 +658,40 @@ public class MayaSkillsActivity extends Activity {
                 d.dismiss();
             } catch (Exception ignored) {
             }
+        }
+    }
+
+    private void restoreSkillDialogAfterStart() {
+        MayaToolsLogic.DialogOpState.Snapshot snap = SKILL_READ_OP.snapshot();
+        if (snap.isIdle() || snap.kind != MayaToolsLogic.DialogOpState.Kind.SKILL_READ) return;
+        if (skillBodyView != null) {
+            applySkillReadSnapshot();
+            return;
+        }
+        Skills.Skill found = null;
+        for (Skills.Skill s : skills) {
+            if (s != null && snap.subjectId.equals(s.name)) {
+                found = s;
+                break;
+            }
+        }
+        if (found != null) openSkillDialog(found, false);
+    }
+
+    private void applySkillReadSnapshot() {
+        MayaToolsLogic.DialogOpState.Snapshot snap = SKILL_READ_OP.snapshot();
+        if (snap.isIdle() || skillBodyView == null) return;
+        skillBodyView.setText(snap.statusText);
+        try {
+            MayaLook.Style s = MayaLook.style(this);
+            if (snap.phase == MayaToolsLogic.DialogOpState.Phase.FAILURE) {
+                skillBodyView.setTextColor(s.p.red);
+            } else if (snap.phase == MayaToolsLogic.DialogOpState.Phase.SUCCESS) {
+                skillBodyView.setTextColor(s.p.ink);
+            } else {
+                skillBodyView.setTextColor(s.p.sub);
+            }
+        } catch (Exception ignored) {
         }
     }
 

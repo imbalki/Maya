@@ -50,6 +50,7 @@ public class MayaConnectedActivity extends Activity {
             new MayaToolsLogic.ServerCoordinator();
     private static final MayaToolsLogic.ResultSlot<FeedbackEvent> FEEDBACK_SLOT =
             new MayaToolsLogic.ResultSlot<>();
+    private static final MayaToolsLogic.DialogOpState DIALOG_OP = new MayaToolsLogic.DialogOpState();
 
     private static final class FeedbackEvent {
         final String message;
@@ -73,6 +74,9 @@ public class MayaConnectedActivity extends Activity {
     private int dialogGen = 0;
     private int scrollY = 0;
     private AlertDialog activeDialog = null;
+    private Button dialogPrimaryBtn = null;
+    private TextView dialogStatusView = null;
+    private LinearLayout dialogToolsHolder = null;
     private String feedback = "";
     private boolean feedbackError = false;
 
@@ -93,7 +97,9 @@ public class MayaConnectedActivity extends Activity {
         final int runEpoch = ++epoch;
         FEEDBACK_SLOT.attach(feedbackListener);
         checkWorkspaceAndGitHub(runEpoch);
+        restoreDialogAfterStart();
         render();
+        applyDialogSnapshot();
     }
 
     @Override
@@ -144,11 +150,15 @@ public class MayaConnectedActivity extends Activity {
     }
 
     private void onBackgroundFeedback(FeedbackEvent ev) {
-        if (ev != null && ev.showBanner && ev.message != null && !ev.message.isEmpty()) {
-            setFeedback(ev.message, ev.error);
+        if (ev != null) {
+            MayaToolsLogic.BannerState next = MayaToolsLogic.BannerState.apply(
+                    new MayaToolsLogic.BannerState(feedback, feedbackError),
+                    ev.message, ev.error, ev.showBanner);
+            setFeedback(next.message, next.error);
         }
-        if (!started || isFinishing() || isDestroyed()) return;
-        render();
+        applyDialogSnapshot();
+        if (isFinishing() || isDestroyed()) return;
+        if (started) render();
     }
 
     private static void postFeedback(String message, boolean error, boolean showBanner) {
@@ -279,7 +289,7 @@ public class MayaConnectedActivity extends Activity {
         boolean checking = SERVER_OPS.isTesting(server.id);
         int count = server.tools == null ? -1 : server.tools.length();
         MayaToolsLogic.ServerSubtitleSpec spec = MayaToolsLogic.serverSubtitleSpec(
-                server.url, server.on, count, checking,
+                server.url, server.on, count, checking, SERVER_OPS.isCheckFailed(server.id),
                 getString(R.string.maya_conn_server_host_hidden));
         String sub = formatServerSubtitle(spec);
 
@@ -430,6 +440,15 @@ public class MayaConnectedActivity extends Activity {
             }
 
             @Override
+            public boolean editChangesUrlOrKey(String id, Object expectedInstance, String url, String newKey) {
+                synchronized (McpServers.class) {
+                    McpServers.S s = McpServers.find(id);
+                    if (s == null || s != expectedInstance) return true;
+                    return MayaToolsLogic.editChangesUrlOrKey(s.url, url, newKey);
+                }
+            }
+
+            @Override
             public void saveToggle(String id, Object expectedInstance, boolean on) throws Exception {
                 synchronized (McpServers.class) {
                     McpServers.S s = McpServers.find(id);
@@ -505,10 +524,10 @@ public class MayaConnectedActivity extends Activity {
             }
 
             @Override
-            public void remove(String id, Object expectedInstance) {
+            public void remove(String id, Object expectedInstance) throws Exception {
                 synchronized (McpServers.class) {
                     if (McpServers.find(id) != expectedInstance) return;
-                    McpServers.remove(app, id);
+                    McpServers.removeChecked(app, id);
                 }
             }
         };
@@ -521,10 +540,9 @@ public class MayaConnectedActivity extends Activity {
         FEEDBACK_SLOT.beginWork();
         SERVER_OPS.toggle(mcpStore(app), server.id, server, on, res -> {
             if (res.status == MayaToolsLogic.ServerOpStatus.ERROR) {
-                postFeedback(app.getString(R.string.maya_conn_server_save_failed,
-                        res.error == null ? "" : res.error), true, true);
+                postFeedback(saveErrorMessage(app, res.error), true, true);
             } else {
-                postFeedback("", false, false);
+                postFeedback("", false, true);
             }
         });
     }
@@ -568,6 +586,7 @@ public class MayaConnectedActivity extends Activity {
                 getString(R.string.maya_conn_server_test), "refresh", null);
         testBtn.setEnabled(!SERVER_OPS.isTesting(server.id));
         body.addView(testBtn, matchWrap());
+        bindDialogWidgets(testBtn, status, toolsHolder);
 
         body.addView(MayaLook.secondaryButton(this, s, getString(R.string.maya_conn_server_edit),
                 v -> {
@@ -623,11 +642,11 @@ public class MayaConnectedActivity extends Activity {
             snapshotUrl = server.url;
         }
         SERVER_OPS.markTesting(server.id, true);
+        SERVER_OPS.markCheckFailed(server.id, false);
         FEEDBACK_SLOT.beginWork();
-        testBtn.setEnabled(false);
-        status.setVisibility(View.VISIBLE);
-        status.setTextColor(MayaLook.style(this).p.sub);
-        status.setText(R.string.maya_conn_server_testing);
+        DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.TEST, server.id,
+                getString(R.string.maya_conn_server_testing));
+        applyDialogSnapshot();
         render();
 
         new Thread(() -> {
@@ -646,15 +665,11 @@ public class MayaConnectedActivity extends Activity {
             if (found == null) {
                 final String err = discoverErr;
                 SERVER_OPS.markTesting(server.id, false);
-                postFeedback(app.getString(R.string.maya_conn_server_test_failed, err == null ? "" : err),
-                        true, false);
-                runOnUiThread(() -> {
-                    if (!started || myDialogGen != dialogGen || activeDialog != dialog
-                            || isFinishing() || isDestroyed()) return;
-                    testBtn.setEnabled(true);
-                    status.setTextColor(MayaLook.style(this).p.red);
-                    status.setText(getString(R.string.maya_conn_server_test_failed, err == null ? "" : err));
-                });
+                SERVER_OPS.markCheckFailed(server.id, true);
+                String failText = app.getString(R.string.maya_conn_server_test_failed, err == null ? "" : err);
+                DIALOG_OP.fail(failText);
+                postFeedback(failText, true, true);
+                MAIN.post(this::applyDialogSnapshot);
                 return;
             }
 
@@ -664,32 +679,30 @@ public class MayaConnectedActivity extends Activity {
                     list, list.length(), keyForRedact, snapshotUrl, res -> {
                         SERVER_OPS.markTesting(server.id, false);
                         if (res.succeeded()) {
-                            postFeedback("", false, false);
+                            SERVER_OPS.markCheckFailed(server.id, false);
+                            String okText = list.length() == 0
+                                    ? app.getString(R.string.maya_conn_server_test_none)
+                                    : list.length() == 1
+                                    ? app.getString(R.string.maya_conn_server_test_one)
+                                    : app.getString(R.string.maya_conn_server_test_ok, list.length());
+                            DIALOG_OP.succeed(okText, false);
+                            postFeedback("", false, true);
                         } else if (res.status == MayaToolsLogic.ServerOpStatus.ERROR) {
-                            postFeedback(app.getString(R.string.maya_conn_server_save_failed,
-                                    res.error == null ? "" : res.error), true, true);
+                            SERVER_OPS.markCheckFailed(server.id, true);
+                            String failText = saveErrorMessage(app, res.error);
+                            DIALOG_OP.fail(failText);
+                            postFeedback(failText, true, true);
                         } else {
-                            postFeedback(app.getString(R.string.maya_conn_server_stale), true, false);
+                            String stale = app.getString(R.string.maya_conn_server_stale);
+                            DIALOG_OP.fail(stale);
+                            postFeedback(stale, true, true);
                         }
                         MAIN.post(() -> {
-                            if (!started || myDialogGen != dialogGen || activeDialog != dialog
-                                    || isFinishing() || isDestroyed()) return;
-                            testBtn.setEnabled(true);
-                            MayaLook.Style s = MayaLook.style(this);
-                            if (res.succeeded()) {
-                                status.setTextColor(s.p.green);
-                                if (list.length() == 0) status.setText(R.string.maya_conn_server_test_none);
-                                else if (list.length() == 1) status.setText(R.string.maya_conn_server_test_one);
-                                else status.setText(getString(R.string.maya_conn_server_test_ok, list.length()));
-                                populateServerTools(s, toolsHolder, list);
-                            } else if (res.status == MayaToolsLogic.ServerOpStatus.ERROR) {
-                                status.setTextColor(s.p.red);
-                                status.setText(getString(R.string.maya_conn_server_save_failed,
-                                        res.error == null ? "" : res.error));
-                            } else {
-                                status.setTextColor(s.p.red);
-                                status.setText(R.string.maya_conn_server_stale);
+                            if (res.succeeded() && dialogToolsHolder != null
+                                    && myDialogGen == dialogGen && activeDialog == dialog) {
+                                populateServerTools(MayaLook.style(this), dialogToolsHolder, list);
                             }
+                            applyDialogSnapshot();
                         });
                     });
         }, "maya-mcp-test").start();
@@ -708,10 +721,9 @@ public class MayaConnectedActivity extends Activity {
                         if (res.succeeded()) {
                             postFeedback(app.getString(R.string.maya_conn_server_removed, server.id), false, true);
                         } else if (res.status == MayaToolsLogic.ServerOpStatus.ERROR) {
-                            postFeedback(app.getString(R.string.maya_conn_server_save_failed,
-                                    res.error == null ? "" : res.error), true, true);
+                            postFeedback(saveErrorMessage(app, res.error), true, true);
                         } else {
-                            postFeedback("", false, false);
+                            postFeedback("", false, true);
                         }
                     });
                 })
@@ -721,7 +733,7 @@ public class MayaConnectedActivity extends Activity {
 
     private void openEditorDialog(final McpServers.S existing) {
         dismissActiveDialog();
-        final int myDialogGen = ++dialogGen;
+        dialogGen++;
         final boolean adding = existing == null;
         MayaLook.Style s = MayaLook.style(this);
 
@@ -764,6 +776,7 @@ public class MayaConnectedActivity extends Activity {
 
         final Button saveBtn = MayaLook.mainButton(this, s, getString(R.string.maya_conn_check_and_save), null);
         body.addView(saveBtn, matchWrap());
+        bindDialogWidgets(saveBtn, status, null);
 
         sv.addView(body);
         final AlertDialog dialog = new AlertDialog.Builder(this)
@@ -797,10 +810,9 @@ public class MayaConnectedActivity extends Activity {
             final Context app = getApplicationContext();
             final int startVersion = SERVER_OPS.currentVersion(id);
             FEEDBACK_SLOT.beginWork();
-            saveBtn.setEnabled(false);
-            status.setVisibility(View.VISIBLE);
-            status.setTextColor(s.p.sub);
-            status.setText(R.string.maya_conn_server_testing);
+            DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.EDIT, id,
+                    getString(R.string.maya_conn_server_testing));
+            applyDialogSnapshot();
 
             new Thread(() -> {
                 String useKey = null;
@@ -818,15 +830,11 @@ public class MayaConnectedActivity extends Activity {
 
                 if (found == null) {
                     final String err = discoverErr;
-                    postFeedback("", false, false);
-                    MAIN.post(() -> {
-                        if (!started || myDialogGen != dialogGen || activeDialog != dialog
-                                || isFinishing() || isDestroyed()) return;
-                        saveBtn.setEnabled(true);
-                        status.setTextColor(s.p.red);
-                        status.setText(getString(R.string.maya_conn_server_test_failed,
-                                err == null ? "" : err));
-                    });
+                    String failText = app.getString(R.string.maya_conn_server_test_failed,
+                            err == null ? "" : err);
+                    DIALOG_OP.fail(failText);
+                    postFeedback("", false, true);
+                    MAIN.post(this::applyDialogSnapshot);
                     return;
                 }
 
@@ -838,33 +846,22 @@ public class MayaConnectedActivity extends Activity {
                         String msg = list.length() == 1
                                 ? app.getString(R.string.maya_conn_saved_one, id)
                                 : app.getString(R.string.maya_conn_saved, id, list.length());
+                        DIALOG_OP.succeed(msg, true);
                         postFeedback(msg, false, true);
                     } else if (res.status == MayaToolsLogic.ServerOpStatus.DROPPED_NAME_TAKEN) {
-                        postFeedback(app.getString(R.string.maya_conn_name_taken), true, true);
+                        String msg = app.getString(R.string.maya_conn_name_taken);
+                        DIALOG_OP.fail(msg);
+                        postFeedback(msg, true, true);
                     } else if (res.status == MayaToolsLogic.ServerOpStatus.DROPPED_STALE) {
-                        postFeedback(app.getString(R.string.maya_conn_server_stale), true, true);
+                        String msg = app.getString(R.string.maya_conn_server_stale);
+                        DIALOG_OP.fail(msg);
+                        postFeedback(msg, true, true);
                     } else {
-                        postFeedback(app.getString(R.string.maya_conn_server_save_failed,
-                                res.error == null ? "" : res.error), true, true);
+                        String msg = saveErrorMessage(app, res.error);
+                        DIALOG_OP.fail(msg);
+                        postFeedback(msg, true, true);
                     }
-                    MAIN.post(() -> {
-                        if (!started || myDialogGen != dialogGen || activeDialog != dialog
-                                || isFinishing() || isDestroyed()) return;
-                        saveBtn.setEnabled(true);
-                        if (res.succeeded()) {
-                            dismissActiveDialog();
-                        } else if (res.status == MayaToolsLogic.ServerOpStatus.DROPPED_NAME_TAKEN) {
-                            status.setTextColor(s.p.red);
-                            status.setText(R.string.maya_conn_name_taken);
-                        } else if (res.status == MayaToolsLogic.ServerOpStatus.DROPPED_STALE) {
-                            status.setTextColor(s.p.red);
-                            status.setText(R.string.maya_conn_server_stale);
-                        } else {
-                            status.setTextColor(s.p.red);
-                            status.setText(getString(R.string.maya_conn_server_save_failed,
-                                    res.error == null ? "" : res.error));
-                        }
-                    });
+                    MAIN.post(this::applyDialogSnapshot);
                 };
                 if (adding) {
                     SERVER_OPS.commitAdd(mcpStore(app), id, startVersion, address, list,
@@ -880,7 +877,7 @@ public class MayaConnectedActivity extends Activity {
 
     private void openImportDialog() {
         dismissActiveDialog();
-        final int myDialogGen = ++dialogGen;
+        dialogGen++;
         MayaLook.Style s = MayaLook.style(this);
 
         ScrollView sv = new ScrollView(this);
@@ -920,6 +917,7 @@ public class MayaConnectedActivity extends Activity {
 
         final Button goBtn = MayaLook.mainButton(this, s, getString(R.string.maya_conn_import_go), null);
         body.addView(goBtn, matchWrap());
+        bindDialogWidgets(goBtn, status, null);
 
         sv.addView(body);
         final AlertDialog dialog = new AlertDialog.Builder(this)
@@ -937,9 +935,11 @@ public class MayaConnectedActivity extends Activity {
             }
             final Context app = getApplicationContext();
             FEEDBACK_SLOT.beginWork();
-            goBtn.setEnabled(false);
+            DIALOG_OP.start(MayaToolsLogic.DialogOpState.Kind.IMPORT, "",
+                    getString(R.string.maya_tools_checking));
+            applyDialogSnapshot();
             SERVER_OPS.submit(() -> {
-                int[] counts = null;
+                MayaToolsLogic.ImportReport report = null;
                 List<ImportedServer> imported = new ArrayList<>();
                 Map<String, Integer> startedVersions = null;
                 boolean failed = false;
@@ -948,7 +948,7 @@ public class MayaConnectedActivity extends Activity {
                     List<String> addedIds = new ArrayList<>();
                     synchronized (McpServers.class) {
                         for (McpServers.S existing : McpServers.all()) before.add(existing.id);
-                        counts = McpServers.imported(app, json);
+                        report = McpServers.importedNamed(app, json);
                         for (McpServers.S now : McpServers.all()) {
                             if (!before.contains(now.id)) {
                                 addedIds.add(now.id);
@@ -960,39 +960,39 @@ public class MayaConnectedActivity extends Activity {
                     startedVersions = SERVER_OPS.recordImported(addedIds);
                 } catch (Exception e) {
                     // Never echo anything from the pasted text or exception message on import failure.
-                    MayaToolsLogic.importErrorMessage(e);
                     failed = true;
                 }
 
-                if (failed || counts == null) {
-                    postFeedback("", false, false);
-                    MAIN.post(() -> {
-                        if (!started || myDialogGen != dialogGen || activeDialog != dialog
-                                || isFinishing() || isDestroyed()) return;
-                        goBtn.setEnabled(true);
-                        status.setVisibility(View.VISIBLE);
-                        status.setTextColor(s.p.red);
-                        status.setText(R.string.maya_conn_import_failed);
-                    });
+                if (failed || report == null) {
+                    String failText = app.getString(MayaToolsLogic.importErrorRes(null));
+                    DIALOG_OP.fail(failText);
+                    postFeedback(failText, true, true);
+                    MAIN.post(this::applyDialogSnapshot);
                     return;
                 }
 
-                final int[] res = counts;
-                if (res[0] > 0) {
-                    postFeedback(app.getString(R.string.maya_conn_imported, res[0], res[1]), false, true);
-                    MAIN.post(() -> {
-                        if (!started || myDialogGen != dialogGen || activeDialog != dialog
-                                || isFinishing() || isDestroyed()) return;
-                        dismissActiveDialog();
-                    });
-                    discoverImportedOnQueue(app, imported, startedVersions);
+                final MayaToolsLogic.ImportReport res = report;
+                String banner;
+                boolean error;
+                if (res.restoreFailed) {
+                    banner = app.getString(R.string.maya_conn_import_restore_failed);
+                    error = true;
+                } else if (res.isPartial()) {
+                    banner = app.getString(R.string.maya_conn_import_partial,
+                            MayaToolsLogic.joinNames(res.added), MayaToolsLogic.joinNames(res.notAdded));
+                    error = true;
+                } else if (!res.added.isEmpty()) {
+                    banner = app.getString(R.string.maya_conn_imported, res.added.size(), res.skipped);
+                    error = false;
                 } else {
-                    postFeedback(app.getString(R.string.maya_conn_imported_none, res[1]), false, true);
-                    MAIN.post(() -> {
-                        if (!started || myDialogGen != dialogGen || activeDialog != dialog
-                                || isFinishing() || isDestroyed()) return;
-                        dismissActiveDialog();
-                    });
+                    banner = app.getString(R.string.maya_conn_imported_none, res.skipped);
+                    error = false;
+                }
+                DIALOG_OP.succeed(banner, true);
+                postFeedback(banner, error, true);
+                MAIN.post(this::applyDialogSnapshot);
+                if (!res.added.isEmpty()) {
+                    discoverImportedOnQueue(app, imported, startedVersions);
                 }
             });
         });
@@ -1038,7 +1038,8 @@ public class MayaConnectedActivity extends Activity {
                 }
                 if (found == null) {
                     SERVER_OPS.markTesting(id, false);
-                    postFeedback("", false, false);
+                    SERVER_OPS.markCheckFailed(id, true);
+                    postFeedback(app.getString(R.string.maya_conn_import_check_failed, id), true, true);
                     return;
                 }
                 final JSONArray tools = found;
@@ -1046,7 +1047,16 @@ public class MayaConnectedActivity extends Activity {
                 SERVER_OPS.commitTools(mcpStore(app), id, item.instance, startVersion,
                         tools, tools.length(), keyForRedact, item.url, r -> {
                             SERVER_OPS.markTesting(id, false);
-                            postFeedback("", false, false);
+                            if (r.succeeded()) {
+                                SERVER_OPS.markCheckFailed(id, false);
+                                postFeedback("", false, true);
+                            } else {
+                                SERVER_OPS.markCheckFailed(id, true);
+                                String msg = r.status == MayaToolsLogic.ServerOpStatus.ERROR
+                                        ? saveErrorMessage(app, r.error)
+                                        : app.getString(R.string.maya_conn_import_check_failed, id);
+                                postFeedback(msg, true, true);
+                            }
                         });
             }, "maya-mcp-fill").start();
         }
@@ -1154,6 +1164,7 @@ public class MayaConnectedActivity extends Activity {
             case OFF_NONE: return getString(R.string.maya_conn_server_off_no_tools, spec.host);
             case ON_UNKNOWN: return getString(R.string.maya_conn_server_on_unknown, spec.host);
             case ON_NONE: return getString(R.string.maya_conn_server_on_no_tools, spec.host);
+            case ON_CHECK_FAILED: return getString(R.string.maya_conn_server_on_check_failed, spec.host);
             case ON_ONE: return getString(R.string.maya_conn_server_on_one_tool, spec.host);
             default: return getString(R.string.maya_conn_server_on_tools, spec.host, spec.toolCount);
         }
@@ -1265,21 +1276,92 @@ public class MayaConnectedActivity extends Activity {
             if (activeDialog == dialog) {
                 activeDialog = null;
                 dialogGen++;
+                dialogPrimaryBtn = null;
+                dialogStatusView = null;
+                dialogToolsHolder = null;
+                MayaToolsLogic.DialogOpState.Snapshot snap = DIALOG_OP.snapshot();
+                if (snap.isFinished()) DIALOG_OP.clear();
             }
         });
         showDialogProtected(dialog, body, true);
+        applyDialogSnapshot();
     }
 
     private void dismissActiveDialog() {
         dialogGen++;
         AlertDialog d = activeDialog;
         activeDialog = null;
+        dialogPrimaryBtn = null;
+        dialogStatusView = null;
+        dialogToolsHolder = null;
         if (d != null) {
             try {
                 d.dismiss();
             } catch (Exception ignored) {
             }
         }
+    }
+
+    private void bindDialogWidgets(Button primary, TextView status, LinearLayout tools) {
+        dialogPrimaryBtn = primary;
+        dialogStatusView = status;
+        dialogToolsHolder = tools;
+    }
+
+    private void restoreDialogAfterStart() {
+        MayaToolsLogic.DialogOpState.Snapshot snap = DIALOG_OP.snapshot();
+        if (snap.isIdle()) return;
+        if (activeDialog != null) {
+            applyDialogSnapshot();
+            return;
+        }
+        boolean reopen = snap.isRunning()
+                || (snap.phase == MayaToolsLogic.DialogOpState.Phase.SUCCESS && !snap.dismissOnSuccess)
+                || snap.phase == MayaToolsLogic.DialogOpState.Phase.FAILURE;
+        if (!reopen) return;
+        if (snap.kind == MayaToolsLogic.DialogOpState.Kind.TEST
+                || snap.kind == MayaToolsLogic.DialogOpState.Kind.EDIT) {
+            McpServers.S s = McpServers.find(snap.subjectId);
+            if (s != null) {
+                if (snap.kind == MayaToolsLogic.DialogOpState.Kind.TEST) openServerDialog(s);
+                else openEditorDialog(s);
+            }
+        } else if (snap.kind == MayaToolsLogic.DialogOpState.Kind.IMPORT) {
+            openImportDialog();
+        }
+    }
+
+    private void applyDialogSnapshot() {
+        MayaToolsLogic.DialogOpState.Snapshot snap = DIALOG_OP.snapshot();
+        if (snap.isIdle()) return;
+        if (snap.phase == MayaToolsLogic.DialogOpState.Phase.SUCCESS && snap.dismissOnSuccess) {
+            if (activeDialog != null) dismissActiveDialog();
+            DIALOG_OP.clear();
+            return;
+        }
+        if (dialogStatusView != null) {
+            dialogStatusView.setVisibility(View.VISIBLE);
+            dialogStatusView.setText(snap.statusText);
+            try {
+                MayaLook.Style s = MayaLook.style(this);
+                if (snap.phase == MayaToolsLogic.DialogOpState.Phase.FAILURE) {
+                    dialogStatusView.setTextColor(s.p.red);
+                } else if (snap.phase == MayaToolsLogic.DialogOpState.Phase.SUCCESS) {
+                    dialogStatusView.setTextColor(s.p.green);
+                } else {
+                    dialogStatusView.setTextColor(s.p.sub);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (dialogPrimaryBtn != null) dialogPrimaryBtn.setEnabled(snap.primaryEnabled);
+    }
+
+    private static String saveErrorMessage(Context app, String error) {
+        if (error != null && error.contains("putting the previous state back also failed")) {
+            return app.getString(R.string.maya_conn_save_restore_failed);
+        }
+        return app.getString(R.string.maya_conn_server_save_failed, error == null ? "" : error);
     }
 
     private void setFeedback(String msg, boolean error) {

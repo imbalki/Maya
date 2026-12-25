@@ -68,6 +68,7 @@
     <string name="maya_conn_server_on_tools">%1$s · On · %2$d tools</string>
     <string name="maya_conn_server_on_one_tool">%1$s · On · 1 tool</string>
     <string name="maya_conn_server_on_no_tools">%1$s · On · No tools found yet</string>
+    <string name="maya_conn_server_on_check_failed">%1$s · On · Could not check its tools</string>
     <string name="maya_conn_server_on_unknown">%1$s · On · Tools not checked yet</string>
     <string name="maya_conn_server_off_tools">%1$s · Off · %2$d tools</string>
     <string name="maya_conn_server_off_one_tool">%1$s · Off · 1 tool</string>
@@ -110,6 +111,10 @@
     <string name="maya_conn_import_empty">Paste a list first.</string>
     <string name="maya_conn_imported">Added %1$d · skipped %2$d. Checking tools…</string>
     <string name="maya_conn_imported_none">Added 0 · skipped %1$d.</string>
+    <string name="maya_conn_import_partial">Added %1$s. Could not add %2$s.</string>
+    <string name="maya_conn_import_restore_failed">Could not save that list, and putting the previous servers back also failed.</string>
+    <string name="maya_conn_import_check_failed">Could not check tools for %1$s.</string>
+    <string name="maya_conn_save_restore_failed">Could not save that change, and putting the previous state back also failed.</string>
     <string name="maya_conn_server_stale">That server changed or was removed before this finished.</string>
     <string name="maya_conn_server_save_failed">Could not save that change: %1$s</string>
     <string name="maya_conn_import_failed">Could not read that list. Check that it is JSON like {\"mcpServers\": {...}}.</string>

@@ -141,7 +141,12 @@ public class MayaPhoneToolsActivity extends Activity {
 
             LinearLayout meta = MayaLook.column(this, 2);
             meta.addView(MayaLook.text(this, s, label, 17f, 700, s.p.ink), matchWrap());
-            meta.addView(progressBar(s, gc), matchWrap());
+            View bar = progressBar(s, gc);
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, MayaLook.dp(this, 8));
+            barLp.topMargin = MayaLook.dp(this, 6);
+            barLp.bottomMargin = MayaLook.dp(this, 2);
+            meta.addView(bar, barLp);
             String extraOwn = (chat != null && countChatOwn(group) > 0)
                     ? " · " + getString(R.string.maya_pt_chat_own) : "";
             meta.addView(MayaLook.secondary(this, s, countText + extraOwn), matchWrap());
@@ -276,11 +281,6 @@ public class MayaPhoneToolsActivity extends Activity {
         trackBg.setColor(s.p.chip);
         trackBg.setCornerRadius(height / 2f);
         track.setBackground(trackBg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, height);
-        lp.topMargin = MayaLook.dp(this, 6);
-        lp.bottomMargin = MayaLook.dp(this, 2);
-        track.setLayoutParams(lp);
         track.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 
         MayaToolsLogic.BarKind kind = MayaToolsLogic.barKind(counts);

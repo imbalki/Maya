@@ -1,6 +1,7 @@
 package app.maya;
 
 import java.net.URI;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -243,6 +244,9 @@ final class MayaToolsLogic {
             this.toolCount = toolCount;
         }
     }
+
+    static final String IMPORT_ERROR_FIXED =
+            "Could not read that list. Check that it is JSON like {\"mcpServers\": {...}}.";
 
     static int importErrorRes(Throwable ignoredError) {
         // Never includes anything from the pasted text or the exception message.
@@ -789,13 +793,13 @@ final class MayaToolsLogic {
     }
 
     /**
-     * Rebuild-safe delivery slot: keeps in-flight count and delivers completions that finish
-     * while no screen instance is attached as soon as the recreated screen attaches.
+     * Rebuild-safe delivery slot: keeps in-flight count and delivers every completion that
+     * finished while no screen instance is attached, in the order they arrived, as soon as
+     * the recreated screen attaches.
      */
     static final class ResultSlot<T> {
         private int inFlight = 0;
-        private T pending = null;
-        private boolean hasPending = false;
+        private final ArrayDeque<T> pending = new ArrayDeque<>();
         private Callback<T> listener = null;
 
         synchronized void beginWork() {
@@ -806,37 +810,159 @@ final class MayaToolsLogic {
             return inFlight > 0;
         }
 
-        synchronized void complete(T result) {
-            if (inFlight > 0) inFlight--;
-            Callback<T> target = listener;
-            if (target != null) {
-                target.onResult(result);
-            } else {
-                pending = result;
-                hasPending = true;
-            }
-        }
-
-        /** Attaches the current screen listener; immediately delivers any queued completion. */
-        void attach(Callback<T> newListener) {
-            boolean deliver;
-            T value;
+        void complete(T result) {
+            Callback<T> target;
             synchronized (this) {
-                listener = newListener;
-                deliver = hasPending && newListener != null;
-                value = pending;
-                if (deliver) {
-                    pending = null;
-                    hasPending = false;
+                if (inFlight > 0) inFlight--;
+                target = listener;
+                if (target == null) {
+                    pending.addLast(result);
+                    return;
                 }
             }
-            if (deliver) newListener.onResult(value);
+            target.onResult(result);
+        }
+
+        /** Attaches the current screen listener; immediately delivers any queued completions in order. */
+        void attach(Callback<T> newListener) {
+            List<T> toDeliver;
+            synchronized (this) {
+                listener = newListener;
+                toDeliver = new ArrayList<>(pending);
+                pending.clear();
+            }
+            if (newListener == null) return;
+            for (T value : toDeliver) newListener.onResult(value);
         }
 
         /** Detaches only if this listener is still the active one. */
         synchronized void detach(Callback<T> owner) {
             if (listener == owner) listener = null;
         }
+    }
+
+    /** Banner text the Connected/Skills screens show; an empty message means the banner is gone. */
+    static final class BannerState {
+        final String message;
+        final boolean error;
+
+        BannerState(String message, boolean error) {
+            this.message = message == null ? "" : message;
+            this.error = error;
+        }
+
+        boolean isEmpty() {
+            return message.isEmpty();
+        }
+
+        /**
+         * A later action with showBanner=true replaces the banner, including an empty
+         * message that clears an old error. Events with showBanner=false leave it as it is.
+         */
+        static BannerState apply(BannerState current, String message, boolean error, boolean showBanner) {
+            BannerState prev = current == null ? new BannerState("", false) : current;
+            if (!showBanner) return prev;
+            return new BannerState(message, error);
+        }
+    }
+
+    /**
+     * One small plain class holding the state of an open dialog's operation. The dialog reads
+     * this when the screen starts again after Home, another app, or a rotation, so it never
+     * stays on "Checking..." / a disabled button after the work has finished.
+     */
+    static final class DialogOpState {
+        enum Kind { NONE, TEST, EDIT, IMPORT, SKILL_READ, WRITE }
+
+        enum Phase { IDLE, RUNNING, SUCCESS, FAILURE }
+
+        private Kind kind = Kind.NONE;
+        private Phase phase = Phase.IDLE;
+        private String subjectId = "";
+        private String statusText = "";
+        private boolean error = false;
+        private boolean primaryEnabled = true;
+        private boolean dismissOnSuccess = false;
+
+        synchronized void start(Kind kind, String subjectId, String runningText) {
+            this.kind = kind == null ? Kind.NONE : kind;
+            this.phase = Phase.RUNNING;
+            this.subjectId = subjectId == null ? "" : subjectId;
+            this.statusText = runningText == null ? "" : runningText;
+            this.error = false;
+            this.primaryEnabled = false;
+            this.dismissOnSuccess = false;
+        }
+
+        synchronized void succeed(String text, boolean dismiss) {
+            this.phase = Phase.SUCCESS;
+            this.statusText = text == null ? "" : text;
+            this.error = false;
+            this.primaryEnabled = true;
+            this.dismissOnSuccess = dismiss;
+        }
+
+        synchronized void fail(String text) {
+            this.phase = Phase.FAILURE;
+            this.statusText = text == null ? "" : text;
+            this.error = true;
+            this.primaryEnabled = true;
+            this.dismissOnSuccess = false;
+        }
+
+        synchronized void clear() {
+            kind = Kind.NONE;
+            phase = Phase.IDLE;
+            subjectId = "";
+            statusText = "";
+            error = false;
+            primaryEnabled = true;
+            dismissOnSuccess = false;
+        }
+
+        synchronized Snapshot snapshot() {
+            return new Snapshot(kind, phase, subjectId, statusText, error, primaryEnabled, dismissOnSuccess);
+        }
+
+        static final class Snapshot {
+            final Kind kind;
+            final Phase phase;
+            final String subjectId;
+            final String statusText;
+            final boolean error;
+            final boolean primaryEnabled;
+            final boolean dismissOnSuccess;
+
+            Snapshot(Kind kind, Phase phase, String subjectId, String statusText,
+                     boolean error, boolean primaryEnabled, boolean dismissOnSuccess) {
+                this.kind = kind;
+                this.phase = phase;
+                this.subjectId = subjectId == null ? "" : subjectId;
+                this.statusText = statusText == null ? "" : statusText;
+                this.error = error;
+                this.primaryEnabled = primaryEnabled;
+                this.dismissOnSuccess = dismissOnSuccess;
+            }
+
+            boolean isIdle() {
+                return phase == Phase.IDLE || kind == Kind.NONE;
+            }
+
+            boolean isRunning() {
+                return phase == Phase.RUNNING;
+            }
+
+            boolean isFinished() {
+                return phase == Phase.SUCCESS || phase == Phase.FAILURE;
+            }
+        }
+    }
+
+    /** True when an edit should bump the server version: the address or the key actually changed. */
+    static boolean editChangesUrlOrKey(String oldUrl, String newUrl, String newKey) {
+        String prev = oldUrl == null ? "" : oldUrl;
+        String next = newUrl == null ? "" : newUrl;
+        return !prev.equals(next) || newKey != null;
     }
 
     // ================================================================== Skills
