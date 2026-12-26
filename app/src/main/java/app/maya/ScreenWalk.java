@@ -986,10 +986,11 @@ final class ScreenWalk {
 
     /** A long text that starts like this may be a button's, not a title. */
     private static final java.util.regex.Pattern ACTS = java.util.regex.Pattern.compile("(?iu)^[^\\p{L}]*(?:comment|post|reply|subscribe|join|"
-            + "become|buy|purchase|order|pay|donate|send|share|publish|upload|delete|remove)(?![\\p{L}\\p{M}]).*", java.util.regex.Pattern.DOTALL);
+            + "become|buy|purchase|order|pay|donate|send|share|publish|upload|delete|remove|call|repost|retweet|follow|invite|"
+            + "forward|submit|confirm|accept)(?![\\p{L}\\p{M}]).*", java.util.regex.Pattern.DOTALL);
 
     /**
-     * The long title of an item in a list (a video, a search result), which a press opens; else null. Only where the
+     * The long title of an item in a list (a video, a search result), on it or in it, which a press opens; else null. Only where the
      * finger is on that item. Not in a web page, a messaging or mail app, a dialer, a shop or a paying app, nor when it
      * tells of money or starts like a button.
      */
@@ -1001,11 +1002,26 @@ final class ScreenWalk {
         N list = item.parent();
         for (int i = 0; i < 20 && list != null && !ComposerSend.isListClass(list.className()); i++) list = list.parent();
         if (list == null) return null;
-        for (String s : new String[]{item.words(), item.desc()}) {
-            String t = s == null ? "" : s.trim();
-            if (t.length() > 60 && tellsWhat(t)) return MONEY.matcher(t).find() || ACTS.matcher(t).matches() ? null : t;
+        List<String> own = new ArrayList<>(), others = new ArrayList<>();
+        for (String s : new String[]{item.words(), item.desc()}) if (s != null && !s.trim().isEmpty()) own.add(s.trim());
+        if (own.isEmpty()) rowTexts(item, own, others, false, 0);
+        String title = null;
+        for (String t : own) {
+            if (MONEY.matcher(t).find() || ACTS.matcher(t).matches()) return null;
+            if (title == null && t.length() > 60 && tellsWhat(t) && !others.contains(t)) title = t;
         }
-        return null;
+        return title;
+    }
+
+    /** The texts shown in a row: its own, and those of other buttons and boxes in it. */
+    private static void rowTexts(N n, List<String> own, List<String> others, boolean other, int depth) {
+        for (int i = 0; depth < 8 && i < n.childCount(); i++) {
+            N c = n.child(i);
+            if (c == null || !c.visible()) continue;
+            boolean apart = other || c.clickable() || c.editable();
+            for (String s : new String[]{c.words(), c.desc()}) if (s != null && !s.trim().isEmpty()) (apart ? others : own).add(s.trim());
+            rowTexts(c, own, others, apart, depth + 1);
+        }
     }
 
     private static final java.util.regex.Pattern DIGIT_KEY = java.util.regex.Pattern.compile("\\p{Nd}|00|000|[.,\u066b]"),
@@ -1480,8 +1496,15 @@ final class ScreenWalk {
     private static boolean filledBeside(N n, int[] tap, int depth, boolean inPage) {
         if (n == null || depth > 40) return false;
         inPage = inPage || webPage(n);
-        if (n.visible() && n.editable() && SafetyNet.writtenWords(n.words(), n.desc(), n.viewId(), n.hint(), n.inputType(), n.pkg(), inPage)
-                && ApprovalRules.isBeside(n.l(), n.t(), n.r(), n.b(), tap[0], tap[1], tap[2], tap[3])) return true;
+        // (a browser's own address bar holds an address, not a message)
+        if (n.visible() && n.editable() && (inPage || !SafetyNet.addressBar(n.pkg(), n.viewId()))) {
+            String t = n.words();
+            if (t != null && t.trim().length() > 0) {
+                if (ApprovalRules.isBeside(n.l(), n.t(), n.r(), n.b(), tap[0], tap[1], tap[2], tap[3])) {
+                    return true;
+                }
+            }
+        }
         for (int i = 0; i < n.childCount(); i++) {
             if (filledBeside(n.child(i), tap, depth + 1, inPage)) return true;
         }
