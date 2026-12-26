@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The card for an app's notice about the person's data or its terms (Consent). -->
+<resources>
+    <string name="maya_consent_data">%1$s wants to use your data</string>
+    <string name="maya_consent_terms">%1$s wants you to accept its terms</string>
+    <string name="maya_consent_cookies">%1$s wants to use cookies</string>
+    <string name="maya_consent_unread">%1$s wants you to agree to something</string>
+    <string name="maya_consent_site">This website</string>
+    <string name="maya_consent_helper">The pop-up comes from %1$s, another app on this phone.</string>
+    <string name="maya_consent_says">It says %1$s.</string>
+    <string name="maya_consent_quote">It says: “%1$s”</string>
+    <string name="maya_consent_press">If you agree, Maya taps “%1$s” and allows this.</string>
+    <string name="maya_consent_press_terms">If you agree, Maya taps “%1$s” and accepts its %2$s for you.</string>
+    <string name="maya_consent_press_mentions">If you agree, Maya taps “%1$s”. The notice also speaks of its %2$s, so that may count as accepting it.</string>
+    <string name="maya_consent_tick">If you agree, Maya ticks the box.</string>
+    <string name="maya_consent_cant_read">Maya couldn\'t read what it says. Look at the screen yourself before you answer.</string>
+    <string name="maya_consent_own_words">The notice\'s own words:</string>
+    <string name="maya_consent_show_all">Show all</string>
+    <string name="maya_consent_show_less">Show less</string>
+    <string name="maya_consent_agree">Agree</string>
+    <string name="maya_consent_disagree">Don\'t agree</string>
+</resources>

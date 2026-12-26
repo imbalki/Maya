@@ -7,6 +7,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -274,7 +275,14 @@ final class BrowserTools {
         SafetyNet.ChatAsk chat = kept != null ? SafetyNet.ChatAsk.NONE
                 : SafetyNet.chatAsk(false, web.search, mail, mail, sendLike, false, typed, typed);
         ScreenDecision.Bound bound = boundOf(t, page, pageUrl, web.boundText() + t.optString("unsentMark", ""));
-        if (chat != SafetyNet.ChatAsk.NONE) {
+        // the page wants the person's data, or its terms or cookies accepted: they decide (a send, a payment, a deletion
+        // or a listed button has its own card)
+        Consent.Notice notice = kept != null || risky != null || askListed || sendLike && !unclear ? null : notice(key, ref, t, label);
+        if (notice != null) {
+            String blocked = consent(key, ref, t, label, host, notice);
+            if (blocked != null) return blocked;
+            approved = true;
+        } else if (chat != SafetyNet.ChatAsk.NONE) {
             MayaCards.Action action = chat == SafetyNet.ChatAsk.CONTACT ? MayaCards.Action.MAIL
                     : MayaCards.Action.MESSAGE;
             String card = web.cardSentence() != null ? web.cardSentence() : chatLine(to);
@@ -308,7 +316,9 @@ final class BrowserTools {
         Browser.eval(key, "__maya.armClick(" + ref + ")");
         Browser.click(key, t.getDouble("x"), t.getDouble("y"));
         Thread.sleep(500);
-        String dialog = pendingDialog(key, approved, approvedKept, bound), again = "";
+        // (agreeing to a notice says nothing about a question the page asks next)
+        boolean cleared = approved && notice == null;
+        String dialog = pendingDialog(key, cleared, approvedKept, bound), again = "";
         if (dialog == null && lostClick(key, before)) {
             // the page re-drew under the pointer (a text box losing its focus re-renders the form), so the item never
             // got the click: once more where it is now (drawn again as a new element, it's the one with the same role
@@ -323,7 +333,7 @@ final class BrowserTools {
                 Browser.eval(key, "__maya.armClick(" + ref + ")");
                 Browser.click(key, t2.getDouble("x"), t2.getDouble("y"));
                 Thread.sleep(500);
-                dialog = pendingDialog(key, approved, approvedKept, bound);
+                dialog = pendingDialog(key, cleared, approvedKept, bound);
                 again = dialog == null && lostClick(key, before)
                         ? " The tap didn't reach it, twice (the page moved under it); take a browser_screenshot to see why."
                         : " (The first tap didn't reach it, as the page moved under it, so Maya tapped once more.)";
@@ -334,6 +344,50 @@ final class BrowserTools {
         if (dialog == null) Browser.settle(key, 10_000);
         return after(key, "Tapped [" + ref + "]" + (label.isEmpty() ? "" : " “" + label + "”") + "." + again, before)
                 + (dialog == null ? "" : "\n" + dialog);
+    }
+
+    /** The notice (cookies, terms, the person's data) that a tap on this item would agree to, or null. */
+    private static Consent.Notice notice(String key, int ref, JSONObject t, String label) throws Exception {
+        List<String> labels = new ArrayList<>();
+        labels.add(label);
+        if (!t.optString("title").isEmpty()) labels.add(t.optString("title"));
+        boolean box = t.optString("role").matches("(?i)checkbox|switch|label");
+        if (!box && !Consent.mayAgree(labels)) return null; // (most taps: nothing more is read)
+        Object o = Browser.eval(key, "__maya.notice(" + ref + ")");
+        return o instanceof JSONObject ? noticeOf(labels, (JSONObject) o) : null;
+    }
+
+    /** What browser.js says stands around an item ({@code __maya.notice}), judged as on the phone. */
+    static Consent.Notice noticeOf(List<String> labels, JSONObject o) {
+        List<List<Consent.Line>> near = new ArrayList<>();
+        JSONArray levels = o.optJSONArray("near");
+        for (int i = 0; levels != null && i < levels.length(); i++) {
+            List<Consent.Line> lines = new ArrayList<>();
+            JSONArray l = levels.optJSONArray(i);
+            for (int k = 0; l != null && k < l.length(); k++) lines.add(new Consent.Line(l.optString(k), false));
+            near.add(lines);
+        }
+        return Consent.find(labels, o.isNull("tick") ? null : o.optBoolean("tick"), near, true, o.optBoolean("popup"));
+    }
+
+    /** The same for a page's own question in a dialog, which OK would agree to. */
+    static Consent.Notice dialogNotice(String msg) {
+        List<Consent.Line> lines = new ArrayList<>();
+        for (String l : msg.split("\n")) if (!l.trim().isEmpty()) lines.add(new Consent.Line(l, false));
+        return Consent.find(Collections.singletonList("OK"), null, Collections.singletonList(lines), true, true);
+    }
+
+    /** The person's yes or no to it: null when they agreed (now, or to the same one earlier in this task). */
+    private String consent(String key, int ref, JSONObject t, String label, String host, Consent.Notice notice) throws Exception {
+        String task = Consent.task(SystemClock.elapsedRealtime());
+        if (Consent.hasAgreed(task, host, notice)) return null;
+        MayaCards.next(MayaCards.Action.CONSENT);
+        String answer = svc.askConfirm(Consent.card(notice, label, host, null, svc::getString), false);
+        if (!answer.startsWith("APPROVED")) return Consent.refused(answer);
+        Consent.Notice now = notice(key, ref, t, label); // (the page may have changed while they read)
+        if (now == null || !now.sentences.equals(notice.sentences)) return PAGE_CHANGED;
+        Consent.agreed(task, host, notice);
+        return null;
     }
 
     /** No click event reached the item armed with armClick, and the tab is still on the same page. */
@@ -656,7 +710,20 @@ final class BrowserTools {
             return "The page asked “" + msg + "”: Maya cancelled it. " + answer;
         }
         boolean ok = ans.ok;
-        if (!ok && ans.ask) {
+        Consent.Notice notice = ans.kept != null ? null : dialogNotice(d.optString("message", ""));
+        if (notice != null) {
+            String task = Consent.task(SystemClock.elapsedRealtime()), site = host(key);
+            if (!Consent.hasAgreed(task, site, notice)) {
+                MayaCards.next(MayaCards.Action.CONSENT);
+                String answer = svc.askConfirm(Consent.card(notice, "OK", site, null, svc::getString), false);
+                if (!answer.startsWith("APPROVED")) {
+                    Browser.answerDialog(key, false);
+                    return "The page asked “" + msg + "”: Maya answered Cancel. " + Consent.refused(answer);
+                }
+                Consent.agreed(task, site, notice);
+            }
+            ok = true;
+        } else if (!ok && ans.ask) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
             MayaCards.next(MayaCards.ofKept(ans.kept == null ? SafetyMode.Kept.DELETE : ans.kept));
             String answer = svc.askConfirm(ask, false);

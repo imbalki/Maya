@@ -1032,11 +1032,11 @@ final class Triggers implements ChatHub.Listener {
             if (cardId != null && !cardId.isEmpty()) {
                 if (approval) {
                     if (VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, Build.VERSION.SDK_INT)) {
-                        b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_approve),
+                        b.addAction(new Notification.Action.Builder(null, c.getString(MayaCards.yes(action, R.string.card_approve)),
                                 cardAnswer(c, cardId, chat, summary, true))
                                 .setAuthenticationRequired(true).build());
                     }
-                    b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_deny),
+                    b.addAction(new Notification.Action.Builder(null, c.getString(MayaCards.no(action, R.string.card_deny)),
                             cardAnswer(c, cardId, chat, summary, false)).build());
                 }
                 if (!approval && options != null && options.size() <= 3 && Build.VERSION.SDK_INT >= 31) {

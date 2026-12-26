@@ -11,10 +11,11 @@ final class MayaCards {
     }
 
     /**
-     * message, mail, call, delete, public post, command, payment, unseen, unclear, ordinary question.
+     * message, mail, call, delete, public post, command, payment, unseen, unclear, ordinary question, agreeing to a
+     * notice ({@link Consent}).
      * Null or an unrecognised value is treated as {@link Action#UNCLEAR} (ask). Paying and unseen never Approve.
      */
-    enum Action { MESSAGE, MAIL, CALL, DELETE, PUBLIC_POST, COMMAND, PAYMENT, UNSEEN, UNCLEAR, QUESTION }
+    enum Action { MESSAGE, MAIL, CALL, DELETE, PUBLIC_POST, COMMAND, PAYMENT, UNSEEN, UNCLEAR, QUESTION, CONSENT }
 
     /** There is deliberately no silent YES here: a card always asks unless ApprovalRules already let it through. */
     enum Decision { ASK, NO }
@@ -56,6 +57,15 @@ final class MayaCards {
         if (kept == SafetyMode.Kept.PUBLIC_POST) return Action.PUBLIC_POST;
         if (kept == SafetyMode.Kept.UNSEEN) return Action.UNSEEN;
         return Action.UNCLEAR;
+    }
+
+    /** The card's yes and no in plain words where Approve and Deny don't say what they do; usual: the button's own string. */
+    static int yes(Action action, int usual) {
+        return action == Action.CONSENT ? R.string.maya_consent_agree : usual;
+    }
+
+    static int no(Action action, int usual) {
+        return action == Action.CONSENT ? R.string.maya_consent_disagree : usual;
     }
 
     /** Always is only offered for a named contact's message, mail or call. */

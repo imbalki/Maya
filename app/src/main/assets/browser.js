@@ -755,6 +755,59 @@
     };
   };
 
+  // What is written around an item, nearest first, each wider than the one before, up to the pop-up it stands in (or
+  // the page), for Consent.java. Left out: a short link or button on its own (a "Privacy policy" at the foot of a page).
+  // tick: a box this would tick (true) or untick (false); null for none.
+  B.notice = function (ref) {
+    var el = B.find(ref);
+    if (!el) return {near: [], tick: null, popup: false};
+    var MOST = 8000;
+    function around(root) {
+      var lines = [], cur = '', links = true, total = 0;
+      function flush() {
+        var t = clean(cur, 4000);
+        if (t && !(links && t.length <= 40)) { lines.push(t); total += t.length; }
+        cur = '';
+        links = true;
+      }
+      function walk(n, link) {
+        if (total > MOST) return;
+        if (n.nodeType === 3) {
+          if (n.nodeValue.trim()) { cur += n.nodeValue; if (!link) links = false; } else cur += ' ';
+          return;
+        }
+        if (n.nodeType !== 1 && n.nodeType !== 11) return;
+        if (n === el && !box) return;
+        var inline = true;
+        if (n.nodeType === 1) {
+          if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|INPUT|TEXTAREA|SELECT|SVG|IFRAME)$/i.test(n.tagName) || !shown(n)) return;
+          link = link || /^(A|BUTTON)$/.test(n.tagName) || /^(button|link)$/i.test(n.getAttribute('role') || '');
+          inline = n.tagName !== 'BR' && /^(inline|contents)$/.test(getComputedStyle(n).display);
+        }
+        if (!inline) flush();
+        for (var c = (n.shadowRoot || n).firstChild; c; c = c.nextSibling) walk(c, link);
+        if (!inline) flush();
+      }
+      walk(root, false);
+      flush();
+      return {lines: lines, total: total};
+    }
+    var control = el.tagName === 'LABEL' && el.control ? el.control : el, tick = null;
+    if (control.tagName === 'INPUT' && control.type === 'checkbox') tick = !control.checked;
+    else if (/^(checkbox|switch)$/i.test(control.getAttribute('role') || '')) tick = control.getAttribute('aria-checked') !== 'true';
+    var box = tick !== null, near = [], last = -1, popup = false;
+    for (var n = el.parentNode, i = 0; n && n !== document && i < 40; n = n.parentNode || n.host, i++) {
+      if (n.nodeType !== 1) { if (!n.host) break; continue; }
+      if (n === document.documentElement) break;
+      var a = around(n);
+      if (a.total > last && a.lines.length) { near.push(a.lines); last = a.total; }
+      if (/^(dialog|alertdialog)$/i.test(n.getAttribute('role') || '') || n.getAttribute('aria-modal') === 'true' || n.tagName === 'DIALOG'
+        || a.total <= 3000 && /^(fixed|sticky)$/.test(getComputedStyle(n).position)) { popup = true; break; }
+      if (a.total > MOST) break;
+    }
+    return {near: near, tick: tick, popup: popup};
+  };
+
   function fieldBlob(n) {
     return ((n.name || '') + ' ' + (n.id || '') + ' ' + (n.getAttribute('placeholder') || '') + ' '
       + (n.getAttribute('aria-label') || '') + ' ' + (n.getAttribute('autocomplete') || '')).toLowerCase();

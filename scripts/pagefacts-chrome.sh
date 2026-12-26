@@ -54,9 +54,13 @@ snippet = (
     "if(window.__maya)window.__maya.seq=Math.max(window.__maya.seq||0,fref);"
     "try{fe.focus();}catch(e){}"
     "fields[fid]=window.__maya.fieldRead(fref);}"
+    "var notices={};var nlist=document.querySelectorAll('[data-maya-notice]');"
+    "for(var q=0;q<nlist.length;q++){nlist[q].setAttribute('data-maya-ref',String(90+q));"
+    "if(window.__maya)window.__maya.seq=Math.max(window.__maya.seq||0,90+q);"
+    "p.hidden=true;notices[nlist[q].getAttribute('data-maya-notice')]=window.__maya.notice(90+q);p.hidden=false;}"
     "var x=document.createElement('pre');x.id='maya-targets';"
     "var rd=null;if(document.body.hasAttribute('data-maya-read')){p.hidden=true;rd=window.__maya.read();p.hidden=false;}"
-    "x.textContent=JSON.stringify({targets:targets,fields:fields,read:rd});document.body.appendChild(x);"
+    "x.textContent=JSON.stringify({targets:targets,fields:fields,notices:notices,read:rd});document.body.appendChild(x);"
     "})();</script>\n"
 )
 lower = html.lower()
@@ -107,6 +111,8 @@ except Exception:
     sys.exit(0)
 for k, v in (data.get("targets") or {}).items():
     open("%s/%s.target.%s.json" % (out_dir, name, k), "w", encoding="utf-8").write(json.dumps(v))
+for k, v in (data.get("notices") or {}).items():
+    open("%s/%s.notice.%s.json" % (out_dir, name, k), "w", encoding="utf-8").write(json.dumps(v))
 for k, v in (data.get("fields") or {}).items():
     open("%s/%s.field.%s.json" % (out_dir, name, k), "w", encoding="utf-8").write(json.dumps(v))
 PY

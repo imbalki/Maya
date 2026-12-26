@@ -4211,6 +4211,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         hr.addView(lab);
         card.addView(hr);
         TextView well = text(this, ask, 14, TEXT);
+        Ui.cardText(well, ask);
         well.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         // long texts scroll inside the card, so its buttons always stay on screen
         final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.3f);
@@ -4234,7 +4235,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (countdown[0] > 0) card.addView(countdownView(countdown), full());
         LinearLayout btns = new FitRow(this, dp(this, 8)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
-        Button deny = button(this, getString(R.string.chat_deny), false);
+        Button deny = button(this, getString(MayaCards.no(kind, R.string.chat_deny)), false);
         deny.setTextColor(ERR);
         deny.setBackground(rounded(this, ERR_SOFT, 12));
         Button change = button(this, getString(R.string.chat_change), false);
@@ -4244,7 +4245,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         btns.addView(change, cp);
         boolean offersApprove = VoiceAnswers.offersApprove(kind, VoiceAnswers.Place.CHAT);
         if (offersApprove) {
-            Button ok = button(this, getString(R.string.chat_approve), true);
+            Button ok = button(this, getString(MayaCards.yes(kind, R.string.chat_approve)), true);
             LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
             op.setMarginStart(dp(this, 10));
             btns.addView(ok, op);

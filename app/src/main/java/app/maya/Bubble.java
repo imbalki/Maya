@@ -2962,7 +2962,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** The approval being asked right now (shown inline in the chat screen too), or null. */
     String pendingConfirmText() {
-        return pendingConfirm == null ? null : confirmText.getText().toString();
+        return pendingConfirm == null ? null : shownCard != null ? shownCard.text : confirmText.getText().toString();
     }
 
     /** The answers of the question being asked right now, or null when it's an approval (or nothing). */
@@ -3293,7 +3293,8 @@ final class Bubble implements ChatHub.Listener {
         confirmOptions.setVisibility(asking ? View.VISIBLE : View.GONE);
         confirmOwn.setVisibility(asking ? View.VISIBLE : View.GONE);
         // a question only needs Skip in the bottom row
-        confirmDeny.setText(asking ? R.string.chat_skip : R.string.card_deny);
+        confirmDeny.setText(asking ? R.string.chat_skip : MayaCards.no(card.action, R.string.card_deny));
+        confirmApprove.setText(MayaCards.yes(card.action, R.string.card_approve));
         confirmDeny.setTextColor(asking ? Ui.TEXT : Ui.ERR);
         confirmDeny.setBackground(rounded(asking ? Ui.CARD : Ui.ERR_SOFT, 16, 0, 0));
         confirmChange.setVisibility(asking ? View.GONE : View.VISIBLE);
@@ -3301,7 +3302,7 @@ final class Bubble implements ChatHub.Listener {
         confirmApprove.setVisibility(offersApprove ? View.VISIBLE : View.GONE);
         if (asking) confirmRow.setPaddingRelative(0, dp(8), 0, 0);
         else confirmRow.setPaddingRelative(0, 0, 0, 0);
-        confirmText.setText(text);
+        Ui.cardText(confirmText, text);
         confirmCard.setVisibility(View.VISIBLE);
         refreshStatus();
         vibrate(60);
@@ -3338,10 +3339,12 @@ final class Bubble implements ChatHub.Listener {
             }, 500);
             return;
         }
-        String said = card.options == null ? svc.getString(R.string.voice_card_approval, card.text)
+        boolean consent = card.action == MayaCards.Action.CONSENT; // (answered by a tap only)
+        String said = consent ? Consent.spoken(card.text, svc.getString(R.string.maya_consent_own_words)) + " " + svc.getString(R.string.maya_please_tap)
+                : card.options == null ? svc.getString(R.string.voice_card_approval, card.text)
                 : svc.getString(R.string.voice_card_question, card.text, android.text.TextUtils.join(", ", card.options));
         final boolean answer = Prefs.voiceCards(svc);
-        if (answer && card.options == null) said += " " + svc.getString(R.string.voice_card_hint);
+        if (answer && card.options == null && !consent) said += " " + svc.getString(R.string.voice_card_hint);
         Voice.speak(svc, said);
         if (!answer) return;
         final ConfirmCallback cb = card.cb;
@@ -3615,7 +3618,7 @@ final class Bubble implements ChatHub.Listener {
         cardOnly(false);
         if (cardChat != null && !"opencode".equals(cardChat.backend)) {
             hub.note(cardChat, Kind.STEP, asking ? svc.getString(R.string.card_note_skipped)
-                    : approved ? svc.getString(R.string.card_note_approved, confirmText.getText().toString().trim())
+                    : approved ? svc.getString(R.string.card_note_approved, Consent.spoken(card.text, svc.getString(R.string.maya_consent_own_words)).trim())
                     : svc.getString(R.string.card_note_denied));
         }
         cb.onAnswer(new CardAnswer.Answer(approved, null, origin));

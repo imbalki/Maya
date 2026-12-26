@@ -2465,4 +2465,26 @@ final class Ui {
         wrap.addView(bar, full());
         return wrap;
     }
+
+    /** A card's text. A long notice in it (Consent) is cut short; a tap shows all of it, and cuts it again. */
+    static void cardText(TextView v, String text) {
+        Context c = v.getContext();
+        String less = Consent.shorter(text, c.getString(R.string.maya_consent_own_words));
+        v.setText(text);
+        v.setOnClickListener(null);
+        v.setClickable(false);
+        if (less == null) return;
+        boolean[] all = {true};
+        View.OnClickListener turn = x -> {
+            all[0] = !all[0];
+            android.text.SpannableStringBuilder s = new android.text.SpannableStringBuilder(all[0] ? text : less).append("\n");
+            int from = s.length();
+            s.append(c.getString(all[0] ? R.string.maya_consent_show_less : R.string.maya_consent_show_all));
+            s.setSpan(new android.text.style.ForegroundColorSpan(ACCENT_TEXT), from, s.length(), 0);
+            s.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), from, s.length(), 0);
+            v.setText(s);
+        };
+        turn.onClick(v);
+        v.setOnClickListener(turn);
+    }
 }

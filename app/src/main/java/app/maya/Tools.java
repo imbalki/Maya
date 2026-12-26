@@ -4707,6 +4707,11 @@ final class Tools {
                 return r == null ? "" : r;
             }
         }
+        // An app that wants the person's data, or its terms accepted: they decide, on a card that says what it asks. On a
+        // screen that takes money the payment card comes first (below).
+        final Consent.Notice notice = enter || writing || SafetyNet.mayaApp(pkg) ? null : consentNotice(target, hit, labels);
+        final boolean payFirst = notice != null && ScreenDecision.canCommit(ctl) && (Guard.moneyApp(svc, pkg) || checkoutContext(target, hit));
+        if (notice != null && !payFirst) return consentCard(notice, target, hit, labels, pkg);
         // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
         // A button with no name may send or post what is written on the screen, wherever the button is
         boolean nameless = !enter && !SafetyNet.mayaApp(pkg) && namelessMaySend(target, hit);
@@ -4728,6 +4733,7 @@ final class Tools {
                 title == null ? labels : Collections.singletonList(title), viewId,
                 target.isEditable(), besideFilled && !keeps, hasMailTo, slider, checkout, lookingUp, filled && typedComposer && !keeps,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
+        if (notice != null && kind != ApprovalRules.Kind.UNKNOWN) return consentCard(notice, target, hit, labels, pkg);
         if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, pressDraft(scr, target, hit, labels, enter));
         if (vague && kind == ApprovalRules.Kind.OTHER) {
             String label = Guard.ownLabel(target);
@@ -5080,6 +5086,87 @@ final class Tools {
             judged = now;
         }
         return false;
+    }
+
+    /** The notice about the person's data or an app's terms that this press would agree to, or null. */
+    private static Consent.Notice consentNotice(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, List<String> labels) {
+        AccessibilityNodeInfo pressed = hit != null ? hit : target;
+        if (Consent.androidAsks(str(pressed.getPackageName()))) return null;
+        AccessibilityNodeInfo button = clickableAncestor(pressed, false);
+        AccessibilityNodeInfo box = boxToTick(button != null ? button : pressed, 0);
+        Boolean tick = box == null ? null : !box.isChecked();
+        if (tick == null ? !Consent.mayAgree(labels) : !tick) return null; // (most presses: nothing more is read)
+        List<String> words = labels;
+        if (tick != null) { // (labels leaves out long words: a box's are often a whole sentence)
+            words = new ArrayList<>();
+            for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{button != null ? button : pressed, box}) {
+                for (CharSequence s : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+                    if (s != null && s.length() > 0 && !words.contains(s.toString())) words.add(s.toString());
+                }
+            }
+            if (button != null) boxWords(button, words, 0);
+        }
+        A11yN at = new A11yN(pressed);
+        return Consent.find(words, tick, Consent.around(at), ScreenWalk.webViewClass(at), false);
+    }
+
+    /** The box or switch this press would tick: the thing itself, or one in its row. Null for none (a choice of one is none). */
+    private static AccessibilityNodeInfo boxToTick(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 3) return null;
+        if (n.isCheckable() && !String.valueOf(n.getClassName()).endsWith("RadioButton")) return n;
+        for (int i = 0; i < Math.min(n.getChildCount(), 8); i++) {
+            AccessibilityNodeInfo b = boxToTick(n.getChild(i), depth + 1);
+            if (b != null) return b;
+        }
+        return null;
+    }
+
+    private static void boxWords(AccessibilityNodeInfo n, List<String> out, int depth) {
+        for (int i = 0; depth < 4 && i < Math.min(n.getChildCount(), 8); i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c == null || !c.isVisibleToUser() || c.isEditable()) continue;
+            if (c.getText() != null && c.getText().length() > 0 && !out.contains(c.getText().toString())) out.add(c.getText().toString());
+            boxWords(c, out, depth + 1);
+        }
+    }
+
+    /** The person's yes or no to such a notice: "" when they agreed (now, or to the same one earlier in this task). */
+    private String consentCard(Consent.Notice notice, AccessibilityNodeInfo target, AccessibilityNodeInfo hit, List<String> labels,
+                               String pkg) throws InterruptedException {
+        String task = Consent.task(android.os.SystemClock.elapsedRealtime());
+        if (Consent.hasAgreed(task, pkg, notice)) return "";
+        String label = Guard.ownLabel(target);
+        if (label == null) label = labels.isEmpty() ? "" : labels.get(0);
+        String seen = appBehind(target), from = appLabel(pkg);
+        boolean site = notice.web && seen == null && Guard.browser(svc, pkg); // (a site in a browser, not the browser itself)
+        String card = Consent.card(notice, label, site ? null : seen == null ? from : appLabel(seen), seen == null ? null : from, svc::getString);
+        MayaCards.next(MayaCards.Action.CONSENT);
+        CARD_SHOWN.set(true);
+        String answer = ask(card, false, "Agree to a notice");
+        if (!answer.startsWith("APPROVED")) return Consent.refused(answer);
+        // (another notice may have taken its place while they read)
+        Consent.Notice now = target.refresh() && (hit == null || hit == target || hit.refresh()) ? consentNotice(target, hit, labels) : null;
+        if (now == null || !now.sentences.equals(notice.sentences)) return SCREEN_CHANGED_TAP;
+        Consent.agreed(task, pkg, notice);
+        return "";
+    }
+
+    /** The app the person is in when this is another app's pop-up over it; null when it is that app's own screen. */
+    private String appBehind(AccessibilityNodeInfo n) {
+        String pkg = str(n.getPackageName()), most = null;
+        long own = 0, area = 0;
+        Rect r = new Rect();
+        for (AccessibilityWindowInfo w : windows()) {
+            w.getBoundsInScreen(r);
+            long size = (long) r.width() * r.height();
+            if (w.getId() == n.getWindowId()) own = size;
+            AccessibilityNodeInfo root = w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION ? w.getRoot() : null;
+            String p = root == null ? null : str(root.getPackageName());
+            if (p == null || p.equals(pkg) || Guard.isMaya(root) || size <= area) continue;
+            area = size;
+            most = p;
+        }
+        return area > own ? most : null;
     }
 
     /** Nothing says what this press does, and there are words on the screen that it could send or post. */

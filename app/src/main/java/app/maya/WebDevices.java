@@ -992,6 +992,8 @@ final class WebDevices {
                         .put("remaining", Math.max(0L, timer[0] - android.os.SystemClock.elapsedRealtime()))
                         .put("duration", timer[1])
                         .put("options", opts == null ? JSONObject.NULL : new JSONArray(opts))
+                        .put("yes", c.getString(MayaCards.yes(bubble.pendingAction(), R.string.chat_approve)))
+                        .put("no", c.getString(MayaCards.no(bubble.pendingAction(), R.string.chat_deny)))
                         .put("approve", VoiceAnswers.offersApprove(bubble.pendingAction(), VoiceAnswers.Place.WEB)));
             }
             return o;
