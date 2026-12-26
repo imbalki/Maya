@@ -927,15 +927,11 @@ final class Bubble implements ChatHub.Listener {
         }
     }
 
-    /** The live button: talk with this chat's Codex out loud (see CodexLive). */
+    /** The live button: talk with this chat out loud, on its own screen (the microphone needs a visible screen). */
     private void startLive() {
-        if (LiveFixActivity.open(svc, sessions.current)) { // something is missing: an activity asks for it
-            collapse();
-            return;
-        }
-        String err = CodexLive.start(svc, sessions.current);
+        String err = CodexLive.openAndStart(svc, sessions.current);
         if (err != null) toast(err);
-        paintLive();
+        else collapse();
     }
 
     private void showVoiceBar(boolean on) {
@@ -1945,8 +1941,8 @@ final class Bubble implements ChatHub.Listener {
     /** Maya as the phone's assistant (AssistActivity): listen now, or show what's waiting or running. */
     void assist() {
         if (locked) { // no chat opens over the lock screen, whoever holds the phone: a card is its notification there,
-            if (pendingConfirm != null) noticeWaitingCard(); // live voice goes on without the panel, else it listens
-            else if (CodexLive.on()) return;                 // beside the bubble
+            if (pendingConfirm != null) noticeWaitingCard(); // live voice waits for the unlock (goLive says so), else it
+            else if (CodexLive.on()) return;                 // listens beside the bubble
             else if ("live".equals(Prefs.assistMode(svc)) && liveReady()) goLive();
             else if (!talkListening) talk(true);
             return;
@@ -1968,9 +1964,14 @@ final class Bubble implements ChatHub.Listener {
     /**
      * Live voice from the hold menu or the assistant, with its agent (Settings → Voice → Live voice uses), not
      * whichever chat was last open (maybe another agent, or a slow local model): its latest chat when the user chose
-     * to continue, otherwise a new one. Its bar shows.
+     * to continue, otherwise a new one. The chat opens, with its bar.
      */
     private void goLive() {
+        String cannot = CodexLive.cannotStart(svc);
+        if (cannot != null) { // (before a new chat is made for it)
+            toast(cannot);
+            return;
+        }
         String agent = Prefs.liveAgent(svc);
         if (agent.isEmpty()) agent = Prefs.backend(svc);
         Sessions.Session last = null;
@@ -1984,7 +1985,6 @@ final class Bubble implements ChatHub.Listener {
         }
         if (last != null) hub.select(last);
         else hub.create(agent); // and selected
-        if (!locked) expand(); // (not over the lock screen)
         startLive();
     }
 

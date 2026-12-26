@@ -228,6 +228,7 @@ final class PhoneTools {
     private boolean start(Intent i) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (i.resolveActivity(svc.getPackageManager()) == null) return false;
+        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         svc.runOnMain(() -> svc.startActivity(i));
         return true;
     }
@@ -287,6 +288,7 @@ final class PhoneTools {
         if (!text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
         Intent chooser = Intent.createChooser(send, a.optString("title", null));
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         svc.runOnMain(() -> svc.startActivity(chooser));
         return "The share sheet is open: the user picks the app. Nothing has been sent; if they asked you to send it "
                 + "somewhere, the approval rules still apply in that app.";

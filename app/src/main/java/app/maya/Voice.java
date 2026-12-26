@@ -819,7 +819,7 @@ final class Voice {
     private static boolean interrupted;
 
     static void interruptListening() {
-        if (liveRun) return; // (it goes on when a chat or the panel is left)
+        if (liveRun) return; // (CodexLive stops it when its chat is left)
         interrupted = true;
         finishListening();
     }
@@ -916,6 +916,10 @@ final class Voice {
             ends.post(() -> speak(app, text));
             return;
         }
+        if (LiveTalk.on()) { // (Read aloud during live voice: in its turn, never over the microphone)
+            LiveTalk.say(text);
+            return;
+        }
         // never over the user's voice (issue #149): the microphone would hear it, and the user is talking. What comes
         // while Maya listens isn't read (it's in the chat); listening itself stops what was being read (see listen)
         if (listening() || liveRun) return;
@@ -946,11 +950,91 @@ final class Voice {
         phoneSpeak(c, clean);
     }
 
-    /** Reads this with the phone's own voice whatever the speech settings say: live voice without an account (LiveTalk). */
-    static void speakPhone(Context c, String text) {
+    /** How a reading goes: it's audible; it has finished or was stopped (ok), or it failed. Main thread, each once. */
+    interface Spoken {
+        void started();
+
+        void finished(boolean ok);
+    }
+
+    /** Who hears about the reading under way (live voice), or null; its parts' ids begin with spokenId. */
+    private static Spoken spokenTo;
+    private static String spokenId, spokenLast;
+
+    /**
+     * Reads this with the phone's own voice whatever the speech settings say: live voice without an account
+     * (LiveTalk). Main thread.
+     */
+    static void speakPhone(Context c, String text, Spoken to) {
         lastSaid = text;
         String clean = spoken(c, text);
-        if (!clean.isEmpty()) phoneSpeak(c, clean);
+        if (clean.isEmpty()) {
+            to.finished(true);
+            return;
+        }
+        spokenTo = to;
+        spokenId = spokenLast = null;
+        phoneSpeak(c, clean);
+    }
+
+    private static void spokenEnded(boolean ok) {
+        Spoken to = spokenTo;
+        spokenTo = null;
+        spokenId = spokenLast = null;
+        if (to != null) to.finished(ok);
+    }
+
+    /** The engine's own word on each part (its last part's end is after the sound; isSpeaking can be early). */
+    private static final android.speech.tts.UtteranceProgressListener progress = new android.speech.tts.UtteranceProgressListener() {
+        private void on(String id, Runnable r) {
+            ends.post(() -> {
+                if (id != null && spokenTo != null && spokenId != null && id.startsWith(spokenId)) r.run();
+            });
+        }
+
+        @Override
+        public void onStart(String id) {
+            on(id, () -> spokenTo.started());
+        }
+
+        @Override
+        public void onDone(String id) {
+            on(id, () -> {
+                if (id.equals(spokenLast)) spokenEnded(true);
+            });
+        }
+
+        @Override
+        public void onStop(String id, boolean interrupted) { // (something else stopped it)
+            on(id, () -> spokenEnded(true));
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public void onError(String id) {
+            on(id, () -> spokenEnded(false));
+        }
+
+        @Override
+        public void onError(String id, int error) {
+            on(id, () -> spokenEnded(false));
+        }
+    };
+
+    /** The phone's voice hangs or failed: let go, so the next reading starts it anew. Main thread. */
+    static void dropPhoneVoice() {
+        stopSpeaking();
+        ttsGen++;
+        TextToSpeech old = tts;
+        tts = null;
+        ttsReady = false;
+        boundEngine = null;
+        if (old != null) {
+            try {
+                old.shutdown();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     /** The reply as it's read out: without markup, code and web addresses. */
@@ -1014,6 +1098,7 @@ final class Voice {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
             } catch (Exception ignored) {
             }
+            tts.setOnUtteranceProgressListener(progress);
             String text = pending;
             pending = null;
             if (text != null) say(text);
@@ -1021,7 +1106,12 @@ final class Voice {
         }
         String text = pending;
         pending = null;
-        if (!pinned) return; // (the phone's own default failed too: nothing more to try)
+        if (!pinned) { // (the phone's own default failed too: nothing more to try)
+            ends.post(() -> { // (posted: this can come from within the engine's constructor)
+                if (gen == ttsGen) spokenEnded(false);
+            });
+            return;
+        }
         // the engine the user pinned can't speak (uninstalled, or its data missing): drop it and read with the phone's
         // default instead, once this failed instance is out of the way
         Prefs.setTtsEngine(app, "");
@@ -1131,7 +1221,10 @@ final class Voice {
                 if (gen != sayGen) return;
                 sayPending--;
                 // (listening began while the language was being found, or the engine started: not over the user)
-                if (tts == null || !ttsReady || listening() || liveRun) return;
+                if (tts == null || !ttsReady || listening() || liveRun) {
+                    spokenEnded(false);
+                    return;
+                }
                 android.speech.tts.Voice mine = userVoice;
                 if (loc != null && mine != null && mine.getLocale() != null
                         && mine.getLocale().getLanguage().equals(loc.getLanguage())) {
@@ -1162,9 +1255,17 @@ final class Voice {
                     }
                 }
                 // (longer than the engine takes in one go, it would read nothing at all)
-                for (String part : pieces(text, PIECE)) {
-                    tts.speak(part, TextToSpeech.QUEUE_ADD, new Bundle(), "maya-" + System.nanoTime());
+                java.util.List<String> parts = pieces(text, PIECE);
+                String id = "maya-" + System.nanoTime() + "-";
+                if (spokenTo != null) {
+                    spokenId = id;
+                    spokenLast = id + (parts.size() - 1);
                 }
+                boolean taken = true;
+                for (int i = 0; i < parts.size() && taken; i++) {
+                    taken = tts.speak(parts.get(i), TextToSpeech.QUEUE_ADD, new Bundle(), id + i) == TextToSpeech.SUCCESS;
+                }
+                if (!taken) spokenEnded(false);
             });
         }, "tts-language").start();
     }
@@ -1234,6 +1335,7 @@ final class Voice {
         CodexSpeech.stop();
         ElevenLabs.stop();
         if (tts != null && ttsReady) tts.stop();
+        spokenEnded(true);
     }
 
     /**

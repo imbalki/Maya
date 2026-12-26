@@ -5,13 +5,14 @@ import java.util.ArrayDeque;
 /**
  * Whose turn it is in a live voice conversation with the phone's own voice (LiveTalk): plain rules, no Android. The
  * microphone never opens while anything is being read aloud, nor just after it, so Maya can't hear itself. While the
- * agent works Maya doesn't listen, unless the person taps or a card waits for an answer. Asked again a few times a
- * second.
+ * agent works Maya doesn't listen, unless the person taps; while a card waits it never listens: the card is read out
+ * and answered with a tap. Every step (the voice starting, speaking, listening) has a time limit. Asked again a few
+ * times a second.
  */
 final class LiveTurns {
     enum Do {
         NOTHING,
-        /** Something is to be read: the microphone closes first (nothing had been heard yet). */
+        /** Something is to be read (nothing had been heard yet), or a card waits: the microphone closes first. */
         STOP_LISTENING,
         SPEAK,
         /** A card waits that hasn't been read out. */
@@ -24,7 +25,27 @@ final class LiveTurns {
     }
 
     /** How a run of the recogniser that brought no words goes on. */
-    enum After { AGAIN, FIX_MICROPHONE, FIX_LANGUAGE, NO_INTERNET, GIVE_UP }
+    enum After { AGAIN, FIX_MICROPHONE, MIC_UNAVAILABLE, FIX_LANGUAGE, NO_INTERNET, GIVE_UP }
+
+    /** How the open microphone goes on: FINISH asks for the final words, DEAD never got ready, OVER gave none. */
+    enum Mic { GO_ON, FINISH, DEAD, OVER }
+
+    /** How it goes on after something was read aloud, or wasn't. */
+    enum Voice { DONE, NOT_READ, GIVE_UP }
+
+    /** Why live voice can't run now. */
+    enum Block { NONE, PAUSED, SCREEN, CALL }
+
+    /** The voice begins within this long (the engine's own start included). */
+    static final long VOICE_START_MS = 15_000;
+    /** Reading takes at most this long, and this much more for each letter (a slow voice takes about half of it). */
+    static final long VOICE_BASE_MS = 15_000, VOICE_LETTER_MS = 200;
+    /** One turn of listening. */
+    static final long LISTEN_MAX_MS = 60_000;
+    /** So many readings in a row that failed end the conversation. */
+    static final int VOICE_FAILS = 2;
+    /** The chat is left this soon after its task opened another app: the task did that, not the person. */
+    static final long TASK_OPENED_MS = 10_000;
 
     /** The loudspeaker's last sound has died away before the microphone opens. */
     static final long ECHO_GAP_MS = 500;
@@ -38,6 +59,61 @@ final class LiveTurns {
     private final MicRules.Retries retries = new MicRules.Retries();
     private long quietSince = -1, notBefore;
     private boolean tapped;
+    private long voiceAsked, voiceBegan;
+    private int letters, voiceFails;
+
+    /** The chat isn't in front: of what comes meanwhile only the latest is read out later (all of it is in the chat). */
+    void sayLater(String text) {
+        toSay.clear();
+        say(text);
+    }
+
+    /** The voice was asked to read this many letters. */
+    void voiceAsked(long now, int letters) {
+        voiceAsked = now;
+        voiceBegan = 0;
+        this.letters = letters;
+    }
+
+    /** It's audible. */
+    void voiceStarted(long now) {
+        if (voiceBegan == 0) voiceBegan = now;
+    }
+
+    /** It didn't begin, or didn't end, in time. */
+    boolean voiceLate(long now) {
+        return voiceBegan == 0 ? now - voiceAsked > VOICE_START_MS
+                : now - voiceBegan > VOICE_BASE_MS + letters * VOICE_LETTER_MS;
+    }
+
+    /** The reading ended (or was stopped); ok: not with an error, nor too late. */
+    Voice voiceEnded(boolean ok) {
+        if (ok) {
+            voiceFails = 0;
+            return Voice.DONE;
+        }
+        return ++voiceFails >= VOICE_FAILS ? Voice.GIVE_UP : Voice.NOT_READ;
+    }
+
+    /** The open microphone's time limits; readyAt, finishAt: 0 when it isn't ready, wasn't asked for the final words. */
+    static Mic mic(long now, long runAt, long readyAt, long finishAt) {
+        if (finishAt != 0) return now - finishAt >= TapToTalk.FINISHING_TIMEOUT_MS ? Mic.OVER : Mic.GO_ON;
+        if (readyAt == 0) return now - runAt > TapToTalk.SILENT_SERVICE_WATCHDOG_MS ? Mic.DEAD : Mic.GO_ON;
+        return now - readyAt >= LISTEN_MAX_MS ? Mic.FINISH : Mic.GO_ON;
+    }
+
+    /** Whether live voice may run; ownCall: it is ChatGPT's, which itself puts the phone's audio in communication mode. */
+    static Block block(boolean paused, boolean screenOffOrLocked, int audioMode, boolean ownCall) {
+        if (paused) return Block.PAUSED;
+        if (screenOffOrLocked) return Block.SCREEN;
+        if (ownCall && audioMode == TapToTalk.AUDIO_MODE_IN_COMMUNICATION) return Block.NONE;
+        return TapToTalk.isCallAudioMode(audioMode) ? Block.CALL : Block.NONE;
+    }
+
+    /** The chat went out of sight: the task (still running) opened another app, so the talk waits instead of ending. */
+    static boolean taskLeft(boolean running, long sinceTaskOpenedMs) {
+        return running && sinceTaskOpenedMs >= 0 && sinceTaskOpenedMs <= TASK_OPENED_MS;
+    }
 
     void say(String text) {
         if (text != null && !text.trim().isEmpty()) toSay.add(text.trim());
@@ -51,7 +127,7 @@ final class LiveTurns {
     /**
      * What to do now. micOpen: the recogniser runs. speaking: something is being read aloud. words: it has heard some
      * in this run, sinceWordsMs ago. working: the agent is at work (or was just sent the words). cardNew: a card waits
-     * that wasn't read out yet; cardWaiting: one that was.
+     * that wasn't read out yet; cardWaiting: one that was (it's answered with a tap, never by voice).
      */
     Do next(long now, boolean micOpen, boolean speaking, boolean words, long sinceWordsMs, long pauseMs,
             boolean working, boolean cardNew, boolean cardWaiting) {
@@ -60,14 +136,19 @@ final class LiveTurns {
             return micOpen ? Do.STOP_LISTENING : Do.NOTHING;
         }
         if (quietSince < 0) quietSince = now;
+        if (cardNew || cardWaiting) {
+            tapped = false;
+            if (micOpen) return Do.STOP_LISTENING; // (also over the person's words: those are kept in the box)
+            if (!toSay.isEmpty()) return Do.SPEAK; // (what the agent said before its card comes before it)
+            return cardNew ? Do.READ_CARD : Do.NOTHING;
+        }
         if (micOpen) {
             if (words) return sinceWordsMs >= (pauseMs > 0 ? pauseMs : PAUSE_MS) ? Do.FINISH : Do.NOTHING;
-            return cardNew || !toSay.isEmpty() ? Do.STOP_LISTENING : Do.NOTHING;
+            return !toSay.isEmpty() ? Do.STOP_LISTENING : Do.NOTHING;
         }
-        if (!toSay.isEmpty()) return Do.SPEAK; // (what the agent said before its card comes before it)
-        if (cardNew) return Do.READ_CARD;
+        if (!toSay.isEmpty()) return Do.SPEAK;
         if (now - quietSince < ECHO_GAP_MS || now < notBefore) return Do.NOTHING;
-        return tapped || cardWaiting || !working ? Do.LISTEN : Do.NOTHING;
+        return tapped || !working ? Do.LISTEN : Do.NOTHING;
     }
 
     /** The person tapped the bar: over the voice, it's their turn; while they talk, they're done; else Maya listens. */
@@ -86,25 +167,26 @@ final class LiveTurns {
         retries.reset();
     }
 
-    /** The recogniser's run ended after ranMs without words; error: SpeechRecognizer's, or 0 for an empty result. */
-    After nothingHeard(int error, long ranMs, long now) {
+    /**
+     * The recogniser's run ended after ranMs without words; error: SpeechRecognizer's, or 0 for an empty result.
+     * micAllowed: Maya has the microphone permission, so a refusal is about this moment and is tried again.
+     */
+    After nothingHeard(int error, long ranMs, long now, boolean micAllowed) {
         tapped = false;
         TapToTalk.State s = error == 0 ? TapToTalk.State.NOTHING_HEARD : TapToTalk.mapError(error).state;
-        if (s == TapToTalk.State.MIC_DENIED) return After.FIX_MICROPHONE;
+        if (s == TapToTalk.State.MIC_DENIED && !micAllowed) return After.FIX_MICROPHONE;
         if (s == TapToTalk.State.LANGUAGE_MISSING) return After.FIX_LANGUAGE;
         boolean silent = s == TapToTalk.State.NOTHING_HEARD;
         notBefore = now + (silent ? AGAIN_MS : AFTER_ERROR_MS);
         if (retries.again(silent, ranMs)) return After.AGAIN;
-        return s == TapToTalk.State.NO_INTERNET ? After.NO_INTERNET : After.GIVE_UP;
+        return s == TapToTalk.State.NO_INTERNET ? After.NO_INTERNET
+                : s == TapToTalk.State.MIC_DENIED ? After.MIC_UNAVAILABLE : After.GIVE_UP;
     }
 
-    /**
-     * The words that count. Some recognisers show words and then give an empty final result: those stand as a message
-     * to the chat, but a half-heard guess never answers a card.
-     */
-    static String words(String last, String partial, boolean cardWaiting) {
+    /** The words that count. Some recognisers show words and then give an empty final result: those stand. */
+    static String words(String last, String partial) {
         String f = last == null ? "" : last.trim();
-        if (!f.isEmpty() || cardWaiting) return f;
+        if (!f.isEmpty()) return f;
         return partial == null ? "" : partial.trim();
     }
 

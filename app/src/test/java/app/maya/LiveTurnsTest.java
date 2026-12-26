@@ -78,7 +78,7 @@ public class LiveTurnsTest {
         assertEquals(LiveTurns.Do.NOTHING, next(5000, false, false, true));
         assertEquals(LiveTurns.Do.NOTHING, t.tap(false, false, false));
         assertEquals(LiveTurns.Do.LISTEN, next(5250, false, false, true));
-        t.nothingHeard(TapToTalk.ERR_NO_MATCH, 5000, 10_000);
+        t.nothingHeard(TapToTalk.ERR_NO_MATCH, 5000, 10_000, false);
         assertEquals(LiveTurns.Do.NOTHING, next(20_000, false, false, true));
     }
 
@@ -96,55 +96,155 @@ public class LiveTurnsTest {
     }
 
     @Test
-    public void aCardIsReadOutBeforeItsAnswerIsListenedFor() {
+    public void aCardIsReadOutAndNeverListenedFor() {
         t.say("I'll send this now");
         assertEquals("what was said before the card comes first", LiveTurns.Do.SPEAK, card(0, false, false, true));
         t.take();
         assertEquals(LiveTurns.Do.READ_CARD, card(250, false, false, true));
         assertEquals(LiveTurns.Do.NOTHING, card(500, false, true, false));
-        assertEquals(LiveTurns.Do.NOTHING, card(750, false, false, false));
-        assertEquals("the agent waits, so Maya listens", LiveTurns.Do.LISTEN, card(750 + GAP, false, false, false));
+        for (long now = 750; now < 120_000; now += 250) {
+            assertEquals("it takes a tap", LiveTurns.Do.NOTHING, card(now, false, false, false));
+        }
+        assertEquals("answered: the agent works on", LiveTurns.Do.NOTHING, next(120_000, false, false, true));
+        assertEquals("then it's the person's turn", LiveTurns.Do.LISTEN, next(121_000, false, false, false));
     }
 
     @Test
-    public void aNewCardClosesASilentMicrophone() {
+    public void notEvenATapOnTheBarListensWhileACardWaits() {
+        card(0, false, false, false);
+        t.tap(false, false, false);
+        assertEquals(LiveTurns.Do.NOTHING, card(5000, false, false, false));
+        assertEquals("nor is that tap kept for later", LiveTurns.Do.NOTHING, next(10_000, false, false, true));
+    }
+
+    @Test
+    public void aCardClosesTheMicrophoneAlsoOverWords() {
         assertEquals(LiveTurns.Do.STOP_LISTENING, card(0, true, false, true));
-        assertEquals(LiveTurns.Do.NOTHING, card(0, true, false, false));
+        assertEquals(LiveTurns.Do.STOP_LISTENING, card(0, true, false, false));
+        assertEquals(LiveTurns.Do.STOP_LISTENING, t.next(0, true, false, true, 100, 0, true, true, false));
+        assertEquals(LiveTurns.Do.STOP_LISTENING, t.next(0, true, false, true, 9000, 0, true, false, true));
     }
 
     @Test
-    public void aHalfHeardGuessNeverAnswersACard() {
-        assertEquals("", LiveTurns.words("", "yes", true));
-        assertEquals("", LiveTurns.words(null, "yes", true));
-        assertEquals("yes", LiveTurns.words(" yes ", "yes but", true));
-        assertEquals("open the clock", LiveTurns.words("", "open the clock ", false));
-        assertEquals("", LiveTurns.words(null, null, false));
+    public void wordsShownThenAnEmptyResultStand() {
+        assertEquals("yes", LiveTurns.words(" yes ", "yes but"));
+        assertEquals("open the clock", LiveTurns.words("", "open the clock "));
+        assertEquals("", LiveTurns.words(null, null));
+    }
+
+    @Test
+    public void aVoiceThatNeverStartsOrNeverEndsIsLate() {
+        t.voiceAsked(1000, 100);
+        assertFalse(t.voiceLate(1000 + LiveTurns.VOICE_START_MS));
+        assertTrue(t.voiceLate(1001 + LiveTurns.VOICE_START_MS));
+        t.voiceStarted(5000);
+        t.voiceStarted(9000); // (its next part: the time runs from the first)
+        long limit = LiveTurns.VOICE_BASE_MS + 100 * LiveTurns.VOICE_LETTER_MS;
+        assertFalse(t.voiceLate(5000 + limit));
+        assertTrue(t.voiceLate(5001 + limit));
+        t.voiceAsked(100_000, 10);
+        assertFalse("each reading has its own time", t.voiceLate(100_000));
+    }
+
+    @Test
+    public void aFailedVoiceIsSaidOnceThenEndsTheTalk() {
+        assertEquals(LiveTurns.Voice.NOT_READ, t.voiceEnded(false));
+        assertEquals(LiveTurns.Voice.DONE, t.voiceEnded(true));
+        assertEquals("one that worked in between counts", LiveTurns.Voice.NOT_READ, t.voiceEnded(false));
+        assertEquals(LiveTurns.Voice.GIVE_UP, t.voiceEnded(false));
+    }
+
+    @Test
+    public void listeningHasALimitAtEveryStep() {
+        long ready = TapToTalk.SILENT_SERVICE_WATCHDOG_MS, end = TapToTalk.FINISHING_TIMEOUT_MS;
+        assertEquals(LiveTurns.Mic.GO_ON, LiveTurns.mic(1000 + ready, 1000, 0, 0));
+        assertEquals(LiveTurns.Mic.DEAD, LiveTurns.mic(1001 + ready, 1000, 0, 0));
+        assertEquals(LiveTurns.Mic.GO_ON, LiveTurns.mic(1999 + LiveTurns.LISTEN_MAX_MS, 1000, 2000, 0));
+        assertEquals(LiveTurns.Mic.FINISH, LiveTurns.mic(2000 + LiveTurns.LISTEN_MAX_MS, 1000, 2000, 0));
+        assertEquals(LiveTurns.Mic.GO_ON, LiveTurns.mic(70_000, 1000, 2000, 70_000));
+        assertEquals(LiveTurns.Mic.OVER, LiveTurns.mic(70_000 + end, 1000, 2000, 70_000));
+        assertEquals("also when it never said it was ready", LiveTurns.Mic.OVER, LiveTurns.mic(70_000 + end, 1000, 0, 70_000));
+    }
+
+    @Test
+    public void pausedLockedOrOnACallItDoesNotRun() {
+        assertEquals(LiveTurns.Block.NONE, LiveTurns.block(false, false, 0, false));
+        assertEquals(LiveTurns.Block.PAUSED, LiveTurns.block(true, false, 0, false));
+        assertEquals(LiveTurns.Block.SCREEN, LiveTurns.block(false, true, 0, true));
+        for (int mode = 1; mode <= 4; mode++) {
+            assertEquals(LiveTurns.Block.CALL, LiveTurns.block(false, false, mode, false));
+            assertEquals("ChatGPT's own call is mode 3", mode == 3 ? LiveTurns.Block.NONE : LiveTurns.Block.CALL,
+                    LiveTurns.block(false, false, mode, true));
+        }
+    }
+
+    @Test
+    public void onlyTheTaskOpeningAnAppKeepsTheTalkWaiting() {
+        assertTrue(LiveTurns.taskLeft(true, 500));
+        assertFalse("the person left long after", LiveTurns.taskLeft(true, LiveTurns.TASK_OPENED_MS + 1));
+        assertFalse("no task runs", LiveTurns.taskLeft(false, 500));
+    }
+
+    @Test
+    public void whileTheChatIsAwayOnlyTheLatestIsKept() {
+        t.say("one");
+        t.sayLater("two");
+        t.sayLater("three");
+        assertEquals("three", t.take());
+        assertNull(t.take());
+    }
+
+    /** ~/.maya/live.log says what happens, never what anyone said, a card asks or a server answered. */
+    @Test
+    public void theLogHoldsNoWords() throws Exception {
+        java.io.File dir = new java.io.File("src/main/java/app/maya");
+        if (!dir.isDirectory()) dir = new java.io.File("app/src/main/java/app/maya");
+        int seen = 0;
+        for (String f : new String[]{"CodexLive.java", "LiveTalk.java"}) {
+            String src = new String(java.nio.file.Files.readAllBytes(new java.io.File(dir, f).toPath()), "UTF-8");
+            for (String line : src.split("\\r?\\n")) {
+                if (!line.contains("log(\"") && !line.contains("log(on ?")) continue;
+                seen++;
+                String code = line.replaceAll("\"[^\"]*\"", "").replaceAll("//.*", "");
+                assertFalse(f + ": " + line.trim(), code.matches(
+                        ".*log\\(.*\\b(words|text|spoken|partial|msg|pick|line|ask|p|getMessage|message|detail)\\b.*"));
+            }
+            assertFalse(f, src.contains("j.turn.transcript"));
+            assertFalse(f, src.contains("JSON.stringify(j"));
+        }
+        assertTrue(seen > 30);
     }
 
     @Test
     public void silenceGoesOnButFailuresGiveUp() {
         for (int i = 0; i < 50; i++) {
-            assertEquals(LiveTurns.After.AGAIN, t.nothingHeard(TapToTalk.ERR_SPEECH_TIMEOUT, 5000, i * 6000L));
+            assertEquals(LiveTurns.After.AGAIN, t.nothingHeard(TapToTalk.ERR_SPEECH_TIMEOUT, 5000, i * 6000L, false));
         }
         for (int i = 0; i < MicRules.FAILS; i++) {
-            assertEquals(LiveTurns.After.AGAIN, t.nothingHeard(TapToTalk.ERR_RECOGNIZER_BUSY, 10, 0));
+            assertEquals(LiveTurns.After.AGAIN, t.nothingHeard(TapToTalk.ERR_RECOGNIZER_BUSY, 10, 0, false));
         }
-        assertEquals(LiveTurns.After.GIVE_UP, t.nothingHeard(TapToTalk.ERR_RECOGNIZER_BUSY, 10, 0));
+        assertEquals(LiveTurns.After.GIVE_UP, t.nothingHeard(TapToTalk.ERR_RECOGNIZER_BUSY, 10, 0, false));
     }
 
     @Test
     public void missingThingsAreSaidAtOnce() {
-        assertEquals(LiveTurns.After.FIX_MICROPHONE, t.nothingHeard(TapToTalk.ERR_INSUFFICIENT_PERMISSIONS, 10, 0));
-        assertEquals(LiveTurns.After.FIX_LANGUAGE, t.nothingHeard(TapToTalk.ERR_LANGUAGE_NOT_SUPPORTED, 10, 0));
-        assertEquals(LiveTurns.After.FIX_LANGUAGE, t.nothingHeard(TapToTalk.ERR_LANGUAGE_UNAVAILABLE, 10, 0));
-        for (int i = 0; i < MicRules.FAILS; i++) t.nothingHeard(TapToTalk.ERR_NETWORK, 3000, 0);
-        assertEquals(LiveTurns.After.NO_INTERNET, t.nothingHeard(TapToTalk.ERR_NETWORK, 3000, 0));
+        assertEquals(LiveTurns.After.FIX_MICROPHONE, t.nothingHeard(TapToTalk.ERR_INSUFFICIENT_PERMISSIONS, 10, 0, false));
+        assertEquals(LiveTurns.After.FIX_LANGUAGE, t.nothingHeard(TapToTalk.ERR_LANGUAGE_NOT_SUPPORTED, 10, 0, false));
+        assertEquals(LiveTurns.After.FIX_LANGUAGE, t.nothingHeard(TapToTalk.ERR_LANGUAGE_UNAVAILABLE, 10, 0, false));
+        for (int i = 0; i < MicRules.FAILS; i++) {
+            assertEquals("allowed, but refused just now: tried again", LiveTurns.After.AGAIN,
+                    t.nothingHeard(TapToTalk.ERR_INSUFFICIENT_PERMISSIONS, 10, 0, true));
+        }
+        assertEquals(LiveTurns.After.MIC_UNAVAILABLE, t.nothingHeard(TapToTalk.ERR_INSUFFICIENT_PERMISSIONS, 10, 0, true));
+        t.heard();
+        for (int i = 0; i < MicRules.FAILS; i++) t.nothingHeard(TapToTalk.ERR_NETWORK, 3000, 0, false);
+        assertEquals(LiveTurns.After.NO_INTERNET, t.nothingHeard(TapToTalk.ERR_NETWORK, 3000, 0, false));
     }
 
     @Test
     public void afterAnErrorItWaitsBeforeTryingAgain() {
         next(0, false, false, false);
-        t.nothingHeard(TapToTalk.ERR_RECOGNIZER_BUSY, 10, 5000);
+        t.nothingHeard(TapToTalk.ERR_RECOGNIZER_BUSY, 10, 5000, false);
         assertEquals(LiveTurns.Do.NOTHING, next(5500, false, false, false));
         assertEquals(LiveTurns.Do.LISTEN, next(6000, false, false, false));
     }

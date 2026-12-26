@@ -958,6 +958,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         Voice.prepare(this); // so the mic is quick
         Account.HERMES.warm(this, ses.backend); // (it takes a while to start)
         CodexLive.addUi(liveUi);
+        CodexLive.shown(this, ses); // (its own call goes on; another chat's ends)
+        if (CodexLive.startAsked(ses)) live.post(() -> { // from the bubble, the assistant, or once what was missing is there
+            if (resumed && !CodexLive.on(ses)) startLive();
+        });
         boolean canLive = CodexLive.available(this, ses);
         live.setVisibility(canLive && !manualMic.active() ? View.VISIBLE : View.GONE); // (not while the mic records)
         if (canLive && !Prefs.liveHintShown(this)) { // once: the first chat opened with live voice
@@ -1089,6 +1093,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (ses != null) Prefs.setLeftChat(this, ses.id);
     }
 
+    /** Out of sight: a live call ends, unless this chat's task opened another app (then it waits for the chat). */
+    @Override
+    protected void onStop() {
+        super.onStop();
+        CodexLive.gone(this, isChangingConfigurations());
+    }
+
     @Override
     protected void onPause() {
         Account.removeListener(agentsChanged);
@@ -1108,7 +1119,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             commandSheet.dismiss();
             commandSheet = null;
         }
-        // a live call goes on (the agent works in other apps): it ends with End, the screen off or a pause
+        CodexLive.covered(this, isFinishing()); // a live call's microphone closes now; onStop decides whether it ends
         CodexLive.removeUi(liveUi);
         if (ses != null) {
             hub.setViewing(ses, false);

@@ -120,8 +120,8 @@ public final class LiveFixActivity extends Activity {
         }
         String id = getIntent().getStringExtra(CHAT);
         Sessions.Session s = id == null ? null : ChatHub.get(this).sessions.find(id);
-        if (s != null) {
-            String err = CodexLive.start(this, s);
+        if (s != null) { // (from its chat's own screen: this one goes)
+            String err = CodexLive.openAndStart(this, s);
             if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
         }
         finish();

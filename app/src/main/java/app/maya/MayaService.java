@@ -350,6 +350,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     @Override
     public boolean onUnbind(Intent intent) {
+        CodexLive.end(getString(R.string.maya_live_ended_service));
         Prefs.setAccessWanted(this, false);
         return super.onUnbind(intent);
     }
@@ -484,6 +485,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     @Override
     public void onDestroy() {
+        CodexLive.end(getString(R.string.maya_live_ended_service)); // (the microphone never outlives the service)
         try {
             Background.stopWifiWait(this);
             Events.stop(this);

@@ -3982,6 +3982,7 @@ final class Tools {
             return "Opened " + bestLabel + " (" + best + ") on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         svc.startActivity(launch);
         Thread.sleep(1500);
         return "Opened " + bestLabel + " (" + best + "). Call read_screen to see it.";
@@ -4311,6 +4312,7 @@ final class Tools {
             Thread.sleep(1500);
             return "Opened " + url + " on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
+        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         svc.startActivity(i);
         Thread.sleep(1500);
         return "Opened " + url + ". Call read_screen to see it.";
