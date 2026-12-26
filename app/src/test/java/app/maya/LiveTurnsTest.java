@@ -56,7 +56,7 @@ public class LiveTurnsTest {
     @Test
     public void aReplyClosesTheMicrophoneFirstButNeverOverThePersonsWords() {
         t.say("News");
-        assertEquals(LiveTurns.Do.NOTHING, t.next(1000, true, false, true, 100, 0, true, true, false));
+        assertEquals(LiveTurns.Do.NOTHING, t.next(1000, true, false, true, 100, 0, true, false, false));
         assertEquals(LiveTurns.Do.STOP_LISTENING, next(1000, true, false, true));
         assertEquals(LiveTurns.Do.SPEAK, next(1250, false, false, true));
     }
