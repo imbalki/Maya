@@ -4716,12 +4716,17 @@ final class Tools {
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
+        // "OK" or "Save" in the phone's own clock, notes, settings and the like keeps what is written: it sends nothing
+        boolean keeps = !enter && !nameless && !writing && (vague || besideFilled || (filled && typedComposer)) && !moneyApp && !shop
+                && !checkout && !slider && !onPicker && PlainOk.ordinary(new A11yN(target), hit == null ? null : new A11yN(hit), labels,
+                wrapWindows(windows()), phoneLanguage(), readUntil(ScreenDecision.READ_BUDGET_NS));
+        if (keeps) vague = false;
         // (labels leaves out long words: an item with a long title has a name all the same)
         String title = !enter && labels.isEmpty() && !moneyApp && !checkout
                 ? ScreenWalk.itemTitle(new A11yN(target), hit == null ? null : new A11yN(hit)) : null;
         ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch,
                 title == null ? labels : Collections.singletonList(title), viewId,
-                target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
+                target.isEditable(), besideFilled && !keeps, hasMailTo, slider, checkout, lookingUp, filled && typedComposer && !keeps,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
         if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, pressDraft(scr, target, hit, labels, enter));
         if (vague && kind == ApprovalRules.Kind.OTHER) {
@@ -5084,6 +5089,15 @@ final class Tools {
         String pkg = str(target.getPackageName());
         if (ScreenWalk.calculatorKey(t) && (h == null || h.sameAs(t)) && !Guard.moneyApp(svc, pkg)) return false;
         return !SendRules.calculator(pkg) && ScreenWalk.namelessPress(t, h) && wordsWait();
+    }
+
+    /** The phone's own language, not the one Maya may be set to. */
+    private String phoneLanguage() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            android.os.LocaleList l = svc.getSystemService(android.app.LocaleManager.class).getSystemLocales();
+            return l.isEmpty() ? "" : l.get(0).getLanguage();
+        }
+        return android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0).getLanguage();
     }
 
     private boolean wordsWait() {
