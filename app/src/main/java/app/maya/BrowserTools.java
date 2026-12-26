@@ -298,7 +298,7 @@ final class BrowserTools {
             approved = true;
             approvedKept = kept;
         }
-        String againNow = lookAgainBrowser(key, ref, bound, t);
+        String againNow = lookAgainBrowser(key, ref, bound, t, approved ? t.optString("eid") : null);
         if (againNow != null) return againNow;
         step(key, label.isEmpty() ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, label));
@@ -311,7 +311,7 @@ final class BrowserTools {
             // got the click: once more where it is now (drawn again as a new element, it's the one with the same role
             // and label), unless it changed (disabled, busy, gone or covered)
             Browser.eval(key, "__maya.adopt(" + ref + ", " + JSONObject.quote(t.optString("role")) + ", " + JSONObject.quote(label) + ")");
-            againNow = lookAgainBrowser(key, ref, bound, null);
+            againNow = lookAgainBrowser(key, ref, bound, null, approved ? t.optString("eid") : null);
             if (againNow != null) return againNow;
             Object o2 = Browser.eval(key, "__maya.target(" + ref + ")");
             JSONObject t2 = o2 instanceof JSONObject ? (JSONObject) o2 : null;
@@ -1091,14 +1091,18 @@ final class BrowserTools {
         return FieldRead.missing();
     }
 
-    /** press (when not null) gets the button's place as it is now: a card leaves time for the page to move. */
-    private String lookAgainBrowser(String key, int ref, ScreenDecision.Bound bound, JSONObject press)
-            throws Exception {
+    /**
+     * press (when not null) gets the button's place as it is now: a card leaves time for the page to move.
+     * approved (when not null) is the element the person said yes to: a new one that reads the same isn't it.
+     */
+    private String lookAgainBrowser(String key, int ref, ScreenDecision.Bound bound, JSONObject press,
+                                    String approved) throws Exception {
         if (bound == null) return null;
         if (Browser.takeTouched(key)) return PAGE_CHANGED;
         Object o = Browser.eval(key, "__maya.target(" + ref + ")");
         if (!(o instanceof JSONObject) || ((JSONObject) o).optBoolean("missing")) return PAGE_CHANGED;
         JSONObject t = (JSONObject) o;
+        if (approved != null && !approved.equals(t.optString("eid"))) return PAGE_CHANGED;
         if (press != null) {
             if (!t.isNull("covered") && !t.optString("covered").isEmpty()) return PAGE_CHANGED;
             press.put("x", t.getDouble("x"));

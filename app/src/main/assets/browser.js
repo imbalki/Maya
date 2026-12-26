@@ -84,8 +84,8 @@
     return '';
   }
 
-  function labelled(el) {
-    var ids = el.getAttribute('aria-labelledby');
+  function labelled(el, attr) {
+    var ids = el.getAttribute(attr || 'aria-labelledby');
     if (!ids) return '';
     var root = el.getRootNode ? el.getRootNode() : document; // (inside a web component the label is in there too)
     return ids.split(/\s+/).map(function (id) {
@@ -162,11 +162,12 @@
   };
 
   // As the phone app's secret boxes: these words about a card or a code are never quoted, though Maya may still type
-  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card\s*holder|card|code|mm\s*\/\s*yy(?:yy)?|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
+  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card\s*holder|card|code|mm\s*[\/.\-–]?\s*yy(?:yy)?|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
   B.secretish = function (el) {
     if (B.sensitive(el)) return true;
     var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
-      Array.prototype.map.call(el.labels || [], function (l) { return l.innerText || l.textContent; }).join(' '), labelled(el)].join(' ');
+      Array.prototype.map.call(el.labels || [], function (l) { return l.innerText || l.textContent; }).join(' '), labelled(el),
+      labelled(el, 'aria-describedby'), el.getAttribute('aria-description')].join(' ');
     return SECRET_WORDS.test(words.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
       .replace(/[_-]/g, ' '));
   };
@@ -728,7 +729,7 @@
     var short_ = [label(el)].concat(names).some(function (s) { return s.replace(/[^\p{L}]/gu, '').length <= 24; });
     var words = noName || short_ ? all : [];
     return {
-      nameless: noName, press: isPress(el), names: names, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
+      nameless: noName, press: isPress(el), eid: idOf(el), names: names, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label')
@@ -862,6 +863,14 @@
     return isPress(el) && !spoken(el).length;
   }
 
+  // which element this is, kept off the page: one drawn again that reads the same gets another
+  function idOf(el) {
+    B.ids = B.ids || new WeakMap();
+    var id = B.ids.get(el);
+    if (!id) B.ids.set(el, id = Math.random().toString(36).slice(2));
+    return id;
+  }
+
   function isPress(el) {
     var tag = (el.tagName || '').toUpperCase();
     if (/^(TEXTAREA|SELECT)$/.test(tag) || el.isContentEditable) return false;
@@ -869,6 +878,14 @@
   }
 
   // inside the item, is e kept from both sight and hearing?
+  // e or something around it is kept from being heard, through web components too
+  function quiet(e) {
+    for (var n = e; n; n = n.parentElement || (n.getRootNode && n.getRootNode().host)) {
+      if (n.getAttribute('aria-hidden') === 'true') return true;
+    }
+    return false;
+  }
+
   function unseen(e, top) {
     var inside = true; // (a button kept from hearing keeps its pictures' names from it too)
     for (var n = e; n; n = n.parentElement) {
@@ -883,12 +900,14 @@
 
   // the names people can see or hear on an item and on what is shown inside it
   function spoken(el) {
-    var press = el.tagName === 'INPUT';
-    var parts = [el.getAttribute('aria-label'), labelled(el), el.getAttribute('title'), el.getAttribute('alt'),
+    var press = el.tagName === 'INPUT', hushed = quiet(el);
+    var parts = [el.getAttribute('title'),
       press ? (el.type === 'image' ? '' : el.value) : el.innerText]; // (a picture's value is on no screen)
+    // (kept from hearing, the names only a screen reader would say are said to nobody)
+    if (!hushed) parts.push(el.getAttribute('aria-label'), labelled(el), el.getAttribute('alt'));
     if (el.labels && el.labels.length) parts.push(el.labels[0].innerText);
     Array.prototype.slice.call(el.querySelectorAll('img[alt],[aria-label],[title],svg title'), 0, 40).forEach(function (e) {
-      if (!unseen(e, el)) parts.push(e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent);
+      if (!hushed && !unseen(e, el)) parts.push(e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent);
     });
     return parts.filter(tellsWhat).map(function (p) { return clean(p, 60); });
   }
@@ -897,9 +916,10 @@
     if (!shown(n) || !n.getClientRects().length) return false;
     // a button sends the whole form: a subject, a receiver, a number or a code counts too
     var type = n.tagName === 'INPUT' ? (n.type || '').toLowerCase() : '';
-    if (!/^(|text|email|tel|number|url|password|search)$/.test(type)) return false;
-    if (B.secretish(n)) return true; // ("Search access code" takes a code, even as a search box)
-    if (type === 'search') return false;
+    if (/^(button|submit|reset|image|checkbox|radio|file|hidden|range|color)$/.test(type)) return false;
+    // ("Search access code" takes a code even as a search box; a month box may hold a card's expiry)
+    if (B.secretish(n)) return true;
+    if (!/^(|text|email|tel|number|url|password)$/.test(type)) return false;
     var blob = fieldBlob(n);
     if (isNamedComposer(blob)) return true;
     return !(n.getAttribute('role') === 'searchbox' || /(?<!re)search/.test(blob) || (n.getAttribute('name') || '') === 'q');

@@ -319,7 +319,11 @@ public class SafetyNetTest {
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
         assertTrue("the click goes where the button is after the card",
-                browser.contains("lookAgainBrowser(key, ref, bound, t);"));
+                browser.contains("lookAgainBrowser(key, ref, bound, t, approved ? t.optString(\"eid\") : null);"));
+        assertTrue("a new element that reads the same is not the approved one",
+                browser.contains("if (approved != null && !approved.equals(t.optString(\"eid\"))) return PAGE_CHANGED;"));
+        assertTrue("a box to write in is bound as before",
+                src.contains("(!enter && !writing && (ApprovalRules.vagueGo(pressed)"));
         assertTrue("an unclear send asks despite a saved Always",
                 src.contains("contactCard(ch, titleOnScreen(), null, false, unclear)")
                         && src.contains("if (saveWho != null && !oneShot) {")

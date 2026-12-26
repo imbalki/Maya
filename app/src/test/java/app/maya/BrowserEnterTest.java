@@ -602,6 +602,13 @@ public class BrowserEnterTest {
                 BrowserTools.jsonRaw(chromeJson("post-picture-hidden-icon.target.pic"), "nameless").trim());
         assertEquals("a box named Next is not a button", "false",
                 BrowserTools.jsonRaw(chromeJson("post-picture-hidden-icon.target.box"), "press").trim());
+        assertEquals("a hidden button's own label names nothing", "true",
+                BrowserTools.jsonRaw(chromeJson("post-picture-secret-kinds.target.pic"), "nameless").trim());
+        String kinds = chromeJson("post-picture-secret-kinds.target.pic");
+        assertEquals("a month box for an expiry counts", "3", BrowserTools.jsonRaw(kinds, "unsent").trim());
+        for (String secret : new String[]{"2029-12", "4821", "11-31"}) {
+            assertFalse(secret, chromeJson("post-picture-secret-kinds.targets").contains(secret));
+        }
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));

@@ -731,7 +731,7 @@ final class ScreenWalk {
         if (n == null || n.editable()) return false;
         if (named(n)) return false;
         N p = n;
-        for (int i = 0; i < 3 && p != null && !p.clickable(); i++) p = p.parent();
+        for (int i = 0; i < 8 && p != null && !p.clickable(); i++) p = p.parent(); // (as far as the press looks)
         return p == null || !p.clickable() || !named(p);
     }
 

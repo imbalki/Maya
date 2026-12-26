@@ -2598,7 +2598,9 @@ final class Tools {
         String mark = "";
         List<String> pressed = new ArrayList<>(labels);
         if (hit != null && hit != n && !enter) addLabels(pressed, hit);
-        if (phone.unknown || phone.unread || (!enter && (ApprovalRules.vagueGo(pressed) || ScreenWalk.namelessPress(
+        // (a tap into a box to write in presses nothing: the gate asks no card for its words, so none are bound here)
+        boolean writing = (hit != null ? hit : n).isEditable();
+        if (phone.unknown || phone.unread || (!enter && !writing && (ApprovalRules.vagueGo(pressed) || ScreenWalk.namelessPress(
                 new A11yN(n), hit == null || hit == n ? null : new A11yN(hit))))) {
             mark = "\n" + ScreenWalk.filledMark(ScreenWalk.sameApp(wrapWindows(windows()), pkg),
                     System.nanoTime() + ScreenWalk.MARK_BUDGET_NS);

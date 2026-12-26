@@ -387,6 +387,21 @@ public class Q1SafetyTest {
         assertTrue(ScreenWalk.filledMark(screen, soon).startsWith("1:"));
     }
 
+    /** Review of dfc8ea2: a named button deep around a drawing names it; a dashed expiry is secret. */
+    @Test
+    public void aDeepDrawingBelongsToItsNamedButton() {
+        ScreenWalk.Tree drawing = new ScreenWalk.Tree("", "", "", "", "", "android.view.View", 940, 340, 1000, 400,
+                false, false, false, true, false);
+        ScreenWalk.Tree deep = drawing;
+        for (int i = 0; i < 3; i++) deep = ScreenWalk.Tree.group(930, 330, 1010, 410, deep);
+        ScreenWalk.Tree settings = press("", "Settings", 920, 320, 1020, 420, deep);
+        win(ScreenWalk.Tree.group(0, 0, W, H, settings), "com.x");
+        assertFalse(ScreenWalk.namelessPress(settings, drawing));
+        for (String hint : new String[]{"MM-YY", "MM YY", "MMYY"}) {
+            assertTrue(hint, SafetyNet.secretBox("", "", hint, "text"));
+        }
+    }
+
     /** Review of e042d68: a message box about a card asks, and its words are on no card. */
     @Test
     public void wordsInABoxAboutACardAreNeverQuoted() {
