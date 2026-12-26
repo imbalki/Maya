@@ -446,25 +446,41 @@ final class SafetyNet {
     private static final Pattern CODE_BOX = Pattern.compile(
             "(?iu)(?<![\\p{L}])(?:code|कोड|குறியீடு)(?![\\p{L}\\p{M}])");
 
+    private static final Pattern SEARCH_NAME = Pattern.compile("(?<!re)search"); // a "Research title" isn't one
+
+    /** A name's words: camel case (PINCode too), "_" and "-" are word breaks. */
+    private static String nameWords(String s) {
+        return s == null ? "" : s.replaceAll("([a-z0-9])([A-Z])", "$1 $2")
+                .replaceAll("([A-Z])([A-Z][a-z])", "$1 $2").replace('_', ' ').replace('-', ' ');
+    }
+
     static String postFieldKind(String desc, String viewId, String hint, String inputType) {
         String blob = ((desc == null ? "" : desc) + " " + (viewId == null ? "" : viewId)
                 + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
         String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
         if (ScreenDecision.secretField(new ScreenDecision.Control("", viewId, "edit", false, false, false, true,
                 hint, desc, "", in, false, ""))) return "password";
-        if (in.equals("search") || blob.contains("search")) return "search";
+        if (in.equals("search") || SEARCH_NAME.matcher(blob).find()) return "search";
         if (in.equals("address") || blob.contains("address")) return "address";
         // a box for "the code" may take a one-time or secret code, letters and all: never quoted
-        String id = viewId == null ? "" : viewId.substring(viewId.lastIndexOf('/') + 1);
-        String named = ((desc == null ? "" : desc) + " " + id + " " + (hint == null ? "" : hint))
-                .replaceAll("([a-z])([A-Z])", "$1 $2").replace('_', ' ').replace('-', ' ');
-        if (CODE_BOX.matcher(named).find()) return "password";
+        if (secretNamed(desc, viewId, hint, in)) return "password";
         return ScreenDecision.editKind("", viewId, hint, inputType, desc);
     }
 
-    /** The box is, or may be, for a password, PIN, OTP or card: what is in it is never shown on a card. */
+    private static boolean secretNamed(String desc, String viewId, String hint, String in) {
+        String id = nameWords(viewId == null ? "" : viewId.substring(viewId.lastIndexOf('/') + 1));
+        String d = nameWords(desc), h = nameWords(hint);
+        return ScreenDecision.secretField(new ScreenDecision.Control("", id, "edit", false, false, false, true,
+                h, d, "", in, false, "")) || CODE_BOX.matcher(d + " " + id + " " + h).find();
+    }
+
+    /**
+     * The box is, or may be, for a password, PIN, OTP, card or code: what is in it is never shown on a card. Asked
+     * before anything else: a code box with "address" or "search" in its name is still secret.
+     */
     static boolean secretBox(String desc, String viewId, String hint, String inputType) {
-        return "password".equals(postFieldKind(desc, viewId, hint, inputType));
+        String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
+        return "password".equals(postFieldKind(desc, viewId, hint, inputType)) || secretNamed(desc, viewId, hint, in);
     }
 
     /** Card line for {@link #cardDraft}: the words, or the cannot-read / cannot-tell sentence unquoted. */

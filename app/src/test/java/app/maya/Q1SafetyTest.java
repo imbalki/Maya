@@ -299,7 +299,9 @@ public class Q1SafetyTest {
     @Test
     public void aCodeBoxIsNeverQuoted() {
         for (String[] f : new String[][]{{"", "", "Code"}, {"", "", "Enter the code"}, {"", "com.x:id/verificationCode", ""},
-                {"Access code", "", ""}, {"", "com.x:id/promo_code", ""}}) {
+                {"Access code", "", ""}, {"", "com.x:id/promo_code", ""},
+                {"", "com.x:id/accessPINCode", ""}, {"", "", "Enter the code for this address"},
+                {"", "com.x:id/search_code", ""}}) {
             assertTrue(f[0] + f[1] + f[2], SafetyNet.secretBox(f[0], f[1], f[2], "text"));
         }
         for (String hint : new String[]{"Message", "Decode this", "Postcodes near me", "Barcode"}) {
@@ -309,6 +311,36 @@ public class Q1SafetyTest {
                 ScreenWalk.Tree.edit("AB12CD", "", "Code", "text", 40, 300, 1040, 500));
         assertEquals("it still counts", Collections.singletonList(""), ScreenWalk.filledBoxes(
                 Collections.singletonList(win(page, "com.x")), System.nanoTime() + 60_000_000_000L, 2));
+    }
+
+    /** Review of 3719be3: "research" isn't a search, typed words that read like the hint are still typed. */
+    @Test
+    public void wordsAreNotTakenForASearchOrAHint() {
+        assertTrue(SafetyNet.pressMaySend("My findings", "", "com.x:id/research_title", "Research title", "text",
+                "com.x", false));
+        assertFalse(SafetyNet.pressMaySend("shoes", "", "", "Search products", "text", "com.x", false));
+        long soon = System.nanoTime() + 60_000_000_000L;
+        ScreenWalk.Tree box = ScreenWalk.Tree.edit("Hello", "", "Hello", "text", 40, 300, 1040, 500);
+        List<ScreenWalk.Win> screen = Collections.singletonList(win(ScreenWalk.Tree.group(0, 0, W, H, box), "com.x"));
+        assertEquals("the hint of an empty box", 0, ScreenWalk.filledBoxes(screen, soon, 2).size());
+        box.typed = true;
+        assertEquals("typed, and the same as the hint", 1, ScreenWalk.filledBoxes(screen, soon, 2).size());
+    }
+
+    /** Review of 3719be3: another app's unreadable window doesn't stop a tap; the button's own does. */
+    @Test
+    public void onlyTheButtonsAppIsMarked() {
+        long soon = System.nanoTime() + 60_000_000_000L;
+        ScreenWalk.Win own = win(ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.edit("hi", "", "Message", "text", 40, 300, 1040, 500)), "com.x");
+        ScreenWalk.Win other = new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 2, "", null, 0, 0, W, H,
+                false, false);
+        List<ScreenWalk.Win> all = java.util.Arrays.asList(own, other);
+        assertTrue(ScreenWalk.filledMark(all, soon).startsWith("unread:"));
+        assertTrue(ScreenWalk.filledMark(ScreenWalk.sameApp(all, "com.x"), soon).startsWith("1:"));
+        assertTrue("its own window can't be read",
+                ScreenWalk.filledMark(ScreenWalk.sameApp(Collections.singletonList(other), "com.x"), soon)
+                        .startsWith("unread:"));
     }
 
     /** Review of e042d68: a message box about a card asks, and its words are on no card. */

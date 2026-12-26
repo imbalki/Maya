@@ -24,6 +24,8 @@ final class ScreenWalk {
         String words();
         String desc();
         String hint();
+        /** The words are the box's own hint, not typed ones. */
+        boolean showingHint();
         String viewId();
         String pkg();
         String inputType();
@@ -51,6 +53,17 @@ final class ScreenWalk {
     }
 
     /** A window. {@link #root} is null when the window has no accessibility root. */
+    /**
+     * The windows of the app that has the button: another app's window, huge or unreadable, says nothing about what
+     * the button sends. None left (its own can't be read) reads as unread.
+     */
+    static List<Win> sameApp(List<Win> windows, String pkg) {
+        List<Win> out = new ArrayList<>();
+        if (windows == null || pkg == null || pkg.isEmpty()) return out;
+        for (Win w : windows) if (w != null && pkg.equals(w.pkg)) out.add(w);
+        return out;
+    }
+
     static final class Win {
         final int type, layer, l, t, r, b;
         final String pkg;
@@ -788,7 +801,7 @@ final class ScreenWalk {
                 if (n.editable()) {
                     String t = n.words() == null ? "" : n.words().trim();
                     String hint = n.hint() == null ? "" : n.hint().trim();
-                    if (!t.equals(hint) && SafetyNet.pressMaySend(t, n.desc(), n.viewId(), hint, n.inputType(),
+                    if (!(n.showingHint() && t.equals(hint)) && SafetyNet.pressMaySend(t, n.desc(), n.viewId(), hint, n.inputType(),
                             n.pkg(), inPage)) {
                         // (the mark takes the words as typed: a space counts)
                         out.add(!forCard ? n.words()
@@ -922,6 +935,8 @@ final class ScreenWalk {
         final List<Tree> kids;
         Tree parent;
         final Object id;
+        /** A test sets it: the words were typed, even where they read like the hint. */
+        boolean typed;
 
         Tree(String words, String viewId, String hint, String pkg, String inputType, String className,
              int l, int t, int r, int b, boolean clickable, boolean editable, boolean scrollable,
@@ -977,6 +992,11 @@ final class ScreenWalk {
             this.kids = src.kids;
             this.parent = src.parent;
             this.id = src.id;
+            this.typed = src.typed;
+        }
+
+        @Override public boolean showingHint() {
+            return !typed && !hint.isEmpty() && hint.equals(words);
         }
 
         Tree add(Tree... children) {

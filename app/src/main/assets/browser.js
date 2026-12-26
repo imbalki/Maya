@@ -167,7 +167,8 @@
     if (B.sensitive(el)) return true;
     var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
       Array.prototype.map.call(el.labels || [], function (l) { return l.innerText || l.textContent; }).join(' '), labelled(el)].join(' ');
-    return SECRET_WORDS.test(words.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' '));
+    return SECRET_WORDS.test(words.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+      .replace(/[_-]/g, ' '));
   };
 
   function describe(el, r) {
@@ -759,7 +760,7 @@
     if (!n || n === document.body) return false;
     var blob = fieldBlob(n);
     return n.getAttribute('role') === 'searchbox' || (n.type || '').toLowerCase() === 'search'
-      || /search|query|^q$|suche|recherche|buscar/i.test(blob);
+      || /(?<!re)search|query|^q$|suche|recherche|buscar/i.test(blob); // a "Research title" isn't one
   }
 
   function isRecipientField(n, blob) {
@@ -860,7 +861,7 @@
     var press = tag === 'INPUT' && /^(submit|button|reset|image)$/i.test(el.type);
     if (field || (tag === 'INPUT' && !press)) return false;
     var parts = [el.getAttribute('aria-label'), labelled(el), el.getAttribute('title'), el.getAttribute('alt'),
-      press ? el.value : el.innerText];
+      press ? (el.type === 'image' ? '' : el.value) : el.innerText]; // (a picture's value is on no screen)
     if (el.labels && el.labels.length) parts.push(el.labels[0].innerText);
     Array.prototype.slice.call(el.querySelectorAll('img[alt],[aria-label],[title],svg title'), 0, 12).forEach(function (e) {
       parts.push(e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent);
@@ -874,7 +875,7 @@
     if (n.tagName === 'INPUT' && !/^(|text|email|tel|number|url|password)$/.test((n.type || '').toLowerCase())) return false;
     var blob = fieldBlob(n);
     if (isNamedComposer(blob)) return true;
-    return !(n.getAttribute('role') === 'searchbox' || /search/.test(blob) || (n.getAttribute('name') || '') === 'q');
+    return !(n.getAttribute('role') === 'searchbox' || /(?<!re)search/.test(blob) || (n.getAttribute('name') || '') === 'q');
   }
 
   // The words waiting in the page's own writing boxes, inside web components and same-site frames too
@@ -1004,14 +1005,15 @@
       if (B.sensitive(n)) continue;
       var blob = fieldBlob(n);
       if (isSearchField(n)) continue;
-      var val = B.secretish(n) ? '' : fieldValue(n);
+      var secret = !!B.secretish(n);
+      var val = fieldValue(n);
       var inRoot = within(n, root);
       if (isRecipientField(n, blob)) {
-        if (val) mailFields.push({kind: 'to', val: val, inRoot: inRoot});
+        if (val) mailFields.push({kind: 'to', val: secret ? '' : val, inRoot: inRoot});
         continue;
       }
       if (isSubjectField(blob)) {
-        if (val) mailFields.push({kind: 'subject', val: val, inRoot: inRoot});
+        if (val) mailFields.push({kind: 'subject', val: secret ? '' : val, inRoot: inRoot});
         continue;
       }
       if (isNeverComposer(n)) continue;
@@ -1019,9 +1021,9 @@
       var row = nr.bottom >= er.top - Math.max(er.height, 48) && nr.top <= er.bottom + Math.max(er.height, 48);
       var strong = isStrongComposer(n, blob);
       if (strong || inRoot || row) {
-        found.push({n: n, val: val, named: strong, inRoot: inRoot, row: row, strong: strong});
+        found.push({n: n, val: val, secret: secret, named: strong, inRoot: inRoot, row: row, strong: strong});
         if (strong && val && /message|compose|caption|reply|chat|sms|body|संदेश|செய்தி/.test(blob)) {
-          mailFields.push({kind: 'body', val: val, inRoot: inRoot});
+          mailFields.push({kind: 'body', val: secret ? '' : val, inRoot: inRoot});
         }
       }
     }
@@ -1048,7 +1050,7 @@
     for (var k = 0; k < pick.length; k++) if (pick[k].val) filled.push(pick[k]);
     var count, draft, chosen = null;
     if (filled.length === 1) {
-      count = 1; chosen = filled[0]; draft = filled[0].val;
+      count = 1; chosen = filled[0]; draft = chosen.secret ? '' : chosen.val;
     } else if (filled.length > 1) {
       count = filled.length; draft = '';
     } else if (pick.length === 1) {
@@ -1058,14 +1060,16 @@
     }
     var ownsPage = !!(chosen && chosen.strong && strongComposerCount() === 1
       && ((chosen.n.tagName || '').toUpperCase() === 'TEXTAREA' || chosen.n.isContentEditable));
+    var addressed = false; // a filled To or Subject, shown or not
     for (var m = 0; m < mailFields.length; m++) {
       var mf = mailFields[m];
       if (!ownsPage && !mf.inRoot) continue;
-      if (mf.kind === 'to') to = to ? to + ',' + mf.val : mf.val;
+      if (mf.kind !== 'body') addressed = true;
+      if (mf.kind === 'to') to = to && mf.val ? to + ',' + mf.val : to || mf.val;
       else if (mf.kind === 'subject') subject = mf.val;
       else body = mf.val;
     }
-    if (chosen && !body) body = chosen.val || '';
+    if (chosen && !body) body = chosen.secret ? '' : chosen.val || '';
     var focusedIsComposer = false;
     if (active) {
       if (chosen && active === chosen.n) focusedIsComposer = true;
@@ -1086,7 +1090,7 @@
     }
     return {
       count: count, draft: draft, to: to, subject: subject, body: body,
-      mail: !!(to || subject), search: isSearchField(el),
+      mail: addressed, search: isSearchField(el),
       focusedIsComposer: focusedIsComposer, focusedIsSearch: focusedIsSearch,
       focusedText: focusedText, focusedMultiline: focusedMultiline,
       focusedMailField: focusedMailField

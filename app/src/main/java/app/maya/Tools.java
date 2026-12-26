@@ -2600,7 +2600,8 @@ final class Tools {
         if (hit != null && hit != n && !enter) addLabels(pressed, hit);
         if (phone.unknown || phone.unread || (!enter && (ApprovalRules.vagueGo(pressed) || ScreenWalk.namelessPress(
                 new A11yN(n), hit == null || hit == n ? null : new A11yN(hit))))) {
-            mark = "\n" + ScreenWalk.filledMark(wrapWindows(windows()), System.nanoTime() + ScreenDecision.READ_BUDGET_NS);
+            mark = "\n" + ScreenWalk.filledMark(ScreenWalk.sameApp(wrapWindows(windows()), pkg),
+                    System.nanoTime() + ScreenDecision.READ_BUDGET_NS);
         }
         String title = windowTitle();
         posted = title == null ? "" : title;
@@ -3012,8 +3013,9 @@ final class Tools {
                     ? SafetyNet.focusedIsComposer(scr, box.left, box.top, box.right, box.bottom, false)
                     : ScreenWalk.onlyWritingBox(wrapWindows(windows()), box.left, box.top, box.right, box.bottom);
             CharSequence hint = f.getHintText();
-            kind = SafetyNet.postFieldKind(descOf(f), f.getViewIdResourceName(),
-                    hint == null ? "" : hint.toString(), ScreenWalk.inputTypeName(f.getInputType()));
+            String h = hint == null ? "" : hint.toString(), in = ScreenWalk.inputTypeName(f.getInputType());
+            kind = SafetyNet.secretBox(descOf(f), f.getViewIdResourceName(), h, in) ? "password"
+                    : SafetyNet.postFieldKind(descOf(f), f.getViewIdResourceName(), h, in);
         }
         return SafetyNet.cardDraft(scr, text, same, kind);
     }
@@ -4712,6 +4714,10 @@ final class Tools {
         @Override public String hint() {
             CharSequence h = n.getHintText();
             return h == null ? "" : h.toString();
+        }
+
+        @Override public boolean showingHint() {
+            return n.isShowingHintText();
         }
 
         @Override public String viewId() {

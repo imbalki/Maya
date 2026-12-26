@@ -572,6 +572,16 @@ public class BrowserEnterTest {
         assertFalse("not by browser_read, a tap or a focused box", all.contains("4111"));
         String codes = chromeJson("post-picture-code.targets");
         for (String secret : new String[]{"AB12CD", "EF34GH", "IJ56KL"}) assertFalse(secret, codes.contains(secret));
+        String hidden = chromeJson("post-picture-hidden.target.send");
+        assertEquals("a hidden box still counts beside a message", "2",
+                BrowserTools.jsonRaw(hidden, "composerCount").trim());
+        assertEquals("so neither is quoted", "", nz(BrowserTools.jsonString(hidden, "draft")));
+        assertFalse(hidden.contains("ZZ99YY"));
+        assertFalse("PINCode is two words", chromeJson("post-picture-hidden.targets").contains("MN78OP"));
+        assertEquals("an image button's value is on no screen", "true",
+                BrowserTools.jsonRaw(chromeJson("post-picture-image.target.pic"), "nameless").trim());
+        assertEquals("a research title is not a search", "My findings",
+                BrowserTools.jsonString(chromeJson("post-picture-research.target.pic"), "unsentText"));
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));
