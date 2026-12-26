@@ -365,7 +365,7 @@ public class ConnectionActivity extends Screen implements Connections.Listener, 
             LinearLayout t = column(this);
             t.setPaddingRelative(dp(this, 14), 0, 0, 0);
             t.addView(title(this, nm, 15));
-            t.addView(single(monoText(this, Models.detail("opencode", Providers.ref(p, mid), ""), 12, MUTED)));
+            modelDetail(this, t, "opencode", Providers.ref(p, mid), "");
             r.addView(t, weight1());
             r.setOnClickListener(v -> {
                 d[0].dismiss();

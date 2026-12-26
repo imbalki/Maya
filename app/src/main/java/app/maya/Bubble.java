@@ -2499,7 +2499,7 @@ final class Bubble implements ChatHub.Listener {
             t.setOrientation(LinearLayout.VERTICAL);
             t.setPaddingRelative(dp(14), 0, 0, 0);
             t.addView(Ui.title(svc, o[1], 15));
-            t.addView(Ui.single(Ui.monoText(svc, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 12, Ui.MUTED)));
+            Ui.modelDetail(svc, t, ses.backend, o[0], Models.defaultHint(ses));
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             r.setOnClickListener(v -> {
                 if (auto || !o[0].equals(ses.model)) hub.setModel(ses, o[0]); // (picked by hand: Auto is off)
@@ -4637,6 +4637,23 @@ final class Bubble implements ChatHub.Listener {
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
+                if (m != null && m.modelTrouble) {
+                    final Sessions.Session chat = renderedFor;
+                    v = ModelTroubleCard.build(svc, text, () -> {
+                        if (chat == null || hub == null) return;
+                        String err = hub.resume(chat);
+                        if (err != null) toast(err);
+                    }, () -> {
+                        if (chat == null) return;
+                        svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", chat.id)
+                                .putExtra("choose_model", true)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    });
+                    p.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                    break;
+                }
                 TextView tv = Ui.text(svc, text, 12, Ui.MUTED);
                 tv.setGravity(Gravity.CENTER);
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;
@@ -4657,7 +4674,21 @@ final class Bubble implements ChatHub.Listener {
         if (kind != Kind.USER) copyOnLongPress(v, text); // (the user's has its menu)
         add(into, v, p);
         if (into == messages) followEnd(); // (the oldest ones go then: removed above a reader, they moved the text being read)
+        if (into == messages && m != null && (m.noPictures || m.modelTrouble)) bringCardIntoView(v);
         return v;
+    }
+
+    /** Scrolls a card (and its buttons) above the keyboard once laid out. */
+    private void bringCardIntoView(final View card) {
+        final Runnable bring = () -> {
+            if (card.getParent() == null || renderedFor == null) return;
+            int max = Math.max(0, messages.getHeight() - scroll.getHeight());
+            int want = card.getBottom() + messages.getPaddingBottom() + dp(12) - scroll.getHeight();
+            pinned = true;
+            scroll.scrollTo(0, Math.max(0, Math.min(max, want)));
+        };
+        card.post(bring);
+        card.postDelayed(bring, 350);
     }
 
     /**

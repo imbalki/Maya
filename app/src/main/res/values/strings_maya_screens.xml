@@ -174,6 +174,7 @@
     <string name="maya_model_keeps_data">May keep your data</string>
     <string name="maya_model_cannot_see_pictures">This model can\'t see pictures, so Maya couldn\'t use it. Pick a model that can see pictures.</string>
     <string name="maya_model_choose_other">Choose another model</string>
+    <string name="maya_model_provider_failed">This free model didn\'t answer. Try again, or choose another free model.</string>
 
     <!-- Maya stays open unless the person chooses to minimise it or the task opens another app -->
     <string name="maya_stay_open_refused">Not pressed: Maya is open for the user. Stay in Maya unless the task needs another app; to open that app call open_app instead of pressing home or recents.</string>

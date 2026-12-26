@@ -21,6 +21,8 @@ final class ChatHub {
 
     /** After this long with nothing from the agent, the run is given up on. */
     private static final long GIVE_UP_MS = 180000;
+    /** A free OpenRouter model that has said nothing for this long gets the quick retry or choose-model card. */
+    private static final long FREE_OPENROUTER_GIVE_UP_MS = 45_000;
     /** A model on the user's own computer can read for minutes before its first word (no GPU big enough). */
     private static final long LOCAL_GIVE_UP_MS = 15 * 60_000;
     static final String TOOL_PREFIX = "mcp__phone__";
@@ -1164,7 +1166,7 @@ final class ChatHub {
         final int id = ses.runId;
         Providers.P lp = Providers.of(Models.effective(ses));
         final boolean local = lp != null && lp.local(), onPhone = lp != null && OnPhone.ID.equals(lp.id);
-        final long giveUp = local ? LOCAL_GIVE_UP_MS : GIVE_UP_MS;
+        final long giveUp = local ? LOCAL_GIVE_UP_MS : isFreeOpenRouterModel(ses) ? FREE_OPENROUTER_GIVE_UP_MS : GIVE_UP_MS;
         main.postDelayed(new Runnable() {
             boolean again; // a check after the first: only an engine stuck on a request ends the run then
 
@@ -4111,6 +4113,18 @@ final class ChatHub {
             }
             return;
         }
+        if (isFreeOpenRouterModel(ses) && OpenRouterModels.isProviderOrTimeoutError(text)) {
+            // quick plain message with Try again / Choose another model; never auto-switch to a paid model
+            int n = ses.messages.size();
+            add(ses, Bubble.Kind.NOTE, app.getString(R.string.maya_model_provider_failed));
+            if (ses.messages.size() <= n) return;
+            Sessions.Msg card = ses.messages.get(ses.messages.size() - 1);
+            if (card.kind == Bubble.Kind.NOTE) {
+                card.modelTrouble = true;
+                sessions.save(ses);
+            }
+            return;
+        }
         int n = ses.messages.size();
         add(ses, Bubble.Kind.ERROR, text);
         if (ses.messages.size() <= n) return; // (held back while Auto tries: see add)
@@ -4349,6 +4363,16 @@ final class ChatHub {
             x.on(w);
             return;
         }
+    }
+
+    /** Is this chat's model a free model on an OpenRouter service? */
+    private boolean isFreeOpenRouterModel(Sessions.Session ses) {
+        if (ses == null) return false;
+        String ref = Models.effective(ses);
+        Providers.P p = Providers.of(ref);
+        if (p == null || !p.openRouter()) return false;
+        String m = Providers.model(ref);
+        return OpenRouterModels.isFreeModel(m, p.modelInfo(m));
     }
 
     /** Text for the free-limit card: clear that the free limit is used up, with when it resets if known. */

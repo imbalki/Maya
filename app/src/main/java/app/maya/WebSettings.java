@@ -381,7 +381,10 @@ final class WebSettings {
                             + (m[1] == null || m[1].isEmpty() ? Providers.model(m[0]) : m[1])});
                 }
                 choice("model." + a.agent, t(R.string.chat_model_title, a.name()), "", Prefs.agentDefault(c, a.agent),
-                        models.toArray(new String[0][]), v -> Prefs.setAgentDefault(c, a.agent, v), ask.toArray(new String[0]));
+                        models.toArray(new String[0][]), v -> {
+                            Prefs.setAgentDefault(c, a.agent, v);
+                            Providers.markPicked(c, v);
+                        }, ask.toArray(new String[0]));
             }
         }
         heading(R.string.setup_mirror);
