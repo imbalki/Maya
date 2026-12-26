@@ -22,7 +22,63 @@ final class MayaHomeLogic {
 
     enum Availability { READY, OFFLINE, FREE_BUSY, NO_BRAIN, NO_ACCESS }
 
+    enum Greeting { MORNING, AFTERNOON, EVENING }
+
     private MayaHomeLogic() { }
+
+    static Greeting greeting(int hourOfDay) {
+        if (hourOfDay < 12) return Greeting.MORNING;
+        if (hourOfDay < 18) return Greeting.AFTERNOON;
+        return Greeting.EVENING;
+    }
+
+    static boolean compact(float effectiveScale, int screenWidthDp) {
+        return effectiveScale >= 1.6f || screenWidthDp < 360;
+    }
+
+    static int cardColumns(float effectiveScale, int screenWidthDp) {
+        return compact(effectiveScale, screenWidthDp) ? 1 : 2;
+    }
+
+    static int addColumns(float effectiveScale, int screenWidthDp) {
+        return compact(effectiveScale, screenWidthDp) ? 2 : 4;
+    }
+
+    static int sheetMaxHeightPx(int screenHeightPx) {
+        return screenHeightPx <= 0 ? 0 : Math.round(screenHeightPx * 0.88f);
+    }
+
+    static boolean isValidTarget(boolean exists, boolean isPrivate, boolean archived) {
+        return exists && !isPrivate && !archived;
+    }
+
+    static String pickDraftTarget(String draftTarget, String visibleTarget, boolean draftTargetValid) {
+        return draftTarget != null && draftTargetValid ? draftTarget : visibleTarget;
+    }
+
+    static String attachmentTarget(String draftTarget, String visibleTarget, boolean forTeam) {
+        if (forTeam) return null;
+        return draftTarget != null ? draftTarget : visibleTarget;
+    }
+
+    static boolean shouldChooseCurrentChat(Style style, String draft, String draftTarget) {
+        boolean empty = draft == null || draft.isEmpty();
+        return style == Style.CHAT && empty && draftTarget == null;
+    }
+
+    static boolean shouldClearDraftAfterHandoff(boolean intentCreated, String draft) {
+        return intentCreated && draft != null && !draft.isEmpty();
+    }
+
+    static boolean shouldResetSettingsAction(boolean micAllowed, boolean isOpenAppSettingsAction) {
+        return micAllowed && isOpenAppSettingsAction;
+    }
+
+    static String appendSuggestion(String existing, String suggestion) {
+        if (suggestion == null || suggestion.isEmpty()) return existing == null ? "" : existing;
+        if (existing == null || existing.isEmpty()) return suggestion;
+        return existing + "\n" + suggestion;
+    }
 
     static Style style(String value) {
         switch (MayaFirstRunLogic.homeStyle(value)) {

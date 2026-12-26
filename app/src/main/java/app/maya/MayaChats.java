@@ -1483,10 +1483,35 @@ final class MayaChats {
 
     /** Opens an empty Buddy chat for a user-picked attachment or team setup. No message is sent. */
     static Intent homeDraft(Context context) {
-        ChatHub h = hub(context);
-        String agent = readyAgent(context);
-        if (h == null || agent == null) return null;
-        Sessions.Session s = h.create(agent, true, Prefs.devMode(context));
+        return homeDraft(context, null);
+    }
+
+    /**
+     * Opens a Buddy chat for a user-picked attachment or team setup without sending a message.
+     * Reuses {@code targetChatId} when it is an active, non-private, non-archived chat; otherwise
+     * reuses an untouched empty current chat or creates a new one using the same readiness checks
+     * as {@link #sendRequest}.
+     */
+    static Intent homeDraft(Context context, String targetChatId) {
+        if (context == null) return null;
+        Context app = context.getApplicationContext();
+        if (app == null) return null;
+        ChatHub h = hub(app);
+        if (h == null) return null;
+        Sessions.Session existing = find(h, targetChatId);
+        if (existing != null && !existing.archived && !isPrivateChat(h, existing.id)) {
+            h.select(existing);
+            return new Intent(context, ChatActivity.class).putExtra("id", existing.id);
+        }
+        Sessions.Session empty = reusableEmptyChat(app, h);
+        if (empty != null) {
+            h.select(empty);
+            return new Intent(context, ChatActivity.class).putExtra("id", empty.id);
+        }
+        String agent = readyAgent(app);
+        if (agent == null || AgentUpdates.updating(agent)) return null;
+        if (OpenRouterSetup.refusal(app, agent, Models.agentDefault(agent)) != null) return null;
+        Sessions.Session s = h.create(agent, true, Prefs.devMode(app));
         h.select(s);
         return new Intent(context, ChatActivity.class).putExtra("id", s.id);
     }

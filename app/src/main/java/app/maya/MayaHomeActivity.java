@@ -57,8 +57,10 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private View composerMic;
     private FrameLayout heroMic;
     private TextView micLabel;
+    private TextView unavailableMic;
     private TextView voiceFeedback;
     private View tabs;
+    private AlertDialog openSheet;
     private String chatId;
     private String draftTarget;
     private String visibleTarget;
@@ -126,7 +128,14 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
 
     @Override protected void onResume() {
         super.onResume();
+        MayaLook.Style currentLook = MayaLook.style(this);
         if (readStyle() != homeStyle) changeStyle(readStyle());
+        else if (lookChanged(currentLook)) build(draft());
+        if (speech != null && MayaHomeLogic.shouldResetSettingsAction(
+                Voice.micAllowed(this), speech.action == TapToTalk.Action.OPEN_APP_SETTINGS)) {
+            speech = null;
+            renderVoice();
+        }
         Prefs.setLeftChat(this, null);
         AssistActivity.syncButtons(this);
         Account.addListener(this);
@@ -137,6 +146,12 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
                 if (hasWindowFocus() && !isFinishing()) NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.DEFERRED_HOME);
             });
         }
+    }
+
+    private boolean lookChanged(MayaLook.Style next) {
+        return look == null || look.dark != next.dark
+                || !Objects.equals(look.colour, next.colour)
+                || !Objects.equals(look.textSize, next.textSize);
     }
 
     @Override protected void onStart() {
@@ -151,7 +166,11 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
                 @Override public void onLost(Network n) { changed(); }
                 private void changed() { runOnUiThread(MayaHomeActivity.this::scheduleRefresh); }
             };
-            network.registerDefaultNetworkCallback(networkCallback);
+            try {
+                network.registerDefaultNetworkCallback(networkCallback);
+            } catch (RuntimeException ignored) {
+                networkCallback = null;
+            }
         }
     }
 
@@ -162,8 +181,10 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
 
     @Override protected void onStop() {
         observing = false;
-        if (networkCallback != null) {
-            network.unregisterNetworkCallback(networkCallback);
+        if (networkCallback != null && network != null) {
+            try {
+                network.unregisterNetworkCallback(networkCallback);
+            } catch (RuntimeException ignored) { }
             networkCallback = null;
         }
         MayaChats.removeListener(this, chatsListener);
@@ -184,10 +205,26 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         state.putString("last_sent", lastSentId);
     }
 
+    @Override protected void onDestroy() {
+        dismissSheet();
+        super.onDestroy();
+    }
+
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code == TapToTalk.MIC_REQUEST_CODE)
-            TapToTalk.onMicPermissionResult(this, results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+        if (code == TapToTalk.MIC_REQUEST_CODE) {
+            boolean granted = false;
+            if (permissions != null && results != null) {
+                int len = Math.min(permissions.length, results.length);
+                for (int i = 0; i < len; i++) {
+                    if (android.Manifest.permission.RECORD_AUDIO.equals(permissions[i])) {
+                        granted = results[i] == PackageManager.PERMISSION_GRANTED;
+                        break;
+                    }
+                }
+            }
+            TapToTalk.onMicPermissionResult(this, granted);
+        }
     }
 
     private MayaHomeLogic.Style readStyle() {
@@ -213,7 +250,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         body.removeCallbacks(refreshLater);
         refreshQueued = false;
         homeStyle = style;
-        if (style == MayaHomeLogic.Style.CHAT && draftTarget == null) chooseCurrentChat();
+        if (MayaHomeLogic.shouldChooseCurrentChat(style, draft, draftTarget)) chooseCurrentChat();
         build(draft);
     }
 
@@ -300,9 +337,15 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             MayaChats.ChatSummary chat = MayaChats.chat(this, chatId);
             if (chat == null || chat.isPrivate) chatId = null;
         }
+        if (draftTarget != null) {
+            MayaChats.ChatSummary d = MayaChats.chat(this, draftTarget);
+            if (!MayaHomeLogic.isValidTarget(d != null, d != null && d.isPrivate, d != null && d.archived)) {
+                draftTarget = null;
+            }
+        }
         visibleTarget = homeStyle == MayaHomeLogic.Style.CHAT ? chatId
                 : task != null && task.chatId.equals(lastSentId) ? task.chatId : null;
-        String target = draftTarget != null ? draftTarget : visibleTarget;
+        String target = MayaHomeLogic.pickDraftTarget(draftTarget, visibleTarget, draftTarget != null);
         String failureChat = homeStyle == MayaHomeLogic.Style.CHAT ? chatId : lastSentId;
         availability = MayaHomeLogic.availability(FreeModels.hasInternet(this),
                 MayaChats.homeCanSendOffline(this, target), status.agentReady, status.serviceOn,
@@ -316,7 +359,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         List<Object> newScene = new ArrayList<>();
         newScene.add(availability);
         newScene.add(status.waitingCardCount);
-        if (task != null) Collections.addAll(newScene, task.chatId, task.title, task.state, task.currentStep, task.pauseKind);
+        if (task != null) Collections.addAll(newScene, task.chatId, task.title, task.state,
+                task.currentStep, task.paused, task.pauseKind, task.waitingCardCount);
         int first = Math.max(0, messages.size() - 24);
         for (MayaChats.Message m : messages.subList(first, messages.size())) {
             if (showMessage(m)) Collections.addAll(newScene, m.kind, m.text, m.attachmentCount);
@@ -326,6 +370,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         body.removeAllViews();
         heroMic = null;
         micLabel = null;
+        unavailableMic = null;
         switch (homeStyle) {
             case TALK: talk(task, status.waitingCardCount); break;
             case CHAT: chat(task, status.waitingCardCount, messages.subList(first, messages.size())); break;
@@ -349,7 +394,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         } else {
             hero.addView(MayaLook.birdie(this, 148, MayaLook.POSE_SLEEP));
             // A local recognizer can still help someone prepare their draft during an outage.
-            hero.addView(MayaLook.fieldButton(this, look, getString(R.string.maya_home_speak), v -> tapVoice()));
+            unavailableMic = MayaLook.fieldButton(this, look, getString(R.string.maya_home_speak), v -> tapVoice());
+            hero.addView(unavailableMic);
         }
         body.addView(MayaLook.field(this, look, header(greeting(), true), notice(), runningCard(task), hero));
         LinearLayout suggestions = insetColumn();
@@ -405,11 +451,13 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         addIfPresent(content, notice());
         addIfPresent(content, runningCard(task));
         addWaiting(content, waiting);
-        int[] backgrounds = {look.p.blueBg, look.p.greenBg, look.p.purpleBg,
-                look.p.rose, look.p.tealBg, look.p.orangeBg};
-        int[] foregrounds = {look.p.blue, look.p.green, look.p.purple,
-                look.p.ink, look.p.teal, look.p.orange};
-        int columns = compact() ? 1 : 2;
+        // Matches kit.py kind(): msg/call green, play purple, photo teal, alarm gold/ink, shop orange.
+        int[] backgrounds = {look.p.greenBg, look.p.greenBg, look.p.purpleBg,
+                look.p.tealBg, look.p.goldBg, look.p.orangeBg};
+        int[] foregrounds = {look.p.green, look.p.green, look.p.purple,
+                look.p.teal, look.p.ink, look.p.orange};
+        int columns = MayaHomeLogic.cardColumns(MayaLook.effectiveScale(this, look),
+                getResources().getConfiguration().screenWidthDp);
         for (int i = 0; i < CARD_LABELS.length; i += columns) {
             LinearLayout row = MayaLook.row(this, 12);
             for (int j = i; j < i + columns; j++) {
@@ -448,10 +496,11 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private int greeting() {
-        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        if (hour < 12) return R.string.maya_home_morning;
-        if (hour < 18) return R.string.maya_home_afternoon;
-        return R.string.maya_home_evening;
+        switch (MayaHomeLogic.greeting(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) {
+            case MORNING: return R.string.maya_home_morning;
+            case AFTERNOON: return R.string.maya_home_afternoon;
+            default: return R.string.maya_home_evening;
+        }
     }
 
     private View suggestion(String icon, int text) {
@@ -549,9 +598,11 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private void showStyles() {
-        LinearLayout content = sheetContent(R.string.maya_home_change_style);
-        AlertDialog dialog = sheet(content);
-        for (MayaHomeLogic.Style style : MayaHomeLogic.Style.values()) {
+        AlertDialog dialog = newSheet();
+        LinearLayout content = sheetContent(R.string.maya_home_change_style, dialog);
+        MayaHomeLogic.Style[] styles = MayaHomeLogic.Style.values();
+        for (int i = 0; i < styles.length; i++) {
+            MayaHomeLogic.Style style = styles[i];
             View row = MayaLook.listRow(this, look, style == homeStyle ? "check" : "", getString(style.label),
                     style == homeStyle ? getString(R.string.maya_first_selected) : null, false, v -> {
                         MayaHomeLogic.writeStyle(getSharedPreferences("maya", MODE_PRIVATE), style.key);
@@ -559,18 +610,20 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
                         changeStyle(style);
                     });
             row.setSelected(style == homeStyle);
+            MayaLook.applyRadioChoice(row, style == homeStyle, i, 0);
             content.addView(row);
         }
-        showSheet(dialog);
+        showSheet(dialog, content);
     }
 
     private void showAdd() {
-        LinearLayout content = sheetContent(R.string.maya_home_add);
-        AlertDialog dialog = sheet(content);
+        AlertDialog dialog = newSheet();
+        LinearLayout content = sheetContent(R.string.maya_home_add, dialog);
         String[] icons = {"camera", "photo", "file", "screen"};
         int[] labels = {R.string.maya_home_camera, R.string.maya_home_photo,
                 R.string.maya_home_file, R.string.maya_home_screen};
-        int columns = compact() ? 2 : 4;
+        int columns = MayaHomeLogic.addColumns(MayaLook.effectiveScale(this, look),
+                getResources().getConfiguration().screenWidthDp);
         for (int i = 0; i < labels.length; i += columns) {
             LinearLayout row = MayaLook.row(this, 6);
             for (int j = i; j < i + columns; j++) {
@@ -596,7 +649,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         if (MayaSettings.advanced(this)) addOption(content, dialog, "team", R.string.maya_home_team,
                 R.string.maya_home_team_sub, () -> openDraftPicker(-1, true));
         addOption(content, dialog, "grid", R.string.maya_home_more_tools, 0, () -> open(MayaPhoneToolsActivity.class));
-        showSheet(dialog);
+        showSheet(dialog, content);
     }
 
     private void addOption(LinearLayout content, AlertDialog dialog, String icon, int label, int detail, Runnable click) {
@@ -604,34 +657,85 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
                 true, v -> { dialog.dismiss(); click.run(); }));
     }
 
-    private LinearLayout sheetContent(int title) {
+    private AlertDialog newSheet() {
+        dismissSheet();
+        return MayaDialog.builder(this, look).create();
+    }
+
+    private LinearLayout sheetContent(int title, AlertDialog dialog) {
         LinearLayout content = insetColumn();
-        content.addView(MayaLook.heading(this, look, getString(title), 27));
+        content.setPadding(dp(20), dp(18), dp(20), dp(20));
+        LinearLayout header = MayaLook.row(this, 8);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(MayaLook.heading(this, look, getString(title), 26),
+                new LinearLayout.LayoutParams(0, WRAP, 1f));
+        header.addView(icon("x", R.string.maya_home_close, look.p.ink, dialog::dismiss));
+        content.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
         return content;
     }
 
-    private AlertDialog sheet(LinearLayout content) {
-        ScrollView scroll = new ScrollView(this);
+    private void showSheet(AlertDialog dialog, LinearLayout content) {
+        int maxH = MayaHomeLogic.sheetMaxHeightPx(getResources().getDisplayMetrics().heightPixels);
+        ScrollView scroll = new ScrollView(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int capped = maxH > 0 ? MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST) : heightSpec;
+                super.onMeasure(widthSpec, capped);
+            }
+        };
+        scroll.setClipToPadding(false);
         scroll.addView(content, new ScrollView.LayoutParams(MATCH, WRAP));
-        return MayaDialog.builder(this, look).setView(scroll).create();
+        dialog.setView(scroll, 0, 0, 0, 0);
+        dialog.setOnShowListener(d -> styleSheetWindow(dialog));
+        dialog.setOnDismissListener(d -> {
+            if (openSheet == dialog) openSheet = null;
+        });
+        openSheet = dialog;
+        dialog.show();
+        styleSheetWindow(dialog);
     }
 
-    private void showSheet(AlertDialog dialog) {
-        LinearLayout content = (LinearLayout) ((ScrollView) dialog.getLayoutInflater()
-                .getContextView()).getChildAt(0);
+    private void styleSheetWindow(AlertDialog dialog) {
+        Window window = dialog.getWindow();
+        if (window == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setColor(look.p.card);
+        float r = dp(28);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        window.setBackgroundDrawable(bg);
+        window.setGravity(Gravity.BOTTOM);
+        window.setLayout(MATCH, WRAP);
+        window.setDimAmount(0.45f);
+    }
+
+    private void dismissSheet() {
+        if (openSheet != null) {
+            AlertDialog d = openSheet;
+            openSheet = null;
+            if (d.isShowing()) d.dismiss();
+        }
     }
 
     private void openDraftPicker(int option, boolean team) {
-        Intent intent = MayaChats.homeDraft(this);
+        String target = MayaHomeLogic.attachmentTarget(draftTarget, visibleTarget, team);
+        Intent intent = MayaChats.homeDraft(this, target);
         if (intent == null) {
             toast(R.string.maya_home_no_brain);
             connections(AddConnectionActivity.FREE);
             return;
         }
-        if (!draft().isEmpty()) intent.putExtra("draft", draft());
+        String text = draft();
+        if (!text.isEmpty()) intent.putExtra("draft", text);
         intent.putExtra(ChatActivity.EXTRA_HOME_PICK, option);
         intent.putExtra(ChatActivity.EXTRA_HOME_TEAM, team);
         startActivity(intent);
+        if (MayaHomeLogic.shouldClearDraftAfterHandoff(true, text)) {
+            replaceDraft("");
+            draftTarget = null;
+            beforeSpeech = null;
+            speechPreview = null;
+            updateSend();
+        }
     }
 
     private void connections(String tab) {
@@ -688,13 +792,14 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private void onVoiceChanged(TapToTalk.Snapshot snapshot) {
-        if (beforeSpeech == null) return;
         speech = snapshot;
-        if (draft().equals(speechPreview)) {
-            speechPreview = MayaHomeLogic.dictatedDraft(beforeSpeech, snapshot.words);
-            if (!draft().equals(speechPreview)) replaceDraft(speechPreview);
+        if (beforeSpeech != null) {
+            if (draft().equals(speechPreview)) {
+                speechPreview = MayaHomeLogic.dictatedDraft(beforeSpeech, snapshot.words);
+                if (!draft().equals(speechPreview)) replaceDraft(speechPreview);
+            }
+            if (!snapshot.active()) beforeSpeech = null;
         }
-        if (!snapshot.active()) beforeSpeech = null;
         renderVoice();
     }
 
@@ -706,6 +811,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         composerMic.setContentDescription(getString(label));
         if (heroMic != null) heroMic.setContentDescription(getString(label));
         if (micLabel != null) micLabel.setText(label);
+        if (unavailableMic != null) unavailableMic.setText(label);
         String feedback = speech == null ? "" : speech.message;
         voiceFeedback.setText(feedback);
         voiceFeedback.setVisibility(feedback.isEmpty() ? View.GONE : View.VISIBLE);
@@ -716,7 +822,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         String text = getString(suggestion);
         String existing = draft();
         if (existing.isEmpty()) draftTarget = visibleTarget;
-        replaceDraft(existing.isEmpty() ? text : existing + "\n" + text);
+        replaceDraft(MayaHomeLogic.appendSuggestion(existing, text));
         beforeSpeech = null;
         focusInput();
     }
@@ -744,11 +850,13 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private void focusInput() {
         input.requestFocus();
         input.setSelection(input.length());
-        getSystemService(InputMethodManager.class).showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
     }
 
     private void hideKeyboard() {
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
         input.clearFocus();
     }
 
@@ -767,7 +875,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private boolean compact() {
-        return MayaLook.effectiveScale(this, look) >= 1.6f || getResources().getConfiguration().screenWidthDp < 360;
+        return MayaHomeLogic.compact(MayaLook.effectiveScale(this, look),
+                getResources().getConfiguration().screenWidthDp);
     }
 
     private int dp(int n) { return MayaLook.dp(this, n); }
