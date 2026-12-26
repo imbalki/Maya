@@ -811,7 +811,8 @@ final class Ui {
             t.setGravity(Gravity.CENTER);
             t.setPaddingRelative(dp(c, 12), dp(c, 9), dp(c, 12), dp(c, 9));
             t.setMinHeight(dp(c, 44));
-            t.setBackground(on ? rounded(c, CARD2, 11) : ripple(c, false));
+            if (on) t.setBackground(rounded(c, CARD2, 11));
+            else t.setBackgroundResource(ripple(c, false));
             boolean off = !on && disabled != null && disabled.contains(o[0]);
             if (off) t.setAlpha(0.38f);
             t.setSelected(on);
