@@ -1329,16 +1329,13 @@ final class Bubble implements ChatHub.Listener {
         if (locked && expanded && pendingConfirm == null) collapse();
         // paused, it stays up (its pill resumes), unless the user dragged it onto ✕ during this pause (issue #72): then
         // the hidden-bubble notification has Resume and brings it back; left alone, the pause times out and the task stops
-        // in Maya's own screens it keeps out of the way (issue #73, "Hide while Maya is open"). That takes away only
-        // the two reasons that are about no one waiting: the bubble being switched on, and an agent operating the phone.
-        // The second on purpose: Maya is in front then, its chat shows each step, the "using your phone" notification
-        // keeps its Stop, and touches inside Maya never pause a task anyway (MayaService.onScreenTouched), so nothing
-        // of the pause flow hangs on the bubble there; the moment the agent opens another app it is back. A card or a
-        // question, the open panel, a pause and listening bring or keep it up in Maya as anywhere else. Not before
-        // Maya's first reply either: until then the setup card and the guide tell the user to tap the bubble. And not
-        // during a live voice call, which only its own chat's screen can end otherwise.
+        // in any of Maya's own full screens it keeps out of the way (issue #73, "Hide while Maya is open"), including
+        // the newer Maya activities and a live voice chat (whose own screen has End). That takes away only the reasons
+        // that are about no one waiting: the bubble being switched on, and an agent operating the phone. The moment
+        // another app is in front it is back. A card or question, the open panel, a pause and listening bring or keep
+        // it up in Maya as anywhere else.
         liveUp = CodexLive.on();
-        boolean inMaya = Screen.anyOpen() && Prefs.bubbleHideInApp(svc) && Prefs.hadReply(svc) && !noteListening && !liveUp;
+        boolean inMaya = Screen.anyOpen() && Prefs.bubbleHideInApp(svc) && !noteListening;
         // a chat's card while Maya lists it (the chat list's Waiting rows, or its own chat's inline card): it's there,
         // so no bubble over it (issue #73). A card from outside Maya has no chat to show it in: the bubble does
         boolean cardListed = pendingConfirm != null && cardChat != null && inMaya && (MainActivity.shown || hub.onScreen(cardChat));

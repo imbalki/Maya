@@ -200,6 +200,27 @@ public class OpenRouterModelsTest {
     }
 
     @Test
+    public void paidModelPriceIsReadAsPlainAmountsPerMillion() throws Exception {
+        JSONObject paid = stored(model("deepseek/deepseek-chat",
+                new String[]{"text", "image"}, new String[]{"tools"}, "0.0000001", "0.0000004"));
+        assertFalse(OpenRouterModels.isFree(paid));
+        assertArrayEquals(new String[]{"0.10", "0.40"}, OpenRouterModels.priceAmounts(paid));
+        JSONObject noPrice = new JSONObject().put("id", "paid/unknown").put("free", false);
+        assertNull(OpenRouterModels.priceAmounts(noPrice));
+        JSONObject weird = new JSONObject().put("id", "paid/weird").put("free", false)
+                .put("priceIn", "not a number").put("priceOut", "0.2");
+        assertNull(OpenRouterModels.priceAmounts(weird));
+        JSONObject negative = new JSONObject().put("id", "paid/negative").put("free", false)
+                .put("priceIn", -1).put("priceOut", 0.2);
+        assertNull(OpenRouterModels.priceAmounts(negative));
+        org.json.JSONArray parsed = Relay.parseModels("{\"data\":[{"
+                + "\"id\":\"deepseek/deepseek-chat\",\"pricing\":{\"prompt\":\"0.0000001\",\"completion\":\"0.0000004\"}"
+                + "}]}", false);
+        assertArrayEquals(new String[]{"0.10", "0.40"},
+                OpenRouterModels.priceAmounts(parsed.getJSONObject(0)));
+    }
+
+    @Test
     public void freeIsKnownByPriceOrSuffix() throws Exception {
         assertTrue(OpenRouterModels.isFreeModel("x:free", null));
         assertTrue(OpenRouterModels.isFreeModel("paid/with-free-price", new JSONObject().put("free", true)));

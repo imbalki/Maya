@@ -60,20 +60,17 @@ public class DownloadSizesTest {
     }
 
     @Test
-    public void agentUpdatesNeverClaimFirstInstallSize() throws Exception {
-        for (Account a : Account.ALL) {
-            assertEquals("Update size must be the honest unknown line for " + a.agent,
-                    R.string.maya_update_size_unknown, a.updateSizeRes());
-        }
+    public void installedAgentScreensShowNoDownloadSizeLine() throws Exception {
         String signIn = source("SignInActivity.java");
+        assertTrue(signIn.contains("note(Ui.downloadNote(this, getString(acc.installSizeRes())));"));
         int updateAt = signIn.indexOf("private void updateButton() {");
         assertTrue(updateAt >= 0);
         String updateButton = signIn.substring(updateAt, signIn.indexOf("secondary(", updateAt));
-        assertTrue(updateButton.contains("getString(acc.updateSizeRes())"));
-        assertFalse(updateButton.contains("installSizeRes"));
-        assertTrue(source("ChatActivity.java").contains("Account.of(a[0]).updateSizeRes()"));
-        assertFalse(source("ChatActivity.java").contains("installSizeRes"));
-        assertTrue(source("WebSettings.java").contains("version += \"\\n\" + Ui.downloadNote(c, t(a.updateSizeRes()));"));
+        assertFalse(updateButton.contains("SizeRes"));
+        assertFalse(updateButton.contains("downloadNote"));
+        assertFalse(source("ChatActivity.java").contains("updateSizeRes"));
+        assertFalse(source("WebSettings.java").contains("updateSizeRes"));
+        assertFalse(source("Account.java").contains("updateSizeRes"));
     }
 
     @Test

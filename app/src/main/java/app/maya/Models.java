@@ -529,7 +529,10 @@ final class Models {
     static String detail(String backend, String id, String defaultHint) {
         String line = detailLine(backend, id, defaultHint);
         String tags = marks(id);
-        return tags.isEmpty() ? line : line + " · " + tags;
+        String price = priceLine(id);
+        if (!tags.isEmpty()) line += " · " + tags;
+        if (!price.isEmpty()) line += " · " + price;
+        return line;
     }
 
     /** The first line under a model: its id (or Default's meaning) and context size, without the capability marks. */
@@ -548,7 +551,7 @@ final class Models {
         return p == null ? "" : tags(p.modelInfo(Providers.model(id)));
     }
 
-    /** Plain marks for a service model: seeing pictures, using tools, price and data retention when the service says. */
+    /** Plain marks for a service model: seeing pictures, using tools and data retention when the service says. */
     static String tags(org.json.JSONObject m) {
         if (!OpenRouterModels.hasCapabilityInfo(m)) return "";
         StringBuilder b = new StringBuilder();
@@ -556,10 +559,21 @@ final class Models {
                 : R.string.maya_model_no_pictures));
         b.append(" · ").append(MayaApp.str(OpenRouterModels.usesTools(m) ? R.string.maya_model_uses_tools
                 : R.string.maya_model_no_tools));
-        if (m.has("free")) b.append(" · ").append(MayaApp.str(m.optBoolean("free")
-                ? R.string.maya_model_free : R.string.maya_model_paid));
         if (m.optBoolean("keepsData")) b.append(" · ").append(MayaApp.str(R.string.maya_model_keeps_data));
         return b.toString();
+    }
+
+    /** The price line under a service model: Free, its listed price in plain words, or just Paid when unknown. */
+    static String priceLine(String id) {
+        if (id == null || id.isEmpty()) return "";
+        Providers.P p = Providers.of(id);
+        if (p == null) return "";
+        org.json.JSONObject m = p.modelInfo(Providers.model(id));
+        if (m == null || !m.has("free")) return "";
+        if (m.optBoolean("free")) return MayaApp.str(R.string.maya_model_free);
+        String[] amounts = OpenRouterModels.priceAmounts(m);
+        if (amounts == null) return MayaApp.str(R.string.maya_model_paid);
+        return MayaApp.str(R.string.maya_model_price, amounts[0], amounts[1]);
     }
 
     /** 1048576 → "1M", 200000 → "200K", 8104 → "8.1K". */

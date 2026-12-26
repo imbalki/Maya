@@ -39,52 +39,61 @@ abstract class Screen extends Activity {
     /** How many of Maya's screens the user sees right now (started ones; main thread). */
     private static int open;
 
-    /** One of Maya's own screens is open: the bubble can keep out of its way (see Bubble.applyEnabled). */
+    /** Activities counted as open (a WeakHashMap keeps no screen alive; all lifecycle calls are on the main thread). */
+    private static final java.util.Map<Activity, Boolean> COUNTED = new java.util.WeakHashMap<>();
+
+    /** One of Maya's own full screens is open: the bubble can keep out of its way (see Bubble.applyEnabled). */
     static boolean anyOpen() {
         return open > 0;
     }
 
-    /** This screen is one of the counted ones. */
-    private boolean counted;
-
-    @Override
-    protected void onStart() {
-        super.onStart();
-        if (counted) return; // (it stayed counted while the phone's screen was off: see onStop)
-        // only a screen that has the user's whole display: not Maya in half of a split screen or in a small window,
-        // where the bubble belongs to the app beside it, and not a screen an agent opened on its hidden display
-        android.view.Display d = getDisplay();
-        if ((d != null && d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY) || isInMultiWindowMode()) return;
-        counted = true;
+    /**
+     * A Maya activity started (from MayaApp's activity lifecycle callbacks, so screens that don't extend Screen are
+     * counted too). Only a screen that has the user's whole display counts: not Maya in half of a split screen or in
+     * a small window, not a screen on an agent's hidden display, and not the no-display or translucent helpers.
+     */
+    static void activityStarted(Activity a) {
+        if (a == null || !fullScreen(a) || COUNTED.containsKey(a)) return; // (it stayed counted while the screen was off)
+        COUNTED.put(a, Boolean.TRUE);
         if (open++ == 0) bubbleFollows(0);
     }
 
-    @Override
-    protected void onStop() {
-        super.onStop();
+    /** A Maya activity stopped. */
+    static void activityStopped(Activity a) {
+        if (a == null || !COUNTED.containsKey(a)) return;
         // the phone's screen went off with Maya in front: it is still the screen the user comes back to, and uncounted
         // the bubble would pop in over it at the unlock, before onStart counts it again
-        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
-        if (counted && !isFinishing() && !isChangingConfigurations() && pm != null && !pm.isInteractive()) return;
-        uncount();
+        android.os.PowerManager pm = a.getSystemService(android.os.PowerManager.class);
+        if (!a.isFinishing() && !a.isChangingConfigurations() && pm != null && !pm.isInteractive()) return;
+        uncount(a);
     }
 
-    @Override
-    protected void onDestroy() {
-        STACK.remove(this);
-        uncount(); // (one that was kept counted over a dark screen)
-        super.onDestroy();
+    /** A Maya activity was destroyed (including one kept counted over a dark screen). */
+    static void activityDestroyed(Activity a) {
+        if (a != null) uncount(a);
     }
 
-    private void uncount() {
-        if (!counted) return;
-        counted = false;
+    private static void uncount(Activity a) {
+        if (COUNTED.remove(a) == null) return;
         // a moment later: a screen that rebuilds itself (a new theme) is gone for an instant, and the bubble would blink.
         // Going from one of Maya's screens to the next needs no wait: the next one starts before this one stops.
         if (--open <= 0) {
             open = 0;
             bubbleFollows(300);
         }
+    }
+
+    private static boolean fullScreen(Activity a) {
+        if (a instanceof AssistActivity || a instanceof ShortcutActivity || a instanceof LiveFixActivity
+                || a instanceof PhoneToolActivity || a instanceof WakeActivity) return false;
+        android.view.Display d = a.getDisplay();
+        return !((d != null && d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY) || a.isInMultiWindowMode());
+    }
+
+    @Override
+    protected void onDestroy() {
+        STACK.remove(this);
+        super.onDestroy();
     }
 
     private static void bubbleFollows(long ms) {
