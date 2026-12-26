@@ -413,7 +413,8 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         String installText = installed ? getString(R.string.setup_step_install_done, acc.name())
                 : acc.step == Account.Step.INSTALLING ? acc.detail
                 : Ui.downloadNote(this, getString(acc.claude() ? R.string.setup_step_install_claude : acc.opencode()
-                ? R.string.setup_step_install_opencode : acc.grok() ? R.string.setup_step_install_grok
+                ? R.string.setup_step_install_opencode : acc.agy() ? R.string.setup_step_install_agy
+                : acc.grok() ? R.string.setup_step_install_grok
                 : acc.copilot() ? R.string.setup_step_install_copilot : acc.pi() ? R.string.setup_step_install_pi
                 : acc.vibe() ? R.string.setup_step_install_vibe : acc.muse() ? R.string.setup_step_install_muse
                 : acc.hermes() ? R.string.setup_step_install_hermes

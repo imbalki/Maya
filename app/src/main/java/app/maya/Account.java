@@ -64,7 +64,7 @@ final class Account {
         return of(agent).name();
     }
 
-    /** The "Downloads about X MB once..." line for installing (or updating) this agent, as Buddy writes it. */
+    /** The "Downloads about X MB once..." line for installing this agent, as Buddy writes it. */
     int installSizeRes() {
         return claude() ? R.string.signin_install_size_claude
                 : opencode() ? R.string.signin_install_size_opencode
@@ -76,6 +76,14 @@ final class Account {
                 : muse() ? R.string.signin_install_size_muse
                 : hermes() ? R.string.signin_install_size_hermes
                 : R.string.signin_install_size_codex;
+    }
+
+    /**
+     * The size line for updating this agent: an update runs npm or the agent's own updater, which measures its
+     * download only while it runs, so before the tap the honest answer is that the size isn't known (as the app update).
+     */
+    int updateSizeRes() {
+        return R.string.maya_update_size_unknown;
     }
 
     /** Its command-line name, shown in mono labels: "claude-code", "codex", "opencode", "agy", "grok", "copilot", "pi",

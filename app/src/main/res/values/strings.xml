@@ -1333,6 +1333,7 @@
     <string name="setup_step_install_opencode">Maya downloads its own small Linux and %1$s (about 230 MB with Node.js).</string>
     <!-- %1$s = Codex. -->
     <string name="setup_step_install_codex">Maya downloads its own small Linux and %1$s from OpenAI (about 150 MB).</string>
+    <string name="setup_step_install_agy">Maya downloads its own small Linux and %1$s from Google (about 200 MB).</string>
     <string name="setup_step_install_grok">Maya downloads its own small Linux and %1$s from xAI (about 170 MB).</string>
     <string name="setup_step_install_copilot">Maya downloads its own small Linux and %1$s from GitHub (about 190 MB with Node.js).</string>
     <string name="setup_step_install_pi">Maya downloads its own small Linux and %1$s (about 220 MB with Node.js).</string>

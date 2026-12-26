@@ -1176,17 +1176,17 @@ final class FreeModels {
                         false, false);
             }
             case USED_UP: {
+                Limits.Limit lim = Limits.of("opencode", errorText, now);
+                long resetAt = lim != null && lim.timed ? lim.until : 0L;
                 // Try another approved free model when one can take over; never a paid or data-keeping model.
                 if (!hadSideEffect && switchesDone < MAX_FREE_SWITCHES && snapshot != null && snapshot.trusted()) {
                     String next = nextApproved(snapshot.entries, liveIds, triedWithFailed, unavailable, limitedUntil, now);
                     if (next != null) {
                         return new FailureDecision(kind, FailureAction.SWITCH_FREE, next, false,
                                 failedName + " is used up right now. Trying " + displayName(next) + ".",
-                                true, false);
+                                true, false, resetAt);
                     }
                 }
-                Limits.Limit lim = Limits.of("opencode", errorText, now);
-                long resetAt = lim != null && lim.timed ? lim.until : 0L;
                 return new FailureDecision(kind, FailureAction.OFFER_LATER_OR_ACCOUNT, null, false,
                         failedName + " is used up right now. Try later or use your own account.",
                         true, false, resetAt);
@@ -3042,7 +3042,10 @@ final class FreeModels {
     private static final AtomicBoolean FETCHING_CAT = new AtomicBoolean();
     private static final Object CAT_FETCH_LOCK = new Object();
     private static volatile boolean lastCatFetchOk;
+    /** Models skipped until a time: the service's reset time when it gave one, else an hour's cooldown. */
     private static final Map<String, Long> LIMITED_UNTIL = new ConcurrentHashMap<>();
+    /** Only the reset times the service itself gave (never the hour's cooldown), for the free-limit card. */
+    private static final Map<String, Long> LIMITED_RESET_UNTIL = new ConcurrentHashMap<>();
     private static final Set<String> UNAVAILABLE = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
     private static final Map<String, RunState> RUN_STATES = new ConcurrentHashMap<>();
     private static final Map<String, FailureDecision> LAST_DECISIONS = new ConcurrentHashMap<>();
@@ -3418,14 +3421,46 @@ final class FreeModels {
         return isVerifiedFreeFresh(catalogSnapshot(c), liveIds(c), id);
     }
 
-    /** The soonest time a limited approved free model comes back (wall clock ms), or 0 when none gave a time. */
+    /** Marks a model limited: resetAt when the service gave one, else a cooldown of an hour without a reset time. */
+    static void markLimited(String model, long resetAt, long now) {
+        if (model == null || model.isEmpty()) return;
+        LIMITED_UNTIL.put(model, resetAt > now ? resetAt : now + LIMITED_MS);
+        if (resetAt > now) LIMITED_RESET_UNTIL.put(model, resetAt);
+        else LIMITED_RESET_UNTIL.remove(model);
+    }
+
+    /** The soonest service-given reset time among the approved free models, or 0 when none gave one. */
     static long freeLimitResetAt(Context c) {
-        long now = System.currentTimeMillis(), best = Long.MAX_VALUE;
-        for (String id : approvedIds(c)) {
-            Long until = LIMITED_UNTIL.get(id);
-            if (until != null && until > now) best = Math.min(best, until);
+        return freeLimitResetNow(approvedIds(c), System.currentTimeMillis());
+    }
+
+    /** The soonest service-given reset time now recorded among these models, or 0 when none gave one. */
+    static long freeLimitResetNow(List<String> approved, long now) {
+        return freeLimitReset(LIMITED_RESET_UNTIL, approved, now);
+    }
+
+    /** The soonest service-given reset time in given for an approved model, or 0 when none gave one. */
+    static long freeLimitReset(Map<String, Long> given, List<String> approved, long now) {
+        long best = Long.MAX_VALUE;
+        if (given != null && approved != null) {
+            for (String id : approved) {
+                Long until = given.get(id);
+                if (until != null && until > now) best = Math.min(best, until);
+            }
         }
         return best == Long.MAX_VALUE ? 0L : best;
+    }
+
+    /** True when the chat already has a free-limit card with no Maya reply after it (only one card per limit). */
+    static boolean hasActiveFreeLimitCard(List<Sessions.Msg> messages) {
+        if (messages == null) return false;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = messages.get(i);
+            if (m == null) continue;
+            if (m.kind == Bubble.Kind.MAYA) return false;
+            if (m.freeLimit) return true;
+        }
+        return false;
     }
 
     /** True when the phone appears to have an active internet connection. */
@@ -3575,9 +3610,7 @@ final class FreeModels {
         if (d.action == FailureAction.STOP_AFTER_ACTION) {
             PENDING_CONTINUATION.put(chatId, formatContinuationPrompt(state.model, done, state.prompt));
         }
-        if (d.markLimited && state.model != null) {
-            LIMITED_UNTIL.put(state.model, d.resetAt > now ? d.resetAt : now + LIMITED_MS);
-        }
+        if (d.markLimited && state.model != null) markLimited(state.model, d.resetAt, now);
         if (d.markUnavailable && state.model != null) {
             UNAVAILABLE.add(state.model);
         }

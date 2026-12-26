@@ -1474,7 +1474,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 LinearLayout utx = column(this);
                 utx.setPaddingRelative(dp(this, 10), 0, 0, 0);
                 utx.addView(text(this, getString(R.string.agent_update_to, AgentUpdates.latest(this, a[0])), 14, ACCENT_TEXT));
-                utx.addView(text(this, Ui.downloadNote(this, getString(Account.of(a[0]).installSizeRes())), 12, MUTED));
+                utx.addView(text(this, Ui.downloadNote(this, getString(Account.of(a[0]).updateSizeRes())), 12, MUTED));
                 u.addView(utx, weight1());
                 u.setOnClickListener(v -> {
                     d[0].dismiss();

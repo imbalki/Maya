@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /** JVM checks for the download sizes and wording (no Android calls). */
@@ -15,6 +16,18 @@ public class DownloadSizesTest {
         File f = new File("app/src/main/res/values/strings_maya_screens.xml");
         if (!f.isFile()) f = new File("src/main/res/values/strings_maya_screens.xml");
         return f;
+    }
+
+    private static File mainStrings() {
+        File f = new File("app/src/main/res/values/strings.xml");
+        if (!f.isFile()) f = new File("src/main/res/values/strings.xml");
+        return f;
+    }
+
+    private static String source(String name) throws Exception {
+        File f = new File("app/src/main/java/app/maya/" + name);
+        if (!f.isFile()) f = new File("src/main/java/app/maya/" + name);
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
     }
 
     @Test
@@ -44,5 +57,29 @@ public class DownloadSizesTest {
         assertTrue(xml.contains("Downloads about %1$s once"));
         assertTrue(xml.contains("Use Wi-Fi if you can"));
         assertTrue(xml.contains("%1$s of %2$s"));
+    }
+
+    @Test
+    public void agentUpdatesNeverClaimFirstInstallSize() throws Exception {
+        for (Account a : Account.ALL) {
+            assertEquals("Update size must be the honest unknown line for " + a.agent,
+                    R.string.maya_update_size_unknown, a.updateSizeRes());
+        }
+        String signIn = source("SignInActivity.java");
+        int updateAt = signIn.indexOf("private void updateButton() {");
+        assertTrue(updateAt >= 0);
+        String updateButton = signIn.substring(updateAt, signIn.indexOf("secondary(", updateAt));
+        assertTrue(updateButton.contains("getString(acc.updateSizeRes())"));
+        assertFalse(updateButton.contains("installSizeRes"));
+        assertTrue(source("ChatActivity.java").contains("Account.of(a[0]).updateSizeRes()"));
+        assertFalse(source("ChatActivity.java").contains("installSizeRes"));
+        assertTrue(source("WebSettings.java").contains("version += \"\\n\" + Ui.downloadNote(c, t(a.updateSizeRes()));"));
+    }
+
+    @Test
+    public void antigravitySetupStepHasItsOwnSize() throws Exception {
+        String xml = new String(Files.readAllBytes(mainStrings().toPath()), StandardCharsets.UTF_8);
+        assertTrue(xml.contains("name=\"setup_step_install_agy\">Maya downloads its own small Linux and %1$s from Google (about 200 MB).</string>"));
+        assertTrue(source("SetupActivity.java").contains("R.string.setup_step_install_agy"));
     }
 }

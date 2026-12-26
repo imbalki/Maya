@@ -2,6 +2,7 @@ package app.maya;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -381,6 +382,14 @@ public class FreeModelsTest {
         assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, usedUpNoTime.action);
         assertEquals(0L, usedUpNoTime.resetAt);
 
+        // Used up while switching to another approved model: the service-given reset time is kept too.
+        FreeModels.FailureDecision usedUpSwitchTimed = FreeModels.decideAfterFailure(
+                false, false, "Free usage limit reached. Resets in 3h", first, Collections.singleton(first), 0,
+                Collections.<String>emptySet(), Collections.<String, Long>emptyMap(),
+                live, ids, 1000L, false);
+        assertEquals(FreeModels.FailureAction.SWITCH_FREE, usedUpSwitchTimed.action);
+        assertEquals(1000L + 3 * Limits.HOUR, usedUpSwitchTimed.resetAt);
+
         // Gone: moves to another approved free model.
         FreeModels.FailureDecision gone = FreeModels.decideAfterFailure(
                 false, false, "Model not found", first, Collections.singleton(first), 0,
@@ -437,6 +446,57 @@ public class FreeModelsTest {
                 live, ids, 1000L, false);
         assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, capped.action);
         assertNull(capped.nextModel);
+    }
+
+    @Test
+    public void freeLimitCardResetTimeIsOnlyWhatTheServiceGave() {
+        String id = "opencode/card-reset-check-" + System.nanoTime();
+        List<String> approved = Collections.singletonList(id);
+
+        // No time from the service: the model still cools down for an hour, but the card is not given a reset time.
+        FreeModels.markLimited(id, 0L, 1_000L);
+        assertEquals(0L, FreeModels.freeLimitResetNow(approved, 2_000L));
+
+        // A service-given time is shown.
+        FreeModels.markLimited(id, 5_000L, 1_000L);
+        assertEquals(5_000L, FreeModels.freeLimitResetNow(approved, 2_000L));
+        assertEquals(0L, FreeModels.freeLimitResetNow(approved, 5_000L));
+
+        // A later limit with no time clears the old service time (never falls back to the cooldown).
+        FreeModels.markLimited(id, 0L, 6_000L);
+        assertEquals(0L, FreeModels.freeLimitResetNow(approved, 7_000L));
+
+        // The earliest service-given time among the approved models wins.
+        Map<String, Long> given = new HashMap<>();
+        given.put("a", 9_000L);
+        given.put("b", 8_000L);
+        given.put("c", 0L);
+        assertEquals(8_000L, FreeModels.freeLimitReset(
+                given, Arrays.asList("a", "b", "c"), 1_000L));
+        assertEquals(0L, FreeModels.freeLimitReset(
+                given, Collections.singletonList("c"), 1_000L));
+    }
+
+    @Test
+    public void onlyOneFreeLimitCardStandsUntilMayaAnswers() {
+        List<Sessions.Msg> messages = new ArrayList<>();
+        assertFalse(FreeModels.hasActiveFreeLimitCard(messages));
+        messages.add(new Sessions.Msg(Bubble.Kind.USER, "hello"));
+        assertFalse(FreeModels.hasActiveFreeLimitCard(messages));
+
+        Sessions.Msg card = new Sessions.Msg(Bubble.Kind.NOTE, "The free limit is used up.");
+        card.freeLimit = true;
+        messages.add(card);
+        assertTrue(FreeModels.hasActiveFreeLimitCard(messages));
+
+        // Another send that hits the same limit does not add a second card.
+        messages.add(new Sessions.Msg(Bubble.Kind.USER, "try again"));
+        messages.add(new Sessions.Msg(Bubble.Kind.NOTE, "other note"));
+        assertTrue(FreeModels.hasActiveFreeLimitCard(messages));
+
+        // After Maya answers again, a later limit may show its own new card.
+        messages.add(new Sessions.Msg(Bubble.Kind.MAYA, "I'm back."));
+        assertFalse(FreeModels.hasActiveFreeLimitCard(messages));
     }
 
     @Test

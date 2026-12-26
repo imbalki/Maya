@@ -136,16 +136,7 @@ public class SignInActivity extends Screen implements Account.Listener {
                         : acc.muse() ? R.string.signin_install_sub_muse
                         : acc.hermes() ? R.string.signin_install_sub_hermes
                         : R.string.signin_install_sub_codex), false);
-                note(Ui.downloadNote(this, getString(acc.claude() ? R.string.signin_install_size_claude
-                        : acc.opencode() ? R.string.signin_install_size_opencode
-                        : acc.agy() ? R.string.signin_install_size_agy
-                        : acc.grok() ? R.string.signin_install_size_grok
-                        : acc.copilot() ? R.string.signin_install_size_copilot
-                        : acc.pi() ? R.string.signin_install_size_pi
-                        : acc.vibe() ? R.string.signin_install_size_vibe
-                        : acc.muse() ? R.string.signin_install_size_muse
-                        : acc.hermes() ? R.string.signin_install_size_hermes
-                        : R.string.signin_install_size_codex)));
+                note(Ui.downloadNote(this, getString(acc.installSizeRes())));
                 primary(getString(R.string.signin_install, acc.name()), v -> {
                     if (acc.install(this)) {
                         NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.SETUP_DOWNLOAD);
@@ -555,7 +546,7 @@ public class SignInActivity extends Screen implements Account.Listener {
     }
 
     private void updateButton() {
-        note(Ui.downloadNote(this, getString(acc.installSizeRes())));
+        note(Ui.downloadNote(this, getString(acc.updateSizeRes())));
         secondary(getString(acc.oldOpencode() ? R.string.signin_update_opencode2 : R.string.signin_check_updates),
                 v -> { // (one agent's update at a time, whichever screen it was asked from: see Account.update)
                     if (!AgentUpdates.start(this, acc.agent)) Toast.makeText(this, getString(R.string.agent_update_later, acc.name()), Toast.LENGTH_LONG).show();

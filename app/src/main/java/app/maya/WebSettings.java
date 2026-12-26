@@ -324,7 +324,7 @@ final class WebSettings {
             if (!ready) phone(a.name(), status);
             String version = a.version.isEmpty() ? status : status + " · " + a.version;
             if (a.updateFailed) version += "\n" + t(R.string.agent_update_failed, a.name());
-            version += "\n" + Ui.downloadNote(c, t(res("signin_install_size_" + a.agent)));
+            version += "\n" + Ui.downloadNote(c, t(a.updateSizeRes()));
             action("update." + a.agent, a.name(), version,
                     a.oldOpencode() ? R.string.signin_update_opencode2 : R.string.signin_check_updates,
                     v -> { if (!AgentUpdates.start(c, a.agent)) throw new IllegalStateException(); }, true);

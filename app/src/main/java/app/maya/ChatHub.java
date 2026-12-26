@@ -4350,10 +4350,7 @@ final class ChatHub {
 
     /** A note in the chat with the Add a connection button and any local model buttons (FreeLimitCard). */
     private void addFreeLimitCard(Sessions.Session ses, String text) {
-        if (!ses.messages.isEmpty()) {
-            Sessions.Msg last = ses.messages.get(ses.messages.size() - 1);
-            if (last.freeLimit && text.equals(last.text)) return;
-        }
+        if (FreeModels.hasActiveFreeLimitCard(ses.messages)) return; // (one card per limit until Maya answers)
         Sessions.Msg m = new Sessions.Msg(Bubble.Kind.NOTE, text);
         m.freeLimit = true;
         sessions.add(ses, m);
