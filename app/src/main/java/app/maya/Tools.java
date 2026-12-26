@@ -1075,7 +1075,7 @@ final class Tools {
     /** Answers that mean the action didn't happen: Maya refused it, the user said no, or it failed. */
     private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:",
             "NOT ANSWERED", "Error", "No installed app matches ", "Several apps match ", "Could not open ",
-            "Element is not visible"};
+            "Element is not visible", "Not swiped"};
 
     /** Did this answer say the action wasn't done? (its first words) */
     static boolean notDone(JSONObject r) {
@@ -1096,6 +1096,7 @@ final class Tools {
     static void runStarted(String chat) {
         steps.remove(chat);
         lastStep.remove(chat);
+        UnreadTries.forget(chat);
         Routines.runStarted(chat);
     }
 
@@ -1548,6 +1549,29 @@ final class Tools {
             for (Cover c : coversAbove(windows, w)) if (c.area.contains(x, y)) return c.name;
         }
         return null;
+    }
+
+    private static final String UNDER_ANOTHER =
+            "Not tapped: another button lies over this element, so the tap would land on that instead. Scroll the element "
+                    + "into the clear, then read_screen and tap it. To tap what's there on purpose, give x and y.";
+
+    private static A11yN wrap(AccessibilityNodeInfo n) {
+        return n == null ? null : new A11yN(n);
+    }
+
+    /**
+     * Where to press element n (r: its bounds): its middle, or a part of it that shows when a floating button or another
+     * window lies there. Null when another button lies over all of it. An element that is no button of its own keeps its middle.
+     */
+    private int[] pressPoint(AccessibilityNodeInfo n, Rect r) {
+        int[] middle = {r.centerX(), r.centerY()};
+        if (clickableAncestor(n, false) == null) return middle;
+        boolean window = coveredBy(n, middle[0], middle[1]) != null;
+        A11yN aimed = new A11yN(n);
+        if (!window && !ScreenWalk.otherButton(aimed, wrap(Guard.nodeAt(windows(), middle[0], middle[1])))) return middle;
+        int[] clear = ScreenWalk.clearPoint(wrapWindows(windows()), aimed);
+        if (clear != null && coveredBy(n, clear[0], clear[1]) == null) return clear;
+        return window ? middle : null; // (what covers it is named then)
     }
 
     /** A note when the tap at x, y lands on another button than the element aimed at, in the same window. */
@@ -2619,7 +2643,7 @@ final class Tools {
     /**
      * Right before every press: fetch the control, people, draft, place and safety facts again and
      * compare with the bound approval. If they changed, do not press. A slow read counts as a wait.
-     * When the aimed-at element moved, {@code xy} is updated to its new centre.
+     * When the aimed-at element moved, {@code xy} is updated to where it is now.
      */
     private String lookAgainBeforePress(AccessibilityNodeInfo n, AccessibilityNodeInfo hit, int[] xy, boolean enter,
                                         ScreenDecision.Bound judged, String changed) throws InterruptedException {
@@ -2633,11 +2657,13 @@ final class Tools {
             Rect r = new Rect();
             n.getBoundsInScreen(r);
             if (r.isEmpty()) return changed;
+            int[] at = enter ? null : pressPoint(n, r);
+            if (at == null) at = new int[]{r.centerX(), r.centerY()};
             if (xy != null && xy.length >= 2) {
-                xy[0] = r.centerX();
-                xy[1] = r.centerY();
+                xy[0] = at[0];
+                xy[1] = at[1];
             }
-            if (!enter && coveredBy(n, r.centerX(), r.centerY()) != null) return changed;
+            if (!enter && coveredBy(n, at[0], at[1]) != null) return changed;
             now = n;
         } else {
             int x = xy[0], y = xy[1];
@@ -2683,15 +2709,23 @@ final class Tools {
             y = a.getInt("y");
         }
         if (n != null) {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            int[] at = pressPoint(n, r);
+            if (at != null) {
+                x = at[0];
+                y = at[1];
+            }
             String cover = coveredBy(n, x, y);
             if (cover != null) return "Not tapped: this element is covered by " + cover + " at (" + x + ", " + y + "), so the tap "
                     + "would land on that instead. Close it or scroll the element into the clear, then read_screen. To tap what's "
                     + "there on purpose, give x and y.";
+            if (at == null) return UNDER_ANOTHER;
         }
-        AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
         String gated = gateTouch(longPress ? ScreenWalk.Kind.LONG_PRESS : ScreenWalk.Kind.TAP, x, y, x, y,
                 "Tap this");
         if (gated != null) return gated;
+        AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y); // (after the gate, which may have waited for the screen)
         if (n == null && hit == null) {
             hit = Guard.nodeAt(windows(), x, y);
             if (hit == null) return unseenHandsOn("Tap this");
@@ -2710,6 +2744,9 @@ final class Tools {
         // the screen may have moved under a card: what the finger lands on must be what was judged
         if (n != null && hit != null && (CARD_SHOWN.get() || WAITED.get())
                 && !samePress(hit, Guard.nodeAt(windows(), x, y))) return SCREEN_CHANGED_TAP;
+        // another button came to lie over it since then
+        if (n != null && clickableAncestor(n, false) != null && ScreenWalk.otherButton(new A11yN(n),
+                wrap(Guard.nodeAt(windows(), x, y)))) return SCREEN_CHANGED_TAP;
         if (n != null || hit != null) used((n != null ? n : hit).getPackageName());
         String label = Guard.buttonLabel(n != null ? n : hit);
         svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
@@ -3284,11 +3321,14 @@ final class Tools {
             CARD_SHOWN.set(false);
             WAITED.set(false);
             forgetWalk();
-            ScreenDecision.Bound judged = lookingUp ? null : boundOf(target, true);
-            String gate = lookingUp ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
+            // (a rule's run asks before every Enter, and so does the person's own ask list)
+            boolean address = !ruleRun() && target.refresh() && addressEnter(target)
+                    && !Guard.listed(svc, "ask", Guard.buttonLabel(target), str(target.getPackageName()));
+            ScreenDecision.Bound judged = lookingUp || address ? null : boundOf(target, true);
+            String gate = lookingUp || address ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
             if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
             boolean already = gate != null; // "": a card just approved this Enter
-            String blocked = already ? null
+            String blocked = already || address ? null
                     : oldNet(target, null, str(target.getPackageName()), "Press Enter to send", card, text, false);
             if (blocked != null) return result + " Not sent: " + blocked;
             if (judged != null) {
@@ -3546,29 +3586,33 @@ final class Tools {
 
     /**
      * Every gesture goes through {@link ScreenWalk#missingOrBlank} first: no root, no node, or a large
-     * unlabeled surface. A missing node is re-read once, then UNSEEN. A shop/money swipe over a blank
+     * unlabeled surface. A missing node is re-read for a short while, then UNSEEN. A shop/money swipe over a blank
      * surface is the person's; an ordinary app's is silent.
      */
     private String gateTouch(ScreenWalk.Kind kind, int x, int y, int x2, int y2, String verb)
             throws InterruptedException {
         int[] sz = screenSize();
-        List<ScreenWalk.Win> wins = wrapWindows(windows());
-        ScreenWalk.N at = ScreenWalk.nodeAt(wins, x, y);
-        String pkg = at != null ? at.pkg() : "";
-        boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
-        boolean money = Guard.moneyApp(svc, pkg);
-        ScreenWalk.Touch t = ScreenWalk.missingOrBlank(kind, wins, x, y, sz[0], sz[1], shop, money, pkg);
-        if (t != null && t.rereadThenUnseen) {
-            wins = wrapWindows(windows());
-            at = ScreenWalk.nodeAt(wins, x, y);
+        ScreenWalk.Touch t;
+        String pkg;
+        boolean shop, money;
+        long start = System.nanoTime();
+        while (true) {
+            List<ScreenWalk.Win> wins = wrapWindows(windows());
+            ScreenWalk.N at = ScreenWalk.nodeAt(wins, x, y);
             pkg = at != null ? at.pkg() : "";
             shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
             money = Guard.moneyApp(svc, pkg);
             t = ScreenWalk.missingOrBlank(kind, wins, x, y, sz[0], sz[1], shop, money, pkg);
-            if (t != null && t.rereadThenUnseen) return unseenHandsOn(verb);
+            if (t == null || t.outcome != ScreenDecision.Outcome.UNSEEN) break;
+            // mostly a screen that is just opening: look again until it has settled (a blank one gets less time)
+            long wait = t.rereadThenUnseen ? ScreenWalk.SETTLE_NS : ScreenWalk.SETTLE_NS / 2;
+            if (System.nanoTime() - start > wait || stopNow()) break;
+            Thread.sleep(ScreenWalk.SETTLE_STEP_MS);
         }
         if (t == null) return null;
-        if (t.outcome == ScreenDecision.Outcome.UNSEEN) return unseenHandsOn(verb);
+        if (t.outcome == ScreenDecision.Outcome.UNSEEN) {
+            return t.rereadThenUnseen ? unseenHandsOn(verb) : unseenHandsOn(verb, pkg, "", shop || money);
+        }
         if (t.outcome == ScreenDecision.Outcome.PERSON) {
             MayaCards.next(MayaCards.Action.PAYMENT);
             boolean swipe = kind == ScreenWalk.Kind.SWIPE || kind == ScreenWalk.Kind.SCROLL
@@ -3579,10 +3623,24 @@ final class Tools {
         return null;
     }
 
-    private String unseenHandsOn(String verb) throws InterruptedException {
+    /**
+     * Maya can't read what is there and presses nothing. In an ordinary place the agent looks again or goes another way
+     * first ({@link UnreadTries}); the person is asked when that failed. strict: a shop, a paying app, or a card, PIN,
+     * code or password box, where the person is asked right away. step: what it was aimed at, "" for a spot.
+     */
+    private String unseenHandsOn(String verb, String pkg, String step, boolean strict) throws InterruptedException {
+        if (!strict && !UnreadTries.askPerson(noteKey(), pkg, step, android.os.SystemClock.elapsedRealtime())) {
+            return UnreadTries.lookAgain(verb.startsWith("Tap") ? "Not tapped" : verb.startsWith("Press") ? "Not pressed" : "Not swiped");
+        }
         MayaCards.next(MayaCards.Action.UNSEEN);
         String r = guardAction(verb, in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
         return r == null ? "" : r;
+    }
+
+    /** As above for a spot where no app could be read. */
+    private String unseenHandsOn(String verb) throws InterruptedException {
+        String pkg = frontPkg();
+        return unseenHandsOn(verb, pkg, "", pkg == null || Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg));
     }
 
     private int[] screenSize() {
@@ -3633,10 +3691,8 @@ final class Tools {
             if (payOut == ScreenDecision.Outcome.UNSEEN) {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
-                final String l = label;
-                MayaCards.next(MayaCards.Action.UNSEEN);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
-                        in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
+                return unseenHandsOn("Swipe \u201c" + (label == null ? "this" : label) + "\u201d", pkg,
+                        label == null ? "" : label, shop || ScreenDecision.secretField(ctl));
             }
             if (payOut == ScreenDecision.Outcome.PERSON) {
                 String label = Guard.buttonLabel(n);
@@ -4455,16 +4511,14 @@ final class Tools {
                 str(target.getClassName()), hintOf(target), descOf(target), target.isShowingHintText(), "");
         ScreenDecision.Screen scr = screenFor(target, ctl, shop);
         ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
+        boolean browserNav = !enter && browserNav(target, hit, pkg, labels, viewId);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
         // A committing control on a checkout or payment screen is the person's, never an Approve card.
-        if (payOut == ScreenDecision.Outcome.UNSEEN) {
+        if (payOut == ScreenDecision.Outcome.UNSEEN && !browserNav) {
             String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            final String l = label;
-            MayaCards.next(MayaCards.Action.UNSEEN);
-            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l)
-                    + "\u201d", in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
-            return r == null ? "" : r;
+            return unseenHandsOn((enter ? "Press Enter on \u201c" : "Tap \u201c") + (label == null ? "this" : label)
+                    + "\u201d", pkg, label == null ? "" : label, shop || ScreenDecision.secretField(ctl));
         }
         if (payOut == ScreenDecision.Outcome.PERSON) {
             String label = Guard.ownLabel(target);
@@ -4484,6 +4538,8 @@ final class Tools {
                     in -> tapCard(l, in), null, false, false, true);
             return r == null ? "" : r;
         }
+        // a browser's own home, tabs, reload or back button moves between pages: it sends nothing
+        if (browserNav) return null;
         // 1. calls: never in a task that doesn't ask for one; else the contact's card
         if (!enter && (SendRules.callButton(pkg, labels, viewId) || SendRules.dialerTapMayCall(pkg, labels, target.isEditable()))) {
             String task = taskWords();
@@ -4738,7 +4794,7 @@ final class Tools {
     }
 
     /** Accessibility node as {@link ScreenWalk.N} so the phone walk is the same as the tests. */
-    private static final class A11yN implements ScreenWalk.N {
+    static final class A11yN implements ScreenWalk.N {
         final AccessibilityNodeInfo n;
 
         A11yN(AccessibilityNodeInfo n) {
@@ -4893,6 +4949,20 @@ final class Tools {
         return false;
     }
 
+    /** A known browser's own toolbar button, with nothing else lying on it. Never one in a web page. */
+    private static boolean browserNav(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg,
+                                      List<String> labels, String viewId) {
+        A11yN t = new A11yN(target);
+        return !target.isEditable() && (hit == null || hit == target || !ScreenWalk.otherButton(t, new A11yN(hit)))
+                && SafetyNet.browserButton(pkg, viewId, labels, ScreenWalk.appOwn(t));
+    }
+
+    /** Enter in a known browser's own address bar, on an address or search words: it only opens a page. */
+    private static boolean addressEnter(AccessibilityNodeInfo n) {
+        return n != null && n.isEditable() && !n.isPassword() && SafetyNet.addressEnter(str(n.getPackageName()),
+                n.getViewIdResourceName(), fieldText(n), ScreenWalk.appOwn(new A11yN(n)));
+    }
+
     /** Nothing says what this press does, and there are words on the screen that it could send or post. */
     private boolean namelessMaySend(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
         A11yN t = new A11yN(target), h = hit == null || hit == target ? null : new A11yN(hit);
@@ -4915,7 +4985,7 @@ final class Tools {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
             AccessibilityNodeInfo root = w.getRoot();
             if (root == null || Guard.isMaya(root)) continue;
-            collectFilledEditableBounds(root, filledBoxes, 0);
+            collectFilledEditableBounds(root, filledBoxes, 0, false);
         }
         for (Rect br : filledBoxes) {
             if (ApprovalRules.isBeside(br.left, br.top, br.right, br.bottom, tr.left, tr.top, tr.right, tr.bottom)) {
@@ -4925,9 +4995,12 @@ final class Tools {
         return false;
     }
 
-    private static void collectFilledEditableBounds(AccessibilityNodeInfo n, List<Rect> out, int depth) {
+    private static void collectFilledEditableBounds(AccessibilityNodeInfo n, List<Rect> out, int depth, boolean inPage) {
         if (n == null || depth > 40 || out.size() > 20 || !n.isVisibleToUser()) return;
-        if (n.isEditable() && !n.isShowingHintText()) {
+        inPage = inPage || "android.webkit.WebView".equals(String.valueOf(n.getClassName()));
+        // (a browser's own address bar holds an address, not a message)
+        if (n.isEditable() && !n.isShowingHintText()
+                && (inPage || !SafetyNet.addressBar(str(n.getPackageName()), n.getViewIdResourceName()))) {
             CharSequence t = n.getText();
             if (t != null && t.toString().trim().length() > 0) {
                 Rect r = new Rect();
@@ -4935,10 +5008,11 @@ final class Tools {
                 if (!r.isEmpty()) out.add(r);
             }
         }
-        for (int i = 0; i < n.getChildCount(); i++) collectFilledEditableBounds(n.getChild(i), out, depth + 1);
+        for (int i = 0; i < n.getChildCount(); i++) collectFilledEditableBounds(n.getChild(i), out, depth + 1, inPage);
     }
 
     private static void addLabels(List<String> out, AccessibilityNodeInfo n) {
+        int had = out.size();
         AccessibilityNodeInfo cur = n;
         for (int i = 0; cur != null && i < 8; i++) { // the node, and up to its button
             if (i < 3 || cur.isClickable()) { // (a button further up names a drawing deep inside it)
@@ -4953,6 +5027,9 @@ final class Tools {
                     for (CharSequence cs : new CharSequence[]{k.getText(), k.getContentDescription()}) {
                         if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) out.add(cs.toString());
                     }
+                }
+                if (out.size() == had) { // a row whose words sit deeper in it
+                    for (String s : ScreenWalk.innerWords(new A11yN(cur))) if (!out.contains(s)) out.add(s);
                 }
                 break;
             }

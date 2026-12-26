@@ -431,6 +431,50 @@ final class SafetyNet {
         return bar != null && viewId.equals(pkg + ":id/" + bar);
     }
 
+    /** A browser whose own controls Maya knows (see {@link #addressBar}). */
+    private static boolean knownBrowser(String pkg) {
+        return pkg != null && (CHROMIUM.matcher(pkg).matches() || pkg.equals("com.sec.android.app.sbrowser")
+                || pkg.equals("org.mozilla.firefox") || pkg.equals("com.opera.browser")
+                || pkg.equals("com.duckduckgo.mobile.android"));
+    }
+
+    /**
+     * Enter here only goes to an address or looks something up: a known browser's own address bar with a web address or
+     * search words in it. Not one that starts another app or a script ("tel:", "upi:", "javascript:").
+     */
+    static boolean addressEnter(String pkg, String viewId, String typed, boolean appOwn) {
+        if (!appOwn || typed == null || typed.trim().isEmpty() || !addressBar(pkg, viewId)) return false;
+        java.util.regex.Matcher m = SCHEME.matcher(typed.trim());
+        if (!m.find()) return true;
+        String scheme = m.group(1).toLowerCase(Locale.ROOT);
+        if (m.group(2).isEmpty()) return !APP_SCHEME.matcher(scheme).matches(); // "roses: when to prune" is a search
+        return scheme.equals("http") || scheme.equals("https") || scheme.equals("about") || scheme.equals("chrome")
+                || (m.group(2).matches("\\d") && (scheme.contains(".") || scheme.equals("localhost"))); // host:port
+    }
+
+    private static final Pattern APP_SCHEME = Pattern.compile("javascript|vbscript|data|blob|file|content|tel|sms|smsto|mms|"
+            + "mmsto|mailto|intent|android-app|market|geo|upi|view-source");
+    private static final Pattern SCHEME = Pattern.compile("^([A-Za-z][A-Za-z0-9+.-]*):(\\S?)");
+
+    private static final Pattern BROWSER_NAV_ID = Pattern.compile("home_button|tab_switcher_button|refresh_button|"
+            + "reload_button|back_button|forward_button");
+    private static final Pattern BROWSER_NAV = Pattern.compile("(?iu)home|home ?page|open the home ?page|back|go back|"
+            + "navigate back|forward|go forward|refresh|reload|refresh page|reload page|stop loading|tabs|"
+            + "(?:switch or close|show|open|view) tabs|(?:\\d+|no) (?:open )?tabs?(?:[,.]? (?:tap|double.tap) to switch tabs)?|"
+            + "\\d+ open tabs?, tap to switch tabs|होम|वापस जाएं|रीफ़्रेश करें|முகப்பு");
+
+    /**
+     * A known browser's own home, tabs, reload, back or forward button: it moves between pages, it sends nothing.
+     * appOwn: it is part of the browser's screen; a button in a web page may call itself anything and never counts.
+     */
+    static boolean browserButton(String pkg, String viewId, List<String> labels, boolean appOwn) {
+        if (!appOwn || !knownBrowser(pkg) || labels == null || labels.isEmpty()) return false;
+        String own = pkg + ":id/";
+        if (viewId != null && viewId.startsWith(own) && BROWSER_NAV_ID.matcher(viewId.substring(own.length())).matches()) return true;
+        for (String l : labels) if (l == null || !BROWSER_NAV.matcher(l.trim()).matches()) return false;
+        return true;
+    }
+
     /**
      * Could a button that doesn't say what it does send what is in this filled box? Unlike Enter, a button sends the
      * whole form: a subject, a receiver, a link, a number or a code counts too. Only a search box, a date and a known

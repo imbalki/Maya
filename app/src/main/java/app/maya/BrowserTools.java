@@ -570,6 +570,13 @@ final class BrowserTools {
     private String approve(String what, String card, String draft, boolean send, boolean forceAsk, boolean phoneOnly,
                            MayaCards.Action action)
             throws InterruptedException {
+        // an ordinary page Maya couldn't read: the agent looks again first (a card, PIN, code or password box: the person)
+        if (action == MayaCards.Action.UNSEEN && !ScreenDecision.secretField(ScreenDecision.control(what, "", "button",
+                false, false, false)) && !UnreadTries.askPerson(McpServer.CALLER_CHAT.get(), "browser", what,
+                android.os.SystemClock.elapsedRealtime())) {
+            return "Not tapped: Maya couldn't read this page yet, so nothing was pressed. It may still be loading. Call "
+                    + "browser_read and do the step again, or go another way. If that fails too, Maya asks the user to tap it.";
+        }
         MayaCards.next(action);
         String summary = draft == null || draft.trim().isEmpty() ? card
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
