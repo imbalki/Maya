@@ -206,24 +206,27 @@ final class ScreenWalk {
         }
     }
 
-    /**
-     * Money, or a long number (a phone, an order): another one is something else. Also a bare 1,299 or 12.50.
-     */
-    private static final java.util.regex.Pattern EXACT_NUMBER = java.util.regex.Pattern.compile("(?ium)\\p{Sc}"
+    /** A row about money: every digit in it counts. */
+    private static final java.util.regex.Pattern MONEY = java.util.regex.Pattern.compile("(?ium)\\p{Sc}"
             + "|(?<![\\p{L}\\p{M}])(?:rs|inr|usd|eur|gbp|rupees?|dollars?|euros?|pounds?|price|total|amount|fare|cost|fees?|balance"
-            + "|\u0930\u0941|\u0930\u0941\u092a\u092f\u0947|\u0930\u0941\u092a\u090f|\u0bb0\u0bc2|\u0bb0\u0bc2\u0baa\u0bbe\u0baf\u0bcd)(?![\\p{L}\\p{M}])"
-            + "|\\p{Nd}(?:[ ().\\-]*\\p{Nd}){6,}"
-            + "|\\|\\s*\\p{Nd}{1,3}(?:,\\p{Nd}{2,3})+(?:\\.\\p{Nd}+)?\\s*(?:\\||$)|\\|\\s*\\p{Nd}+\\.\\p{Nd}{2}\\s*(?:\\||$)");
+            + "|\u0930\u0941|\u0930\u0941\u092a\u092f\u0947|\u0930\u0941\u092a\u090f|\u0bb0\u0bc2|\u0bb0\u0bc2\u0baa\u0bbe\u0baf\u0bcd)(?![\\p{L}\\p{M}])");
+
+    private static final String NOT_IN = "(?<![\\p{L}\\p{M}\\p{Nd}_.,:/])", ENDS = "(?![\\p{L}\\p{M}\\p{Nd}_]|[.:/]\\p{Alnum})",
+            ONE_TIME = "\\p{Nd}+(?:[.,]\\p{Nd}+)?\\s*(?:s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?)" + ENDS;
+    /** What goes on changing in a row that stays the same: a percentage; a time such as 0:47, 1:02:33, 12 s or 1 h 5 min. */
+    private static final java.util.regex.Pattern PERCENT = java.util.regex.Pattern.compile(
+            NOT_IN + "\\p{Nd}+(?:[.,]\\p{Nd}+)?\\s*%" + ENDS),
+            TIME = java.util.regex.Pattern.compile("(?iu)" + NOT_IN + "(?:\\p{Nd}{1,2}(?::\\p{Nd}{2}){1,2}" + ENDS
+                    + "|" + ONE_TIME + "(?:\\s*" + ONE_TIME + ")*)");
 
     /**
-     * Every word on a node and in it, for telling whether it is still the same. Digits count only as "a number"
-     * ({@link ScreenDecision#anyNumber}: a percentage or a time goes on changing), unless the row has money or a long
-     * number in it: then every digit counts. afresh: as they are right now.
+     * Every word on a node and in it, for telling whether it is still the same. Every digit counts, but for a running
+     * percentage or time in a row that isn't about money. afresh: as they are right now.
      */
     private static String allWords(N n, boolean afresh) {
         StringBuilder exact = new StringBuilder(), any = new StringBuilder();
         allWords(n, afresh, exact, any, new int[1], 0);
-        return (EXACT_NUMBER.matcher(exact).find() ? exact : any).toString();
+        return (MONEY.matcher(exact).find() ? exact : any).toString();
     }
 
     private static void allWords(N n, boolean afresh, StringBuilder exact, StringBuilder any, int[] seen, int depth) {
@@ -231,7 +234,7 @@ final class ScreenWalk {
         if (afresh && depth > 0 && !n.refresh()) return; // (gone: its words are missed)
         String at = depth + "|" + n.viewId() + "|", says = n.words() + "|" + n.desc() + "\n";
         exact.append(at).append(says);
-        any.append(at).append(ScreenDecision.anyNumber(says));
+        any.append(at).append(TIME.matcher(PERCENT.matcher(says).replaceAll("#%")).replaceAll("#time"));
         for (int i = 0; i < n.childCount(); i++) allWords(n.child(i), afresh, exact, any, seen, depth + 1);
     }
 

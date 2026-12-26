@@ -359,13 +359,17 @@ public class SteadyReadingTest {
 
     @Test
     public void aNumberThatGoesOnChangingDoesNotRefuseTheRow() {
-        for (String[] s : new String[][]{{"45%", "46%"}, {"Downloading 9 of 120 MB", "Downloading 10 of 120 MB"}, {"0:59", "1:00"},
-                {"4 min left", "3 min left"}}) {
+        for (String[] s : new String[][]{{"45%", "46%"}, {"12.5 %", "100 %"}, {"Downloading, 9%", "Downloading, 10%"},
+                {"0:59", "1:00"}, {"59:59", "1:00:00"}, {"-0:47", "-0:46"}, {"0:47 / 3:20", "0:48 / 3:20"}, {"12 s", "11 s"}, {"4 min left", "3 min left"},
+                {"1 min left", "59 s left"}, {"2 h", "1 h 59 min"}, {"1h 5m 45% remaining 3 minutes", "1h 5m 46% remaining 2 minutes"}}) {
             assertTrue(s[0], pressedAfter(s[0], s[1]));
         }
         for (String[] s : new String[][]{{"45%", "Paused"}, {"45%", "45% failed"}, {"4 min left", "4 min late"},
                 {"\u20b9 240", "\u20b9 260"}, {"Rs. 240", "Rs. 260"}, {"240 INR", "260 INR"}, {"$5", "$6"}, {"Total 240", "Total 260"},
-                {"1,299", "1,399"}, {"12.50", "13.50"}, {"5", "\u20b9 5"}, {"00000 00001", "00000 00002"}}) {
+                {"1,299", "1,399"}, {"12.50", "13.50"}, {"5", "\u20b9 5"}, {"00000 00001", "00000 00002"},
+                {"Scan 12.pdf", "Scan 13.pdf"}, {"Chapter 3", "Chapter 4"}, {"Order 1207", "Order 1208"}, {"Table for 2", "Table for 3"},
+                {"240", "260"}, {"Total 240, 45%", "Total 240, 46%"}, {"\u20b9 240 in 5 min", "\u20b9 240 in 4 min"}, {"Scan 12s.pdf", "Scan 13s.pdf"},
+                {"9 of 120 MB", "10 of 120 MB"}, {"12 songs", "13 songs"}, {"5 m", "6 m"}, {"Chapter 3, 45%", "Chapter 4, 46%"}, {"45%", "45 s"}}) {
             assertFalse(s[0], pressedAfter(s[0], s[1]));
         }
     }
