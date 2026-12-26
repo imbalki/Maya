@@ -86,7 +86,7 @@
     <string name="onboarding_agent_download_claude">Downloadt eenmalig ongeveer 235 MB (Maya\'s Linux en Claude Code van Anthropic).</string>
     <string name="onboarding_agent_download_opencode">Downloadt eenmalig ongeveer 230 MB (Maya\'s Linux, Node.js en OpenCode). Geen account nodig.</string>
     <string name="onboarding_agent_download_codex">Downloadt eenmalig ongeveer 150 MB (Maya\'s Linux, Node.js en Codex van OpenAI).</string>
-    <string name="onboarding_agent_download_agy">Downloadt eenmalig ongeveer 200 MB (Maya\'s Linux en de Antigravity CLI van Google).</string>
+    <string name="onboarding_agent_download_agy">Downloadt eenmalig ongeveer 145 MB (Maya\'s Linux en de Antigravity CLI van Google).</string>
     <string name="onboarding_agent_download_grok">Downloadt eenmalig ongeveer 170 MB (Maya\'s Linux en Grok Build van xAI).</string>
     <string name="onboarding_sign_in_claude">Inloggen met Claude</string>
     <string name="onboarding_sign_in_chatgpt">Inloggen met ChatGPT</string>
@@ -720,7 +720,7 @@
     <string name="signin_install_size_claude">Downloadt eenmalig ongeveer 235 MB: Maya\'s Linux en Claude Code van Anthropic. Gebruik wifi als dat kan.</string>
     <string name="signin_install_size_opencode">Downloadt eenmalig ongeveer 230 MB: Maya\'s Linux, Node.js en OpenCode. Gebruik wifi als dat kan.</string>
     <string name="signin_install_size_codex">Downloadt eenmalig ongeveer 150 MB: Maya\'s Linux, Node.js en Codex van OpenAI. Gebruik wifi als dat kan.</string>
-    <string name="signin_install_size_agy">Downloadt eenmalig ongeveer 200 MB: Maya\'s Linux en de Antigravity CLI van Google. Gebruik wifi als dat kan.</string>
+    <string name="signin_install_size_agy">Downloadt eenmalig ongeveer 145 MB: Maya\'s Linux en de Antigravity CLI van Google. Gebruik wifi als dat kan.</string>
     <string name="signin_install_size_grok">Downloadt eenmalig ongeveer 170 MB: Maya\'s Linux en Grok Build van xAI. Gebruik wifi als dat kan.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

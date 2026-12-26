@@ -114,7 +114,7 @@
     <string name="onboarding_agent_download_claude">需一次性下载约 235 MB（Maya 的 Linux，以及来自 Anthropic 的 Claude Code）。</string>
     <string name="onboarding_agent_download_opencode">需一次性下载约 230 MB（Maya 的 Linux、Node.js 和 OpenCode）。无需账号。</string>
     <string name="onboarding_agent_download_codex">需一次性下载约 150 MB（Maya 的 Linux、Node.js，以及来自 OpenAI 的 Codex）。</string>
-    <string name="onboarding_agent_download_agy">需一次性下载约 200 MB（Maya 的 Linux，以及来自 Google 的 Antigravity CLI）。</string>
+    <string name="onboarding_agent_download_agy">需一次性下载约 145 MB（Maya 的 Linux，以及来自 Google 的 Antigravity CLI）。</string>
     <string name="onboarding_agent_download_grok">需一次性下载约 170 MB（Maya 的 Linux，以及来自 xAI 的 Grok Build）。</string>
     <!-- Buttons on the agent card. -->
     <string name="onboarding_sign_in_claude">使用 Claude 登录</string>
@@ -929,7 +929,7 @@
     <string name="signin_install_size_claude">需一次性下载约 235 MB：Maya 的 Linux，以及来自 Anthropic 的 Claude Code。建议使用 WLAN。</string>
     <string name="signin_install_size_opencode">需一次性下载约 230 MB：Maya 的 Linux、Node.js 和 OpenCode。建议使用 WLAN。</string>
     <string name="signin_install_size_codex">需一次性下载约 150 MB：Maya 的 Linux、Node.js，以及来自 OpenAI 的 Codex。建议使用 WLAN。</string>
-    <string name="signin_install_size_agy">需一次性下载约 200 MB：Maya 的 Linux，以及来自 Google 的 Antigravity CLI。建议使用 WLAN。</string>
+    <string name="signin_install_size_agy">需一次性下载约 145 MB：Maya 的 Linux，以及来自 Google 的 Antigravity CLI。建议使用 WLAN。</string>
     <string name="signin_install_size_grok">需一次性下载约 170 MB：Maya 的 Linux，以及来自 xAI 的 Grok Build。建议使用 WLAN。</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

@@ -113,7 +113,7 @@
     <string name="onboarding_agent_download_claude">Baixa cerca de 235 MB uma única vez (o Linux do Maya e o Claude Code da Anthropic).</string>
     <string name="onboarding_agent_download_opencode">Baixa cerca de 230 MB uma única vez (o Linux do Maya, o Node.js e o OpenCode). Não precisa de conta.</string>
     <string name="onboarding_agent_download_codex">Baixa cerca de 150 MB uma única vez (o Linux do Maya, o Node.js e o Codex da OpenAI).</string>
-    <string name="onboarding_agent_download_agy">Baixa cerca de 200 MB uma única vez (o Linux do Maya e o Antigravity CLI do Google).</string>
+    <string name="onboarding_agent_download_agy">Baixa cerca de 145 MB uma única vez (o Linux do Maya e o Antigravity CLI do Google).</string>
     <string name="onboarding_agent_download_grok">Baixa cerca de 170 MB uma única vez (o Linux do Maya e o Grok Build da xAI).</string>
     <!-- Buttons on the agent card. -->
     <string name="onboarding_sign_in_claude">Fazer login com o Claude</string>
@@ -935,7 +935,7 @@
     <string name="signin_install_size_claude">Baixa cerca de 235 MB uma única vez: o Linux do Maya e o Claude Code da Anthropic. Use o Wi-Fi se puder.</string>
     <string name="signin_install_size_opencode">Baixa cerca de 230 MB uma única vez: o Linux do Maya, o Node.js e o OpenCode. Use o Wi-Fi se puder.</string>
     <string name="signin_install_size_codex">Baixa cerca de 150 MB uma única vez: o Linux do Maya, o Node.js e o Codex da OpenAI. Use o Wi-Fi se puder.</string>
-    <string name="signin_install_size_agy">Baixa cerca de 200 MB uma única vez: o Linux do Maya e o Antigravity CLI do Google. Use o Wi-Fi se puder.</string>
+    <string name="signin_install_size_agy">Baixa cerca de 145 MB uma única vez: o Linux do Maya e o Antigravity CLI do Google. Use o Wi-Fi se puder.</string>
     <string name="signin_install_size_grok">Baixa cerca de 170 MB uma única vez: o Linux do Maya e o Grok Build da xAI. Use o Wi-Fi se puder.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

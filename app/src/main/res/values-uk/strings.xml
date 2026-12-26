@@ -114,7 +114,7 @@
     <string name="onboarding_agent_download_claude">Одноразово завантажується близько 235 МБ (вбудований Linux і Claude Code від Anthropic).</string>
     <string name="onboarding_agent_download_opencode">Одноразово завантажується близько 230 МБ (вбудований Linux, Node.js і OpenCode). Обліковий запис не потрібен.</string>
     <string name="onboarding_agent_download_codex">Одноразово завантажується близько 150 МБ (вбудований Linux, Node.js і Codex від OpenAI).</string>
-    <string name="onboarding_agent_download_agy">Одноразово завантажується близько 200 МБ (вбудований Linux і Antigravity CLI від Google).</string>
+    <string name="onboarding_agent_download_agy">Одноразово завантажується близько 145 МБ (вбудований Linux і Antigravity CLI від Google).</string>
     <string name="onboarding_agent_download_grok">Одноразово завантажується близько 170 МБ (вбудований Linux і Grok Build від xAI).</string>
     <!-- Buttons on the agent card. -->
     <string name="onboarding_sign_in_claude">Увійти через Claude</string>
@@ -950,7 +950,7 @@
     <string name="signin_install_size_claude">Одноразово завантажується близько 235 МБ: вбудований Linux і Claude Code від Anthropic. За можливості використовуйте Wi-Fi.</string>
     <string name="signin_install_size_opencode">Одноразово завантажується близько 230 МБ: вбудований Linux, Node.js і OpenCode. За можливості використовуйте Wi-Fi.</string>
     <string name="signin_install_size_codex">Одноразово завантажується близько 150 МБ: вбудований Linux, Node.js і Codex від OpenAI. За можливості використовуйте Wi-Fi.</string>
-    <string name="signin_install_size_agy">Одноразово завантажується близько 200 МБ: вбудований Linux і Antigravity CLI від Google. За можливості використовуйте Wi-Fi.</string>
+    <string name="signin_install_size_agy">Одноразово завантажується близько 145 МБ: вбудований Linux і Antigravity CLI від Google. За можливості використовуйте Wi-Fi.</string>
     <string name="signin_install_size_grok">Одноразово завантажується близько 170 МБ: вбудований Linux і Grok Build від xAI. За можливості використовуйте Wi-Fi.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

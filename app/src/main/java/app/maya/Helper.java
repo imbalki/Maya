@@ -24,6 +24,7 @@ final class Helper {
             {"linux/maya-copilot", "/root/bin/maya-copilot", "755"}, // runs Copilot on Node (linked by Account.install)
             {"linux/maya-claude-notes", "/root/bin/maya-claude-notes", "755"}, // the user's notes to Claude Code between steps
             {"linux/maya-vibe", "/root/bin/maya-vibe", "755"}, // installs and runs Mistral Vibe (linked by Account.install)
+            {"linux/maya-agy", "/root/bin/maya-agy", "755"}, // installs and runs Antigravity (linked by Account.install)
             {"linux/maya-hermes", "/root/bin/maya-hermes", "755"}, // installs and runs Hermes (linked by Account.install)
             {"linux/maya-hermes.py", "/root/bin/maya-hermes.py", "644"},
             {"linux/maya-update", "/root/bin/maya-update", "700"}, // updates an npm agent beside the one in use (Account.update)

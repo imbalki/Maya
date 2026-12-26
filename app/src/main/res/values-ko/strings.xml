@@ -86,7 +86,7 @@
     <string name="onboarding_agent_download_claude">처음 한 번만 약 235MB를 다운로드해요(Maya의 Linux와 Anthropic의 Claude Code).</string>
     <string name="onboarding_agent_download_opencode">처음 한 번만 약 230MB를 다운로드해요(Maya의 Linux, Node.js, OpenCode). 계정은 필요 없어요.</string>
     <string name="onboarding_agent_download_codex">처음 한 번만 약 150MB를 다운로드해요(Maya의 Linux, Node.js, OpenAI의 Codex).</string>
-    <string name="onboarding_agent_download_agy">처음 한 번만 약 200MB를 다운로드해요(Maya의 Linux와 Google의 Antigravity CLI).</string>
+    <string name="onboarding_agent_download_agy">처음 한 번만 약 145MB를 다운로드해요(Maya의 Linux와 Google의 Antigravity CLI).</string>
     <string name="onboarding_agent_download_grok">처음 한 번만 약 170MB를 다운로드해요(Maya의 Linux와 xAI의 Grok Build).</string>
     <string name="onboarding_sign_in_claude">Claude로 로그인</string>
     <string name="onboarding_sign_in_chatgpt">ChatGPT로 로그인</string>
@@ -712,7 +712,7 @@
     <string name="signin_install_size_claude">Maya의 Linux와 Anthropic의 Claude Code를 처음 한 번만 다운로드해요(약 235MB). 가능하면 Wi-Fi를 사용하세요.</string>
     <string name="signin_install_size_opencode">Maya의 Linux, Node.js, OpenCode를 처음 한 번만 다운로드해요(약 230MB). 가능하면 Wi-Fi를 사용하세요.</string>
     <string name="signin_install_size_codex">Maya의 Linux, Node.js, OpenAI의 Codex를 처음 한 번만 다운로드해요(약 150MB). 가능하면 Wi-Fi를 사용하세요.</string>
-    <string name="signin_install_size_agy">Maya의 Linux와 Google의 Antigravity CLI를 처음 한 번만 다운로드해요(약 200MB). 가능하면 Wi-Fi를 사용하세요.</string>
+    <string name="signin_install_size_agy">Maya의 Linux와 Google의 Antigravity CLI를 처음 한 번만 다운로드해요(약 145MB). 가능하면 Wi-Fi를 사용하세요.</string>
     <string name="signin_install_size_grok">Maya의 Linux와 xAI의 Grok Build를 처음 한 번만 다운로드해요(약 170MB). 가능하면 Wi-Fi를 사용하세요.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

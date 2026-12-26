@@ -241,12 +241,13 @@ agent_of() {
   local cmd arg
   cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null) || return 1
   # Copilot runs on Node (see maya-copilot): node …/copilot/pkg/<platform>/<version>/index.js. So does Pi, which then
-  # names its process "pi" (below). Mistral Vibe runs through glibc's loader (see maya-vibe).
+  # names its process "pi" (below). Mistral Vibe and Antigravity run through glibc's loader (see maya-vibe, maya-agy).
   arg=${cmd#* }; arg=${arg%% *}
   case "${cmd%% *} $arg" in
     *node\ */copilot/pkg/*/index.js) echo copilot; return 0 ;;
     *node\ */bin/pi|*node\ */pi-coding-agent/dist/*) echo pi; return 0 ;;
-    */ld-linux-aarch64.so.1\ --argv0) case "$cmd" in */vibe/_bin/vibe-rs*) echo vibe; return 0 ;; esac ;;
+    */ld-linux-aarch64.so.1\ --argv0) case "$cmd" in */vibe/_bin/vibe-rs*) echo vibe; return 0 ;;
+      */maya-agy/agy*) echo agy; return 0 ;; esac ;;
   esac
   case "${cmd%% *}" in */muse-bin-*) echo muse; return 0 ;; esac
   # Hermes: Maya's program that runs a chat's message, or Hermes itself in the terminal (not the background process
@@ -407,7 +408,7 @@ case "$CMD" in
       for q in $(descendants "$r"); do owner[$q]=$sid; done
     done
     {
-      for p in $(pgrep -f '^claude( |$)|^codex( |$)|^opencode( |$)|^agy( |$)|claude/versions/|codex-linux-|/bin/codex|opencode-ai/|@opencode/cli|/bin/opencode|antigravity-cli/bin/|/bin/agy|^grok( |$)|/bin/grok|grok-linux-|/copilot/pkg/|^pi( |$)|/bin/pi( |$)|pi-coding-agent/|/vibe/_bin/vibe-rs|/muse-bin-|/maya-hermes/env/bin/' 2>/dev/null); do
+      for p in $(pgrep -f '^claude( |$)|^codex( |$)|^opencode( |$)|^agy( |$)|claude/versions/|codex-linux-|/bin/codex|opencode-ai/|@opencode/cli|/bin/opencode|antigravity-cli/bin/|/bin/agy|^grok( |$)|/bin/grok|grok-linux-|/copilot/pkg/|^pi( |$)|/bin/pi( |$)|pi-coding-agent/|/vibe/_bin/vibe-rs|/maya-agy/agy|/muse-bin-|/maya-hermes/env/bin/' 2>/dev/null); do
         a=$(agent_of "$p") || continue
         [ "$p" = "$$" ] && continue
         cwd=$(readlink "/proc/$p/cwd" 2>/dev/null)

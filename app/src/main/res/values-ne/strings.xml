@@ -80,7 +80,7 @@
     <string name="onboarding_agent_download_claude">एक पटक करिब 235 MB डाउनलोड हुन्छ (Maya को Linux र Anthropic को Claude Code)।</string>
     <string name="onboarding_agent_download_opencode">एक पटक करिब 230 MB डाउनलोड हुन्छ (Maya को Linux, Node.js र OpenCode)। खाता चाहिँदैन।</string>
     <string name="onboarding_agent_download_codex">एक पटक करिब 150 MB डाउनलोड हुन्छ (Maya को Linux, Node.js र OpenAI को Codex)।</string>
-    <string name="onboarding_agent_download_agy">एक पटक करिब 200 MB डाउनलोड हुन्छ (Maya को Linux र Google को Antigravity CLI)।</string>
+    <string name="onboarding_agent_download_agy">एक पटक करिब 145 MB डाउनलोड हुन्छ (Maya को Linux र Google को Antigravity CLI)।</string>
     <string name="onboarding_agent_download_grok">एक पटक करिब 170 MB डाउनलोड हुन्छ (Maya को Linux र xAI को Grok Build)।</string>
     <string name="onboarding_agent_download_copilot">एक पटक करिब 190 MB डाउनलोड हुन्छ (Maya को Linux, Node.js र GitHub Copilot CLI)।</string>
     <string name="onboarding_agent_download_pi">एक पटक करिब 220 MB डाउनलोड हुन्छ (Maya को Linux, Node.js र Pi)।</string>
@@ -654,7 +654,7 @@
     <string name="signin_install_size_claude">एक पटक करिब 235 MB डाउनलोड हुन्छ: Maya को Linux र Anthropic को Claude Code। सकेसम्म Wi-Fi प्रयोग गर्नुहोस्।</string>
     <string name="signin_install_size_opencode">एक पटक करिब 230 MB डाउनलोड हुन्छ: Maya को Linux, Node.js र OpenCode। सकेसम्म Wi-Fi प्रयोग गर्नुहोस्।</string>
     <string name="signin_install_size_codex">एक पटक करिब 150 MB डाउनलोड हुन्छ: Maya को Linux, Node.js र OpenAI को Codex। सकेसम्म Wi-Fi प्रयोग गर्नुहोस्।</string>
-    <string name="signin_install_size_agy">एक पटक करिब 200 MB डाउनलोड हुन्छ: Maya को Linux र Google को Antigravity CLI। सकेसम्म Wi-Fi प्रयोग गर्नुहोस्।</string>
+    <string name="signin_install_size_agy">एक पटक करिब 145 MB डाउनलोड हुन्छ: Maya को Linux र Google को Antigravity CLI। सकेसम्म Wi-Fi प्रयोग गर्नुहोस्।</string>
     <string name="signin_install_size_grok">एक पटक करिब 170 MB डाउनलोड हुन्छ: Maya को Linux र xAI को Grok Build। सकेसम्म Wi-Fi प्रयोग गर्नुहोस्।</string>
     <string name="signin_install_size_copilot">एक पटक करिब 190 MB डाउनलोड हुन्छ: Maya को Linux, Node.js र GitHub Copilot CLI। इन्स्टल भएपछि करिब 300 MB लिन्छ। सकेसम्म Wi-Fi प्रयोग गर्नुहोस्।</string>
     <string name="signin_install_size_pi">एक पटक करिब 220 MB डाउनलोड हुन्छ: Maya को Linux, Node.js र Pi। सकेसम्म Wi-Fi प्रयोग गर्नुहोस्।</string>

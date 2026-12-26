@@ -114,7 +114,7 @@
     <string name="onboarding_agent_download_claude">Mendownload sekitar 235 MB, cukup sekali (Linux Maya dan Claude Code dari Anthropic).</string>
     <string name="onboarding_agent_download_opencode">Mendownload sekitar 230 MB, cukup sekali (Linux Maya, Node.js, dan OpenCode). Tidak perlu akun.</string>
     <string name="onboarding_agent_download_codex">Mendownload sekitar 150 MB, cukup sekali (Linux Maya, Node.js, dan Codex dari OpenAI).</string>
-    <string name="onboarding_agent_download_agy">Mendownload sekitar 200 MB, cukup sekali (Linux Maya dan Antigravity CLI dari Google).</string>
+    <string name="onboarding_agent_download_agy">Mendownload sekitar 145 MB, cukup sekali (Linux Maya dan Antigravity CLI dari Google).</string>
     <string name="onboarding_agent_download_grok">Mendownload sekitar 170 MB, cukup sekali (Linux Maya dan Grok Build dari xAI).</string>
     <!-- Buttons on the agent card. -->
     <string name="onboarding_sign_in_claude">Login dengan Claude</string>
@@ -929,7 +929,7 @@
     <string name="signin_install_size_claude">Mendownload sekitar 235 MB, cukup sekali: Linux Maya dan Claude Code dari Anthropic. Gunakan Wi-Fi jika bisa.</string>
     <string name="signin_install_size_opencode">Mendownload sekitar 230 MB, cukup sekali: Linux Maya, Node.js, dan OpenCode. Gunakan Wi-Fi jika bisa.</string>
     <string name="signin_install_size_codex">Mendownload sekitar 150 MB, cukup sekali: Linux Maya, Node.js, dan Codex dari OpenAI. Gunakan Wi-Fi jika bisa.</string>
-    <string name="signin_install_size_agy">Mendownload sekitar 200 MB, cukup sekali: Linux Maya dan Antigravity CLI dari Google. Gunakan Wi-Fi jika bisa.</string>
+    <string name="signin_install_size_agy">Mendownload sekitar 145 MB, cukup sekali: Linux Maya dan Antigravity CLI dari Google. Gunakan Wi-Fi jika bisa.</string>
     <string name="signin_install_size_grok">Mendownload sekitar 170 MB, cukup sekali: Linux Maya dan Grok Build dari xAI. Gunakan Wi-Fi jika bisa.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

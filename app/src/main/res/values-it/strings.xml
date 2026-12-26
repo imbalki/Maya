@@ -114,7 +114,7 @@
     <string name="onboarding_agent_download_claude">Scarica circa 235 MB una volta sola (il Linux di Maya e Claude Code di Anthropic).</string>
     <string name="onboarding_agent_download_opencode">Scarica circa 230 MB una volta sola (il Linux di Maya, Node.js e OpenCode). Non serve un account.</string>
     <string name="onboarding_agent_download_codex">Scarica circa 150 MB una volta sola (il Linux di Maya, Node.js e Codex di OpenAI).</string>
-    <string name="onboarding_agent_download_agy">Scarica circa 200 MB una volta sola (il Linux di Maya e Antigravity CLI di Google).</string>
+    <string name="onboarding_agent_download_agy">Scarica circa 145 MB una volta sola (il Linux di Maya e Antigravity CLI di Google).</string>
     <string name="onboarding_agent_download_grok">Scarica circa 170 MB una volta sola (il Linux di Maya e Grok Build di xAI).</string>
     <!-- Buttons on the agent card. -->
     <string name="onboarding_sign_in_claude">Accedi con Claude</string>
@@ -936,7 +936,7 @@
     <string name="signin_install_size_claude">Scarica circa 235 MB una volta sola: il Linux di Maya e Claude Code di Anthropic. Usa il Wi-Fi se puoi.</string>
     <string name="signin_install_size_opencode">Scarica circa 230 MB una volta sola: il Linux di Maya, Node.js e OpenCode. Usa il Wi-Fi se puoi.</string>
     <string name="signin_install_size_codex">Scarica circa 150 MB una volta sola: il Linux di Maya, Node.js e Codex di OpenAI. Usa il Wi-Fi se puoi.</string>
-    <string name="signin_install_size_agy">Scarica circa 200 MB una volta sola: il Linux di Maya e Antigravity CLI di Google. Usa il Wi-Fi se puoi.</string>
+    <string name="signin_install_size_agy">Scarica circa 145 MB una volta sola: il Linux di Maya e Antigravity CLI di Google. Usa il Wi-Fi se puoi.</string>
     <string name="signin_install_size_grok">Scarica circa 170 MB una volta sola: il Linux di Maya e Grok Build di xAI. Usa il Wi-Fi se puoi.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

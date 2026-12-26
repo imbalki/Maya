@@ -114,7 +114,7 @@
     <string name="onboarding_agent_download_claude">Télécharge environ 235 Mo une seule fois (le Linux de Maya et Claude Code d\'Anthropic).</string>
     <string name="onboarding_agent_download_opencode">Télécharge environ 230 Mo une seule fois (le Linux de Maya, Node.js et OpenCode). Aucun compte requis.</string>
     <string name="onboarding_agent_download_codex">Télécharge environ 150 Mo une seule fois (le Linux de Maya, Node.js et Codex d\'OpenAI).</string>
-    <string name="onboarding_agent_download_agy">Télécharge environ 200 Mo une seule fois (le Linux de Maya et l\'Antigravity CLI de Google).</string>
+    <string name="onboarding_agent_download_agy">Télécharge environ 145 Mo une seule fois (le Linux de Maya et l\'Antigravity CLI de Google).</string>
     <string name="onboarding_agent_download_grok">Télécharge environ 170 Mo une seule fois (le Linux de Maya et Grok Build de xAI).</string>
     <!-- Buttons on the agent card. -->
     <string name="onboarding_sign_in_claude">Se connecter avec Claude</string>
@@ -936,7 +936,7 @@
     <string name="signin_install_size_claude">Télécharge environ 235 Mo une seule fois : le Linux de Maya et Claude Code d\'Anthropic. Utilisez le Wi-Fi si possible.</string>
     <string name="signin_install_size_opencode">Télécharge environ 230 Mo une seule fois : le Linux de Maya, Node.js et OpenCode. Utilisez le Wi-Fi si possible.</string>
     <string name="signin_install_size_codex">Télécharge environ 150 Mo une seule fois : le Linux de Maya, Node.js et Codex d\'OpenAI. Utilisez le Wi-Fi si possible.</string>
-    <string name="signin_install_size_agy">Télécharge environ 200 Mo une seule fois : le Linux de Maya et l\'Antigravity CLI de Google. Utilisez le Wi-Fi si possible.</string>
+    <string name="signin_install_size_agy">Télécharge environ 145 Mo une seule fois : le Linux de Maya et l\'Antigravity CLI de Google. Utilisez le Wi-Fi si possible.</string>
     <string name="signin_install_size_grok">Télécharge environ 170 Mo une seule fois : le Linux de Maya et Grok Build de xAI. Utilisez le Wi-Fi si possible.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->
