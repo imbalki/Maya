@@ -486,7 +486,17 @@ final class Models {
         Providers.P p = Providers.of(d);
         if (p == null || p.off || !p.fits(backend)) return serviceOnly(backend); // gone, or switched off for now
         String m = Providers.model(d);
-        return Providers.ref(p, m.isEmpty() ? p.defaultModel() : m);
+        if (m.isEmpty()) return Providers.ref(p, p.defaultModel());
+        if (p.openRouter()) {
+            java.util.List<String> chat = Providers.chatModels(p.offered());
+            String fixed = OpenRouterModels.repairSavedDefault(m, p.modelInfo(m), p.picked, p.model,
+                    p.modelInfo(p.model), p.offered(), chat);
+            if (!fixed.equals(m)) {
+                Prefs.setAgentDefault(MayaApp.context(), backend, Providers.ref(p, fixed));
+                m = fixed;
+            }
+        }
+        return Providers.ref(p, m);
     }
 
     /**
@@ -517,13 +527,25 @@ final class Models {
 
     /** The line under a model in the pickers: its id (or what Default means), with its context size when known. */
     static String detail(String backend, String id, String defaultHint) {
+        String line = detailLine(backend, id, defaultHint);
+        String tags = marks(id);
+        return tags.isEmpty() ? line : line + " · " + tags;
+    }
+
+    /** The first line under a model: its id (or Default's meaning) and context size, without the capability marks. */
+    static String detailLine(String backend, String id, String defaultHint) {
         if (id.isEmpty()) return defaultHint;
         long w = window(id);
         Providers.P p = Providers.of(id);
         String shown = p != null ? Providers.model(id) : id;
-        String line = w > 0 ? shown + " · " + MayaApp.str(R.string.models_context, tokens(w)) : shown;
-        String tags = p == null ? "" : tags(p.modelInfo(shown));
-        return tags.isEmpty() ? line : line + " · " + tags;
+        return w > 0 ? shown + " · " + MayaApp.str(R.string.models_context, tokens(w)) : shown;
+    }
+
+    /** The capability marks under a service model, shown on their own line so they aren't cut off. */
+    static String marks(String id) {
+        if (id == null || id.isEmpty()) return "";
+        Providers.P p = Providers.of(id);
+        return p == null ? "" : tags(p.modelInfo(Providers.model(id)));
     }
 
     /** Plain marks for a service model: seeing pictures, using tools, price and data retention when the service says. */

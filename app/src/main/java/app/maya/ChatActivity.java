@@ -403,6 +403,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             keyboardUp = up;
             foldHelpers();
             paintWindow();
+            if (following) scroll.post(this::scrollToEnd); // (the keyboard resized the chat: keep the card above it)
         });
 
         browser = new BrowserPanel(this, ses.id, false);
@@ -1592,7 +1593,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             LinearLayout t = column(this);
             t.setPaddingRelative(dp(this, 14), 0, 0, 0);
             t.addView(title(this, o[1], 15));
-            t.addView(single(monoText(this, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 12, MUTED)));
+            modelDetail(this, t, ses.backend, o[0], Models.defaultHint(ses));
             r.addView(t, weight1());
             r.setOnClickListener(v -> {
                 d[0].dismiss();
@@ -4849,6 +4850,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
+                if (m != null && m.modelTrouble) {
+                    v = ModelTroubleCard.build(this, text, () -> {
+                        String err = hub.resume(ses);
+                        if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                    }, this::chooseModel);
+                    p.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                    break;
+                }
                 TextView tv = text(this, text, 12, MUTED);
                 tv.setGravity(Gravity.CENTER);
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;
@@ -4868,6 +4877,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
         }
         messages.addView(v, p);
+        if (m != null && (m.noPictures || m.modelTrouble)) bringCardIntoView(v);
+    }
+
+    /** Scrolls a card (and its buttons) above the keyboard once laid out, even if the keyboard changed frames after it came. */
+    private void bringCardIntoView(final View card) {
+        final Runnable bring = () -> {
+            if (isFinishing() || isDestroyed() || card.getParent() == null) return;
+            int max = Math.max(0, messages.getHeight() - scroll.getHeight());
+            int want = card.getBottom() + messages.getPaddingBottom() + dp(this, 12) - scroll.getHeight();
+            following = true;
+            scroll.scrollTo(0, Math.max(0, Math.min(max, want)));
+        };
+        card.post(bring);
+        card.postDelayed(bring, 350);
     }
 
     /** A reply's text (or the text between its tables): Markdown, selectable, links tappable. */

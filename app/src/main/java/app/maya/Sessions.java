@@ -40,6 +40,8 @@ final class Sessions {
         boolean freeLimit;
         /** A notice card: this model cannot see pictures, with a button to choose another model. Saved. */
         boolean noPictures;
+        /** A notice card: a free OpenRouter model failed or timed out, with Try again and Choose another model. Saved. */
+        boolean modelTrouble;
         /**
          * An error that ended the agent's run (its engine's, or Maya giving up on it): what the agent said just before
          * it narrated a step it never got to, not an answer (a lite chat's history leaves it out). Saved.
@@ -828,6 +830,7 @@ final class Sessions {
             if (m.rule) mo.put("r", true);
             if (m.freeLimit) mo.put("fl", true);
             if (m.noPictures) mo.put("np", true);
+            if (m.modelTrouble) mo.put("mt", true);
             if (m.cut) mo.put("ct", true);
             if (m.edited) mo.put("e", true);
             if (m.notDone) mo.put("nd", true);
@@ -1028,6 +1031,7 @@ final class Sessions {
             msg.rule = m.optBoolean("r");
             msg.freeLimit = m.optBoolean("fl");
             msg.noPictures = m.optBoolean("np");
+            msg.modelTrouble = m.optBoolean("mt");
             msg.cut = m.optBoolean("ct");
             msg.edited = m.optBoolean("e");
             msg.notDone = m.optBoolean("nd");

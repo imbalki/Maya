@@ -61,10 +61,40 @@ final class OpenRouterModels {
         return id.endsWith(":free");
     }
 
+    /** Free for a model id and its stored entry: by the listed price when known, else by the ":free" suffix. */
+    static boolean isFreeModel(String modelId, JSONObject info) {
+        if (info != null && info.has("free")) return info.optBoolean("free", false);
+        return modelId != null && modelId.endsWith(":free");
+    }
+
+    /** Known from the service's list not to see pictures or not to use tools. */
+    static boolean lacksPictureOrTools(JSONObject m) {
+        return hasCapabilityInfo(m) && (!seesPictures(m) || !usesTools(m));
+    }
+
     /** True only for a free model that sees pictures, uses tools and is not marked as keeping what is sent. */
     static boolean isSafeDefault(JSONObject m) {
         if (m == null) return false;
         return isFree(m) && seesPictures(m) && usesTools(m) && !m.optBoolean("keepsData", false);
+    }
+
+    /**
+     * The provider's model to use instead of an automatically chosen OpenRouter default known not to see pictures
+     * or use tools. A hand-picked model is never replaced, paid or not; a paid model was never the automatic free
+     * pick, so it is left alone too. A provider model already repaired to a safe free one is kept; else the first
+     * safe free model offered is used. Returns savedModel unchanged when nothing suitable is known.
+     */
+    static String repairSavedDefault(String savedModel, JSONObject savedInfo, boolean handPicked,
+                                     String providerModel, JSONObject providerInfo,
+                                     JSONArray offered, List<String> chatIds) {
+        if (savedModel == null || savedModel.isEmpty()) return savedModel;
+        if (handPicked || !isFreeModel(savedModel, savedInfo) || !lacksPictureOrTools(savedInfo)) return savedModel;
+        if (providerModel != null && !providerModel.isEmpty() && !providerModel.equals(savedModel)
+                && providerInfo != null && isSafeDefault(providerInfo)) {
+            return providerModel;
+        }
+        String pick = pickDefault(offered, chatIds);
+        return pick.isEmpty() ? savedModel : pick;
     }
 
     /** The first chat model that is safe to pick without the person's tap, or "" when there is none. */
@@ -87,6 +117,21 @@ final class OpenRouterModels {
         if (!t.contains("image input")) return false;
         return t.contains("no endpoints found") || t.contains("not support") || t.contains("doesn't support")
                 || t.contains("does not support") || t.contains("unsupported");
+    }
+
+    /** A provider error or a timeout from the service, not a plan limit or a refused picture. */
+    static boolean isProviderOrTimeoutError(String text) {
+        if (text == null || isNoPictureError(text)) return false;
+        String t = text.toLowerCase(Locale.ROOT);
+        return t.contains("provider returned error") || t.contains("provider error")
+                || t.contains("provider failed") || t.contains("timed out") || t.contains("timeout")
+                || t.contains("etimedout") || t.contains("didn't answer") || t.contains("did not answer")
+                || t.contains("no answer");
+    }
+
+    /** A free OpenRouter model that failed with a provider error or timeout gets the retry or choose-model card. */
+    static boolean isFreeOpenRouterFailure(boolean openRouter, boolean freeModel, String errorText) {
+        return openRouter && freeModel && isProviderOrTimeoutError(errorText);
     }
 
     private static boolean has(JSONArray a, String value) {

@@ -293,16 +293,34 @@ final class Providers {
         JSONArray m = list(key, p.anthropic, p.openai);
         if (m.toString().equals(p.models.toString())) return; // nothing new: the files stay as they are
         p.models = m;
-        // heal an old auto-picked free OpenRouter model that can't see pictures or use tools: never touch a hand pick
-        if (p.openRouter() && !p.picked && !p.model.isEmpty() && p.model.endsWith(":free")) {
+        // heal an old auto-picked OpenRouter model that can't see pictures or use tools: never touch a hand pick
+        if (p.openRouter() && !p.picked && !p.model.isEmpty()) {
             JSONObject mi = p.modelInfo(p.model);
-            if (mi != null && OpenRouterModels.hasCapabilityInfo(mi) && !OpenRouterModels.isSafeDefault(mi)) {
+            if (OpenRouterModels.lacksPictureOrTools(mi)) {
                 JSONArray off = p.offered();
                 String better = OpenRouterModels.pickDefault(off, chatModels(off));
-                if (!better.isEmpty()) p.model = better;
+                if (!better.isEmpty() && !better.equals(p.model)) {
+                    String was = ref(p, p.model);
+                    p.model = better;
+                    // the saved OpenCode default pointing at the old auto pick follows the repaired model
+                    for (String a : Connections.AGENTS) {
+                        if (was.equals(Prefs.agentDefault(c, a))) Prefs.setAgentDefault(c, a, ref(p, better));
+                    }
+                }
             }
         }
         store(c);
+    }
+
+    /** The person picked this service model for chats: Maya never auto-replaces a hand pick. */
+    static synchronized void markPicked(Context c, String ref) {
+        P p = of(ref);
+        if (p == null || p.picked) return;
+        p.picked = true;
+        try {
+            store(c);
+        } catch (Exception ignored) {
+        }
     }
 
     /** The models at these addresses, with this key: straight from the app. */

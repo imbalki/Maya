@@ -172,6 +172,13 @@ final class Ui {
         return t;
     }
 
+    /** A model row's detail lines: its id and context size, then its capability marks on a second line. */
+    static void modelDetail(Context c, LinearLayout into, String backend, String id, String defaultHint) {
+        into.addView(single(monoText(c, Models.detailLine(backend, id, defaultHint), 12, MUTED)));
+        String marks = Models.marks(id);
+        if (!marks.isEmpty()) into.addView(single(monoText(c, marks, 12, MUTED)));
+    }
+
     static GradientDrawable rounded(Context c, int color, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
@@ -905,6 +912,7 @@ final class Ui {
     static void pickDefault(Activity a, String agent, Runnable after) {
         modelSheet(a, agent, Models.agentDefault(agent), Models.defaultHint(agent), pick -> {
             Prefs.setAgentDefault(a, agent, pick);
+            Providers.markPicked(a, pick);
             ChatHub.get(a).changed();
             if (after != null) after.run();
         });
@@ -1063,7 +1071,7 @@ final class Ui {
             LinearLayout t = column(a);
             t.setPaddingRelative(dp(a, 14), 0, 0, 0);
             t.addView(title(a, o[1], 15));
-            t.addView(single(monoText(a, Models.detail(backend, o[0], defaultHint), 12, MUTED)));
+            modelDetail(a, t, backend, o[0], defaultHint);
             r.addView(t, weight1());
             r.setOnClickListener(v -> {
                 d[0].dismiss();
