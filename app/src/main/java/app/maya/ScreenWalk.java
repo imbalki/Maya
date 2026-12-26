@@ -206,18 +206,33 @@ final class ScreenWalk {
         }
     }
 
-    /** Every word on a node and in it, for telling whether it is still the same. afresh: as they are right now. */
+    /**
+     * Money, or a long number (a phone, an order): another one is something else. Also a bare 1,299 or 12.50.
+     */
+    private static final java.util.regex.Pattern EXACT_NUMBER = java.util.regex.Pattern.compile("(?ium)\\p{Sc}"
+            + "|(?<![\\p{L}\\p{M}])(?:rs|inr|usd|eur|gbp|rupees?|dollars?|euros?|pounds?|price|total|amount|fare|cost|fees?|balance"
+            + "|\u0930\u0941|\u0930\u0941\u092a\u092f\u0947|\u0930\u0941\u092a\u090f|\u0bb0\u0bc2|\u0bb0\u0bc2\u0baa\u0bbe\u0baf\u0bcd)(?![\\p{L}\\p{M}])"
+            + "|\\p{Nd}(?:[ ().\\-]*\\p{Nd}){6,}"
+            + "|\\|\\s*\\p{Nd}{1,3}(?:,\\p{Nd}{2,3})+(?:\\.\\p{Nd}+)?\\s*(?:\\||$)|\\|\\s*\\p{Nd}+\\.\\p{Nd}{2}\\s*(?:\\||$)");
+
+    /**
+     * Every word on a node and in it, for telling whether it is still the same. Digits count only as "a number"
+     * ({@link ScreenDecision#anyNumber}: a percentage or a time goes on changing), unless the row has money or a long
+     * number in it: then every digit counts. afresh: as they are right now.
+     */
     private static String allWords(N n, boolean afresh) {
-        StringBuilder b = new StringBuilder();
-        allWords(n, afresh, b, new int[1], 0);
-        return b.toString();
+        StringBuilder exact = new StringBuilder(), any = new StringBuilder();
+        allWords(n, afresh, exact, any, new int[1], 0);
+        return (EXACT_NUMBER.matcher(exact).find() ? exact : any).toString();
     }
 
-    private static void allWords(N n, boolean afresh, StringBuilder b, int[] seen, int depth) {
+    private static void allWords(N n, boolean afresh, StringBuilder exact, StringBuilder any, int[] seen, int depth) {
         if (n == null || depth > 12 || ++seen[0] > 80) return;
         if (afresh && depth > 0 && !n.refresh()) return; // (gone: its words are missed)
-        b.append(depth).append('|').append(n.viewId()).append('|').append(n.words()).append('|').append(n.desc()).append('\n');
-        for (int i = 0; i < n.childCount(); i++) allWords(n.child(i), afresh, b, seen, depth + 1);
+        String at = depth + "|" + n.viewId() + "|", says = n.words() + "|" + n.desc() + "\n";
+        exact.append(at).append(says);
+        any.append(at).append(ScreenDecision.anyNumber(says));
+        for (int i = 0; i < n.childCount(); i++) allWords(n.child(i), afresh, exact, any, seen, depth + 1);
     }
 
     /** The first clickable thing from n outwards (as far as a press looks), or null. */
@@ -544,22 +559,41 @@ final class ScreenWalk {
      * They are only used after a first read that was cut short.
      */
     static final class Step {
-        static final long LONGER_NS = 2_000_000_000L;
+        static final long LONGER_NS = 3_000_000_000L;
+        /** Of that, kept for the last look before the press: as much as all reads before it get, so it sees as much. */
+        static final long LAST_NS = LONGER_NS / 2;
         final String kind;
         private long left = LONGER_NS;
+        private boolean last;
 
         Step(String kind) {
             this.kind = kind;
         }
 
-        /** The most the next longer read may take: some is kept for the last look before the press. 0: no longer read. */
+        /** The last look before the press starts: it may use all that is left. */
+        void lastLook() {
+            last = true;
+        }
+
+        /** The most the next longer read may take. 0: no longer read. */
         long next() {
-            return left < SECOND_READ_NS ? 0 : Math.max(SECOND_READ_NS, left * 6 / 10);
+            long may = last ? left : left - LAST_NS;
+            return may < SECOND_READ_NS ? 0 : may;
+        }
+
+        /** The most a wait for a screen that is just opening may take: a longer read must still fit after it. */
+        long settle() {
+            return Math.max(0, Math.min(SETTLE_NS, next() - SECOND_READ_NS));
         }
 
         void spent(long ns) {
             left -= Math.max(0, ns);
         }
+    }
+
+    /** Cut short, and only because the time was over: every window that was looked at gave something. */
+    static boolean outOfTime(Walk w) {
+        return w != null && w.overtime && "overtime".equals(w.cutCause) && !stopped(w.stop);
     }
 
     static boolean shouldRetry(Walk w) {

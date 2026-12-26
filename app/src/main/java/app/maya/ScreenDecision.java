@@ -252,6 +252,10 @@ final class ScreenDecision {
         final Place place;
         final Outcome pay;
         final boolean paymentSigns, checkoutPage, deleteSigns, deleteAsk, cutShort, payCoherent, priceNear;
+        /** For a browser's own toolbar button: the page it is on (window title and address); null for all else. */
+        String ownButtonOn;
+        /** The read ended for lack of time, and for nothing else. */
+        boolean outOfTime;
 
         Bound(String control, String app, String people, String draft, String posted, Place place, Outcome pay,
               boolean paymentSigns, boolean checkoutPage, boolean deleteSigns, boolean deleteAsk, boolean cutShort,
@@ -313,8 +317,12 @@ final class ScreenDecision {
 
     /** App plus label, with digits dropped so a "Skip in 5" countdown still matches. */
     static String buttonKey(String pkg, String label) {
-        String l = label == null ? "" : label.replaceAll("\\p{Nd}+", "#");
-        return (pkg == null ? "" : pkg) + "|" + l;
+        return (pkg == null ? "" : pkg) + "|" + anyNumber(label);
+    }
+
+    /** The words with every number the same. */
+    static String anyNumber(String words) {
+        return words == null ? "" : words.replaceAll("\\p{Nd}+", "#");
     }
 
     /**
@@ -363,9 +371,33 @@ final class ScreenDecision {
      */
     static String refuseIfChanged(Bound judged, Bound now, String changed) {
         if (judged == null || now == null) return changed;
+        if (sameButTime(judged, now)) return null;
         if (now.pay == Outcome.PERSON || now.pay == Outcome.UNSEEN) return changed;
         if (!stillTheSame(judged, now)) return changed;
         return null;
+    }
+
+    /**
+     * A browser's own toolbar button (home, back, tabs) on a page that took too long to read to the end again: the page
+     * didn't change by that. Same button, app and page, and neither read shows anything of paying or deleting.
+     */
+    private static boolean sameButTime(Bound judged, Bound now) {
+        return now.cutShort && now.outOfTime
+                && judged.ownButtonOn != null && judged.ownButtonOn.equals(now.ownButtonOn)
+                && judged.control.equals(now.control) && appOnly(judged.app).equals(appOnly(now.app))
+                && judged.people.equals(now.people) && judged.posted.equals(now.posted)
+                && noSigns(judged) && noSigns(now);
+    }
+
+    /** Without the mark of the words waiting on the page: these buttons send none of them. */
+    private static String appOnly(String app) {
+        int end = app.indexOf('\n');
+        return end < 0 ? app : app.substring(0, end);
+    }
+
+    private static boolean noSigns(Bound b) {
+        return b.place == Place.ORDINARY && b.pay != Outcome.PERSON && !b.paymentSigns && !b.checkoutPage
+                && !b.payCoherent && !b.priceNear && !b.deleteSigns && !b.deleteAsk;
     }
 
     static final class Control {

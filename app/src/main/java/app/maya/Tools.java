@@ -2581,9 +2581,12 @@ final class Tools {
         final ScreenDecision.Control ctl;
         final boolean shop;
         final ScreenDecision.Screen screen;
+        /** Cut short for lack of time only. */
+        final boolean outOfTime;
 
         WalkReuse(AccessibilityNodeInfo node, ScreenDecision.Control ctl, boolean shop,
-                  ScreenDecision.Screen screen) {
+                  ScreenDecision.Screen screen, boolean outOfTime) {
+            this.outOfTime = outOfTime;
             this.node = node;
             this.ctl = ctl;
             this.shop = shop;
@@ -2673,8 +2676,24 @@ final class Tools {
         }
         String title = windowTitle();
         posted = title == null ? "" : title;
-        return ScreenDecision.boundWithText(ctl, scr, sameButton(n), (pkg == null ? "" : pkg) + mark,
+        ScreenDecision.Bound bound = ScreenDecision.boundWithText(ctl, scr, sameButton(n), (pkg == null ? "" : pkg) + mark,
                 people, draft, posted, shop, browser);
+        WalkReuse read = WALK_REUSE.get();
+        bound.outOfTime = read != null && read.screen == scr && read.outOfTime;
+        if (!enter && !ruleRun() && browserNav(n, hit, pkg, n.getViewIdResourceName())) bound.ownButtonOn = pageOf(n, title, pkg);
+        return bound;
+    }
+
+    /** The page a browser shows: its window's title and what its address bar says. Null when there is no such bar. */
+    private String pageOf(AccessibilityNodeInfo n, String title, String pkg) {
+        for (AccessibilityWindowInfo w : windows()) {
+            AccessibilityNodeInfo root = w.getId() == n.getWindowId() ? w.getRoot() : null;
+            if (root == null) continue;
+            for (AccessibilityNodeInfo bar : root.findAccessibilityNodeInfosByViewId(pkg + ":id/url_bar")) {
+                if (ScreenWalk.appOwn(new A11yN(bar))) return title + "\n" + bar.getText();
+            }
+        }
+        return null;
     }
 
     /**
@@ -2685,6 +2704,7 @@ final class Tools {
     private String lookAgainBeforePress(AccessibilityNodeInfo n, AccessibilityNodeInfo hit, int[] xy, boolean enter,
                                         ScreenDecision.Bound judged, String changed) throws InterruptedException {
         if (judged == null) return null;
+        STEP.get().lastLook();
         forgetWalk();
         if (CARD_SHOWN.get()) Thread.sleep(300);
         AccessibilityNodeInfo now;
@@ -3424,7 +3444,6 @@ final class Tools {
     }
 
     private String scroll(JSONObject a) throws Exception {
-        STEP.set(new ScreenWalk.Step("scroll"));
         String dir = a.getString("direction").toLowerCase(Locale.ROOT);
         AccessibilityNodeInfo n = node(a);
         Rect r = new Rect();
@@ -3444,6 +3463,7 @@ final class Tools {
             case "left": xy = new int[]{cx - dx, cy, cx + dx, cy}; break;
             default: throw new IllegalArgumentException("direction must be up, down, left or right");
         }
+        STEP.set(new ScreenWalk.Step(UnreadTries.stroke("scroll", xy[2], xy[3])));
         List<AccessibilityWindowInfo> ws = windows();
         CARD_SHOWN.set(false);
         WAITED.set(false);
@@ -3569,7 +3589,7 @@ final class Tools {
         // A stroke too short to scroll anything lands as a tap, so it gets every check a tap gets
         int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
-        STEP.set(new ScreenWalk.Step(tap ? "tap" : "swipe"));
+        STEP.set(new ScreenWalk.Step(tap ? "tap" : UnreadTries.stroke("swipe", x2, y2)));
         CARD_SHOWN.set(false);
         WAITED.set(false);
         forgetWalk();
@@ -3643,7 +3663,7 @@ final class Tools {
         String pkg;
         boolean shop, money, slept = false;
         ScreenWalk.Step step = STEP.get();
-        long start = System.nanoTime(), wait = mainThread() ? 0 : Math.min(ScreenWalk.SETTLE_NS, step.next());
+        long start = System.nanoTime(), wait = mainThread() ? 0 : step.settle();
         while (true) {
             List<ScreenWalk.Win> wins = wrapWindows(windows());
             ScreenWalk.N at = ScreenWalk.nodeAt(wins, x, y);
@@ -4766,7 +4786,8 @@ final class Tools {
             return reuse.screen;
         }
         Walk w = collectWalk(target);
-        long left = w.overtime ? -1L
+        // (what was read around a browser's own button is always looked through to the end)
+        long left = w.overtime || (target != null && browserNav(target, null, pkg, target.getViewIdResourceName())) ? -1L
                 : (w.deadlineNs > 0 ? Math.max(1L, w.deadlineNs - System.nanoTime()) : ScreenDecision.WALK_BUDGET_NS);
         Rect control = new Rect();
         if (target != null) target.getBoundsInScreen(control);
@@ -4785,7 +4806,7 @@ final class Tools {
                 control.bottom, w.edits, containerOk ? container : "", containerOk, mail, messaging, usableH);
         ScreenDecision.Screen scr = ScreenDecision.gather(title, w.snippets, null, null, shop, false, false, ctl,
                 w.partMissing || w.overtime, left, browser, SendRules.messaging(pkg), pkg, scene);
-        WALK_REUSE.set(new WalkReuse(target, ctl, shop, scr));
+        WALK_REUSE.set(new WalkReuse(target, ctl, shop, scr, w.outOfTime));
         return scr;
     }
 
@@ -4794,6 +4815,7 @@ final class Tools {
         final List<ScreenDecision.EditBox> edits = new ArrayList<>();
         boolean partMissing;
         boolean overtime;
+        boolean outOfTime;
         int visits;
         long deadlineNs;
     }
@@ -4822,6 +4844,7 @@ final class Tools {
         w.edits.addAll(sw.edits);
         w.partMissing = sw.partMissing;
         w.overtime = sw.overtime;
+        w.outOfTime = ScreenWalk.outOfTime(sw);
         w.visits = sw.visits;
         w.deadlineNs = sw.deadlineNs;
         if (w.overtime || sw.retried) WAITED.set(true);
