@@ -132,4 +132,27 @@
     <string name="maya_transcript_reply_empty">Type a message first.</string>
     <string name="maya_transcript_thought_label">Thinking note</string>
     <string name="maya_transcript_send_refused">Could not send your message right now.</string>
+
+    <!-- N8: Saved choices and health -->
+    <string name="maya_saved_always_ok">Always OK</string>
+    <string name="maya_saved_remove_named">Remove %1$s</string>
+    <string name="maya_saved_load_failed">Couldn\'t read saved choices. Try again.</string>
+    <string name="maya_saved_remove_failed">Couldn\'t remove that choice. Try again.</string>
+    <string name="maya_health_checking">Checking.</string>
+    <string name="maya_health_see_and_tap">See and tap</string>
+    <string name="maya_health_microphone">Microphone</string>
+    <string name="maya_health_notifications">Notifications</string>
+    <string name="maya_health_internet">Internet</string>
+    <string name="maya_health_brain">Maya\'s brain</string>
+    <string name="maya_health_keeps_running">Keeps running</string>
+    <string name="maya_health_off">Off</string>
+    <string name="maya_health_fix_it">Fix it</string>
+    <string name="maya_health_one_fix">1 thing to fix</string>
+    <string name="maya_health_things_to_fix">%1$d things to fix</string>
+    <string name="maya_health_battery_body">The phone may stop Maya when the screen is off.</string>
+    <string name="maya_health_other_body">Some checks below are off. Look at the list.</string>
+    <string name="maya_health_battery_saving">Battery saving can stop it</string>
+    <string name="maya_health_see_off_title">See and tap is off</string>
+    <string name="maya_health_see_off_body">Maya can\'t open or tap apps until you turn it on again.</string>
+    <string name="maya_health_turn_it_on">Turn it on</string>
 </resources>

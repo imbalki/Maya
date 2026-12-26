@@ -1,0 +1,198 @@
+package app.maya;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Pure-Java rules for Maya's Saved choices and health screens (N8: Saved, Check, CheckOff).
+ *
+ * <p>No Android imports, so JVM tests cover the lists, statuses and safety directions. The screens map these
+ * choices to text and draw them with MayaLook.
+ */
+final class MayaSavedHealthLogic {
+    private MayaSavedHealthLogic() {
+    }
+
+    // ------------------------------------------------------------------ Saved choices
+
+    /**
+     * Loading state for the Saved screen. The rules file is read off the main thread; onStart() resets to checking
+     * so a return to the screen never shows an old list as current.
+     */
+    static final class SavedSnapshot {
+        List<ApprovalRules.Saved> items;
+        boolean checking = true;
+        boolean failed;
+
+        void onStart() {
+            items = null;
+            checking = true;
+            failed = false;
+        }
+
+        void finished(List<ApprovalRules.Saved> next) {
+            checking = false;
+            if (next == null) {
+                items = Collections.emptyList();
+                failed = true;
+            } else {
+                items = new ArrayList<>(next);
+                failed = false;
+            }
+        }
+
+        boolean isEmpty() {
+            return items != null && items.isEmpty();
+        }
+
+        List<ApprovalRules.Saved> with(SendRules.Choice choice) {
+            return MayaSavedHealthLogic.withChoice(items, choice);
+        }
+    }
+
+    /** The saved rules with this choice, in the sorted order ApprovalRules.savedChoices returned. */
+    static List<ApprovalRules.Saved> withChoice(List<ApprovalRules.Saved> all, SendRules.Choice choice) {
+        List<ApprovalRules.Saved> out = new ArrayList<>();
+        if (all == null || choice == null) return out;
+        for (ApprovalRules.Saved saved : all) {
+            if (saved != null && saved.choice == choice) out.add(saved);
+        }
+        return out;
+    }
+
+    /** The channel name shown under a contact on the Saved screen. */
+    static int channelLabelRes(SendRules.Channel channel) {
+        if (channel == null) return R.string.maya_saved_email;
+        switch (channel) {
+            case CALL: return R.string.maya_saved_calls;
+            case SMS: return R.string.maya_saved_texts;
+            case WHATSAPP: return R.string.maya_saved_whatsapp;
+            case MAIL:
+            default: return R.string.maya_saved_email;
+        }
+    }
+
+    /** True when the list still has this exact saved rule (used to confirm a removal actually happened). */
+    static boolean containsRule(List<ApprovalRules.Saved> items, ApprovalRules.Saved rule) {
+        if (items == null || rule == null) return false;
+        for (ApprovalRules.Saved saved : items) {
+            if (saved == null) continue;
+            if (saved.channel == rule.channel && saved.choice == rule.choice
+                    && eq(saved.key, rule.key)) return true;
+        }
+        return false;
+    }
+
+    /** The one fixed list things Maya always stops for, including public posts. */
+    static List<MayaYouLogic.Stop> alwaysStops() {
+        return MayaYouLogic.alwaysStops();
+    }
+
+    private static boolean eq(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    // ------------------------------------------------------------------ Check and CheckOff
+
+    enum Screen { CHECK, CHECK_OFF }
+
+    enum Row { SEE_AND_TAP, MICROPHONE, NOTIFICATIONS, INTERNET, BRAIN, KEEPS_RUNNING }
+
+    /** One reading of the phone's health, taken off the main thread. Defaults are false, never a guessed pass. */
+    static final class Health {
+        boolean accessibility;
+        boolean microphone;
+        boolean notifications;
+        boolean internet;
+        boolean brain;
+        boolean keepsRunning;
+    }
+
+    /** Off means the CheckOff state: the red "See and tap is off" screen. */
+    static Screen screen(boolean accessibilityOn) {
+        return accessibilityOn ? Screen.CHECK : Screen.CHECK_OFF;
+    }
+
+    /** The rows each health screen shows, in the approved order. */
+    static List<Row> rows(Screen screen) {
+        List<Row> out = new ArrayList<>();
+        if (screen == Screen.CHECK) out.add(Row.SEE_AND_TAP);
+        out.add(Row.MICROPHONE);
+        out.add(Row.NOTIFICATIONS);
+        out.add(Row.INTERNET);
+        out.add(Row.BRAIN);
+        return out;
+    }
+
+    static boolean rowOk(Health health, Row row) {
+        if (health == null || row == null) return false;
+        switch (row) {
+            case SEE_AND_TAP: return health.accessibility;
+            case MICROPHONE: return health.microphone;
+            case NOTIFICATIONS: return health.notifications;
+            case INTERNET: return health.internet;
+            case BRAIN: return health.brain;
+            case KEEPS_RUNNING: return health.keepsRunning;
+            default: return false;
+        }
+    }
+
+    /** The red "Keeps running" row appears on Check when battery saving is on. */
+    static boolean showKeepsRunningWarning(Screen screen, Health health) {
+        return screen == Screen.CHECK && health != null && !health.keepsRunning;
+    }
+
+    /**
+     * How many things the gold banner on Check counts: every shown row that is off, plus battery saving when it is
+     * on. Zero when everything passes; CheckOff has its own red banner instead.
+     */
+    static int problemCount(Screen screen, Health health) {
+        if (screen != Screen.CHECK || health == null) return 0;
+        int count = 0;
+        for (Row row : rows(screen)) {
+            if (!rowOk(health, row)) count++;
+        }
+        if (!health.keepsRunning) count++;
+        return count;
+    }
+
+    static int labelRes(Row row) {
+        if (row == null) return R.string.maya_health_see_and_tap;
+        switch (row) {
+            case SEE_AND_TAP: return R.string.maya_health_see_and_tap;
+            case MICROPHONE: return R.string.maya_health_microphone;
+            case NOTIFICATIONS: return R.string.maya_health_notifications;
+            case INTERNET: return R.string.maya_health_internet;
+            case BRAIN: return R.string.maya_health_brain;
+            case KEEPS_RUNNING:
+            default: return R.string.maya_health_keeps_running;
+        }
+    }
+
+    static String iconName(Row row) {
+        if (row == null) return "info";
+        switch (row) {
+            case SEE_AND_TAP: return "hand";
+            case MICROPHONE: return "mic";
+            case NOTIFICATIONS: return "bell";
+            case INTERNET: return "globe";
+            case BRAIN: return "spark";
+            case KEEPS_RUNNING:
+            default: return "bolt";
+        }
+    }
+
+    /** Maya's brain is ready when the default agent is installed and its account check says ready. */
+    static boolean brainReady(boolean installed, boolean signedIn) {
+        return installed && signedIn;
+    }
+
+    /**
+     * Notifications are ready when Android lets Maya post them, and when a notification rule is on, notification
+     * access is also allowed.
+     */
+    static boolean notificationsOk(boolean notificationPermission, boolean rulesWanted, boolean listenerAccess) {
+        return notificationPermission && (!rulesWanted || listenerAccess);
+    }
+}
