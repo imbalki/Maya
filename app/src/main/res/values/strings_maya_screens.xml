@@ -54,14 +54,18 @@
     <string name="maya_first_done">Done</string>
     <string name="maya_first_ready">You’re all set</string>
     <string name="maya_first_try">Try one of these.</string>
-    <string name="maya_first_suggest_list">Make a shopping list for this week</string>
-    <string name="maya_first_suggest_message">Tell my family I’m on my way</string>
+    <string name="maya_first_suggest_list">Play old songs on YouTube</string>
+    <string name="maya_first_suggest_message">Tell Amma I’m on my way</string>
     <string name="maya_first_suggest_alarm">Wake me at 6 tomorrow</string>
     <string name="maya_first_suggest_text">Make the text on my phone bigger</string>
     <string name="maya_first_suggest_compare">Compare prices for a charger</string>
-    <string name="maya_first_send_note">Change the words here, then open the task and send it from chat.</string>
+    <string name="maya_first_send_note">It’s in the box. Tap the arrow to send, or change the words.</string>
     <string name="maya_first_task_hint">Ask Maya…</string>
-    <string name="maya_first_send">Open task</string>
+    <string name="maya_first_send">Send</string>
+    <string name="maya_first_task_wait_title">Maya isn’t ready yet</string>
+    <string name="maya_first_task_waiting">Maya’s brain is still getting ready. Wait for the download to finish, or set it up now.</string>
+    <string name="maya_first_task_wait_setup">Set up Maya</string>
+    <string name="maya_first_task_wait_later">Wait here</string>
     <string name="maya_first_skip">Skip for now</string>
 
     <!-- Shared navigation and controls -->

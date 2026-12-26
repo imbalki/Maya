@@ -116,4 +116,43 @@ final class MayaHomeLogic {
         if (before.trim().isEmpty()) return heard;
         return before + (Character.isWhitespace(before.charAt(before.length() - 1)) ? "" : " ") + heard;
     }
+
+    /** A dictation session is really running only in these three states. */
+    static boolean voiceSessionActive(TapToTalk.State state) {
+        return state == TapToTalk.State.LISTENING || state == TapToTalk.State.HEARD
+                || state == TapToTalk.State.WORKING;
+    }
+
+    /**
+     * Keep the words typed before a mic tap while the permission wait emits READY. Clear them only once a real
+     * listening session finishes (READY after an active state), is cancelled, or fails in another state.
+     */
+    static boolean shouldClearBeforeSpeech(TapToTalk.State previous, TapToTalk.State next) {
+        if (next == null) return true;
+        if (voiceSessionActive(next)) return false;
+        if (next == TapToTalk.State.READY) return voiceSessionActive(previous);
+        return true;
+    }
+
+    /** Spoken words count only once a real listening session has started for this tap. */
+    static boolean voiceCanDictate(TapToTalk.State previous, TapToTalk.State next) {
+        return voiceSessionActive(previous) || voiceSessionActive(next);
+    }
+
+    /**
+     * "New chat" with words in Home's box: words tied to an existing chat move into that chat; words not tied
+     * to any chat stay in the box for the fresh new chat. Returns the chat id to move them to, or null.
+     */
+    static String newChatDraftTarget(String draft, String draftTarget, String visibleTarget,
+                                     boolean targetExists) {
+        if (draft == null || draft.isEmpty()) return null;
+        String target = draftTarget != null ? draftTarget : visibleTarget;
+        return target != null && targetExists ? target : null;
+    }
+
+    /** The chat Home currently shows, which should be marked viewed: only Chat style while resumed. */
+    static String viewedChat(Style style, String chatId, boolean resumed) {
+        if (!resumed || style != Style.CHAT || chatId == null || chatId.isEmpty()) return null;
+        return chatId;
+    }
 }

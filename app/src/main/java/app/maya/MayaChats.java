@@ -1547,6 +1547,15 @@ final class MayaChats {
         if (s != null) h.setViewing(s, viewing);
     }
 
+    /** Moves words typed on Home into the chat they belong to, without opening that chat. Main thread. */
+    static boolean keepDraftForChat(Context context, String chatId, String text) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null || text == null || text.isEmpty()) return false;
+        ChatActivity.keepUnsent(s, text);
+        return true;
+    }
+
     // ------------------------------------------------------------------ Task controls (main thread)
 
     /** Returns a Task-screen snapshot for one chat, or null if not found. Main thread. */

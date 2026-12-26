@@ -26,6 +26,29 @@ final class MayaFirstRunLogic {
         return wifiOrEthernet || mobileDataAllowed;
     }
 
+    /**
+     * The background install starts only after the person tapped Start free, and only while opencode is
+     * missing and not busy or already failed. It does not depend on whether onboarding has finished.
+     */
+    static boolean mayAutoInstall(boolean startedFree, boolean installed, boolean busy, boolean error,
+                                  boolean wifiOrEthernet, boolean mobileDataAllowed) {
+        return startedFree && !installed && !busy && !error
+                && mayDownload(wifiOrEthernet, mobileDataAllowed);
+    }
+
+    /** Keep the words the person typed in the first-task box, even an empty box; only a fresh box gets the suggestion. */
+    static String firstTaskText(String saved, String suggestion) {
+        return saved == null ? suggestion : saved;
+    }
+
+    enum FirstTaskAction { IGNORE, WAIT, OPEN }
+
+    /** First task: ignore an empty box, open only when the brain is ready, else keep the person here. */
+    static FirstTaskAction firstTaskAction(boolean blank, boolean chatReady) {
+        if (blank) return FirstTaskAction.IGNORE;
+        return chatReady ? FirstTaskAction.OPEN : FirstTaskAction.WAIT;
+    }
+
     static int progress(int step) {
         return step <= BRAIN ? step + 1 : step;
     }

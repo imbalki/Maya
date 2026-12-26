@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -13,7 +12,6 @@ import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -71,6 +69,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private String speechPreview;
     private TapToTalk.Snapshot speech;
     private boolean observing;
+    private boolean resumed;
+    private String viewingId;
     private boolean refreshQueued;
     private List<Object> scene;
     private ConnectivityManager network;
@@ -112,15 +112,24 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         if (intent == null) return;
         if (intent.getBooleanExtra("update", false)) Updates.showSheet(this);
         if (intent.getBooleanExtra("newChat", false)) {
-            // A draft stays in its current conversation until the person sends or clears it.
-            if (draft().isEmpty()) {
-                freshChat = true;
-                chatId = null;
-                refresh();
-                input.post(this::focusInput);
-            } else {
-                open(MayaChatListActivity.class);
+            String text = draft();
+            String target = draftTarget != null ? draftTarget : visibleTarget;
+            MayaChats.ChatSummary targetChat = target == null ? null : MayaChats.chat(this, target);
+            boolean targetExists = targetChat != null
+                    && MayaHomeLogic.isValidTarget(true, targetChat.isPrivate, targetChat.archived);
+            String handoff = MayaHomeLogic.newChatDraftTarget(text, draftTarget, visibleTarget, targetExists);
+            boolean moved = handoff != null && MayaChats.keepDraftForChat(this, handoff, text);
+            freshChat = true;
+            chatId = null;
+            draftTarget = null;
+            if (moved) {
+                replaceDraft("");
+                beforeSpeech = null;
+                speechPreview = null;
             }
+            updateSend();
+            refresh();
+            input.post(this::focusInput);
         }
         if (intent.getBooleanExtra("askMic", false) && !Voice.micAllowed(this)) Voice.askMic(this, 3);
         MainActivity.reopenLeftChat(this, intent);
@@ -128,6 +137,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         MayaLook.Style currentLook = MayaLook.style(this);
         if (readStyle() != homeStyle) changeStyle(readStyle());
         else if (lookChanged(currentLook)) build(draft());
@@ -141,11 +151,27 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         Account.addListener(this);
         Account.of(Prefs.backend(this)).refreshIfStale(this);
         refresh();
+        maybeResumeInstall();
+        syncViewing();
         if (Prefs.onboarded(this) && !(getIntent().getBooleanExtra("askMic", false) && !Voice.micAllowed(this))) {
             body.post(() -> {
                 if (hasWindowFocus() && !isFinishing()) NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.DEFERRED_HOME);
             });
         }
+    }
+
+    private void maybeResumeInstall() {
+        MayaFirstRunDownload.maybeResume(this, getSharedPreferences(MayaFirstRunDownload.PREFS, MODE_PRIVATE)
+                .getBoolean(MayaFirstRunDownload.MOBILE_DATA_KEY, false));
+    }
+
+    /** Marks the chat shown in Chat style as viewed while Home is resumed, and clears it when hidden or changed. */
+    private void syncViewing() {
+        String want = MayaHomeLogic.viewedChat(homeStyle, chatId, resumed);
+        if (Objects.equals(want, viewingId)) return;
+        if (viewingId != null) MayaChats.setViewing(this, viewingId, false);
+        viewingId = want;
+        if (viewingId != null) MayaChats.setViewing(this, viewingId, true);
     }
 
     private boolean lookChanged(MayaLook.Style next) {
@@ -164,7 +190,12 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities caps) { changed(); }
                 @Override public void onLost(Network n) { changed(); }
-                private void changed() { runOnUiThread(MayaHomeActivity.this::scheduleRefresh); }
+                private void changed() {
+                    runOnUiThread(() -> {
+                        maybeResumeInstall();
+                        scheduleRefresh();
+                    });
+                }
             };
             try {
                 network.registerDefaultNetworkCallback(networkCallback);
@@ -175,12 +206,16 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     @Override protected void onPause() {
+        resumed = false;
+        syncViewing();
         Account.removeListener(this);
         super.onPause();
     }
 
     @Override protected void onStop() {
         observing = false;
+        resumed = false;
+        syncViewing();
         if (networkCallback != null && network != null) {
             try {
                 network.unregisterNetworkCallback(networkCallback);
@@ -289,18 +324,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         LinearLayout row = MayaLook.row(this, 4);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(icon("plus", R.string.maya_home_add_label, look.p.ink, this::showAdd));
-        input = new EditText(this);
-        input.setTextColor(look.p.ink);
-        input.setHintTextColor(look.p.sub);
-        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
-                MayaLook.text(this, look, "", 17, look.p.ink).getTextSize());
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        input.setMaxLines(3);
-        input.setMinimumHeight(dp(52));
-        input.setPaddingRelative(dp(12), dp(8), dp(12), dp(8));
-        input.setBackground(pill(look.p.card, look.p.line2, 24));
-        input.setText(draft);
+        input = MayaLook.input(this, look, getString(R.string.maya_home_type), draft, 3);
         row.addView(input, new LinearLayout.LayoutParams(0, WRAP, 1f));
         composerMic = icon("mic", R.string.maya_home_speak, look.p.blue, this::tapVoice);
         if (homeStyle == MayaHomeLogic.Style.CHAT) row.addView(composerMic);
@@ -345,6 +369,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         }
         visibleTarget = homeStyle == MayaHomeLogic.Style.CHAT ? chatId
                 : task != null && task.chatId.equals(lastSentId) ? task.chatId : null;
+        syncViewing();
         String target = MayaHomeLogic.pickDraftTarget(draftTarget, visibleTarget, draftTarget != null);
         String failureChat = homeStyle == MayaHomeLogic.Style.CHAT ? chatId : lastSentId;
         availability = MayaHomeLogic.availability(FreeModels.hasInternet(this),
@@ -792,13 +817,14 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private void onVoiceChanged(TapToTalk.Snapshot snapshot) {
+        TapToTalk.State previous = speech == null ? null : speech.state;
         speech = snapshot;
         if (beforeSpeech != null) {
-            if (draft().equals(speechPreview)) {
+            if (MayaHomeLogic.voiceCanDictate(previous, snapshot.state) && draft().equals(speechPreview)) {
                 speechPreview = MayaHomeLogic.dictatedDraft(beforeSpeech, snapshot.words);
                 if (!draft().equals(speechPreview)) replaceDraft(speechPreview);
             }
-            if (!snapshot.active()) beforeSpeech = null;
+            if (MayaHomeLogic.shouldClearBeforeSpeech(previous, snapshot.state)) beforeSpeech = null;
         }
         renderVoice();
     }

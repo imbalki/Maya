@@ -1,6 +1,7 @@
 package app.maya;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
@@ -11,15 +12,16 @@ import android.provider.Settings;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
 /** Maya's first-run screens, backed by Buddy's account, permission and chat setup. */
 public class MayaFirstRunActivity extends Activity implements Account.Listener {
     private static final String STEP_KEY = "maya_first_step";
-    private static final String DATA_KEY = "maya_first_mobile_data";
+    private static final String DATA_KEY = MayaFirstRunDownload.MOBILE_DATA_KEY;
+    private static final String STATE_STEP = "step", STATE_WORDS = "words", STATE_EN = "en", STATE_HI = "hi",
+            STATE_TA = "ta", STATE_MOBILE = "mobile_data", STATE_ACCESS = "access", STATE_BATTERY = "battery",
+            STATE_STYLE = "style";
     private static final int[] SUGGESTIONS = {
             R.string.maya_first_suggest_list, R.string.maya_first_suggest_message,
             R.string.maya_first_suggest_alarm, R.string.maya_first_suggest_text,
@@ -37,7 +39,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
     private ConnectivityManager.NetworkCallback networkCallback;
 
     private SharedPreferences prefs() {
-        return getSharedPreferences("maya", MODE_PRIVATE);
+        return getSharedPreferences(MayaFirstRunDownload.PREFS, MODE_PRIVATE);
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -46,7 +48,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
         if (p.contains(STEP_KEY)) step = MayaFirstRunLogic.clamp(p.getInt(STEP_KEY, 0));
         else step = Prefs.onboardVersion(this) < 3
                 ? MayaFirstRunLogic.migrate(Prefs.onboardStep(this)) : MayaFirstRunLogic.HELLO;
-        if (getIntent().getBooleanExtra("again", false)) step = MayaFirstRunLogic.BRAIN;
+        if (state == null && getIntent().getBooleanExtra("again", false)) step = MayaFirstRunLogic.BRAIN;
         mobileData = p.getBoolean(DATA_KEY, false);
         homeStyle = MayaHomeLogic.readStyle(p).key;
         String langs = Prefs.voiceLangs(this);
@@ -55,8 +57,34 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
             hindi = langs.contains("hi-");
             tamil = langs.contains("ta-");
         }
+        if (state != null) {
+            step = MayaFirstRunLogic.clamp(state.getInt(STATE_STEP, step));
+            english = state.getBoolean(STATE_EN, english);
+            hindi = state.getBoolean(STATE_HI, hindi);
+            tamil = state.getBoolean(STATE_TA, tamil);
+            firstWords = state.getString(STATE_WORDS);
+            mobileData = state.getBoolean(STATE_MOBILE, mobileData);
+            requestedAccess = state.getBoolean(STATE_ACCESS, requestedAccess);
+            requestedBattery = state.getBoolean(STATE_BATTERY, requestedBattery);
+            homeStyle = MayaFirstRunLogic.homeStyle(state.getString(STATE_STYLE, homeStyle));
+        }
         Prefs.setOnboardVersion(this, 3);
         render();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        if (step == MayaFirstRunLogic.FIRST && firstTask != null)
+            firstWords = firstTask.getText().toString();
+        state.putInt(STATE_STEP, step);
+        state.putBoolean(STATE_EN, english);
+        state.putBoolean(STATE_HI, hindi);
+        state.putBoolean(STATE_TA, tamil);
+        state.putString(STATE_WORDS, firstWords);
+        state.putBoolean(STATE_MOBILE, mobileData);
+        state.putBoolean(STATE_ACCESS, requestedAccess);
+        state.putBoolean(STATE_BATTERY, requestedBattery);
+        state.putString(STATE_STYLE, homeStyle);
+        super.onSaveInstanceState(state);
     }
 
     @Override protected void onResume() {
@@ -125,11 +153,8 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
     }
 
     private void maybeInstall() {
-        if (step < MayaFirstRunLogic.BRAIN || Prefs.onboarded(this)
-                || !MayaFirstRunLogic.mayDownload(wifi(), mobileData)) return;
-        Account a = Account.of("opencode");
-        if (!SetupState.installed(this, "opencode") && !a.busy() && a.step != Account.Step.ERROR)
-            MayaFirstRunDownload.start(this, a, mobileData);
+        if (!prefs().getBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, false)) return;
+        MayaFirstRunDownload.maybeResume(this, mobileData);
     }
 
     private void render() {
@@ -140,8 +165,10 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
         LinearLayout content = MayaLook.column(this, 16);
         int h = MayaLook.dp(this, 20);
         content.setPadding(h, MayaLook.dp(this, 20), h, MayaLook.dp(this, 18));
-        content.addView(MayaLook.secondary(this, s, getString(R.string.maya_first_progress,
-                MayaFirstRunLogic.progress(step), 6)));
+        if (step != MayaFirstRunLogic.FIRST) {
+            content.addView(MayaLook.secondary(this, s, getString(R.string.maya_first_progress,
+                    MayaFirstRunLogic.progress(step), 6)));
+        }
         if (step == MayaFirstRunLogic.STYLE) style(content, s);
         else if (step == MayaFirstRunLogic.FIRST) first(content, s);
         else {
@@ -246,12 +273,24 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
     }
 
     private void first(LinearLayout c, MayaLook.Style s) {
-        c.addView(MayaLook.field(this, s, MayaLook.birdie(this, 92, MayaLook.POSE_HAPPY),
-                MayaLook.heading(this, s, getString(R.string.maya_first_ready), 29)));
-        c.addView(MayaLook.secondary(this, s, getString(R.string.maya_first_try)));
-        for (int suggestion : SUGGESTIONS) {
-            c.addView(MayaLook.listCard(this, s, MayaLook.listRow(this, s, "next", getString(suggestion),
-                    null, false, v -> { if (firstTask != null) firstTask.setText(suggestion); })));
+        LinearLayout head = MayaLook.row(this, 16);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(MayaLook.birdie(this, 92, MayaLook.POSE_HAPPY));
+        LinearLayout words = MayaLook.column(this, 2);
+        words.addView(MayaLook.heading(this, s, getString(R.string.maya_first_ready), 29));
+        words.addView(MayaLook.text(this, s, getString(R.string.maya_first_try), 19, 500, s.p.ink));
+        head.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        c.addView(MayaLook.field(this, s, head));
+        String[] icons = {"play", "chat", "alarm", "grid", "cart"};
+        int[] tiles = {s.p.purpleBg, s.p.greenBg, s.p.goldBg, s.p.blueBg, s.p.orangeBg};
+        int[] tints = {s.p.purple, s.p.green, s.p.ink, s.p.blue, s.p.orange};
+        for (int i = 0; i < SUGGESTIONS.length; i++) {
+            int suggestion = SUGGESTIONS[i];
+            LinearLayout card = MayaLook.listCard(this, s, MayaLook.listRow(this, s, icons[i],
+                    tiles[i], tints[i], getString(suggestion), null, false,
+                    v -> { if (firstTask != null) firstTask.setText(suggestion); }));
+            if (i == 0) card.setBackground(MayaLook.pill(this, s.p.goldBg, s.p.ink, 22));
+            c.addView(card);
         }
     }
 
@@ -269,8 +308,10 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                         }));
             case MayaFirstRunLogic.BRAIN:
                 return MayaLook.actions(this, s,
-                        MayaLook.mainButton(this, s, getString(R.string.maya_first_start_free),
-                                v -> go(MayaFirstRunLogic.DOWNLOAD)),
+                        MayaLook.mainButton(this, s, getString(R.string.maya_first_start_free), v -> {
+                            prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
+                            go(MayaFirstRunLogic.DOWNLOAD);
+                        }),
                         MayaLook.quietButton(this, s, getString(R.string.maya_first_own_account),
                                 v -> startActivity(new Intent(this, AddConnectionActivity.class)
                                         .putExtra(AddConnectionActivity.EXTRA_TAB, AddConnectionActivity.KEYS))));
@@ -292,14 +333,17 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                             if (SetupState.accessibilityEnabled(this)) go(MayaFirstRunLogic.KEEP);
                             else { requestedAccess = true; startActivity(SetupState.screen(this, SetupState.A11Y)); }
                         }),
-                        MayaLook.quietButton(this, s, getString(R.string.maya_first_grey),
-                                v -> new android.app.AlertDialog.Builder(this)
-                                        .setTitle(R.string.maya_first_grey_title)
-                                        .setMessage(R.string.maya_first_grey_steps)
-                                        .setPositiveButton(R.string.maya_first_app_info, (d, which) ->
-                                                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                        Uri.parse("package:" + getPackageName()))))
-                                        .setNegativeButton(R.string.maya_first_back_switch, null).show()));
+                        MayaLook.quietButton(this, s, getString(R.string.maya_first_grey), v -> {
+                            AlertDialog dialog = MayaDialog.builder(this, s)
+                                    .setTitle(R.string.maya_first_grey_title)
+                                    .setMessage(R.string.maya_first_grey_steps)
+                                    .setPositiveButton(R.string.maya_first_app_info, (d, which) ->
+                                            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                    Uri.parse("package:" + getPackageName()))))
+                                    .setNegativeButton(R.string.maya_first_back_switch, null)
+                                    .create();
+                            MayaDialog.show(dialog, s);
+                        }));
             case MayaFirstRunLogic.KEEP:
                 return MayaLook.actions(this, s,
                         MayaLook.mainButton(this, s, getString(R.string.maya_first_allow), v -> {
@@ -317,14 +361,18 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
             default:
                 LinearLayout bar = MayaLook.actions(this, s);
                 bar.addView(MayaLook.secondary(this, s, getString(R.string.maya_first_send_note)));
-                firstTask = new EditText(this);
-                firstTask.setSingleLine(false);
-                firstTask.setMinLines(2);
-                firstTask.setText(firstWords == null ? getString(SUGGESTIONS[0]) : firstWords);
-                firstTask.setHint(R.string.maya_first_task_hint);
-                bar.addView(firstTask);
-                bar.addView(MayaLook.mainButton(this, s, getString(R.string.maya_first_send),
-                        v -> openTask(firstTask.getText().toString())));
+                LinearLayout composer = MayaLook.row(this, 4);
+                composer.setGravity(Gravity.CENTER_VERTICAL);
+                composer.setBackground(MayaLook.pill(this, s.p.card, s.p.line2, 30));
+                composer.setPadding(MayaLook.dp(this, 18), MayaLook.dp(this, 4),
+                        MayaLook.dp(this, 4), MayaLook.dp(this, 4));
+                firstTask = MayaLook.bareInput(this, s, getString(R.string.maya_first_task_hint),
+                        MayaFirstRunLogic.firstTaskText(firstWords, getString(SUGGESTIONS[0])), 3);
+                composer.addView(firstTask, new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                composer.addView(MayaLook.roundIconButton(this, s, "send", getString(R.string.maya_first_send),
+                        48, s.p.gold, s.p.onGold, v -> openTask(firstTask.getText().toString())));
+                bar.addView(composer);
                 bar.addView(MayaLook.quietButton(this, s, getString(R.string.maya_first_skip),
                         v -> finishGuide()));
                 return bar;
@@ -332,14 +380,31 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
     }
 
     private void openTask(String words) {
-        if (words.trim().isEmpty()) return;
-        Prefs.setOnboarded(this, true);
-        ChatHub hub = ChatHub.get(this);
-        Sessions.Session chat = hub.create(Prefs.backend(this));
-        hub.select(chat);
-        startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
-        startActivity(new Intent(this, ChatActivity.class).putExtra("id", chat.id).putExtra("draft", words.trim()));
-        finish();
+        String text = words.trim();
+        Intent chat = text.isEmpty() ? null : MayaChats.homeDraft(this);
+        switch (MayaFirstRunLogic.firstTaskAction(text.isEmpty(), chat != null)) {
+            case IGNORE:
+                return;
+            case WAIT: {
+                MayaLook.Style s = MayaLook.style(this);
+                AlertDialog dialog = MayaDialog.builder(this, s)
+                        .setTitle(R.string.maya_first_task_wait_title)
+                        .setMessage(R.string.maya_first_task_waiting)
+                        .setPositiveButton(R.string.maya_first_task_wait_setup, (d, which) ->
+                                startActivity(new Intent(this, AddConnectionActivity.class)
+                                        .putExtra(AddConnectionActivity.EXTRA_TAB, AddConnectionActivity.FREE)))
+                        .setNegativeButton(R.string.maya_first_task_wait_later, null)
+                        .create();
+                MayaDialog.show(dialog, s);
+                maybeInstall();
+                return;
+            }
+            default:
+                Prefs.setOnboarded(this, true);
+                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                startActivity(chat.putExtra("draft", text));
+                finish();
+        }
     }
 
     private void finishGuide() {

@@ -161,6 +161,70 @@ public class MayaHomeLogicTest {
     }
 
     @Test
+    public void voicePermissionWaitPreservesBeforeSpeechUntilSessionEnds() {
+        // Permission wait emits READY before listening starts: keep the words typed before the tap.
+        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(null, TapToTalk.State.READY));
+        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.READY, TapToTalk.State.READY));
+        assertFalse(MayaHomeLogic.voiceCanDictate(null, TapToTalk.State.READY));
+        // A real session starts: keep until it finishes.
+        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.READY, TapToTalk.State.LISTENING));
+        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.LISTENING, TapToTalk.State.HEARD));
+        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.HEARD, TapToTalk.State.WORKING));
+        assertTrue(MayaHomeLogic.voiceCanDictate(TapToTalk.State.READY, TapToTalk.State.LISTENING));
+        assertTrue(MayaHomeLogic.voiceCanDictate(TapToTalk.State.WORKING, TapToTalk.State.READY));
+        // Finishing a started session, cancelling or failing clears it.
+        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.WORKING, TapToTalk.State.READY));
+        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.LISTENING, TapToTalk.State.READY));
+        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.READY, TapToTalk.State.MIC_DENIED));
+        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.READY, TapToTalk.State.ERROR));
+        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.LISTENING, null));
+        assertFalse(MayaHomeLogic.voiceCanDictate(TapToTalk.State.READY, TapToTalk.State.MIC_DENIED));
+    }
+
+    @Test
+    public void newChatWithDraftHandsOffOnlyTiedWords() {
+        assertNull(MayaHomeLogic.newChatDraftTarget(null, "c1", "c2", true));
+        assertNull(MayaHomeLogic.newChatDraftTarget("", "c1", "c2", true));
+        assertEquals("c1", MayaHomeLogic.newChatDraftTarget("Hi", "c1", "c2", true));
+        assertEquals("c2", MayaHomeLogic.newChatDraftTarget("Hi", null, "c2", true));
+        assertNull(MayaHomeLogic.newChatDraftTarget("Hi", "c1", "c2", false));
+        assertNull(MayaHomeLogic.newChatDraftTarget("Hi", null, null, true));
+    }
+
+    @Test
+    public void homeMarksViewingOnlyForChatStyleWhileResumed() {
+        assertEquals("c1", MayaHomeLogic.viewedChat(MayaHomeLogic.Style.CHAT, "c1", true));
+        assertNull(MayaHomeLogic.viewedChat(MayaHomeLogic.Style.CHAT, "c1", false));
+        assertNull(MayaHomeLogic.viewedChat(MayaHomeLogic.Style.TALK, "c1", true));
+        assertNull(MayaHomeLogic.viewedChat(MayaHomeLogic.Style.CARDS, "c1", true));
+        assertNull(MayaHomeLogic.viewedChat(MayaHomeLogic.Style.CHAT, null, true));
+        assertNull(MayaHomeLogic.viewedChat(MayaHomeLogic.Style.CHAT, "", true));
+    }
+
+    @Test
+    public void homeSourceGuardsForVoiceDraftViewingAndInstallResume() throws Exception {
+        String home = new String(Files.readAllBytes(
+                repoFile("src/main/java/app/maya/MayaHomeActivity.java").toPath()), StandardCharsets.UTF_8);
+        int start = home.indexOf("private void handleIntent(Intent intent)");
+        int end = home.indexOf("protected void onResume()", start);
+        assertTrue(start >= 0 && end > start);
+        String handle = home.substring(start, end);
+        assertFalse("New chat must not redirect to the chat management list",
+                handle.contains("MayaChatListActivity"));
+        assertTrue(handle.contains("MayaHomeLogic.newChatDraftTarget("));
+        assertTrue(handle.contains("MayaChats.keepDraftForChat("));
+
+        assertTrue(home.contains("MayaChats.setViewing(this, viewingId, true)"));
+        assertTrue(home.contains("MayaChats.setViewing(this, viewingId, false)"));
+        assertTrue(home.contains("MayaHomeLogic.viewedChat("));
+        assertTrue(home.contains("MayaHomeLogic.shouldClearBeforeSpeech("));
+        assertTrue(home.contains("MayaHomeLogic.voiceCanDictate("));
+        assertTrue(home.contains("MayaFirstRunDownload.maybeResume(this"));
+        assertTrue(home.contains("MayaLook.input(this, look"));
+        assertFalse(home.contains("new EditText("));
+    }
+
+    @Test
     public void homeStringsExistAndAddMenuMatchesOwnerDecision() throws Exception {
         Document doc = parseXml("src/main/res/values/strings_maya_screens.xml");
         Map<String, String> strings = new HashMap<>();
