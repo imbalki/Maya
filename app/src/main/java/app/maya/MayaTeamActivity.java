@@ -220,7 +220,8 @@ public class MayaTeamActivity extends Activity {
         body.addView(name, matchWrap());
         body.addView(goal, matchWrap());
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        if (activeDialog != null) activeDialog.dismiss();
+        AlertDialog dialog = MayaDialog.builder(this, s)
                 .setTitle(R.string.maya_team_edit_title)
                 .setView(body)
                 .setPositiveButton(R.string.maya_team_helper_save, null)
@@ -231,7 +232,11 @@ public class MayaTeamActivity extends Activity {
                     render();
                 })
                 .create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        activeDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+        MayaDialog.show(dialog, s, () -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String next = MayaAdvancedLogic.trimmedName(name.getText().toString());
             if (next.isEmpty()) {
                 Toast.makeText(this, R.string.maya_team_name_empty, Toast.LENGTH_SHORT).show();
@@ -247,9 +252,6 @@ public class MayaTeamActivity extends Activity {
             dialog.dismiss();
             render();
         }));
-        if (activeDialog != null) activeDialog.dismiss();
-        activeDialog = dialog;
-        dialog.show();
     }
 
     private EditText field(MayaLook.Style s, String hint, String value) {
