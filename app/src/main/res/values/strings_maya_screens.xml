@@ -1,6 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- English text for Maya's new shared-look screens (N1): tab bar, Look, and Colours. Not translated yet. -->
 <resources>
+    <!-- First run (N3) -->
+    <string name="maya_first_progress">Step %1$d of %2$d</string>
+    <string name="maya_first_hello">Hi, I’m Maya. What do you speak?</string>
+    <string name="maya_first_english">English</string>
+    <string name="maya_first_hindi">हिन्दी</string>
+    <string name="maya_first_tamil">தமிழ்</string>
+    <string name="maya_first_languages_note">Pick as many as you like. You can mix them.</string>
+    <string name="maya_first_selected">Selected</string>
+    <string name="maya_first_continue">Continue</string>
+    <string name="maya_first_brain">Free to start</string>
+    <string name="maya_first_brain_sub">No account and no sign-in needed.</string>
+    <string name="maya_first_privacy">Maya’s free AI sees your messages and your screen while it works. Some free models may keep this to improve themselves.</string>
+    <string name="maya_first_start_free">Start free</string>
+    <string name="maya_first_own_account">Use my own account</string>
+    <string name="maya_first_download">Getting Maya ready</string>
+    <string name="maya_first_download_sub">One download, about 230 MB. You can carry on while it finishes.</string>
+    <string name="maya_first_download_waiting">Waiting for Wi-Fi</string>
+    <string name="maya_first_download_starting">Starting the download</string>
+    <string name="maya_first_download_running">Downloading and setting up Maya</string>
+    <string name="maya_first_download_ready">Maya is ready</string>
+    <string name="maya_first_download_error">The download stopped</string>
+    <string name="maya_first_retry">Try again</string>
+    <string name="maya_first_carry_on">Carry on</string>
+    <string name="maya_first_mobile_data">Use mobile data instead</string>
+    <string name="maya_first_access">Let Maya see and tap</string>
+    <string name="maya_first_access_sub">So it can use your apps for you. It never types your passwords.</string>
+    <string name="maya_first_access_steps">1. Tap the button below.\n2. Find Maya and turn it on.\n3. Come back here.</string>
+    <string name="maya_first_access_done">Maya can now see and tap.</string>
+    <string name="maya_first_open_settings">Open phone settings</string>
+    <string name="maya_first_grey">The switch is grey</string>
+    <string name="maya_first_grey_title">If the switch is grey</string>
+    <string name="maya_first_grey_steps">Open Maya’s App info. Tap the three dots at the top, then Allow restricted settings. Come back and try the switch again.</string>
+    <string name="maya_first_app_info">Open App info</string>
+    <string name="maya_first_back_switch">Back to the switch</string>
+    <string name="maya_first_keep">Keep Maya running</string>
+    <string name="maya_first_keep_sub">So your phone does not stop a task halfway. You will see a small note while Maya works.</string>
+    <string name="maya_first_samsung">On a Samsung phone, also add Maya to Never sleeping apps.</string>
+    <string name="maya_first_battery_settings">Open battery settings</string>
+    <string name="maya_first_allow">Allow</string>
+    <string name="maya_first_not_now">Not now</string>
+    <string name="maya_first_style">How do you like to work?</string>
+    <string name="maya_first_home_style">Home looks like</string>
+    <string name="maya_first_talk">Talk</string>
+    <string name="maya_first_chat">Chat</string>
+    <string name="maya_first_cards">Cards</string>
+    <string name="maya_first_work_style">When you ask for something</string>
+    <string name="maya_first_autonomous">Autonomous</string>
+    <string name="maya_first_autonomous_sub">Ask once. Maya does the rest.</string>
+    <string name="maya_first_voice_later">Voice guided will be available later.</string>
+    <string name="maya_first_stops">Maya still stops for new contacts, deleting, public posts and payment.</string>
+    <string name="maya_first_done">Done</string>
+    <string name="maya_first_ready">You’re all set</string>
+    <string name="maya_first_try">Try one of these.</string>
+    <string name="maya_first_suggest_list">Make a shopping list for this week</string>
+    <string name="maya_first_suggest_message">Tell my family I’m on my way</string>
+    <string name="maya_first_suggest_alarm">Wake me at 6 tomorrow</string>
+    <string name="maya_first_suggest_text">Make the text on my phone bigger</string>
+    <string name="maya_first_suggest_compare">Compare prices for a charger</string>
+    <string name="maya_first_send_note">Change the words here, then open the task and send it from chat.</string>
+    <string name="maya_first_task_hint">Ask Maya…</string>
+    <string name="maya_first_send">Open task</string>
+    <string name="maya_first_skip">Skip for now</string>
+
     <!-- Shared navigation and controls -->
     <string name="maya_tab_home">Home</string>
     <string name="maya_tab_activity">Activity</string>

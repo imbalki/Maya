@@ -335,8 +335,12 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
-            android:name=".SetupActivity"
+            android:name=".MayaSetupActivity"
             android:exported="false" />
+        <activity-alias
+            android:name=".SetupActivity"
+            android:exported="false"
+            android:targetActivity=".MayaSetupActivity" />
 
         <activity
             android:name=".WaitingActivity"
@@ -364,8 +368,12 @@
             android:exported="false" />
 
         <activity
-            android:name=".OnboardingActivity"
+            android:name=".MayaFirstRunActivity"
             android:exported="false" />
+        <activity-alias
+            android:name=".OnboardingActivity"
+            android:exported="false"
+            android:targetActivity=".MayaFirstRunActivity" />
 
         <provider
             android:name=".FilesProvider"
