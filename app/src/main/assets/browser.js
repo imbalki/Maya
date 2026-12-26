@@ -87,8 +87,9 @@
   function labelled(el) {
     var ids = el.getAttribute('aria-labelledby');
     if (!ids) return '';
+    var root = el.getRootNode ? el.getRootNode() : document; // (inside a web component the label is in there too)
     return ids.split(/\s+/).map(function (id) {
-      var e = document.getElementById(id);
+      var e = (root.getElementById ? root.getElementById(id) : null) || document.getElementById(id);
       return e ? e.innerText || e.textContent : '';
     }).join(' ');
   }
@@ -161,12 +162,12 @@
   };
 
   // As the phone app's secret boxes: these words about a card or a code are never quoted, though Maya may still type
-  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card)(?![\p{L}])|one\s*time\s*(?:code|password|pin)/iu;
+  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card|code|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
   B.secretish = function (el) {
     if (B.sensitive(el)) return true;
     var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
-      el.labels && el.labels.length ? el.labels[0].innerText : '', labelled(el)].join(' ');
-    return SECRET_WORDS.test(words.replace(/[_-]/g, ' '));
+      Array.prototype.map.call(el.labels || [], function (l) { return l.innerText || l.textContent; }).join(' '), labelled(el)].join(' ');
+    return SECRET_WORDS.test(words.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' '));
   };
 
   function describe(el, r) {

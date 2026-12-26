@@ -295,6 +295,22 @@ public class Q1SafetyTest {
                 SafetyNet.unclearDraft("my note", Collections.<String>emptyList()));
     }
 
+    /** Review of 9b68570: a box for "Code" holds a secret, letters and all. */
+    @Test
+    public void aCodeBoxIsNeverQuoted() {
+        for (String[] f : new String[][]{{"", "", "Code"}, {"", "", "Enter the code"}, {"", "com.x:id/verificationCode", ""},
+                {"Access code", "", ""}, {"", "com.x:id/promo_code", ""}}) {
+            assertTrue(f[0] + f[1] + f[2], SafetyNet.secretBox(f[0], f[1], f[2], "text"));
+        }
+        for (String hint : new String[]{"Message", "Decode this", "Postcodes near me", "Barcode"}) {
+            assertFalse(hint, SafetyNet.secretBox("", "", hint, "text"));
+        }
+        ScreenWalk.Tree page = ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.edit("AB12CD", "", "Code", "text", 40, 300, 1040, 500));
+        assertEquals("it still counts", Collections.singletonList(""), ScreenWalk.filledBoxes(
+                Collections.singletonList(win(page, "com.x")), System.nanoTime() + 60_000_000_000L, 2));
+    }
+
     /** Review of e042d68: a message box about a card asks, and its words are on no card. */
     @Test
     public void wordsInABoxAboutACardAreNeverQuoted() {

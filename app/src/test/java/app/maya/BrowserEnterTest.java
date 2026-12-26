@@ -570,6 +570,8 @@ public class BrowserEnterTest {
         String all = chromeJson("post-picture-bank-card.targets");
         assertTrue("the page was read", all.contains("its words are hidden"));
         assertFalse("not by browser_read, a tap or a focused box", all.contains("4111"));
+        String codes = chromeJson("post-picture-code.targets");
+        for (String secret : new String[]{"AB12CD", "EF34GH", "IJ56KL"}) assertFalse(secret, codes.contains(secret));
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));

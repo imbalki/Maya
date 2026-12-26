@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Join</title></head>
+<body data-maya-read>
+<input type="text" placeholder="Code" value="AB12CD" data-maya-target="box">
+<label><span>Code</span><input type="text" value="EF34GH"></label>
+<div id="host"></div>
+<button data-maya-target="ok">OK</button>
+<script>
+var root = document.getElementById('host').attachShadow({mode: 'open'});
+root.innerHTML = '<span id="l">Card</span><input type="text" aria-labelledby="l" value="IJ56KL"><button data-maya-target="pic" data-maya-control><svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button>';
+</script>
+</body></html>

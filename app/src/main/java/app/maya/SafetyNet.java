@@ -443,6 +443,9 @@ final class SafetyNet {
      * What kind of box this is, from its own name (id, hint, description) and input type. Never from what was
      * typed in it: a post about "my new address" is still a post.
      */
+    private static final Pattern CODE_BOX = Pattern.compile(
+            "(?iu)(?<![\\p{L}])(?:code|कोड|குறியீடு)(?![\\p{L}\\p{M}])");
+
     static String postFieldKind(String desc, String viewId, String hint, String inputType) {
         String blob = ((desc == null ? "" : desc) + " " + (viewId == null ? "" : viewId)
                 + " " + (hint == null ? "" : hint)).toLowerCase(Locale.ROOT);
@@ -451,6 +454,11 @@ final class SafetyNet {
                 hint, desc, "", in, false, ""))) return "password";
         if (in.equals("search") || blob.contains("search")) return "search";
         if (in.equals("address") || blob.contains("address")) return "address";
+        // a box for "the code" may take a one-time or secret code, letters and all: never quoted
+        String id = viewId == null ? "" : viewId.substring(viewId.lastIndexOf('/') + 1);
+        String named = ((desc == null ? "" : desc) + " " + id + " " + (hint == null ? "" : hint))
+                .replaceAll("([a-z])([A-Z])", "$1 $2").replace('_', ' ').replace('-', ' ');
+        if (CODE_BOX.matcher(named).find()) return "password";
         return ScreenDecision.editKind("", viewId, hint, inputType, desc);
     }
 
