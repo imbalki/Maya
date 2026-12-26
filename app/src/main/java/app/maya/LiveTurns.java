@@ -115,6 +115,11 @@ final class LiveTurns {
         return resumed && focused;
     }
 
+    /** A ChatGPT call still waits for its chat's focus to begin (no page yet), for longer than the limit: it's given up. */
+    static boolean focusLate(boolean phone, boolean pageOpen, long sinceStartMs, long limitMs) {
+        return !phone && !pageOpen && sinceStartMs > limitMs;
+    }
+
     /** The chat went out of sight: the task (still running) opened another app, so the talk waits instead of ending. */
     static boolean taskLeft(boolean running, long sinceTaskOpenedMs) {
         return running && sinceTaskOpenedMs >= 0 && sinceTaskOpenedMs <= TASK_OPENED_MS;

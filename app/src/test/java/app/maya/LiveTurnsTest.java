@@ -274,6 +274,14 @@ public class LiveTurnsTest {
     }
 
     @Test
+    public void aChatGptCallWaitsForTheFocusOnlySoLong() {
+        assertFalse(LiveTurns.focusLate(false, false, 30_000, 30_000));
+        assertTrue(LiveTurns.focusLate(false, false, 30_001, 30_000));
+        assertFalse("its page is open: that has its own limit", LiveTurns.focusLate(false, true, 60_000, 30_000));
+        assertFalse("the phone's voice just waits", LiveTurns.focusLate(true, false, 60_000, 30_000));
+    }
+
+    @Test
     public void thePhonesVoiceIsTheDefaultAndChatGptNeedsCodex() {
         assertFalse(LiveTurns.chatGpt("phone", true));
         assertFalse(LiveTurns.chatGpt("chatgpt", false));

@@ -181,6 +181,7 @@
     <string name="maya_live_ended_mic">the microphone isn\'t available right now. Another app may be using it. Try again in a moment</string>
     <string name="maya_live_ended_voice">your phone\'s voice stopped working. The answers are in this chat</string>
     <string name="maya_live_ended_left">you left the chat</string>
+    <string name="maya_live_ended_waited">the chat wasn\'t in front. Open it and start live voice again</string>
     <string name="maya_live_ended_service">Maya\'s screen access was switched off</string>
     <string name="maya_live_not_read">Your phone\'s voice couldn\'t read that aloud. It\'s here in the chat.</string>
     <string name="maya_live_waits">Paused. Open this chat to go on.</string>

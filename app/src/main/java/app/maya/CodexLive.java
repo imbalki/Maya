@@ -513,6 +513,10 @@ final class CodexLive {
         public void run() {
             if (endIfBlocked()) return; // (both providers, a few times a second)
             long now = SystemClock.elapsedRealtime();
+            if (LiveTurns.focusLate(phone, web != null, now - started, CONNECT_MS)) {
+                end(app.getString(R.string.maya_live_ended_waited));
+                return;
+            }
             if (web != null && !connected && now - placed > CONNECT_MS) {
                 end(app.getString(R.string.dictation_chatgpt_no_connect, app.getString(R.string.dictation_stage_connecting)));
                 return;
