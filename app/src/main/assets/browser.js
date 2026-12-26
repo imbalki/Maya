@@ -735,7 +735,7 @@
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label')
         || (/^(INPUT|TEXTAREA)$/.test(el.tagName) && !/^(submit|button|reset)$/i.test(el.type) && B.secretish(el) ? '' : el.value) || '', 60),
-      submits: submits, payForm: pay, deleteForm: del, form: formBits,
+      submits: submits, payForm: pay, deleteForm: del, form: formBits, secret: B.secretish(el),
       href: el.getAttribute('href') || '',
       disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-busy') === 'true'),
       // composer that belongs to this control — never the focused search field

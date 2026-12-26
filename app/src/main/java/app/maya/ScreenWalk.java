@@ -48,6 +48,12 @@ final class ScreenWalk {
         int childCount();
         N child(int i);
         N parent();
+        /** Reads the node afresh; false when it is gone. */
+        boolean refresh();
+        /** It offers the click command (hold: the long click). */
+        boolean takes(boolean hold);
+        /** Sends it; false when it wasn't done. */
+        boolean act(boolean hold);
         /** Phone: {@code AccessibilityNodeInfo.equals}. Tests: the same tree node across fresh wrappers. */
         boolean sameAs(N other);
     }
@@ -141,35 +147,77 @@ final class ScreenWalk {
         }
     }
 
-    /**
-     * What a finger at (x, y) reaches in the top app window: its deepest visible node there, or the row under it when
-     * that node is only an empty see-through layer ({@link #reached}). Null when there is no window or no root.
-     */
+    /** Deepest visible node at (x, y) in the top app window. Null when there is no window or no root. */
     static N nodeAt(List<Win> windows, int x, int y) {
         Win top = topWindow(windows, x, y);
-        if (top == null || top.root == null) return null;
-        int sw = 0, sh = 0;
-        for (Win w : windows) {
-            if (w == null) continue;
-            sw = Math.max(sw, w.r);
-            sh = Math.max(sh, w.b);
-        }
-        return reached(top.root, x, y, sw, sh);
+        return top == null || top.root == null ? null : deepest(top.root, x, y);
     }
 
     /**
-     * The deepest node at (x, y), drawn last on top. Apps lay big empty containers over their lists (for a floating
-     * search bar, say) which take no touches: the finger reaches the row under them. Only a row that is a button with
-     * words of its own counts, only in an ordinary app, and never through a drawn surface or a web page. {@link Guard#nodeAt} uses this too.
+     * The row under a big empty layer at (x, y), or null when what lies on top there is anything else. Apps lay empty
+     * containers over their lists (for a floating search bar, say). Only a button with words of its own counts, only in
+     * an ordinary app, never through a drawn surface or in a web page. Nothing says who would get a finger there, so
+     * this row is pressed by its own command ({@link NodePress}), never by a gesture.
      */
-    static N reached(N root, int x, int y, int screenW, int screenH) {
-        N hit = deepest(root, x, y);
+    static N rowUnder(List<Win> windows, int x, int y, int screenW, int screenH) {
+        N hit = nodeAt(windows, x, y);
         if (hit == null || !seeThrough(hit, screenW, screenH) || webViewClass(hit)
-                || ScreenDecision.shopOrPayPkg(hit.pkg())) return hit;
-        N under = beneath(root, x, y, screenW, screenH, 0);
-        if (under == null || webViewClass(under)) return hit;
-        N row = press(under);
-        return row != null && hasWords(row, 0) ? under : hit;
+                || ScreenDecision.shopOrPayPkg(hit.pkg())) return null;
+        N under = beneath(topWindow(windows, x, y).root, x, y, screenW, screenH, 0);
+        N row = under == null || webViewClass(under) ? null : press(under);
+        return row != null && hasWords(row, 0) ? under : null;
+    }
+
+    /** Both are part of one button. */
+    static boolean sameRow(N a, N b) {
+        N p = press(a), q = press(b);
+        return p != null && q != null && p.sameAs(q);
+    }
+
+    /** The button at hit lies over all of the row aimed at: nothing of it shows. */
+    static boolean coversAll(N hit, N aimed) {
+        N over = press(hit), row = press(aimed);
+        return over != null && row != null && over.l() <= row.l() && over.t() <= row.t() && over.r() >= row.r() && over.b() >= row.b();
+    }
+
+    /**
+     * A press of one node by its own accessibility command, with no finger: whatever lies over it, nothing else can get
+     * it. Made before the node is judged; {@link #press} goes ahead only when it is still that node, with the same words.
+     */
+    static final class NodePress {
+        private final N node;
+        private final boolean hold;
+        private final String words;
+
+        private NodePress(N node, boolean hold) {
+            this.node = node;
+            this.hold = hold;
+            this.words = allWords(node, false);
+        }
+
+        /** Null when the node can't be pressed this way. */
+        static NodePress of(N node, boolean hold) {
+            return node == null || !node.visible() || !node.takes(hold) ? null : new NodePress(node, hold);
+        }
+
+        /** False, and nothing pressed, when the node is gone, changed or no longer takes the command. */
+        boolean press() {
+            return node.refresh() && node.visible() && node.takes(hold) && words.equals(allWords(node, true)) && node.act(hold);
+        }
+    }
+
+    /** Every word on a node and in it, for telling whether it is still the same. afresh: as they are right now. */
+    private static String allWords(N n, boolean afresh) {
+        StringBuilder b = new StringBuilder();
+        allWords(n, afresh, b, new int[1], 0);
+        return b.toString();
+    }
+
+    private static void allWords(N n, boolean afresh, StringBuilder b, int[] seen, int depth) {
+        if (n == null || depth > 12 || ++seen[0] > 80) return;
+        if (afresh && depth > 0 && !n.refresh()) return; // (gone: its words are missed)
+        b.append(depth).append('|').append(n.viewId()).append('|').append(n.words()).append('|').append(n.desc()).append('\n');
+        for (int i = 0; i < n.childCount(); i++) allWords(n.child(i), afresh, b, seen, depth + 1);
     }
 
     /** The first clickable thing from n outwards (as far as a press looks), or null. */
@@ -216,31 +264,6 @@ final class ScreenWalk {
     private static boolean inside(N n, N outer) {
         for (int i = 0; n != null && i < 60; i++, n = n.parent()) if (n.sameAs(outer)) return true;
         return false;
-    }
-
-    private static final int[] TRY_X = {50, 25, 75, 8, 92}, TRY_Y = {50, 25, 75, 10, 90};
-
-    /**
-     * Where to put the finger to press this row: its middle, or, when another button or window lies there, a part of
-     * the row that shows. Null when no part of it can be reached.
-     */
-    static int[] clearPoint(List<Win> windows, N aimed) {
-        N row = press(aimed);
-        for (N at : row == null || row.sameAs(aimed) ? new N[]{aimed} : new N[]{aimed, row}) {
-            int w = at.r() - at.l(), h = at.b() - at.t();
-            if (w <= 0 || h <= 0) continue;
-            for (int fy : TRY_Y) {
-                for (int fx : TRY_X) {
-                    int x = at.l() + w * fx / 100, y = at.t() + h * fy / 100;
-                    N hit = nodeAt(windows, x, y);
-                    if (hit == null) continue;
-                    N there = press(hit);
-                    // the row itself, not something else to press inside it
-                    if (there != null ? there.sameAs(row == null ? aimed : row) : inside(hit, aimed)) return new int[]{x, y};
-                }
-            }
-        }
-        return null;
     }
 
     private static N deepest(N n, int x, int y) {
@@ -498,7 +521,8 @@ final class ScreenWalk {
             Walk w2 = collect(again, around, screenW, screenH, until, stop);
             w2.retried = true;
             // A window without a root is mostly one that is just opening or closing: look again until it has settled
-            if (!mayWait || w2.overtime || !shouldRetry(w2) || System.nanoTime() - now > SETTLE_NS || stopped(stop)) return w2;
+            if (!mayWait || w2.overtime || !shouldRetry(w2) || System.nanoTime() - now > SETTLE_NS
+                    || System.nanoTime() >= until || stopped(stop)) return w2;
             try {
                 Thread.sleep(SETTLE_STEP_MS);
             } catch (InterruptedException e) {
@@ -510,10 +534,33 @@ final class ScreenWalk {
     }
 
     /** The least time the second read gets, however long it took to be handed the windows. */
-    static final long SECOND_READ_NS = 2_500_000_000L;
+    static final long SECOND_READ_NS = 700_000_000L;
     /** How long a changing screen is looked at again before it counts as unread, and the pause between looks. */
-    static final long SETTLE_NS = 1_500_000_000L;
+    static final long SETTLE_NS = 1_000_000_000L;
     static final long SETTLE_STEP_MS = 120;
+
+    /**
+     * One step of the agent: what kind of gesture it is, and the time all its longer reads together may still take.
+     * They are only used after a first read that was cut short.
+     */
+    static final class Step {
+        static final long LONGER_NS = 2_000_000_000L;
+        final String kind;
+        private long left = LONGER_NS;
+
+        Step(String kind) {
+            this.kind = kind;
+        }
+
+        /** The most the next longer read may take: some is kept for the last look before the press. 0: no longer read. */
+        long next() {
+            return left < SECOND_READ_NS ? 0 : Math.max(SECOND_READ_NS, left * 6 / 10);
+        }
+
+        void spent(long ns) {
+            left -= Math.max(0, ns);
+        }
+    }
 
     static boolean shouldRetry(Walk w) {
         if (w == null || !w.partMissing) return false;
@@ -631,8 +678,7 @@ final class ScreenWalk {
                 || kind == Kind.GESTURE || kind == Kind.ROUTINE;
         Win top = topWindow(windows, x, y);
         if (top == null || top.root == null) return Touch.unseenReread();
-        // (in shops and paying apps what lies on top is what counts, also when it is empty)
-        N hit = shop || moneyOrPayApp || ScreenDecision.shopOrPayPkg(pkg) ? deepest(top.root, x, y) : nodeAt(windows, x, y);
+        N hit = nodeAt(windows, x, y);
         if (hit == null) return Touch.unseenReread();
         if (tapLike && largeBlank(hit, screenW, screenH)) {
             if (ordinaryMediaSurface(hit, pkg)) return null;
@@ -943,7 +989,7 @@ final class ScreenWalk {
      * mark can't be taken is refused every time.
      */
     static final int FILLED_VISIT = 10 * ScreenDecision.MAX_VISIT;
-    static final long MARK_BUDGET_NS = 6_000_000_000L;
+    static final long MARK_BUDGET_NS = 4 * ScreenDecision.READ_BUDGET_NS;
 
     private static List<String> filledBoxes(List<Win> windows, long deadlineNs, int max, boolean forCard) {
         if (windows == null || windows.isEmpty()) return null;
@@ -1114,6 +1160,9 @@ final class ScreenWalk {
         final Object id;
         /** A test sets it: the words were typed, even where they read like the hint. */
         boolean typed;
+        /** Shared by all wrappers of a node: gone from the screen, no longer takes a press, clicks and long clicks it got. */
+        final int[] state;
+        static final int GONE = 0, DEAF = 1, CLICKS = 2, HOLDS = 3;
 
         Tree(String words, String viewId, String hint, String pkg, String inputType, String className,
              int l, int t, int r, int b, boolean clickable, boolean editable, boolean scrollable,
@@ -1142,6 +1191,7 @@ final class ScreenWalk {
             this.visible = visible;
             this.dialog = dialog;
             this.kids = new ArrayList<>();
+            this.state = new int[4];
             this.id = this;
         }
 
@@ -1170,6 +1220,14 @@ final class ScreenWalk {
             this.parent = src.parent;
             this.id = src.id;
             this.typed = src.typed;
+            this.state = src.state;
+        }
+
+        @Override public boolean refresh() { return state[GONE] == 0; }
+        @Override public boolean takes(boolean hold) { return clickable && state[DEAF] == 0; }
+        @Override public boolean act(boolean hold) {
+            state[hold ? HOLDS : CLICKS]++;
+            return true;
         }
 
         @Override public boolean showingHint() {
