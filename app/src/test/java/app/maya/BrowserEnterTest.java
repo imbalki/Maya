@@ -281,7 +281,7 @@ public class BrowserEnterTest {
         assertTrue("inRoot is known before To/Cc are collected", inRootAt >= 0 && toAt > inRootAt);
         int skipAt = body.indexOf("if (!ownsPage && !mf.inRoot) continue;");
         assertTrue("the composer is chosen before any To, subject or body is used", ownsAt >= 0 && skipAt > ownsAt);
-        assertTrue(body.indexOf("to = to ? to + ',' + mf.val : mf.val;") > skipAt);
+        assertTrue(body.indexOf("to = to && mf.val ? to + ',' + mf.val : to || mf.val;") > skipAt);
         assertTrue(body.indexOf("subject = mf.val;") > skipAt);
         assertTrue(body.indexOf("else body = mf.val;") > skipAt);
         assertTrue(js.contains("function strongComposerCount"));
