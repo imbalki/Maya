@@ -5114,10 +5114,11 @@ final class Tools {
     private static void collectFilledEditableBounds(AccessibilityNodeInfo n, List<Rect> out, int depth, boolean inPage) {
         if (n == null || depth > 40 || out.size() > 20 || !n.isVisibleToUser()) return;
         inPage = inPage || "android.webkit.WebView".equals(String.valueOf(n.getClassName()));
-        if (n.isEditable() && !n.isShowingHintText()) {
+        // (a browser's own address bar holds an address, not a message)
+        if (n.isEditable() && !n.isShowingHintText()
+                && (inPage || !SafetyNet.addressBar(str(n.getPackageName()), n.getViewIdResourceName()))) {
             CharSequence t = n.getText();
-            if (t != null && SafetyNet.writtenWords(t.toString(), descOf(n), n.getViewIdResourceName(), hintOf(n),
-                    ScreenWalk.inputTypeName(n.getInputType()), str(n.getPackageName()), inPage)) {
+            if (t != null && t.toString().trim().length() > 0) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (!r.isEmpty()) out.add(r);

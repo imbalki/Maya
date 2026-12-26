@@ -6,16 +6,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-/** Opening an item, and words in a search box, need no question; written words and buttons that act still do. */
+/** Opening an item needs no question; written words and buttons that act still do. */
 public class PlainStepsTest {
     private static final String VIDEOS = "com.google.android.youtube", APP = "com.example.garden";
     private static final String TITLE = "How to prune roses in winter without harming them \u2013 12 minutes, 7 seconds \u2013 Garden talk";
@@ -43,7 +41,8 @@ public class PlainStepsTest {
             assertNull(pkg, ScreenWalk.itemTitle(item(TITLE, pkg, true), null));
         }
         String more = " to this channel for the garden talks, the extra videos and the monthly letter";
-        for (String l : new String[]{"Subscribe", "Join", "Comment", "Post", "Buy", "Send"}) {
+        for (String l : new String[]{"Subscribe", "Join", "Comment", "Post", "Buy", "Send", "Call", "Repost", "Retweet", "Reply",
+                "Follow", "Invite", "Forward", "Upload", "Submit", "Publish", "Confirm", "Accept"}) {
             assertNull(l, ScreenWalk.itemTitle(item(l + more, VIDEOS, true), null));
         }
         assertNull("a price", ScreenWalk.itemTitle(item("Garden talk membership" + more + ", \u20b9159 a month", VIDEOS, true), null));
@@ -55,27 +54,34 @@ public class PlainStepsTest {
     }
 
     @Test
-    public void wordsInASearchOrAddressBoxWaitForNothing() {
-        assertFalse(beside(APP, "roses", "search_src_text", "Search"));
-        assertFalse(beside(VIDEOS, "roses", "search_edit_text", "Search the videos"));
-        assertFalse(beside("com.android.chrome", "garden.example", "com.android.chrome:id/url_bar", ""));
-        assertFalse(waits(APP, "roses", "search_src_text", "Search"));
-        for (String[] b : new String[][]{{"message", "Write a message"}, {"comment", "Add a comment"}, {"title", "Title"}, {"", ""}}) {
-            assertTrue(b[0], beside(APP, "hello", b[0], b[1]));
-            assertTrue(b[0], waits(APP, "hello", b[0], b[1]));
+    public void aLongTitleInsideTheRowCountsToo() {
+        ScreenWalk.Tree words = ScreenWalk.Tree.text(TITLE, 0, 700, 1080, 860), column = ScreenWalk.Tree.group(0, 700, 1080, 860, words);
+        ScreenWalk.Tree row = item("", VIDEOS, true);
+        row.add(column);
+        setPkg(row, VIDEOS);
+        assertEquals(TITLE, ScreenWalk.itemTitle(row, words));
+        ScreenWalk.Tree button = ScreenWalk.Tree.button("", TITLE, "", 0, 700, 1080, 860), only = item("", VIDEOS, true);
+        only.add(button);
+        setPkg(only, VIDEOS);
+        assertNull("another button's words", ScreenWalk.itemTitle(only, only));
+        row.add(button);
+        setPkg(row, VIDEOS);
+        assertNull("another button says the same", ScreenWalk.itemTitle(row, row));
+        for (String s : new String[]{"Send this to everyone who follows the garden talks and the monthly letter", TITLE + " \u20b9159"}) {
+            ScreenWalk.Tree acts = item("", VIDEOS, true);
+            acts.add(ScreenWalk.Tree.text(s, 0, 700, 1080, 860));
+            setPkg(acts, VIDEOS);
+            assertNull(s, ScreenWalk.itemTitle(acts, acts));
         }
-        assertTrue("a messaging app keeps today's answer", beside("com.whatsapp", "hello", "search_src_text", "Search"));
-        assertTrue("so does a web page", SafetyNet.writtenWords("hello", "", "search", "Search", "text", "com.android.chrome", true));
     }
 
     @Test
-    public void aBoxThatOnlyShowsItsLabelIsEmpty() {
-        String label = "Amount input field";
-        assertFalse(SafetyNet.pressMaySend(label + " ", label, "", "", "text", APP, false));
-        assertFalse(SafetyNet.pressMaySend(label, "", "", label, "text", APP, false));
-        assertTrue("typed, nothing says otherwise", SafetyNet.pressMaySend(label, "", "", "", "text", APP, false));
-        assertTrue("some apps repeat what was typed", SafetyNet.pressMaySend("See you at five", "See you at five", "", "", "text", APP, false));
-        assertTrue("a box for a code still counts", SafetyNet.pressMaySend("PIN input field", "PIN input field", "", "", "text", APP, false));
+    public void everyFilledBoxBesideAButtonCounts() {
+        for (String[] b : new String[][]{{"message", "Write a message", "text"}, {"search_src_text", "Search", "text"}, {"time", "Time", "datetime"},
+                {"", "Text input field", "text"}}) {
+            assertTrue(b[1], beside("hello", b[0], b[1], b[2]));
+        }
+        assertTrue("words that are the hint too were typed all the same", SafetyNet.pressMaySend("Text input field", "", "", "Text input field", "text", APP, false));
     }
 
     @Test
@@ -85,7 +91,6 @@ public class PlainStepsTest {
         String tools = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).replace("\r\n", "\n");
         assertTrue(tools.contains("String title = !enter && labels.isEmpty() && !moneyApp && !checkout\n"));
         assertTrue(tools.contains("title == null ? labels : Collections.singletonList(title), viewId,"));
-        assertTrue(tools.contains("if (t != null && SafetyNet.writtenWords("));
     }
 
     private static ApprovalRules.Kind kind(String pkg, String label) {
@@ -93,18 +98,11 @@ public class PlainStepsTest {
         return ApprovalRules.classifyUnclassified(false, pkg, false, null, l, "", false, false, false, false, false, false);
     }
 
-    private static boolean beside(String pkg, String words, String id, String hint) {
-        ScreenWalk.Tree box = ScreenWalk.Tree.edit(words, id, hint, "text", 0, 100, 800, 220), icon = ScreenWalk.Tree.button("", 820, 100, 940, 220);
+    private static boolean beside(String words, String id, String hint, String type) {
+        ScreenWalk.Tree box = ScreenWalk.Tree.edit(words, id, hint, type, 0, 100, 800, 220), icon = ScreenWalk.Tree.button("", 820, 100, 940, 220);
         ScreenWalk.Tree root = ScreenWalk.Tree.group(0, 0, 1080, 2000, box, icon);
-        setPkg(root, pkg);
+        setPkg(root, APP);
         return ScreenWalk.besideFilledMessage(icon, root);
-    }
-
-    private static boolean waits(String pkg, String words, String id, String hint) {
-        ScreenWalk.Tree root = ScreenWalk.Tree.group(0, 0, 1080, 2000, ScreenWalk.Tree.edit(words, id, hint, "text", 0, 100, 800, 220));
-        setPkg(root, pkg);
-        return ScreenWalk.unsentWords(Arrays.asList(new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 2, pkg, root, 0, 0, 1080, 2000, true, true)),
-                System.nanoTime() + 5_000_000_000L);
     }
 
     private static ScreenWalk.Tree button(String words) {
