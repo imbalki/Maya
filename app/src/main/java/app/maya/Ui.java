@@ -796,6 +796,36 @@ final class Ui {
     }
 
     /**
+     * Choices like {@link #segmented} but wrapping onto more lines, with every label whole (never shrunk or cut),
+     * including with large text. Disabled choices are dimmed and tapping one calls whyNot.
+     */
+    static Flow wrapChoices(Context c, String[][] options, String selected, Pick l,
+                            java.util.Set<String> disabled, Pick whyNot) {
+        Flow flow = new Flow(c, 6);
+        flow.setPaddingRelative(dp(c, 3), dp(c, 3), dp(c, 3), dp(c, 3));
+        flow.setBackground(rounded(c, BG, 14));
+        for (String[] o : options) {
+            boolean on = o[0].equals(selected);
+            TextView t = text(c, o[1], 14, on ? TEXT : MUTED);
+            t.setTypeface(sans(c, on ? 600 : 500));
+            t.setGravity(Gravity.CENTER);
+            t.setPaddingRelative(dp(c, 12), dp(c, 9), dp(c, 12), dp(c, 9));
+            t.setMinHeight(dp(c, 44));
+            t.setBackground(on ? rounded(c, CARD2, 11) : ripple(c, false));
+            boolean off = !on && disabled != null && disabled.contains(o[0]);
+            if (off) t.setAlpha(0.38f);
+            t.setSelected(on);
+            t.setOnClickListener(v -> {
+                if (off) {
+                    if (whyNot != null) whyNot.onPick(o[0]);
+                } else if (!on) l.onPick(o[0]);
+            });
+            flow.addView(t);
+        }
+        return flow;
+    }
+
+    /**
      * Tabs across the top of a screen: an icon over its label, and a line under the one that's open. options are
      * {value, label, icon (R.drawable)}. Five fit a narrow phone: a label stays on one line and shrinks before it
      * would wrap. A screen reader hears the label, the tab's place and whether it's the open one.

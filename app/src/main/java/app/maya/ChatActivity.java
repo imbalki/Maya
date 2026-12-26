@@ -4880,13 +4880,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (m != null && (m.noPictures || m.modelTrouble)) bringCardIntoView(v);
     }
 
-    /** Scrolls a card (and its buttons) above the keyboard once laid out, even if the keyboard changed frames after it came. */
+    /** Scrolls a card (and its buttons) above the keyboard once laid out, only while the chat was following the end. */
     private void bringCardIntoView(final View card) {
         final Runnable bring = () -> {
-            if (isFinishing() || isDestroyed() || card.getParent() == null) return;
+            if (!following || isFinishing() || isDestroyed() || card.getParent() == null) return;
             int max = Math.max(0, messages.getHeight() - scroll.getHeight());
             int want = card.getBottom() + messages.getPaddingBottom() + dp(this, 12) - scroll.getHeight();
-            following = true;
             scroll.scrollTo(0, Math.max(0, Math.min(max, want)));
         };
         card.post(bring);

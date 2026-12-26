@@ -1197,9 +1197,9 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                 13, MUTED), topGap(8));
         // the agent of the new chat that live voice starts from the hold menu or the power button
         vc.addView(fieldLabel(getString(R.string.setup_live_agent), null), topGap(16));
-        vc.addView(segmented(this, new String[][]{{"", getString(R.string.setup_live_agent_default)},
+        vc.addView(wrapChoices(this, new String[][]{{"", getString(R.string.setup_live_agent_default)},
                         {"claude", "Claude Code"}, {"codex", "Codex"}, {"opencode", "OpenCode"}, {"agy", "Antigravity"},
-                        {"grok", "Grok"}, {"copilot", "Copilot"}, {"pi", "Pi"}}, Prefs.liveAgent(this), false, v -> {
+                        {"grok", "Grok"}, {"copilot", "Copilot"}, {"pi", "Pi"}}, Prefs.liveAgent(this), v -> {
                     Prefs.setLiveAgent(this, v);
                     render();
                 }, notReady(), v -> {

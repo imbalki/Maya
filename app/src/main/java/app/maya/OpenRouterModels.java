@@ -97,6 +97,21 @@ final class OpenRouterModels {
         return pick.isEmpty() ? savedModel : pick;
     }
 
+    /**
+     * The provider's own model to use instead of an automatically chosen OpenRouter model known not to see pictures
+     * or use tools. Only a free model is ever replaced; a paid one or a hand pick is left alone. Returns providerModel
+     * unchanged when nothing safe is known or offered.
+     */
+    static String repairProviderModel(String providerModel, JSONObject providerInfo, boolean handPicked,
+                                      JSONArray offered, List<String> chatIds) {
+        if (providerModel == null || providerModel.isEmpty()) return providerModel;
+        if (handPicked || !isFreeModel(providerModel, providerInfo) || !lacksPictureOrTools(providerInfo)) {
+            return providerModel;
+        }
+        String pick = pickDefault(offered, chatIds);
+        return pick.isEmpty() ? providerModel : pick;
+    }
+
     /** The first chat model that is safe to pick without the person's tap, or "" when there is none. */
     static String pickDefault(JSONArray offered, List<String> chatIds) {
         if (offered == null || chatIds == null) return "";

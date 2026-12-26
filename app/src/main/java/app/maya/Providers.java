@@ -293,19 +293,17 @@ final class Providers {
         JSONArray m = list(key, p.anthropic, p.openai);
         if (m.toString().equals(p.models.toString())) return; // nothing new: the files stay as they are
         p.models = m;
-        // heal an old auto-picked OpenRouter model that can't see pictures or use tools: never touch a hand pick
+        // heal an old auto-picked free OpenRouter model that can't see pictures or use tools: never a hand pick or paid one
         if (p.openRouter() && !p.picked && !p.model.isEmpty()) {
-            JSONObject mi = p.modelInfo(p.model);
-            if (OpenRouterModels.lacksPictureOrTools(mi)) {
-                JSONArray off = p.offered();
-                String better = OpenRouterModels.pickDefault(off, chatModels(off));
-                if (!better.isEmpty() && !better.equals(p.model)) {
-                    String was = ref(p, p.model);
-                    p.model = better;
-                    // the saved OpenCode default pointing at the old auto pick follows the repaired model
-                    for (String a : Connections.AGENTS) {
-                        if (was.equals(Prefs.agentDefault(c, a))) Prefs.setAgentDefault(c, a, ref(p, better));
-                    }
+            JSONArray off = p.offered();
+            String better = OpenRouterModels.repairProviderModel(p.model, p.modelInfo(p.model), p.picked,
+                    off, chatModels(off));
+            if (!better.equals(p.model)) {
+                String was = ref(p, p.model);
+                p.model = better;
+                // the saved OpenCode default pointing at the old auto pick follows the repaired model
+                for (String a : Connections.AGENTS) {
+                    if (was.equals(Prefs.agentDefault(c, a))) Prefs.setAgentDefault(c, a, ref(p, better));
                 }
             }
         }

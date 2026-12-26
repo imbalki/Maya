@@ -162,6 +162,25 @@ public class OpenRouterModelsTest {
     }
 
     @Test
+    public void providerModelRepairOnlyReplacesAutoFreeModels() throws Exception {
+        JSONObject blind = stored(model("~z-ai/glm-latest:free",
+                new String[]{"text"}, new String[]{"tools"}, "0", "0"));
+        JSONObject good = stored(model("free/good",
+                new String[]{"text", "image"}, new String[]{"tools"}, "0", "0"));
+        JSONObject paidBlind = stored(model("paid/blind",
+                new String[]{"text"}, new String[]{"tools"}, "0.000001", "0.000002"));
+        JSONArray offered = new JSONArray(Arrays.asList(blind, good, paidBlind));
+        java.util.List<String> chat = Arrays.asList("~z-ai/glm-latest:free", "free/good", "paid/blind");
+
+        assertEquals("free/good", OpenRouterModels.repairProviderModel(
+                "~z-ai/glm-latest:free", blind, false, offered, chat));
+        assertEquals("paid/blind", OpenRouterModels.repairProviderModel(
+                "paid/blind", paidBlind, false, offered, chat));
+        assertEquals("~z-ai/glm-latest:free", OpenRouterModels.repairProviderModel(
+                "~z-ai/glm-latest:free", blind, true, offered, chat));
+    }
+
+    @Test
     public void freeOpenRouterProviderAndTimeoutFailuresAreRecognised() {
         assertTrue(OpenRouterModels.isProviderOrTimeoutError("OpenCode: Provider returned error"));
         assertTrue(OpenRouterModels.isProviderOrTimeoutError("AI_APICallError: Provider returned error: Overloaded"));

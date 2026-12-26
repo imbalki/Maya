@@ -4674,13 +4674,12 @@ final class Bubble implements ChatHub.Listener {
         return v;
     }
 
-    /** Scrolls a card (and its buttons) above the keyboard once laid out. */
+    /** Scrolls a card (and its buttons) above the keyboard once laid out, only while the chat was pinned to the end. */
     private void bringCardIntoView(final View card) {
         final Runnable bring = () -> {
-            if (card.getParent() == null || renderedFor == null) return;
+            if (!pinned || card.getParent() == null || renderedFor == null) return;
             int max = Math.max(0, messages.getHeight() - scroll.getHeight());
             int want = card.getBottom() + messages.getPaddingBottom() + dp(12) - scroll.getHeight();
-            pinned = true;
             scroll.scrollTo(0, Math.max(0, Math.min(max, want)));
         };
         card.post(bring);
