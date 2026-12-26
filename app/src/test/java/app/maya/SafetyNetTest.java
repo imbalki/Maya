@@ -311,6 +311,15 @@ public class SafetyNetTest {
                 src.contains("Smart-mode reviewer and Buddy's longer questions stay out"));
         assertTrue("mayaGate uses chatAsk", src.contains("SafetyNet.chatAsk"));
         assertTrue("one-shot chat card", src.contains("chatOnceCard("));
+        String once = src.substring(src.indexOf("private String chatOnceCard("), src.indexOf("private String namelessCard("));
+        assertTrue("an unclear press is never approved by a notification rule",
+                once.contains("guardAction(what, line, quoted, !unclear, false, false)"));
+        String noName = src.substring(src.indexOf("private String namelessCard("), src.indexOf("private String chatOnceLine("));
+        assertTrue("nor is a button with no name", noName.contains("status ? \"\" : shown, false, false, false)"));
+        assertEquals("both chat cards know whether the press was unclear", 2,
+                gate.split("pressDraft\\(scr, target, hit, labels, enter\\), unclear\\)", -1).length - 1);
+        assertFalse(gate.contains("chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter));"));
+        assertTrue("only a sending card may approve itself", src.contains("String answer = ask(summary, send, what);"));
         assertFalse("guardAction does not spend a stored confirm", src.contains("SafetyNet.spendStoredApproval"));
         assertTrue("oldNet uses ruleMaySkip", src.contains("SafetyNet.ruleMaySkip"));
         assertTrue("oldNet passes allowListed into stillAsk", src.contains("allowListed"));

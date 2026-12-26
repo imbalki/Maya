@@ -366,9 +366,11 @@ final class SafetyMode {
                     + "account[-_/.]+(?:delete|deactivat(?:e|ion)?|close|eras(?:e|ure)?|remov(?:e|al)?)|"
                     + "(?:delete|deactivat(?:e|ion)?|close|erase)[-_/.]+account|"
                     + "supprimer[-_]?compte|konto[-_]?l(?:oe|\u00f6)?sch|eliminar[-_]?cuenta)");
+    /** "Next", "Continue" and "Confirm" in other languages: they don't say what the button does. */
+    static final String GENERIC_TRANSLATED = "weiter|continuer|suivant|continuar|siguiente|avanti|doorgaan|"
+            + "bestätigen|confirmer|confirmar";
     private static final Pattern GENERIC_SUBMIT = Pattern.compile(
-            "(?i)\\s*(submit|continue|next|ok|go|done|confirm|weiter|continuer|suivant|continuar|siguiente|avanti|doorgaan|"
-                    + "bestätigen|confirmer|confirmar)\\s*");
+            "(?i)\\s*(submit|continue|next|ok|go|done|confirm|" + GENERIC_TRANSLATED + ")\\s*");
     private static final Pattern BROWSER_PAY_ID = Pattern.compile(
             "(?i)(?:^|[_.:/-])(?:pay|buy|purchase|place[_-]?order|confirm[_-]?order|payment|subscribe|donate|transfer)(?:$|[_.:/-])");
     private static final Pattern BROWSER_DELETE_ID = Pattern.compile(

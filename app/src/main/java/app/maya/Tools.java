@@ -2924,9 +2924,10 @@ final class Tools {
 
     /**
      * One-shot message card for every app that is not SMS, WhatsApp or mail: the typed text and,
-     * when known, the receiver. No Always.
+     * when known, the receiver. No Always. unclear: the button doesn't say that it sends, so only a person may
+     * approve it, never a notification rule.
      */
-    private String chatOnceCard(String label, String who, String draft) throws InterruptedException {
+    private String chatOnceCard(String label, String who, String draft, boolean unclear) throws InterruptedException {
         MayaCards.next(MayaCards.Action.MESSAGE);
         String what = label == null || label.trim().isEmpty() ? "Send a message"
                 : "Send \u201c" + label + "\u201d";
@@ -2936,18 +2937,19 @@ final class Tools {
                 || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
         String quoted = status ? "" : shown;
         java.util.function.Function<String, String> line = status ? in -> shown : in -> chatOnceLine(who);
-        String r = guardAction(what, line, quoted, true, false, false);
+        String r = guardAction(what, line, quoted, !unclear, false, false);
         return r == null ? "" : r;
     }
 
-    /** One-shot card for a button with no name, or a vague one, while words wait on the screen: the words, no Always. */
+    /** One-shot card for a button with no name, or a vague one, while words wait on the screen: the words, no Always.
+     * Only a person may approve it, never a notification rule. */
     private String namelessCard(String label, String draft) throws InterruptedException {
         MayaCards.next(MayaCards.Action.MESSAGE);
         final String shown = draft == null || draft.trim().isEmpty() ? SafetyNet.WebDraft.CANNOT_READ : draft;
         boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(shown) || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
         final String line = svc.getString(label == null ? R.string.maya_nameless_card : R.string.maya_vague_card);
         String r = guardAction(label == null ? "Tap a button with no name" : "Tap \u201c" + label + "\u201d", in -> status ? line + " " + shown : line,
-                status ? "" : shown, true, false, false);
+                status ? "" : shown, false, false, false);
         return r == null ? "" : r;
     }
 
@@ -4523,7 +4525,7 @@ final class Tools {
         if (chat == SafetyNet.ChatAsk.ONCE) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter));
+            return chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter), unclear);
         }
         // 4. deleting and paying (including slide-to-pay/delete controls): the usual card, in every app and mode
         SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
@@ -4572,7 +4574,7 @@ final class Tools {
         if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
             String label = Guard.buttonLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
-            return chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter));
+            return chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter), unclear);
         }
         ApprovalRules.Step step = ApprovalRules.decide(kind, null, false);
         if (step == ApprovalRules.Step.ASK) {

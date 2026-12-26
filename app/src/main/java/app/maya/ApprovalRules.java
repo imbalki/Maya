@@ -302,6 +302,7 @@ final class ApprovalRules {
     private static final java.util.regex.Pattern VAGUE_GO = java.util.regex.Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:ok|okay|done|all done|go|go ahead|let's go|submit|confirm|continue|next|proceed|yes|sure|finish|finished|"
                     + "complete|accept|agree|i agree|got it|ready|start|enter|upload|create|apply|"
+                    + SafetyMode.GENERIC_TRANSLATED + "|"
                     + "share|comment|reply|respond|शेयर करें|साझा करें|जवाब दें|टिप्पणी|பகிர்|பகிரவும்|பதிலளி|கருத்து|"
                     + "अगला|आगे|ठीक है|हाँ|हां|हो गया|सबमिट करें|जमा करें|पुष्टि करें|जारी रखें|आगे बढ़ें|पूरा करें|स्वीकार करें|"
                     + "அடுத்து|அடுத்தது|சரி|ஆம்|முடிந்தது|சமர்ப்பி|சமர்ப்பிக்கவும்|உறுதி|உறுதிப்படுத்து|உறுதிப்படுத்தவும்|தொடரவும்|தொடர்|முடிக்க|ஏற்கிறேன்)[^\\p{L}]*$");

@@ -168,7 +168,8 @@
     var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
       Array.prototype.map.call(el.labels || [], function (l) { return l.innerText || l.textContent; }).join(' '), labelled(el),
       labelled(el, 'aria-describedby'), el.getAttribute('aria-description')].join(' ');
-    return SECRET_WORDS.test(words.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+    // (what describes a box can name a passcode or a card as well as its label does)
+    return SENSITIVE.test(words) || SECRET_WORDS.test(words.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
       .replace(/[_-]/g, ' '));
   };
 
@@ -725,7 +726,7 @@
     var m = messageFacts(el);
     // (only a button that doesn't say what it does needs them: no name, or a short word such as "OK")
     // (the mark is taken for every button: a long-named Send beside a box whose words are hidden needs it too)
-    var all = unsentWords(), noName = nameless(el), names = isPress(el) ? spoken(el) : [];
+    var all = unsentWords(form), noName = nameless(el), names = isPress(el) ? spoken(el) : [];
     var short_ = [label(el)].concat(names).some(function (s) { return s.replace(/[^\p{L}]/gu, '').length <= 24; });
     var words = noName || short_ ? all : [];
     return {
@@ -898,22 +899,48 @@
     return false;
   }
 
+  // An icon font draws a word such as "arrow_forward" as a picture: nobody reads that word
+  var ICON_CLASS = /(?:^|\s)(?:(?:google-)?material-(?:icons|symbols)|google-symbols|mat-ligature-font)/i;
+  function iconWord(e) {
+    for (var n = e; n; n = n.parentElement) if (ICON_CLASS.test(n.getAttribute('class') || '')) return true;
+    return /material (?:icons|symbols)|google symbols/i.test(getComputedStyle(e).fontFamily);
+  }
+
+  // the words drawn on an item, without the names of icons
+  function seenText(el) {
+    var icons = false, out = '', walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (var t = walk.nextNode(); t; t = walk.nextNode()) {
+      var p = t.parentElement, s = getComputedStyle(p);
+      if (!t.nodeValue.trim()) { out += ' '; continue; }
+      if (iconWord(p)) { icons = true; out += ' '; continue; }
+      if (!p.getClientRects().length || s.visibility !== 'visible') continue;
+      out += s.display === 'inline' ? t.nodeValue : ' ' + t.nodeValue + ' ';
+    }
+    return icons ? out : el.innerText;
+  }
+
   // the names people can see or hear on an item and on what is shown inside it
   function spoken(el) {
     var press = el.tagName === 'INPUT', hushed = quiet(el);
     var parts = [el.getAttribute('title'),
-      press ? (el.type === 'image' ? '' : el.value) : el.innerText]; // (a picture's value is on no screen)
+      // (a picture's value is on no screen; a submit button given no words is drawn with the browser's own "Submit")
+      press ? (el.type === 'image' ? '' : el.type === 'submit' && !el.hasAttribute('value') ? 'Submit' : el.value) : seenText(el)];
     // (kept from hearing, the names only a screen reader would say are said to nobody)
     if (!hushed) parts.push(el.getAttribute('aria-label'), labelled(el), el.getAttribute('alt'));
-    if (el.labels && el.labels.length) parts.push(el.labels[0].innerText);
+    if (el.labels && el.labels.length) parts.push(seenText(el.labels[0]));
     Array.prototype.slice.call(el.querySelectorAll('img[alt],[aria-label],[title],svg title'), 0, 40).forEach(function (e) {
       if (!hushed && !unseen(e, el)) parts.push(e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent);
     });
     return parts.filter(tellsWhat).map(function (p) { return clean(p, 60); });
   }
 
-  function mayHoldAPost(n) {
-    if (!shown(n) || !n.getClientRects().length) return false;
+  function onPage(n) {
+    return shown(n) && n.getClientRects().length > 0;
+  }
+
+  // form: the button's own, which sends its boxes from hidden steps too
+  function mayHoldAPost(n, form) {
+    if (!onPage(n) && !(form && n.form === form && !n.matches(':disabled'))) return false;
     // a button sends the whole form: a subject, a receiver, a number or a code counts too
     var type = n.tagName === 'INPUT' ? (n.type || '').toLowerCase() : '';
     if (/^(button|submit|reset|image|checkbox|radio|file|hidden|range|color)$/.test(type)) return false;
@@ -926,7 +953,7 @@
   }
 
   // The words waiting in the page's own writing boxes, inside web components and same-site frames too
-  function unsentWords() {
+  function unsentWords(form) {
     var out = [], seen = [];
     (function deep(root) {
       if (!root || !root.querySelectorAll) return;
@@ -937,11 +964,11 @@
         }
         if (n.isContentEditable && n.parentElement && n.parentElement.isContentEditable) return;
         if (!/^(INPUT|TEXTAREA)$/.test(n.tagName) && !n.isContentEditable) return;
-        if (!mayHoldAPost(n)) return;
+        if (!mayHoldAPost(n, form)) return;
         var v = fieldValue(n);
-        // a box about a card or a code may still be a chat: it counts, its words are never shown
+        // a box about a card or a code may still be a chat: it counts, its words are never shown (nor a hidden box's)
         if (!v) return;
-        out.push(B.secretish(n) ? '' : v);
+        out.push(B.secretish(n) || !onPage(n) ? '' : v);
         seen.push(n.isContentEditable ? (n.innerText || '') : (n.value || '')); // (as typed: a space counts)
       });
     })(document);

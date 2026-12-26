@@ -262,6 +262,7 @@ public class Q1SafetyTest {
     @Test
     public void okAndSubmitDoNotSayWhatTheyDo() {
         for (String s : new String[]{"OK", "ok", "Done", "Go", "Submit", "Confirm", "Continue", "Next", "NEXT >", "Yes", "Share", "Comment", "Done \u2713",
+                "Siguiente", "Weiter", "WEITER >", "Suivant", "Continuer", "Continuar", "Avanti", "Doorgaan", "Best\u00e4tigen", "Confirmer", "Confirmar",
                 "\u0920\u0940\u0915 \u0939\u0948", "\u0b9a\u0bb0\u0bbf"}) {
             assertTrue(s, ApprovalRules.vagueGo(s));
             assertTrue(s, ApprovalRules.vagueGo(java.util.Arrays.asList("Row", s)));

@@ -609,6 +609,29 @@ public class BrowserEnterTest {
         for (String secret : new String[]{"2029-12", "4821", "11-31"}) {
             assertFalse(secret, chromeJson("post-picture-secret-kinds.targets").contains(secret));
         }
+        String described = chromeJson("post-picture-described.target.pic");
+        assertEquals("1", BrowserTools.jsonRaw(described, "unsent").trim());
+        assertEquals("", nz(BrowserTools.jsonString(described, "unsentText")));
+        assertFalse(described.contains("RS78TU"));
+        for (String b : new String[]{"icon", "font", "self"}) {
+            assertEquals("an icon's word is not a name: " + b, "true",
+                    BrowserTools.jsonRaw(chromeJson("post-picture-ligature.target." + b), "nameless").trim());
+        }
+        assertTrue("the word beside an icon is", BrowserTools.jsonRaw(
+                chromeJson("post-picture-ligature.target.next"), "names").contains("\"Next\""));
+        assertTrue(BrowserTools.jsonRaw(chromeJson("post-picture-ligature.target.plain"), "names").contains("\"arrow_forward\""));
+        String step = chromeJson("post-picture-steps.target.next");
+        assertEquals("a filled box of a hidden step goes with the form", "1", BrowserTools.jsonRaw(step, "unsent").trim());
+        assertEquals("", nz(BrowserTools.jsonString(step, "unsentText")));
+        assertFalse(nz(BrowserTools.jsonString(step, "unsentMark")).isEmpty());
+        assertEquals("not with another form", "0",
+                BrowserTools.jsonRaw(chromeJson("post-picture-steps.target.other"), "unsent").trim());
+        String plain = chromeJson("post-picture-submit.target.plain");
+        assertEquals("the browser draws its own Submit", "false", BrowserTools.jsonRaw(plain, "nameless").trim());
+        assertTrue(BrowserTools.jsonRaw(plain, "names").contains("\"Submit\"") && ApprovalRules.vagueGo("Submit"));
+        assertEquals("1", BrowserTools.jsonRaw(plain, "unsent").trim());
+        assertEquals("a caption left empty is not drawn", "true",
+                BrowserTools.jsonRaw(chromeJson("post-picture-submit.target.empty"), "nameless").trim());
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));
