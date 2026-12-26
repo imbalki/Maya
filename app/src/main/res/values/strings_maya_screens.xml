@@ -132,4 +132,46 @@
     <string name="maya_transcript_reply_empty">Type a message first.</string>
     <string name="maya_transcript_thought_label">Thinking note</string>
     <string name="maya_transcript_send_refused">Could not send your message right now.</string>
+
+    <!-- Advanced hub and Team (N11) -->
+    <string name="maya_adv_title">Advanced</string>
+    <string name="maya_adv_intro">For developers. Everyday use doesn\'t need these.</string>
+    <string name="maya_adv_search">Search settings</string>
+    <string name="maya_adv_open_row">Advanced tools</string>
+    <string name="maya_adv_open_sub">Agents, teams and more</string>
+    <string name="maya_adv_group_ai">AI and helpers</string>
+    <string name="maya_adv_group_phone">Phone and web</string>
+    <string name="maya_adv_group_tools">Tools</string>
+    <string name="maya_adv_tile_agents">Agents</string>
+    <string name="maya_adv_tile_teams">Teams</string>
+    <string name="maya_adv_tile_offline">Offline models</string>
+    <string name="maya_adv_tile_background">Background</string>
+    <string name="maya_adv_tile_browser">Maya\'s browser</string>
+    <string name="maya_adv_tile_app_rules">App rules</string>
+    <string name="maya_adv_tile_connected">Connected apps</string>
+    <string name="maya_adv_tile_skills">Things Maya knows</string>
+    <string name="maya_adv_tile_terminal">Terminal</string>
+    <string name="maya_adv_tile_computers">My computer</string>
+    <string name="maya_adv_tile_storage">Files and storage</string>
+    <string name="maya_team_title">Work as a team</string>
+    <string name="maya_team_how">How should they work?</string>
+    <string name="maya_team_split">Split the task</string>
+    <string name="maya_team_split_sub">Each helper takes a part</string>
+    <string name="maya_team_pipe">One after another</string>
+    <string name="maya_team_pipe_sub">Each waits for the last</string>
+    <string name="maya_team_check">One does, one checks</string>
+    <string name="maya_team_check_sub">A checker looks at the result</string>
+    <string name="maya_team_helpers">Helpers</string>
+    <string name="maya_team_leader">Leader</string>
+    <string name="maya_team_leader_sub">Plans and answers you</string>
+    <string name="maya_team_add">Add a helper</string>
+    <string name="maya_team_start">Start the team</string>
+    <string name="maya_team_start_failed">Could not start the team right now.</string>
+    <string name="maya_team_edit_title">Helper</string>
+    <string name="maya_team_helper_name">Helper name</string>
+    <string name="maya_team_helper_goal">What this helper is for</string>
+    <string name="maya_team_helper_save">Save</string>
+    <string name="maya_team_helper_remove">Remove</string>
+    <string name="maya_team_name_empty">Type a name first.</string>
+    <string name="maya_team_name_taken">That name is already used.</string>
 </resources>

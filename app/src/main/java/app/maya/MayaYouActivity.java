@@ -94,7 +94,8 @@ public class MayaYouActivity extends Activity {
         content.addView(MayaLook.listCard(this, s, checkRow));
 
         LinearLayout card = MayaLook.listCard(this, s);
-        List<MayaYouLogic.YouRow> rows = MayaYouLogic.youRows(true, true, true, true, true, true, true);
+        List<MayaYouLogic.YouRow> rows = MayaYouLogic.youRows(true, true, true, true, true, true, true,
+                MayaSettings.advanced(this));
         boolean first = true;
         for (MayaYouLogic.YouRow row : rows) {
             if (row == MayaYouLogic.YouRow.CHECK) continue;
@@ -172,6 +173,11 @@ public class MayaYouActivity extends Activity {
                             render();
                         });
             }
+            case ADVANCED_TOOLS:
+                return MayaLook.listRow(this, s, "term", s.p.blueBg, s.p.blue,
+                        getString(R.string.maya_adv_open_row),
+                        getString(R.string.maya_adv_open_sub), true,
+                        v -> MayaYouUi.open(this, MayaAdvancedActivity.class));
             default:
                 return new View(this);
         }

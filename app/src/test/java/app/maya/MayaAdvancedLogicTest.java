@@ -1,0 +1,196 @@
+package app.maya;
+
+import org.junit.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import java.io.File;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import javax.xml.parsers.DocumentBuilderFactory;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/** Pure JVM tests for N11 Advanced hub destinations and Team shape/start rules. */
+public class MayaAdvancedLogicTest {
+    private static final String ANDROID = "http://schemas.android.com/apk/res/android";
+
+    @Test
+    public void buildShowsEveryApprovedTileWithAWorkingDestination() {
+        assertEquals(3, MayaAdvancedLogic.GROUPS.length);
+        assertEquals(11, MayaAdvancedLogic.TILES.length);
+        int shown = 0;
+        for (MayaAdvancedLogic.Group g : MayaAdvancedLogic.GROUPS) {
+            List<MayaAdvancedLogic.Tile> tiles = MayaAdvancedLogic.tilesIn(g, MayaAdvancedLogic.BUILD);
+            shown += tiles.size();
+            for (MayaAdvancedLogic.Tile t : tiles) {
+                MayaAdvancedLogic.Dest d = MayaAdvancedLogic.dest(t, MayaAdvancedLogic.BUILD);
+                assertTrue(t.name() + " must open a screen", d.canOpen());
+            }
+        }
+        assertEquals(11, shown);
+    }
+
+    @Test
+    public void tileOrderMatchesTheApprovedGroups() {
+        assertEquals(Arrays.asList(MayaAdvancedLogic.Tile.AGENTS, MayaAdvancedLogic.Tile.TEAMS,
+                        MayaAdvancedLogic.Tile.OFFLINE),
+                MayaAdvancedLogic.tilesIn(MayaAdvancedLogic.Group.AI, MayaAdvancedLogic.BUILD));
+        assertEquals(Arrays.asList(MayaAdvancedLogic.Tile.BACKGROUND, MayaAdvancedLogic.Tile.BROWSER,
+                        MayaAdvancedLogic.Tile.APP_RULES),
+                MayaAdvancedLogic.tilesIn(MayaAdvancedLogic.Group.PHONE, MayaAdvancedLogic.BUILD));
+        assertEquals(Arrays.asList(MayaAdvancedLogic.Tile.CONNECTED, MayaAdvancedLogic.Tile.SKILLS,
+                        MayaAdvancedLogic.Tile.TERMINAL, MayaAdvancedLogic.Tile.COMPUTERS,
+                        MayaAdvancedLogic.Tile.STORAGE),
+                MayaAdvancedLogic.tilesIn(MayaAdvancedLogic.Group.TOOLS, MayaAdvancedLogic.BUILD));
+    }
+
+    @Test
+    public void thisBuildOpensMayaScreensWhenTheyExistAndBuddyOtherwise() {
+        MayaAdvancedLogic.Dest teams = MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.TEAMS, MayaAdvancedLogic.BUILD);
+        assertEquals("app.maya.MayaTeamActivity", teams.activity);
+        assertNull(teams.page);
+
+        MayaAdvancedLogic.Dest agents = MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.AGENTS, MayaAdvancedLogic.BUILD);
+        assertEquals("app.maya.SetupActivity", agents.activity);
+        assertEquals("agents", agents.page);
+
+        MayaAdvancedLogic.Dest browser = MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.BROWSER, MayaAdvancedLogic.BUILD);
+        assertEquals("app.maya.MayaBrowserSettingsActivity", browser.activity);
+
+        MayaAdvancedLogic.Dest connected = MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.CONNECTED, MayaAdvancedLogic.BUILD);
+        assertEquals("app.maya.MayaConnectedActivity", connected.activity);
+
+        MayaAdvancedLogic.Dest skills = MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.SKILLS, MayaAdvancedLogic.BUILD);
+        assertEquals("app.maya.MayaSkillsActivity", skills.activity);
+
+        MayaAdvancedLogic.Dest storage = MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.STORAGE, MayaAdvancedLogic.BUILD);
+        assertEquals("app.maya.MayaStorageActivity", storage.activity);
+
+        assertEquals("app.maya.OnPhoneActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.OFFLINE, MayaAdvancedLogic.BUILD).activity);
+        assertEquals("app.maya.BackgroundActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.BACKGROUND, MayaAdvancedLogic.BUILD).activity);
+        assertEquals("app.maya.AppPermissionsActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.APP_RULES, MayaAdvancedLogic.BUILD).activity);
+        assertEquals("app.maya.TerminalActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.TERMINAL, MayaAdvancedLogic.BUILD).activity);
+        assertEquals("app.maya.OtherDevicesActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.COMPUTERS, MayaAdvancedLogic.BUILD).activity);
+    }
+
+    @Test
+    public void aTileWithNowhereToGoIsHiddenAndMissingMayaScreensOpenBuddy() {
+        MayaAdvancedLogic.Screens none = new MayaAdvancedLogic.Screens(
+                false, false, false, false, false, false, false, false, false, false, false);
+        assertEquals("app.maya.SetupActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.AGENTS, none).activity);
+        assertEquals("agents", MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.AGENTS, none).page);
+        assertEquals("app.maya.ChatActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.TEAMS, none).activity);
+        assertEquals("app.maya.SetupActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.BROWSER, none).activity);
+        assertEquals("background", MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.BROWSER, none).page);
+        assertEquals("app.maya.McpServersActivity",
+                MayaAdvancedLogic.dest(MayaAdvancedLogic.Tile.CONNECTED, none).activity);
+        int shown = 0;
+        for (MayaAdvancedLogic.Group g : MayaAdvancedLogic.GROUPS) {
+            shown += MayaAdvancedLogic.tilesIn(g, none).size();
+        }
+        assertEquals(11, shown);
+        assertEquals(Collections.emptyList(), MayaAdvancedLogic.tilesIn(null, MayaAdvancedLogic.BUILD));
+        assertFalse(MayaAdvancedLogic.dest(null, MayaAdvancedLogic.BUILD).canOpen());
+    }
+
+    @Test
+    public void shapesMapOntoBuddyStructuresAndDoersStayOffThisScreen() {
+        assertEquals(Team.LEAD, MayaAdvancedLogic.structureOf(MayaAdvancedLogic.Shape.SPLIT));
+        assertEquals(Team.PIPE, MayaAdvancedLogic.structureOf(MayaAdvancedLogic.Shape.PIPE));
+        assertEquals(Team.CHECK, MayaAdvancedLogic.structureOf(MayaAdvancedLogic.Shape.CHECK));
+        assertEquals(MayaAdvancedLogic.Shape.SPLIT, MayaAdvancedLogic.shapeOf(Team.LEAD));
+        assertEquals(MayaAdvancedLogic.Shape.PIPE, MayaAdvancedLogic.shapeOf(Team.PIPE));
+        assertEquals(MayaAdvancedLogic.Shape.CHECK, MayaAdvancedLogic.shapeOf(Team.CHECK));
+        assertNull(MayaAdvancedLogic.shapeOf(Team.DOERS));
+        assertNull(MayaAdvancedLogic.shapeOf(""));
+        assertNull(MayaAdvancedLogic.shapeOf(null));
+        assertEquals(MayaAdvancedLogic.Shape.SPLIT, MayaAdvancedLogic.parseShape(null, null));
+        assertEquals(MayaAdvancedLogic.Shape.PIPE, MayaAdvancedLogic.parseShape("PIPE", MayaAdvancedLogic.Shape.SPLIT));
+        assertEquals(MayaAdvancedLogic.Shape.CHECK, MayaAdvancedLogic.parseShape("nope", MayaAdvancedLogic.Shape.CHECK));
+    }
+
+    @Test
+    public void startNeedsAMemberAndANewChatWhenTheCurrentOneCannotTakeATeam() {
+        assertFalse(MayaAdvancedLogic.startEnabled(0));
+        assertTrue(MayaAdvancedLogic.startEnabled(1));
+        assertFalse(MayaAdvancedLogic.needsNewChat(true, false, false));
+        assertTrue(MayaAdvancedLogic.needsNewChat(false, false, false));
+        assertTrue(MayaAdvancedLogic.needsNewChat(true, true, false));
+        assertTrue(MayaAdvancedLogic.needsNewChat(true, false, true));
+        assertTrue(MayaAdvancedLogic.replacePresetMembers(false));
+        assertFalse(MayaAdvancedLogic.replacePresetMembers(true));
+    }
+
+    @Test
+    public void helperRowsPutTheLeaderFirstAndRejectEmptyOrTakenNames() {
+        List<MayaAdvancedLogic.MemberView> members = Arrays.asList(
+                new MayaAdvancedLogic.MemberView("m1", "Finder", "Searches the shops", 0),
+                new MayaAdvancedLogic.MemberView("m2", "Checker", "Checks the result", 1));
+        List<MayaAdvancedLogic.HelperRow> rows = MayaAdvancedLogic.helperRows("OpenCode", "Plans and answers you", members);
+        assertEquals(3, rows.size());
+        assertTrue(rows.get(0).leader);
+        assertEquals(Team.LEADER, rows.get(0).id);
+        assertEquals("OpenCode", rows.get(0).name);
+        assertEquals("Finder", rows.get(1).name);
+        assertEquals("Checker", rows.get(2).name);
+        assertEquals("L", MayaAdvancedLogic.initial("leader"));
+        assertEquals("?", MayaAdvancedLogic.initial("  "));
+        assertTrue(MayaAdvancedLogic.nameTaken("finder", "m2", members));
+        assertFalse(MayaAdvancedLogic.nameTaken("Finder", "m1", members));
+        assertFalse(MayaAdvancedLogic.canSaveHelper("  ", "m1", members));
+        assertTrue(MayaAdvancedLogic.canSaveHelper("Scout", "m1", members));
+        assertEquals("Leader", MayaAdvancedLogic.helperRows("", "", null).get(0).name);
+        assertTrue(MayaAdvancedLogic.membersOf(null).isEmpty());
+    }
+
+    @Test
+    public void youShowsTheAdvancedHubRowOnlyWhileTheSwitchIsOn() {
+        assertFalse(MayaYouLogic.youRows(true, true, true, true, true, true, true)
+                .contains(MayaYouLogic.YouRow.ADVANCED_TOOLS));
+        List<MayaYouLogic.YouRow> on = MayaYouLogic.youRows(true, true, true, true, true, true, true, true);
+        assertTrue(on.contains(MayaYouLogic.YouRow.ADVANCED));
+        assertEquals(MayaYouLogic.YouRow.ADVANCED_TOOLS, on.get(on.size() - 1));
+        assertEquals(MayaYouLogic.YouRow.ADVANCED,
+                MayaYouLogic.youRows(false, false, false, false, false, false, false, false).get(1));
+    }
+
+    @Test
+    public void advancedAndTeamAreInTheManifestAndNotExported() throws Exception {
+        File file = new File("src/main/AndroidManifest.xml");
+        if (!file.isFile()) file = new File("app/src/main/AndroidManifest.xml");
+        assertTrue("AndroidManifest.xml not found", file.isFile());
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setExpandEntityReferences(false);
+        Document doc = factory.newDocumentBuilder().parse(file);
+        Map<String, String> activities = new HashMap<>();
+        NodeList nodes = doc.getElementsByTagName("activity");
+        for (int i = 0; i < nodes.getLength(); i++) {
+            Element el = (Element) nodes.item(i);
+            activities.put(el.getAttributeNS(ANDROID, "name"), el.getAttributeNS(ANDROID, "exported"));
+        }
+        assertEquals("false", activities.get(".MayaAdvancedActivity"));
+        assertEquals("false", activities.get(".MayaTeamActivity"));
+        assertNotNull(MayaAdvancedActivity.class);
+        assertNotNull(MayaTeamActivity.class);
+    }
+}

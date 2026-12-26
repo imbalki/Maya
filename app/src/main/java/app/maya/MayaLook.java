@@ -1238,6 +1238,53 @@ final class MayaLook {
         return tile;
     }
 
+    /**
+     * Advanced hub tile (kit.a): 104dp-tall card with a 30dp icon and a 16sp label, filling its grid cell.
+     */
+    static LinearLayout hubTile(Context c, Style s, String icon, String label, View.OnClickListener l) {
+        LinearLayout tile = column(c, 8);
+        tile.setGravity(Gravity.CENTER);
+        tile.setMinimumHeight(dp(c, 104));
+        tile.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
+        tile.setBackground(ripple(s.p.card, s.p.line, Math.max(1, dp(c, 1)), dp(c, 20), rippleColor(s)));
+        tile.addView(iconView(c, icon, 30, s.p.blue),
+                new LinearLayout.LayoutParams(dp(c, 30), dp(c, 30)));
+        TextView tv = text(c, s, label, 16f, 600, s.p.ink);
+        tv.setGravity(Gravity.CENTER);
+        tile.addView(tv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        tile.setClickable(true);
+        tile.setFocusable(true);
+        if (label != null && !label.isEmpty()) tile.setContentDescription(label);
+        if (l != null) tile.setOnClickListener(l);
+        return tile;
+    }
+
+    /**
+     * A single-select option card (kit.option_row): 76dp-tall, gold when chosen, with a check mark.
+     */
+    static LinearLayout choiceRow(Context c, Style s, String title, String subtext, boolean on,
+                                  View.OnClickListener l) {
+        LinearLayout r = row(c, 12);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setMinimumHeight(dp(c, 76));
+        r.setPadding(dp(c, 16), dp(c, 10), dp(c, 16), dp(c, 10));
+        int bg = on ? s.p.goldBg : s.p.card;
+        int border = on ? s.p.ink : s.p.line2;
+        r.setBackground(ripple(bg, border, dp(c, on ? 2 : 1), dp(c, 22), rippleColor(s)));
+        LinearLayout texts = column(c, 0);
+        TextView t = text(c, s, title, 19f, 700, s.p.ink);
+        texts.addView(t, matchWrap());
+        if (subtext != null && !subtext.isEmpty()) texts.addView(secondary(c, s, subtext), matchWrap());
+        r.addView(texts, weightWrap());
+        if (on) r.addView(iconView(c, "check", 22, s.p.ink));
+        r.setClickable(true);
+        r.setFocusable(true);
+        r.setSelected(on);
+        if (l != null) r.setOnClickListener(l);
+        return r;
+    }
+
     /** Subtle monospace notes card for developer details (Advanced only). */
     static LinearLayout codeCard(Context c, Style s, String content) {
         LinearLayout v = column(c, 4);
