@@ -133,6 +133,35 @@ public class OpenRouterModelsTest {
     }
 
     @Test
+    public void handChosenPaidDefaultIsNeverReplacedAndAutoDefaultStaysFree() throws Exception {
+        JSONObject deepseek = stored(model("deepseek/deepseek-v4.1-flash-1214",
+                new String[]{"text", "image"}, new String[]{"tools"}, "0.000001", "0.000002"));
+        JSONObject blind = stored(model("~z-ai/glm-latest:free",
+                new String[]{"text"}, new String[]{"tools"}, "0", "0"));
+        JSONObject good = stored(model("free/good",
+                new String[]{"text", "image"}, new String[]{"tools"}, "0", "0"));
+        JSONObject paidBlind = stored(model("paid/blind",
+                new String[]{"text"}, new String[]{"tools"}, "0.000001", "0.000002"));
+        JSONArray offered = new JSONArray(Arrays.asList(deepseek, blind, good, paidBlind));
+        java.util.List<String> chat = Arrays.asList("deepseek/deepseek-v4.1-flash-1214",
+                "~z-ai/glm-latest:free", "free/good", "paid/blind");
+
+        // The owner's hand-picked paid DeepSeek default stays, even when it is passed as a hand pick.
+        assertEquals("deepseek/deepseek-v4.1-flash-1214", OpenRouterModels.repairSavedDefault(
+                "deepseek/deepseek-v4.1-flash-1214", deepseek, true,
+                "free/good", good, offered, chat));
+        // A paid saved default is never treated as an automatic free pick, even with no hand-pick flag.
+        assertEquals("paid/blind", OpenRouterModels.repairSavedDefault(
+                "paid/blind", paidBlind, false, "free/good", good, offered, chat));
+        // An automatically chosen blind free model is repaired to a free model, never to the paid provider model.
+        assertEquals("free/good", OpenRouterModels.repairSavedDefault(
+                "~z-ai/glm-latest:free", blind, false,
+                "deepseek/deepseek-v4.1-flash-1214", deepseek, offered, chat));
+        assertTrue(OpenRouterModels.isSafeDefault(good));
+        assertFalse(OpenRouterModels.isSafeDefault(deepseek));
+    }
+
+    @Test
     public void freeOpenRouterProviderAndTimeoutFailuresAreRecognised() {
         assertTrue(OpenRouterModels.isProviderOrTimeoutError("OpenCode: Provider returned error"));
         assertTrue(OpenRouterModels.isProviderOrTimeoutError("AI_APICallError: Provider returned error: Overloaded"));

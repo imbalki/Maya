@@ -79,15 +79,16 @@ final class OpenRouterModels {
     }
 
     /**
-     * The provider's model to use instead of a saved OpenRouter default known not to see pictures or use tools.
-     * A hand-picked model is never replaced; a provider model already repaired to a safe one is kept; else the first
+     * The provider's model to use instead of an automatically chosen OpenRouter default known not to see pictures
+     * or use tools. A hand-picked model is never replaced, paid or not; a paid model was never the automatic free
+     * pick, so it is left alone too. A provider model already repaired to a safe free one is kept; else the first
      * safe free model offered is used. Returns savedModel unchanged when nothing suitable is known.
      */
     static String repairSavedDefault(String savedModel, JSONObject savedInfo, boolean handPicked,
                                      String providerModel, JSONObject providerInfo,
                                      JSONArray offered, List<String> chatIds) {
         if (savedModel == null || savedModel.isEmpty()) return savedModel;
-        if (handPicked || !lacksPictureOrTools(savedInfo)) return savedModel;
+        if (handPicked || !isFreeModel(savedModel, savedInfo) || !lacksPictureOrTools(savedInfo)) return savedModel;
         if (providerModel != null && !providerModel.isEmpty() && !providerModel.equals(savedModel)
                 && providerInfo != null && isSafeDefault(providerInfo)) {
             return providerModel;
