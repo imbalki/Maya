@@ -984,6 +984,67 @@ final class ScreenWalk {
         return press != null && press.clickable() && !press.sameAs(target) && nameless(press);
     }
 
+    /** A long text that starts like this may be a button's, not a title. */
+    private static final java.util.regex.Pattern ACTS = java.util.regex.Pattern.compile("(?iu)^[^\\p{L}]*(?:comment|post|reply|subscribe|join|"
+            + "become|buy|purchase|order|pay|donate|send|share|publish|upload|delete|remove)(?![\\p{L}\\p{M}]).*", java.util.regex.Pattern.DOTALL);
+
+    /**
+     * The long title of an item in a list (a video, a search result), which a press opens; else null. Only where the
+     * finger is on that item. Not in a web page, a messaging or mail app, a dialer, a shop or a paying app, nor when it
+     * tells of money or starts like a button.
+     */
+    static String itemTitle(N target, N hit) {
+        N item = press(target);
+        if (item == null || item.editable() || (hit != null && !sameRow(target, hit)) || webViewClass(item)
+                || SendRules.messaging(item.pkg()) || SendRules.dialer(item.pkg()) || ScreenDecision.shopOrPayPkg(item.pkg())
+                || Guard.moneyAppName(item.pkg(), null)) return null;
+        N list = item.parent();
+        for (int i = 0; i < 20 && list != null && !ComposerSend.isListClass(list.className()); i++) list = list.parent();
+        if (list == null) return null;
+        for (String s : new String[]{item.words(), item.desc()}) {
+            String t = s == null ? "" : s.trim();
+            if (t.length() > 60 && tellsWhat(t)) return MONEY.matcher(t).find() || ACTS.matcher(t).matches() ? null : t;
+        }
+        return null;
+    }
+
+    private static final java.util.regex.Pattern DIGIT_KEY = java.util.regex.Pattern.compile("\\p{Nd}|00|000|[.,\u066b]"),
+            SIGN_KEY = java.util.regex.Pattern.compile("[+\\-\u2212\u2013\u00d7*\u00f7/=%\u00b1\u221a^!]|\\+/[\\-\u2212]|\\(|\\)|\\( ?\\)");
+
+    /**
+     * A calculator's key: a button that shows a digit, a decimal point or a calculating sign, among buttons for all of
+     * 1 to 9 and such a sign. That says what it does. A lone number (a count, a price), a PIN pad (no signs, or a box
+     * for a code), a web page, a messaging app, a dialer, a shop or a paying app has none.
+     */
+    static boolean calculatorKey(N n) {
+        if (key(n) == null || webViewClass(n) || SendRules.messaging(n.pkg()) || SendRules.dialer(n.pkg())
+                || ScreenDecision.shopOrPayPkg(n.pkg()) || Guard.moneyAppName(n.pkg(), null)) return false;
+        N root = n;
+        for (int i = 0; i < 60 && root.parent() != null; i++) root = root.parent();
+        java.util.Set<Integer> digits = new java.util.HashSet<>();
+        boolean sign = false;
+        List<N> todo = new ArrayList<>();
+        todo.add(root);
+        for (int seen = 0; !todo.isEmpty(); seen++) {
+            N at = todo.remove(todo.size() - 1);
+            if (seen > ScreenDecision.MAX_VISIT) return false;
+            if (!at.visible()) continue;
+            if (at.editable() && SafetyNet.secretBox(at.desc(), at.viewId(), at.hint(), at.inputType())) return false;
+            String key = key(at);
+            if (key != null && key.length() == 1 && Character.digit(key.charAt(0), 10) > 0) digits.add(Character.digit(key.charAt(0), 10));
+            sign |= key != null && SIGN_KEY.matcher(key).matches();
+            for (int i = 0; i < at.childCount(); i++) if (at.child(i) != null) todo.add(at.child(i));
+        }
+        return sign && digits.size() == 9;
+    }
+
+    /** What a button shows, when that can be a calculator's key; else null. */
+    private static String key(N n) {
+        if (n == null || !n.clickable() || n.editable()) return null;
+        String cls = classLast(n.className()), t = n.words() == null ? "" : n.words().trim();
+        return cls.endsWith("button") && !cls.contains("image") && (DIGIT_KEY.matcher(t).matches() || SIGN_KEY.matcher(t).matches()) ? t : null;
+    }
+
     /**
      * Some box on the screen holds words that a button could send or post ({@link SafetyNet#pressMaySend}). Where
      * the box is doesn't matter: a Post button can be beside, below or far from it. A screen that can't be read to
@@ -1419,15 +1480,8 @@ final class ScreenWalk {
     private static boolean filledBeside(N n, int[] tap, int depth, boolean inPage) {
         if (n == null || depth > 40) return false;
         inPage = inPage || webPage(n);
-        // (a browser's own address bar holds an address, not a message)
-        if (n.visible() && n.editable() && (inPage || !SafetyNet.addressBar(n.pkg(), n.viewId()))) {
-            String t = n.words();
-            if (t != null && t.trim().length() > 0) {
-                if (ApprovalRules.isBeside(n.l(), n.t(), n.r(), n.b(), tap[0], tap[1], tap[2], tap[3])) {
-                    return true;
-                }
-            }
-        }
+        if (n.visible() && n.editable() && SafetyNet.writtenWords(n.words(), n.desc(), n.viewId(), n.hint(), n.inputType(), n.pkg(), inPage)
+                && ApprovalRules.isBeside(n.l(), n.t(), n.r(), n.b(), tap[0], tap[1], tap[2], tap[3])) return true;
         for (int i = 0; i < n.childCount(); i++) {
             if (filledBeside(n.child(i), tap, depth + 1, inPage)) return true;
         }

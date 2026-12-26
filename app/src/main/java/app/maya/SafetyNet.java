@@ -474,12 +474,34 @@ final class SafetyNet {
         String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
         // ("Search access code" takes a code, not a search: it counts, and its words stay hidden)
         if (secretBox(desc, viewId, hint, inputType)) return true;
-        if (in.equals("datetime")) return false;
+        if (in.equals("datetime") || onlyItsLabel(typed, desc, hint)) return false;
         if (ScreenDecision.namedMessage(viewId, (desc == null ? "" : desc) + " " + (hint == null ? "" : hint))) return true;
         if (!postFieldKind(desc, viewId, hint, inputType).equals("search")) return true;
         // ("Job search goals" only mentions a search: it is a box to write in)
         String id = viewId == null ? "" : viewId.substring(viewId.lastIndexOf('/') + 1);
         return !in.equals("search") && !searchBoxName(id, desc, hint);
+    }
+
+    private static final Pattern BOX_LABEL = Pattern.compile("(?iu)(?:.*[^\\p{L}\\p{M}])?(?:input|text|edit|entry)\\s*(?:field|box|area)");
+
+    /**
+     * An empty box that gives its own name as its words ("Amount input field"): they are its description or hint too,
+     * and name a box. Not by being the same alone: some apps repeat what was typed in the description.
+     */
+    private static boolean onlyItsLabel(String typed, String desc, String hint) {
+        String t = typed.trim();
+        return (t.equals(desc == null ? "" : desc.trim()) || t.equals(hint == null ? "" : hint.trim())) && BOX_LABEL.matcher(t).matches();
+    }
+
+    /**
+     * Words in a box that the button beside it could send: not what stands in a search box, an address bar or a box that
+     * only shows its label ({@link #pressMaySend}). In a web page, which names its boxes itself, and in a messaging app
+     * every filled box counts.
+     */
+    static boolean writtenWords(String typed, String desc, String viewId, String hint, String inputType, String pkg, boolean inWebPage) {
+        if (typed == null || typed.trim().isEmpty()) return false;
+        if (inWebPage) return true;
+        return !addressBar(pkg, viewId) && (SendRules.messaging(pkg) || pressMaySend(typed, desc, viewId, hint, inputType, pkg, false));
     }
 
     /** "Search", "Search jobs", "site_search_input": the name of a box that searches. As isSearchName in browser.js. */

@@ -4716,7 +4716,11 @@ final class Tools {
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
-        ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch, labels, viewId,
+        // (labels leaves out long words: an item with a long title has a name all the same)
+        String title = !enter && labels.isEmpty() && !moneyApp && !checkout
+                ? ScreenWalk.itemTitle(new A11yN(target), hit == null ? null : new A11yN(hit)) : null;
+        ApprovalRules.Kind kind = ApprovalRules.classifyUnclassified(enter, pkg, moneyApp, ch,
+                title == null ? labels : Collections.singletonList(title), viewId,
                 target.isEditable(), besideFilled, hasMailTo, slider, checkout, lookingUp, filled && typedComposer,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
         if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, pressDraft(scr, target, hit, labels, enter));
@@ -5077,7 +5081,9 @@ final class Tools {
     private boolean namelessMaySend(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
         A11yN t = new A11yN(target), h = hit == null || hit == target ? null : new A11yN(hit);
         // (whatever its id says: "photo" or "close" may still post)
-        return ScreenWalk.namelessPress(t, h) && wordsWait();
+        String pkg = str(target.getPackageName());
+        if (ScreenWalk.calculatorKey(t) && (h == null || h.sameAs(t)) && !Guard.moneyApp(svc, pkg)) return false;
+        return !SendRules.calculator(pkg) && ScreenWalk.namelessPress(t, h) && wordsWait();
     }
 
     private boolean wordsWait() {
@@ -5108,11 +5114,10 @@ final class Tools {
     private static void collectFilledEditableBounds(AccessibilityNodeInfo n, List<Rect> out, int depth, boolean inPage) {
         if (n == null || depth > 40 || out.size() > 20 || !n.isVisibleToUser()) return;
         inPage = inPage || "android.webkit.WebView".equals(String.valueOf(n.getClassName()));
-        // (a browser's own address bar holds an address, not a message)
-        if (n.isEditable() && !n.isShowingHintText()
-                && (inPage || !SafetyNet.addressBar(str(n.getPackageName()), n.getViewIdResourceName()))) {
+        if (n.isEditable() && !n.isShowingHintText()) {
             CharSequence t = n.getText();
-            if (t != null && t.toString().trim().length() > 0) {
+            if (t != null && SafetyNet.writtenWords(t.toString(), descOf(n), n.getViewIdResourceName(), hintOf(n),
+                    ScreenWalk.inputTypeName(n.getInputType()), str(n.getPackageName()), inPage)) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
                 if (!r.isEmpty()) out.add(r);

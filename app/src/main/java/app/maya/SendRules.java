@@ -89,17 +89,25 @@ final class SendRules {
         return pkg != null && CHAT_APPS.contains(pkg.trim().toLowerCase(Locale.ROOT));
     }
 
+    /** Calculators: nothing in them sends, posts or calls. */
+    private static final java.util.Set<String> CALCULATORS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "com.google.android.calculator", "com.coloros.calculator", "com.oplus.calculator", "com.android.calculator2",
+            "com.sec.android.app.popupcalculator"));
+
+    static boolean calculator(String pkg) {
+        return pkg != null && CALCULATORS.contains(pkg.trim().toLowerCase(Locale.ROOT));
+    }
+
     /** Apps where no tap places a call (notes, calculator, clock, camera, gallery, files): phone test 24. */
     private static final java.util.Set<String> NO_CALL_APPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "com.google.android.keep", "com.google.android.calculator", "com.coloros.calculator", "com.oplus.calculator",
-            "com.android.calculator2", "com.google.android.deskclock", "com.coloros.alarmclock", "com.oplus.alarmclock",
+            "com.google.android.keep", "com.google.android.deskclock", "com.coloros.alarmclock", "com.oplus.alarmclock",
             "com.android.deskclock", "com.oplus.camera", "com.coloros.camera", "com.android.camera",
             "com.coloros.gallery3d", "com.oplus.gallery", "com.google.android.apps.photos", "com.coloros.filemanager",
             "com.google.android.apps.nbu.files", "com.coloros.note", "com.oplus.note", "com.samsung.android.app.notes",
             "com.android.settings", "com.oplus.settings", "com.coloros.settings"));
 
     static boolean noCallApp(String pkg) {
-        return pkg != null && NO_CALL_APPS.contains(pkg.trim().toLowerCase(Locale.ROOT));
+        return calculator(pkg) || pkg != null && NO_CALL_APPS.contains(pkg.trim().toLowerCase(Locale.ROOT));
     }
 
     // ------------------------------------------------------------------ call buttons
