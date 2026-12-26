@@ -178,7 +178,12 @@ final class Ui {
         String marks = Models.marks(id);
         if (!marks.isEmpty()) into.addView(single(monoText(c, marks, 12, MUTED)));
         String price = Models.priceLine(id);
-        if (!price.isEmpty()) into.addView(single(monoText(c, price, 12, MUTED)));
+        if (!price.isEmpty()) {
+            TextView p = monoText(c, price, 12, MUTED);
+            p.setSingleLine(false); // the full price sentence wraps on a narrow phone instead of being cut off
+            into.addView(p, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
     }
 
     static GradientDrawable rounded(Context c, int color, int radiusDp) {

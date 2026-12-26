@@ -423,7 +423,12 @@ public class ConnectionActivity extends Screen implements Connections.Listener, 
         LinearLayout t = column(this);
         t.addView(text(this, title, 13, MUTED));
         t.addView(single(title(this, value, 15)));
-        if (sub != null && !sub.isEmpty()) t.addView(single(monoText(this, sub, 12, MUTED)));
+        if (sub != null && !sub.isEmpty()) {
+            TextView st = monoText(this, sub, 12, MUTED);
+            st.setSingleLine(false);
+            t.addView(st, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
         r.addView(t, weight1());
         r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
         r.setOnClickListener(l);

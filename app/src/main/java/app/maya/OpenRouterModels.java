@@ -57,7 +57,7 @@ final class OpenRouterModels {
         return m != null && m.optBoolean("caps", false);
     }
 
-    /** The listed price per million words-pieces in and out, formatted as plain dollar amounts, or null when unknown. */
+    /** The listed price per million tokens in and out, formatted as plain dollar amounts, or null when unknown. */
     static String[] priceAmounts(JSONObject m) {
         if (m == null || !m.has("priceIn") || !m.has("priceOut")) return null;
         Object a = m.opt("priceIn"), b = m.opt("priceOut");
@@ -66,7 +66,22 @@ final class OpenRouterModels {
         if (in < 0 || out < 0 || Double.isNaN(in) || Double.isNaN(out) || Double.isInfinite(in) || Double.isInfinite(out)) {
             return null;
         }
-        return new String[]{String.format(Locale.US, "%.2f", in), String.format(Locale.US, "%.2f", out)};
+        return new String[]{priceAmount(in), priceAmount(out)};
+    }
+
+    /** Two decimals, or more when a positive price would otherwise round to 0.00. */
+    static String priceAmount(double perMillion) {
+        if (perMillion <= 0) return "0.00";
+        if (perMillion >= 0.005) return String.format(Locale.US, "%.2f", perMillion);
+        String s = "";
+        for (int d = 4; d <= 8; d += 2) {
+            s = String.format(Locale.US, "%." + d + "f", perMillion);
+            if (s.matches(".*[1-9].*")) break;
+        }
+        int end = s.length();
+        while (end > 0 && s.charAt(end - 1) == '0') end--;
+        s = s.substring(0, end);
+        return s.endsWith(".") ? s + "0" : s;
     }
 
     /** Free by OpenRouter's own price when listed, else by the ":free" suffix Maya has always used. */

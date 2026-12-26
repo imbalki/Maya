@@ -78,6 +78,14 @@ final class Account {
                 : R.string.signin_install_size_codex;
     }
 
+    /**
+     * The size line before an update starts: an update runs npm or the agent's own updater, which measures its
+     * download only while it runs, so before the tap the honest answer is that the size isn't known (as the app update).
+     */
+    int updateSizeRes() {
+        return R.string.maya_update_size_unknown;
+    }
+
     /** Its command-line name, shown in mono labels: "claude-code", "codex", "opencode", "agy", "grok", "copilot", "pi",
      *  "vibe" or "muse". */
     static String cliOf(String agent) {

@@ -60,17 +60,29 @@ public class DownloadSizesTest {
     }
 
     @Test
-    public void installedAgentScreensShowNoDownloadSizeLine() throws Exception {
+    public void everyAgentDownloadShowsItsSizeOrUnknownBeforeItStarts() throws Exception {
+        for (Account a : Account.ALL) {
+            assertEquals("Update size must be the honest unknown line for " + a.agent,
+                    R.string.maya_update_size_unknown, a.updateSizeRes());
+        }
         String signIn = source("SignInActivity.java");
         assertTrue(signIn.contains("note(Ui.downloadNote(this, getString(acc.installSizeRes())));"));
         int updateAt = signIn.indexOf("private void updateButton() {");
         assertTrue(updateAt >= 0);
         String updateButton = signIn.substring(updateAt, signIn.indexOf("secondary(", updateAt));
-        assertFalse(updateButton.contains("SizeRes"));
-        assertFalse(updateButton.contains("downloadNote"));
-        assertFalse(source("ChatActivity.java").contains("updateSizeRes"));
-        assertFalse(source("WebSettings.java").contains("updateSizeRes"));
-        assertFalse(source("Account.java").contains("updateSizeRes"));
+        assertTrue("The update button starts the update itself, so its download line stays",
+                updateButton.contains("getString(acc.updateSizeRes())"));
+        assertFalse(updateButton.contains("installSizeRes"));
+        assertTrue(source("ChatActivity.java").contains("Account.of(a[0]).updateSizeRes()"));
+        assertFalse(source("ChatActivity.java").contains("installSizeRes"));
+        assertTrue(source("WebSettings.java").contains("version += \"\\n\" + Ui.downloadNote(c, t(a.updateSizeRes()));"));
+    }
+
+    @Test
+    public void modelPriceWordingIsPlainAndComplete() throws Exception {
+        String xml = new String(Files.readAllBytes(screens().toPath()), StandardCharsets.UTF_8);
+        assertTrue(xml.contains("<string name=\"maya_model_price\">About $%1$s to read and $%2$s to write 1 million tokens (roughly 750,000 words)</string>"));
+        assertFalse(xml.contains("words-pieces"));
     }
 
     @Test

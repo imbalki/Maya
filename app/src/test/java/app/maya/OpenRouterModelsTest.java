@@ -218,6 +218,14 @@ public class OpenRouterModelsTest {
                 + "}]}", false);
         assertArrayEquals(new String[]{"0.10", "0.40"},
                 OpenRouterModels.priceAmounts(parsed.getJSONObject(0)));
+        // A positive price that would round to 0.00 shows more decimals, never "$0.00".
+        assertEquals("0.004", OpenRouterModels.priceAmount(0.004));
+        assertEquals("0.0005", OpenRouterModels.priceAmount(0.0005));
+        assertNotEquals("0.00", OpenRouterModels.priceAmount(0.00000001));
+        assertEquals("0.00", OpenRouterModels.priceAmount(0));
+        org.json.JSONObject tiny = stored(model("paid/tiny",
+                new String[]{"text"}, new String[]{"tools"}, "0.000000004", "0.000000003"));
+        assertArrayEquals(new String[]{"0.004", "0.003"}, OpenRouterModels.priceAmounts(tiny));
     }
 
     @Test
