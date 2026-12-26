@@ -4624,6 +4624,19 @@ final class Bubble implements ChatHub.Listener {
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
+                if (m != null && m.noPictures) {
+                    final Sessions.Session chat = renderedFor;
+                    v = NoPicturesCard.build(svc, text, () -> {
+                        if (chat == null) return;
+                        svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", chat.id)
+                                .putExtra("choose_model", true)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    });
+                    p.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                    break;
+                }
                 TextView tv = Ui.text(svc, text, 12, Ui.MUTED);
                 tv.setGravity(Gravity.CENTER);
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;

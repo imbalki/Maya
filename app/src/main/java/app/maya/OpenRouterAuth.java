@@ -205,15 +205,19 @@ final class OpenRouterAuth {
         if (free && adding) { // (an OpenRouter already there keeps the models the user picked)
             p.shown.clear();
             for (String m : Providers.chatModels(models)) if (m.endsWith(":free")) p.shown.add(m);
-            if (!p.shown.isEmpty()) p.model = p.shown.iterator().next();
             // none listed (none today, or past the 300 Maya keeps): a normal connection, and the user is told so
-            else noFree = true;
+            if (p.shown.isEmpty()) noFree = true;
+        }
+        if (p.model.isEmpty()) {
+            // pick a free model that sees pictures and uses tools; leave it empty when there is none
+            String pick = p.defaultModel();
+            if (!pick.isEmpty()) p.model = pick;
         }
         Providers.save(c, p, key);
         Connections.setSignedIn(c, p.id, true);
         // the free models were picked for OpenCode (the tag on that row): its chats use them, unless it had a default
         // (only a free model: an OpenRouter saved before keeps its own choice, which may be a paid one)
-        if (free && !p.shown.isEmpty() && p.model.endsWith(":free") && Prefs.agentDefault(c, "opencode").isEmpty()) {
+        if (free && !p.model.isEmpty() && p.model.endsWith(":free") && Prefs.agentDefault(c, "opencode").isEmpty()) {
             Prefs.setAgentDefault(c, "opencode", Providers.ref(p, p.model));
         }
         return p;

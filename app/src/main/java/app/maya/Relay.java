@@ -284,7 +284,7 @@ final class Relay {
      * aiml: AI/ML API's full list, which has its picture, video and speech models too, and each model once per API it
      * serves it by: only the Chat Completions entries of models that take tools, which is what the agents need.
      */
-    private static org.json.JSONArray parseModels(String body, boolean aiml) throws org.json.JSONException {
+    static org.json.JSONArray parseModels(String body, boolean aiml) throws org.json.JSONException {
         String t = body.trim();
         org.json.JSONArray a;
         if (t.startsWith("[")) a = new org.json.JSONArray(t);
@@ -315,11 +315,9 @@ final class Relay {
             org.json.JSONArray levels = effort == null ? null : effort.optJSONArray("supported_levels");
             org.json.JSONObject o = new org.json.JSONObject().put("id", id).put("name", name.isEmpty() ? id : name)
                     .put("window", window).put("efforts", levels == null ? new org.json.JSONArray() : levels);
-            // what it takes in, where the service says (OpenRouter: architecture.input_modalities, AI/ML API:
-            // modalities.input)
-            org.json.JSONObject arch = m.optJSONObject("architecture"), modes = m.optJSONObject("modalities");
-            if (has(arch == null ? null : arch.optJSONArray("input_modalities"), "image")
-                    || has(modes == null ? null : modes.optJSONArray("input"), "image")) o.put("image", true);
+            // what it takes in and can call, and its price, where the service says (OpenRouter:
+            // architecture.input_modalities and supported_parameters, AI/ML API: modalities.input)
+            OpenRouterModels.readCapabilities(m, o);
             out.put(o);
         }
         return out;

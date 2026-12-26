@@ -115,7 +115,8 @@ final class Tools {
                 "Press one of Android's system buttons: back (leave the current screen or close a dialog or the "
                         + "keyboard), home (go to the home screen), recents (the recent apps list), notifications (pull "
                         + "down the notification shade), quick_settings (open Quick Settings). To switch apps, open_app "
-                        + "is faster than home and recents. Returns \"Pressed\" or \"Could not press\".",
+                        + "is faster than home and recents. Home and recents are refused while Maya's own screen is open: "
+                        + "use open_app for an app the task needs. Returns \"Pressed\" or \"Could not press\".",
                 props().put("button", enumProp("back", "home", "recents", "notifications", "quick_settings")),
                 "button"));
         t.put(tool("open_app",
@@ -1397,6 +1398,7 @@ final class Tools {
             lastNodesDisplay = display();
             List<AccessibilityWindowInfo> windows = windows();
             boolean keyboard = false;
+            boolean mayaShown = false;
             String app = null; // the app in front, for its tips
             for (AccessibilityWindowInfo w : windows) {
                 if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
@@ -1406,6 +1408,8 @@ final class Tools {
                 }
                 AccessibilityNodeInfo root = w.getRoot();
                 CharSequence title = w.getTitle();
+                if (root != null && root.getPackageName() != null
+                        && svc.getPackageName().contentEquals(root.getPackageName())) mayaShown = true;
                 if (root == null) {
                     // an app can hide its windows from accessibility services that aren't assistive tools (Gmail
                     // does): say so, or the agent taps blind on a screen it can't see
@@ -1429,6 +1433,7 @@ final class Tools {
                 walk(root, sb, 0);
                 covers = Collections.emptyList();
             }
+            if (mayaShown) sb.append("\n(").append(svc.getString(R.string.maya_stay_open_screen_note)).append(")\n");
             if (keyboard) sb.append("\n(The on-screen keyboard is open.)\n");
             if (lastNodes.size() >= MAX_NODES) sb.append("\n(Truncated at ").append(MAX_NODES).append(" elements; scroll for more.)\n");
             String toast = svc.takeToast(TOAST_FRESH_MS);
@@ -3148,6 +3153,13 @@ final class Tools {
         return ownDisplay() ? Background.appOn(svc, screenKey()) : svc.foregroundPkg();
     }
 
+    /** Is one of Maya's own screens the active app window on the user's display? */
+    private boolean mayaInFront() {
+        if (ownDisplay()) return false;
+        String pkg = svc.foregroundPkg();
+        return pkg != null && svc.getPackageName().equals(pkg);
+    }
+
     /**
      * The calling chat works on a display of its own, not the phone's screen. A screen tool's call knows its display;
      * one that isn't a screen tool (confirm) has none set, so the chat's background switch says it. Before the chat
@@ -3830,6 +3842,8 @@ final class Tools {
             }
             return "Pressed back." + afterAction(before, 500);
         }
+        if (StayOpen.refusesSystemButton(button, mayaInFront(), McpServer.CALLER_CHAT.get() != null))
+            return svc.getString(R.string.maya_stay_open_refused);
         int action;
         switch (button) {
             case "back": action = AccessibilityService.GLOBAL_ACTION_BACK; break;

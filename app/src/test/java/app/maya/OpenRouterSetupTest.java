@@ -15,6 +15,7 @@ public class OpenRouterSetupTest {
         assertTrue(OpenRouterSetup.refusalFor(false, "opencode", ""));
         assertTrue(OpenRouterSetup.refusalFor(true, "opencode", null));
         assertTrue(OpenRouterSetup.refusalFor(false, "opencode", "   "));
+        assertTrue(OpenRouterSetup.refusalFor(true, "opencode", "@openrouter-1/"));
     }
 
     @Test

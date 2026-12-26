@@ -256,6 +256,8 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         Face.set(face, R.drawable.maya_birdie_rest);
         int fs = dp(this, Face.size(this, 26, 32));
         tile.addView(face, new FrameLayout.LayoutParams(fs, fs, Gravity.CENTER));
+        tile.setContentDescription(getString(R.string.maya_minimise));
+        tile.setOnClickListener(v -> moveTaskToBack(true));
         top.addView(tile, new LinearLayout.LayoutParams(dp(this, 36), dp(this, 36)));
         LinearLayout name = column(this);
         name.setPaddingRelative(dp(this, 12), 0, 0, 0);

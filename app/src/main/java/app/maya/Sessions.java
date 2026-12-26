@@ -38,6 +38,8 @@ final class Sessions {
         boolean rule;
         /** A free-limit notice card: says the free limit is used up, with Add a connection and local model buttons. Saved. */
         boolean freeLimit;
+        /** A notice card: this model cannot see pictures, with a button to choose another model. Saved. */
+        boolean noPictures;
         /**
          * An error that ended the agent's run (its engine's, or Maya giving up on it): what the agent said just before
          * it narrated a step it never got to, not an answer (a lite chat's history leaves it out). Saved.
@@ -825,6 +827,7 @@ final class Sessions {
             if (m.scheduled) mo.put("s", true);
             if (m.rule) mo.put("r", true);
             if (m.freeLimit) mo.put("fl", true);
+            if (m.noPictures) mo.put("np", true);
             if (m.cut) mo.put("ct", true);
             if (m.edited) mo.put("e", true);
             if (m.notDone) mo.put("nd", true);
@@ -1024,6 +1027,7 @@ final class Sessions {
             msg.scheduled = m.optBoolean("s");
             msg.rule = m.optBoolean("r");
             msg.freeLimit = m.optBoolean("fl");
+            msg.noPictures = m.optBoolean("np");
             msg.cut = m.optBoolean("ct");
             msg.edited = m.optBoolean("e");
             msg.notDone = m.optBoolean("nd");
