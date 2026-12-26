@@ -92,10 +92,12 @@ final class CodexLive {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Context app;
     private static Sessions.Session ses;
-    private static WebView web;
+    private static volatile WebView web;
     private static volatile String thread;
     private static boolean connected;
     private static long started, lastActivity;
+    /** When the ChatGPT call was placed (its page opened): only once the chat has the focus. */
+    private static long placed;
     /** The user's words not yet sent to the chat; the voice's current line. */
     private static final StringBuilder heard = new StringBuilder(), saying = new StringBuilder();
     private static long lastHeard;
@@ -209,7 +211,17 @@ final class CodexLive {
             line("");
         } else {
             held = false;
-            if (web != null) web.evaluateJavascript("hold(false)", null);
+            if (web != null) {
+                web.evaluateJavascript("hold(false)", null);
+            } else if (!phone) { // (it waited for the focus to begin)
+                try {
+                    openPage();
+                } catch (Exception e) {
+                    log("start failed: " + e.getClass().getSimpleName());
+                    end(app.getString(R.string.dictation_chatgpt_start_failed, e.getMessage()));
+                    return;
+                }
+            }
             if (!phone) {
                 List<String> waiting = new ArrayList<>(pending);
                 pending.clear();
@@ -391,7 +403,7 @@ final class CodexLive {
         pending.clear();
         try {
             if (phone) connected = LiveTalk.start(app);
-            else openPage();
+            else if (!held) openPage(); // (else hold opens it once the chat has the focus)
         } catch (Exception e) {
             log("start failed: " + e.getClass().getSimpleName());
             ses = null;
@@ -501,7 +513,7 @@ final class CodexLive {
         public void run() {
             if (endIfBlocked()) return; // (both providers, a few times a second)
             long now = SystemClock.elapsedRealtime();
-            if (!connected && now - started > CONNECT_MS) {
+            if (web != null && !connected && now - placed > CONNECT_MS) {
                 end(app.getString(R.string.dictation_chatgpt_no_connect, app.getString(R.string.dictation_stage_connecting)));
                 return;
             }
@@ -909,6 +921,7 @@ final class CodexLive {
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private static void openPage() {
+        placed = SystemClock.elapsedRealtime();
         web = new WebView(app);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setMediaPlaybackRequiresUserGesture(false);
@@ -938,7 +951,7 @@ final class CodexLive {
             /** The page couldn't open the microphone itself: Maya records instead (see pull). */
             @JavascriptInterface
             public boolean ownMic() {
-                boolean ok = web == mine && startCapture();
+                boolean ok = web == mine && startCapture(mine);
                 CodexLive.log("Maya's own recording (fallback): " + (ok ? "on" : "failed"));
                 return ok;
             }
@@ -1033,14 +1046,16 @@ final class CodexLive {
 
     // ------------------------------------------------------------------ Maya's own recording (fallback)
 
-    /** The recording under way (its own token: a new one never keeps an old one's thread going), or null. */
-    private static volatile Object recording;
+    /** The recording under way: each has its own take, so a new one never keeps an old one's thread going. */
+    private static final LiveMic ownMic = new LiveMic();
     private static final ArrayDeque<byte[]> chunks = new ArrayDeque<>();
 
     /** Echo-cancelled where the phone has it (voice-call source), so the voice doesn't hear itself. */
-    private static boolean startCapture() {
-        if (recording != null || held) return true; // (held: it starts once the chat is back)
+    private static boolean startCapture(WebView page) {
+        if (held) return true; // (it starts once the chat is back)
         if (!Voice.micAllowed(app) || block(app, true) != LiveTurns.Block.NONE) return false;
+        final LiveMic.Take mine = ownMic.begin(() -> web == page && !held);
+        if (mine == null) return true; // (on already, or held just now)
         int rate = 16000, ch = AudioFormat.CHANNEL_IN_MONO;
         int min = AudioRecord.getMinBufferSize(rate, ch, AudioFormat.ENCODING_PCM_16BIT);
         final AudioRecord r;
@@ -1048,35 +1063,38 @@ final class CodexLive {
             r = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, ch, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, rate));
             if (r.getState() != AudioRecord.STATE_INITIALIZED) {
                 r.release();
-                return false;
+                return captureFailed(mine);
             }
             if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
                 android.media.audiofx.AcousticEchoCanceler aec = android.media.audiofx.AcousticEchoCanceler.create(r.getAudioSessionId());
                 if (aec != null) aec.setEnabled(true);
                 log("fallback recording: echo canceller " + (aec != null));
             }
+            if (!ownMic.goesOn(mine)) { // (held or ended while it opened)
+                ownMic.done(mine);
+                r.release();
+                return true;
+            }
             r.startRecording();
         } catch (Exception e) {
             log("fallback recording failed: " + e.getClass().getSimpleName());
-            return false;
+            return captureFailed(mine);
         }
         synchronized (chunks) {
             chunks.clear();
         }
-        final Object mine = new Object();
-        recording = mine;
         new Thread(() -> {
             byte[] buf = new byte[1280]; // 40 ms
-            while (recording == mine) {
+            while (ownMic.goesOn(mine)) {
                 int n = r.read(buf, 0, buf.length);
-                if (n < 0) break;
+                if (n < 0 || !ownMic.goesOn(mine)) break;
                 if (n == 0) continue;
                 synchronized (chunks) {
                     chunks.add(java.util.Arrays.copyOf(buf, n));
                     while (chunks.size() > 125) chunks.poll(); // keep 5 s at most
                 }
             }
-            if (recording == mine) recording = null;
+            ownMic.done(mine);
             try {
                 r.stop();
             } catch (Exception ignored) {
@@ -1085,6 +1103,13 @@ final class CodexLive {
             log("fallback recording released");
         }, "codex-live-mic").start();
         return true;
+    }
+
+    /** It couldn't open. True if the chat was held meanwhile: it's tried again once the chat is back. */
+    private static boolean captureFailed(LiveMic.Take mine) {
+        boolean waits = !ownMic.goesOn(mine);
+        ownMic.done(mine);
+        return waits;
     }
 
     private static byte[] pullCapture(int max) {
@@ -1099,7 +1124,7 @@ final class CodexLive {
     }
 
     private static void stopCapture() {
-        recording = null;
+        ownMic.stop();
         synchronized (chunks) {
             chunks.clear();
         }
