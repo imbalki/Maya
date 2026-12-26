@@ -436,6 +436,8 @@ final class SafetyNet {
         String in = inputType == null ? "" : inputType.trim().toLowerCase(Locale.ROOT);
         if (in.equals("datetime")) return false;
         if (ScreenDecision.namedMessage(viewId, (desc == null ? "" : desc) + " " + (hint == null ? "" : hint))) return true;
+        // ("Search access code" takes a code, not a search: it counts, and its words stay hidden)
+        if (secretBox(desc, viewId, hint, inputType)) return true;
         return !postFieldKind(desc, viewId, hint, inputType).equals("search");
     }
 
@@ -444,7 +446,7 @@ final class SafetyNet {
      * typed in it: a post about "my new address" is still a post.
      */
     private static final Pattern CODE_BOX = Pattern.compile(
-            "(?iu)(?<![\\p{L}])(?:code|कोड|குறியீடு)(?![\\p{L}\\p{M}])");
+            "(?iu)(?<![\\p{L}])(?:code|card\\s*holder|कोड|குறியீடு)(?![\\p{L}\\p{M}])");
 
     private static final Pattern SEARCH_NAME = Pattern.compile("(?<!re)search"); // a "Research title" isn't one
 

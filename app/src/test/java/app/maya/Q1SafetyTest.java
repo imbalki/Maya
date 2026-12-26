@@ -343,6 +343,35 @@ public class Q1SafetyTest {
                         .startsWith("unread:"));
     }
 
+    /** Review of 32d8d313: the finger on a nameless button's drawing is a press of that button. */
+    @Test
+    public void aDrawingInsideANamelessButtonIsThatButton() {
+        ScreenWalk.Tree row = ScreenWalk.Tree.button("Holiday photos", 40, 300, 1040, 500);
+        ScreenWalk.Tree drawing = new ScreenWalk.Tree("", "", "", "", "", "android.view.View", 940, 340, 1000, 400,
+                false, false, false, true, false);
+        ScreenWalk.Tree post = press("", "", 920, 320, 1020, 420, drawing);
+        win(ScreenWalk.Tree.group(0, 0, W, H, row, post), "com.x");
+        assertTrue(ScreenWalk.namelessPress(row, drawing));
+    }
+
+    @Test
+    public void aSecretBoxCountsEvenNamedSearchAndACardHolderIsSecret() {
+        assertTrue(SafetyNet.pressMaySend("QQ11WW", "", "", "Search access code", "text", "com.x", false));
+        for (String hint : new String[]{"Cardholder name", "Card holder"}) {
+            assertTrue(hint, SafetyNet.secretBox("", "", hint, "text"));
+        }
+    }
+
+    /** Review of 32d8d313: a long screen is still marked, so an approved press isn't refused for ever. */
+    @Test
+    public void aLongScreenStillGetsAMark() {
+        ScreenWalk.Tree page = ScreenWalk.Tree.group(0, 0, W, H,
+                ScreenWalk.Tree.edit("hi", "", "Message", "text", 40, 300, 1040, 500));
+        for (int i = 0; i < ScreenDecision.MAX_VISIT + 100; i++) page.add(ScreenWalk.Tree.group(0, 0, W, H));
+        assertTrue(ScreenWalk.filledMark(Collections.singletonList(win(page, "com.x")),
+                System.nanoTime() + 60_000_000_000L).startsWith("1:"));
+    }
+
     /** Review of e042d68: a message box about a card asks, and its words are on no card. */
     @Test
     public void wordsInABoxAboutACardAreNeverQuoted() {

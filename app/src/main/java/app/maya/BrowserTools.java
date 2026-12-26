@@ -266,7 +266,7 @@ final class BrowserTools {
         String draft = web.quotedOnCard();
         String to = web.to;
         // a button with no name, or just "OK", may send or post what is written, wherever it is on the page
-        boolean unclear = t.optInt("unsent") > 0 && (t.optBoolean("nameless") || ApprovalRules.vagueGo(label));
+        boolean unclear = t.optInt("unsent") > 0 && (t.optBoolean("nameless") || vague(t));
         boolean sendLike = unclear || Guard.sendsText(label) || ScreenDecision.isSendLike(
                 ScreenDecision.control(label, t.optString("ids", ""), "button", false, false, false));
         boolean typed = web.countsAsTyped();
@@ -298,7 +298,7 @@ final class BrowserTools {
             approved = true;
             approvedKept = kept;
         }
-        String againNow = lookAgainBrowser(key, ref, bound);
+        String againNow = lookAgainBrowser(key, ref, bound, t);
         if (againNow != null) return againNow;
         step(key, label.isEmpty() ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, label));
@@ -311,7 +311,7 @@ final class BrowserTools {
             // got the click: once more where it is now (drawn again as a new element, it's the one with the same role
             // and label), unless it changed (disabled, busy, gone or covered)
             Browser.eval(key, "__maya.adopt(" + ref + ", " + JSONObject.quote(t.optString("role")) + ", " + JSONObject.quote(label) + ")");
-            againNow = lookAgainBrowser(key, ref, bound);
+            againNow = lookAgainBrowser(key, ref, bound, null);
             if (againNow != null) return againNow;
             Object o2 = Browser.eval(key, "__maya.target(" + ref + ")");
             JSONObject t2 = o2 instanceof JSONObject ? (JSONObject) o2 : null;
@@ -1018,6 +1018,16 @@ final class BrowserTools {
         }
     }
 
+    /** The button's label, or one of the names seen or heard on it, is just "OK" or "Next". */
+    private static boolean vague(JSONObject t) {
+        if (ApprovalRules.vagueGo(t.optString("label", ""))) return true;
+        org.json.JSONArray names = t.optJSONArray("names");
+        for (int i = 0; names != null && i < names.length(); i++) {
+            if (ApprovalRules.vagueGo(names.optString(i))) return true;
+        }
+        return false;
+    }
+
     /**
      * The same WebDraft BrowserTools.click and type use for the card, the bound copy, and the
      * reread. Facts come from messageFacts in browser.js.
@@ -1034,7 +1044,8 @@ final class BrowserTools {
                 t.optBoolean("mail"),
                 t.optBoolean("focusedMultiline") || t.optBoolean("multiline"),
                 t.optBoolean("focusedMailField"));
-        return SafetyNet.namelessDraft(own, t.optBoolean("nameless") || ApprovalRules.vagueGo(t.optString("label", "")), t.optInt("unsent"), t.optString("unsentText", ""));
+        return SafetyNet.namelessDraft(own, t.optBoolean("nameless") || vague(t), t.optInt("unsent"),
+                t.optString("unsentText", ""));
     }
 
     private static String oneLine(String s) {
@@ -1079,12 +1090,19 @@ final class BrowserTools {
         return FieldRead.missing();
     }
 
-    private String lookAgainBrowser(String key, int ref, ScreenDecision.Bound bound) throws Exception {
+    /** press (when not null) gets the button's place as it is now: a card leaves time for the page to move. */
+    private String lookAgainBrowser(String key, int ref, ScreenDecision.Bound bound, JSONObject press)
+            throws Exception {
         if (bound == null) return null;
         if (Browser.takeTouched(key)) return PAGE_CHANGED;
         Object o = Browser.eval(key, "__maya.target(" + ref + ")");
         if (!(o instanceof JSONObject) || ((JSONObject) o).optBoolean("missing")) return PAGE_CHANGED;
         JSONObject t = (JSONObject) o;
+        if (press != null) {
+            if (!t.isNull("covered") && !t.optString("covered").isEmpty()) return PAGE_CHANGED;
+            press.put("x", t.getDouble("x"));
+            press.put("y", t.getDouble("y"));
+        }
         String[] now = Browser.page(key);
         String pageUrl = now == null ? "" : now[0];
         String pageTitle = now == null ? "" : now[1];

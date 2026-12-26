@@ -582,6 +582,17 @@ public class BrowserEnterTest {
                 BrowserTools.jsonRaw(chromeJson("post-picture-image.target.pic"), "nameless").trim());
         assertEquals("a research title is not a search", "My findings",
                 BrowserTools.jsonString(chromeJson("post-picture-research.target.pic"), "unsentText"));
+        assertEquals("a hidden label names nothing", "true",
+                BrowserTools.jsonRaw(chromeJson("post-picture-decor.target.pic"), "nameless").trim());
+        assertTrue("Next is seen, whatever the label says",
+                BrowserTools.jsonRaw(chromeJson("post-picture-decor.target.next"), "names").contains("\"Next\""));
+        for (String name : new String[]{"post-picture-search-code", "post-picture-holder"}) {
+            String pic = chromeJson(name + ".target.pic");
+            assertEquals(name, "1", BrowserTools.jsonRaw(pic, "unsent").trim());
+            assertEquals(name, "", nz(BrowserTools.jsonString(pic, "unsentText")));
+        }
+        assertFalse(chromeJson("post-picture-search-code.targets").contains("QQ11WW"));
+        assertFalse(chromeJson("post-picture-holder.targets").contains("Asha Holder"));
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));

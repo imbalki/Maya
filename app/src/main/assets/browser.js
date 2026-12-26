@@ -162,7 +162,7 @@
   };
 
   // As the phone app's secret boxes: these words about a card or a code are never quoted, though Maya may still type
-  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card|code|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
+  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card\s*holder|card|code|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
   B.secretish = function (el) {
     if (B.sensitive(el)) return true;
     var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
@@ -724,9 +724,11 @@
     var m = messageFacts(el);
     // (only a button that doesn't say what it does needs them: no name, or a short word such as "OK")
     // (the mark is taken for every button: a long-named Send beside a box whose words are hidden needs it too)
-    var all = unsentWords(), noName = nameless(el), words = noName || label(el).replace(/[^\p{L}]/gu, '').length <= 24 ? all : [];
+    var all = unsentWords(), noName = nameless(el), names = isPress(el) ? spoken(el) : [];
+    var short_ = [label(el)].concat(names).some(function (s) { return s.replace(/[^\p{L}]/gu, '').length <= 24; });
+    var words = noName || short_ ? all : [];
     return {
-      nameless: noName, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
+      nameless: noName, names: names, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label')
@@ -857,16 +859,36 @@
   // Nothing people can see or hear says what this does. A class, id or name that Maya guesses from doesn't count:
   // the page's author chose it, and nobody reads it.
   function nameless(el) {
-    var tag = (el.tagName || '').toUpperCase(), field = /^(TEXTAREA|SELECT)$/.test(tag) || el.isContentEditable;
-    var press = tag === 'INPUT' && /^(submit|button|reset|image)$/i.test(el.type);
-    if (field || (tag === 'INPUT' && !press)) return false;
+    return isPress(el) && !spoken(el).length;
+  }
+
+  function isPress(el) {
+    var tag = (el.tagName || '').toUpperCase();
+    if (/^(TEXTAREA|SELECT)$/.test(tag) || el.isContentEditable) return false;
+    return tag !== 'INPUT' || /^(submit|button|reset|image)$/i.test(el.type);
+  }
+
+  // inside the item, is e kept from both sight and hearing?
+  function unseen(e, top) {
+    for (var n = e; n && n !== top; n = n.parentElement) {
+      if (n.getAttribute('aria-hidden') === 'true') return true;
+      if (n.tagName.toLowerCase() === 'title') continue; // (an SVG's title is never drawn, always heard)
+      var s = getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden') return true;
+    }
+    return false;
+  }
+
+  // the names people can see or hear on an item and on what is shown inside it
+  function spoken(el) {
+    var press = el.tagName === 'INPUT';
     var parts = [el.getAttribute('aria-label'), labelled(el), el.getAttribute('title'), el.getAttribute('alt'),
       press ? (el.type === 'image' ? '' : el.value) : el.innerText]; // (a picture's value is on no screen)
     if (el.labels && el.labels.length) parts.push(el.labels[0].innerText);
-    Array.prototype.slice.call(el.querySelectorAll('img[alt],[aria-label],[title],svg title'), 0, 12).forEach(function (e) {
-      parts.push(e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent);
+    Array.prototype.slice.call(el.querySelectorAll('img[alt],[aria-label],[title],svg title'), 0, 40).forEach(function (e) {
+      if (!unseen(e, el)) parts.push(e.getAttribute('alt') || e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent);
     });
-    return !parts.some(tellsWhat);
+    return parts.filter(tellsWhat).map(function (p) { return clean(p, 60); });
   }
 
   function mayHoldAPost(n) {
@@ -874,7 +896,7 @@
     // a button sends the whole form: a subject, a receiver, a number or a code counts too
     if (n.tagName === 'INPUT' && !/^(|text|email|tel|number|url|password)$/.test((n.type || '').toLowerCase())) return false;
     var blob = fieldBlob(n);
-    if (isNamedComposer(blob)) return true;
+    if (isNamedComposer(blob) || B.secretish(n)) return true; // ("Search access code" takes a code)
     return !(n.getAttribute('role') === 'searchbox' || /(?<!re)search/.test(blob) || (n.getAttribute('name') || '') === 'q');
   }
 

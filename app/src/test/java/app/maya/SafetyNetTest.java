@@ -318,8 +318,16 @@ public class SafetyNetTest {
                 src.contains("if (!already && !ruleRun() && Guard.listed(svc, \"allow\""));
         String browser = browserSource();
         assertTrue("browser click uses chatAsk", browser.contains("SafetyNet.chatAsk"));
+        assertTrue("the click goes where the button is after the card",
+                browser.contains("lookAgainBrowser(key, ref, bound, t);"));
+        assertTrue("an unclear send asks despite a saved Always",
+                src.contains("contactCard(ch, titleOnScreen(), null, false, unclear)")
+                        && src.contains("if (saveWho != null && !oneShot) {")
+                        && src.contains("SendRules.options(vague || oneShot)"));
+        assertTrue("the phone presses what was judged",
+                src.contains("!samePress(hit, Guard.nodeAt(windows(), x, y))) return SCREEN_CHANGED_TAP;"));
         assertTrue("a web button with no name counts as Send while words wait",
-                browser.contains("boolean unclear = t.optInt(\"unsent\") > 0 && (t.optBoolean(\"nameless\") || ApprovalRules.vagueGo(label));")
+                browser.contains("boolean unclear = t.optInt(\"unsent\") > 0 && (t.optBoolean(\"nameless\") || vague(t));")
                         && browser.contains("boolean sendLike = unclear || Guard.sendsText(label)"));
         assertTrue("its card says may, not that the words are what goes",
                 browser.contains("R.string.maya_nameless_card : R.string.maya_vague_card"));

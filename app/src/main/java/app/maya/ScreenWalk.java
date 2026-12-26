@@ -741,7 +741,10 @@ final class ScreenWalk {
     static boolean namelessPress(N target, N hit) {
         if (hit != null && hit.editable()) return false;
         if (nameless(target)) return hit == null || nameless(hit);
-        return hit != null && hit.clickable() && nameless(hit);
+        // the finger may be on a button's drawing: what gets pressed is the clickable thing around it
+        N press = hit;
+        for (int i = 0; i < 8 && press != null && !press.clickable(); i++) press = press.parent();
+        return press != null && press.clickable() && !press.sameAs(target) && nameless(press);
     }
 
     /**
@@ -781,6 +784,13 @@ final class ScreenWalk {
         }
     }
 
+    /**
+     * How far the look for filled boxes goes. Far beyond the other walks: a box can be anywhere, and a press whose
+     * mark can't be taken is refused every time.
+     */
+    static final int FILLED_VISIT = 10 * ScreenDecision.MAX_VISIT;
+    static final long MARK_BUDGET_NS = 4 * ScreenDecision.READ_BUDGET_NS;
+
     private static List<String> filledBoxes(List<Win> windows, long deadlineNs, int max, boolean forCard) {
         if (windows == null || windows.isEmpty()) return null;
         List<String> out = new ArrayList<>();
@@ -794,7 +804,7 @@ final class ScreenWalk {
             todo.add(win.root);
             web.add(false);
             while (!todo.isEmpty()) {
-                if (++seen > ScreenDecision.MAX_VISIT || System.nanoTime() - deadlineNs > 0) return null;
+                if (++seen > FILLED_VISIT || System.nanoTime() - deadlineNs > 0) return null;
                 N n = todo.remove(todo.size() - 1);
                 boolean inPage = web.remove(web.size() - 1) || webPage(n);
                 if (!n.visible()) continue;
