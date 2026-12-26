@@ -200,6 +200,35 @@ public class OpenRouterModelsTest {
     }
 
     @Test
+    public void paidModelPriceIsReadAsPlainAmountsPerMillion() throws Exception {
+        JSONObject paid = stored(model("deepseek/deepseek-chat",
+                new String[]{"text", "image"}, new String[]{"tools"}, "0.0000001", "0.0000004"));
+        assertFalse(OpenRouterModels.isFree(paid));
+        assertArrayEquals(new String[]{"0.10", "0.40"}, OpenRouterModels.priceAmounts(paid));
+        JSONObject noPrice = new JSONObject().put("id", "paid/unknown").put("free", false);
+        assertNull(OpenRouterModels.priceAmounts(noPrice));
+        JSONObject weird = new JSONObject().put("id", "paid/weird").put("free", false)
+                .put("priceIn", "not a number").put("priceOut", "0.2");
+        assertNull(OpenRouterModels.priceAmounts(weird));
+        JSONObject negative = new JSONObject().put("id", "paid/negative").put("free", false)
+                .put("priceIn", -1).put("priceOut", 0.2);
+        assertNull(OpenRouterModels.priceAmounts(negative));
+        org.json.JSONArray parsed = Relay.parseModels("{\"data\":[{"
+                + "\"id\":\"deepseek/deepseek-chat\",\"pricing\":{\"prompt\":\"0.0000001\",\"completion\":\"0.0000004\"}"
+                + "}]}", false);
+        assertArrayEquals(new String[]{"0.10", "0.40"},
+                OpenRouterModels.priceAmounts(parsed.getJSONObject(0)));
+        // A positive price that would round to 0.00 shows more decimals, never "$0.00".
+        assertEquals("0.004", OpenRouterModels.priceAmount(0.004));
+        assertEquals("0.0005", OpenRouterModels.priceAmount(0.0005));
+        assertNotEquals("0.00", OpenRouterModels.priceAmount(0.00000001));
+        assertEquals("0.00", OpenRouterModels.priceAmount(0));
+        org.json.JSONObject tiny = stored(model("paid/tiny",
+                new String[]{"text"}, new String[]{"tools"}, "0.000000004", "0.000000003"));
+        assertArrayEquals(new String[]{"0.004", "0.003"}, OpenRouterModels.priceAmounts(tiny));
+    }
+
+    @Test
     public void freeIsKnownByPriceOrSuffix() throws Exception {
         assertTrue(OpenRouterModels.isFreeModel("x:free", null));
         assertTrue(OpenRouterModels.isFreeModel("paid/with-free-price", new JSONObject().put("free", true)));

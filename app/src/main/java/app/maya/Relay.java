@@ -476,6 +476,7 @@ final class Relay {
             }
         }
         int code = con.getResponseCode();
+        if (code >= 200 && code < 300 && Connections.isOpenRouter(p)) Connections.answered(c, p.id);
         // a service at its limit: Auto (issue #32) moves the chat on if the run then fails, until the time it gave
         // (any other answer after it means the agent's retry got through: only a run whose last answer was 429 counts)
         // (402: out of credits, as OpenRouter says it; no time given)

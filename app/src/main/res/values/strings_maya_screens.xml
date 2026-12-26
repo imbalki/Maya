@@ -211,6 +211,8 @@
     <string name="maya_model_cannot_see_pictures">This model can\'t see pictures, so Maya couldn\'t use it. Pick a model that can see pictures.</string>
     <string name="maya_model_choose_other">Choose another model</string>
     <string name="maya_model_provider_failed">This free model didn\'t answer. Try again, or choose another free model.</string>
+    <string name="maya_tool_no_question_needed">No question needed: %1$s</string>
+    <string name="maya_model_price">About $%1$s to read and $%2$s to write 1 million tokens (roughly 750,000 words)</string>
 
     <!-- Maya stays open unless the person chooses to minimise it or the task opens another app -->
     <string name="maya_stay_open_refused">Not pressed: Maya is open for the user. Stay in Maya unless the task needs another app; to open that app call open_app instead of pressing home or recents.</string>

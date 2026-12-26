@@ -336,8 +336,9 @@ public class ConnectionActivity extends Screen implements Connections.Listener, 
             String model = Connections.chatModel(p, agent);
             org.json.JSONObject mi = p.modelInfo(model);
             String name = mi == null || mi.optString("name").isEmpty() ? model : mi.optString("name");
+            String price = model.isEmpty() ? "" : Models.priceLine(Providers.ref(p, model));
             addToGroup(this, m, valueRow(getString(R.string.conn_for_chats), name.isEmpty() ? getString(R.string.models_default)
-                    : name, v -> pickModel(p, agent)), 16);
+                    : name, price, v -> pickModel(p, agent)), 16);
         }
         addToGroup(this, m, valueRow(getString(R.string.conn_shown), getString(R.string.conn_shown_count, p.offered().length(),
                 p.models.length()), v -> ServiceEditor.chooseModels(this, p, this::render)), 16);
@@ -410,6 +411,10 @@ public class ConnectionActivity extends Screen implements Connections.Listener, 
     }
 
     private LinearLayout valueRow(String title, String value, View.OnClickListener l) {
+        return valueRow(title, value, "", l);
+    }
+
+    private LinearLayout valueRow(String title, String value, String sub, View.OnClickListener l) {
         LinearLayout r = row(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPaddingRelative(dp(this, 16), dp(this, 12), dp(this, 10), dp(this, 12));
@@ -418,6 +423,12 @@ public class ConnectionActivity extends Screen implements Connections.Listener, 
         LinearLayout t = column(this);
         t.addView(text(this, title, 13, MUTED));
         t.addView(single(title(this, value, 15)));
+        if (sub != null && !sub.isEmpty()) {
+            TextView st = monoText(this, sub, 12, MUTED);
+            st.setSingleLine(false);
+            t.addView(st, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
         r.addView(t, weight1());
         r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
         r.setOnClickListener(l);

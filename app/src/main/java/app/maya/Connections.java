@@ -91,9 +91,23 @@ final class Connections {
 
     /** The model didn't answer at all when last checked. */
     static boolean failed(Context c, String id) {
-        JSONObject j = lastCheck(c, id);
-        JSONObject a = j == null ? null : j.optJSONObject("answers");
+        return hasFailedAnswer(lastCheck(c, id));
+    }
+
+    static boolean hasFailedAnswer(JSONObject check) {
+        JSONObject a = check == null ? null : check.optJSONObject("answers");
         return a != null && !a.optBoolean("ok");
+    }
+
+    /**
+     * A model on this service answered a real request: clear an old failed check from another model, so "Didn't
+     * answer" doesn't stay on the connection.
+     */
+    static void answered(Context c, String id) {
+        if (c == null || id == null) return;
+        if (!hasFailedAnswer(lastCheck(c, id))) return;
+        sp(c).edit().remove("check_" + id).apply();
+        changed();
     }
 
     static boolean isOpenRouter(Providers.P p) {
