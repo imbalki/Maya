@@ -26,10 +26,18 @@ final class UnreadTries {
     private UnreadTries() {
     }
 
-    /** What failed: the kind of gesture on this label, or without one on about this spot. */
+    /** What failed: the kind of gesture, on what label (if any), and about where. */
     static String step(String kind, String label, int x, int y) {
-        return label == null || label.trim().isEmpty() ? kind + " @" + Math.round(x / 120f) + "," + Math.round(y / 120f)
-                : kind + " " + label.trim();
+        return kind + " " + (label == null ? "" : label.trim()) + " @" + spot(x, y);
+    }
+
+    /** The kind of a stroke: with about where it ends, so that one up and one down from the same spot are two. */
+    static String stroke(String kind, int x2, int y2) {
+        return kind + " to " + spot(x2, y2);
+    }
+
+    private static String spot(int x, int y) {
+        return Math.round(x / 120f) + "," + Math.round(y / 120f);
     }
 
     /** True: ask the person now. False: the agent looks again first. */

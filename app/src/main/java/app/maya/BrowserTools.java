@@ -294,7 +294,7 @@ final class BrowserTools {
                     : svc.getString(R.string.browser_card_tap, name, host);
             String blocked = approve("Tap \u201c" + name + "\u201d", card,
                     draft, kept == null && Guard.sendsText(name), kept != null,
-                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept), "tap " + (label.isEmpty() ? "#" + ref : label),
+                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept), "tap " + label + " #" + ref,
                     t.optBoolean("secret") || ScreenDecision.secretField(ScreenDecision.control(label + " " + t.optString("title"),
                             t.optString("ids", ""), "button", false, false, false)));
             if (blocked != null) return blocked;

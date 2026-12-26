@@ -268,28 +268,135 @@ public class SteadyReadingTest {
     }
 
     @Test
-    public void aStepIsItsGestureAndItsLabelOrPlace() {
-        String tap = UnreadTries.step("tap", "Next", 10, 10);
-        assertEquals("a label, wherever it is", tap, UnreadTries.step("tap", " Next ", 900, 900));
-        assertFalse(tap.equals(UnreadTries.step("swipe", "Next", 10, 10)));
+    public void aStepIsItsGestureItsLabelAndItsPlace() {
+        String tap = UnreadTries.step("tap", "Next", 600, 1200);
+        assertEquals("about the same spot", tap, UnreadTries.step("tap", " Next ", 610, 1190));
+        assertFalse("another one that reads the same", tap.equals(UnreadTries.step("tap", "Next", 600, 2000)));
+        assertFalse(tap.equals(UnreadTries.step("long press", "Next", 600, 1200)));
         String spot = UnreadTries.step("tap", null, 600, 1200);
-        assertEquals("about the same spot", spot, UnreadTries.step("tap", "", 610, 1190));
+        assertEquals(spot, UnreadTries.step("tap", "", 610, 1190));
         assertFalse(spot.equals(UnreadTries.step("tap", "", 600, 2000)));
-        assertFalse(spot.equals(UnreadTries.step("scroll", "", 600, 1200)));
+        assertFalse(spot.equals(tap));
     }
 
     @Test
-    public void allLongerReadsOfAStepTakeTwoSecondsTogether() {
+    public void swipesTheOtherWayAreAnotherStep() throws Exception {
+        String up = UnreadTries.stroke("swipe", 540, 600), down = UnreadTries.stroke("swipe", 540, 1800), left = UnreadTries.stroke("swipe", 60, 1200);
+        UnreadTries.forget("c3");
+        assertFalse(UnreadTries.askPerson("c3", APP, UnreadTries.step(up, null, 540, 1200), 1000));
+        assertFalse("the other way", UnreadTries.askPerson("c3", APP, UnreadTries.step(down, null, 540, 1200), 1100));
+        assertFalse("sideways", UnreadTries.askPerson("c3", APP, UnreadTries.step(left, null, 540, 1200), 1200));
+        assertTrue("the same again", UnreadTries.askPerson("c3", APP, UnreadTries.step(up, null, 545, 1195), 1300));
+        UnreadTries.forget("c3");
+        assertFalse(up.equals(UnreadTries.stroke("scroll", 540, 600)));
+        String tools = source("Tools.java");
+        assertTrue(tools.contains("UnreadTries.stroke(\"scroll\", xy[2], xy[3])") && tools.contains("UnreadTries.stroke(\"swipe\", x2, y2)"));
+        assertTrue(source("BrowserTools.java").contains("\"tap \" + label + \" #\" + ref"));
+    }
+
+    @Test
+    public void theLastLookGetsAsMuchTimeAsTheReadsBeforeIt() throws Exception {
+        assertEquals(3_000_000_000L, ScreenWalk.Step.LONGER_NS);
+        assertEquals("the first read, and all the main thread ever takes", 80_000_000L, ScreenDecision.WALK_BUDGET_NS);
         ScreenWalk.Step step = new ScreenWalk.Step("tap");
-        long all = 0;
-        int reads = 0;
-        for (long next; (next = step.next()) > 0; reads++) {
-            all += next;
+        long before = step.settle(), first = 0;
+        assertTrue(before > 0);
+        step.spent(before);
+        assertTrue("a longer read still fits after the wait", step.next() >= ScreenWalk.SECOND_READ_NS);
+        for (long next; (next = step.next()) > 0; ) {
+            first = Math.max(first, next);
+            before += next;
             step.spent(next);
         }
-        assertTrue(all + " in " + reads, all <= ScreenWalk.Step.LONGER_NS && reads >= 2);
-        assertEquals(2_000_000_000L, ScreenWalk.Step.LONGER_NS);
-        assertEquals("the first read, and all the main thread ever takes", 80_000_000L, ScreenDecision.WALK_BUDGET_NS);
+        step.lastLook();
+        long last = step.next();
+        assertTrue(last >= first && last >= before);
+        assertTrue(before + last <= ScreenWalk.Step.LONGER_NS);
+        step.spent(last);
+        assertEquals(0, step.next());
+
+        step = new ScreenWalk.Step("tap"); // (a page that takes 1.35 s, twice)
+        assertTrue(step.next() >= 1_350_000_000L);
+        step.spent(1_350_000_000L);
+        step.lastLook();
+        assertTrue(step.next() >= 1_350_000_000L);
+        String look = part(source("Tools.java"), "private String lookAgainBeforePress(", "private String tap(");
+        assertTrue(look.indexOf("STEP.get().lastLook();") > 0 && look.indexOf("STEP.get().lastLook();") < look.indexOf("boundOf("));
+    }
+
+    @Test
+    public void aSlowPageIsNotAChangedPageForTheBrowsersOwnButton() {
+        ScreenDecision.Bound first = home("Roses", false, "Roses like sun");
+        assertNull(changed(first, home("Roses", false, "Roses like sun")));
+        assertNull("only the time was over", changed(first, home("Roses", true, "Roses like")));
+        ScreenDecision.Bound now = home("Roses", true, "Roses like");
+        now.outOfTime = false;
+        assertNotNull("unread for another reason", changed(first, now));
+        assertNotNull("another page", changed(first, home("Tulips", true, "Tulips like")));
+        now = home("Roses", true, "Roses like");
+        now.ownButtonOn = null;
+        assertNotNull("not the browser's own button", changed(first, now));
+        first.ownButtonOn = null;
+        assertNotNull(changed(first, now));
+        first = home("Roses", false, "Roses like sun");
+        for (String sign : new String[]{"Total \u20b9 240", "Pay with card number", "Delete your account permanently"}) {
+            assertNotNull(sign, changed(first, home("Roses", true, sign)));
+            assertNotNull("seen before: " + sign, changed(home("Roses", false, sign), home("Roses", true, "Roses like")));
+        }
+        ScreenDecision.Bound other = bound("Back", "Roses", true, "Roses like");
+        assertNotNull("another button", changed(first, other));
+    }
+
+    @Test
+    public void aRunningReadSaysWhyItEnded() {
+        long now = System.nanoTime();
+        ScreenWalk.Win page = page(row("Colours", 600));
+        ScreenWalk.Walk w = ScreenWalk.collectRetrying(() -> Collections.singletonList(page), null, W, H, now - 2, now - 2, null);
+        assertTrue(w.partMissing && ScreenWalk.outOfTime(w));
+        assertFalse("read to the end", ScreenWalk.outOfTime(walk(null, page)));
+        assertFalse("a window gave nothing", ScreenWalk.outOfTime(walk(null, page, rootless(3, 0, 300, W, H, true))));
+    }
+
+    @Test
+    public void aNumberThatGoesOnChangingDoesNotRefuseTheRow() {
+        for (String[] s : new String[][]{{"45%", "46%"}, {"Downloading 9 of 120 MB", "Downloading 10 of 120 MB"}, {"0:59", "1:00"},
+                {"4 min left", "3 min left"}}) {
+            assertTrue(s[0], pressedAfter(s[0], s[1]));
+        }
+        for (String[] s : new String[][]{{"45%", "Paused"}, {"45%", "45% failed"}, {"4 min left", "4 min late"},
+                {"\u20b9 240", "\u20b9 260"}, {"Rs. 240", "Rs. 260"}, {"240 INR", "260 INR"}, {"$5", "$6"}, {"Total 240", "Total 260"},
+                {"1,299", "1,399"}, {"12.50", "13.50"}, {"5", "\u20b9 5"}, {"00000 00001", "00000 00002"}}) {
+            assertFalse(s[0], pressedAfter(s[0], s[1]));
+        }
+    }
+
+    /** A row with a title and this under it, which then reads otherwise: is it still pressed? */
+    private static boolean pressedAfter(String was, String now) {
+        ScreenWalk.Tree row = clickable(0, 2000, W, 2140);
+        row.add(ScreenWalk.Tree.text("Garden film", 40, 2010, 700, 2060), ScreenWalk.Tree.text(was, 40, 2070, 700, 2130));
+        ScreenWalk.NodePress press = ScreenWalk.NodePress.of(row, false);
+        row.kids.set(1, ScreenWalk.Tree.text(now, 40, 2070, 700, 2130));
+        boolean pressed = press.press();
+        assertEquals(pressed ? 1 : 0, row.state[ScreenWalk.Tree.CLICKS]);
+        return pressed;
+    }
+
+    private static String changed(ScreenDecision.Bound judged, ScreenDecision.Bound now) {
+        return ScreenDecision.refuseIfChanged(judged, now, "changed");
+    }
+
+    private static ScreenDecision.Bound home(String title, boolean slow, String words) {
+        return bound("Home", title, slow, words);
+    }
+
+    private static ScreenDecision.Bound bound(String button, String title, boolean slow, String words) {
+        ScreenDecision.Control c = button(button);
+        ScreenDecision.Screen s = ScreenDecision.gather(title, Collections.singletonList(
+                new ScreenDecision.Snippet(words, 1, ScreenDecision.BAND_AROUND)), null, null, false, false, false, c, slow, -1L, true, false, CHROME);
+        ScreenDecision.Bound b = ScreenDecision.boundWithText(c, s, ScreenDecision.buttonKey(CHROME, button), CHROME, "", "", title, false, true);
+        b.ownButtonOn = title + "\ngarden.example";
+        b.outOfTime = slow;
+        return b;
     }
 
     // ---------------------------------------------------------------- what must still ask
