@@ -419,7 +419,7 @@ final class CodexLive {
         app.registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         notifyLive();
         main.postDelayed(watchdog, 250);
-        ChatHub.get(app).note(s, Bubble.Kind.STEP, app.getString(R.string.live_started, s.brainName()));
+        ChatHub.get(app).note(s, Bubble.Kind.NOTE, app.getString(R.string.live_started, s.brainName()));
         status();
         return null;
     }
@@ -500,7 +500,7 @@ final class CodexLive {
         try {
             if (hub.sessions.find(s.id) != null) {
                 if (!left.isEmpty()) hub.note(s, Bubble.Kind.USER, left);
-                hub.note(s, Bubble.Kind.STEP, why == null ? app.getString(R.string.live_ended) : app.getString(R.string.live_ended_why, why));
+                hub.note(s, Bubble.Kind.NOTE, why == null ? app.getString(R.string.live_ended) : app.getString(R.string.live_ended_why, why));
             }
         } catch (Exception e) {
             log("end: note " + e.getClass().getSimpleName());
@@ -796,9 +796,9 @@ final class CodexLive {
         ChatHub.get(app).changed();
     }
 
-    /** A plain message about the call itself, in its chat. */
+    /** A plain message about the call itself, in its chat (a note, never a work step or card). */
     static void tellInChat(String text) {
-        if (ses != null) ChatHub.get(app).note(ses, Bubble.Kind.STEP, text);
+        if (ses != null) ChatHub.get(app).note(ses, Bubble.Kind.NOTE, text);
     }
 
     /** The live bar was tapped: with the phone's voice, that interrupts it (ChatGPT's is talked over). */

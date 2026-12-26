@@ -316,6 +316,7 @@ final class Bubble implements ChatHub.Listener {
         collapsed.addView(bubbleFrame);
 
         pill = new TextView(svc);
+        pill.setTextDirection(Ui.contentTextDirection(svc)); // (not the anchor's RTL layout: ".1,200 = 25 × 48" bug)
         pill.setTextColor(Ui.TEXT);
         pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         pill.setTypeface(Ui.sans(svc, 500));

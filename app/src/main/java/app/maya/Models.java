@@ -529,7 +529,7 @@ final class Models {
     static String detail(String backend, String id, String defaultHint) {
         String line = detailLine(backend, id, defaultHint);
         String tags = marks(id);
-        String price = priceLine(id);
+        String price = priceLineFor(backend, id);
         if (!tags.isEmpty()) line += " · " + tags;
         if (!price.isEmpty()) line += " · " + price;
         return line;
@@ -561,6 +561,13 @@ final class Models {
                 : R.string.maya_model_no_tools));
         if (m.optBoolean("keepsData")) b.append(" · ").append(MayaApp.str(R.string.maya_model_keeps_data));
         return b.toString();
+    }
+
+    /** Price line for a picker row; the Default row ("") shows the price of the agent's saved OpenRouter default. */
+    static String priceLineFor(String backend, String id) {
+        if (id != null && !id.isEmpty()) return priceLine(id);
+        if (backend == null || backend.isEmpty()) return "";
+        return priceLine(agentDefault(backend));
     }
 
     /** The price line under a service model: Free, its listed price in plain words, or just Paid when unknown. */

@@ -61,6 +61,19 @@ final class Ui {
         return c.getResources().getConfiguration().getLocales().get(0);
     }
 
+    /**
+     * Text direction for content a view may place with its own layout direction (the floating bubble anchors right
+     * or left that way): the first strong letter decides, and text with none (numbers, sums) uses the phone's language
+     * direction. Arabic, Hebrew and Urdu text still runs right to left on every phone.
+     */
+    static int contentTextDirection(boolean rtlLocale) {
+        return rtlLocale ? View.TEXT_DIRECTION_FIRST_STRONG_RTL : View.TEXT_DIRECTION_FIRST_STRONG_LTR;
+    }
+
+    static int contentTextDirection(Context c) {
+        return contentTextDirection(c.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
+    }
+
     /** Geist at a weight (400…700); falls back to the system font. */
     static Typeface sans(Context c, int weight) {
         return font(c, "fonts/Geist.ttf", weight, weight >= 600 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -177,7 +190,7 @@ final class Ui {
         into.addView(single(monoText(c, Models.detailLine(backend, id, defaultHint), 12, MUTED)));
         String marks = Models.marks(id);
         if (!marks.isEmpty()) into.addView(single(monoText(c, marks, 12, MUTED)));
-        String price = Models.priceLine(id);
+        String price = Models.priceLineFor(backend, id);
         if (!price.isEmpty()) {
             TextView p = monoText(c, price, 12, MUTED);
             p.setSingleLine(false); // the full price sentence wraps on a narrow phone instead of being cut off
