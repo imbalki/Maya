@@ -2637,9 +2637,8 @@ final class Tools {
             now = Guard.nodeAt(windows(), x, y);
             if (now != null && Guard.offLimits(svc, now)) now = hit;
             if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
-            // two buttons with no name read the same: after a card it must be the very one
-            if ((CARD_SHOWN.get() || WAITED.get()) && hit != null && Guard.buttonLabel(hit) == null
-                    && !samePress(hit, now)) return changed;
+            // two buttons can read the same (a guessed "photo"): after a card it must be the very one
+            if ((CARD_SHOWN.get() || WAITED.get()) && hit != null && !samePress(hit, now)) return changed;
         }
         ScreenDecision.Bound fresh = boundOf(now != null ? now : hit, n != null ? hit : null, enter);
         return ScreenDecision.refuseIfChanged(judged, fresh, changed);
@@ -4482,8 +4481,10 @@ final class Tools {
         // 3. a text, a WhatsApp message or a mail to a person: the contact's card.
         // A button with no name, or just "OK", may send something else than its app or id suggests: beside written
         // words, a saved Always doesn't cover it (a saved Never still refuses).
+        // a tap into a box to write in presses nothing, whatever word is written there
+        final boolean writing = (hit != null ? hit : target).isEditable();
         final boolean unclear = !enter && !SafetyNet.mayaApp(pkg)
-                && (namelessMaySend(target, hit) || (ApprovalRules.vagueGo(labels) && wordsWait()));
+                && (namelessMaySend(target, hit) || (!writing && ApprovalRules.vagueGo(labels) && wordsWait()));
         // Every other app (on the chat list or not): Send or Enter that sends beside typed
         // text is a one-shot card with the draft and receiver, no Always.
         SendRules.Channel ch = SendRules.channelOf(pkg);
@@ -4544,7 +4545,7 @@ final class Tools {
         // A button with no name may send or post what is written on the screen, wherever the button is
         boolean nameless = !enter && !SafetyNet.mayaApp(pkg) && namelessMaySend(target, hit);
         // "OK", "Next" or "Submit" doesn't say either that it sends what is written
-        boolean vague = !enter && !nameless && !SafetyNet.mayaApp(pkg) && ApprovalRules.vagueGo(labels) && wordsWait();
+        boolean vague = !enter && !nameless && !writing && !SafetyNet.mayaApp(pkg) && ApprovalRules.vagueGo(labels) && wordsWait();
         if (payOut == ScreenDecision.Outcome.NAV && !nameless && !vague) return null;
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
@@ -4913,9 +4914,11 @@ final class Tools {
 
     private static void addLabels(List<String> out, AccessibilityNodeInfo n) {
         AccessibilityNodeInfo cur = n;
-        for (int i = 0; cur != null && i < 3; i++) { // the node, and up to its button
-            for (CharSequence cs : new CharSequence[]{cur.getText(), cur.getContentDescription()}) {
-                if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) out.add(cs.toString());
+        for (int i = 0; cur != null && i < 8; i++) { // the node, and up to its button
+            if (i < 3 || cur.isClickable()) { // (a button further up names a drawing deep inside it)
+                for (CharSequence cs : new CharSequence[]{cur.getText(), cur.getContentDescription()}) {
+                    if (cs != null && cs.length() > 0 && cs.length() <= 60 && !out.contains(cs.toString())) out.add(cs.toString());
+                }
             }
             if (cur.isClickable()) {
                 for (int c = 0; c < Math.min(cur.getChildCount(), 6); c++) { // an icon button's label child

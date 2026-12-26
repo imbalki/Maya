@@ -446,7 +446,7 @@ final class SafetyNet {
      * typed in it: a post about "my new address" is still a post.
      */
     private static final Pattern CODE_BOX = Pattern.compile(
-            "(?iu)(?<![\\p{L}])(?:code|card\\s*holder|कोड|குறியீடு)(?![\\p{L}\\p{M}])");
+            "(?iu)(?<![\\p{L}])(?:code|card\\s*holder|mm\\s*/\\s*yy(?:yy)?|कोड|குறியீடு)(?![\\p{L}\\p{M}])");
 
     private static final Pattern SEARCH_NAME = Pattern.compile("(?<!re)search"); // a "Research title" isn't one
 

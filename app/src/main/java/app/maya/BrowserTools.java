@@ -1020,6 +1020,7 @@ final class BrowserTools {
 
     /** The button's label, or one of the names seen or heard on it, is just "OK" or "Next". */
     private static boolean vague(JSONObject t) {
+        if (t.has("press") && !t.optBoolean("press")) return false; // (a box to write in, named "Next": nothing goes)
         if (ApprovalRules.vagueGo(t.optString("label", ""))) return true;
         org.json.JSONArray names = t.optJSONArray("names");
         for (int i = 0; names != null && i < names.length(); i++) {

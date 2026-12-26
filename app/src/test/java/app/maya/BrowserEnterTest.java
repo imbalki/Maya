@@ -593,6 +593,15 @@ public class BrowserEnterTest {
         }
         assertFalse(chromeJson("post-picture-search-code.targets").contains("QQ11WW"));
         assertFalse(chromeJson("post-picture-holder.targets").contains("Asha Holder"));
+        for (String name : new String[]{"post-picture-expiry", "post-picture-search-type"}) {
+            String pic = chromeJson(name + ".target.pic");
+            assertEquals(name, "1", BrowserTools.jsonRaw(pic, "unsent").trim());
+            assertEquals(name, "", nz(BrowserTools.jsonString(pic, "unsentText")));
+        }
+        assertEquals("a picture kept from hearing names nothing", "true",
+                BrowserTools.jsonRaw(chromeJson("post-picture-hidden-icon.target.pic"), "nameless").trim());
+        assertEquals("a box named Next is not a button", "false",
+                BrowserTools.jsonRaw(chromeJson("post-picture-hidden-icon.target.box"), "press").trim());
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));

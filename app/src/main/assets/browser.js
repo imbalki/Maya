@@ -162,7 +162,7 @@
   };
 
   // As the phone app's secret boxes: these words about a card or a code are never quoted, though Maya may still type
-  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card\s*holder|card|code|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
+  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card\s*holder|card|code|mm\s*\/\s*yy(?:yy)?|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
   B.secretish = function (el) {
     if (B.sensitive(el)) return true;
     var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
@@ -728,7 +728,7 @@
     var short_ = [label(el)].concat(names).some(function (s) { return s.replace(/[^\p{L}]/gu, '').length <= 24; });
     var words = noName || short_ ? all : [];
     return {
-      nameless: noName, names: names, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
+      nameless: noName, press: isPress(el), names: names, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label')
@@ -870,9 +870,11 @@
 
   // inside the item, is e kept from both sight and hearing?
   function unseen(e, top) {
-    for (var n = e; n && n !== top; n = n.parentElement) {
+    var inside = true; // (a button kept from hearing keeps its pictures' names from it too)
+    for (var n = e; n; n = n.parentElement) {
       if (n.getAttribute('aria-hidden') === 'true') return true;
-      if (n.tagName.toLowerCase() === 'title') continue; // (an SVG's title is never drawn, always heard)
+      if (n === top) inside = false;
+      if (!inside || n.tagName.toLowerCase() === 'title') continue; // (an SVG's title is never drawn, always heard)
       var s = getComputedStyle(n);
       if (s.display === 'none' || s.visibility === 'hidden') return true;
     }
@@ -894,9 +896,12 @@
   function mayHoldAPost(n) {
     if (!shown(n) || !n.getClientRects().length) return false;
     // a button sends the whole form: a subject, a receiver, a number or a code counts too
-    if (n.tagName === 'INPUT' && !/^(|text|email|tel|number|url|password)$/.test((n.type || '').toLowerCase())) return false;
+    var type = n.tagName === 'INPUT' ? (n.type || '').toLowerCase() : '';
+    if (!/^(|text|email|tel|number|url|password|search)$/.test(type)) return false;
+    if (B.secretish(n)) return true; // ("Search access code" takes a code, even as a search box)
+    if (type === 'search') return false;
     var blob = fieldBlob(n);
-    if (isNamedComposer(blob) || B.secretish(n)) return true; // ("Search access code" takes a code)
+    if (isNamedComposer(blob)) return true;
     return !(n.getAttribute('role') === 'searchbox' || /(?<!re)search/.test(blob) || (n.getAttribute('name') || '') === 'q');
   }
 

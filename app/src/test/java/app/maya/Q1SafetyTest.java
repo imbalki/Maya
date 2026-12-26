@@ -372,6 +372,21 @@ public class Q1SafetyTest {
                 System.nanoTime() + 60_000_000_000L).startsWith("1:"));
     }
 
+    /** Review of 5ff155e: a box scrolled away still counts, unquoted; an expiry box is secret. */
+    @Test
+    public void aBoxOutOfSightCountsAndAnExpiryIsNeverQuoted() {
+        for (String hint : new String[]{"MM/YY", "MM / YYYY"}) {
+            assertTrue(hint, SafetyNet.secretBox("", "", hint, "text"));
+        }
+        assertFalse(SafetyNet.secretBox("", "", "MM/DD", "text"));
+        ScreenWalk.Tree away = new ScreenWalk.Tree("see you", "", "Message", "", "text", "android.widget.EditText",
+                40, 2600, 1040, 2800, true, true, false, false, false);
+        List<ScreenWalk.Win> screen = Collections.singletonList(win(ScreenWalk.Tree.group(0, 0, W, H, away), "com.x"));
+        long soon = System.nanoTime() + 60_000_000_000L;
+        assertEquals(Collections.singletonList(""), ScreenWalk.filledBoxes(screen, soon, 2));
+        assertTrue(ScreenWalk.filledMark(screen, soon).startsWith("1:"));
+    }
+
     /** Review of e042d68: a message box about a card asks, and its words are on no card. */
     @Test
     public void wordsInABoxAboutACardAreNeverQuoted() {

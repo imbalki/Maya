@@ -807,7 +807,7 @@ final class ScreenWalk {
                 if (++seen > FILLED_VISIT || System.nanoTime() - deadlineNs > 0) return null;
                 N n = todo.remove(todo.size() - 1);
                 boolean inPage = web.remove(web.size() - 1) || webPage(n);
-                if (!n.visible()) continue;
+                // (a box scrolled out of sight still goes with the button that stays: its words count, unquoted)
                 if (n.editable()) {
                     String t = n.words() == null ? "" : n.words().trim();
                     String hint = n.hint() == null ? "" : n.hint().trim();
@@ -815,7 +815,7 @@ final class ScreenWalk {
                             n.pkg(), inPage)) {
                         // (the mark takes the words as typed: a space counts)
                         out.add(!forCard ? n.words()
-                                : SafetyNet.secretBox(n.desc(), n.viewId(), hint, n.inputType()) ? "" : t);
+                                : !n.visible() || SafetyNet.secretBox(n.desc(), n.viewId(), hint, n.inputType()) ? "" : t);
                         if (out.size() >= max) return out;
                     }
                 }
