@@ -18,17 +18,15 @@ import static org.junit.Assert.assertTrue;
 /** "OK" or "Save" in the phone's own apps that send nothing needs no question; anything else there keeps its answer. */
 public class PlainOkTest {
     private static final String CLOCK = "com.google.android.deskclock", NOTES = "com.samsung.android.app.notes",
-            CONTACTS = "com.google.android.contacts", CALENDAR = "com.google.android.calendar", OTHER = "com.example.garden";
-    private static final String[] KEPT = {CLOCK, NOTES, CONTACTS};
+            CALENDAR = "com.google.android.calendar", OTHER = "com.example.garden";
+    private static final String[] KEPT = {CLOCK, NOTES};
     private static final String[] WORDS = {"OK", "Done", "Save", "Next", "Apply", "Set", "Rename"};
 
     @Test
     public void plainWordsGoInTheseApps() {
         for (String w : WORDS) {
             assertTrue(w, goes(CLOCK, button(w), box("Roses", "Label")));
-            boolean short3 = Arrays.asList("OK", "Done", "Save").contains(w);
-            assertEquals(w, short3, goes(NOTES, button(w), box("Roses", "Title")));
-            assertEquals(w, short3, goes(CONTACTS, button(w), box("Rosa", "First name")));
+            assertEquals(w, Arrays.asList("OK", "Done", "Save").contains(w), goes(NOTES, button(w), box("Roses", "Title")));
         }
         for (String pkg : KEPT) assertTrue(pkg + ": today it would ask", waits(pkg));
         assertTrue("its id is a dialog's", goes(CLOCK, button("OK", "dialog_ok"), box("Roses", "Label")));
@@ -53,7 +51,7 @@ public class PlainOkTest {
 
     /** Where others may see what is saved, or another app gets it: the words wait, and the button still asks. */
     @Test
-    public void calendarsAlbumsFilesAndSettingsStillAsk() {
+    public void calendarsAlbumsFilesSettingsAndContactsStillAsk() {
         for (String pkg : new String[]{CALENDAR, "com.android.calendar", "com.samsung.android.calendar", "com.coloros.calendar", "com.oplus.calendar"}) {
             asks(pkg, "Save", box("Garden day", "Title"));
         }
@@ -67,6 +65,10 @@ public class PlainOkTest {
         for (String pkg : new String[]{"com.android.settings", "com.coloros.settings", "com.oplus.settings"}) {
             asks(pkg, "OK", box("Garden", ""), text("Hotspot name"));
         }
+        for (String pkg : new String[]{"com.google.android.contacts", "com.android.contacts", "com.samsung.android.app.contacts"}) {
+            asks(pkg, "OK", box("Garden club", "Label name"), text("Create label"));
+            asks(pkg, "Save", box("Rosa", "First name"), text("Create contact"));
+        }
     }
 
     private static void asks(String pkg, String word, ScreenWalk.Tree box, ScreenWalk.Tree... more) {
@@ -78,7 +80,8 @@ public class PlainOkTest {
         assertTrue(pkg, ScreenWalk.unsentWords(Arrays.asList(win(pkg, 1, box)), System.nanoTime() + 5_000_000_000L));
         List<String> label = Collections.singletonList(word);
         assertTrue(pkg + " " + word, word.equals("Save") || ApprovalRules.vagueGo(label));
-        assertEquals(pkg + " beside its box", ApprovalRules.Kind.SEND,
+        // (com.android.contacts counts as a dialer: there the box beside a button never mattered, only the vague word)
+        assertEquals(pkg + " beside its box", SendRules.dialer(pkg) ? ApprovalRules.Kind.OTHER : ApprovalRules.Kind.SEND,
                 ApprovalRules.classifyUnclassified(false, pkg, false, null, label, "", false, true, false, false, false, false));
     }
 
@@ -105,15 +108,6 @@ public class PlainOkTest {
     public void aSharedNoteStillAsks() {
         for (String s : new String[]{"Collaborators", "Person or email to share with", "Shared notebook", "Sharing", "Invite"}) {
             for (String w : new String[]{"OK", "Done", "Save"}) assertFalse(s, goes(NOTES, button(w), box("Roses", ""), text(s)));
-        }
-    }
-
-    @Test
-    public void contactsOnlyWhileEditing() {
-        assertFalse("no box", goes(CONTACTS, button("OK")));
-        assertFalse("a search", goes(CONTACTS, button("Done"), box("Rosa", "Search contacts")));
-        for (String s : new String[]{"Call", "Video call", "Message", "Text Rosa"}) {
-            assertFalse(s, goes(CONTACTS, button("Done"), box("Rosa", "First name"), button(s)));
         }
     }
 
