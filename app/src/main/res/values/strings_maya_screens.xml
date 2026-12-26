@@ -144,4 +144,23 @@
     <string name="maya_update_size">Downloads about %1$s once. Use Wi-Fi if you can.</string>
     <string name="maya_update_size_unknown">Maya can\'t tell the download size before it starts. Use Wi-Fi if you can.</string>
     <string name="maya_update_progress">Downloading… %1$s of %2$s</string>
+
+    <!-- Free limit reached: add an account or use a local model -->
+    <string name="maya_free_limit_used_up">The free limit is used up. No other free model can take over right now.</string>
+    <string name="maya_free_limit_resets">It resets in about %1$s.</string>
+    <string name="maya_free_limit_reset_unknown">Maya doesn\'t know when it resets.</string>
+    <string name="maya_free_limit_add_account">Add OpenRouter or another account</string>
+    <string name="maya_free_limit_local_heading">Or use a model on this phone:</string>
+    <string name="maya_free_limit_use_local">Use %1$s on this phone</string>
+    <string name="maya_free_limit_checking_local">Looking for models on this phone…</string>
+    <string name="maya_free_limit_local_gone">That model isn\'t on this phone any more.</string>
+
+    <!-- Add a connection: local models found on this phone -->
+    <string name="maya_conn_local_title">On this phone</string>
+    <string name="maya_conn_local_checking">Looking for models on this phone…</string>
+    <string name="maya_conn_local_onphone_sub">Downloaded on this phone</string>
+    <string name="maya_conn_local_server">%1$s on this phone</string>
+    <string name="maya_conn_local_server_sub">Answers here: %1$s</string>
+    <string name="maya_conn_local_use_for_new">Use %1$s for new chats</string>
+    <string name="maya_conn_local_use_done">New chats use %1$s.</string>
 </resources>

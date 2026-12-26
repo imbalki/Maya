@@ -4820,6 +4820,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 break;
             }
             case NOTE: { // something that changed in the chat itself (its agent), not a step of a run
+                if (m != null && m.freeLimit) {
+                    v = FreeLimitCard.build(this, hub, ses, text);
+                    p.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                    break;
+                }
                 TextView tv = text(this, text, 12, MUTED);
                 tv.setGravity(Gravity.CENTER);
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;

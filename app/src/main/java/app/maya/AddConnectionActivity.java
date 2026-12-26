@@ -13,6 +13,7 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -117,6 +118,9 @@ public class AddConnectionActivity extends Screen implements Account.Listener, C
         Account.addListener(this);
         Connections.addListener(this);
         render();
+        LocalModels.discoverAsync(this, () -> {
+            if (!isFinishing() && !isDestroyed()) render();
+        });
     }
 
     @Override
@@ -257,7 +261,55 @@ public class AddConnectionActivity extends Screen implements Account.Listener, C
                 else keys(gemini[0]);
             });
         }
+        localOffers();
         foot(getString(R.string.conn_free_checked));
+    }
+
+    /** Local models found on this phone: downloaded on-phone models and servers answering on localhost. */
+    private void localOffers() {
+        List<OnPhone.Model> phones = OnPhone.downloaded(this);
+        List<LocalModels.Server> servers = LocalModels.cachedServers();
+        if (phones.isEmpty() && servers.isEmpty()) {
+            if (LocalModels.isDiscovering()) {
+                TextView t = text(this, getString(R.string.maya_conn_local_checking), 13, MUTED);
+                t.setPaddingRelative(dp(this, 4), 0, dp(this, 4), 0);
+                body.addView(t, gap(14));
+            }
+            return;
+        }
+        LinearLayout g = section(getString(R.string.maya_conn_local_title));
+        for (final OnPhone.Model m : phones) {
+            serviceRow(g, m.name, getString(R.string.maya_conn_local_onphone_sub),
+                    getString(R.string.agents_runs_in_lite, Account.nameOf("opencode")), null, v -> useLocalOnPhone(m));
+        }
+        for (final LocalModels.Server s : servers) {
+            final Providers.P saved = LocalModels.savedServer(this, s);
+            String name = getString(R.string.maya_conn_local_server, s.preset);
+            String what = getString(R.string.maya_conn_local_server_sub, LocalModels.modelSummary(s.models, 3));
+            serviceRow(g, name, what, getString(R.string.agents_can_run_in, Account.nameOf("opencode")), saved, v -> {
+                if (saved != null) open(saved);
+                else keys(s.preset);
+            });
+        }
+    }
+
+    /** Taps a downloaded on-phone model in Add a connection: makes it OpenCode's model for new chats. */
+    private void useLocalOnPhone(OnPhone.Model m) {
+        OnPhone.sync(this);
+        Providers.P p = Providers.find(OnPhone.ID);
+        if (p == null) {
+            Toast.makeText(this, getString(R.string.maya_free_limit_local_gone), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (p.off) Providers.setOff(this, p, false);
+        Prefs.setAgentDefault(this, "opencode", Providers.ref(p, m.id));
+        Prefs.setBackend(this, "opencode");
+        ChatHub.get(this).changed();
+        if (!SetupState.installed(this, "opencode")) {
+            startActivity(new Intent(this, SignInActivity.class).putExtra("agent", "opencode"));
+            return;
+        }
+        Toast.makeText(this, getString(R.string.maya_conn_local_use_done, m.name), Toast.LENGTH_SHORT).show();
     }
 
     /** An account the user already pays for: sign in with it, in the agent that runs on it. */

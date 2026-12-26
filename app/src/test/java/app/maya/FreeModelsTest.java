@@ -351,15 +351,35 @@ public class FreeModelsTest {
         assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, busyDone.action);
         assertNull(busyDone.nextModel);
 
-        // Used up: marks limited and offers Try later / Use my own account.
+        // Used up: marks limited and tries another approved free model that can take over.
         FreeModels.FailureDecision usedUp = FreeModels.decideAfterFailure(
                 false, false, "Free usage limit reached.", first, Collections.singleton(first), 0,
                 Collections.<String>emptySet(), Collections.<String, Long>emptyMap(),
                 live, ids, 1000L, false);
         assertEquals(FreeModels.FailureKind.USED_UP, usedUp.kind);
-        assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, usedUp.action);
+        assertEquals(FreeModels.FailureAction.SWITCH_FREE, usedUp.action);
+        assertEquals(second, usedUp.nextModel);
         assertTrue(usedUp.markLimited);
-        assertNull(usedUp.nextModel);
+        assertEquals(0L, usedUp.resetAt);
+
+        // Used up on the last approved model: offers Try later / Add a connection with the reset time if known.
+        FreeModels.FailureDecision usedUpLast = FreeModels.decideAfterFailure(
+                false, false, "Free usage limit reached. Resets in 3h", second, bothTried, 1,
+                Collections.<String>emptySet(), Collections.<String, Long>emptyMap(),
+                live, ids, 1000L, false);
+        assertEquals(FreeModels.FailureKind.USED_UP, usedUpLast.kind);
+        assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, usedUpLast.action);
+        assertTrue(usedUpLast.markLimited);
+        assertNull(usedUpLast.nextModel);
+        assertEquals(1000L + 3 * Limits.HOUR, usedUpLast.resetAt);
+
+        // Used up with no time given: resetAt stays 0 (unknown, never guessed).
+        FreeModels.FailureDecision usedUpNoTime = FreeModels.decideAfterFailure(
+                false, false, "Free usage limit reached.", second, bothTried, 1,
+                Collections.<String>emptySet(), Collections.<String, Long>emptyMap(),
+                live, ids, 1000L, false);
+        assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, usedUpNoTime.action);
+        assertEquals(0L, usedUpNoTime.resetAt);
 
         // Gone: moves to another approved free model.
         FreeModels.FailureDecision gone = FreeModels.decideAfterFailure(

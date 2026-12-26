@@ -36,6 +36,8 @@ final class Sessions {
         boolean scheduled;
         /** A notification rule's run (see Triggers): its line holds someone else's message (lite history leaves it out). */
         boolean rule;
+        /** A free-limit notice card: says the free limit is used up, with Add a connection and local model buttons. Saved. */
+        boolean freeLimit;
         /**
          * An error that ended the agent's run (its engine's, or Maya giving up on it): what the agent said just before
          * it narrated a step it never got to, not an answer (a lite chat's history leaves it out). Saved.
@@ -822,6 +824,7 @@ final class Sessions {
             if (!m.linux.isEmpty()) mo.put("lx", new JSONArray(m.linux));
             if (m.scheduled) mo.put("s", true);
             if (m.rule) mo.put("r", true);
+            if (m.freeLimit) mo.put("fl", true);
             if (m.cut) mo.put("ct", true);
             if (m.edited) mo.put("e", true);
             if (m.notDone) mo.put("nd", true);
@@ -1020,6 +1023,7 @@ final class Sessions {
             if (lx != null) for (int k = 0; k < lx.length(); k++) msg.linux.add(lx.getString(k));
             msg.scheduled = m.optBoolean("s");
             msg.rule = m.optBoolean("r");
+            msg.freeLimit = m.optBoolean("fl");
             msg.cut = m.optBoolean("ct");
             msg.edited = m.optBoolean("e");
             msg.notDone = m.optBoolean("nd");

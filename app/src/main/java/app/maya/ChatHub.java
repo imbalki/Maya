@@ -964,6 +964,10 @@ final class ChatHub {
                 return queueThroughSendGate(ses, text, files, prompt, scheduled, rule);
             }
             autoRestore(ses, before);
+            if (!ocSel.isUserChoice && ocSel.stopKind == FreeModels.StopKind.ALL_USED_UP) {
+                addFreeLimitCard(ses, freeLimitText(FreeModels.freeLimitResetAt(app), System.currentTimeMillis()));
+                changed();
+            }
             return ocSel.reason;
         }
         String runModel = ocSel != null ? ocSel.model : model(app, ses);
@@ -1582,7 +1586,8 @@ final class ChatHub {
                 : back == null ? app.getString(R.string.auto_note_all_out_hourly)
                 : app.getString(o.hourly ? R.string.auto_note_all_out_mixed : R.string.auto_note_all_out, o.back.name,
                 Auto.about(back.until - now));
-        add(ses, Bubble.Kind.NOTE, note);
+        if (o.busy) add(ses, Bubble.Kind.NOTE, note);
+        else addFreeLimitCard(ses, freeLimitText(back != null && back.timed ? back.until : 0L, now));
         // nobody looking (as at a run's end): the wait is told, or the task looked like it was still going or done
         if ((ses.awake || Triggers.locked(app) || !viewing.contains(ses)) && ses.parent.isEmpty()) KeepAwake.notifyWaiting(app, ses, note);
         ses.autoTried.clear(); // (a new round when it wakes: each route once again)
@@ -3508,8 +3513,14 @@ final class ChatHub {
                 return false;
             case SHOW_NO_INTERNET:
             case ASK_DATA_RETENTION:
-            case OFFER_LATER_OR_ACCOUNT:
                 add(ses, Bubble.Kind.NOTE, d.message);
+                return false;
+            case OFFER_LATER_OR_ACCOUNT:
+                if (d.kind == FreeModels.FailureKind.USED_UP) {
+                    addFreeLimitCard(ses, freeLimitText(d.resetAt, System.currentTimeMillis()));
+                } else {
+                    add(ses, Bubble.Kind.NOTE, d.message);
+                }
                 return false;
             case SWITCH_FREE: {
                 if (d.nextModel == null || d.nextModel.isEmpty()) return false;
@@ -3604,7 +3615,12 @@ final class ChatHub {
                 return;
             }
             heardNow.clear();
-            add(ses, Bubble.Kind.ERROR, noteSel.reason);
+            if (!noteSel.isUserChoice && noteSel.stopKind == FreeModels.StopKind.ALL_USED_UP) {
+                addFreeLimitCard(ses, freeLimitText(FreeModels.freeLimitResetAt(app), System.currentTimeMillis()));
+                changed();
+            } else {
+                add(ses, Bubble.Kind.ERROR, noteSel.reason);
+            }
             return;
         }
         String noteModel = noteSel != null ? noteSel.model : model(app, ses);
@@ -4321,6 +4337,27 @@ final class ChatHub {
             x.on(w);
             return;
         }
+    }
+
+    /** Text for the free-limit card: clear that the free limit is used up, with when it resets if known. */
+    private String freeLimitText(long resetAt, long now) {
+        String s = app.getString(R.string.maya_free_limit_used_up);
+        s += " " + (resetAt > now
+                ? app.getString(R.string.maya_free_limit_resets, Auto.about(resetAt - now))
+                : app.getString(R.string.maya_free_limit_reset_unknown));
+        return s;
+    }
+
+    /** A note in the chat with the Add a connection button and any local model buttons (FreeLimitCard). */
+    private void addFreeLimitCard(Sessions.Session ses, String text) {
+        if (!ses.messages.isEmpty()) {
+            Sessions.Msg last = ses.messages.get(ses.messages.size() - 1);
+            if (last.freeLimit && text.equals(last.text)) return;
+        }
+        Sessions.Msg m = new Sessions.Msg(Bubble.Kind.NOTE, text);
+        m.freeLimit = true;
+        sessions.add(ses, m);
+        for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
     }
 
     private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files) {

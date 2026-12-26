@@ -118,8 +118,10 @@ final class Limits {
                 // 2.3: "Free usage limit reached. Connect a provider or subscribe to OpenCode Go…" (its free models),
                 // "OpenCode Go <window> usage limit reached…", "Workspace usage limit reached…", "You've reached the
                 // spend limit for this model…"; before 2.3 the free models' "free tier" refusal. None gives a time
-                return low.contains("free usage limit") || low.contains("usage limit reached") || low.contains("spend limit")
-                        || low.contains("free tier") ? new Limit(0, false) : null;
+                if (!(low.contains("free usage limit") || low.contains("usage limit reached") || low.contains("spend limit")
+                        || low.contains("free tier"))) return null;
+                long resetIn = resetsIn(text);
+                return resetIn > 0 ? new Limit(now + resetIn, true) : new Limit(0, false);
             case "copilot":
                 // Copilot Free: "You've used all your Copilot Free chat requests for the month. Upgrade your plan…"
                 // (back on the 1st of the month, UTC, as GitHub's quota_reset_date says); "quota exceeded:" and "quota

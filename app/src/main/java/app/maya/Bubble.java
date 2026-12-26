@@ -4619,6 +4619,11 @@ final class Bubble implements ChatHub.Listener {
                 break;
             }
             case NOTE: { // something that changed in the chat itself (its agent), not a step of a run
+                if (m != null && m.freeLimit) {
+                    v = FreeLimitCard.build(svc, hub, renderedFor, text);
+                    p.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                    break;
+                }
                 TextView tv = Ui.text(svc, text, 12, Ui.MUTED);
                 tv.setGravity(Gravity.CENTER);
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;

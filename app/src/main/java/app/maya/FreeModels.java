@@ -236,10 +236,18 @@ final class FreeModels {
         final String message;
         final boolean markLimited;
         final boolean markUnavailable;
+        /** When a used-up free model is back (wall clock ms), or 0 when not known. */
+        final long resetAt;
 
         FailureDecision(FailureKind kind, FailureAction action, String nextModel,
                         boolean nextMayKeepData, String message, boolean markLimited,
                         boolean markUnavailable) {
+            this(kind, action, nextModel, nextMayKeepData, message, markLimited, markUnavailable, 0L);
+        }
+
+        FailureDecision(FailureKind kind, FailureAction action, String nextModel,
+                        boolean nextMayKeepData, String message, boolean markLimited,
+                        boolean markUnavailable, long resetAt) {
             this.kind = kind == null ? FailureKind.OTHER : kind;
             this.action = action == null ? FailureAction.SHOW_ERROR : action;
             this.nextModel = nextModel == null || nextModel.trim().isEmpty() ? null : nextModel.trim();
@@ -247,6 +255,7 @@ final class FreeModels {
             this.message = safe(message);
             this.markLimited = markLimited;
             this.markUnavailable = markUnavailable;
+            this.resetAt = Math.max(0L, resetAt);
         }
     }
 
@@ -1166,10 +1175,22 @@ final class FreeModels {
                         "The free AI models are busy right now. Try later or use your own account.",
                         false, false);
             }
-            case USED_UP:
+            case USED_UP: {
+                // Try another approved free model when one can take over; never a paid or data-keeping model.
+                if (!hadSideEffect && switchesDone < MAX_FREE_SWITCHES && snapshot != null && snapshot.trusted()) {
+                    String next = nextApproved(snapshot.entries, liveIds, triedWithFailed, unavailable, limitedUntil, now);
+                    if (next != null) {
+                        return new FailureDecision(kind, FailureAction.SWITCH_FREE, next, false,
+                                failedName + " is used up right now. Trying " + displayName(next) + ".",
+                                true, false);
+                    }
+                }
+                Limits.Limit lim = Limits.of("opencode", errorText, now);
+                long resetAt = lim != null && lim.timed ? lim.until : 0L;
                 return new FailureDecision(kind, FailureAction.OFFER_LATER_OR_ACCOUNT, null, false,
                         failedName + " is used up right now. Try later or use your own account.",
-                        true, false);
+                        true, false, resetAt);
+            }
             case GONE: {
                 if (hadSideEffect) {
                     return new FailureDecision(kind, FailureAction.STOP_AFTER_ACTION, null, false,
@@ -3397,6 +3418,16 @@ final class FreeModels {
         return isVerifiedFreeFresh(catalogSnapshot(c), liveIds(c), id);
     }
 
+    /** The soonest time a limited approved free model comes back (wall clock ms), or 0 when none gave a time. */
+    static long freeLimitResetAt(Context c) {
+        long now = System.currentTimeMillis(), best = Long.MAX_VALUE;
+        for (String id : approvedIds(c)) {
+            Long until = LIMITED_UNTIL.get(id);
+            if (until != null && until > now) best = Math.min(best, until);
+        }
+        return best == Long.MAX_VALUE ? 0L : best;
+    }
+
     /** True when the phone appears to have an active internet connection. */
     static boolean hasInternet(Context c) {
         if (c == null) return true;
@@ -3545,7 +3576,7 @@ final class FreeModels {
             PENDING_CONTINUATION.put(chatId, formatContinuationPrompt(state.model, done, state.prompt));
         }
         if (d.markLimited && state.model != null) {
-            LIMITED_UNTIL.put(state.model, now + LIMITED_MS);
+            LIMITED_UNTIL.put(state.model, d.resetAt > now ? d.resetAt : now + LIMITED_MS);
         }
         if (d.markUnavailable && state.model != null) {
             UNAVAILABLE.add(state.model);
