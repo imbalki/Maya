@@ -288,8 +288,8 @@ public class MayaSavedHealthLogicTest {
                 check.contains("setContentView(MayaProtectedDialog.protect(root))"));
         assertTrue("Health screen opens Maya's Report a problem screen",
                 check.contains("MayaReportActivity.class"));
-        assertTrue("Health screen must not call super.onResume and start Buddy's old screen",
-                check.contains("Deliberately not super.onResume()"));
+        assertTrue("Health screen resumes through CheckActivity's Screen-only hook",
+                check.contains("resumeScreen()"));
         assertTrue("Health screen must protect its walk dialog",
                 check.contains("Ui.protect(d.getWindow().getDecorView())"));
 
@@ -305,5 +305,127 @@ public class MayaSavedHealthLogicTest {
         assertTrue(end > at);
         assertTrue("MayaSavedActivity must not be exported",
                 manifest.substring(at, end).contains("android:exported=\"false\""));
+    }
+
+    // ------------------------------------------------------------------ lifecycle super call chain
+
+    /** Source with comments blanked out, so comments cannot stand in for a real call. */
+    private static String withoutComments(String src) {
+        StringBuilder out = new StringBuilder(src.length());
+        int n = src.length();
+        for (int i = 0; i < n; ) {
+            char c = src.charAt(i);
+            if (c == '"' || c == '\'') {
+                char quote = c;
+                out.append(c);
+                i++;
+                while (i < n) {
+                    char d = src.charAt(i++);
+                    out.append(d);
+                    if (d == '\\' && i < n) out.append(src.charAt(i++));
+                    else if (d == quote) break;
+                }
+            } else if (c == '/' && i + 1 < n && src.charAt(i + 1) == '/') {
+                while (i < n && src.charAt(i) != '\n') {
+                    out.append(' ');
+                    i++;
+                }
+            } else if (c == '/' && i + 1 < n && src.charAt(i + 1) == '*') {
+                out.append("  ");
+                i += 2;
+                while (i + 1 < n && !(src.charAt(i) == '*' && src.charAt(i + 1) == '/')) {
+                    out.append(src.charAt(i) == '\n' ? '\n' : ' ');
+                    i++;
+                }
+                if (i + 1 < n) {
+                    out.append("  ");
+                    i += 2;
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    /** Body of the first method with this signature, braces balanced and comments stripped. */
+    private static String methodBody(String source, String signature) {
+        String code = withoutComments(source);
+        int at = code.indexOf(signature);
+        assertTrue(signature + " missing", at >= 0);
+        int open = code.indexOf('{', at + signature.length());
+        assertTrue(signature + " has no body", open >= 0);
+        int depth = 0;
+        for (int i = open; i < code.length(); i++) {
+            char c = code.charAt(i);
+            if (c == '"' || c == '\'') {
+                char quote = c;
+                i++;
+                while (i < code.length()) {
+                    char d = code.charAt(i++);
+                    if (d == '\\' && i < code.length()) i++;
+                    else if (d == quote) break;
+                }
+            } else if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) return code.substring(open + 1, i);
+            }
+        }
+        throw new AssertionError(signature + " body not closed");
+    }
+
+    /**
+     * The Check screen used to skip super.onResume(), so Android threw SuperNotCalledException every time it opened.
+     * MayaCheckActivity must reach Activity.onResume through CheckActivity's Screen-only hook (not Buddy's full
+     * onResume, which would draw Buddy's old screen and start a second walk), and every other lifecycle override must
+     * call its super method.
+     */
+    @Test
+    public void resumeSuperCallChainReachesActivityWithoutBuddyCheck() throws Exception {
+        String check = readSource("CheckActivity.java");
+        String mayaCheck = readSource("MayaCheckActivity.java");
+        String screen = readSource("Screen.java");
+        String saved = readSource("MayaSavedActivity.java");
+
+        assertTrue("CheckActivity.resumeScreen must call super.onResume()",
+                methodBody(check, "protected void resumeScreen()").contains("super.onResume()"));
+        assertTrue("Screen.onResume must call super.onResume()",
+                methodBody(screen, "protected void onResume()").contains("super.onResume()"));
+        String buddyResume = methodBody(check, "protected void onResume()");
+        assertTrue("CheckActivity.onResume must still run Buddy's checks",
+                buddyResume.contains("run();"));
+        assertTrue("CheckActivity.onResume must still run Buddy's walk",
+                buddyResume.contains("walkNext"));
+
+        String mayaResume = methodBody(mayaCheck, "protected void onResume()");
+        assertTrue("MayaCheckActivity.onResume must call resumeScreen()",
+                mayaResume.contains("resumeScreen()"));
+        assertFalse("MayaCheckActivity.onResume must not call super.onResume() directly",
+                mayaResume.contains("super.onResume()"));
+        assertFalse("MayaCheckActivity.onResume must not call CheckActivity's run()",
+                mayaResume.contains("run("));
+        assertFalse("MayaCheckActivity.onResume must not start Buddy's walk",
+                mayaResume.contains("walkNext"));
+
+        String[][] overrides = {
+                {"MayaCheckActivity.java", "protected void onCreate(Bundle state)", "onCreate"},
+                {"MayaCheckActivity.java", "protected void onSaveInstanceState(Bundle out)", "onSaveInstanceState"},
+                {"MayaCheckActivity.java", "protected void onPause()", "onPause"},
+                {"MayaCheckActivity.java", "public void onRequestPermissionsResult(int code, String[] perms, int[] results)",
+                        "onRequestPermissionsResult"},
+                {"MayaSavedActivity.java", "protected void onCreate(Bundle state)", "onCreate"},
+                {"MayaSavedActivity.java", "protected void onSaveInstanceState(Bundle out)", "onSaveInstanceState"},
+                {"MayaSavedActivity.java", "protected void onStart()", "onStart"},
+                {"MayaSavedActivity.java", "protected void onStop()", "onStop"},
+        };
+        for (String[] row : overrides) {
+            String source = row[0].equals("MayaSavedActivity.java") ? saved : mayaCheck;
+            String body = methodBody(source, row[1]);
+            assertTrue(row[0] + "." + row[2] + " must call super." + row[2] + "()",
+                    body.contains("super." + row[2] + "("));
+        }
     }
 }

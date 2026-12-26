@@ -113,9 +113,18 @@ public class CheckActivity extends Screen {
         }
     }
 
+    /**
+     * Runs Screen's and Activity's resume work only: restores access, reloads the theme and recreates if needed.
+     * Subclasses that draw their own screen call this from onResume instead of calling {@link #onResume()}, so the
+     * framework gets its resume call without Buddy's live check and setup walk.
+     */
+    protected void resumeScreen() {
+        super.onResume();
+    }
+
     @Override
     protected void onResume() {
-        super.onResume();
+        resumeScreen();
         paused = false;
         run(); // again after a fix in Android's settings
         if (fallback != null) { // the settings Android's question gave way to: the walk goes on after them

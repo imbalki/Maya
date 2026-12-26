@@ -76,7 +76,8 @@ public class MayaCheckActivity extends CheckActivity {
 
     @Override
     protected void onResume() {
-        // Deliberately not super.onResume(): CheckActivity's own resume starts Buddy's old Check Maya screen.
+        // Screen/Activity resume only: CheckActivity.onResume would start Buddy's old Check screen and walk.
+        resumeScreen();
         mayaWalkPaused = false;
         healthStarted = true;
         healthGeneration++;
