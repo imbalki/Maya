@@ -127,6 +127,7 @@ public class ConnectionActivity extends Screen implements Connections.Listener, 
         models(p);
 
         LinearLayout more = group(this);
+        if (KiloAuth.ID.equals(p.id)) more.setVisibility(View.GONE); // a sign-in: no key or address to edit
         more.addView(valueRow(getString(R.string.conn_edit), p.host(), v -> ServiceEditor.edit(this, p, q -> render())), full());
         body.addView(more, gap(14));
 

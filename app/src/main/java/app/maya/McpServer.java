@@ -392,12 +392,6 @@ final class McpServer {
                 serveMcp(method, body, out, headers.get("accept"));
                 return;
             }
-            // the browser coming back from Sign in with OpenRouter: no token (it's the browser), so OpenRouterAuth takes
-            // only the state of the sign-in it is waiting for, once, and the page it gets says nothing of what came in
-            if (OpenRouterAuth.PATH.equals(path) && "GET".equals(method)) {
-                send(out, 200, "text/html", OpenRouterAuth.callback(MayaApp.context(), q >= 0 ? rawPath.substring(q + 1) : ""));
-                return;
-            }
             // Anthropic-style clients (OpenCode's) send the token they were given as x-api-key: the relay takes that too
             boolean relay = path.startsWith(Relay.PATH);
             String xKey = relay ? headers.get("x-api-key") : null;

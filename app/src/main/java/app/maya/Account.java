@@ -1715,7 +1715,8 @@ final class Account {
                     // signed in: bring Maya back from the browser
                     main.post(() -> {
                         try {
-                            app.startActivity(new android.content.Intent(app, SignInActivity.class).putExtra("agent", agent)
+                            app.startActivity((AccountSignIn.approved(agent) ? new android.content.Intent(app, MayaSigningActivity.class)
+                                    : new android.content.Intent(app, SignInActivity.class).putExtra("agent", agent))
                                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                             | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
                         } catch (Exception ignored) {

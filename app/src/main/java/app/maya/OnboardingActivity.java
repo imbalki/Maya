@@ -495,7 +495,8 @@ public class OnboardingActivity extends Screen implements Account.Listener {
      */
     private void openRouterCard() {
         Providers.P p = OpenRouterSetup.service();
-        if (p != null) OpenRouterSetup.saved(this, p); // a key saved before this choice: OpenCode uses it from now on
+        // a key saved before this choice: OpenCode uses it from now on (after a browser sign-in its own screen asks that)
+        if (p != null && !Connections.signedIn(this, p.id)) OpenRouterSetup.saved(this, p);
         LinearLayout card = column(this);
         card.setPaddingRelative(dp(this, 16), dp(this, 14), dp(this, 16), dp(this, 14));
         card.setBackground(rounded(this, CARD, 16));
@@ -523,9 +524,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             card.addView(paste, wrap());
             Button sign = button(this, getString(R.string.maya_onboarding_openrouter_sign_in), false);
             sign.setOnClickListener(v -> {
-                String url = OpenRouterAuth.start(false);
-                if (url != null) openLink(this, url);
-                else ServiceEditor.add(this, "OpenRouter", saved -> {
+                if (!MayaSigningActivity.begin(this, MayaAccountLogic.OPENROUTER, false)) ServiceEditor.add(this, "OpenRouter", saved -> {
                     render();
                     checkAdvance();
                 });

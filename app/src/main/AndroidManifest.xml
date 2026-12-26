@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 16 Live Updates: the "Maya is using your phone" chip in the status bar -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
@@ -261,14 +262,6 @@
             android:exported="false" />
 
         <activity
-            android:name=".AddConnectionActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".ConnectionActivity"
-            android:exported="false" />
-
-        <activity
             android:name=".ToolsActivity"
             android:exported="false" />
 
@@ -432,5 +425,50 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- E6: AI accounts. The old screens' names open Maya's; Buddy's own stay behind them under new names. -->
+        <activity
+            android:name=".MayaAccountsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaAccountActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaMoreConnectionsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaConnectionSettingsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaSigningActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+        <activity-alias
+            android:name=".AddConnectionActivity"
+            android:exported="false"
+            android:targetActivity=".MayaAccountsActivity" />
+        <activity-alias
+            android:name=".ConnectionActivity"
+            android:exported="false"
+            android:targetActivity=".MayaAccountActivity" />
+        <!-- The sign-in page's "Back to Maya" link. It only shows a sign-in already under way and takes nothing in. -->
+        <activity-alias
+            android:name=".SignInReturn"
+            android:exported="true"
+            android:targetActivity=".MayaSigningActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="signed-in"
+                    android:scheme="app.maya" />
+            </intent-filter>
+        </activity-alias>
+        <!-- Keeps Maya awake for up to 3 minutes while the browser shows a sign-in page -->
+        <service
+            android:name=".SignInKeeper"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
     </application>
 </manifest>

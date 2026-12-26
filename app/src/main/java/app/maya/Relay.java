@@ -320,6 +320,7 @@ final class Relay {
             org.json.JSONObject arch = m.optJSONObject("architecture"), modes = m.optJSONObject("modalities");
             if (has(arch == null ? null : arch.optJSONArray("input_modalities"), "image")
                     || has(modes == null ? null : modes.optJSONArray("input"), "image")) o.put("image", true);
+            MayaAccountLogic.keepPrice(m, o); // what it costs, where the service says
             out.put(o);
         }
         return out;
@@ -388,7 +389,7 @@ final class Relay {
         Providers.P p = parts.length >= 2 ? Providers.find(parts[0]) : null;
         boolean anthropic = parts.length >= 2 && "a".equals(parts[1]);
         String base = p == null ? "" : anthropic ? p.anthropic : "o".equals(parts[1]) ? p.openai : "";
-        String key = p == null ? null : Secrets.get(c, Providers.secretName(p.id));
+        String key = p == null || p.off ? null : Providers.key(c, p);
         if (p != null && p.off) { // the user switched this service off (on its screen): nothing goes to it
             if (body == null) drain(from, length);
             error(out, 403, "permission_error", p.name + " is switched off in Maya. Switch it on in Maya's Settings, "
@@ -397,7 +398,8 @@ final class Relay {
         }
         if (key == null || base.isEmpty()) {
             if (body == null) drain(from, length); // the caller reads the answer only once its request is through
-            error(out, 401, "No key saved in Maya for this service. Add it in Maya's Settings, under Agents and models.");
+            error(out, 401, p != null && KiloAuth.ID.equals(p.id) ? KiloAuth.why()
+                    : "No key saved in Maya for this service. Add it in Maya's Settings, under Agents and models.");
             return;
         }
         String rest = parts.length == 3 ? "/" + parts[2] : "";
@@ -478,6 +480,7 @@ final class Relay {
             }
         }
         int code = con.getResponseCode();
+        if (code == 401) KiloAuth.rejected(key); // (its pass ended early: the next request gets a new one)
         // a service at its limit: Auto (issue #32) moves the chat on if the run then fails, until the time it gave
         // (any other answer after it means the agent's retry got through: only a run whose last answer was 429 counts)
         // (402: out of credits, as OpenRouter says it; no time given)

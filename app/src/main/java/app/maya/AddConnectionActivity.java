@@ -174,7 +174,7 @@ public class AddConnectionActivity extends Screen implements Account.Listener, C
         if (phonePanel != null) phonePanel.pause();
         phonePanel = null;
         body.removeAllViews();
-        if (OpenRouterAuth.busy) {
+        if (AccountSignIn.finishing(MayaAccountLogic.OPENROUTER)) {
             LinearLayout w = row(this);
             w.setGravity(Gravity.CENTER_VERTICAL);
             w.setPaddingRelative(dp(this, 4), 0, 0, 0);
@@ -611,18 +611,9 @@ public class AddConnectionActivity extends Screen implements Account.Listener, C
         d[0].show();
     }
 
-    /**
-     * OpenRouter's page in the browser; it comes back to Maya's own server on this phone, which runs with Maya's
-     * accessibility service. Without it, a pasted key still works.
-     */
+    /** OpenRouter's page in the browser; Maya's sign-in screen waits for it (no accessibility service needed). */
     private void openRouterSignIn(boolean free) {
-        String url = OpenRouterAuth.start(free);
-        if (url == null) {
-            confirmSheet(this, getString(R.string.conn_or_needs_service_title), getString(R.string.conn_or_needs_service),
-                    getString(R.string.conn_or_paste), false, () -> keys("OpenRouter"));
-            return;
-        }
-        openLink(this, url);
+        if (!MayaSigningActivity.begin(this, MayaAccountLogic.OPENROUTER, free)) keys("OpenRouter");
     }
 
     private LinearLayout.LayoutParams gap(int top) {

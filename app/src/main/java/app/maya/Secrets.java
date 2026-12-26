@@ -27,11 +27,19 @@ final class Secrets {
     }
 
     static synchronized void put(Context c, String name, String value) throws Exception {
+        sp(c).edit().putString(name, sealed(value)).apply();
+    }
+
+    /** As put, but on disk when it returns: for a pass whose earlier one stops working (Kilo Code's, see KiloAuth). */
+    static synchronized void putNow(Context c, String name, String value) throws Exception {
+        if (!sp(c).edit().putString(name, sealed(value)).commit()) throw new java.io.IOException("not saved");
+    }
+
+    private static String sealed(String value) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key());
         byte[] data = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
-        sp(c).edit().putString(name, Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":"
-                + Base64.encodeToString(data, Base64.NO_WRAP)).apply();
+        return Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(data, Base64.NO_WRAP);
     }
 
     /** The secret, or null when there's none (or it can't be read any more). */

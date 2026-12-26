@@ -52,6 +52,7 @@ final class Providers {
         boolean fits(String agent) {
             // models on this phone: OpenCode only, where their chats get lite mode (see Lite)
             if (OnPhone.ID.equals(id)) return "opencode".equals(agent);
+            if (KiloAuth.ID.equals(id)) return "opencode".equals(agent); // Maya: Kilo Code is a service inside OpenCode
             if ("claude".equals(agent)) return !anthropic.isEmpty();
             // an OpenAI-style service is taken to have the Responses API (if not, the agent says so), except the ones
             // known to have none (see chatOnly)
@@ -200,9 +201,18 @@ final class Providers {
         return "provider_" + id;
     }
 
+    /** The key a request to this service carries (Kilo Code's is renewed first): off the main thread. Null: none. */
+    static String key(Context c, P p) {
+        return KiloAuth.ID.equals(p.id) ? KiloAuth.key(c) : Secrets.get(c, secretName(p.id));
+    }
+
     /** Adds or updates a service (key: null keeps the saved one), then writes Linux's view of the list. */
     static synchronized void save(Context c, P p, String key) throws Exception {
         if (key != null) Secrets.put(c, secretName(p.id), key.trim());
+        if (KiloAuth.ID.equals(p.id)) { // its sign-in goes to Kilo Code's own address only, whatever was typed
+            p.openai = KiloAuth.BASE;
+            p.anthropic = "";
+        }
         if (find(p.id) == null) all().add(p);
         store(c);
     }
@@ -274,7 +284,7 @@ final class Providers {
 
     /** Asks the service for its models (OpenAI-style address first: it lists more) and keeps them. */
     static void fetch(Context c, P p) throws Exception {
-        String key = Secrets.get(c, secretName(p.id));
+        String key = key(c, p);
         if (key == null) return;
         JSONArray m = list(key, p.anthropic, p.openai);
         if (m.toString().equals(p.models.toString())) return; // nothing new: the files stay as they are
