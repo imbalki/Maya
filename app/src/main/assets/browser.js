@@ -162,7 +162,7 @@
   };
 
   // As the phone app's secret boxes: these words about a card or a code are never quoted, though Maya may still type
-  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card\s*holder|card|code|mm\s*[\/.\-–]?\s*yy(?:yy)?|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
+  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|[mt]?\s?pin|upi|vpa|(?:virtual\s*)?payment\s*address|pass\s*(?:code|word|phrase)s?|card\s*holder|card|code|mm\s*[\/.\-–]?\s*yy(?:yy)?|कोड|குறியீடு)(?![\p{L}\p{M}])|one\s*time\s*(?:code|password|pin)/iu;
   B.secretish = function (el) {
     if (B.sensitive(el)) return true;
     var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
@@ -727,7 +727,7 @@
     // (only a button that doesn't say what it does needs them: no name, or a short word such as "OK")
     // (the mark is taken for every button: a long-named Send beside a box whose words are hidden needs it too)
     var all = unsentWords(form), noName = nameless(el), names = isPress(el) ? spoken(el) : [];
-    var short_ = [label(el)].concat(names).some(function (s) { return s.replace(/[^\p{L}]/gu, '').length <= 24; });
+    var short_ = [label(el)].concat(names).some(function (s) { return s.replace(/[^\p{L}]/gu, '').length <= 40; });
     var words = noName || short_ ? all : [];
     return {
       nameless: noName, press: isPress(el), eid: idOf(el), names: names, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
@@ -855,7 +855,7 @@
   function tellsWhat(s) {
     var t = (s || '').trim();
     if (!t || /^(button|image|img|icon|graphic|picture|null|undefined|unlabell?ed.*)$/i.test(t)) return false;
-    return /^[×✕✖✗⨯❌←‹⋮]$/.test(t) || /[\p{L}\p{N}]/u.test(t);
+    return /^[×✕✖✗⨯❌←‹⋮]$/.test(t) || /\p{L}/u.test(t); // (a number alone, a count of files say, tells nothing)
   }
 
   // Nothing people can see or hear says what this does. A class, id or name that Maya guesses from doesn't count:
@@ -938,9 +938,40 @@
     return shown(n) && n.getClientRects().length > 0;
   }
 
+  // a name's words: camel case, "_" and "-" are word breaks
+  function nameWords(s) {
+    return (s || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/[_-]/g, ' ').trim().toLowerCase();
+  }
+
+  // "Search", "Search jobs", "site_search_input": the name of a box that searches ("Job search goals" only mentions
+  // one). As searchBoxName in SafetyNet.java.
+  var SEARCH_BOX = new RegExp('^(?:(?:google(?:\\s?app)?|gh|rs|site|web|header|nav|top|main|global|mobile|desktop|page|app|home|toolbar|menu|action|open|edit|et|input|txt|text|field|form|product|quick|my|the)\\s+)*'
+    + 'search(?:$|\\s*(?:box|bar|field|input|term|text|query|view)s?(?![\\p{L}\\p{M}])|'
+    + '[^\\p{L}](?!\\s*(?:goals?|history|experiences?|strategy|plans?|notes?|criteria|preferences?|reasons?|summary|status|details|description|progress|results?|requirements?)(?![\\p{L}\\p{M}])))', 'iu');
+  function isSearchName(n) {
+    var seen = [n.getAttribute('placeholder'), n.getAttribute('aria-label')].map(nameWords);
+    if (seen.some(function (s) { return /(?<!re)search/.test(s) && !SEARCH_BOX.test(s); })) return false;
+    return seen.concat(nameWords(n.getAttribute('name')), nameWords(n.id)).some(function (s) { return SEARCH_BOX.test(s); });
+  }
+
+  // Does a hidden input hold something a person wrote? By its name ("message", "postBody"), or because it reads as
+  // words. Tokens, ids and settings, which nearly every form carries, don't count.
+  var DRAFT_NAME = /^(?:message|msg|comment|caption|reply|body|text|content|note|notes|description|title|subject|review|feedback|draft|story|answer|recipient|email)$/;
+  function carriesDraft(n) {
+    var v = (n.value || '').trim();
+    if (!v || /^(?:true|false|on|off|null|undefined)$/i.test(v)) return false;
+    if (/\p{L}\S*\s+(?:\S+\s+)*?\S*\p{L}/u.test(v) || /(?!\p{Script=Latin})\p{L}/u.test(v)) return true;
+    return [n.name, n.id].some(function (s) {
+      var w = nameWords(s).split(/[^\p{L}]+/u).filter(Boolean);
+      return DRAFT_NAME.test(w[w.length - 1] || '') || /^(?:to|cc|bcc|post)$/.test(w.join(' '));
+    });
+  }
+
   // form: the button's own, which sends its boxes from hidden steps too
   function mayHoldAPost(n, form) {
     if (!onPage(n) && !(form && n.form === form && !n.matches(':disabled'))) return false;
+    // (a preview step carries what was written on in a hidden input)
+    if (n.tagName === 'INPUT' && n.type === 'hidden') return !!form && n.form === form && carriesDraft(n);
     // a button sends the whole form: a subject, a receiver, a number or a code counts too
     var type = n.tagName === 'INPUT' ? (n.type || '').toLowerCase() : '';
     if (/^(button|submit|reset|image|checkbox|radio|file|hidden|range|color)$/.test(type)) return false;
@@ -949,7 +980,7 @@
     if (!/^(|text|email|tel|number|url|password)$/.test(type)) return false;
     var blob = fieldBlob(n);
     if (isNamedComposer(blob)) return true;
-    return !(n.getAttribute('role') === 'searchbox' || /(?<!re)search/.test(blob) || (n.getAttribute('name') || '') === 'q');
+    return !(n.getAttribute('role') === 'searchbox' || isSearchName(n) || (n.getAttribute('name') || '') === 'q');
   }
 
   // The words waiting in the page's own writing boxes, inside web components and same-site frames too

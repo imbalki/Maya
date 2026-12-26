@@ -365,6 +365,13 @@ final class SafetyNet {
         return squash(composer).equals(squash(filled.get(0))) ? composer : WebDraft.CANNOT_TELL;
     }
 
+    /** What a card says of words it can't show when the button may send nothing at all. Other words stay as they are. */
+    static String unclearStatus(String draft) {
+        if (WebDraft.CANNOT_READ.equals(draft)) return "If it sends something, Maya cannot show the words.";
+        if (WebDraft.CANNOT_TELL.equals(draft)) return "If it sends something, Maya cannot tell what.";
+        return draft;
+    }
+
     private static String squash(String s) {
         return s == null ? "" : s.trim().replaceAll("\\s+", " ");
     }
@@ -438,7 +445,27 @@ final class SafetyNet {
         if (secretBox(desc, viewId, hint, inputType)) return true;
         if (in.equals("datetime")) return false;
         if (ScreenDecision.namedMessage(viewId, (desc == null ? "" : desc) + " " + (hint == null ? "" : hint))) return true;
-        return !postFieldKind(desc, viewId, hint, inputType).equals("search");
+        if (!postFieldKind(desc, viewId, hint, inputType).equals("search")) return true;
+        // ("Job search goals" only mentions a search: it is a box to write in)
+        String id = viewId == null ? "" : viewId.substring(viewId.lastIndexOf('/') + 1);
+        return !in.equals("search") && !searchBoxName(id, desc, hint);
+    }
+
+    /** "Search", "Search jobs", "site_search_input": the name of a box that searches. As isSearchName in browser.js. */
+    private static final Pattern SEARCH_BOX = Pattern.compile("(?iu)^(?:(?:google(?:\\s?app)?|gh|rs|site|web|header|nav|top|main|"
+            + "global|mobile|desktop|page|app|home|toolbar|menu|action|open|edit|et|input|txt|text|field|form|product|quick|my|the)\\s+)*"
+            + "search(?:$|\\s*(?:box|bar|field|input|term|text|query|view)s?(?![\\p{L}\\p{M}])|"
+            + "[^\\p{L}](?!\\s*(?:goals?|history|experiences?|strategy|plans?|notes?|criteria|preferences?|reasons?|"
+            + "summary|status|details|description|progress|results?|requirements?)(?![\\p{L}\\p{M}])))");
+
+    private static boolean searchBoxName(String id, String... seen) {
+        boolean found = SEARCH_BOX.matcher(nameWords(id).trim()).find();
+        for (String s : seen) {
+            String w = nameWords(s).trim();
+            if (SEARCH_BOX.matcher(w).find()) found = true;
+            else if (SEARCH_NAME.matcher(w.toLowerCase(Locale.ROOT)).find()) return false;
+        }
+        return found;
     }
 
     /**
@@ -446,7 +473,8 @@ final class SafetyNet {
      * typed in it: a post about "my new address" is still a post.
      */
     private static final Pattern CODE_BOX = Pattern.compile(
-            "(?iu)(?<![\\p{L}])(?:code|card\\s*holder|mm\\s*[/.\\-–]?\\s*yy(?:yy)?|कोड|குறியீடு)(?![\\p{L}\\p{M}])");
+            "(?iu)(?<![\\p{L}])(?:code|card\\s*holder|mm\\s*[/.\\-–]?\\s*yy(?:yy)?|कोड|குறியீடு"
+            + "|pass\\s*(?:code|word|phrase)s?|[mt]\\s*pin|vpa|(?:virtual\\s*)?payment\\s*address)(?![\\p{L}\\p{M}])");
 
     private static final Pattern SEARCH_NAME = Pattern.compile("(?<!re)search"); // a "Research title" isn't one
 

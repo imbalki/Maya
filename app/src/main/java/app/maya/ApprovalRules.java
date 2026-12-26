@@ -299,13 +299,31 @@ final class ApprovalRules {
         return true;
     }
 
-    private static final java.util.regex.Pattern VAGUE_GO = java.util.regex.Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:ok|okay|done|all done|go|go ahead|let's go|submit|confirm|continue|next|proceed|yes|sure|finish|finished|"
+    private static final String VAGUE_WORDS = "ok|okay|done|all done|go|go ahead|let's go|submit|confirm|continue|next|proceed|yes|sure|finish|finished|"
                     + "complete|accept|agree|i agree|got it|ready|start|enter|upload|create|apply|"
                     + SafetyMode.GENERIC_TRANSLATED + "|"
                     + "share|comment|reply|respond|शेयर करें|साझा करें|जवाब दें|टिप्पणी|பகிர்|பகிரவும்|பதிலளி|கருத்து|"
                     + "अगला|आगे|ठीक है|हाँ|हां|हो गया|सबमिट करें|जमा करें|पुष्टि करें|जारी रखें|आगे बढ़ें|पूरा करें|स्वीकार करें|"
-                    + "அடுத்து|அடுத்தது|சரி|ஆம்|முடிந்தது|சமர்ப்பி|சமர்ப்பிக்கவும்|உறுதி|உறுதிப்படுத்து|உறுதிப்படுத்தவும்|தொடரவும்|தொடர்|முடிக்க|ஏற்கிறேன்)[^\\p{L}]*$");
+                    + "அடுத்து|அடுத்தது|சரி|ஆம்|முடிந்தது|சமர்ப்பி|சமர்ப்பிக்கவும்|உறுதி|உறுதிப்படுத்து|உறுதிப்படுத்தவும்|தொடரவும்|தொடர்|முடிக்க|ஏற்கிறேன்|"
+            + "(?:go to |move (?:on|to)|continue to |proceed to )?(?:the )?next(?: (?:step|page|screen|section|question|one))?|"
+            + "(?:continue|proceed|move on|carry on|keep going)(?: to(?: the)? (?:step|page|screen|section|question))?|done editing|all set|"
+            + "submit form|looks good|of course|yep|yeah|"
+            + "次|次へ|次へ進む|次に進む|次のステップ|次のページ|進む|続ける|続行|続行する|続きへ|確認|確認する|確定|確定する|完了|完了する|"
+            + "決定|はい|了解|実行|適用|同意する|"
+            + "下一步|下一页|下一頁|继续|繼續|确定|確定|确认|確認|完成|提交|是|好|好的|同意|"
+            + "다음|다음 단계|다음으로|계속|계속하기|확인|완료|제출|예|네|동의|"
+            + "التالي|الخطوة التالية|متابعة|موافق|تأكيد|تم|نعم|استمرار|"
+            + "далее|дальше|следующий шаг|продолжить|готово|ок|да|подтвердить|далі|продовжити|підтвердити|так|"
+            + "weiter zum nächsten schritt|nächster schritt|nächste|fertig|ja|étape suivante|valider|terminer|terminé|oui|d'accord|"
+            + "siguiente paso|listo|hecho|aceptar|sí|próximo|próxima etapa|próximo passo|avançar|concluir|concluído|sim|aceitar|"
+            + "passo successivo|passaggio successivo|continua|fatto|conferma|sì|volgende|volgende stap|verder|klaar|bevestigen|"
+            + "dalej|następny krok|kontynuuj|gotowe|potwierdź|tak|ileri|sonraki|sonraki adım|devam|devam et|tamam|onayla|bitti|"
+            + "tiếp|tiếp theo|tiếp tục|xong|xác nhận|berikutnya|selanjutnya|lanjut|lanjutkan|selesai|ya|"
+            + "अगला चरण|अगले चरण पर जाएं|आगे जाएं|அடுத்த படி";
+    // (also two of them, "Save and continue" or "OK, next", and a count of steps after them)
+    private static final java.util.regex.Pattern VAGUE_GO = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:(?:save|" + VAGUE_WORDS + ")(?:\\s*[,&+]\\s*|\\s+and\\s+))?(?:" + VAGUE_WORDS + ")"
+                    + "(?:[^\\p{L}]*\\d\\s*of\\s*\\d+)?[^\\p{L}]*$");
 
     /** "OK", "Next", "Submit": words that don't say what the button does with what is written. */
     static boolean vagueGo(String label) {

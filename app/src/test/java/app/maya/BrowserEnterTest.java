@@ -637,6 +637,32 @@ public class BrowserEnterTest {
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));
     }
 
+    /** Review of 4887888: a UPI ID, a count as a name, a message carried past a preview, a box that mentions a search. */
+    @Test
+    public void aWebButtonCountsCarriedDraftsAndHidesPaymentAddresses() throws Exception {
+        String upi = chromeJson("post-picture-upi.target.next");
+        assertEquals("1", BrowserTools.jsonRaw(upi, "unsent").trim());
+        assertEquals("", nz(BrowserTools.jsonString(upi, "unsentText")));
+        String all = chromeJson("post-picture-upi.targets");
+        assertTrue(all.contains("its words are hidden"));
+        assertFalse(all.contains("someone@bank"));
+        String count = chromeJson("post-picture-count.target.count");
+        assertTrue("a number alone is no name", BrowserTools.jsonFlag(count, "nameless"));
+        assertEquals("my note", BrowserTools.jsonString(count, "unsentText"));
+        assertFalse(BrowserTools.jsonFlag(chromeJson("post-picture-count.target.word"), "nameless"));
+        String next = chromeJson("post-picture-preview.target.next");
+        assertEquals("both carried texts, no token or id", "2", BrowserTools.jsonRaw(next, "unsent").trim());
+        assertFalse(nz(BrowserTools.jsonString(next, "unsentMark")).isEmpty());
+        String preview = chromeJson("post-picture-preview.targets");
+        assertFalse("carried words are never quoted", preview.contains("Tuesday") || preview.contains("see you at five"));
+        for (String b : new String[]{"plain", "outside"}) {
+            assertEquals(b, "0", BrowserTools.jsonRaw(chromeJson("post-picture-preview.target." + b), "unsent").trim());
+        }
+        String goals = chromeJson("post-picture-job-search.target.next");
+        assertEquals("the search boxes stay out", "1", BrowserTools.jsonRaw(goals, "unsent").trim());
+        assertEquals("a new role", BrowserTools.jsonString(goals, "unsentText"));
+    }
+
     private static void assertEnterAsks(String name, String why) throws Exception {
         SafetyNet.WebDraft d = draftFromChrome(chromeJson(name));
         assertTrue(why, SafetyNet.enterIsMessage(d));

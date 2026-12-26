@@ -304,6 +304,9 @@ public class SafetyNetTest {
         assertTrue("filled boxes are compared again before the press", src.contains("(pkg == null ? \"\" : pkg) + mark,"));
         String gate = src.substring(src.indexOf("private String mayaGate("), src.indexOf("private ScreenDecision.Screen screenFor("));
         assertFalse("every tap card in the gate checks for other filled boxes", gate.contains("composerCardDraft("));
+        assertFalse("a card never names a button by the words beside it", gate.contains("Guard.buttonLabel("));
+        assertTrue(src.contains("final String own = Guard.ownLabel(target);") && src.contains("in -> tapCard(own, in);"));
+        assertTrue(guardSource().contains("return n == null ? null : rawButtonLabel(n);"));
         assertTrue("ordinary GO continues to old net",
                 src.contains("return null; // ordinary: ask list, floor, risky words still run"));
         assertTrue("approved card is not asked twice", src.contains("return r == null ? \"\" : r;"));
@@ -315,6 +318,8 @@ public class SafetyNetTest {
         assertTrue("an unclear press is never approved by a notification rule",
                 once.contains("guardAction(what, line, quoted, !unclear, false, false)"));
         String noName = src.substring(src.indexOf("private String namelessCard("), src.indexOf("private String chatOnceLine("));
+        assertTrue("an unclear press is not said to send", once.contains("String what = unclear ? \"Tap \"")
+                && once.contains("may + \" \" + SafetyNet.unclearStatus(shown)") && noName.contains("SafetyNet.unclearStatus(shown)"));
         assertTrue("nor is a button with no name", noName.contains("status ? \"\" : shown, false, false, false)"));
         assertEquals("both chat cards know whether the press was unclear", 2,
                 gate.split("pressDraft\\(scr, target, hit, labels, enter\\), unclear\\)", -1).length - 1);
@@ -344,6 +349,8 @@ public class SafetyNetTest {
                         && browser.contains("boolean sendLike = unclear || Guard.sendsText(label)"));
         assertTrue("its card says may, not that the words are what goes",
                 browser.contains("R.string.maya_nameless_card : R.string.maya_vague_card"));
+        assertTrue(browser.contains("SafetyNet.unclearStatus(web.cardSentence())")
+                && browser.contains("approve(!unclear ? \"Send a message\""));
         assertTrue("browser chat card has no Always", browser.contains("chatLine("));
         assertFalse("browser approve does not spend a stored confirm",
                 browser.contains("SafetyNet.spendStoredApproval"));
@@ -356,6 +363,12 @@ public class SafetyNetTest {
     private static String browserSource() throws Exception {
         Path p = Paths.get("app/src/main/java/app/maya/BrowserTools.java");
         if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/BrowserTools.java");
+        return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+    }
+
+    private static String guardSource() throws Exception {
+        Path p = Paths.get("app/src/main/java/app/maya/Guard.java");
+        if (!Files.isRegularFile(p)) p = Paths.get("src/main/java/app/maya/Guard.java");
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 

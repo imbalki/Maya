@@ -2818,8 +2818,10 @@ final class Tools {
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
         String draft = shownFocusedDraft();
-        String what = "Tap “" + (label == null ? "this" : label) + "”";
-        java.util.function.Function<String, String> card = in -> tapCard(label, in);
+        // (the rules may go by the words beside it; the card and the agent's answer name only the button itself)
+        final String own = Guard.ownLabel(target);
+        String what = "Tap “" + (own == null ? "this" : own) + "”";
+        java.util.function.Function<String, String> card = in -> tapCard(own, in);
         // Ordinary (OTHER/NAV): still the person's ask list, Guard.floor and risky words.
         // Smart-mode reviewer and Buddy's longer questions stay out.
         return oldNet(target, hit, pkg, what, card, draft == null ? null : draft.toString(), already);
@@ -2929,14 +2931,18 @@ final class Tools {
      */
     private String chatOnceCard(String label, String who, String draft, boolean unclear) throws InterruptedException {
         MayaCards.next(MayaCards.Action.MESSAGE);
-        String what = label == null || label.trim().isEmpty() ? "Send a message"
-                : "Send \u201c" + label + "\u201d";
+        boolean noLabel = label == null || label.trim().isEmpty();
+        String what = unclear ? "Tap " + (noLabel ? "a button with no name" : "\u201c" + label + "\u201d")
+                : noLabel ? "Send a message" : "Send \u201c" + label + "\u201d";
         final String shown = draft == null || draft.trim().isEmpty()
                 ? SafetyNet.WebDraft.CANNOT_READ : draft;
         boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(shown)
                 || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
         String quoted = status ? "" : shown;
-        java.util.function.Function<String, String> line = status ? in -> shown : in -> chatOnceLine(who);
+        final String may = svc.getString(R.string.maya_vague_card);
+        java.util.function.Function<String, String> line = unclear
+                ? in -> status ? may + " " + SafetyNet.unclearStatus(shown) : may
+                : status ? in -> shown : in -> chatOnceLine(who);
         String r = guardAction(what, line, quoted, !unclear, false, false);
         return r == null ? "" : r;
     }
@@ -2948,7 +2954,7 @@ final class Tools {
         final String shown = draft == null || draft.trim().isEmpty() ? SafetyNet.WebDraft.CANNOT_READ : draft;
         boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(shown) || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
         final String line = svc.getString(label == null ? R.string.maya_nameless_card : R.string.maya_vague_card);
-        String r = guardAction(label == null ? "Tap a button with no name" : "Tap \u201c" + label + "\u201d", in -> status ? line + " " + shown : line,
+        String r = guardAction(label == null ? "Tap a button with no name" : "Tap \u201c" + label + "\u201d", in -> status ? line + " " + SafetyNet.unclearStatus(shown) : line,
                 status ? "" : shown, false, false, false);
         return r == null ? "" : r;
     }
@@ -4436,7 +4442,7 @@ final class Tools {
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
         // A committing control on a checkout or payment screen is the person's, never an Approve card.
         if (payOut == ScreenDecision.Outcome.UNSEEN) {
-            String label = Guard.buttonLabel(target);
+            String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.Action.UNSEEN);
@@ -4445,7 +4451,7 @@ final class Tools {
             return r == null ? "" : r;
         }
         if (payOut == ScreenDecision.Outcome.PERSON) {
-            String label = Guard.buttonLabel(target);
+            String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.Action.PAYMENT);
@@ -4454,7 +4460,7 @@ final class Tools {
             return r == null ? "" : r;
         }
         if (ScreenDecision.deleteAsk(ctl, scr)) {
-            String label = Guard.buttonLabel(target);
+            String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.Action.DELETE);
@@ -4473,7 +4479,7 @@ final class Tools {
         }
         // 2. public posts (stories, statuses, comments, reviews): always ask, show text and destination, no Always
         if (!enter && SafetyMode.publicPostTap(labels)) {
-            String label = Guard.buttonLabel(target);
+            String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             final String postDraft = pressDraft(scr, target, hit, labels, enter);
@@ -4523,7 +4529,7 @@ final class Tools {
                 SafetyNet.contactChannel(ch), ch == SendRules.Channel.MAIL, sendLike, enter,
                 !enter && filled && besideFilled, filled && typedComposer);
         if (chat == SafetyNet.ChatAsk.ONCE) {
-            String label = Guard.buttonLabel(target);
+            String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             return chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter), unclear);
         }
@@ -4533,7 +4539,7 @@ final class Tools {
         if (kept != null || slide) {
             ApprovalRules.Kind k = kept == null ? ApprovalRules.Kind.UNKNOWN : keptKind(kept);
             if (ApprovalRules.decide(k, null, false) == ApprovalRules.Step.ASK) {
-                String label = Guard.buttonLabel(target);
+                String label = Guard.ownLabel(target);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.of(k, ch));
@@ -4559,7 +4565,7 @@ final class Tools {
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
         if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, pressDraft(scr, target, hit, labels, enter));
         if (vague && kind == ApprovalRules.Kind.OTHER) {
-            String label = Guard.buttonLabel(target);
+            String label = Guard.ownLabel(target);
             return namelessCard(label == null ? labels.get(0) : label, pressDraft(scr, target, hit, labels, enter));
         }
         // Enter in a filled box that nothing names as something else may send a chat message: it asks
@@ -4572,7 +4578,7 @@ final class Tools {
             return withSendLog(labels, viewId, contactCard(ch, titleOnScreen(), null, false, unclear));
         }
         if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
-            String label = Guard.buttonLabel(target);
+            String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             return chatOnceCard(label, titleOnScreen(), pressDraft(scr, target, hit, labels, enter), unclear);
         }
@@ -4581,7 +4587,7 @@ final class Tools {
             // Approve on an unclear card must never release a control on a checkout or payment screen.
             if ((checkout || moneyApp) && ScreenDecision.canCommit(ctl)
                     && kind != ApprovalRules.Kind.PUBLIC_POST && kind != ApprovalRules.Kind.SEND) {
-                String label = Guard.buttonLabel(target);
+                String label = Guard.ownLabel(target);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.PAYMENT);
@@ -4589,14 +4595,14 @@ final class Tools {
                         + "\u201d", in -> tapCard(l, in), null, false, false, true);
                 return r == null ? "" : r;
             }
-            String label = Guard.buttonLabel(target);
+            String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.of(kind, ch));
             final String askDraft = kind == ApprovalRules.Kind.PUBLIC_POST
                     ? pressDraft(scr, target, hit, labels, enter)
                     : (kind != ApprovalRules.Kind.UNKNOWN ? null : !enter
-                    ? (nameless || vague ? pressDraft(scr, target, hit, labels, false) : shownFocusedDraft())
+                    ? (nameless || vague ? SafetyNet.unclearStatus(pressDraft(scr, target, hit, labels, false)) : shownFocusedDraft())
                     : SafetyNet.secretBox(descOf(target), viewId, hintOf(target),
                     ScreenWalk.inputTypeName(target.getInputType())) ? null : fieldText(target));
             String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",

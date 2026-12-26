@@ -280,9 +280,10 @@ final class BrowserTools {
             String card = web.cardSentence() != null ? web.cardSentence() : chatLine(to);
             if (unclear) { // (what is written may not be what it sends: a photo button, say)
                 card = svc.getString(t.optBoolean("nameless") ? R.string.maya_nameless_card : R.string.maya_vague_card)
-                        + (web.cardSentence() == null ? "" : " " + web.cardSentence());
+                        + (web.cardSentence() == null ? "" : " " + SafetyNet.unclearStatus(web.cardSentence()));
             }
-            String blocked = approve("Send a message", card, draft, true, true, false, action);
+            String blocked = approve(!unclear ? "Send a message" : t.optBoolean("nameless") || label.isEmpty()
+                    ? "Tap a button with no name" : "Tap “" + label + "”", card, draft, true, true, false, action);
             if (blocked != null) return blocked;
             approved = true;
         } else if (SafetyMode.browserMustAsk(kept, allow, Prefs.guardBuiltin(svc), askListed, risky != null)

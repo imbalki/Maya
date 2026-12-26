@@ -198,13 +198,13 @@ public class Q1SafetyTest {
 
     @Test
     public void whatCountsAsAName() {
-        for (String s : new String[]{"Post", "\u092d\u0947\u091c\u0947\u0902", "OK", "\u00d7", "\u2190", "3"}) {
+        for (String s : new String[]{"Post", "\u092d\u0947\u091c\u0947\u0902", "OK", "\u00d7", "\u2190", "3 photos"}) {
             assertTrue(s, ScreenWalk.tellsWhat(s));
             assertFalse(s, ScreenWalk.nameless(press(s, "", 0, 0, 90, 90)));
             assertFalse(s, ScreenWalk.nameless(press("", s, 0, 0, 90, 90)));
             assertFalse(s, ScreenWalk.nameless(press("", "", 0, 0, 90, 90, ScreenWalk.Tree.text(s, 0, 0, 50, 50))));
         }
-        for (String s : new String[]{null, "", "  ", "\u27a4", "\u2191", "\ue163", "button", "Unlabelled button", "image", "..."}) {
+        for (String s : new String[]{null, "", "  ", "\u27a4", "\u2191", "\ue163", "button", "Unlabelled button", "image", "...", "3", "(12)", "99+"}) {
             assertTrue(String.valueOf(s), ScreenWalk.nameless(press(s, s, 0, 0, 90, 90)));
         }
         assertFalse("a box to write in", ScreenWalk.nameless(ScreenWalk.Tree.edit("", "", "", "text", 0, 0, 90, 90)));
@@ -229,13 +229,14 @@ public class Q1SafetyTest {
         long soon = System.nanoTime() + 60_000_000_000L;
         String[][] sent = {{"Hello", "Subject", "text"}, {"a@example", "To", "text"}, {"a@example", "", "email"},
                 {"5551234", "Phone", "phone"}, {"1234", "", "number"}, {"1234", "OTP", "pin"}, {"flat 4", "Address", "text"},
-                {"https://a.example", "Link", "uri"}, {"x", "", ""}, {"find it", "Message about your search", "text"}};
+                {"https://a.example", "Link", "uri"}, {"x", "", ""}, {"find it", "Message about your search", "text"},
+                {"a new role", "Job search goals", "text"}, {"a new role", "Search goals", "text"}};
         for (String[] f : sent) {
             ScreenWalk.Tree page = ScreenWalk.Tree.webView(0, 80, W, H)
                     .add(ScreenWalk.Tree.edit(f[0], "", f[1], f[2], 16, 800, 1040, 900));
             assertTrue(f[1] + "/" + f[2], ScreenWalk.unsentWords(Collections.singletonList(win(page, "com.android.chrome")), soon));
         }
-        String[][] not = {{"trains", "Search", "text"}, {"trains", "", "search"}, {"12 Jan", "", "datetime"}, {"", "Subject", "text"}};
+        String[][] not = {{"trains", "Search", "text"}, {"nurse", "Search jobs", "text"}, {"trains", "", "search"}, {"12 Jan", "", "datetime"}, {"", "Subject", "text"}};
         for (String[] f : not) {
             ScreenWalk.Tree page = ScreenWalk.Tree.webView(0, 80, W, H)
                     .add(ScreenWalk.Tree.edit(f[0], "", f[1], f[2], 16, 800, 1040, 900));
@@ -270,6 +271,39 @@ public class Q1SafetyTest {
         for (String s : new String[]{null, "", "Back", "Cancel", "Search", "Add photo", "Save", "Done today", "Share location", "Settings"}) {
             assertFalse(String.valueOf(s), ApprovalRules.vagueGo(s));
         }
+    }
+
+    /** Review of 4887888: longer and Japanese ways to say Next, still not every label. */
+    @Test
+    public void nextStepAndItsTranslationsDoNotSayWhatTheyDoEither() {
+        for (String s : new String[]{"Next step", "Next step >", "Next page", "Go to next step", "Continue to the next step",
+                "Next step 2 of 3", "Save and continue", "OK, next", "\u6b21\u3078", "\u6b21\u3078 >", "\u4e0b\u4e00\u6b65",
+                "\ub2e4\uc74c", "\u0414\u0430\u043b\u0435\u0435", "\u0627\u0644\u062a\u0627\u0644\u064a"}) {
+            assertTrue(s, ApprovalRules.vagueGo(s));
+        }
+        for (String s : new String[]{"Next week", "Next of kin", "Save", "Save and close", "Continue shopping", "Yes, delete"}) {
+            assertFalse(s, ApprovalRules.vagueGo(s));
+        }
+    }
+
+    /** Review of 4887888: these boxes hold secrets too, and an unclear button may send nothing. */
+    @Test
+    public void passcodesAndPaymentAddressesAreNeverQuoted() {
+        long soon = System.nanoTime() + 60_000_000_000L;
+        for (String hint : new String[]{"Passcode", "Password", "Passphrase", "MPIN", "Virtual Payment Address", "VPA"}) {
+            assertTrue(hint, SafetyNet.secretBox("", "", hint, "text"));
+            assertTrue(hint, SafetyNet.secretBox(hint, "", "", "text"));
+            ScreenWalk.Tree page = ScreenWalk.Tree.group(0, 0, W, H,
+                    ScreenWalk.Tree.edit("AB12CD", "", hint, "text", 40, 300, 1040, 500));
+            assertEquals(hint, Collections.singletonList(""),
+                    ScreenWalk.filledBoxes(Collections.singletonList(win(page, "com.x")), soon, 2));
+        }
+        assertTrue(SafetyNet.secretBox("", "com.x:id/passcode_input", "", "text"));
+        assertFalse(SafetyNet.secretBox("", "", "Passenger name", "text"));
+        for (String s : new String[]{SafetyNet.WebDraft.CANNOT_READ, SafetyNet.WebDraft.CANNOT_TELL}) {
+            assertTrue(s, SafetyNet.unclearStatus(s).startsWith("If it sends something"));
+        }
+        assertEquals("my note", SafetyNet.unclearStatus("my note"));
     }
 
     /** Review of 735fa08: a note in one form, a link in the other; the button with no name sends the link. */

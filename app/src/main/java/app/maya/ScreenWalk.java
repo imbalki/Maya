@@ -703,12 +703,13 @@ final class ScreenWalk {
             "(?iu)^(?:button|image|img|icon|graphic|picture|null|undefined|unlabell?ed.*)$");
     private static final String KNOWN_SIGNS = "\u00d7\u2715\u2716\u2717\u2a2f\u274c\u2190\u2039\u22ee";
 
-    /** These words tell what a control is: a letter or digit that isn't just "button", or a cross, back or dots sign. */
+    /** These words tell what a control is: a letter, in more than just "button", or a cross, back or dots sign. A number
+     * alone (how many files are attached, say) doesn't. */
     static boolean tellsWhat(String words) {
         String t = words == null ? "" : words.trim();
         if (t.isEmpty() || NO_NAME.matcher(t).matches()) return false;
         if (t.codePointCount(0, t.length()) == 1 && KNOWN_SIGNS.contains(t)) return true;
-        return t.codePoints().anyMatch(Character::isLetterOrDigit);
+        return t.codePoints().anyMatch(Character::isLetter);
     }
 
     /** Its own words, or those lying on a button. A web page's words are its title: they name no spot on it. */

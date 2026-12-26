@@ -257,6 +257,11 @@ final class Guard {
         return l;
     }
 
+    /** The button's own words, never those beside it: a code next to an "OK" must not go to the agent as its name. */
+    static String ownLabel(AccessibilityNodeInfo n) {
+        return n == null ? null : rawButtonLabel(n);
+    }
+
     private static String rawButtonLabel(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo cur = n;
         for (int i = 0; cur != null && i < 4; i++) {
