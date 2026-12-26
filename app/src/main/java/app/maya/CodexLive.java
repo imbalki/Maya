@@ -149,7 +149,7 @@ final class CodexLive {
         byTask = false;
         if (ses == null) return;
         if (ses != s) end(app.getString(R.string.maya_live_ended_left));
-        else if (!endIfBlocked()) hold(!LiveTurns.inFront(visible, focused));
+        else if (!endIfBlocked()) hold(!mayRun());
     }
 
     /** That screen got or lost the focus (main thread): without it the call waits, microphone closed, though it still shows. */
@@ -157,7 +157,17 @@ final class CodexLive {
         if (screen != owner) return;
         focused = hasFocus;
         if (ses == null || endIfBlocked()) return;
-        hold(!LiveTurns.inFront(visible, focused));
+        hold(!mayRun());
+    }
+
+    /** Its chat is in front, or the trial's switch is on and one of its two apps is (GuideTrial). */
+    private static boolean mayRun() {
+        return LiveTurns.inFront(visible, focused) || GuideTrial.over();
+    }
+
+    /** What is in front may have changed (GuideTrial; main thread). */
+    static void recheck() {
+        if (ses != null && !endIfBlocked()) hold(!mayRun());
     }
 
     /** That screen isn't in front any more (main thread): the microphone closes at once. closing: it won't be back. */
@@ -167,7 +177,7 @@ final class CodexLive {
         if (ses == null) return;
         byTask = taskLeft();
         hold(true);
-        if (closing && !byTask) end(app.getString(R.string.maya_live_ended_left));
+        if (closing && !byTask && !GuideTrial.on()) end(app.getString(R.string.maya_live_ended_left));
     }
 
     /** That screen can't be seen any more (main thread): the call ends, unless the task opened another app. */
@@ -176,7 +186,7 @@ final class CodexLive {
         screen = null;
         screenChat = null;
         visible = false;
-        if (ses != null && !byTask && !taskLeft()) end(app.getString(R.string.maya_live_ended_left));
+        if (ses != null && !byTask && !taskLeft() && !GuideTrial.on()) end(app.getString(R.string.maya_live_ended_left));
     }
 
     /** A chat's tool is about to open another app on the phone's screen (any thread). */
@@ -206,6 +216,8 @@ final class CodexLive {
             audible = false;
             lastAudible = 0;
             stopCapture();
+            GuideTrial.waits();
+            if (GuideTrial.on()) awaiting = false; // (its answer goes with the screen it was about)
             LiveTalk.pause();
             if (web != null) web.evaluateJavascript("hold(true)", null);
             line("");
@@ -388,6 +400,7 @@ final class CodexLive {
         held = !LiveTurns.inFront(visible, focused); // (from a sheet still closing: it listens once the chat has the focus)
         byTask = false;
         phone = !chatGpt(c);
+        GuideTrial.stop(); // (its switch is off at the start of every call)
         Voice.stopListening();
         Voice.stopSpeaking();
         app = c.getApplicationContext();
@@ -434,6 +447,7 @@ final class CodexLive {
         log(why == null ? "end" : "end, with a reason shown in the chat");
         ses = null;
         connected = held = byTask = false;
+        GuideTrial.stop();
         main.removeCallbacks(watchdog);
         stopCapture();
         try {
@@ -529,9 +543,10 @@ final class CodexLive {
                 end(app.getString(phone ? R.string.maya_live_ended_idle : R.string.live_ended_idle));
                 return;
             }
-            if (phone) LiveTalk.tick(app, ses, awaiting);
+            if (GuideTrial.on()) recheck();
+            if (phone && ses != null) LiveTalk.tick(app, ses, awaiting);
             if (ses == null) return; // (it couldn't go on)
-            main.postDelayed(this, 250);
+            main.postDelayed(this, GuideTrial.on() ? 100 : 250);
         }
     };
 
@@ -594,10 +609,11 @@ final class CodexLive {
                 : ses.running ? R.string.live_status_working
                 : awaiting ? R.string.live_status_thinking
                 : R.string.live_status_listening;
-        String t = app.getString(held ? R.string.maya_live_waits : s);
+        String t = app.getString(!held ? s : GuideTrial.on() ? R.string.maya_guide_waits : R.string.maya_live_waits);
         if (!t.equals(statusText)) log("status: " + t);
         statusText = t;
         for (Ui u : new ArrayList<>(uis)) u.onStatus(t);
+        GuideTrial.paint(LiveTurns.inFront(visible, focused), LiveTalk.listening(), t);
     }
 
     // ------------------------------------------------------------------ the chat's agent → the voice
@@ -801,6 +817,20 @@ final class CodexLive {
         if (ses != null) ChatHub.get(app).note(ses, Bubble.Kind.NOTE, text);
     }
 
+    /** The guiding trial has done or answered what was said (main thread). */
+    static void guided() {
+        if (ses == null) return;
+        awaiting = false;
+        lastActivity = SystemClock.elapsedRealtime();
+        tick();
+        status();
+    }
+
+    /** Something to read out has come: now, not at the next look (main thread). */
+    static void tick() {
+        if (ses != null && phone) LiveTalk.tick(app, ses, awaiting);
+    }
+
     /** The live bar was tapped: with the phone's voice, that interrupts it (ChatGPT's is talked over). */
     static void tapped() {
         if (ses != null && phone && !held) LiveTalk.tap(app, ses, awaiting);
@@ -823,6 +853,11 @@ final class CodexLive {
         lastActivity = SystemClock.elapsedRealtime();
         log("to chat (" + why + ")");
         for (Ui u : new ArrayList<>(uis)) u.onLine("");
+        if (phone && !LiveTurns.inFront(visible, focused) && GuideTrial.over()) { // (said over another app)
+            GuideTrial.take(s, words);
+            status();
+            return;
+        }
         if (!phone && answerCard(s, words)) {
             awaiting = false;
             status();

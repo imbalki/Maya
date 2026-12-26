@@ -246,9 +246,35 @@ final class VoiceBar extends LinearLayout {
             ep.setMarginEnd(dp(c, 4));
             row.addView(end, ep);
             addView(row, full());
+            guide = guideRow(c);
+            addView(guide, full());
             setBackground(outlined(c, CARD, 26, ERR, 1));
             return;
         }
+    }
+
+    /** The guiding trial's switch (GuideTrial), for this call only; null in a recording's bar. */
+    private LinearLayout guide;
+    private android.widget.Switch guideSwitch;
+
+    private LinearLayout guideRow(Context c) {
+        LinearLayout r = row(c);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPaddingRelative(dp(c, 14), 0, dp(c, 10), dp(c, 6));
+        LinearLayout words = column(c);
+        words.addView(text(c, c.getString(R.string.maya_guide_switch), 13, TEXT));
+        words.addView(text(c, c.getString(R.string.maya_guide_switch_info), 11, MUTED));
+        r.addView(words, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        guideSwitch = new android.widget.Switch(c);
+        guideSwitch.setContentDescription(c.getString(R.string.maya_guide_switch));
+        guideSwitch.setOnClickListener(v -> {
+            String cannot = GuideTrial.set(c, guideSwitch.isChecked());
+            if (cannot != null) android.widget.Toast.makeText(c, cannot, android.widget.Toast.LENGTH_LONG).show();
+            guideSwitch.setChecked(GuideTrial.on());
+        });
+        r.addView(guideSwitch, wrap());
+        r.setVisibility(GONE);
+        return r;
     }
 
     /** Recording starts now (or once a status like "Starting Claude…" is cleared). */
@@ -289,6 +315,10 @@ final class VoiceBar extends LinearLayout {
     /** A live call's status (Listening…, Speaking…): shown beside the timer, the waveform stays live. */
     void setLiveStatus(String s) {
         liveStatus = s;
+        if (guide != null) {
+            guide.setVisibility(LiveTalk.on() ? VISIBLE : GONE);
+            if (guideSwitch.isChecked() != GuideTrial.on()) guideSwitch.setChecked(GuideTrial.on());
+        }
         boolean taps = LiveTalk.on(); // (the phone's voice can't be talked over: a tap interrupts it)
         if (taps != isClickable()) {
             OnClickListener tap = taps ? v -> CodexLive.tapped() : null;

@@ -1589,6 +1589,7 @@ final class Tools {
         REC_NODE.set(n);
         String before = beforeAction();
         if (!press.press()) return SCREEN_CHANGED_TAP;
+        GuideTrial.acted();
         String after = afterAction(before, 1200);
         return appendButtonNote("Clicked element by its own command, as something lies over it."
                 + (after.isEmpty() ? " Call read_screen to see the result." : after));
@@ -3538,6 +3539,7 @@ final class Tools {
         if (blocked != null) return blocked;
         if (stopNow() || svc.paused()) return "Scroll was cancelled.";
         if (!list.performAction(scrollAction(plan.action))) return null;
+        GuideTrial.acted();
         Thread.sleep(400);
         // (a browser glides, and tells what is on the screen only once it has stopped)
         return scrolled(dir, afterAction(before, 1500));
@@ -3960,6 +3962,7 @@ final class Tools {
             }, svc.mainHandler());
             if (!dispatched) return false;
             done.await(durationMs + 3000, TimeUnit.MILLISECONDS);
+            GuideTrial.acted();
             Thread.sleep(250);
             return ok[0];
         } finally {
@@ -3993,6 +3996,7 @@ final class Tools {
         }
         String before = "back".equals(button) ? beforeAction() : null;
         boolean ok = svc.performGlobalAction(action);
+        GuideTrial.acted();
         try {
             Thread.sleep(500);
         } catch (InterruptedException ignored) {

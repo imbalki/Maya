@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The guiding trial (GuideTrial): a test build's switch, English only -->
+    <string name="maya_guide_switch">Keep listening over Settings and YouTube (trial)</string>
+    <string name="maya_guide_switch_info">For this call only. What you ask and the text on those screens go to DeepSeek through your OpenRouter key.</string>
+    <string name="maya_guide_hello">I\'ll keep listening in Settings and YouTube.</string>
+    <string name="maya_guide_needs_access">This works only while Maya can see and tap the screen, with the phone\'s own voice.</string>
+    <string name="maya_guide_needs_screen">This chat works on a hidden screen. Turn that off in the chat\'s options first.</string>
+    <string name="maya_guide_waits">Waiting. Open Settings, YouTube or the chat.</string>
+    <string name="maya_guide_mic_on">Microphone on</string>
+    <string name="maya_guide_mic_off">Microphone off</string>
+    <string name="maya_guide_tap_here">Tap here</string>
+    <string name="maya_guide_several">There are several of those on the screen. Please tap the one you mean.</string>
+    <string name="maya_guide_not_found">I don\'t see that on this screen.</string>
+    <string name="maya_guide_not_done">That didn\'t work. Please do it by hand.</string>
+    <string name="maya_guide_no_key">I need your OpenRouter key for that. You can still say scroll, go back, or tap.</string>
+    <string name="maya_guide_spent">The trial\'s money limit is reached. You can still say scroll, go back, or tap.</string>
+    <string name="maya_guide_moved">The screen changed. Please ask again.</string>
+    <string name="maya_guide_no_answer">I got no answer. Please ask again.</string>
+</resources>

@@ -259,6 +259,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             return;
         }
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        GuideTrial.windowsChanged(this);
         if (!Background.hiddenChats().isEmpty()) HiddenMute.check(this); // another app in front on a hidden screen?
         recheckLock();
         int top = 0, bottom = 0;
@@ -1173,6 +1174,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             dimmed[0] = bubble.dimming();
             bubble.setPassThrough(on);
             marks.setPassThrough(on);
+            GuideTrial.setPassThrough(on);
             done.countDown();
         });
         try {

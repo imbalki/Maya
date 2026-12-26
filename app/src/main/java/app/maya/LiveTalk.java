@@ -143,7 +143,8 @@ final class LiveTalk {
                     if (finishAt != 0) return; // waiting for the final words
             }
         }
-        switch (turns.next(now, run != null, voiceOn, !partial.isEmpty(), now - wordsAt, Prefs.voicePauseMs(c),
+        switch (turns.next(now, run != null, voiceOn, !partial.isEmpty(), now - wordsAt,
+                GuideTrial.over() ? GuideWords.pauseMs(partial) : Prefs.voicePauseMs(c),
                 working, isNew, asking)) {
             case STOP_LISTENING:
                 CodexLive.keepHeard(); // (a card came up over the person's words: they wait in the message box)
@@ -188,7 +189,9 @@ final class LiveTalk {
         Voice.speakPhone(c, text, new Voice.Spoken() {
             @Override
             public void started() {
-                if (turns != null && voiceOn && id == says) turns.voiceStarted(SystemClock.elapsedRealtime());
+                if (turns == null || !voiceOn || id != says) return;
+                turns.voiceStarted(SystemClock.elapsedRealtime());
+                GuideTrial.sound();
             }
 
             @Override
@@ -257,6 +260,7 @@ final class LiveTalk {
                 if (!mine() || text.trim().isEmpty() || text.equals(partial)) return;
                 partial = text;
                 wordsAt = SystemClock.elapsedRealtime();
+                GuideTrial.partial();
                 CodexLive.hearing(text);
                 line = text;
             }
@@ -281,12 +285,16 @@ final class LiveTalk {
 
             @Override
             public void onEndOfSpeech() {
-                if (mine()) finishAt = SystemClock.elapsedRealtime();
+                if (!mine()) return;
+                finishAt = SystemClock.elapsedRealtime();
+                GuideTrial.micEnded();
             }
 
             @Override
             public void onLevel(float level) {
-                if (mine()) CodexLive.level(level);
+                if (!mine()) return;
+                CodexLive.level(level);
+                GuideTrial.level(level);
             }
 
             @Override
@@ -299,6 +307,7 @@ final class LiveTalk {
         });
         if (r.started()) {
             run = r.token;
+            GuideTrial.listening();
             CodexLive.log("listening (" + Prefs.voiceLang(c) + ")");
             return;
         }
@@ -312,6 +321,7 @@ final class LiveTalk {
     private static void finishRun() {
         if (run == null || finishAt != 0) return;
         finishAt = SystemClock.elapsedRealtime();
+        GuideTrial.micEnded();
         Voice.finishTapToTalk(run);
     }
 
@@ -333,6 +343,7 @@ final class LiveTalk {
             return;
         }
         turns.heard();
+        GuideTrial.words();
         line = "";
         CodexLive.heardAll(words);
     }
