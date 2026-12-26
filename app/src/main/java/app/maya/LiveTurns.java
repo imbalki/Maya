@@ -110,6 +110,11 @@ final class LiveTurns {
         return TapToTalk.isCallAudioMode(audioMode) ? Block.CALL : Block.NONE;
     }
 
+    /** Live voice hears and speaks only while its chat's screen is resumed and has the focus; else it waits. */
+    static boolean inFront(boolean resumed, boolean focused) {
+        return resumed && focused;
+    }
+
     /** The chat went out of sight: the task (still running) opened another app, so the talk waits instead of ending. */
     static boolean taskLeft(boolean running, long sinceTaskOpenedMs) {
         return running && sinceTaskOpenedMs >= 0 && sinceTaskOpenedMs <= TASK_OPENED_MS;

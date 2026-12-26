@@ -958,7 +958,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         Voice.prepare(this); // so the mic is quick
         Account.HERMES.warm(this, ses.backend); // (it takes a while to start)
         CodexLive.addUi(liveUi);
-        CodexLive.shown(this, ses); // (its own call goes on; another chat's ends)
+        CodexLive.shown(this, ses, hasWindowFocus()); // (its own call goes on; another chat's ends)
         if (CodexLive.startAsked(ses)) live.post(() -> { // from the bubble, the assistant, or once what was missing is there
             if (resumed && !CodexLive.on(ses)) startLive();
         });
@@ -2399,6 +2399,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // bubble's panel. A card already waiting stays put: the user has seen it, and finds it when the sheet closes
         if (ses == null) return;
         hub.setOnScreen(ses, hasFocus && resumed);
+        CodexLive.focus(this, hasFocus); // (a live call listens only while nothing lies over the chat)
     }
 
     /**

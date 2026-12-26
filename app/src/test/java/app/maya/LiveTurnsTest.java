@@ -194,6 +194,30 @@ public class LiveTurnsTest {
         assertNull(t.take());
     }
 
+    @Test
+    public void itListensOnlyWhileTheChatIsResumedAndHasTheFocus() {
+        assertTrue(LiveTurns.inFront(true, true));
+        assertFalse("something lies over the chat, or the other half of the screen is used", LiveTurns.inFront(true, false));
+        assertFalse(LiveTurns.inFront(false, true));
+        assertFalse(LiveTurns.inFront(false, false));
+    }
+
+    /** The live notification names the agent, never the chat. */
+    @Test
+    public void theNotificationDoesNotNameTheChat() throws Exception {
+        java.io.File dir = new java.io.File("src/main/java/app/maya");
+        if (!dir.isDirectory()) dir = new java.io.File("app/src/main/java/app/maya");
+        String src = new String(java.nio.file.Files.readAllBytes(new java.io.File(dir, "CodexLive.java").toPath()), "UTF-8");
+        int from = src.indexOf("private static void notifyLive()");
+        int to = src.indexOf(".notify(NOTIFICATION_ID", from);
+        assertTrue(from >= 0 && to > from);
+        String code = src.substring(from, to);
+        assertTrue(code.contains("live_notification_title"));
+        assertFalse(code.contains("label()"));
+        assertFalse(code.contains(".title"));
+        assertFalse(code.contains(".messages"));
+    }
+
     /** ~/.maya/live.log says what happens, never what anyone said, a card asks or a server answered. */
     @Test
     public void theLogHoldsNoWords() throws Exception {

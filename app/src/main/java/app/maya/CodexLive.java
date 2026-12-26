@@ -121,6 +121,8 @@ final class CodexLive {
     private static Object screen;
     private static Sessions.Session screenChat;
     private static boolean visible;
+    /** That screen also has the focus: nothing lies over it (the notification shade, a dialog, the other half of a split screen). */
+    private static boolean focused;
     /** The call waits, microphone closed, until its chat is back in front. */
     private static volatile boolean held;
     /** The chat's own task opened another app over it. */
@@ -137,14 +139,23 @@ final class CodexLive {
     }
 
     /** A chat's screen is in front (main thread): its call goes on; one in another chat ends. */
-    static void shown(Object owner, Sessions.Session s) {
+    static void shown(Object owner, Sessions.Session s, boolean hasFocus) {
         screen = owner;
         screenChat = s;
         visible = true;
+        focused = hasFocus;
         byTask = false;
         if (ses == null) return;
         if (ses != s) end(app.getString(R.string.maya_live_ended_left));
-        else if (!endIfBlocked()) hold(false);
+        else if (!endIfBlocked()) hold(!LiveTurns.inFront(visible, focused));
+    }
+
+    /** That screen got or lost the focus (main thread): without it the call waits, microphone closed, though it still shows. */
+    static void focus(Object owner, boolean hasFocus) {
+        if (screen != owner) return;
+        focused = hasFocus;
+        if (ses == null || endIfBlocked()) return;
+        hold(!LiveTurns.inFront(visible, focused));
     }
 
     /** That screen isn't in front any more (main thread): the microphone closes at once. closing: it won't be back. */
@@ -362,7 +373,8 @@ final class CodexLive {
         if (cannot != null) return cannot;
         if (!visible || screenChat != s) return c.getString(R.string.maya_live_open_chat);
         if (ses != null) end(null);
-        held = byTask = false;
+        held = !LiveTurns.inFront(visible, focused); // (from a sheet still closing: it listens once the chat has the focus)
+        byTask = false;
         phone = !chatGpt(c);
         Voice.stopListening();
         Voice.stopSpeaking();
@@ -518,7 +530,7 @@ final class CodexLive {
         Notification n = new Notification.Builder(app, ControlIndicator.CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentTitle(app.getString(R.string.live_notification_title, ses.brainName()))
-                .setContentText(ses.label())
+                // (the agent only, not which chat)
                 .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(null, app.getString(R.string.live_end), stop).build())
                 .setOngoing(true)
