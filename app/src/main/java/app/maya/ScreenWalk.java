@@ -1,5 +1,8 @@
 package app.maya;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -745,11 +748,24 @@ final class ScreenWalk {
 
     /**
      * A mark of every filled box, to notice that one changed while Maya was asking, also when the card could not
-     * show its words. A number, never the words.
+     * show its words: a digest, never the words. A screen that can't be read to the end never matches another one.
      */
     static String filledMark(List<Win> windows, long deadlineNs) {
         List<String> all = filledBoxes(windows, deadlineNs, Integer.MAX_VALUE, false);
-        return all == null ? "unread" : all.size() + ":" + all.hashCode();
+        if (all == null) return "unread:" + System.nanoTime();
+        try {
+            MessageDigest d = MessageDigest.getInstance("SHA-256");
+            for (String s : all) {
+                byte[] b = s.getBytes(StandardCharsets.UTF_8);
+                d.update((b.length + ":").getBytes(StandardCharsets.UTF_8));
+                d.update(b);
+            }
+            StringBuilder out = new StringBuilder().append(all.size()).append(':');
+            for (byte b : d.digest()) out.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+            return out.toString();
+        } catch (NoSuchAlgorithmException e) {
+            return "unread:" + System.nanoTime();
+        }
     }
 
     private static List<String> filledBoxes(List<Win> windows, long deadlineNs, int max, boolean forCard) {

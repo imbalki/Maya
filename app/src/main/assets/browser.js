@@ -159,6 +159,15 @@
       : /cvv|cvc|csc|card|cc.?num|expir|iban|routing|sort code|carte|tarjeta/i.test(m[0]) ? 'payment' : 'one-time code';
   };
 
+  // As the phone app's secret boxes: these words about a card or a code are never quoted, though Maya may still type
+  var SECRET_WORDS = /(?:^|[^\p{L}])(?:otp|cvv2?|cvc|csc|pin|upi|card)(?![\p{L}])|one\s*time\s*(?:code|password|pin)/iu;
+  B.secretish = function (el) {
+    if (B.sensitive(el)) return true;
+    var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
+      el.labels && el.labels.length ? el.labels[0].innerText : '', labelled(el)].join(' ');
+    return SECRET_WORDS.test(words.replace(/[_-]/g, ' '));
+  };
+
   function describe(el, r) {
     var ref = refOf(el), out = '[' + ref + '] ' + r, l = label(el);
     if (l) out += ' "' + l.replace(/"/g, "'") + '"';
@@ -710,9 +719,10 @@
     }
     var m = messageFacts(el);
     // (only a button that doesn't say what it does needs them: no name, or a short word such as "OK")
-    var noName = nameless(el), words = noName || label(el).replace(/[^\p{L}]/gu, '').length <= 24 ? unsentWords() : [];
+    // (the mark is taken for every button: a long-named Send beside a box whose words are hidden needs it too)
+    var all = unsentWords(), noName = nameless(el), words = noName || label(el).replace(/[^\p{L}]/gu, '').length <= 24 ? all : [];
     return {
-      nameless: noName, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: words.mark || '',
+      nameless: noName, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
@@ -865,7 +875,7 @@
 
   // The words waiting in the page's own writing boxes, inside web components and same-site frames too
   function unsentWords() {
-    var out = [], mark = 7;
+    var out = [], seen = [];
     (function deep(root) {
       if (!root || !root.querySelectorAll) return;
       Array.prototype.forEach.call(root.querySelectorAll('*'), function (n) {
@@ -879,13 +889,19 @@
         var v = fieldValue(n);
         // a box about a card or a code may still be a chat: it counts, its words are never shown
         if (!v) return;
-        out.push(B.sensitive(n) ? '' : v);
-        for (var i = 0; i < v.length; i++) mark = (mark * 31 + v.charCodeAt(i)) | 0;
-        mark = (mark * 31 + 1) | 0;
+        out.push(B.secretish(n) ? '' : v);
+        seen.push(v);
       });
     })(document);
-    // a number, never the words: did a box change while Maya was asking?
-    out.mark = out.length ? '#' + out.length + ':' + mark : '';
+    // Did a box change while Maya was asking? The words are compared here, exactly, and stay here: what goes out is
+    // a number that moves whenever they differ, with a part of its own for each load of the page.
+    var all = JSON.stringify(seen);
+    if (all !== B.markText) {
+      B.markText = all;
+      B.markSeq = (B.markSeq || 0) + 1;
+    }
+    B.markNonce = B.markNonce || Math.random().toString(36).slice(2);
+    out.mark = out.length ? '#' + out.length + ':' + B.markNonce + '.' + B.markSeq : '';
     return out;
   }
 
@@ -984,7 +1000,7 @@
       if (B.sensitive(n)) continue;
       var blob = fieldBlob(n);
       if (isSearchField(n)) continue;
-      var val = fieldValue(n);
+      var val = B.secretish(n) ? '' : fieldValue(n);
       var inRoot = within(n, root);
       if (isRecipientField(n, blob)) {
         if (val) mailFields.push({kind: 'to', val: val, inRoot: inRoot});
@@ -1062,7 +1078,7 @@
       focusedMultiline = atag === 'TEXTAREA' || !!active.isContentEditable;
       var ablob = fieldBlob(active);
       focusedMailField = isRecipientField(active, ablob) || isSubjectField(ablob);
-      if (!B.sensitive(active)) focusedText = fieldValue(active);
+      if (!B.secretish(active)) focusedText = fieldValue(active);
     }
     return {
       count: count, draft: draft, to: to, subject: subject, body: body,

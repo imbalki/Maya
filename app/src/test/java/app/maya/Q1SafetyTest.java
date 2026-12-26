@@ -305,7 +305,15 @@ public class Q1SafetyTest {
         assertEquals("it counts, without its words", Collections.singletonList(""), filled);
         assertFalse(SafetyNet.unclearDraft("4111", filled).contains("4111"));
         String mark = ScreenWalk.filledMark(Collections.singletonList(win(page, "com.x")), soon);
-        assertFalse(mark.contains("4111"));
+        assertTrue("a digest, not the words", mark.matches("1:[0-9a-f]{64}"));
+        // review of 006df7e: "Aa" and "BB" share a short hash, and a screen not read must not look unchanged
+        ScreenWalk.Tree aa = ScreenWalk.Tree.group(0, 0, W, H, ScreenWalk.Tree.edit("Aa", "", "PIN", "pin", 40, 300, 1040, 500));
+        ScreenWalk.Tree bb = ScreenWalk.Tree.group(0, 0, W, H, ScreenWalk.Tree.edit("BB", "", "PIN", "pin", 40, 300, 1040, 500));
+        assertFalse(ScreenWalk.filledMark(Collections.singletonList(win(aa, "com.x")), soon)
+                .equals(ScreenWalk.filledMark(Collections.singletonList(win(bb, "com.x")), soon)));
+        long past = System.nanoTime() - 1;
+        assertFalse(ScreenWalk.filledMark(Collections.singletonList(win(aa, "com.x")), past)
+                .equals(ScreenWalk.filledMark(Collections.singletonList(win(aa, "com.x")), past - 1)));
         ScreenWalk.Tree edited = ScreenWalk.Tree.group(0, 0, W, H,
                 ScreenWalk.Tree.edit("4112", "", "Message about your card", "text", 40, 300, 1040, 500));
         assertFalse("a change while Maya was asking is still noticed",

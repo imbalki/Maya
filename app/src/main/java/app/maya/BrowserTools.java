@@ -1042,6 +1042,8 @@ final class BrowserTools {
         SafetyNet.WebDraft web = read == null ? SafetyNet.WebDraft.NONE : read.web;
         String people = !web.to.isEmpty() ? web.to : (read == null ? "" : read.to);
         String value = web.countsAsTyped() ? web.boundText() : (read == null ? "" : read.value);
+        // words the card can't show are still compared (in memory only), so a change while asking is noticed
+        if (web.unread && read != null) value += "\n" + read.value;
         ScreenDecision.Control ctl = ScreenDecision.control(label, ids, "enter", false, false, true);
         boolean shop = page != null && (page.place == ScreenDecision.Place.SHOP
                 || page.place == ScreenDecision.Place.PAYING);

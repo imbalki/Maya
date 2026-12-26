@@ -547,6 +547,10 @@ public class BrowserEnterTest {
         String mark = BrowserTools.jsonString(chromeJson("post-picture-two-forms.target.pic"), "unsentMark");
         assertTrue(mark, mark.startsWith("#2:") && !mark.contains("note"));
         assertEquals("nothing written, no mark", "", nz(BrowserTools.jsonString(quiet, "unsentMark")));
+        for (String name : new String[]{"post-picture-bank-card.target.pic", "post-picture-bank-card.target.send"}) {
+            assertFalse("a box about a card is never quoted", chromeJson(name).contains("4111"));
+        }
+        assertFalse(chromeJson("post-picture-bank-card.target.send").contains("\"unsentMark\":\"\""));
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));
