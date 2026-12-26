@@ -39,6 +39,22 @@ public class BrowserEnterTest {
         assertTrue("contenteditable values are stored", js.contains("inp.isContentEditable"));
     }
 
+    /** Review of 3fbb241: an Enter card never shows a box about a card or a code, and a space counts as a change. */
+    @Test
+    public void anEnterCardHidesSecretBoxesAndSpacesCount() throws Exception {
+        BrowserTools.FieldRead upi = read("name@bank", "", "vpa", "UPI", "Send");
+        assertTrue(BrowserTools.enterWords(upi, "name@bank").contains("name@bank"));
+        upi.secret = true;
+        assertEquals(SafetyNet.WebDraft.CANNOT_READ, BrowserTools.enterWords(upi, "name@bank"));
+        SafetyNet.WebDraft web = SafetyNet.WebDraft.pick(1, "a b", true, false, "a b", "", "", "", false);
+        ScreenDecision.Screen page = ScreenDecision.browserPage("Chat", "https://chat.example", "chat", false);
+        ScreenDecision.Bound one = BrowserTools.boundFromFieldRead(new BrowserTools.FieldRead(false, false, false, false,
+                false, false, false, true, "a b", "", "msg", "body", "chat", "Send", web), page, "https://chat.example", "Send");
+        ScreenDecision.Bound two = BrowserTools.boundFromFieldRead(new BrowserTools.FieldRead(false, false, false, false,
+                false, false, false, true, "a\n\nb", "", "msg", "body", "chat", "Send", web), page, "https://chat.example", "Send");
+        assertFalse(one.draft.equals(two.draft));
+    }
+
     @Test
     public void appendBindsTheWholeFieldValueFromTheRead() throws Exception {
         BrowserTools.FieldRead first = read("hello world extra", "a@example", "msg", "body", "Send");
@@ -551,6 +567,9 @@ public class BrowserEnterTest {
             assertFalse("a box about a card is never quoted", chromeJson(name).contains("4111"));
         }
         assertFalse(chromeJson("post-picture-bank-card.target.send").contains("\"unsentMark\":\"\""));
+        String all = chromeJson("post-picture-bank-card.targets");
+        assertTrue("the page was read", all.contains("its words are hidden"));
+        assertFalse("not by browser_read, a tap or a focused box", all.contains("4111"));
         String card = chromeJson("post-picture-card.target.pic");
         assertEquals("1", BrowserTools.jsonRaw(card, "unsent").trim());
         assertEquals("a box about a card counts, its words are not passed on", "", nz(BrowserTools.jsonString(card, "unsentText")));

@@ -55,7 +55,8 @@ snippet = (
     "try{fe.focus();}catch(e){}"
     "fields[fid]=window.__maya.fieldRead(fref);}"
     "var x=document.createElement('pre');x.id='maya-targets';"
-    "x.textContent=JSON.stringify({targets:targets,fields:fields});document.body.appendChild(x);"
+    "var rd=null;if(document.body.hasAttribute('data-maya-read')){p.hidden=true;rd=window.__maya.read();p.hidden=false;}"
+    "x.textContent=JSON.stringify({targets:targets,fields:fields,read:rd});document.body.appendChild(x);"
     "})();</script>\n"
 )
 lower = html.lower()

@@ -2562,6 +2562,11 @@ final class Tools {
             "Not swiped: the screen changed while Maya was asking. Call read_screen and do the step again.";
 
     private ScreenDecision.Bound boundOf(AccessibilityNodeInfo n, boolean enter) {
+        return boundOf(n, null, enter);
+    }
+
+    /** hit: what lies on n at the tapped spot, when that is something else: a nameless button on a named row, say. */
+    private ScreenDecision.Bound boundOf(AccessibilityNodeInfo n, AccessibilityNodeInfo hit, boolean enter) {
         if (n == null) {
             return ScreenDecision.Bound.of(null, null, "", "", "", "", "");
         }
@@ -2591,7 +2596,10 @@ final class Tools {
         // words the card could not show still have to be the same when it is pressed (kept with the app's name, which
         // is compared for every control)
         String mark = "";
-        if (phone.unknown || phone.unread || (!enter && (ApprovalRules.vagueGo(labels) || ScreenWalk.nameless(new A11yN(n))))) {
+        List<String> pressed = new ArrayList<>(labels);
+        if (hit != null && hit != n && !enter) addLabels(pressed, hit);
+        if (phone.unknown || phone.unread || (!enter && (ApprovalRules.vagueGo(pressed) || ScreenWalk.namelessPress(
+                new A11yN(n), hit == null || hit == n ? null : new A11yN(hit))))) {
             mark = "\n" + ScreenWalk.filledMark(wrapWindows(windows()), System.nanoTime() + ScreenDecision.READ_BUDGET_NS);
         }
         String title = windowTitle();
@@ -2629,7 +2637,7 @@ final class Tools {
             if (now != null && Guard.offLimits(svc, now)) now = hit;
             if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
         }
-        ScreenDecision.Bound fresh = boundOf(now != null ? now : hit, enter);
+        ScreenDecision.Bound fresh = boundOf(now != null ? now : hit, n != null ? hit : null, enter);
         return ScreenDecision.refuseIfChanged(judged, fresh, changed);
     }
 
@@ -2681,7 +2689,7 @@ final class Tools {
         CARD_SHOWN.set(false);
         WAITED.set(false);
         forgetWalk();
-        ScreenDecision.Bound judged = boundOf(n != null ? n : hit, false);
+        ScreenDecision.Bound judged = boundOf(n != null ? n : hit, n != null ? hit : null, false);
         String blocked = guard(n, hit);
         if (blocked != null) return blocked;
         int[] xy = {x, y};

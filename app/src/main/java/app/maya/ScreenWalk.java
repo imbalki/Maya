@@ -790,7 +790,9 @@ final class ScreenWalk {
                     String hint = n.hint() == null ? "" : n.hint().trim();
                     if (!t.equals(hint) && SafetyNet.pressMaySend(t, n.desc(), n.viewId(), hint, n.inputType(),
                             n.pkg(), inPage)) {
-                        out.add(forCard && SafetyNet.secretBox(n.desc(), n.viewId(), hint, n.inputType()) ? "" : t);
+                        // (the mark takes the words as typed: a space counts)
+                        out.add(!forCard ? n.words()
+                                : SafetyNet.secretBox(n.desc(), n.viewId(), hint, n.inputType()) ? "" : t);
                         if (out.size() >= max) return out;
                     }
                 }

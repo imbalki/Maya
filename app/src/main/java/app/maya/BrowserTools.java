@@ -397,8 +397,7 @@ final class BrowserTools {
         boolean payForm = read0.hasPayForm ? read0.payForm : f.optBoolean("payForm");
         boolean deleteForm = read0.hasDeleteForm ? read0.deleteForm : f.optBoolean("deleteForm");
         SafetyNet.WebDraft webEnter = read0.web;
-        String whole = webEnter.countsAsTyped() ? webEnter.quotedOnCard() : read0.value;
-        if (whole.isEmpty()) whole = webEnter.unread || webEnter.unknown ? webEnter.boundText() : text;
+        String whole = enterWords(read0, text);
         ScreenDecision.Screen page = pageScreen(key, ref, pageTitle, pageUrl, formBits, payForm, deleteForm);
         SafetyMode.Kept kept = (read0.search || f.optBoolean("search")) ? null
                 : SafetyMode.browserKeptSubmit(sendLabel, formBits, pageUrl, payForm, deleteForm);
@@ -960,6 +959,8 @@ final class BrowserTools {
         final boolean missing, replaced, search, payForm, deleteForm, hasPayForm, hasDeleteForm, multiline;
         final String value, to, ids, label, form, submitLabel;
         final SafetyNet.WebDraft web;
+        /** The box is about a card or a code. */
+        boolean secret;
 
         FieldRead(boolean missing, boolean replaced, boolean search, boolean payForm, boolean deleteForm,
                   boolean hasPayForm, boolean hasDeleteForm, boolean multiline,
@@ -1007,11 +1008,13 @@ final class BrowserTools {
                 return new FieldRead(miss, repl, false, false, false, false, false, false,
                         "", "", "", "", "", "");
             }
-            return new FieldRead(false, false, o.optBoolean("search"), o.optBoolean("payForm"),
+            FieldRead read = new FieldRead(false, false, o.optBoolean("search"), o.optBoolean("payForm"),
                     o.optBoolean("deleteForm"), o.has("payForm"), o.has("deleteForm"),
                     o.optBoolean("multiline"), o.optString("value", ""), o.optString("to", ""),
                     o.optString("ids", ""), o.optString("label", ""), o.optString("form", ""),
                     o.optString("submitLabel", ""), webDraftOf(o));
+            read.secret = o.optBoolean("secret");
+            return read;
         }
     }
 
@@ -1034,6 +1037,19 @@ final class BrowserTools {
         return SafetyNet.namelessDraft(own, t.optBoolean("nameless") || ApprovalRules.vagueGo(t.optString("label", "")), t.optInt("unsent"), t.optString("unsentText", ""));
     }
 
+    private static String oneLine(String s) {
+        return s == null ? "" : s.trim().replaceAll("\\s+", " ");
+    }
+
+    /** The words on an Enter card: never those of a box about a card or a code. typed: what Maya put there. */
+    static String enterWords(FieldRead read, String typed) {
+        if (read.secret) return SafetyNet.WebDraft.CANNOT_READ;
+        SafetyNet.WebDraft web = read.web;
+        String whole = web.countsAsTyped() ? web.quotedOnCard() : read.value;
+        if (!whole.isEmpty()) return whole;
+        return web.unread || web.unknown ? web.boundText() : typed;
+    }
+
     static ScreenDecision.Bound boundFromFieldRead(FieldRead read, ScreenDecision.Screen page, String pageUrl,
                                                    String sendLabel) {
         String label = sendLabel == null || sendLabel.isEmpty()
@@ -1043,7 +1059,10 @@ final class BrowserTools {
         String people = !web.to.isEmpty() ? web.to : (read == null ? "" : read.to);
         String value = web.countsAsTyped() ? web.boundText() : (read == null ? "" : read.value);
         // words the card can't show are still compared (in memory only), so a change while asking is noticed
-        if (web.unread && read != null) value += "\n" + read.value;
+        // so is a change of spaces or line breaks only
+        if (read != null && (web.unread || (!value.equals(read.value) && oneLine(value).equals(oneLine(read.value))))) {
+            value += "\n" + read.value;
+        }
         ScreenDecision.Control ctl = ScreenDecision.control(label, ids, "enter", false, false, true);
         boolean shop = page != null && (page.place == ScreenDecision.Place.SHOP
                 || page.place == ScreenDecision.Place.PAYING);

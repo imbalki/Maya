@@ -98,7 +98,8 @@
     var l = el.getAttribute('aria-label') || labelled(el);
     if (!l && el.labels && el.labels.length) l = el.labels[0].innerText;
     if (!l && el.tagName === 'INPUT' && /^(submit|button|reset)$/i.test(el.type)) l = el.value;
-    if (!l && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT') l = el.innerText;
+    if (!l && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT'
+        && !(el.isContentEditable && B.secretish(el))) l = el.innerText;
     if (!l) l = el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt');
     if (!l) {
       var img = el.querySelector && el.querySelector('img[alt],[aria-label],svg title');
@@ -175,6 +176,7 @@
     if (r === 'textbox' || r === 'searchbox') {
       var kind = B.sensitive(el);
       if (kind) out += ' (' + kind + ' field: the user fills it in)';
+      else if (B.secretish(el)) out += ' (its words are hidden)';
       else {
         var v = el.isContentEditable ? el.innerText : el.value;
         if (v) out += ' value="' + clean(v, 60).replace(/"/g, "'") + '"';
@@ -725,7 +727,8 @@
       nameless: noName, unsent: words.length, unsentText: words.length === 1 ? words[0] : '', unsentMark: all.mark,
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
-      title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
+      title: clean(el.getAttribute('title') || el.getAttribute('aria-label')
+        || (/^(INPUT|TEXTAREA)$/.test(el.tagName) && !/^(submit|button|reset)$/i.test(el.type) && B.secretish(el) ? '' : el.value) || '', 60),
       submits: submits, payForm: pay, deleteForm: del, form: formBits,
       href: el.getAttribute('href') || '',
       disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-busy') === 'true'),
@@ -890,7 +893,7 @@
         // a box about a card or a code may still be a chat: it counts, its words are never shown
         if (!v) return;
         out.push(B.secretish(n) ? '' : v);
-        seen.push(v);
+        seen.push(n.isContentEditable ? (n.innerText || '') : (n.value || '')); // (as typed: a space counts)
       });
     })(document);
     // Did a box change while Maya was asking? The words are compared here, exactly, and stay here: what goes out is
@@ -1171,7 +1174,7 @@
       return {missing: true, replaced: true, label: label(el), role: r || el.tagName.toLowerCase()};
     }
     var bits = fieldBits(el, r);
-    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText, focusedMultiline: bits.focusedMultiline, focusedMailField: bits.focusedMailField};
+    return {ok: true, label: bits.label, ids: bits.ids, multiline: bits.multiline, search: bits.search, submitLabel: bits.submitLabel, form: bits.form, payForm: bits.payForm, deleteForm: bits.deleteForm, secret: bits.secret, value: bits.value, to: bits.to, subject: bits.subject, body: bits.body, message: bits.message, composerCount: bits.composerCount, mail: bits.mail, focusedIsComposer: bits.focusedIsComposer, focusedIsSearch: bits.focusedIsSearch, focusedText: bits.focusedText, focusedMultiline: bits.focusedMultiline, focusedMailField: bits.focusedMailField};
   };
 
   function fieldBits(el, r) {
@@ -1211,7 +1214,7 @@
     var m = messageFacts(el);
     return {label: label(el), ids: ids, multiline: el.tagName === 'TEXTAREA' || el.isContentEditable,
       search: search || m.search, submitLabel: btn, form: formBits, payForm: pay, deleteForm: del,
-      value: value, to: to || m.to, subject: m.subject, body: m.body, message: m.draft,
+      secret: B.secretish(el), value: value, to: to || m.to, subject: m.subject, body: m.body, message: m.draft,
       composerCount: m.count, mail: m.mail, focusedIsComposer: m.focusedIsComposer,
       focusedIsSearch: m.focusedIsSearch, focusedText: m.focusedText,
       focusedMultiline: m.focusedMultiline, focusedMailField: m.focusedMailField};
