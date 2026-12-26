@@ -23,6 +23,8 @@ final class Providers {
         JSONArray models = new JSONArray();
         /** The model a chat on Default uses when this service is an agent's default ("": the first listed). */
         String model = "";
+        /** The person chose the model on a service screen; Maya never replaces a pick like that by itself. */
+        boolean picked;
         /** The models the pickers show (empty: all of them; OpenRouter lists hundreds). */
         java.util.Set<String> shown = new java.util.LinkedHashSet<>();
         /** Switched off by the user: its key stays saved, but no chat or agent uses it and Maya doesn't call it. */
@@ -71,10 +73,21 @@ final class Providers {
             return out.length() == 0 ? models : out;
         }
 
+        /** True for a service hosted by OpenRouter. */
+        boolean openRouter() {
+            String a = (anthropic + " " + openai).toLowerCase(java.util.Locale.ROOT);
+            return a.contains("openrouter.ai");
+        }
+
         String defaultModel() {
             if (!model.isEmpty() || models.length() == 0) return model;
-            List<String> chat = chatModels(offered());
-            return chat.isEmpty() ? offered().optJSONObject(0).optString("id") : chat.get(0);
+            org.json.JSONArray off = offered();
+            List<String> chat = chatModels(off);
+            if (openRouter()) {
+                // never choose a paid, data-keeping or picture-blind model without the person's tap
+                return OpenRouterModels.pickDefault(off, chat);
+            }
+            return chat.isEmpty() ? off.optJSONObject(0).optString("id") : chat.get(0);
         }
 
         JSONObject modelInfo(String m) {
@@ -143,6 +156,7 @@ final class Providers {
                 p.anthropic = o.optString("anthropic");
                 p.openai = o.optString("openai");
                 p.model = o.optString("model");
+                p.picked = o.optBoolean("picked");
                 p.off = o.optBoolean("off");
                 JSONArray m = o.optJSONArray("models");
                 if (m != null) p.models = m;
@@ -269,7 +283,7 @@ final class Providers {
 
     private static JSONObject json(P p) throws Exception {
         return new JSONObject().put("id", p.id).put("name", p.name).put("anthropic", p.anthropic).put("openai", p.openai)
-               .put("model", p.model).put("shown", new JSONArray(p.shown)).put("off", p.off);
+               .put("model", p.model).put("picked", p.picked).put("shown", new JSONArray(p.shown)).put("off", p.off);
     }
 
     /** Asks the service for its models (OpenAI-style address first: it lists more) and keeps them. */
@@ -279,6 +293,15 @@ final class Providers {
         JSONArray m = list(key, p.anthropic, p.openai);
         if (m.toString().equals(p.models.toString())) return; // nothing new: the files stay as they are
         p.models = m;
+        // heal an old auto-picked free OpenRouter model that can't see pictures or use tools: never touch a hand pick
+        if (p.openRouter() && !p.picked && !p.model.isEmpty() && p.model.endsWith(":free")) {
+            JSONObject mi = p.modelInfo(p.model);
+            if (mi != null && OpenRouterModels.hasCapabilityInfo(mi) && !OpenRouterModels.isSafeDefault(mi)) {
+                JSONArray off = p.offered();
+                String better = OpenRouterModels.pickDefault(off, chatModels(off));
+                if (!better.isEmpty()) p.model = better;
+            }
+        }
         store(c);
     }
 

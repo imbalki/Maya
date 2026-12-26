@@ -505,6 +505,7 @@ final class WebSettings {
                 }
                 choice("model." + p.id, t(R.string.conn_models) + " · " + p.name, "", p.defaultModel(), list.toArray(new String[0][]), v -> {
                     p.model = v;
+                    p.picked = true;
                     Providers.save(c, p, null);
                     for (String a : Connections.AGENTS) if (Connections.defaultsTo(a, p)) Prefs.setAgentDefault(c, a, Providers.ref(p, v));
                     Connections.changed();

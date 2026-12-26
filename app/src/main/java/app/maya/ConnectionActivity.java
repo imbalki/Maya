@@ -370,6 +370,7 @@ public class ConnectionActivity extends Screen implements Connections.Listener, 
             r.setOnClickListener(v -> {
                 d[0].dismiss();
                 p.model = mid;
+                p.picked = true;
                 try {
                     Providers.save(this, p, null);
                 } catch (Exception ignored) {

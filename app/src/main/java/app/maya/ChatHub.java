@@ -4099,6 +4099,18 @@ final class ChatHub {
      * which come after an answer that stands.
      */
     private void addRunError(Sessions.Session ses, String text) {
+        if (OpenRouterModels.isNoPictureError(text)) {
+            // plain message with a button to pick another model, not the raw engine error
+            int n = ses.messages.size();
+            add(ses, Bubble.Kind.NOTE, app.getString(R.string.maya_model_cannot_see_pictures));
+            if (ses.messages.size() <= n) return;
+            Sessions.Msg card = ses.messages.get(ses.messages.size() - 1);
+            if (card.kind == Bubble.Kind.NOTE) {
+                card.noPictures = true;
+                sessions.save(ses);
+            }
+            return;
+        }
         int n = ses.messages.size();
         add(ses, Bubble.Kind.ERROR, text);
         if (ses.messages.size() <= n) return; // (held back while Auto tries: see add)

@@ -174,13 +174,15 @@ final class Connections {
      * list, and a new or changed key is checked.
      */
     static void saved(Context c, Providers.P q, boolean check) {
-        for (String a : AGENTS) {
+        String pick = q.defaultModel();
+        if (!pick.isEmpty()) for (String a : AGENTS) {
             if (q.fits(a) && Prefs.agentDefault(c, a).isEmpty() && !"opencode".equals(a)
-                    && !SetupState.ownModels(c, a)) Prefs.setAgentDefault(c, a, Providers.ref(q, q.defaultModel()));
+                    && !SetupState.ownModels(c, a)) Prefs.setAgentDefault(c, a, Providers.ref(q, pick));
         }
         // "Local model" was the first-run choice: OpenCode's chats use this server, not its free models
-        if (Prefs.localSetup(c) && q.local() && q.fits("opencode") && Prefs.agentDefault(c, "opencode").isEmpty()) {
-            Prefs.setAgentDefault(c, "opencode", Providers.ref(q, q.defaultModel()));
+        if (!pick.isEmpty() && Prefs.localSetup(c) && q.local() && q.fits("opencode")
+                && Prefs.agentDefault(c, "opencode").isEmpty()) {
+            Prefs.setAgentDefault(c, "opencode", Providers.ref(q, pick));
         }
         OpenRouterSetup.saved(c, q); // Maya: the user's OpenRouter key is what OpenCode's chats run on
         refreshAgents(c);

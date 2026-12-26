@@ -519,8 +519,25 @@ final class Models {
     static String detail(String backend, String id, String defaultHint) {
         if (id.isEmpty()) return defaultHint;
         long w = window(id);
-        String shown = Providers.of(id) != null ? Providers.model(id) : id;
-        return w > 0 ? shown + " · " + MayaApp.str(R.string.models_context, tokens(w)) : shown;
+        Providers.P p = Providers.of(id);
+        String shown = p != null ? Providers.model(id) : id;
+        String line = w > 0 ? shown + " · " + MayaApp.str(R.string.models_context, tokens(w)) : shown;
+        String tags = p == null ? "" : tags(p.modelInfo(shown));
+        return tags.isEmpty() ? line : line + " · " + tags;
+    }
+
+    /** Plain marks for a service model: seeing pictures, using tools, price and data retention when the service says. */
+    static String tags(org.json.JSONObject m) {
+        if (!OpenRouterModels.hasCapabilityInfo(m)) return "";
+        StringBuilder b = new StringBuilder();
+        b.append(MayaApp.str(OpenRouterModels.seesPictures(m) ? R.string.maya_model_sees_pictures
+                : R.string.maya_model_no_pictures));
+        b.append(" · ").append(MayaApp.str(OpenRouterModels.usesTools(m) ? R.string.maya_model_uses_tools
+                : R.string.maya_model_no_tools));
+        if (m.has("free")) b.append(" · ").append(MayaApp.str(m.optBoolean("free")
+                ? R.string.maya_model_free : R.string.maya_model_paid));
+        if (m.optBoolean("keepsData")) b.append(" · ").append(MayaApp.str(R.string.maya_model_keeps_data));
+        return b.toString();
     }
 
     /** 1048576 → "1M", 200000 → "200K", 8104 → "8.1K". */

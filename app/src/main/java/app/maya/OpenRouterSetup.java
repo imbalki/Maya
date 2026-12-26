@@ -48,7 +48,8 @@ final class OpenRouterSetup {
         if (!on(c) || q == null || !Connections.isOpenRouter(q) || !q.fits("opencode")) return;
         String cur = Prefs.agentDefault(c, "opencode");
         Providers.P now = Providers.of(cur);
-        if (cur.isEmpty() || now == null || now.off) Prefs.setAgentDefault(c, "opencode", Providers.ref(q, q.defaultModel()));
+        String pick = q.defaultModel();
+        if (!pick.isEmpty() && (cur.isEmpty() || now == null || now.off)) Prefs.setAgentDefault(c, "opencode", Providers.ref(q, pick));
     }
 
     /**
@@ -64,6 +65,7 @@ final class OpenRouterSetup {
      * regardless of whether OpenRouter setup is on. Other agents are unchanged.
      */
     static boolean refusalFor(boolean setupOn, String backend, String effective) {
-        return "opencode".equals(backend) && (effective == null || effective.trim().isEmpty());
+        String m = effective == null ? "" : effective.trim();
+        return "opencode".equals(backend) && (m.isEmpty() || m.endsWith("/"));
     }
 }
