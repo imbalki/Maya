@@ -28,6 +28,8 @@ public class MayaTeamActivity extends Activity {
     private boolean membersTouched;
     private int scrollY = 0;
     private AlertDialog activeDialog;
+    private boolean startOpened;
+    private String startedChatId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,8 +74,23 @@ public class MayaTeamActivity extends Activity {
         Sessions.Session ses = hub == null ? null : hub.sessions.current;
         if (ses != null && ses.parent.isEmpty() && ses.team != null) return ses.team.copy();
         if (ses != null && ses.parent.isEmpty() && ses.lastTeam != null) return ses.lastTeam.copy();
-        String agent = Prefs.backend(this);
-        return Team.preset(this, Team.LEAD, agent);
+        return Team.preset(this, Team.LEAD, teamAgent(false));
+    }
+
+    /** The agent for the team being built: the reused chat's agent, or the default for a new chat. */
+    private String teamAgent(boolean existingTeamOnChat) {
+        ChatHub hub = ChatHub.get(this);
+        Sessions.Session ses = hub == null ? null : hub.sessions.current;
+        boolean has = ses != null;
+        boolean member = has && !ses.parent.isEmpty();
+        boolean teamOn = has && ses.team != null;
+        return MayaAdvancedLogic.teamAgent(has, member, teamOn, existingTeamOnChat,
+                has ? ses.backend : null, Prefs.backend(this));
+    }
+
+    /** The agent shown as the leader: a copied team on the current chat keeps that chat's agent. */
+    private String leaderAgent() {
+        return teamAgent(true);
     }
 
     private void render() {
@@ -109,18 +126,22 @@ public class MayaTeamActivity extends Activity {
         content.addView(MayaLook.secondaryButton(this, s, getString(R.string.maya_team_add),
                 "plus", v -> addHelper()));
 
+        boolean enabled = MayaAdvancedLogic.startEnabled(team.members.size());
         android.widget.Button start = MayaLook.mainButton(this, s,
                 getString(R.string.maya_team_start), v -> startTeam());
-        start.setEnabled(MayaAdvancedLogic.startEnabled(team.members.size()));
-        View actions = MayaLook.actions(this, s, start);
+        start.setEnabled(enabled);
+        start.setAlpha(enabled ? 1f : 0.5f);
+        int hintRes = MayaAdvancedLogic.startHintRes(team.members.size());
+        TextView why = hintRes == 0 ? null : MayaLook.secondary(this, s, getString(hintRes), 15f);
+        View actions = MayaLook.actions(this, s, why, start);
 
         View root = MayaLook.screen(this, s, content, actions);
-        setContentView(root);
+        setContentView(MayaProtectedDialog.protect(root));
         restoreScroll(root, scrollY);
     }
 
     private LinearLayout helpersCard(MayaLook.Style s) {
-        String leaderName = Account.nameOf(Prefs.backend(this));
+        String leaderName = Account.nameOf(leaderAgent());
         List<MayaAdvancedLogic.HelperRow> rows = MayaAdvancedLogic.helperRows(
                 leaderName, getString(R.string.maya_team_leader_sub),
                 MayaAdvancedLogic.membersOf(team));
@@ -188,7 +209,7 @@ public class MayaTeamActivity extends Activity {
         String next = MayaAdvancedLogic.structureOf(shape);
         if (next.equals(team.structure)) return;
         if (MayaAdvancedLogic.replacePresetMembers(membersTouched)) {
-            Team n = Team.preset(this, next, Prefs.backend(this));
+            Team n = Team.preset(this, next, teamAgent(false));
             n.workspace = team.workspace;
             n.apps = team.apps;
             n.rules = team.rules;
@@ -203,7 +224,7 @@ public class MayaTeamActivity extends Activity {
     }
 
     private void addHelper() {
-        String agent = Prefs.backend(this);
+        String agent = teamAgent(false);
         team.add(Team.nextName(this, team), agent, "", "");
         membersTouched = true;
         render();
@@ -236,7 +257,7 @@ public class MayaTeamActivity extends Activity {
         dialog.setOnDismissListener(d -> {
             if (activeDialog == dialog) activeDialog = null;
         });
-        MayaDialog.show(dialog, s, () -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        MayaProtectedDialog.show(dialog, body, false, () -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String next = MayaAdvancedLogic.trimmedName(name.getText().toString());
             if (next.isEmpty()) {
                 Toast.makeText(this, R.string.maya_team_name_empty, Toast.LENGTH_SHORT).show();
@@ -267,6 +288,10 @@ public class MayaTeamActivity extends Activity {
 
     private void startTeam() {
         if (!MayaAdvancedLogic.startEnabled(team.members.size())) return;
+        if (startOpened && startedChatId != null) {
+            openChat(startedChatId);
+            return;
+        }
         ChatHub hub = ChatHub.get(this);
         if (hub == null) {
             Toast.makeText(this, R.string.maya_team_start_failed, Toast.LENGTH_LONG).show();
@@ -289,8 +314,14 @@ public class MayaTeamActivity extends Activity {
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
         }
-        startActivity(new Intent(this, MayaTaskActivity.class)
-                .putExtra(MayaTaskActivity.EXTRA_CHAT_ID, ses.id));
+        startOpened = true;
+        startedChatId = ses.id;
+        openChat(ses.id);
+    }
+
+    private void openChat(String chatId) {
+        startActivity(new Intent(this, ChatActivity.class).putExtra("id", chatId));
+        finish();
     }
 
     private int captureScroll() {

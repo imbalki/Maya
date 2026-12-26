@@ -45,11 +45,8 @@ public class MayaAdvancedActivity extends Activity {
         int padH = MayaLook.dp(this, 20);
         content.setPadding(padH, MayaLook.dp(this, 28), padH, MayaLook.dp(this, 16));
 
-        View search = MayaLook.iconButton(this, s, "search",
-                getString(R.string.maya_adv_search), 48, s.p.ink,
-                v -> MayaYouUi.open(this, SetupActivity.class));
         content.addView(MayaLook.topBar(this, s, getString(R.string.maya_adv_title),
-                getString(R.string.maya_back), v -> finish(), search));
+                getString(R.string.maya_back), v -> finish()));
         content.addView(MayaLook.secondary(this, s, getString(R.string.maya_adv_intro), 16f));
 
         for (MayaAdvancedLogic.Group group : MayaAdvancedLogic.GROUPS) {
@@ -62,7 +59,7 @@ public class MayaAdvancedActivity extends Activity {
         }
 
         View root = MayaLook.screen(this, s, content, null);
-        setContentView(root);
+        setContentView(MayaProtectedDialog.protect(root));
         restoreScroll(root, scrollY);
     }
 

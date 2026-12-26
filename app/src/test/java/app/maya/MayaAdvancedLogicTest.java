@@ -6,6 +6,8 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -131,12 +133,54 @@ public class MayaAdvancedLogicTest {
     public void startNeedsAMemberAndANewChatWhenTheCurrentOneCannotTakeATeam() {
         assertFalse(MayaAdvancedLogic.startEnabled(0));
         assertTrue(MayaAdvancedLogic.startEnabled(1));
+        assertEquals(R.string.maya_team_start_need_helper, MayaAdvancedLogic.startHintRes(0));
+        assertEquals(0, MayaAdvancedLogic.startHintRes(1));
         assertFalse(MayaAdvancedLogic.needsNewChat(true, false, false));
         assertTrue(MayaAdvancedLogic.needsNewChat(false, false, false));
         assertTrue(MayaAdvancedLogic.needsNewChat(true, true, false));
         assertTrue(MayaAdvancedLogic.needsNewChat(true, false, true));
         assertTrue(MayaAdvancedLogic.replacePresetMembers(false));
         assertFalse(MayaAdvancedLogic.replacePresetMembers(true));
+    }
+
+    @Test
+    public void teamUsesTheReusedChatsAgentAndTheDefaultForANewChat() {
+        assertEquals("chat-agent", MayaAdvancedLogic.teamAgent(
+                true, false, false, false, "chat-agent", "default-agent"));
+        assertEquals("chat-agent", MayaAdvancedLogic.teamAgent(
+                true, false, false, true, "chat-agent", "default-agent"));
+        assertEquals("default-agent", MayaAdvancedLogic.teamAgent(
+                true, true, false, false, "chat-agent", "default-agent"));
+        assertEquals("default-agent", MayaAdvancedLogic.teamAgent(
+                true, false, true, false, "chat-agent", "default-agent"));
+        assertEquals("default-agent", MayaAdvancedLogic.teamAgent(
+                false, false, false, false, "chat-agent", "default-agent"));
+        assertEquals("chat-agent", MayaAdvancedLogic.teamAgent(
+                true, false, true, true, "chat-agent", "default-agent"));
+        assertEquals("fallback", MayaAdvancedLogic.teamAgent(
+                true, false, false, false, "  ", "fallback"));
+    }
+
+    @Test
+    public void teamStartsInChatWithProtectionAndNoSearchShortcut() throws Exception {
+        String team = readSource("MayaTeamActivity.java");
+        assertTrue(team.contains("new Intent(this, ChatActivity.class).putExtra(\"id\", chatId)"));
+        assertTrue(team.contains("setContentView(MayaProtectedDialog.protect(root))"));
+        assertTrue(team.contains("MayaProtectedDialog.show(dialog, body"));
+        assertFalse(team.contains("MayaTaskActivity"));
+        assertTrue(team.contains("start.setAlpha(enabled ? 1f : 0.5f)"));
+        String adv = readSource("MayaAdvancedActivity.java");
+        assertTrue(adv.contains("setContentView(MayaProtectedDialog.protect(root))"));
+        assertFalse(adv.contains("maya_adv_search"));
+        assertFalse(adv.contains("MayaLook.iconButton(this, s, \"search\""));
+    }
+
+    private static String readSource(String name) throws Exception {
+        File dir = new File("src/main");
+        if (!dir.isDirectory()) dir = new File("app/src/main");
+        File file = new File(dir, "java/app/maya/" + name);
+        assertTrue("Missing source: " + file, file.isFile());
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
 
     @Test

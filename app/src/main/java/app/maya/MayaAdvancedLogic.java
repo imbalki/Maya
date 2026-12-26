@@ -220,12 +220,32 @@ final class MayaAdvancedLogic {
         return memberCount > 0;
     }
 
+    /** The line under a disabled Start button, or 0 when Start is enabled. */
+    static int startHintRes(int memberCount) {
+        return startEnabled(memberCount) ? 0 : R.string.maya_team_start_need_helper;
+    }
+
     /**
      * A new chat is used when there is no current chat, the current chat is a member chat, or a
      * team is already on. An idle current chat is reused so Start turns the team on there.
      */
     static boolean needsNewChat(boolean hasCurrent, boolean isMemberChat, boolean teamAlreadyOn) {
         return !hasCurrent || isMemberChat || teamAlreadyOn;
+    }
+
+    /**
+     * The agent that leads the team on the Team screen. A reused chat keeps its own agent; a new
+     * chat uses the default agent. A copied existing team on the current chat is shown with that
+     * chat's own agent.
+     */
+    static String teamAgent(boolean hasCurrent, boolean isMemberChat, boolean teamAlreadyOn,
+                            boolean existingTeamOnChat, String chatBackend, String defaultBackend) {
+        boolean reuseChat = hasCurrent && !isMemberChat
+                && (existingTeamOnChat || !needsNewChat(true, isMemberChat, teamAlreadyOn));
+        String pick = reuseChat ? chatBackend : defaultBackend;
+        if (pick == null || pick.trim().isEmpty()) pick = defaultBackend;
+        if (pick == null || pick.trim().isEmpty()) pick = chatBackend;
+        return pick == null ? "" : pick.trim();
     }
 
     // ------------------------------------------------------------------ Team: helpers list

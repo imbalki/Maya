@@ -136,7 +136,6 @@
     <!-- Advanced hub and Team (N11) -->
     <string name="maya_adv_title">Advanced</string>
     <string name="maya_adv_intro">For developers. Everyday use doesn\'t need these.</string>
-    <string name="maya_adv_search">Search settings</string>
     <string name="maya_adv_open_row">Advanced tools</string>
     <string name="maya_adv_open_sub">Agents, teams and more</string>
     <string name="maya_adv_group_ai">AI and helpers</string>
@@ -166,6 +165,7 @@
     <string name="maya_team_leader_sub">Plans and answers you</string>
     <string name="maya_team_add">Add a helper</string>
     <string name="maya_team_start">Start the team</string>
+    <string name="maya_team_start_need_helper">Add a helper first.</string>
     <string name="maya_team_start_failed">Could not start the team right now.</string>
     <string name="maya_team_edit_title">Helper</string>
     <string name="maya_team_helper_name">Helper name</string>
