@@ -97,6 +97,8 @@ final class ScreenWalk {
         int cutWinType;
         /** True when this walk is the second pass after overtime or a cold root. */
         boolean retried;
+        /** A window that can't matter to the control gave nothing: worth one more look, but the page isn't unread for it. */
+        boolean aside;
         /** Bar-shaped system windows with no package name; QA can see if a real phone hits this. */
         int unnamed;
         StopCheck stop;
@@ -139,25 +141,115 @@ final class ScreenWalk {
         }
     }
 
-    /** Deepest visible node at (x, y) in the top app window. Null when there is no window or no root. */
+    /**
+     * What a finger at (x, y) reaches in the top app window: its deepest visible node there, or the row under it when
+     * that node is only an empty see-through layer ({@link #reached}). Null when there is no window or no root.
+     */
     static N nodeAt(List<Win> windows, int x, int y) {
-        if (windows == null) return null;
-        Win top = null;
-        for (int i = 0; i < windows.size(); i++) {
-            Win w = windows.get(i);
-            if (w == null) continue;
-            if (w.type == ScreenDecision.WIN_A11Y_OVERLAY) continue;
-            if (x < w.l || x >= w.r || y < w.t || y >= w.b) continue;
-            if (top == null || w.layer > top.layer) top = w;
-        }
+        Win top = topWindow(windows, x, y);
         if (top == null || top.root == null) return null;
-        N n = top.root;
+        int sw = 0, sh = 0;
+        for (Win w : windows) {
+            if (w == null) continue;
+            sw = Math.max(sw, w.r);
+            sh = Math.max(sh, w.b);
+        }
+        return reached(top.root, x, y, sw, sh);
+    }
+
+    /**
+     * The deepest node at (x, y), drawn last on top. Apps lay big empty containers over their lists (for a floating
+     * search bar, say) which take no touches: the finger reaches the row under them. Only a row that is a button with
+     * words of its own counts, only in an ordinary app, and never through a drawn surface or a web page. {@link Guard#nodeAt} uses this too.
+     */
+    static N reached(N root, int x, int y, int screenW, int screenH) {
+        N hit = deepest(root, x, y);
+        if (hit == null || !seeThrough(hit, screenW, screenH) || webViewClass(hit)
+                || ScreenDecision.shopOrPayPkg(hit.pkg())) return hit;
+        N under = beneath(root, x, y, screenW, screenH, 0);
+        if (under == null || webViewClass(under)) return hit;
+        N row = press(under);
+        return row != null && hasWords(row, 0) ? under : hit;
+    }
+
+    /** The first clickable thing from n outwards (as far as a press looks), or null. */
+    static N press(N n) {
+        for (int i = 0; i < 8 && n != null; i++, n = n.parent()) if (n.clickable()) return n;
+        return null;
+    }
+
+    /** As {@link #deepest}, going past the see-through layers; null when there is nothing else here. */
+    private static N beneath(N n, int x, int y, int screenW, int screenH, int depth) {
+        if (depth > 60) return null;
+        boolean child = false;
+        for (int i = n.childCount() - 1; i >= 0; i--) {
+            N ch = n.child(i);
+            if (ch == null || !ch.visible() || !holds(ch, x, y)) continue;
+            child = true;
+            N found = beneath(ch, x, y, screenW, screenH, depth + 1);
+            if (found != null) return found;
+        }
+        if (child) return n.clickable() ? n : null; // (its own empty layer lies on it: the finger is on it)
+        return seeThrough(n, screenW, screenH) ? null : n;
+    }
+
+    /** A large layer with nothing in it that takes no touch: not clickable, scrollable or drawn by the app itself. */
+    private static boolean seeThrough(N n, int screenW, int screenH) {
+        if (n.clickable() || n.editable() || n.scrollable() || n.ranged() || n.scrolls() != 0) return false;
+        String last = classLast(n.className());
+        if (!(last.isEmpty() || last.equals("view") || last.equals("viewgroup") || last.endsWith("layout"))) return false;
+        return largeBlank(n, screenW, screenH);
+    }
+
+    private static boolean holds(N n, int x, int y) {
+        return x >= n.l() && x < n.r() && y >= n.t() && y < n.b();
+    }
+
+    /** Does the finger on hit press another button than the row aimed at, one lying over it in the same window? */
+    static boolean otherButton(N aimed, N hit) {
+        if (aimed == null || hit == null) return false;
+        N there = press(hit), mine = press(aimed);
+        return there != null && !there.sameAs(aimed) && (mine == null || !there.sameAs(mine))
+                && !inside(there, aimed) && !inside(aimed, there);
+    }
+
+    private static boolean inside(N n, N outer) {
+        for (int i = 0; n != null && i < 60; i++, n = n.parent()) if (n.sameAs(outer)) return true;
+        return false;
+    }
+
+    private static final int[] TRY_X = {50, 25, 75, 8, 92}, TRY_Y = {50, 25, 75, 10, 90};
+
+    /**
+     * Where to put the finger to press this row: its middle, or, when another button or window lies there, a part of
+     * the row that shows. Null when no part of it can be reached.
+     */
+    static int[] clearPoint(List<Win> windows, N aimed) {
+        N row = press(aimed);
+        for (N at : row == null || row.sameAs(aimed) ? new N[]{aimed} : new N[]{aimed, row}) {
+            int w = at.r() - at.l(), h = at.b() - at.t();
+            if (w <= 0 || h <= 0) continue;
+            for (int fy : TRY_Y) {
+                for (int fx : TRY_X) {
+                    int x = at.l() + w * fx / 100, y = at.t() + h * fy / 100;
+                    N hit = nodeAt(windows, x, y);
+                    if (hit == null) continue;
+                    N there = press(hit);
+                    // the row itself, not something else to press inside it
+                    if (there != null ? there.sameAs(row == null ? aimed : row) : inside(hit, aimed)) return new int[]{x, y};
+                }
+            }
+        }
+        return null;
+    }
+
+    private static N deepest(N n, int x, int y) {
         for (int depth = 0; depth < 60; depth++) {
             N next = null;
             for (int i = n.childCount() - 1; i >= 0; i--) {
                 N ch = n.child(i);
                 if (ch == null || !ch.visible()) continue;
-                if (x >= ch.l() && x < ch.r() && y >= ch.t() && y < ch.b()) {
+                if (holds(ch, x, y)) {
                     next = ch;
                     break;
                 }
@@ -323,13 +415,15 @@ final class ScreenWalk {
             if (!ScreenDecision.countsAsDialog(win.type, win.pkg, win.l, win.t, win.r, win.b,
                     win.focused, win.active, controlPkg, cx, cy, screenW, screenH)) continue;
             if (win.root == null) {
-                cut(w, "no_root", win.type);
+                if (beside(win, windows, around, controlPkg, screenW, screenH)) w.aside = true;
+                else cut(w, "no_root", win.type);
                 continue;
             }
             if (isMaya(win.root)) continue;
             int before = w.snippets.size();
             collectSnippets(win.root, w, 0, ScreenDecision.BAND_DIALOG, around, usableH, false);
-            if (w.snippets.size() == before && !w.overtime) cut(w, "empty_dialog", win.type);
+            if (w.snippets.size() == before && !w.overtime
+                    && !beside(win, windows, around, controlPkg, screenW, screenH)) cut(w, "empty_dialog", win.type);
         }
         boolean sawApp = false;
         for (int i = 0; i < windows.size(); i++) {
@@ -338,7 +432,8 @@ final class ScreenWalk {
             if (win == null || win.type != ScreenDecision.WIN_APPLICATION) continue;
             if (chromeWindow(win, screenW, screenH)) continue;
             if (win.root == null) {
-                cut(w, "no_root", win.type);
+                if (beside(win, windows, around, controlPkg, screenW, screenH)) w.aside = true;
+                else cut(w, "no_root", win.type);
                 continue;
             }
             if (isMaya(win.root)) continue;
@@ -360,6 +455,28 @@ final class ScreenWalk {
     }
 
     /**
+     * An app window that can neither hold the control nor be a dialog over it: it lies under the control's own window,
+     * or it is a small one (picture-in-picture, a handle) that isn't in use and doesn't touch the control. A wide or
+     * tall one may be a sheet with words about the control, so it counts.
+     */
+    private static boolean beside(Win win, List<Win> windows, N around, String controlPkg, int screenW, int screenH) {
+        if (around == null || controlPkg.isEmpty() || win.type != ScreenDecision.WIN_APPLICATION
+                || win.focused || win.active || ScreenDecision.shopOrPayPkg(controlPkg)) return false;
+        int cx = (around.l() + around.r()) / 2, cy = (around.t() + around.b()) / 2;
+        Win own = null; // (the lowest that could be it)
+        for (Win w : windows) {
+            if (w == null || w == win || w.root == null || w.type != ScreenDecision.WIN_APPLICATION
+                    || !controlPkg.equals(w.pkg) || cx < w.l || cx >= w.r || cy < w.t || cy >= w.b) continue;
+            if (own == null || w.layer < own.layer) own = w;
+        }
+        if (own == null) return false;
+        if (win.layer < own.layer) return true;
+        boolean apart = win.r <= around.l() || win.l >= around.r() || win.b <= around.t() || win.t >= around.b();
+        long area = (long) Math.max(0, win.r - win.l) * Math.max(0, win.b - win.t);
+        return apart && area <= (long) Math.max(1, screenW) * Math.max(1, screenH) / 8;
+    }
+
+    /**
      * One place taps, swipes, routines, gestures and Enter share. A timed-out (or cold-root)
      * first walk is read again with the remaining total budget before answering unread.
      * Longer read makes the answer better, never looser: only a still-incomplete read is unread.
@@ -369,20 +486,34 @@ final class ScreenWalk {
                                 long firstDeadlineNs, long totalDeadlineNs, StopCheck stop) {
         List<Win> first = src == null ? null : src.windows();
         Walk w = collect(first, around, screenW, screenH, firstDeadlineNs, stop);
-        if (!shouldRetry(w)) return w;
+        if (!shouldRetry(w) && !w.aside) return w;
         if (stopped(stop)) return w;
         List<Win> again = src == null ? first : src.windows();
         // On a busy phone asking for the windows alone can use up the time: the second read still gets its own share.
         // (equal limits: the main thread, which must not wait)
-        long until = totalDeadlineNs > firstDeadlineNs && firstDeadlineNs > 0
-                ? Math.max(totalDeadlineNs, System.nanoTime() + SECOND_READ_NS) : totalDeadlineNs;
-        Walk w2 = collect(again, around, screenW, screenH, until, stop);
-        w2.retried = true;
-        return w2;
+        boolean mayWait = totalDeadlineNs > firstDeadlineNs && firstDeadlineNs > 0;
+        long now = System.nanoTime();
+        long until = mayWait ? Math.max(totalDeadlineNs, now + SECOND_READ_NS) : totalDeadlineNs;
+        while (true) {
+            Walk w2 = collect(again, around, screenW, screenH, until, stop);
+            w2.retried = true;
+            // A window without a root is mostly one that is just opening or closing: look again until it has settled
+            if (!mayWait || w2.overtime || !shouldRetry(w2) || System.nanoTime() - now > SETTLE_NS || stopped(stop)) return w2;
+            try {
+                Thread.sleep(SETTLE_STEP_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return w2;
+            }
+            again = src == null ? first : src.windows();
+        }
     }
 
     /** The least time the second read gets, however long it took to be handed the windows. */
-    static final long SECOND_READ_NS = 700_000_000L;
+    static final long SECOND_READ_NS = 2_500_000_000L;
+    /** How long a changing screen is looked at again before it counts as unread, and the pause between looks. */
+    static final long SETTLE_NS = 1_500_000_000L;
+    static final long SETTLE_STEP_MS = 120;
 
     static boolean shouldRetry(Walk w) {
         if (w == null || !w.partMissing) return false;
@@ -500,7 +631,8 @@ final class ScreenWalk {
                 || kind == Kind.GESTURE || kind == Kind.ROUTINE;
         Win top = topWindow(windows, x, y);
         if (top == null || top.root == null) return Touch.unseenReread();
-        N hit = nodeAt(windows, x, y);
+        // (in shops and paying apps what lies on top is what counts, also when it is empty)
+        N hit = shop || moneyOrPayApp || ScreenDecision.shopOrPayPkg(pkg) ? deepest(top.root, x, y) : nodeAt(windows, x, y);
         if (hit == null) return Touch.unseenReread();
         if (tapLike && largeBlank(hit, screenW, screenH)) {
             if (ordinaryMediaSurface(hit, pkg)) return null;
@@ -721,7 +853,28 @@ final class ScreenWalk {
             N c = n.child(i);
             if (c != null && (tellsWhat(c.words()) || tellsWhat(c.desc()))) return true;
         }
+        for (String s : innerWords(n)) if (tellsWhat(s)) return true;
         return false;
+    }
+
+    /**
+     * The words lying deeper in a button or row than its direct children (a title in a text column, say), at most 6.
+     * Not those of another button in it, nor what is typed in a box.
+     */
+    static List<String> innerWords(N n) {
+        List<String> out = new ArrayList<>();
+        if (n != null && n.clickable() && !webPage(n)) innerWords(n, out, 0);
+        return out;
+    }
+
+    private static void innerWords(N n, List<String> out, int depth) {
+        for (int i = 0; i < Math.min(n.childCount(), 8) && out.size() < 6; i++) {
+            N c = n.child(i);
+            if (c == null || !c.visible() || c.clickable() || c.editable()) continue;
+            addLabel(out, c.words());
+            addLabel(out, c.desc());
+            if (depth < 3) innerWords(c, out, depth + 1);
+        }
     }
 
     /**
@@ -790,7 +943,7 @@ final class ScreenWalk {
      * mark can't be taken is refused every time.
      */
     static final int FILLED_VISIT = 10 * ScreenDecision.MAX_VISIT;
-    static final long MARK_BUDGET_NS = 4 * ScreenDecision.READ_BUDGET_NS;
+    static final long MARK_BUDGET_NS = 6_000_000_000L;
 
     private static List<String> filledBoxes(List<Win> windows, long deadlineNs, int max, boolean forCard) {
         if (windows == null || windows.isEmpty()) return null;
@@ -904,6 +1057,19 @@ final class ScreenWalk {
 
     private static ScreenDecision.Control unlabeled(N hit) {
         return ScreenDecision.control("", hit == null ? "" : hit.viewId(), "button", false, false, false);
+    }
+
+    /**
+     * Part of the app's own screen, outside any web page: found by going all the way up to the window's root. Too deep
+     * to tell, or with nothing around it, counts as in a page.
+     */
+    static boolean appOwn(N n) {
+        if (n == null || n.parent() == null) return false;
+        int i = 0;
+        for (; n != null && i < 60; i++, n = n.parent()) {
+            if ((n.className() == null ? "" : n.className()).contains("WebView")) return false;
+        }
+        return n == null;
     }
 
     static boolean webViewClass(N n) {
@@ -1152,12 +1318,14 @@ final class ScreenWalk {
     static boolean besideFilledMessage(N target, N root) {
         if (target == null || root == null) return false;
         int[] box = new int[]{target.l(), target.t(), target.r(), target.b()};
-        return filledBeside(root, box, 0);
+        return filledBeside(root, box, 0, false);
     }
 
-    private static boolean filledBeside(N n, int[] tap, int depth) {
+    private static boolean filledBeside(N n, int[] tap, int depth, boolean inPage) {
         if (n == null || depth > 40) return false;
-        if (n.visible() && n.editable()) {
+        inPage = inPage || webPage(n);
+        // (a browser's own address bar holds an address, not a message)
+        if (n.visible() && n.editable() && (inPage || !SafetyNet.addressBar(n.pkg(), n.viewId()))) {
             String t = n.words();
             if (t != null && t.trim().length() > 0) {
                 if (ApprovalRules.isBeside(n.l(), n.t(), n.r(), n.b(), tap[0], tap[1], tap[2], tap[3])) {
@@ -1166,7 +1334,7 @@ final class ScreenWalk {
             }
         }
         for (int i = 0; i < n.childCount(); i++) {
-            if (filledBeside(n.child(i), tap, depth + 1)) return true;
+            if (filledBeside(n.child(i), tap, depth + 1, inPage)) return true;
         }
         return false;
     }

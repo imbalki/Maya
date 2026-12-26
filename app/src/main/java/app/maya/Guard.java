@@ -599,21 +599,14 @@ final class Guard {
         if (top == null) return null;
         AccessibilityNodeInfo n = top.getRoot();
         if (n == null) return null;
-        for (int depth = 0; depth < 60; depth++) {
-            AccessibilityNodeInfo next = null;
-            for (int i = n.getChildCount() - 1; i >= 0; i--) { // later children draw on top
-                AccessibilityNodeInfo ch = n.getChild(i);
-                if (ch == null || !ch.isVisibleToUser()) continue;
-                ch.getBoundsInScreen(r);
-                if (r.contains(x, y)) {
-                    next = ch;
-                    break;
-                }
-            }
-            if (next == null) break;
-            n = next;
+        int sw = 0, sh = 0;
+        for (AccessibilityWindowInfo w : windows) {
+            w.getBoundsInScreen(r);
+            sw = Math.max(sw, r.right);
+            sh = Math.max(sh, r.bottom);
         }
-        return n;
+        ScreenWalk.N hit = ScreenWalk.reached(new Tools.A11yN(n), x, y, sw, sh); // (the same look as every gesture's gate)
+        return hit == null ? null : ((Tools.A11yN) hit).n;
     }
 
     /** Is this Maya's own UI (its screens, the bubble, its approval card)? */
