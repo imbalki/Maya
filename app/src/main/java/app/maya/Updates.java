@@ -68,20 +68,26 @@ public final class Updates extends BroadcastReceiver {
     private static final Pattern STABLE_TAG = Pattern.compile("^v?(\\d+\\.\\d+\\.\\d+)$");
     private static final Pattern SHA256_HEX = Pattern.compile("(?i)(?:sha256:)?([0-9a-f]{64})");
 
-    /** The latest release. */
+    /** The latest release. apkSize is the APK asset's size in bytes from GitHub (0 when not given). */
     static final class Release {
         final String version, notes, apkUrl, sha256Url, expectedSha256;
+        final long apkSize;
 
         Release(String version, String notes, String apkUrl) {
-            this(version, notes, apkUrl, null, null);
+            this(version, notes, apkUrl, null, null, 0L);
         }
 
         Release(String version, String notes, String apkUrl, String sha256Url, String expectedSha256) {
+            this(version, notes, apkUrl, sha256Url, expectedSha256, 0L);
+        }
+
+        Release(String version, String notes, String apkUrl, String sha256Url, String expectedSha256, long apkSize) {
             this.version = version;
             this.notes = notes;
             this.apkUrl = apkUrl;
             this.sha256Url = sha256Url;
             this.expectedSha256 = expectedSha256;
+            this.apkSize = Math.max(0L, apkSize);
         }
 
         boolean newer() {
@@ -147,6 +153,7 @@ public final class Updates extends BroadcastReceiver {
         String apk = null;
         String shaUrl = null;
         String digest = null;
+        long apkSize = 0L;
         JSONArray assets = rel.optJSONArray("assets");
         for (int i = 0; assets != null && i < assets.length(); i++) {
             JSONObject a = assets.getJSONObject(i);
@@ -155,6 +162,7 @@ public final class Updates extends BroadcastReceiver {
             if (!isOfficialDownloadUrl(url)) continue;
             if ("maya.apk".equals(name)) {
                 apk = url;
+                apkSize = a.optLong("size", 0L);
                 String rawDigest = a.optString("digest", "");
                 if (!rawDigest.isEmpty()) digest = parseSha256(rawDigest);
             } else if ("maya.apk.sha256".equals(name)) {
@@ -163,7 +171,7 @@ public final class Updates extends BroadcastReceiver {
         }
         String notes = rel.optString("body").trim();
         if (notes.length() > 1200) notes = notes.substring(0, 1200) + "…";
-        return new Release(tagName.replaceFirst("^v", ""), notes, apk, shaUrl, digest);
+        return new Release(tagName.replaceFirst("^v", ""), notes, apk, shaUrl, digest, apkSize);
     }
 
     /** Result of {@link #install}: the installer is open, or Android's "allow installs" page is (then try again). */
@@ -204,6 +212,9 @@ public final class Updates extends BroadcastReceiver {
 
     /** Update files being downloaded or used right now (never cleaned). */
     private static final Set<String> inUse = java.util.Collections.synchronizedSet(new HashSet<String>());
+    /** The APK download under way, for the sheet's "done of total". */
+    static volatile boolean downloading;
+    static volatile long downloadDone, downloadTotal;
 
     private static final String HANDOVER_PREFS = "maya_update_handovers";
     private static final String HANDOVER_KEY = "handed.";
@@ -266,12 +277,24 @@ public final class Updates extends BroadcastReceiver {
         }
         try {
             cleanupOldUpdates(c, out);
+            downloading = true;
+            downloadDone = 0L;
+            downloadTotal = r.apkSize;
             try {
                 HttpURLConnection h = (HttpURLConnection) new URL(r.apkUrl).openConnection();
                 h.setConnectTimeout(10000);
                 h.setReadTimeout(60000);
                 try (InputStream in = h.getInputStream(); OutputStream o = new FileOutputStream(out)) {
-                    copy(in, o);
+                    long length = h.getContentLengthLong();
+                    if (length > 0) downloadTotal = length;
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    long done = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        o.write(buf, 0, n);
+                        done += n;
+                        downloadDone = done;
+                    }
                 } finally {
                     h.disconnect();
                 }
@@ -327,6 +350,7 @@ public final class Updates extends BroadcastReceiver {
             cancel(c);
             return OPENED;
         } finally {
+            downloading = false;
             synchronized (inUse) {
                 inUse.remove(outName);
             }
@@ -529,6 +553,14 @@ public final class Updates extends BroadcastReceiver {
             c.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                     Math.min(dp(a, 280), (int) (a.getResources().getDisplayMetrics().heightPixels * 0.4f))));
         }
+        String sizeLine = r.apkSize > 0
+                ? a.getString(R.string.maya_update_size,
+                        android.text.format.Formatter.formatShortFileSize(a, r.apkSize))
+                : a.getString(R.string.maya_update_size_unknown);
+        TextView sizeNote = text(a, Ui.downloadNote(a, sizeLine), 13, MUTED);
+        LinearLayout.LayoutParams sp = full();
+        sp.topMargin = dp(a, 10);
+        c.addView(sizeNote, sp);
         LinearLayout btns = row(a);
         Button later = button(a, a.getString(R.string.update_later), false);
         Button update = button(a, a.getString(R.string.update_action), true);
@@ -542,12 +574,28 @@ public final class Updates extends BroadcastReceiver {
         Dialog d = bottomSheet(a, c);
         later.setOnClickListener(v -> d.dismiss());
         Handler main = new Handler(Looper.getMainLooper());
+        final boolean[] finished = {false};
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = () -> {
+            if (!d.isShowing() || finished[0]) return;
+            if (downloading) {
+                long total = downloadTotal;
+                update.setText(total > 0
+                        ? a.getString(R.string.maya_update_progress,
+                                android.text.format.Formatter.formatShortFileSize(a, Math.min(downloadDone, total)),
+                                android.text.format.Formatter.formatShortFileSize(a, total))
+                        : a.getString(R.string.update_downloading));
+            }
+            main.postDelayed(tick[0], 300);
+        };
         update.setOnClickListener(v -> {
             update.setEnabled(false);
             update.setText(R.string.update_downloading);
+            main.post(tick[0]);
             new Thread(() -> {
                 String res = install(a, r, true);
                 main.post(() -> {
+                    finished[0] = true;
                     if (OPENED.equals(res)) {
                         // (the helper couldn't install it: Android's own reason, and its installer is open now)
                         if (quietSaid != null) Toast.makeText(a, quietSaid, Toast.LENGTH_LONG).show();

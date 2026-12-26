@@ -107,6 +107,29 @@ final class Parakeet {
         return n;
     }
 
+    static long libSize() {
+        return LIB_SIZE;
+    }
+
+    static long modelSize() {
+        return size() - LIB_SIZE;
+    }
+
+    /** "Downloads about X once: speech model Y, and sherpa-onnx libraries Z. Use Wi-Fi if you can." */
+    static String downloadSummary(Context c) {
+        return c.getString(R.string.maya_parakeet_download_size,
+                android.text.format.Formatter.formatShortFileSize(c, size()),
+                android.text.format.Formatter.formatShortFileSize(c, modelSize()),
+                android.text.format.Formatter.formatShortFileSize(c, libSize()));
+    }
+
+    /** "Downloading… done of total" while it downloads. */
+    static String progressText(Context c) {
+        return c.getString(R.string.maya_download_progress,
+                android.text.format.Formatter.formatShortFileSize(c, progress(c)),
+                android.text.format.Formatter.formatShortFileSize(c, size()));
+    }
+
     /** Bytes downloaded so far, of size(). */
     static long progress(Context c) {
         long n = libsReady(c) ? LIB_SIZE : new File(dir(c), "tmp/sherpa.tar.bz2").length();

@@ -233,8 +233,13 @@ final class OnPhonePanel {
         names.addView(name);
         String status = null;
         if (going) {
-            status = OnPhone.backendReady(a, m) ? a.getString(R.string.onphone_downloading, pct(OnPhone.progress(a, m), m.size))
-                    : a.getString(R.string.onphone_engine_downloading, pct(OnPhone.engineProgress(a), OnPhone.engineSize()));
+            status = OnPhone.backendReady(a, m) || m.forMayaEngine
+                    ? a.getString(R.string.maya_download_progress,
+                            Formatter.formatShortFileSize(a, OnPhone.progress(a, m)),
+                            Formatter.formatShortFileSize(a, m.size))
+                    : a.getString(R.string.maya_engine_download_progress,
+                            Formatter.formatShortFileSize(a, OnPhone.engineProgress(a)),
+                            Formatter.formatShortFileSize(a, OnPhone.engineSize()));
         } else if (have) {
             status = a.getString(R.string.onphone_downloaded);
         } else if (bad) {
@@ -292,7 +297,7 @@ final class OnPhonePanel {
         // stood here: it said nothing the number doesn't)
         if (going) {
             // (the engine comes first when it isn't there yet: that download's progress then, as the line above says)
-            float done = (OnPhone.backendReady(a, m) ? pct(OnPhone.progress(a, m), m.size)
+            float done = (OnPhone.backendReady(a, m) || m.forMayaEngine ? pct(OnPhone.progress(a, m), m.size)
                     : pct(OnPhone.engineProgress(a), OnPhone.engineSize())) / 100f;
             EngineUi.SegBar bar = new EngineUi.SegBar(a);
             bar.set(new float[]{done, 1 - done}, new int[]{ACCENT, CARD2});
@@ -304,6 +309,12 @@ final class OnPhonePanel {
                 Formatter.formatShortFileSize(a, m.size), m.license), 12, MUTED);
         size.setPaddingRelative(0, dp(a, 10), 0, 0);
         r.addView(size, full());
+        if (!have && !OnPhone.backendReady(a, m) && !m.forMayaEngine && !OnPhone.engineReady(a)) {
+            TextView engine = text(a, a.getString(R.string.maya_onphone_engine_size,
+                    Formatter.formatShortFileSize(a, OnPhone.engineSize())), 12, MUTED);
+            engine.setPaddingRelative(0, dp(a, 4), 0, 0);
+            r.addView(engine, full());
+        }
         long kept = have || going ? 0 : OnPhone.progress(a, m); // a download that stopped: its files can go too
         if (kept > 0) {
             Button rm = button(a, a.getString(R.string.onphone_delete_part, Formatter.formatShortFileSize(a, kept)), false);
@@ -364,7 +375,8 @@ final class OnPhonePanel {
     /** Before a download: enough room, and a word first when it would go over mobile data. */
     private void start(OnPhone.Model m) {
         // (only what is still to come: a model in parts may have some of them already, as after a failed download)
-        long need = Math.max(0, m.size - OnPhone.progress(a, m)) + (OnPhone.backendReady(a, m) ? 0 : 300L * 1024 * 1024);
+        boolean engine = !OnPhone.backendReady(a, m) && !m.forMayaEngine;
+        long need = Math.max(0, m.size - OnPhone.progress(a, m)) + (OnPhone.backendReady(a, m) || m.forMayaEngine ? 0 : OnPhone.engineSize());
         long free = Linux.root(a).getUsableSpace();
         if (free < need + 500L * 1024 * 1024) {
             android.widget.Toast.makeText(a, a.getString(R.string.onphone_no_space, Formatter.formatShortFileSize(a, need),
@@ -373,8 +385,11 @@ final class OnPhonePanel {
         }
         android.net.ConnectivityManager cm = a.getSystemService(android.net.ConnectivityManager.class);
         if (cm != null && cm.isActiveNetworkMetered()) {
-            confirmSheet(a, a.getString(R.string.onphone_metered_title), a.getString(R.string.onphone_metered_text, m.name,
-                    Formatter.formatShortFileSize(a, need)), a.getString(R.string.onphone_download), false, () -> go(m));
+            String message = engine
+                    ? a.getString(R.string.maya_onphone_metered_parts, m.name,
+                            Formatter.formatShortFileSize(a, m.size), Formatter.formatShortFileSize(a, OnPhone.engineSize()))
+                    : a.getString(R.string.onphone_metered_text, m.name, Formatter.formatShortFileSize(a, need));
+            confirmSheet(a, a.getString(R.string.onphone_metered_title), message, a.getString(R.string.onphone_download), false, () -> go(m));
             return;
         }
         go(m);

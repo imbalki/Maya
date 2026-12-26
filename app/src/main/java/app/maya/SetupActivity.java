@@ -2185,7 +2185,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                 return;
             }
             int pct = parakeetPct();
-            if (pkStatus != null) pkStatus.setText(getString(R.string.onphone_downloading, pct));
+            if (pkStatus != null) pkStatus.setText(Parakeet.progressText(SetupActivity.this));
             if (pkBar != null) pkBar.setProgress(pct);
             pkMain.postDelayed(this, 1000);
         }
@@ -2206,6 +2206,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         names.addView(text(this, Parakeet.NAME, 15, TEXT));
         names.addView(monoText(this, getString(R.string.onphone_size_license,
                 android.text.format.Formatter.formatShortFileSize(this, Parakeet.size()), Parakeet.LICENSE), 12, MUTED));
+        names.addView(text(this, downloadNote(this, Parakeet.downloadSummary(this)), 12, MUTED));
         head.addView(names, weight1());
         final boolean have = Parakeet.downloaded(this), going = Parakeet.busy;
         boolean free = OnPhonePanel.busy == null; // one download at a time, the models on this phone's included
@@ -2230,7 +2231,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         String status = null;
         int color = MUTED;
         if (going) {
-            status = getString(R.string.onphone_downloading, parakeetPct());
+            status = Parakeet.progressText(this);
             pkBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             pkBar.setMax(100);
             pkBar.setProgress(parakeetPct());
@@ -2279,8 +2280,10 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         }
         android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
         if (cm != null && cm.isActiveNetworkMetered()) {
-            confirmSheet(this, getString(R.string.onphone_metered_title), getString(R.string.onphone_metered_text, "Parakeet",
-                    android.text.format.Formatter.formatShortFileSize(this, need)), getString(R.string.onphone_download), false,
+            String message = getString(R.string.maya_parakeet_metered_parts,
+                    android.text.format.Formatter.formatShortFileSize(this, Parakeet.modelSize()),
+                    android.text.format.Formatter.formatShortFileSize(this, Parakeet.libSize()));
+            confirmSheet(this, getString(R.string.onphone_metered_title), message, getString(R.string.onphone_download), false,
                     this::parakeetGo);
             return;
         }

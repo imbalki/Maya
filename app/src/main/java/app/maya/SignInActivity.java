@@ -555,6 +555,7 @@ public class SignInActivity extends Screen implements Account.Listener {
     }
 
     private void updateButton() {
+        note(Ui.downloadNote(this, getString(acc.installSizeRes())));
         secondary(getString(acc.oldOpencode() ? R.string.signin_update_opencode2 : R.string.signin_check_updates),
                 v -> { // (one agent's update at a time, whichever screen it was asked from: see Account.update)
                     if (!AgentUpdates.start(this, acc.agent)) Toast.makeText(this, getString(R.string.agent_update_later, acc.name()), Toast.LENGTH_LONG).show();

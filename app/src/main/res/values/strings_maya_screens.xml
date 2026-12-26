@@ -132,4 +132,16 @@
     <string name="maya_transcript_reply_empty">Type a message first.</string>
     <string name="maya_transcript_thought_label">Thinking note</string>
     <string name="maya_transcript_send_refused">Could not send your message right now.</string>
+
+    <!-- Download sizes and progress -->
+    <string name="maya_download_progress">Downloading… %1$s of %2$s</string>
+    <string name="maya_linux_download_progress">Downloading Maya\'s Linux… %1$s of %2$s</string>
+    <string name="maya_engine_download_progress">Getting the engine… %1$s of %2$s</string>
+    <string name="maya_onphone_engine_size">Also downloads the engine once: %1$s. Use Wi-Fi if you can.</string>
+    <string name="maya_onphone_metered_parts">%1$s is %2$s. The engine is %3$s more. Over mobile data that may cost you.</string>
+    <string name="maya_parakeet_download_size">Downloads about %1$s once: speech model %2$s, and sherpa-onnx libraries %3$s. Use Wi-Fi if you can.</string>
+    <string name="maya_parakeet_metered_parts">Parakeet is %1$s. The libraries are %2$s more. Over mobile data that may cost you.</string>
+    <string name="maya_update_size">Downloads about %1$s once. Use Wi-Fi if you can.</string>
+    <string name="maya_update_size_unknown">Maya can\'t tell the download size before it starts. Use Wi-Fi if you can.</string>
+    <string name="maya_update_progress">Downloading… %1$s of %2$s</string>
 </resources>

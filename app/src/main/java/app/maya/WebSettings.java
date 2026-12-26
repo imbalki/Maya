@@ -324,6 +324,7 @@ final class WebSettings {
             if (!ready) phone(a.name(), status);
             String version = a.version.isEmpty() ? status : status + " · " + a.version;
             if (a.updateFailed) version += "\n" + t(R.string.agent_update_failed, a.name());
+            version += "\n" + Ui.downloadNote(c, t(res("signin_install_size_" + a.agent)));
             action("update." + a.agent, a.name(), version,
                     a.oldOpencode() ? R.string.signin_update_opencode2 : R.string.signin_check_updates,
                     v -> { if (!AgentUpdates.start(c, a.agent)) throw new IllegalStateException(); }, true);
@@ -427,17 +428,26 @@ final class WebSettings {
             if (!OnPhone.offered(c, m)) continue;
             String size = Formatter.formatShortFileSize(c, m.size);
             String info = t(R.string.onphone_size_license, size, m.license) + "\n" + t(m.note);
+            if (!OnPhone.backendReady(c, m) && !m.forMayaEngine && !OnPhone.engineReady(c)) {
+                info += "\n" + c.getString(R.string.maya_onphone_engine_size,
+                        Formatter.formatShortFileSize(c, OnPhone.engineSize()));
+            }
             if (m.id.equals(OnPhonePanel.busy)) {
                 refreshing = true;
-                int pct = (int) (100 * OnPhone.progress(c, m) / Math.max(1L, m.size));
-                action("cancel." + m.id, m.name, t(R.string.onphone_downloading, pct), R.string.onphone_cancel, v -> OnPhone.cancel(c), false);
+                String progress = OnPhone.backendReady(c, m) || m.forMayaEngine
+                        ? c.getString(R.string.maya_download_progress,
+                                Formatter.formatShortFileSize(c, OnPhone.progress(c, m)), size)
+                        : c.getString(R.string.maya_engine_download_progress,
+                                Formatter.formatShortFileSize(c, OnPhone.engineProgress(c)),
+                                Formatter.formatShortFileSize(c, OnPhone.engineSize()));
+                action("cancel." + m.id, m.name, progress, R.string.onphone_cancel, v -> OnPhone.cancel(c), false);
             } else if (OnPhone.downloaded(c, m)) {
                 action("remove." + m.id, m.name, t(R.string.onphone_downloaded) + " · " + info, R.string.onphone_delete,
                         v -> new Thread(() -> OnPhone.delete(c, m), "web-model-remove").start(), false);
             } else if (Linux.installed(c) && OnPhonePanel.busy == null && !Parakeet.busy && OnPhone.untested(c, m) == 0) {
                 action("download." + m.id, t(R.string.onphone_metered_text, m.name, size), info, R.string.onphone_download,
                         v -> {
-                            long need = Math.max(0, m.size - OnPhone.progress(c, m)) + (OnPhone.backendReady(c, m) ? 0 : 300L * 1024 * 1024);
+                            long need = Math.max(0, m.size - OnPhone.progress(c, m)) + (OnPhone.backendReady(c, m) || m.forMayaEngine ? 0 : OnPhone.engineSize());
                             if (Linux.root(c).getUsableSpace() < need + 500L * 1024 * 1024) throw new IllegalStateException();
                             OnPhonePanel.begin(c, m, WebDevices::changed);
                         }, true);
@@ -632,8 +642,7 @@ final class WebSettings {
         });
         if (Parakeet.busy) {
             refreshing = true;
-            int pct = (int) (100 * Parakeet.progress(c) / Math.max(1L, Parakeet.size()));
-            action("cancel", "Parakeet", t(R.string.onphone_downloading, pct), R.string.onphone_cancel,
+            action("cancel", "Parakeet", Parakeet.progressText(c), R.string.onphone_cancel,
                     v -> Parakeet.cancelDownload(c), false);
         } else if (Parakeet.downloaded(c)) {
             action("delete", "Parakeet", t(R.string.parakeet_delete_text), R.string.onphone_delete,
@@ -641,7 +650,8 @@ final class WebSettings {
         } else if (Linux.installed(c) && OnPhonePanel.busy == null) {
             long need = Math.max(0, Parakeet.size() - Parakeet.progress(c));
             action("download", t(R.string.onphone_metered_text, "Parakeet", Formatter.formatShortFileSize(c, need)),
-                    t(R.string.parakeet_source, Parakeet.SHERPA), R.string.onphone_download, v -> {
+                    Parakeet.downloadSummary(c) + "\n" + t(R.string.parakeet_source, Parakeet.SHERPA),
+                    R.string.onphone_download, v -> {
                         if (Linux.root(c).getUsableSpace() < need + Parakeet.copyRoom(c) + 500L * 1024 * 1024)
                             throw new IllegalStateException();
                         SetupActivity.beginParakeet(c);

@@ -1471,9 +1471,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 u.setBackground(rounded(this, ACCENT_SOFT, 12));
                 u.setForeground(getDrawable(ripple(this, false)));
                 u.addView(icon(this, R.drawable.ms_arrow_upward, ACCENT_TEXT, 18));
-                TextView ut = text(this, getString(R.string.agent_update_to, AgentUpdates.latest(this, a[0])), 14, ACCENT_TEXT);
-                ut.setPaddingRelative(dp(this, 10), 0, 0, 0);
-                u.addView(ut, weight1());
+                LinearLayout utx = column(this);
+                utx.setPaddingRelative(dp(this, 10), 0, 0, 0);
+                utx.addView(text(this, getString(R.string.agent_update_to, AgentUpdates.latest(this, a[0])), 14, ACCENT_TEXT));
+                utx.addView(text(this, Ui.downloadNote(this, getString(Account.of(a[0]).installSizeRes())), 12, MUTED));
+                u.addView(utx, weight1());
                 u.setOnClickListener(v -> {
                     d[0].dismiss();
                     // (as things are at the tap: a run begun since the sheet opened, another update under way)

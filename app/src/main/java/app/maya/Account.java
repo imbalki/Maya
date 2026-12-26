@@ -64,6 +64,20 @@ final class Account {
         return of(agent).name();
     }
 
+    /** The "Downloads about X MB once..." line for installing (or updating) this agent, as Buddy writes it. */
+    int installSizeRes() {
+        return claude() ? R.string.signin_install_size_claude
+                : opencode() ? R.string.signin_install_size_opencode
+                : agy() ? R.string.signin_install_size_agy
+                : grok() ? R.string.signin_install_size_grok
+                : copilot() ? R.string.signin_install_size_copilot
+                : pi() ? R.string.signin_install_size_pi
+                : vibe() ? R.string.signin_install_size_vibe
+                : muse() ? R.string.signin_install_size_muse
+                : hermes() ? R.string.signin_install_size_hermes
+                : R.string.signin_install_size_codex;
+    }
+
     /** Its command-line name, shown in mono labels: "claude-code", "codex", "opencode", "agy", "grok", "copilot", "pi",
      *  "vibe" or "muse". */
     static String cliOf(String agent) {
@@ -1057,7 +1071,19 @@ final class Account {
                     noteInstallStep(Linux.MAX_DOWNLOAD_MS);
                     set(Step.INSTALLING, app.getString(R.string.account_setting_up_linux));
                     boolean wasLinuxInstalled = Linux.installed(app);
-                    Linux.install(app);
+                    final int[] lastBucket = {-1};
+                    Linux.installResumable(app, new Linux.Progress() {
+                        @Override
+                        public void onProgress(long read, long total) {
+                            if (total <= 0) return;
+                            int bucket = (int) Math.min(10, read * 10 / total);
+                            if (bucket == lastBucket[0]) return;
+                            lastBucket[0] = bucket;
+                            set(Step.INSTALLING, app.getString(R.string.maya_linux_download_progress,
+                                    android.text.format.Formatter.formatShortFileSize(app, read),
+                                    android.text.format.Formatter.formatShortFileSize(app, total)));
+                        }
+                    });
                     if (!wasLinuxInstalled) Models.resetOpencodeGuard();
                     Helper.sync(app); // (also points apk and npm at the chosen download server, see Mirrors)
                     noteInstallStep(1200_000L);
