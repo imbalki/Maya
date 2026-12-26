@@ -437,6 +437,8 @@ muse_model muse-default $'muse-spark-1.3\nmuse-spark-1.3-contributor\n' '' muse-
 muse_model muse-default-gone $'muse-spark-2.0\nmuse-spark-2.0-contributor\n' '' -
 muse_model muse-picked $'muse-spark-1.3\nmuse-wonder-1.0\n' muse-wonder-1.0 muse-wonder-1.0
 n=$((n + 1))
+sh ./agy.sh || failed=$((failed + 1))
+n=$((n + 1))
 if command -v javac >/dev/null && command -v java >/dev/null; then bash ../../tools/limits-test.sh || failed=$((failed + 1))
 else echo "skip limits-test (no JDK)"; fi
 echo "$n fixtures and runs, $failed failed"

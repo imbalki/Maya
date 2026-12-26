@@ -26,6 +26,8 @@ final class ControlIndicator {
     private final MayaService svc;
     private boolean active;
     private long lastActivity;
+    /** The step the agent is on now, shown in the status-bar chip while one of Maya's own screens isn't in front. */
+    private String step;
 
     ControlIndicator(MayaService svc) {
         this.svc = svc;
@@ -73,9 +75,16 @@ final class ControlIndicator {
         }
     };
 
+    void setStep(String text) {
+        if (!active || text == null || text.trim().isEmpty() || text.equals(step)) return;
+        step = text.trim();
+        notifyChip();
+    }
+
     void end() {
         if (!active) return;
         active = false;
+        step = null;
         svc.mainHandler().removeCallbacks(tick);
         svc.autoPauser().stop();
         Bubble b = svc.bubble();
@@ -102,8 +111,12 @@ final class ControlIndicator {
         PendingIntent stop = PendingIntent.getBroadcast(svc, 2,
                 new Intent(svc, HiddenNotice.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Sessions.Session running = ChatHub.get(svc).latestRunning();
+        Intent where = running != null ? new Intent(svc, ChatActivity.class).putExtra("id", running.id)
+                : new Intent(svc, MainActivity.class);
         PendingIntent open = PendingIntent.getActivity(svc, 3,
-                new Intent(svc, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                where.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Bundle extras = new Bundle();
         // Android 16 Live Update: shows as a chip in the status bar (Notification.EXTRA_REQUEST_PROMOTED_ONGOING)
@@ -111,7 +124,8 @@ final class ControlIndicator {
         Notification.Builder b = new Notification.Builder(svc, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentTitle(svc.getString(R.string.control_title))
-                .setContentText(svc.getString(R.string.control_text))
+                .setContentText(step == null ? svc.getString(R.string.control_text)
+                        : svc.getString(R.string.maya_control_step, step))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_PROGRESS)

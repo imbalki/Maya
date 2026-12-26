@@ -29,7 +29,8 @@ final class Storage {
             {"codex", "root/.codex", "usr/local/lib/node_modules/@openai"},
             {"opencode", "root/.local/share/opencode", "root/.cache/opencode", "root/.config/opencode",
                     "usr/local/lib/node_modules/@opencode", "usr/local/lib/node_modules/opencode-ai"},
-            {"agy", "root/.gemini", "root/.local/bin/agy"},
+            // Antigravity's program and its glibc (linux/maya-agy); the link was the program itself before
+            {"agy", "root/.gemini", "root/.local/share/maya-agy", "root/.local/bin/agy"},
             {"grok", "root/.grok"},
             {"copilot", "root/.copilot", "root/.cache/copilot", "usr/local/lib/node_modules/@github"},
             {"pi", "root/.pi", "usr/local/lib/node_modules/@earendil-works"},

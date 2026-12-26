@@ -85,7 +85,7 @@
     <string name="onboarding_agent_download_claude">एक बार करीब 235 एमबी डाउनलोड होगा (Maya का Linux और Anthropic से Claude Code).</string>
     <string name="onboarding_agent_download_opencode">एक बार करीब 230 एमबी डाउनलोड होगा (Maya का Linux, Node.js और OpenCode). किसी खाते की ज़रूरत नहीं.</string>
     <string name="onboarding_agent_download_codex">एक बार करीब 150 एमबी डाउनलोड होगा (Maya का Linux, Node.js और OpenAI से Codex).</string>
-    <string name="onboarding_agent_download_agy">एक बार करीब 200 एमबी डाउनलोड होगा (Maya का Linux और Google से Antigravity CLI).</string>
+    <string name="onboarding_agent_download_agy">एक बार करीब 145 एमबी डाउनलोड होगा (Maya का Linux और Google से Antigravity CLI).</string>
     <string name="onboarding_agent_download_grok">एक बार करीब 170 एमबी डाउनलोड होगा (Maya का Linux और xAI से Grok Build).</string>
     <string name="onboarding_sign_in_claude">Claude से साइन इन करें</string>
     <string name="onboarding_sign_in_chatgpt">ChatGPT से साइन इन करें</string>
@@ -717,7 +717,7 @@
     <string name="signin_install_size_claude">एक बार करीब 235 एमबी डाउनलोड होगा: Maya का Linux और Anthropic से Claude Code. हो सके तो वाई-फ़ाई इस्तेमाल करें.</string>
     <string name="signin_install_size_opencode">एक बार करीब 230 एमबी डाउनलोड होगा: Maya का Linux, Node.js और OpenCode. हो सके तो वाई-फ़ाई इस्तेमाल करें.</string>
     <string name="signin_install_size_codex">एक बार करीब 150 एमबी डाउनलोड होगा: Maya का Linux, Node.js और OpenAI से Codex. हो सके तो वाई-फ़ाई इस्तेमाल करें.</string>
-    <string name="signin_install_size_agy">एक बार करीब 200 एमबी डाउनलोड होगा: Maya का Linux और Google से Antigravity CLI. हो सके तो वाई-फ़ाई इस्तेमाल करें.</string>
+    <string name="signin_install_size_agy">एक बार करीब 145 एमबी डाउनलोड होगा: Maya का Linux और Google से Antigravity CLI. हो सके तो वाई-फ़ाई इस्तेमाल करें.</string>
     <string name="signin_install_size_grok">एक बार करीब 170 एमबी डाउनलोड होगा: Maya का Linux और xAI से Grok Build. हो सके तो वाई-फ़ाई इस्तेमाल करें.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

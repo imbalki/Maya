@@ -1099,7 +1099,7 @@ final class Account {
                     String toolsOut = Linux.exec(app, Linux.apk(240) + "update -q && " + Linux.apk(240) + "add -q bash curl jq libgcc libstdc++ ripgrep git "
                             + "ca-certificates procps coreutils findutils"
                             + (claude() || agy() || grok() || vibe() || muse() || hermes() ? "" : " nodejs npm")
-                            + (agy() ? " util-linux-misc" : "") // script: Antigravity's sign-in needs a terminal
+                            + (agy() ? " util-linux-misc zstd" : "") // script: Antigravity's sign-in needs a terminal; zstd for its glibc
                             + (vibe() ? " python3 zstd" : "") // Vibe's Python side, and zstd for the glibc it runs on
                             + (hermes() ? " python3" : "")
                             + " && echo TOOLS_OK", 1200);
@@ -1113,9 +1113,9 @@ final class Account {
                 } else if (agy()) {
                     noteInstallStep(1800_000L);
                     set(Step.INSTALLING, app.getString(R.string.account_downloading, name()));
-                    // Google's installer picks the Alpine (musl) build and puts agy in ~/.local/bin
-                    String o = Linux.exec(app, "curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh"
-                            + " && bash /tmp/agy-install.sh 2>&1 | tail -5 && " + AGY_BIN + " --version && echo AGENT_OK", 1800);
+                    // Maya's script (linux/maya-agy): Google's glibc build on Alpine, where its own installer stops
+                    String o = Linux.exec(app, "set -o pipefail; " + AGY_INSTALL + " | tail -5 && " + AGY_BIN
+                            + " --version && echo AGENT_OK", 1800);
                     if (!o.contains("AGENT_OK")) throw new IOException(tail(o));
                 } else if (grok()) {
                     noteInstallStep(1800_000L);
@@ -1217,7 +1217,11 @@ final class Account {
     /** npm also fetches OpenCode's glibc build; Maya's Alpine only runs the musl one, so drop the other (~200 MB). */
     static final String OC_GLIBC = " rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules/@opencode/cli-linux-arm64;";
 
+    /** Maya's script (linux/maya-agy), linked here once Antigravity is installed: Google's build is for glibc. */
     private static final String AGY_BIN = "/root/.local/bin/agy";
+    /** Installs or updates it, then links it (over the Alpine build Google's installer put there before, too). */
+    static final String AGY_INSTALL = "{ mkdir -p /root/.local/bin && /root/bin/maya-agy --maya-install && ln -sf /root/bin/maya-agy "
+            + AGY_BIN + "; } 2>&1";
     private static volatile boolean agyModelsBusy;
     private static volatile long agyModelsAt;
     private static final String AGY_TOKEN = "/root/.gemini/antigravity-cli/antigravity-oauth-token";
@@ -1409,7 +1413,8 @@ final class Account {
                     o = runUpdate(app, own + "/root/.local/bin/claude update 2>&1 | tail -3"
                             + " && { echo MAYA_STEP check; echo VER=$(/root/.local/bin/claude --version); }", 900);
                 } else if (agy()) {
-                    o = runUpdate(app, own + AGY_BIN + " update 2>&1 | tail -3 && { echo MAYA_STEP check; echo VER=$("
+                    // Maya's script brings it to Google's newest (agy's own updater would break it, see linux/maya-agy)
+                    o = runUpdate(app, own + AGY_INSTALL + " | tail -3 && { echo MAYA_STEP check; echo VER=$("
                             + AGY_BIN + " --version); }", 900);
                 } else if (grok()) {
                     o = runUpdate(app, own + GROK_BIN + " update 2>&1 | tail -3 && { echo MAYA_STEP check; echo VER=$("

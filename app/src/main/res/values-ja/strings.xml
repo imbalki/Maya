@@ -86,7 +86,7 @@
     <string name="onboarding_agent_download_claude">初回のみ約 235 MB をダウンロードします（Maya の Linux と Anthropic の Claude Code）。</string>
     <string name="onboarding_agent_download_opencode">初回のみ約 230 MB をダウンロードします（Maya の Linux、Node.js、OpenCode）。アカウントは不要です。</string>
     <string name="onboarding_agent_download_codex">初回のみ約 150 MB をダウンロードします（Maya の Linux、Node.js、OpenAI の Codex）。</string>
-    <string name="onboarding_agent_download_agy">初回のみ約 200 MB をダウンロードします（Maya の Linux と Google の Antigravity CLI）。</string>
+    <string name="onboarding_agent_download_agy">初回のみ約 145 MB をダウンロードします（Maya の Linux と Google の Antigravity CLI）。</string>
     <string name="onboarding_agent_download_grok">初回のみ約 170 MB をダウンロードします（Maya の Linux と xAI の Grok Build）。</string>
     <string name="onboarding_sign_in_claude">Claude でログイン</string>
     <string name="onboarding_sign_in_chatgpt">ChatGPT でログイン</string>
@@ -712,7 +712,7 @@
     <string name="signin_install_size_claude">Maya の Linux と Anthropic の Claude Code を初回のみダウンロードします（約 235 MB）。できれば Wi-Fi を使用してください。</string>
     <string name="signin_install_size_opencode">Maya の Linux、Node.js、OpenCode を初回のみダウンロードします（約 230 MB）。できれば Wi-Fi を使用してください。</string>
     <string name="signin_install_size_codex">Maya の Linux、Node.js、OpenAI の Codex を初回のみダウンロードします（約 150 MB）。できれば Wi-Fi を使用してください。</string>
-    <string name="signin_install_size_agy">Maya の Linux と Google の Antigravity CLI を初回のみダウンロードします（約 200 MB）。できれば Wi-Fi を使用してください。</string>
+    <string name="signin_install_size_agy">Maya の Linux と Google の Antigravity CLI を初回のみダウンロードします（約 145 MB）。できれば Wi-Fi を使用してください。</string>
     <string name="signin_install_size_grok">Maya の Linux と xAI の Grok Build を初回のみダウンロードします（約 170 MB）。できれば Wi-Fi を使用してください。</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

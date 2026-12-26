@@ -114,7 +114,7 @@
     <string name="onboarding_agent_download_claude">Однократная загрузка около 235 МБ (встроенный Linux и Claude Code от Anthropic).</string>
     <string name="onboarding_agent_download_opencode">Однократная загрузка около 230 МБ (встроенный Linux, Node.js и OpenCode). Аккаунт не нужен.</string>
     <string name="onboarding_agent_download_codex">Однократная загрузка около 150 МБ (встроенный Linux, Node.js и Codex от OpenAI).</string>
-    <string name="onboarding_agent_download_agy">Однократная загрузка около 200 МБ (встроенный Linux и Antigravity CLI от Google).</string>
+    <string name="onboarding_agent_download_agy">Однократная загрузка около 145 МБ (встроенный Linux и Antigravity CLI от Google).</string>
     <string name="onboarding_agent_download_grok">Однократная загрузка около 170 МБ (встроенный Linux и Grok Build от xAI).</string>
     <!-- Buttons on the agent card. -->
     <string name="onboarding_sign_in_claude">Войти через Claude</string>
@@ -950,7 +950,7 @@
     <string name="signin_install_size_claude">Однократная загрузка около 235 МБ: встроенный Linux и Claude Code от Anthropic. По возможности используйте Wi-Fi.</string>
     <string name="signin_install_size_opencode">Однократная загрузка около 230 МБ: встроенный Linux, Node.js и OpenCode. По возможности используйте Wi-Fi.</string>
     <string name="signin_install_size_codex">Однократная загрузка около 150 МБ: встроенный Linux, Node.js и Codex от OpenAI. По возможности используйте Wi-Fi.</string>
-    <string name="signin_install_size_agy">Однократная загрузка около 200 МБ: встроенный Linux и Antigravity CLI от Google. По возможности используйте Wi-Fi.</string>
+    <string name="signin_install_size_agy">Однократная загрузка около 145 МБ: встроенный Linux и Antigravity CLI от Google. По возможности используйте Wi-Fi.</string>
     <string name="signin_install_size_grok">Однократная загрузка около 170 МБ: встроенный Linux и Grok Build от xAI. По возможности используйте Wi-Fi.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

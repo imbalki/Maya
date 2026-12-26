@@ -79,7 +79,20 @@ public class DownloadSizesTest {
     @Test
     public void antigravitySetupStepHasItsOwnSize() throws Exception {
         String xml = new String(Files.readAllBytes(mainStrings().toPath()), StandardCharsets.UTF_8);
-        assertTrue(xml.contains("name=\"setup_step_install_agy\">Maya downloads its own small Linux and %1$s from Google (about 200 MB).</string>"));
+        assertTrue(xml.contains("name=\"setup_step_install_agy\">Maya downloads its own small Linux and %1$s from Google (about 145 MB).</string>"));
         assertTrue(source("SetupActivity.java").contains("R.string.setup_step_install_agy"));
+    }
+
+    @Test
+    public void antigravityInstallsAndUpdatesThroughMayasScript() throws Exception {
+        assertTrue(Account.AGY_INSTALL.contains("/root/bin/maya-agy --maya-install && ln -sf /root/bin/maya-agy /root/.local/bin/agy"));
+        String account = source("Account.java");
+        // (Google's installer stops on Alpine, and agy's own updater would replace the loader it runs through)
+        assertFalse(account.contains("antigravity.google/cli/install.sh"));
+        assertFalse(account.contains("AGY_BIN + \" update"));
+        assertTrue(source("Helper.java").contains("{\"linux/maya-agy\", \"/root/bin/maya-agy\", \"755\"}"));
+        for (String[] dirs : Storage.AGENT_DIRS) {
+            if ("agy".equals(dirs[0])) assertTrue(java.util.Arrays.asList(dirs).contains("root/.local/share/maya-agy"));
+        }
     }
 }

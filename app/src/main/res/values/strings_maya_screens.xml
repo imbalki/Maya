@@ -188,4 +188,21 @@
     <string name="maya_live_fix_language">Open voice settings</string>
     <string name="maya_live_not_now">Not now</string>
     <string name="maya_live_privacy_phone">In live voice, your phone\'s speech service hears you, your phone\'s voice reads the replies, and your request goes to that chat\'s AI.</string>
+
+    <!-- Model list marks and the plain message when a model cannot see pictures -->
+    <string name="maya_model_sees_pictures">Sees pictures</string>
+    <string name="maya_model_no_pictures">Can\'t see pictures</string>
+    <string name="maya_model_uses_tools">Uses tools</string>
+    <string name="maya_model_no_tools">No tools</string>
+    <string name="maya_model_free">Free</string>
+    <string name="maya_model_paid">Paid</string>
+    <string name="maya_model_keeps_data">May keep your data</string>
+    <string name="maya_model_cannot_see_pictures">This model can\'t see pictures, so Maya couldn\'t use it. Pick a model that can see pictures.</string>
+    <string name="maya_model_choose_other">Choose another model</string>
+
+    <!-- Maya stays open unless the person chooses to minimise it or the task opens another app -->
+    <string name="maya_stay_open_refused">Not pressed: Maya is open for the user. Stay in Maya unless the task needs another app; to open that app call open_app instead of pressing home or recents.</string>
+    <string name="maya_stay_open_screen_note">Maya\'s own screen is in front. It is off limits to you: don\'t tap or type here. Stay in Maya; never press home or recents to leave. If the task needs another app, call open_app with its name.</string>
+    <string name="maya_control_step">Now: %1$s</string>
+    <string name="maya_minimise">Minimise Maya</string>
 </resources>

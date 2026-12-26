@@ -1152,6 +1152,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String chat = McpServer.CALLER_CHAT.get(); // (asked on the tool's own thread)
         main.post(() -> {
             if (bubble != null) bubble.setActivity(text, browserTab, chat);
+            if (control != null) control.setStep(text);
         });
     }
 

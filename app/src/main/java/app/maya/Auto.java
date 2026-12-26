@@ -109,16 +109,11 @@ final class Auto {
         return FreeModels.isVerifiedFree(c, id);
     }
 
-    /** The service's free model Auto uses: its own pick when that is free, else the first free one offered. */
+    /** The service's free model Auto uses: its safe free pick (sees pictures and uses tools), else the first such offered. */
     private static String freeModel(Providers.P p) {
-        String d = p.defaultModel();
-        if (d.endsWith(":free")) return d;
         org.json.JSONArray m = p.offered();
-        for (int i = 0; i < m.length(); i++) {
-            String id = m.optJSONObject(i) == null ? "" : m.optJSONObject(i).optString("id");
-            if (id.endsWith(":free")) return id;
-        }
-        return null;
+        String pick = OpenRouterModels.pickDefault(m, Providers.chatModels(m));
+        return pick.isEmpty() ? null : pick;
     }
 
     /** The agent that runs a service's model for Auto: OpenCode, else Pi; null when neither is set up for it. */

@@ -87,7 +87,7 @@
     <string name="onboarding_agent_download_claude">Jednorazowo pobiera ok. 235 MB (wbudowany Linux i Claude Code od Anthropic).</string>
     <string name="onboarding_agent_download_opencode">Jednorazowo pobiera ok. 230 MB (wbudowany Linux, Node.js i OpenCode). Konto nie jest potrzebne.</string>
     <string name="onboarding_agent_download_codex">Jednorazowo pobiera ok. 150 MB (wbudowany Linux, Node.js i Codex od OpenAI).</string>
-    <string name="onboarding_agent_download_agy">Jednorazowo pobiera ok. 200 MB (wbudowany Linux i Antigravity CLI od Google).</string>
+    <string name="onboarding_agent_download_agy">Jednorazowo pobiera ok. 145 MB (wbudowany Linux i Antigravity CLI od Google).</string>
     <string name="onboarding_agent_download_grok">Jednorazowo pobiera ok. 170 MB (wbudowany Linux i Grok Build od xAI).</string>
     <!-- Buttons on the agent card. -->
     <string name="onboarding_sign_in_claude">Zaloguj się przez Claude</string>
@@ -737,7 +737,7 @@
     <string name="signin_install_size_claude">Jednorazowo pobiera ok. 235 MB: wbudowany Linux i Claude Code od Anthropic. Jeśli możesz, użyj Wi-Fi.</string>
     <string name="signin_install_size_opencode">Jednorazowo pobiera ok. 230 MB: wbudowany Linux, Node.js i OpenCode. Jeśli możesz, użyj Wi-Fi.</string>
     <string name="signin_install_size_codex">Jednorazowo pobiera ok. 150 MB: wbudowany Linux, Node.js i Codex od OpenAI. Jeśli możesz, użyj Wi-Fi.</string>
-    <string name="signin_install_size_agy">Jednorazowo pobiera ok. 200 MB: wbudowany Linux i Antigravity CLI od Google. Jeśli możesz, użyj Wi-Fi.</string>
+    <string name="signin_install_size_agy">Jednorazowo pobiera ok. 145 MB: wbudowany Linux i Antigravity CLI od Google. Jeśli możesz, użyj Wi-Fi.</string>
     <string name="signin_install_size_grok">Jednorazowo pobiera ok. 170 MB: wbudowany Linux i Grok Build od xAI. Jeśli możesz, użyj Wi-Fi.</string>
 
     <!-- Sign-in screen: install or update in progress (screen titles). -->

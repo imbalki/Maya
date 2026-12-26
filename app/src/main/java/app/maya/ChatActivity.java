@@ -792,6 +792,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         // from the Files screen, when it was opened by an upload's notification rather than from this chat
         if (state == null) mention(getIntent().getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
+        if (state == null && getIntent().getBooleanExtra("choose_model", false))
+            input.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(); }, 300);
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) return;
+        setIntent(intent);
+        if (input != null && intent.getBooleanExtra("choose_model", false))
+            input.post(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(); });
     }
 
     /** The chat's messages from scratch. */
@@ -4818,6 +4829,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             case NOTE: { // something that changed in the chat itself (its agent), not a step of a run
                 if (m != null && m.freeLimit) {
                     v = FreeLimitCard.build(this, hub, ses, text);
+                    p.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                    break;
+                }
+                if (m != null && m.noPictures) {
+                    v = NoPicturesCard.build(this, text, this::chooseModel);
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
