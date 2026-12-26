@@ -11,7 +11,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -27,76 +26,97 @@ public class SteadyReadingTest {
     // ---------------------------------------------------------------- a row under an empty layer or a floating button
 
     @Test
-    public void aRowUnderAnEmptyLayerIsReached() {
+    public void aRowUnderAnEmptyLayerIsFoundButGetsNoFinger() {
         for (String cls : new String[]{"android.widget.FrameLayout", "android.view.View", "android.view.ViewGroup", ""}) {
-            List<ScreenWalk.Win> s = one(screen(layer(cls, false), row("Watering plan", 2000)), APP);
-            ScreenWalk.N hit = ScreenWalk.nodeAt(s, 340, 2060);
-            assertEquals(cls, "Watering plan", hit.words());
-            assertNull(cls, gate(ScreenWalk.Kind.TAP, s, 340, 2060, false, APP));
+            ScreenWalk.Tree row = row("Watering plan", 2000);
+            List<ScreenWalk.Win> s = one(screen(layer(cls, false), row), APP);
+            assertTrue(cls, ScreenWalk.sameRow(row, ScreenWalk.rowUnder(s, 340, 2060, W, H)));
+            assertEquals("a finger there stays unread", ScreenDecision.Outcome.UNSEEN,
+                    gate(ScreenWalk.Kind.TAP, s, 340, 2060, false, APP).outcome);
+            assertNull("nothing under it", ScreenWalk.rowUnder(s, 340, 900, W, H));
         }
+        List<ScreenWalk.Win> free = one(screen(row("Pruning", 100), row("Watering plan", 2000)), APP);
+        assertNull("nothing over it: an ordinary tap", ScreenWalk.rowUnder(free, 340, 2060, W, H));
     }
 
     @Test
-    public void anEmptyLayerOverNothingStaysUnread() {
-        List<ScreenWalk.Win> s = one(screen(layer("android.widget.FrameLayout", false), row("Watering plan", 2000)), APP);
-        assertEquals(ScreenDecision.Outcome.UNSEEN, gate(ScreenWalk.Kind.TAP, s, 340, 900, false, APP).outcome);
-    }
-
-    @Test
-    public void drawnClickableAndWebLayersAreNeverLookedThrough() {
+    public void drawnClickableWebAndShopLayersAreNeverLookedThrough() {
         for (String cls : new String[]{"android.view.SurfaceView", "android.view.TextureView", "MapView",
                 "android.webkit.WebView", "com.example.garden.DrawnSheet"}) {
-            List<ScreenWalk.Win> s = one(screen(layer(cls, false), row("Watering plan", 2000)), APP);
-            assertEquals(cls, ScreenDecision.Outcome.UNSEEN, gate(ScreenWalk.Kind.TAP, s, 340, 2060, false, APP).outcome);
+            assertNull(cls, ScreenWalk.rowUnder(one(screen(layer(cls, false), row("Watering plan", 2000)), APP), 340, 2060, W, H));
         }
-        List<ScreenWalk.Win> s = one(screen(layer("android.view.View", true), row("Watering plan", 2000)), APP);
-        assertEquals("it takes the touch itself", ScreenDecision.Outcome.UNSEEN,
-                gate(ScreenWalk.Kind.TAP, s, 340, 2060, false, APP).outcome);
+        assertNull("it takes the touch itself", ScreenWalk.rowUnder(one(screen(layer("android.view.View", true),
+                row("Watering plan", 2000)), APP), 340, 2060, W, H));
+        assertNull("a row with no words", ScreenWalk.rowUnder(one(screen(layer("android.view.View", false),
+                row("", 2000)), APP), 340, 2060, W, H));
         ScreenWalk.Tree page = ScreenWalk.Tree.scrollWeb(0, 0, W, H, row("Read more", 2000), layer("android.view.View", false));
-        assertEquals("in a web page the layer on top is what is pressed", ScreenDecision.Outcome.UNSEEN,
-                gate(ScreenWalk.Kind.TAP, one(ScreenWalk.Tree.group(0, 0, W, H, page), CHROME), 340, 2060, false, CHROME).outcome);
-    }
-
-    @Test
-    public void shopsAndPayingAppsKeepWhatLiesOnTop() {
-        List<ScreenWalk.Win> s = one(screen(layer("android.view.View", false), row("Watering plan", 2000)), APP);
-        assertEquals("a money app", ScreenDecision.Outcome.UNSEEN, gate(ScreenWalk.Kind.TAP, s, 340, 2060, true, APP).outcome);
-        assertEquals(ScreenDecision.Outcome.PERSON, gate(ScreenWalk.Kind.SWIPE, s, 340, 2060, true, APP).outcome);
+        assertNull("a web page", ScreenWalk.rowUnder(one(ScreenWalk.Tree.group(0, 0, W, H, page), CHROME), 340, 2060, W, H));
         String shop = "in.swiggy.android";
-        s = one(screen(layer("android.view.View", false), row("Order details", 2000)), shop);
-        assertEquals("", ScreenWalk.nodeAt(s, 340, 2060).words());
+        List<ScreenWalk.Win> s = one(screen(layer("android.view.View", false), row("Order details", 2000)), shop);
+        assertNull(ScreenWalk.rowUnder(s, 340, 2060, W, H));
         assertEquals(ScreenDecision.Outcome.UNSEEN, gate(ScreenWalk.Kind.TAP, s, 340, 2060, false, shop).outcome);
+        assertEquals("a money app", ScreenDecision.Outcome.PERSON, gate(ScreenWalk.Kind.SWIPE, s, 340, 2060, true, shop).outcome);
     }
 
     @Test
-    public void theRowUnderAFloatingButtonIsPressedWhereItShows() {
-        ScreenWalk.Tree row = row("Watering plan", 2000);
-        ScreenWalk.Tree find = ScreenWalk.Tree.button("Find", 240, 2030, 840, 2180);
+    public void theNodeThatWasJudgedIsTheOnePressed() {
+        ScreenWalk.Tree row = row("Watering plan", 2000), find = ScreenWalk.Tree.button("Find", 240, 2030, 840, 2180);
         List<ScreenWalk.Win> s = one(ScreenWalk.Tree.group(0, 0, W, H, row, find), APP);
-        assertTrue(ScreenWalk.otherButton(row, ScreenWalk.nodeAt(s, 540, 2070)));
-        int[] at = ScreenWalk.clearPoint(s, row);
-        assertNotNull(at);
-        ScreenWalk.N hit = ScreenWalk.nodeAt(s, at[0], at[1]);
-        assertFalse(ScreenWalk.otherButton(row, hit));
-        assertTrue(ScreenWalk.press(hit).sameAs(row));
-
-        ScreenWalk.Tree wide = ScreenWalk.Tree.button("Find", 0, 1990, W, 2180);
-        assertNull("nothing of it shows: scroll", ScreenWalk.clearPoint(one(ScreenWalk.Tree.group(0, 0, W, H,
-                row("Watering plan", 2000), wide), APP), row));
-
-        ScreenWalk.Tree free = row("Pruning", 1000);
-        assertArrayEquals(new int[]{540, 1070}, ScreenWalk.clearPoint(one(ScreenWalk.Tree.group(0, 0, W, H, free), APP), free));
+        ScreenWalk.N on = ScreenWalk.nodeAt(s, 540, 2070);
+        assertTrue("a finger would land on the other one", on.sameAs(find) && ScreenWalk.otherButton(row, on));
+        assertFalse(ScreenWalk.coversAll(on, row));
+        ScreenWalk.NodePress press = ScreenWalk.NodePress.of(row, false);
+        assertTrue(press.press());
+        assertEquals(1, row.state[ScreenWalk.Tree.CLICKS]);
+        assertEquals("the one on top gets nothing", 0, find.state[ScreenWalk.Tree.CLICKS]);
+        assertTrue(ScreenWalk.NodePress.of(row, true).press());
+        assertEquals(1, row.state[ScreenWalk.Tree.HOLDS]);
+        assertEquals("a long press is no click", 1, row.state[ScreenWalk.Tree.CLICKS]);
+        assertTrue("nothing of it shows: scroll", ScreenWalk.coversAll(ScreenWalk.Tree.button("Find", 0, 1990, W, 2180), row));
     }
 
     @Test
-    public void aButtonInsideTheRowIsNotAimedAtByMistake() {
-        ScreenWalk.Tree delete = ScreenWalk.Tree.button("Delete", 100, 2010, 400, 2130);
-        ScreenWalk.Tree row = row("Watering plan", 2000).add(delete);
-        ScreenWalk.Tree find = ScreenWalk.Tree.button("Find", 440, 1990, 900, 2180);
-        List<ScreenWalk.Win> s = one(ScreenWalk.Tree.group(0, 0, W, H, row, find), APP);
-        int[] at = ScreenWalk.clearPoint(s, row);
-        assertNotNull(at);
-        assertTrue("not on Delete", ScreenWalk.press(ScreenWalk.nodeAt(s, at[0], at[1])).sameAs(row));
+    public void aChangedOrVanishedNodeIsNotPressed() {
+        ScreenWalk.Tree gone = row("Watering plan", 2000);
+        ScreenWalk.NodePress press = ScreenWalk.NodePress.of(gone, false);
+        gone.state[ScreenWalk.Tree.GONE] = 1;
+        assertFalse(press.press());
+        assertEquals(0, gone.state[ScreenWalk.Tree.CLICKS]);
+
+        ScreenWalk.Tree deaf = row("Watering plan", 2000);
+        press = ScreenWalk.NodePress.of(deaf, false);
+        deaf.state[ScreenWalk.Tree.DEAF] = 1;
+        assertFalse(press.press());
+        assertEquals(0, deaf.state[ScreenWalk.Tree.CLICKS]);
+        assertNull("it takes no press: another way", ScreenWalk.NodePress.of(deaf, false));
+        assertNull(ScreenWalk.NodePress.of(null, false));
+
+        ScreenWalk.Tree reused = clickable(0, 2000, W, 2140); // (a list gives its rows new words)
+        reused.add(ScreenWalk.Tree.text("Watering plan", 40, 2020, 700, 2080));
+        press = ScreenWalk.NodePress.of(reused, false);
+        reused.kids.set(0, ScreenWalk.Tree.text("Remove garden", 40, 2020, 700, 2080));
+        assertFalse(press.press());
+        assertEquals(0, reused.state[ScreenWalk.Tree.CLICKS]);
+    }
+
+    @Test
+    public void aPressOrGestureStaysWithWhatWasJudged() throws Exception {
+        String tools = source("Tools.java");
+        String node = part(tools, "private String pressNode(", "private static String otherButtonNote(");
+        int made = node.indexOf("NodePress.of("), bound = node.indexOf("boundOf(n, button, false)"), judged = node.indexOf("guard(n, button)"),
+                again = node.indexOf("lookAgainBeforePress(n, button"), go = node.indexOf("press.press()");
+        assertTrue(made > 0 && bound > made && judged > bound && again > judged && go > again);
+        assertFalse("no finger", node.contains("gesture("));
+        String look = part(tools, "private String lookAgainBeforePress(", "private String tap(");
+        assertFalse("the point that passed the gate stays", look.contains("xy[0] ="));
+        String tap = part(tools, "private String tap(", "private String beforeAction()");
+        assertTrue(tap.contains("if (n != null && !samePress(hit, Guard.nodeAt(windows(), x, y))) return SCREEN_CHANGED_TAP;"));
+        for (String stroke : new String[]{part(tools, "private String scroll(JSONObject", "private static String scrolled("),
+                part(tools, "private String swipe(JSONObject", "private String guardStroke(")}) {
+            int read = stroke.indexOf("boundOf(at, false)"), fresh = stroke.indexOf("ws = windows();", read), gate = stroke.indexOf("swipeGate(ws");
+            assertTrue("judged on the windows after the longer read", read > 0 && fresh > read && gate > fresh
+                    && stroke.indexOf("pathChanged(path") > gate);
+        }
     }
 
     @Test
@@ -162,11 +182,14 @@ public class SteadyReadingTest {
     @Test
     public void enterInTheAddressBarOnlyOpensAPage() {
         for (String typed : new String[]{"garden.example", "https://garden.example/roses?page=2", "how to prune roses",
-                "garden.example:8080/a", "localhost:3000", "roses: when to prune", "send flowers"}) {
+                "garden.example/roses", "http://garden.example:8080/a", "HTTPS://garden.example", "send flowers", "10 kg soil"}) {
             assertTrue(typed, SafetyNet.addressEnter(CHROME, BAR, typed, true));
         }
         for (String typed : new String[]{"javascript:document.forms[0].submit()", "tel:000", "sms:000", "upi://pay?am=1",
-                "intent://x#Intent;end", "mailto:a", "javascript: go()", "tel: 000", "data:text/html,x", "", null}) {
+                "intent://x#Intent;end", "mailto:a", "javascript: go()", "tel: 000", "data:text/html,x", "", null,
+                "garden.example:8080/a", "localhost:3000", "roses: when to prune", "chrome://settings", "file:///a", "whatsapp://send?text=a",
+                "tel\uff1a000", "tel%3a000", "java\u200bscript go", "java\nscript", "https://a@garden.example/", "https://garden.example/a b",
+                "https:garden.example", "https:\\\\garden.example", "//garden.example", "http://", "(roses)", "view-source:a"}) {
             assertFalse(String.valueOf(typed), SafetyNet.addressEnter(CHROME, BAR, typed, true));
         }
         assertFalse("a box in a web page", SafetyNet.addressEnter(CHROME, BAR, "garden.example", false));
@@ -177,18 +200,16 @@ public class SteadyReadingTest {
 
     @Test
     public void theBrowsersOwnButtonsAreNavigation() {
-        for (String l : new String[]{"Home", "Back", "Refresh", "Reload", "Switch or close tabs",
-                "3 open tabs, tap to switch tabs"}) {
-            assertTrue(l, SafetyNet.browserButton(CHROME, "", Collections.singletonList(l), true));
-            assertFalse(l + " in a web page", SafetyNet.browserButton(CHROME, "", Collections.singletonList(l), false));
-            assertFalse(l + " in another app", SafetyNet.browserButton(APP, "", Collections.singletonList(l), true));
+        for (String id : new String[]{"home_button", "tab_switcher_button", "refresh_button", "back_button", "forward_button"}) {
+            assertTrue(id, SafetyNet.browserButton(CHROME, CHROME + ":id/" + id, true));
+            assertFalse(id + " in a web page", SafetyNet.browserButton(CHROME, CHROME + ":id/" + id, false));
+            assertFalse(id + " in another app", SafetyNet.browserButton(APP, APP + ":id/" + id, true));
+            assertFalse(id + " of another app", SafetyNet.browserButton(CHROME, APP + ":id/" + id, true));
+            assertFalse("a page's own id", SafetyNet.browserButton(CHROME, id, true));
         }
-        assertTrue(SafetyNet.browserButton(CHROME, CHROME + ":id/home_button", Collections.singletonList("Start page"), true));
-        for (String l : new String[]{"Send", "Post", "Pay", "Buy now", "Call", "Delete", "Share", "OK", "Home delivery, pay now"}) {
-            assertFalse(l, SafetyNet.browserButton(CHROME, "", Collections.singletonList(l), true));
-            assertFalse(l, SafetyNet.browserButton(CHROME, "", Arrays.asList("Home", l), true));
+        for (String id : new String[]{"", null, CHROME + ":id/", CHROME + ":id/send_button", CHROME + ":id/home_button_pay"}) {
+            assertFalse(String.valueOf(id), SafetyNet.browserButton(CHROME, id, true));
         }
-        assertFalse("no words", SafetyNet.browserButton(CHROME, "", Collections.<String>emptyList(), true));
     }
 
     @Test
@@ -232,6 +253,9 @@ public class SteadyReadingTest {
         assertTrue("other ways failed too", UnreadTries.askPerson("c1", APP, "one more", 2000));
         assertFalse(UnreadTries.askPerson("c1", APP, "Next", 1000));
         assertFalse("another app", UnreadTries.askPerson("c1", CHROME, "Next", 2000));
+        assertTrue("and back: its count is still there", UnreadTries.askPerson("c1", APP, "Next", 2500));
+        assertTrue("as is the other's", UnreadTries.askPerson("c1", CHROME, "Next", 2600));
+        assertFalse(UnreadTries.askPerson("c1", CHROME, "Next", 2700));
         assertFalse("another chat", UnreadTries.askPerson("c2", CHROME, "Next", 2000));
         assertFalse("long ago", UnreadTries.askPerson("c1", CHROME, "Next", 3000 + UnreadTries.FRESH_MS));
         UnreadTries.forget("c1");
@@ -241,6 +265,31 @@ public class SteadyReadingTest {
             assertTrue(say.startsWith(did));
             assertTrue(say.contains("nothing was pressed") && say.contains("read_screen"));
         }
+    }
+
+    @Test
+    public void aStepIsItsGestureAndItsLabelOrPlace() {
+        String tap = UnreadTries.step("tap", "Next", 10, 10);
+        assertEquals("a label, wherever it is", tap, UnreadTries.step("tap", " Next ", 900, 900));
+        assertFalse(tap.equals(UnreadTries.step("swipe", "Next", 10, 10)));
+        String spot = UnreadTries.step("tap", null, 600, 1200);
+        assertEquals("about the same spot", spot, UnreadTries.step("tap", "", 610, 1190));
+        assertFalse(spot.equals(UnreadTries.step("tap", "", 600, 2000)));
+        assertFalse(spot.equals(UnreadTries.step("scroll", "", 600, 1200)));
+    }
+
+    @Test
+    public void allLongerReadsOfAStepTakeTwoSecondsTogether() {
+        ScreenWalk.Step step = new ScreenWalk.Step("tap");
+        long all = 0;
+        int reads = 0;
+        for (long next; (next = step.next()) > 0; reads++) {
+            all += next;
+            step.spent(next);
+        }
+        assertTrue(all + " in " + reads, all <= ScreenWalk.Step.LONGER_NS && reads >= 2);
+        assertEquals(2_000_000_000L, ScreenWalk.Step.LONGER_NS);
+        assertEquals("the first read, and all the main thread ever takes", 80_000_000L, ScreenDecision.WALK_BUDGET_NS);
     }
 
     // ---------------------------------------------------------------- what must still ask
@@ -285,8 +334,10 @@ public class SteadyReadingTest {
     public void aSendRowUnderAnEmptyLayerIsJudgedByItsOwnWords() {
         for (String l : new String[]{"Pay \u20b9 90", "Place order"}) {
             List<ScreenWalk.Win> s = one(screen(layer("android.widget.FrameLayout", false), row(l, 2000)), APP);
-            ScreenWalk.Touch t = ScreenWalk.touch(ScreenWalk.Kind.TAP, s, 340, 2060, 340, 2060, W, H, "Garden",
-                    false, false, false, false, APP);
+            ScreenWalk.N under = ScreenWalk.rowUnder(s, 340, 2060, W, H);
+            assertEquals(l, under.words());
+            ScreenWalk.Touch t = ScreenWalk.touch(ScreenWalk.Kind.TAP, one(ScreenWalk.Tree.group(0, 0, W, H, row(under.words(), 2000)), APP),
+                    340, 2060, 340, 2060, W, H, "Garden", false, false, false, false, APP);
             assertEquals(l, ScreenDecision.Outcome.PERSON, t.outcome);
         }
     }
@@ -298,11 +349,20 @@ public class SteadyReadingTest {
             assertTrue(id, ScreenDecision.secretField(c));
             assertEquals(id, ScreenDecision.Outcome.UNSEEN, ScreenDecision.decide(c, web("Garden notes", true)));
         }
+        assertTrue("by its input type alone", SafetyNet.secretBox("", "", "", "password"));
+        assertTrue("by its description alone", SafetyNet.secretBox("One-time code", "", "", "text"));
+        assertFalse(SafetyNet.secretBox("Garden notes", "notes", "Write a note", "text"));
         String tools = source("Tools.java");
-        assertTrue("a shop, a money app and those boxes skip the second look",
-                tools.contains("shop || ScreenDecision.secretField(ctl));")
-                        && tools.contains("unseenHandsOn(verb, pkg, \"\", shop || money);")
-                        && tools.contains("if (!strict && !UnreadTries.askPerson("));
+        assertTrue("nothing goes back to the agent for those boxes", tools.contains("if (!strict && !UnreadTries.askPerson("));
+        assertTrue("a place that could not be read", part(tools, "private String gateTouch(", "private String unseenHandsOn(")
+                .contains("shop || money || secretNode(aimed));"));
+        assertTrue("nothing there at all", tools.contains("|| ScreenDecision.shopOrPayPkg(pkg) || secretNode(aimed));"));
+        assertTrue(part(tools, "private String swipeGate(", "// 1. calls via swipe/slide").contains("shop || secretNode(n));"));
+        assertTrue(part(tools, "private String mayaGate(", "// 1. calls: never").contains("shop || secretNode(target) || secretNode(hit));"));
+        assertTrue("its secret mark counts", part(tools, "private static boolean secretNode(", "private int[] screenSize()").contains("n.isPassword()"));
+        String web = source("BrowserTools.java");
+        assertTrue("the background browser", web.contains("action == MayaCards.Action.UNSEEN && !secret && !UnreadTries.askPerson(")
+                && web.contains("t.optBoolean(\"secret\") ||") && web.contains("read0.secret ||"));
     }
 
     @Test
@@ -313,9 +373,9 @@ public class SteadyReadingTest {
         int nav = gate.indexOf("if (browserNav) return null;");
         assertTrue(pay > 0 && del > pay && nav > del);
         assertTrue("a rule's run and the person's own list still ask before Enter",
-                tools.contains("boolean address = !ruleRun() && target.refresh() && addressEnter(target)")
+                tools.contains("boolean address = !ruleRun() && plainAddressStays(target)")
                         && tools.contains("&& !Guard.listed(svc, \"ask\", Guard.buttonLabel(target)"));
-        assertTrue("one hit test for the gate and the press", source("Guard.java").contains("ScreenWalk.reached("));
+        assertTrue("nor in a rule's run", gate.contains("browserNav = !enter && !ruleRun() && browserNav("));
     }
 
     // ---------------------------------------------------------------- made-up screens
@@ -374,6 +434,14 @@ public class SteadyReadingTest {
     private static void setPkg(ScreenWalk.Tree n, String pkg) {
         n.pkg = pkg;
         for (ScreenWalk.Tree k : n.kids) setPkg(k, pkg);
+    }
+
+    private static String part(String src, String from, String to) {
+        int a = src.indexOf(from);
+        assertTrue(from, a >= 0);
+        int b = src.indexOf(to, a);
+        assertTrue(to, b > a);
+        return src.substring(a, b);
     }
 
     private static String source(String name) throws Exception {

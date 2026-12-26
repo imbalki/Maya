@@ -44,10 +44,10 @@ final class ScreenDecision {
     static final int CALLS_PER_NODE = 7;
     /** Extra {@code getBoundsInScreen} when ranking around-control and bottom. */
     static final int CALLS_BOUNDS = 1;
-    /** Stop the first walk if it runs longer than this. A slow phone takes 1 to 2 ms for each node. */
-    static final long WALK_BUDGET_NS = 300_000_000L;
-    /** After an overtime first walk, finish the same read with this total budget: a long page on a slow phone. */
-    static final long READ_BUDGET_NS = 4_000_000_000L;
+    /** Stop the first walk if it runs longer than this (80 ms). */
+    static final long WALK_BUDGET_NS = 80_000_000L;
+    /** After an overtime first walk, finish the same read with this total budget (~1.5 s). */
+    static final long READ_BUDGET_NS = 1_500_000_000L;
 
     /** Dialogs, then the control's neighbourhood, then the bottom of the screen, then the rest. */
     static final int BAND_DIALOG = 0, BAND_AROUND = 1, BAND_BOTTOM = 2, BAND_REST = 3;

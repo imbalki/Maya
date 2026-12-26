@@ -1559,19 +1559,39 @@ final class Tools {
         return n == null ? null : new A11yN(n);
     }
 
+    private static final String NO_PRESS_THERE =
+            "Not tapped: something lies over this element and it takes no other press. Scroll it into the clear, then "
+                    + "read_screen and tap it, or go another way.";
+
     /**
-     * Where to press element n (r: its bounds): its middle, or a part of it that shows when a floating button or another
-     * window lies there. Null when another button lies over all of it. An element that is no button of its own keeps its middle.
+     * Presses n (or the button it is part of) by its own command, when something in its window lies over it: judged and
+     * looked at again like a tap, and pressed only if it is still the same. No finger. Null: it takes no such command.
      */
-    private int[] pressPoint(AccessibilityNodeInfo n, Rect r) {
-        int[] middle = {r.centerX(), r.centerY()};
-        if (clickableAncestor(n, false) == null) return middle;
-        boolean window = coveredBy(n, middle[0], middle[1]) != null;
-        A11yN aimed = new A11yN(n);
-        if (!window && !ScreenWalk.otherButton(aimed, wrap(Guard.nodeAt(windows(), middle[0], middle[1])))) return middle;
-        int[] clear = ScreenWalk.clearPoint(wrapWindows(windows()), aimed);
-        if (clear != null && coveredBy(n, clear[0], clear[1]) == null) return clear;
-        return window ? middle : null; // (what covers it is named then)
+    private String pressNode(AccessibilityNodeInfo n, boolean longPress) throws Exception {
+        AccessibilityNodeInfo button = clickableAncestor(n, longPress);
+        ScreenWalk.NodePress press = ScreenWalk.NodePress.of(wrap(button), longPress);
+        if (press == null) return null;
+        CARD_SHOWN.set(false);
+        WAITED.set(false);
+        forgetWalk();
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        ScreenDecision.Bound judged = boundOf(n, button, false);
+        String blocked = guard(n, button);
+        if (blocked != null) return blocked;
+        String again = lookAgainBeforePress(n, button, new int[]{r.centerX(), r.centerY()}, false, judged, SCREEN_CHANGED_TAP);
+        if (again != null) return again;
+        if (stopNow() || svc.paused()) return "Not tapped: this was stopped.";
+        used(button.getPackageName());
+        String label = Guard.buttonLabel(n);
+        svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
+                : svc.getString(R.string.activity_tapping, label), pictureKey());
+        REC_NODE.set(n);
+        String before = beforeAction();
+        if (!press.press()) return SCREEN_CHANGED_TAP;
+        String after = afterAction(before, 1200);
+        return appendButtonNote("Clicked element by its own command, as something lies over it."
+                + (after.isEmpty() ? " Call read_screen to see the result." : after));
     }
 
     /** A note when the tap at x, y lands on another button than the element aimed at, in the same window. */
@@ -2571,6 +2591,23 @@ final class Tools {
         }
     }
 
+    /** The step this thread is doing. */
+    private static final ThreadLocal<ScreenWalk.Step> STEP = ThreadLocal.withInitial(() -> new ScreenWalk.Step(""));
+
+    private static boolean mainThread() {
+        try {
+            android.os.Looper main = android.os.Looper.getMainLooper();
+            return main != null && android.os.Looper.myLooper() == main;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** When a read that may take ns has to end. The main thread never reads longer than a first look. */
+    private static long readUntil(long ns) {
+        return System.nanoTime() + (mainThread() ? Math.min(ns, ScreenDecision.WALK_BUDGET_NS) : ns);
+    }
+
     private static void forgetWalk() {
         WALK_REUSE.remove();
     }
@@ -2632,7 +2669,7 @@ final class Tools {
         if (phone.unknown || phone.unread || (!enter && !writing && (ApprovalRules.vagueGo(pressed) || ScreenWalk.namelessPress(
                 new A11yN(n), hit == null || hit == n ? null : new A11yN(hit))))) {
             mark = "\n" + ScreenWalk.filledMark(ScreenWalk.sameApp(wrapWindows(windows()), pkg),
-                    System.nanoTime() + ScreenWalk.MARK_BUDGET_NS);
+                    readUntil(ScreenWalk.MARK_BUDGET_NS));
         }
         String title = windowTitle();
         posted = title == null ? "" : title;
@@ -2643,7 +2680,7 @@ final class Tools {
     /**
      * Right before every press: fetch the control, people, draft, place and safety facts again and
      * compare with the bound approval. If they changed, do not press. A slow read counts as a wait.
-     * When the aimed-at element moved, {@code xy} is updated to where it is now.
+     * xy: the point that passed the gate. An element that is no longer there, or is covered there, has changed.
      */
     private String lookAgainBeforePress(AccessibilityNodeInfo n, AccessibilityNodeInfo hit, int[] xy, boolean enter,
                                         ScreenDecision.Bound judged, String changed) throws InterruptedException {
@@ -2657,27 +2694,22 @@ final class Tools {
             Rect r = new Rect();
             n.getBoundsInScreen(r);
             if (r.isEmpty()) return changed;
-            int[] at = enter ? null : pressPoint(n, r);
-            if (at == null) at = new int[]{r.centerX(), r.centerY()};
-            if (xy != null && xy.length >= 2) {
-                xy[0] = at[0];
-                xy[1] = at[1];
-            }
-            if (!enter && coveredBy(n, at[0], at[1]) != null) return changed;
+            if (!enter && (!r.contains(xy[0], xy[1]) || coveredBy(n, xy[0], xy[1]) != null)) return changed;
             now = n;
         } else {
             int x = xy[0], y = xy[1];
             now = Guard.nodeAt(windows(), x, y);
             if (now != null && Guard.offLimits(svc, now)) now = hit;
             if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
-            // two buttons can read the same (a guessed "photo"): after a card it must be the very one
-            if ((CARD_SHOWN.get() || WAITED.get()) && hit != null && !samePress(hit, now)) return changed;
+            // two buttons can read the same (a guessed "photo"): it must be the very one
+            if (hit != null && !samePress(hit, now)) return changed;
         }
         ScreenDecision.Bound fresh = boundOf(now != null ? now : hit, n != null ? hit : null, enter);
         return ScreenDecision.refuseIfChanged(judged, fresh, changed);
     }
 
     private String tap(JSONObject a, boolean longPress) throws Exception {
+        STEP.set(new ScreenWalk.Step(longPress ? "long press" : "tap"));
         AccessibilityNodeInfo n = node(a);
         int x, y;
         if (n != null) {
@@ -2708,45 +2740,40 @@ final class Tools {
             x = a.getInt("x");
             y = a.getInt("y");
         }
+        int[] sz = screenSize();
+        A11yN under = (A11yN) ScreenWalk.rowUnder(wrapWindows(windows()), x, y, sz[0], sz[1]);
+        if (under != null && Guard.moneyApp(svc, under.pkg())) under = null;
         if (n != null) {
-            Rect r = new Rect();
-            n.getBoundsInScreen(r);
-            int[] at = pressPoint(n, r);
-            if (at != null) {
-                x = at[0];
-                y = at[1];
-            }
             String cover = coveredBy(n, x, y);
             if (cover != null) return "Not tapped: this element is covered by " + cover + " at (" + x + ", " + y + "), so the tap "
                     + "would land on that instead. Close it or scroll the element into the clear, then read_screen. To tap what's "
                     + "there on purpose, give x and y.";
-            if (at == null) return UNDER_ANOTHER;
+            A11yN aimed = new A11yN(n), top = wrap(Guard.nodeAt(windows(), x, y));
+            boolean partly = under == null && clickableAncestor(n, false) != null && ScreenWalk.otherButton(aimed, top);
+            if (partly && ScreenWalk.coversAll(top, aimed)) return UNDER_ANOTHER;
+            if (partly || (under != null && ScreenWalk.sameRow(aimed, under))) {
+                String pressed = pressNode(n, longPress);
+                return pressed != null ? pressed : NO_PRESS_THERE;
+            }
+        } else if (under != null) {
+            String pressed = pressNode(under.n, longPress);
+            if (pressed != null) return pressed;
         }
         String gated = gateTouch(longPress ? ScreenWalk.Kind.LONG_PRESS : ScreenWalk.Kind.TAP, x, y, x, y,
-                "Tap this");
+                "Tap this", n);
         if (gated != null) return gated;
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y); // (after the gate, which may have waited for the screen)
-        if (n == null && hit == null) {
-            hit = Guard.nodeAt(windows(), x, y);
-            if (hit == null) return unseenHandsOn("Tap this");
-        }
+        if (hit == null) return unseenHandsOn("Tap this", x, y, n);
         CARD_SHOWN.set(false);
         WAITED.set(false);
         forgetWalk();
         ScreenDecision.Bound judged = boundOf(n != null ? n : hit, n != null ? hit : null, false);
         String blocked = guard(n, hit);
         if (blocked != null) return blocked;
-        int[] xy = {x, y};
-        String again = lookAgainBeforePress(n, hit, xy, false, judged, SCREEN_CHANGED_TAP);
+        String again = lookAgainBeforePress(n, hit, new int[]{x, y}, false, judged, SCREEN_CHANGED_TAP);
         if (again != null) return again;
-        x = xy[0];
-        y = xy[1];
-        // the screen may have moved under a card: what the finger lands on must be what was judged
-        if (n != null && hit != null && (CARD_SHOWN.get() || WAITED.get())
-                && !samePress(hit, Guard.nodeAt(windows(), x, y))) return SCREEN_CHANGED_TAP;
-        // another button came to lie over it since then
-        if (n != null && clickableAncestor(n, false) != null && ScreenWalk.otherButton(new A11yN(n),
-                wrap(Guard.nodeAt(windows(), x, y)))) return SCREEN_CHANGED_TAP;
+        // what the finger lands on must be what was judged
+        if (n != null && !samePress(hit, Guard.nodeAt(windows(), x, y))) return SCREEN_CHANGED_TAP;
         if (n != null || hit != null) used((n != null ? n : hit).getPackageName());
         String label = Guard.buttonLabel(n != null ? n : hit);
         svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
@@ -3087,7 +3114,7 @@ final class Tools {
         if (enter || !(ApprovalRules.vagueGo(labels) || ScreenWalk.namelessPress(new A11yN(target),
                 hit == null || hit == target ? null : new A11yN(hit)))) return draft;
         return SafetyNet.unclearDraft(draft, ScreenWalk.filledBoxes(wrapWindows(windows()),
-                System.nanoTime() + ScreenDecision.READ_BUDGET_NS, 2));
+                readUntil(ScreenDecision.READ_BUDGET_NS), 2));
     }
 
     /**
@@ -3251,6 +3278,7 @@ final class Tools {
     }
 
     private String typeText(JSONObject a) throws Exception {
+        STEP.set(new ScreenWalk.Step("enter"));
         String text = a.getString("text");
         AccessibilityNodeInfo target = node(a);
         if (target == null) target = findFocusedInput();
@@ -3322,7 +3350,7 @@ final class Tools {
             WAITED.set(false);
             forgetWalk();
             // (a rule's run asks before every Enter, and so does the person's own ask list)
-            boolean address = !ruleRun() && target.refresh() && addressEnter(target)
+            boolean address = !ruleRun() && plainAddressStays(target)
                     && !Guard.listed(svc, "ask", Guard.buttonLabel(target), str(target.getPackageName()));
             ScreenDecision.Bound judged = lookingUp || address ? null : boundOf(target, true);
             String gate = lookingUp || address ? null : mayaGate(target, null, str(target.getPackageName()), true); // Maya
@@ -3335,7 +3363,7 @@ final class Tools {
                 String again = lookAgainBeforePress(target, target, new int[]{0, 0}, true, judged, SCREEN_CHANGED_ENTER);
                 if (again != null) return result + " " + again;
             }
-            Thread.sleep(150);
+            if (!address) Thread.sleep(150); // (an address was read just now, and has to be that when Enter goes)
             if (stopNow() || svc.paused()) return result + " Not sent: this was stopped.";
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
             if (sent) used(target.getPackageName());
@@ -3396,6 +3424,7 @@ final class Tools {
     }
 
     private String scroll(JSONObject a) throws Exception {
+        STEP.set(new ScreenWalk.Step("scroll"));
         String dir = a.getString("direction").toLowerCase(Locale.ROOT);
         AccessibilityNodeInfo n = node(a);
         Rect r = new Rect();
@@ -3423,19 +3452,18 @@ final class Tools {
         String moved = scrollCommand(ws, n, cx, cy, dir);
         if (moved != null) return moved;
         // The list offers no such command: a finger gesture, with the full gate every swipe gets.
-        ws = windows();
-        AccessibilityNodeInfo at = Guard.nodeAt(ws, xy[0], xy[1]);
-        String gated = gateTouch(ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3], "Scroll this");
+        String gated = gateTouch(ScreenWalk.Kind.SCROLL, xy[0], xy[1], xy[2], xy[3], "Scroll this", n);
         if (gated != null) return gated;
-        if (at == null) {
-            at = Guard.nodeAt(windows(), xy[0], xy[1]);
-            if (at == null) return unseenHandsOn("Scroll this");
-        }
+        AccessibilityNodeInfo at = Guard.nodeAt(windows(), xy[0], xy[1]);
+        if (at == null) return unseenHandsOn("Scroll this", xy[0], xy[1], n);
         ScreenDecision.Bound judged = boundOf(at, false);
+        ws = windows(); // (that read may have taken a while)
+        List<AccessibilityNodeInfo> path = along(ws, xy);
         String blocked = guardStroke(ws, n, xy);
         if (blocked == null) blocked = swipeGate(ws, xy[0], xy[1], xy[2], xy[3]);
         if (blocked != null) return blocked;
         String again = lookAgainBeforePress(at, at, new int[]{xy[0], xy[1]}, false, judged, SCREEN_CHANGED_SWIPE);
+        if (again == null) again = pathChanged(path, xy);
         if (again != null) return again;
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
@@ -3517,24 +3545,42 @@ final class Tools {
                 || McpServer.over(McpServer.CALLER_RUN.get());
     }
 
+    /** What lies along a stroke. */
+    private static List<AccessibilityNodeInfo> along(List<AccessibilityWindowInfo> ws, int... xy) {
+        List<AccessibilityNodeInfo> out = new ArrayList<>();
+        for (int[] pt : SafetyMode.sampleLine(xy[0], xy[1], xy[2], xy[3])) out.add(Guard.nodeAt(ws, pt[0], pt[1]));
+        return out;
+    }
+
+    /** After a card or a longer read: null when what was judged along the stroke is still what lies there. */
+    private String pathChanged(List<AccessibilityNodeInfo> judged, int... xy) {
+        if (!CARD_SHOWN.get() && !WAITED.get()) return null;
+        List<AccessibilityWindowInfo> ws = windows();
+        List<AccessibilityNodeInfo> now = along(ws, xy);
+        for (int i = 0; i < judged.size(); i++) {
+            AccessibilityNodeInfo was = judged.get(i);
+            if (was == null ? now.get(i) != null : !samePress(was, now.get(i))) return SCREEN_CHANGED_SWIPE;
+        }
+        return guardStroke(ws, null, xy);
+    }
+
     private String swipe(JSONObject a) throws Exception {
         int x1 = a.getInt("x1"), y1 = a.getInt("y1"), x2 = a.getInt("x2"), y2 = a.getInt("y2");
         // A stroke too short to scroll anything lands as a tap, so it gets every check a tap gets
         int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
-        List<AccessibilityWindowInfo> ws = windows();
+        STEP.set(new ScreenWalk.Step(tap ? "tap" : "swipe"));
         CARD_SHOWN.set(false);
         WAITED.set(false);
         forgetWalk();
-        AccessibilityNodeInfo at = Guard.nodeAt(ws, x1, y1);
         String gated = gateTouch(tap ? ScreenWalk.Kind.TAP : ScreenWalk.Kind.SWIPE, x1, y1, x2, y2,
-                tap ? "Tap this" : "Swipe this");
+                tap ? "Tap this" : "Swipe this", null);
         if (gated != null) return gated;
-        if (at == null) {
-            at = Guard.nodeAt(windows(), x1, y1);
-            if (at == null) return unseenHandsOn(tap ? "Tap this" : "Swipe this");
-        }
+        AccessibilityNodeInfo at = Guard.nodeAt(windows(), x1, y1);
+        if (at == null) return unseenHandsOn(tap ? "Tap this" : "Swipe this", x1, y1, null);
         ScreenDecision.Bound judged = boundOf(at, false);
+        List<AccessibilityWindowInfo> ws = windows(); // (that read may have taken a while)
+        List<AccessibilityNodeInfo> path = along(ws, x1, y1, x2, y2);
         String blocked;
         if (tap) {
             blocked = guard(null, at);
@@ -3545,6 +3591,7 @@ final class Tools {
         if (blocked != null) return blocked;
         String again = lookAgainBeforePress(tap ? null : at, at, new int[]{x1, y1}, false, judged,
                 tap ? SCREEN_CHANGED_TAP : SCREEN_CHANGED_SWIPE);
+        if (again == null) again = pathChanged(path, x1, y1, x2, y2);
         if (again != null) return again;
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
@@ -3587,15 +3634,16 @@ final class Tools {
     /**
      * Every gesture goes through {@link ScreenWalk#missingOrBlank} first: no root, no node, or a large
      * unlabeled surface. A missing node is re-read for a short while, then UNSEEN. A shop/money swipe over a blank
-     * surface is the person's; an ordinary app's is silent.
+     * surface is the person's; an ordinary app's is silent. aimed: the element it is for, may be null.
      */
-    private String gateTouch(ScreenWalk.Kind kind, int x, int y, int x2, int y2, String verb)
+    private String gateTouch(ScreenWalk.Kind kind, int x, int y, int x2, int y2, String verb, AccessibilityNodeInfo aimed)
             throws InterruptedException {
         int[] sz = screenSize();
         ScreenWalk.Touch t;
         String pkg;
-        boolean shop, money;
-        long start = System.nanoTime();
+        boolean shop, money, slept = false;
+        ScreenWalk.Step step = STEP.get();
+        long start = System.nanoTime(), wait = mainThread() ? 0 : Math.min(ScreenWalk.SETTLE_NS, step.next());
         while (true) {
             List<ScreenWalk.Win> wins = wrapWindows(windows());
             ScreenWalk.N at = ScreenWalk.nodeAt(wins, x, y);
@@ -3603,15 +3651,16 @@ final class Tools {
             shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
             money = Guard.moneyApp(svc, pkg);
             t = ScreenWalk.missingOrBlank(kind, wins, x, y, sz[0], sz[1], shop, money, pkg);
-            if (t == null || t.outcome != ScreenDecision.Outcome.UNSEEN) break;
-            // mostly a screen that is just opening: look again until it has settled (a blank one gets less time)
-            long wait = t.rereadThenUnseen ? ScreenWalk.SETTLE_NS : ScreenWalk.SETTLE_NS / 2;
-            if (System.nanoTime() - start > wait || stopNow()) break;
+            // nothing there is mostly a screen that is just opening: look again until it has settled
+            if (t == null || !t.rereadThenUnseen || System.nanoTime() - start >= wait || stopNow()) break;
             Thread.sleep(ScreenWalk.SETTLE_STEP_MS);
+            slept = true;
         }
+        if (slept) step.spent(System.nanoTime() - start);
         if (t == null) return null;
         if (t.outcome == ScreenDecision.Outcome.UNSEEN) {
-            return t.rereadThenUnseen ? unseenHandsOn(verb) : unseenHandsOn(verb, pkg, "", shop || money);
+            return t.rereadThenUnseen ? unseenHandsOn(verb, x, y, aimed)
+                    : unseenHandsOn(verb, pkg, Guard.ownLabel(aimed), x, y, shop || money || secretNode(aimed));
         }
         if (t.outcome == ScreenDecision.Outcome.PERSON) {
             MayaCards.next(MayaCards.Action.PAYMENT);
@@ -3625,11 +3674,12 @@ final class Tools {
 
     /**
      * Maya can't read what is there and presses nothing. In an ordinary place the agent looks again or goes another way
-     * first ({@link UnreadTries}); the person is asked when that failed. strict: a shop, a paying app, or a card, PIN,
-     * code or password box, where the person is asked right away. step: what it was aimed at, "" for a spot.
+     * first ({@link UnreadTries}); the person is asked when that failed. label and x, y: what it was aimed at. strict: a
+     * shop, a paying app, or a card, PIN, code or password box, where the person is asked right away.
      */
-    private String unseenHandsOn(String verb, String pkg, String step, boolean strict) throws InterruptedException {
-        if (!strict && !UnreadTries.askPerson(noteKey(), pkg, step, android.os.SystemClock.elapsedRealtime())) {
+    private String unseenHandsOn(String verb, String pkg, String label, int x, int y, boolean strict) throws InterruptedException {
+        if (!strict && !UnreadTries.askPerson(noteKey(), pkg, UnreadTries.step(STEP.get().kind, label, x, y),
+                android.os.SystemClock.elapsedRealtime())) {
             return UnreadTries.lookAgain(verb.startsWith("Tap") ? "Not tapped" : verb.startsWith("Press") ? "Not pressed" : "Not swiped");
         }
         MayaCards.next(MayaCards.Action.UNSEEN);
@@ -3637,10 +3687,22 @@ final class Tools {
         return r == null ? "" : r;
     }
 
-    /** As above for a spot where no app could be read. */
-    private String unseenHandsOn(String verb) throws InterruptedException {
+    /** As above for a spot where no app could be read. aimed: the element it is for, may be null. */
+    private String unseenHandsOn(String verb, int x, int y, AccessibilityNodeInfo aimed) throws InterruptedException {
         String pkg = frontPkg();
-        return unseenHandsOn(verb, pkg, "", pkg == null || Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg));
+        return unseenHandsOn(verb, pkg, Guard.ownLabel(aimed), x, y, pkg == null || Guard.moneyApp(svc, pkg)
+                || ScreenDecision.shopOrPayPkg(pkg) || secretNode(aimed));
+    }
+
+    /** A box for a card, PIN, code or password, by all that is known of it: its mark, name, id, hint and input type. */
+    private static boolean secretNode(AccessibilityNodeInfo n) {
+        if (n == null) return false;
+        String id = n.getViewIdResourceName(), type = ScreenWalk.inputTypeName(n.getInputType());
+        List<String> labels = new ArrayList<>();
+        addLabels(labels, n);
+        return n.isPassword() || SafetyNet.secretBox(descOf(n), id, hintOf(n), type)
+                || ScreenDecision.secretField(ScreenDecision.control(labels, id, false, false, false, n.isEditable(), type,
+                str(n.getClassName()), hintOf(n), descOf(n), n.isShowingHintText(), ""));
     }
 
     private int[] screenSize() {
@@ -3692,7 +3754,7 @@ final class Tools {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 return unseenHandsOn("Swipe \u201c" + (label == null ? "this" : label) + "\u201d", pkg,
-                        label == null ? "" : label, shop || ScreenDecision.secretField(ctl));
+                        label, x1, y1, shop || secretNode(n));
             }
             if (payOut == ScreenDecision.Outcome.PERSON) {
                 String label = Guard.buttonLabel(n);
@@ -4511,14 +4573,16 @@ final class Tools {
                 str(target.getClassName()), hintOf(target), descOf(target), target.isShowingHintText(), "");
         ScreenDecision.Screen scr = screenFor(target, ctl, shop);
         ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
-        boolean browserNav = !enter && browserNav(target, hit, pkg, labels, viewId);
+        boolean browserNav = !enter && !ruleRun() && browserNav(target, hit, pkg, viewId);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
         // A committing control on a checkout or payment screen is the person's, never an Approve card.
         if (payOut == ScreenDecision.Outcome.UNSEEN && !browserNav) {
             String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
+            Rect r = new Rect();
+            target.getBoundsInScreen(r);
             return unseenHandsOn((enter ? "Press Enter on \u201c" : "Tap \u201c") + (label == null ? "this" : label)
-                    + "\u201d", pkg, label == null ? "" : label, shop || ScreenDecision.secretField(ctl));
+                    + "\u201d", pkg, label, r.centerX(), r.centerY(), shop || secretNode(target) || secretNode(hit));
         }
         if (payOut == ScreenDecision.Outcome.PERSON) {
             String label = Guard.ownLabel(target);
@@ -4743,20 +4807,16 @@ final class Tools {
         }
         long start = System.nanoTime();
         long firstDeadline = start + ScreenDecision.WALK_BUDGET_NS;
-        long totalDeadline = start + ScreenDecision.READ_BUDGET_NS;
-        try {
-            android.os.Looper main = android.os.Looper.getMainLooper();
-            if (main != null && android.os.Looper.myLooper() == main) {
-                totalDeadline = firstDeadline;
-            }
-        } catch (Throwable ignored) {
-        }
+        ScreenWalk.Step step = STEP.get();
+        // (equal limits: no longer read)
+        long totalDeadline = firstDeadline + (mainThread() ? 0 : step.next());
         final AccessibilityNodeInfo aroundNode = around;
         ScreenWalk.Walk sw = ScreenWalk.collectRetrying(
                 () -> wrapWindows(windows()),
                 aroundNode == null ? null : new A11yN(aroundNode),
                 screenW, screenH, firstDeadline, totalDeadline,
                 this::stopNow);
+        if (sw.retried) step.spent(System.nanoTime() - start);
         Walk w = new Walk();
         w.snippets.addAll(sw.snippets);
         w.edits.addAll(sw.edits);
@@ -4845,6 +4905,19 @@ final class Tools {
         @Override public boolean visible() { return n.isVisibleToUser(); }
         @Override public boolean dialog() { return false; }
         @Override public boolean ranged() { return n.getRangeInfo() != null; }
+
+        @Override public boolean refresh() { return n.refresh(); }
+
+        @Override public boolean takes(boolean hold) {
+            int wanted = hold ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK;
+            if (!n.isEnabled()) return false;
+            for (AccessibilityNodeInfo.AccessibilityAction a : n.getActionList()) if (a.getId() == wanted) return true;
+            return false;
+        }
+
+        @Override public boolean act(boolean hold) {
+            return n.performAction(hold ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
+        }
 
         @Override public int scrolls() {
             int can = 0;
@@ -4949,18 +5022,32 @@ final class Tools {
         return false;
     }
 
-    /** A known browser's own toolbar button, with nothing else lying on it. Never one in a web page. */
+    /** A known browser's own toolbar button (by its id), with nothing else lying on it. Never one in a web page. */
     private static boolean browserNav(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg,
-                                      List<String> labels, String viewId) {
+                                      String viewId) {
         A11yN t = new A11yN(target);
         return !target.isEditable() && (hit == null || hit == target || !ScreenWalk.otherButton(t, new A11yN(hit)))
-                && SafetyNet.browserButton(pkg, viewId, labels, ScreenWalk.appOwn(t));
+                && SafetyNet.browserButton(pkg, viewId, ScreenWalk.appOwn(t));
     }
 
-    /** Enter in a known browser's own address bar, on an address or search words: it only opens a page. */
-    private static boolean addressEnter(AccessibilityNodeInfo n) {
-        return n != null && n.isEditable() && !n.isPassword() && SafetyNet.addressEnter(str(n.getPackageName()),
-                n.getViewIdResourceName(), fieldText(n), ScreenWalk.appOwn(new A11yN(n)));
+    /** What a known browser's own address bar holds, when Enter there only opens a page ({@link SafetyNet#addressEnter}); else null. */
+    private static String plainAddress(AccessibilityNodeInfo n) {
+        if (!n.refresh() || !n.isEditable() || n.isPassword()) return null;
+        String typed = fieldText(n);
+        return SafetyNet.addressEnter(str(n.getPackageName()), n.getViewIdResourceName(), typed,
+                ScreenWalk.appOwn(new A11yN(n))) ? typed : null;
+    }
+
+    /** The bar holds a plain address, and still the same one a moment later. A changed one is judged again, a few times. */
+    private static boolean plainAddressStays(AccessibilityNodeInfo n) throws InterruptedException {
+        String judged = plainAddress(n);
+        for (int i = 0; i < 3 && judged != null; i++) {
+            Thread.sleep(150);
+            String now = plainAddress(n);
+            if (judged.equals(now)) return true;
+            judged = now;
+        }
+        return false;
     }
 
     /** Nothing says what this press does, and there are words on the screen that it could send or post. */
@@ -4971,7 +5058,7 @@ final class Tools {
     }
 
     private boolean wordsWait() {
-        return ScreenWalk.unsentWords(wrapWindows(windows()), System.nanoTime() + ScreenDecision.READ_BUDGET_NS);
+        return ScreenWalk.unsentWords(wrapWindows(windows()), readUntil(ScreenDecision.READ_BUDGET_NS));
     }
 
     /** True if the target/hit sits beside a non-empty, non-hint editable message box in the current app window. */

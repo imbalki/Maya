@@ -10,35 +10,38 @@ import java.util.Set;
  * way. Only when that failed too is the person asked to tap. Nothing is pressed either way.
  */
 final class UnreadTries {
-    /** After this long, or in another app, it is a new try. */
+    /** After this long it is a new try. */
     static final long FRESH_MS = 120_000;
     /** Different steps in one app that may fail before the person is asked. */
     static final int MAX = 3;
 
     private static final class Tries {
-        String app;
         long at;
         final Set<String> steps = new HashSet<>();
     }
 
-    private static final Map<String, Tries> TRIES = new HashMap<>();
+    /** By chat, then by app: work in one app doesn't forget what failed in the other. */
+    private static final Map<String, Map<String, Tries>> TRIES = new HashMap<>();
 
     private UnreadTries() {
     }
 
+    /** What failed: the kind of gesture on this label, or without one on about this spot. */
+    static String step(String kind, String label, int x, int y) {
+        return label == null || label.trim().isEmpty() ? kind + " @" + Math.round(x / 120f) + "," + Math.round(y / 120f)
+                : kind + " " + label.trim();
+    }
+
     /** True: ask the person now. False: the agent looks again first. */
     static synchronized boolean askPerson(String chat, String app, String step, long nowMs) {
-        String key = chat == null ? "" : chat;
+        for (Map<String, Tries> m : TRIES.values()) m.values().removeIf(t -> nowMs - t.at > FRESH_MS);
+        TRIES.values().removeIf(Map::isEmpty);
+        Map<String, Tries> apps = TRIES.computeIfAbsent(chat == null ? "" : chat, k -> new HashMap<>());
         String in = app == null ? "" : app;
-        Tries t = TRIES.get(key);
-        if (t == null || !t.app.equals(in) || nowMs - t.at > FRESH_MS) {
-            t = new Tries();
-            t.app = in;
-            TRIES.put(key, t);
-        }
+        Tries t = apps.computeIfAbsent(in, k -> new Tries());
         t.at = nowMs;
         if (t.steps.add(step == null ? "" : step) && t.steps.size() <= MAX) return false;
-        TRIES.remove(key);
+        apps.remove(in);
         return true;
     }
 

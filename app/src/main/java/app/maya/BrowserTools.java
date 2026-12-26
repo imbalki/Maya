@@ -294,7 +294,9 @@ final class BrowserTools {
                     : svc.getString(R.string.browser_card_tap, name, host);
             String blocked = approve("Tap \u201c" + name + "\u201d", card,
                     draft, kept == null && Guard.sendsText(name), kept != null,
-                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
+                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept), "tap " + (label.isEmpty() ? "#" + ref : label),
+                    t.optBoolean("secret") || ScreenDecision.secretField(ScreenDecision.control(label + " " + t.optString("title"),
+                            t.optString("ids", ""), "button", false, false, false)));
             if (blocked != null) return blocked;
             approved = true;
             approvedKept = kept;
@@ -432,7 +434,8 @@ final class BrowserTools {
                     : svc.getString(R.string.browser_card_enter, host(key));
             String blocked = approve("Press Enter to " + enterWhat(kept),
                     enterCard, whole, false, true,
-                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept));
+                    kept == SafetyMode.Kept.PAY, MayaCards.ofKept(kept), "enter #" + ref,
+                    read0.secret || SafetyNet.secretBox(read0.label, !read0.ids.isEmpty() ? read0.ids : f.optString("ids", ""), "", ""));
             if (blocked != null) return result + " Not sent: " + blocked;
             approved = true;
             approvedKept = kept;
@@ -568,11 +571,16 @@ final class BrowserTools {
      * deleting), or a card now. Null when it may go ahead, otherwise the tool's answer.
      */
     private String approve(String what, String card, String draft, boolean send, boolean forceAsk, boolean phoneOnly,
-                           MayaCards.Action action)
+                           MayaCards.Action action) throws InterruptedException {
+        return approve(what, card, draft, send, forceAsk, phoneOnly, action, what, false);
+    }
+
+    /** step: names this step when the page can't be read. secret: it is a box for a card, PIN, code or password. */
+    private String approve(String what, String card, String draft, boolean send, boolean forceAsk, boolean phoneOnly,
+                           MayaCards.Action action, String step, boolean secret)
             throws InterruptedException {
-        // an ordinary page Maya couldn't read: the agent looks again first (a card, PIN, code or password box: the person)
-        if (action == MayaCards.Action.UNSEEN && !ScreenDecision.secretField(ScreenDecision.control(what, "", "button",
-                false, false, false)) && !UnreadTries.askPerson(McpServer.CALLER_CHAT.get(), "browser", what,
+        // an ordinary page Maya couldn't read: the agent looks again first (a secret box: the person)
+        if (action == MayaCards.Action.UNSEEN && !secret && !UnreadTries.askPerson(McpServer.CALLER_CHAT.get(), "browser", step,
                 android.os.SystemClock.elapsedRealtime())) {
             return "Not tapped: Maya couldn't read this page yet, so nothing was pressed. It may still be loading. Call "
                     + "browser_read and do the step again, or go another way. If that fails too, Maya asks the user to tap it.";
