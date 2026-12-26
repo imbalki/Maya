@@ -4716,7 +4716,7 @@ final class Tools {
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
-        // "OK" or "Save" in the phone's own clock, notes, settings and the like keeps what is written: it sends nothing
+        // "OK" or "Save" in the phone's own clock, notes and contacts keeps what is written: it sends nothing
         boolean keeps = !enter && !nameless && !writing && (vague || besideFilled || (filled && typedComposer)) && !moneyApp && !shop
                 && !checkout && !slider && !onPicker && PlainOk.ordinary(new A11yN(target), hit == null ? null : new A11yN(hit), labels,
                 wrapWindows(windows()), phoneLanguage(), readUntil(ScreenDecision.READ_BUDGET_NS));

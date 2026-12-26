@@ -13,34 +13,31 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** "OK" or "Save" in the phone's own apps that send nothing needs no question; anything else there keeps its answer. */
 public class PlainOkTest {
-    private static final String CLOCK = "com.google.android.deskclock", FILES = "com.sec.android.app.myfiles",
-            GALLERY = "com.sec.android.gallery3d", SETTINGS = "com.android.settings", NOTES = "com.samsung.android.app.notes",
+    private static final String CLOCK = "com.google.android.deskclock", NOTES = "com.samsung.android.app.notes",
             CONTACTS = "com.google.android.contacts", CALENDAR = "com.google.android.calendar", OTHER = "com.example.garden";
-    private static final String[] QUIET = {CLOCK, FILES, GALLERY, SETTINGS, NOTES};
+    private static final String[] KEPT = {CLOCK, NOTES, CONTACTS};
     private static final String[] WORDS = {"OK", "Done", "Save", "Next", "Apply", "Set", "Rename"};
 
     @Test
-    public void plainWordsGoInTheQuietApps() {
-        for (String pkg : QUIET) for (String w : WORDS) {
-            assertTrue(pkg + " " + w, goes(pkg, button(w), box("Roses", "Name")));
-            assertTrue(pkg + " wait: today it would ask", waits(pkg));
+    public void plainWordsGoInTheseApps() {
+        for (String w : WORDS) {
+            assertTrue(w, goes(CLOCK, button(w), box("Roses", "Label")));
+            boolean short3 = Arrays.asList("OK", "Done", "Save").contains(w);
+            assertEquals(w, short3, goes(NOTES, button(w), box("Roses", "Title")));
+            assertEquals(w, short3, goes(CONTACTS, button(w), box("Rosa", "First name")));
         }
-        for (String w : new String[]{"OK", "Done", "Save"}) {
-            assertTrue(w, goes(CONTACTS, button(w), box("Rosa", "First name")));
-            assertTrue(w, goes(CALENDAR, button(w), box("Garden day", "Title"), text("Add people")));
-        }
+        for (String pkg : KEPT) assertTrue(pkg + ": today it would ask", waits(pkg));
         assertTrue("its id is a dialog's", goes(CLOCK, button("OK", "dialog_ok"), box("Roses", "Label")));
         assertTrue("what a note says is no sign", goes(NOTES, button("Done"), box("invite guests, share with all", "")));
     }
 
     @Test
     public void otherButtonsThereStillAsk() {
-        for (String pkg : new String[]{CLOCK, FILES, GALLERY, SETTINGS, NOTES, CONTACTS, CALENDAR}) {
+        for (String pkg : KEPT) {
             for (String w : new String[]{"", "Share", "Send", "Post", "Delete", "Remove", "Reset", "Continue", "Submit", "Allow", "Yes", "Call",
                     "Save and send", "Done, share"}) {
                 assertFalse(pkg + " " + w, goes(pkg, button(w), box("Roses", "Name")));
@@ -49,56 +46,65 @@ public class PlainOkTest {
                 assertFalse(pkg + " " + id, goes(pkg, button("OK", id), box("Roses", "Name")));
             }
         }
-        for (String w : new String[]{"Next", "Set", "Apply", "Rename"}) assertFalse(w, goes(CONTACTS, button(w), box("Rosa", "First name")));
         ScreenWalk.Tree longer = new ScreenWalk.Tree("OK", "Sends what is written to everyone who is in the list of the garden club members", "", "", "", "",
                 "android.widget.Button", 800, 1000, 1000, 1100, true, false, false, true, false);
         assertFalse("more words than labels hold", goes(NOTES, longer, box("Roses", "")));
+    }
+
+    /** Where others may see what is saved, or another app gets it: the words wait, and the button still asks. */
+    @Test
+    public void calendarsAlbumsFilesAndSettingsStillAsk() {
+        for (String pkg : new String[]{CALENDAR, "com.android.calendar", "com.samsung.android.calendar", "com.coloros.calendar", "com.oplus.calendar"}) {
+            asks(pkg, "Save", box("Garden day", "Title"));
+        }
+        for (String pkg : new String[]{"com.google.android.apps.photos", "com.android.gallery3d", "com.sec.android.gallery3d", "com.coloros.gallery3d", "com.oplus.gallery"}) {
+            asks(pkg, "Done", box("Garden", "Album title"));
+        }
+        for (String pkg : new String[]{"com.google.android.documentsui", "com.android.documentsui", "com.google.android.apps.nbu.files",
+                "com.sec.android.app.myfiles", "com.coloros.filemanager"}) {
+            asks(pkg, "Save", box("roses.pdf", "File name"));
+        }
+        for (String pkg : new String[]{"com.android.settings", "com.coloros.settings", "com.oplus.settings"}) {
+            asks(pkg, "OK", box("Garden", ""), text("Hotspot name"));
+        }
+    }
+
+    private static void asks(String pkg, String word, ScreenWalk.Tree box, ScreenWalk.Tree... more) {
+        for (String w : WORDS) {
+            ScreenWalk.Tree[] all = Arrays.copyOf(more, more.length + 1);
+            all[more.length] = box;
+            assertFalse(pkg + " " + w, goes(pkg, button(w), all));
+        }
+        assertTrue(pkg, ScreenWalk.unsentWords(Arrays.asList(win(pkg, 1, box)), System.nanoTime() + 5_000_000_000L));
+        List<String> label = Collections.singletonList(word);
+        assertTrue(pkg + " " + word, word.equals("Save") || ApprovalRules.vagueGo(label));
+        assertEquals(pkg + " beside its box", ApprovalRules.Kind.SEND,
+                ApprovalRules.classifyUnclassified(false, pkg, false, null, label, "", false, true, false, false, false, false));
     }
 
     @Test
     public void otherAppsStillAsk() {
         for (String pkg : new String[]{OTHER, "com.whatsapp", "com.google.android.apps.messaging", "com.google.android.gm", "com.instagram.android",
                 "com.google.android.youtube", "in.swiggy.android", "com.phonepe.app", "com.google.android.dialer", "com.android.chrome", CLOCK + ".x", ""}) {
-            assertNull(pkg, PlainOk.app(pkg));
             assertFalse(pkg, goes(pkg, button("OK"), box("Roses", "Name")));
         }
-        assertNull(PlainOk.app(null));
     }
 
     @Test
     public void aBoxForACodeOnTheScreenStillAsks() {
-        for (String pkg : QUIET) {
+        for (String pkg : KEPT) {
             for (String hint : new String[]{"Password", "PIN", "Verification code"}) {
                 assertFalse(pkg + " " + hint, goes(pkg, button("OK"), box("Roses", "Name"), box("", hint)));
             }
         }
         ScreenWalk.Tree ok = button("OK");
-        assertFalse("also behind the dialog", ordinary(ok, "en", win(SETTINGS, 2, ok, box("Roses", "Name")), win(SETTINGS, 1, box("", "Password"))));
+        assertFalse("also behind the dialog", ordinary(ok, "en", win(NOTES, 2, ok, box("Roses", "Name")), win(NOTES, 1, box("", "Password"))));
     }
 
     @Test
-    public void settingsAsksWhereMoreIsAtStake() {
-        for (String s : new String[]{"Reset network settings?", "Erase all data", "Remove account?", "Your account will be removed", "Allow Garden to display over other apps?",
-                "Give Garden access to notifications", "Garden will have full control of your device", "Change default SMS app?", "Enter the password", "Forget network?"}) {
-            assertFalse(s, goes(SETTINGS, button("OK"), box("Roses", "Name"), text(s)));
-        }
-        assertTrue(goes(SETTINGS, button("OK"), box("Roses", "Device name"), text("Other devices see this name.")));
-    }
-
-    @Test
-    public void whatOtherPeopleSeeStillAsks() {
-        for (String s : new String[]{"Guests", "2 guests", "Invitees", "Attendees", "Invited", "Organiser", "rosa@garden.example"}) {
-            assertFalse(s, goes(CALENDAR, button("Save"), box("Garden day", "Title"), text(s)));
-        }
-        assertFalse("typed", goes(CALENDAR, button("Done"), box("rosa@garden.example", "Add people")));
-        ScreenWalk.Tree ok = button("OK");
-        ScreenWalk.Win picker = win(CALENDAR, 2, ok);
-        assertTrue("the calendar's own account", ordinary(ok, "en", picker, win(CALENDAR, 1, box("Garden day", "Title"), text("me@garden.example"))));
-        assertFalse("a guest too", ordinary(ok, "en", picker, win(CALENDAR, 1, text("me@garden.example"), text("rosa@garden.example"))));
-        assertFalse(ordinary(ok, "en", picker, win(CALENDAR, 1, box("Garden day", "Title"), text("1 guest"))));
-        for (String s : new String[]{"Collaborators", "Person or email to share with", "Shared album"}) {
-            assertFalse(s, goes(NOTES, button("Save"), box("Roses", ""), text(s)));
-            assertFalse(s, goes(GALLERY, button("Save"), box("Roses", ""), text(s)));
+    public void aSharedNoteStillAsks() {
+        for (String s : new String[]{"Collaborators", "Person or email to share with", "Shared notebook", "Sharing", "Invite"}) {
+            for (String w : new String[]{"OK", "Done", "Save"}) assertFalse(s, goes(NOTES, button(w), box("Roses", ""), text(s)));
         }
     }
 
@@ -114,12 +120,12 @@ public class PlainOkTest {
     @Test
     public void theFrontWindowMustBeThatApps() {
         ScreenWalk.Tree ok = button("OK");
-        ScreenWalk.Win own = win(FILES, 1, ok, box("Roses", "Name"));
+        ScreenWalk.Win own = win(CLOCK, 1, ok, box("Roses", "Name"));
         assertTrue(ordinary(ok, "en", own));
         for (String pkg : new String[]{"android", "com.google.android.packageinstaller", "com.google.android.permissioncontroller", "com.whatsapp"}) {
             assertFalse(pkg, ordinary(ok, "en", own, win(pkg, 2, text("Share"))));
         }
-        assertFalse("pressed behind the app's own dialog", ordinary(ok, "en", own, win(FILES, 2, text("Name"))));
+        assertFalse("pressed behind the app's own dialog", ordinary(ok, "en", own, win(CLOCK, 2, text("Name"))));
         assertFalse("a window that can't be read", ordinary(ok, "en", own, new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 2, "", null, 0, 0, 1080, 2000, false, false)));
         assertFalse("a phone in another language", ordinary(ok, "es", own));
         assertFalse("no time to read it", PlainOk.ordinary(ok, null, Collections.singletonList("OK"), Arrays.asList(own), "en", System.nanoTime() - 1));
