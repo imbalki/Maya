@@ -78,16 +78,26 @@
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
 
         <activity
+            android:name=".MayaHomeActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTask" />
+
+        <activity-alias
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:targetActivity=".MayaHomeActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <!-- long-press Maya's icon: Talk, New chat, Bubble -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
-        </activity>
+        </activity-alias>
+
+        <activity
+            android:name=".MayaChatListActivity"
+            android:exported="false" />
 
         <activity
             android:name=".ChatActivity"

@@ -27,6 +27,8 @@ import static app.maya.Ui.*;
 
 /** One chat, full screen. */
 public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Listener {
+    static final String EXTRA_HOME_PICK = "maya_home_pick";
+    static final String EXTRA_HOME_TEAM = "maya_home_team";
     private ChatHub hub;
     private Sessions.Session ses;
     private static final Kept KEPT = new Kept();
@@ -768,6 +770,19 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         // from the bubble's attach button, or images pasted there (already copied into Maya's storage)
         if (state == null && getIntent().getBooleanExtra("attach", false)) input.post(this::attachSheet);
+        if (state == null) {
+            switch (getIntent().getIntExtra(EXTRA_HOME_PICK, -1)) {
+                case 0: input.post(() -> pick(0)); break;
+                case 1: input.post(() -> pick(1)); break;
+                case 2: input.post(() -> pick(2)); break;
+                default: break;
+            }
+            if (getIntent().getBooleanExtra(EXTRA_HOME_TEAM, false) && MayaSettings.advanced(this)
+                    && ses.parent.isEmpty() && !ses.running) input.post(() -> {
+                if (ses.team == null) teamSetup();
+                else openTeamPanel();
+            });
+        }
         // from the bubble's Full screen on a step: that step on the whole screen, wherever it is in the chat
         int step = state == null ? getIntent().getIntExtra("step", -1) : -1;
         if (step >= 0 && step < ses.messages.size()) {

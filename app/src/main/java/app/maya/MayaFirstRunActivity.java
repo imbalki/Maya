@@ -20,7 +20,6 @@ import android.widget.TextView;
 public class MayaFirstRunActivity extends Activity implements Account.Listener {
     private static final String STEP_KEY = "maya_first_step";
     private static final String DATA_KEY = "maya_first_mobile_data";
-    private static final String STYLE_KEY = "maya_home_style";
     private static final int[] SUGGESTIONS = {
             R.string.maya_first_suggest_list, R.string.maya_first_suggest_message,
             R.string.maya_first_suggest_alarm, R.string.maya_first_suggest_text,
@@ -49,7 +48,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                 ? MayaFirstRunLogic.migrate(Prefs.onboardStep(this)) : MayaFirstRunLogic.HELLO;
         if (getIntent().getBooleanExtra("again", false)) step = MayaFirstRunLogic.BRAIN;
         mobileData = p.getBoolean(DATA_KEY, false);
-        homeStyle = MayaFirstRunLogic.homeStyle(p.getString(STYLE_KEY, "talk"));
+        homeStyle = MayaHomeLogic.readStyle(p).key;
         String langs = Prefs.voiceLangs(this);
         if (p.contains("voice_langs")) {
             english = langs.contains("en-");
@@ -237,7 +236,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
             c.addView(MayaLook.listCard(this, s, MayaLook.listRow(this, s,
                     value.equals(homeStyle) ? "check" : "", getString(label),
                     value.equals(homeStyle) ? getString(R.string.maya_first_selected) : "", false,
-                    v -> { homeStyle = value; prefs().edit().putString(STYLE_KEY, value).apply(); render(); })));
+                    v -> { homeStyle = value; MayaHomeLogic.writeStyle(prefs(), value); render(); })));
         }
         c.addView(MayaLook.sectionTitle(this, s, getString(R.string.maya_first_work_style)));
         c.addView(MayaLook.listCard(this, s, MayaLook.listRow(this, s, "check",

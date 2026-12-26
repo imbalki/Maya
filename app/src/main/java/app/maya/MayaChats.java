@@ -1481,6 +1481,40 @@ final class MayaChats {
         return sendMessage(context, chatId, text).accepted;
     }
 
+    /** Opens an empty Buddy chat for a user-picked attachment or team setup. No message is sent. */
+    static Intent homeDraft(Context context) {
+        ChatHub h = hub(context);
+        String agent = readyAgent(context);
+        if (h == null || agent == null) return null;
+        Sessions.Session s = h.create(agent, true, Prefs.devMode(context));
+        h.select(s);
+        return new Intent(context, ChatActivity.class).putExtra("id", s.id);
+    }
+
+    /** Whether Home's target is on-phone, so an internet outage need not block composing and sending. */
+    static boolean homeCanSendOffline(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s != null) return OnPhone.chat(s);
+        if (h == null) return false;
+        Sessions.Session empty = reusableEmptyChat(context, h);
+        if (empty != null) return OnPhone.chat(empty);
+        String agent = readyAgent(context);
+        if (agent == null) return false;
+        Providers.P provider = Providers.of(Models.agentDefault(agent));
+        return provider != null && OnPhone.ID.equals(provider.id);
+    }
+
+    /** The engine already tried its eligible free choices. Never infer this from a generic network error. */
+    static boolean homeFreeBusy(Context context, String chatId) {
+        ChatHub h = hub(context);
+        Sessions.Session s = find(h, chatId);
+        if (s == null || s.running || s.incognito || h.busy(s)) return false;
+        FreeModels.FailureDecision d = FreeModels.lastDecision(chatId);
+        return d != null && d.kind == FreeModels.FailureKind.BUSY
+                && d.action == FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT;
+    }
+
     /** Marks whether a chat screen is currently visible so unread markers stay accurate. Main thread. */
     static void setViewing(Context context, String chatId, boolean viewing) {
         ChatHub h = hub(context);

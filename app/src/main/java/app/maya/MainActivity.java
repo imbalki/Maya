@@ -41,17 +41,23 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
      * root, so Android closes the chat above it on that tap; its unsent text is kept (ChatActivity's KEPT).
      */
     private void reopenLeftChat(Intent intent) {
+        reopenLeftChat(this, intent);
+    }
+
+    static void reopenLeftChat(android.app.Activity activity, Intent intent) {
         if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction()) || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return;
-        String id = Prefs.leftChat(this);
-        Prefs.setLeftChat(this, null);
-        Sessions.Session ses = id == null ? null : hub.sessions.find(id);
+        String id = Prefs.leftChat(activity);
+        Prefs.setLeftChat(activity, null);
+        if (id == null) return;
+        ChatHub hub = ChatHub.get(activity);
+        Sessions.Session ses = hub.sessions.find(id);
         if (ses == null) return;
         Sessions.Session owner = ses.member.isEmpty() || ses.parent.isEmpty() ? null : hub.sessions.find(ses.parent);
         hub.select(ses);
-        if (owner == null) startActivity(new Intent(this, ChatActivity.class).putExtra("id", ses.id));
-        else startActivities(new Intent[]{ // a team member's chat: over its team's chat, as it was (Back goes there)
-                new Intent(this, ChatActivity.class).putExtra("id", owner.id),
-                new Intent(this, ChatActivity.class).putExtra("id", ses.id).putExtra("over_chat", owner.id)});
+        if (owner == null) activity.startActivity(new Intent(activity, ChatActivity.class).putExtra("id", ses.id));
+        else activity.startActivities(new Intent[]{ // a team member's chat: over its team's chat, as it was (Back goes there)
+                new Intent(activity, ChatActivity.class).putExtra("id", owner.id),
+                new Intent(activity, ChatActivity.class).putExtra("id", ses.id).putExtra("over_chat", owner.id)});
     }
 
     @Override
