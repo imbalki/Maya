@@ -153,7 +153,7 @@ final class PlainWords {
     enum Say {
         LOOKED, TAPPED, TAPPED_ON, TAPPED_NOTHING, TYPED, TYPED_NOTHING, SCROLLED, SWIPED, WENT_BACK, WENT_HOME, PRESSED,
         OPENED_APP, OPENED_SITE, APP_MISSING, SEVERAL_APPS, OWN_SCREEN, SCREEN_CHANGED, WAITED, LOOKED_FOR, ASKED_YOU,
-        ASKED_OK, APPROVED, DENIED, READ_PAGE, TAPPED_PAGE, WEB_SEARCH, RAN_COMMAND, WAITING_FOR_YOU, DIDNT_WORK,
+        ASKED_OK, APPROVED, NO_QUESTION, DENIED, READ_PAGE, TAPPED_PAGE, WEB_SEARCH, RAN_COMMAND, WAITING_FOR_YOU, DIDNT_WORK,
         HAPPENED
     }
 
@@ -194,6 +194,7 @@ final class PlainWords {
                 case ASKED_YOU: return "Asked you a question";
                 case ASKED_OK: return "Asked for your OK";
                 case APPROVED: return "You said OK";
+                case NO_QUESTION: return "No question needed";
                 case DENIED: return "You said no";
                 case READ_PAGE: return "Read the page";
                 case TAPPED_PAGE: return "Tapped on the page";
@@ -284,6 +285,8 @@ final class PlainWords {
             case "ask":
                 return new Sentence(Say.ASKED_YOU, "");
             case "confirm":
+                if (r.startsWith(ApprovalRules.CONFIRM_AUTO) || l.startsWith("No question needed"))
+                    return new Sentence(Say.NO_QUESTION, "");
                 if (l.startsWith("✓")) return new Sentence(Say.APPROVED, "");
                 if (l.startsWith("✗")) return new Sentence(Say.DENIED, "");
                 return new Sentence(Say.ASKED_OK, "");

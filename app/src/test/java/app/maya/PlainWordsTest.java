@@ -74,6 +74,11 @@ public class PlainWordsTest {
                 PlainWords.step("tap", "Tapping", "BLOCKED by Maya: own screens").say);
         assertEquals(PlainWords.Say.APPROVED,
                 PlainWords.step("confirm", "✓ Approved", "").say);
+        PlainWords.Sentence auto = PlainWords.step("confirm", "No question needed: open Camera", "");
+        assertEquals(PlainWords.Say.NO_QUESTION, auto.say);
+        assertEquals("No question needed", auto.english());
+        assertEquals(PlainWords.Say.NO_QUESTION,
+                PlainWords.step("confirm", "✓ Approved", ApprovalRules.CONFIRM_AUTO).say);
         assertEquals(PlainWords.Say.DENIED,
                 PlainWords.step("confirm", "✗ Denied", "").say);
     }

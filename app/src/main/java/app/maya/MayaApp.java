@@ -1,5 +1,6 @@
 package app.maya;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 
@@ -19,6 +20,33 @@ public class MayaApp extends Application {
         EarlyDownload.resumeIfPending(this);
         // Refresh OpenCode's free model list and prices early off the main thread so waiting is rare.
         FreeModels.warmUp(this);
+        // Count every Maya screen in front (old Screen subclasses and the newer Maya activities alike) so the floating
+        // bubble stays hidden over any of Maya's own full screens and comes back when another app is in front.
+        registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            public void onActivityCreated(Activity a, android.os.Bundle b) {
+            }
+
+            public void onActivityStarted(Activity a) {
+                Screen.activityStarted(a);
+            }
+
+            public void onActivityResumed(Activity a) {
+            }
+
+            public void onActivityPaused(Activity a) {
+            }
+
+            public void onActivityStopped(Activity a) {
+                Screen.activityStopped(a);
+            }
+
+            public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {
+            }
+
+            public void onActivityDestroyed(Activity a) {
+                Screen.activityDestroyed(a);
+            }
+        });
     }
 
     static Context context() {

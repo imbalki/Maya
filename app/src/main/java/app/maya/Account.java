@@ -79,7 +79,7 @@ final class Account {
     }
 
     /**
-     * The size line for updating this agent: an update runs npm or the agent's own updater, which measures its
+     * The size line before an update starts: an update runs npm or the agent's own updater, which measures its
      * download only while it runs, so before the tap the honest answer is that the size isn't known (as the app update).
      */
     int updateSizeRes() {
