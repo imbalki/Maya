@@ -53,6 +53,8 @@ final class Voice {
     private static String phonePartial = "";
     private static long phonePartialAt;
     private static Listener current;
+    /** The recognizer runs for live voice (LiveTalk): not dictation, so no screen takes it for its own or ends it. */
+    private static boolean liveRun;
     private static TextToSpeech tts;
     private static boolean ttsReady;
     /** The engine package {@link #tts} was created with: when the phone's default changes, it is recreated. */
@@ -84,12 +86,12 @@ final class Voice {
     }
 
     static boolean listening() {
-        return held || current != null || ClaudeDictation.active() || CodexDictation.active() || Parakeet.active();
+        return held || current != null && !liveRun || ClaudeDictation.active() || CodexDictation.active() || Parakeet.active();
     }
 
     /** An engine is listening now (not only {@link #held} between two runs of one). */
     static boolean engineListening() {
-        return current != null || ClaudeDictation.active() || CodexDictation.active() || Parakeet.active();
+        return current != null && !liveRun || ClaudeDictation.active() || CodexDictation.active() || Parakeet.active();
     }
 
     /** Listening now goes through the phone's recognizer, which ends by itself on a pause. */
@@ -334,8 +336,20 @@ final class Voice {
      * Returns a typed {@link StartResult} distinguishing missing service from busy/error/denied. Main thread.
      */
     static StartResult startTapToTalkDetailed(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
+        return startRun(c, lang, langs, tap, false);
+    }
+
+    /**
+     * One turn of live voice (LiveTalk): the same run, in the languages from Settings, ending at the recognizer's own
+     * pause (a short yes needn't wait). Ended with {@link #finishTapToTalk} or {@link #cancelTapToTalk}.
+     */
+    static StartResult listenLive(Context c, TapListener tap) {
+        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true);
+    }
+
+    private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live) {
         if (c == null || tap == null) return new StartResult(null, StartStatus.ERROR, "no context");
-        if (CodexLive.on()) return new StartResult(null, StartStatus.LIVE_VOICE_BUSY, "live voice active");
+        if (!live && CodexLive.on()) return new StartResult(null, StartStatus.LIVE_VOICE_BUSY, "live voice active");
         if (!micAllowed(c)) return new StartResult(null, StartStatus.MIC_DENIED, "no permission");
         if (!SpeechRecognizer.isRecognitionAvailable(c)) {
             return new StartResult(null, StartStatus.NO_SERVICE, "not available");
@@ -356,6 +370,7 @@ final class Voice {
             }
         };
         current = bridge;
+        liveRun = live;
         screenHold();
         SpeechPause.listen(app);
         try {
@@ -417,7 +432,7 @@ final class Voice {
             @Override public void onEvent(int type, Bundle b) {}
         });
         try {
-            recognizer.startListening(buildSpeechIntent(lang, langs, true));
+            recognizer.startListening(buildSpeechIntent(lang, langs, !live));
             return new StartResult(run, StartStatus.STARTED, "");
         } catch (Exception e) {
             finish();
@@ -659,7 +674,7 @@ final class Voice {
      * words lost. KeepAwake holds it while listening() (unlocked only); this asks it to look again, after the engine
      * has taken or dropped the listening (posted).
      */
-    private static void screenHold() {
+    static void screenHold() {
         ends.post(() -> {
             MayaService s = MayaService.get();
             if (s != null) s.keepAwake().update();
@@ -773,6 +788,7 @@ final class Voice {
 
     /** Stop listening now; whatever was heard so far is delivered as the final result. */
     static void finishListening() {
+        if (liveRun) return; // (live voice ends its own turns)
         if (ClaudeDictation.active()) {
             ClaudeDictation.finish();
             return;
@@ -803,6 +819,7 @@ final class Voice {
     private static boolean interrupted;
 
     static void interruptListening() {
+        if (liveRun) return; // (it goes on when a chat or the panel is left)
         interrupted = true;
         finishListening();
     }
@@ -863,6 +880,7 @@ final class Voice {
         tapGate.closeAll();
         phoneRun = null;
         current = null;
+        liveRun = false;
         if (phoneCap != null) {
             phoneCap.end();
             phoneCap = null;
@@ -900,16 +918,9 @@ final class Voice {
         }
         // never over the user's voice (issue #149): the microphone would hear it, and the user is talking. What comes
         // while Maya listens isn't read (it's in the chat); listening itself stops what was being read (see listen)
-        if (listening()) return;
+        if (listening() || liveRun) return;
         lastSaid = text;
-        // the words spoken in place of code and links are plain text, not regex replacement syntax
-        String code = " " + java.util.regex.Matcher.quoteReplacement(c.getString(R.string.voice_code_omitted)) + " ";
-        String link = java.util.regex.Matcher.quoteReplacement(c.getString(R.string.voice_link));
-        String clean = text.replaceAll("```[\\s\\S]*?```", code)
-                .replaceAll("[*_`#>|]", "")
-                .replaceAll("\\[(.*?)\\]\\(.*?\\)", "$1")
-                .replaceAll("https?://\\S+", link)
-                .trim();
+        String clean = spoken(c, text);
         if (clean.isEmpty()) return;
         SpeechPause.begin(c);
         if ("elevenlabs".equals(Prefs.speechEngine(c)) && ElevenLabs.signedIn(c)) {
@@ -933,6 +944,25 @@ final class Voice {
             return;
         }
         phoneSpeak(c, clean);
+    }
+
+    /** Reads this with the phone's own voice whatever the speech settings say: live voice without an account (LiveTalk). */
+    static void speakPhone(Context c, String text) {
+        lastSaid = text;
+        String clean = spoken(c, text);
+        if (!clean.isEmpty()) phoneSpeak(c, clean);
+    }
+
+    /** The reply as it's read out: without markup, code and web addresses. */
+    private static String spoken(Context c, String text) {
+        // the words spoken in place of code and links are plain text, not regex replacement syntax
+        String code = " " + java.util.regex.Matcher.quoteReplacement(c.getString(R.string.voice_code_omitted)) + " ";
+        String link = java.util.regex.Matcher.quoteReplacement(c.getString(R.string.voice_link));
+        return text.replaceAll("```[\\s\\S]*?```", code)
+                .replaceAll("[*_`#>|]", "")
+                .replaceAll("\\[(.*?)\\]\\(.*?\\)", "$1")
+                .replaceAll("https?://\\S+", link)
+                .trim();
     }
 
     private static void phoneSpeak(Context c, String clean) {
@@ -1101,7 +1131,7 @@ final class Voice {
                 if (gen != sayGen) return;
                 sayPending--;
                 // (listening began while the language was being found, or the engine started: not over the user)
-                if (tts == null || !ttsReady || listening()) return;
+                if (tts == null || !ttsReady || listening() || liveRun) return;
                 android.speech.tts.Voice mine = userVoice;
                 if (loc != null && mine != null && mine.getLocale() != null
                         && mine.getLocale().getLanguage().equals(loc.getLanguage())) {
@@ -1131,7 +1161,10 @@ final class Voice {
                         tts.setLanguage(region.isEmpty() ? loc : new java.util.Locale(loc.getLanguage(), region));
                     }
                 }
-                tts.speak(text, TextToSpeech.QUEUE_ADD, new Bundle(), "maya-" + System.nanoTime());
+                // (longer than the engine takes in one go, it would read nothing at all)
+                for (String part : pieces(text, PIECE)) {
+                    tts.speak(part, TextToSpeech.QUEUE_ADD, new Bundle(), "maya-" + System.nanoTime());
+                }
             });
         }, "tts-language").start();
     }
@@ -1146,6 +1179,28 @@ final class Voice {
         return lastSaid;
     }
 
+    private static final int PIECE = 3000; // (Android's own limit is 4000: TextToSpeech.getMaxSpeechInputLength)
+
+    /** The text in parts of at most max characters, cut after a sentence, a line or a word where there is one. */
+    static java.util.List<String> pieces(String text, int max) {
+        java.util.List<String> out = new ArrayList<>();
+        String rest = text.trim();
+        while (rest.length() > max) {
+            int cut = 0;
+            for (int i = max - 1; i > max / 2 && cut == 0; i--) {
+                char c = rest.charAt(i), after = rest.charAt(i + 1);
+                if (c == '\n' || c == '।' || (c == '.' || c == '!' || c == '?') && Character.isWhitespace(after)) cut = i + 1;
+            }
+            if (cut == 0) cut = rest.lastIndexOf(' ', max - 1) + 1;
+            if (cut <= 0) cut = Character.isHighSurrogate(rest.charAt(max - 1)) ? max - 1 : max;
+            String part = rest.substring(0, cut).trim();
+            if (!part.isEmpty()) out.add(part);
+            rest = rest.substring(cut).trim();
+        }
+        if (!rest.isEmpty()) out.add(rest);
+        return out;
+    }
+
     private static java.util.Locale detectLanguage(Context c, String text) {
         try {
             android.view.textclassifier.TextClassificationManager m =
@@ -1157,7 +1212,13 @@ final class Voice {
             }
         } catch (Exception ignored) {
         }
-        return null;
+        String byScript = languageOfScript(text); // (many phones' classifier doesn't know: the letters do)
+        return byScript == null ? null : new java.util.Locale(byScript);
+    }
+
+    /** Tamil or Hindi from the letters it's written in, else null. */
+    static String languageOfScript(String text) {
+        return MayaLook.containsTamil(text) ? "ta" : MayaLook.containsDevanagari(text) ? "hi" : null;
     }
 
     /** Maya is reading something aloud (phone voice or ChatGPT's). */

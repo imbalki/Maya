@@ -1182,9 +1182,19 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             Prefs.setAssistMode(this, v);
             render();
         }), topGap(10));
-        vc.addView(text(this, getString(R.string.setup_assist_info), 13, MUTED), topGap(8));
+        vc.addView(text(this, getString(R.string.maya_live_assist_info), 13, MUTED), topGap(8));
         vc.addView(switchRow(this, getString(R.string.setup_assist_unlocked), getString(R.string.setup_assist_unlocked_info),
                 Prefs.assistUnlockedOnly(this), on -> Prefs.setAssistUnlockedOnly(this, on)), topGap(8));
+        // whose voice live voice has: the phone's own needs no account
+        vc.addView(fieldLabel(getString(R.string.maya_live_voice), null), topGap(16));
+        boolean liveChatGpt = CodexLive.chatGpt(this);
+        vc.addView(segmented(this, new String[][]{{"phone", getString(R.string.maya_live_voice_phone)}, {"chatgpt", "ChatGPT"}},
+                liveChatGpt ? "chatgpt" : "phone", false, v -> {
+                    Prefs.setLiveVoice(this, v);
+                    render();
+                }, noVoice, this::needSignIn), topGap(10));
+        vc.addView(text(this, getString(liveChatGpt ? R.string.maya_live_voice_chatgpt_info : R.string.maya_live_voice_phone_info),
+                13, MUTED), topGap(8));
         // the agent of the new chat that live voice starts from the hold menu or the power button
         vc.addView(fieldLabel(getString(R.string.setup_live_agent), null), topGap(16));
         vc.addView(segmented(this, new String[][]{{"", getString(R.string.setup_live_agent_default)},

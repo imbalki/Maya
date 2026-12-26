@@ -326,6 +326,14 @@
             android:name=".McpServersActivity"
             android:exported="false" />
 
+        <!-- what live voice is missing, with the button that fixes it (a small dialog over the chat or any app) -->
+        <activity
+            android:name=".LiveFixActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <activity
             android:name=".PhoneToolActivity"
             android:exported="false"

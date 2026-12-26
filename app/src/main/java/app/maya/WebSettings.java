@@ -690,10 +690,16 @@ final class WebSettings {
         if (eleven) action("signout", "ElevenLabs", t(R.string.voice_elevenlabs_sign_out_info), R.string.voice_elevenlabs_sign_out,
                 v -> ElevenLabs.signOut(c), false);
         link(R.string.setup_languages, 0, "languages");
-        choice("assist", t(R.string.setup_assist), t(R.string.setup_assist_info), Prefs.assistMode(c),
+        choice("assist", t(R.string.setup_assist), t(R.string.maya_live_assist_info), Prefs.assistMode(c),
                 new String[][]{{"talk", t(R.string.bubble_talk)}, {"live", t(R.string.live_option)}}, v -> Prefs.setAssistMode(c, v));
         toggle("unlock", R.string.setup_assist_unlocked, R.string.setup_assist_unlocked_info, Prefs.assistUnlockedOnly(c),
                 on -> Prefs.setAssistUnlockedOnly(c, on), "false");
+        ArrayList<String[]> liveVoices = new ArrayList<>();
+        liveVoices.add(new String[]{"phone", t(R.string.maya_live_voice_phone)});
+        if (SetupState.planSignedIn(c, "codex")) liveVoices.add(new String[]{"chatgpt", "ChatGPT"});
+        choice("livevoice", t(R.string.maya_live_voice), t(CodexLive.chatGpt(c) ? R.string.maya_live_voice_chatgpt_info : R.string.maya_live_voice_phone_info),
+                CodexLive.chatGpt(c) ? "chatgpt" : "phone", liveVoices.toArray(new String[0][]), v -> Prefs.setLiveVoice(c, v),
+                CodexLive.chatGpt(c) ? new String[0] : new String[]{"chatgpt"}); // (the user's voice then goes to ChatGPT)
         ArrayList<String[]> live = new ArrayList<>();
         live.add(new String[]{"", t(R.string.setup_live_agent_default)});
         for (String[] a : ready()) if (java.util.Arrays.asList("claude","codex","opencode","agy","grok","copilot","pi").contains(a[0])) live.add(a);

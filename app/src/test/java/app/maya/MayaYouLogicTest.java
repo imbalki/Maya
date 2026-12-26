@@ -471,10 +471,12 @@ public class MayaYouLogicTest {
 
     @Test
     public void liveVoiceSentenceChoices() {
-        // New (N4 review finding 2): a live voice call always goes to ChatGPT, whatever the ordinary settings say,
-        // and can happen whenever Codex is signed in (CodexLive.available's own condition).
-        assertTrue(MayaYouLogic.liveVoicePossible(true));
-        assertFalse(MayaYouLogic.liveVoicePossible(false));
+        // N4 review finding 2: the note says ChatGPT exactly when a live voice call goes there (CodexLive.chatGpt's own
+        // condition): it was chosen and Codex is signed in. Otherwise the phone's own voice, the default.
+        assertTrue(MayaYouLogic.liveVoiceUsesChatGpt("chatgpt", true));
+        assertFalse(MayaYouLogic.liveVoiceUsesChatGpt("chatgpt", false));
+        assertFalse(MayaYouLogic.liveVoiceUsesChatGpt("phone", true));
+        assertFalse(MayaYouLogic.liveVoiceUsesChatGpt(null, true));
     }
 
     @Test

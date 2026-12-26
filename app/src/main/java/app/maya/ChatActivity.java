@@ -3871,10 +3871,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** Go live: talk with Codex out loud in this chat (long-press the mic). */
     private void startLive() {
         liveHint.setVisibility(View.GONE);
-        if (!Voice.micAllowed(this)) {
-            Voice.askMic(this, 4);
-            return;
-        }
+        if (LiveFixActivity.open(this, ses)) return; // (something is missing: said there, with the button to fix it)
         String err = CodexLive.start(this, ses);
         if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
         refresh();
@@ -3896,7 +3893,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             LinearLayout t = column(this);
             t.setPaddingRelative(dp(this, 14), 0, 0, 0);
             t.addView(title(this, getString(R.string.live_option), 15));
-            t.addView(text(this, getString(R.string.live_option_sub, ses.brainName()), 13, MUTED));
+            t.addView(text(this, getString(CodexLive.chatGpt(this) ? R.string.live_option_sub : R.string.maya_live_option_sub, ses.brainName()), 13, MUTED));
             r.addView(t, weight1());
             r.setOnClickListener(v -> {
                 d[0].dismiss();
@@ -4025,7 +4022,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
         }
         if (code == 3 && Voice.micAllowed(this)) manualMic.tap(); // (the mic's tap asked for it)
-        if (code == 4 && Voice.micAllowed(this)) startLive();
         if (code == ASK_EVENTS && eventsPaint != null) eventsPaint.run(); // the network's name, the paired devices
     }
 

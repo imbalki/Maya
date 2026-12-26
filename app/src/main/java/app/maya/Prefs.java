@@ -520,6 +520,15 @@ final class Prefs {
         sp(c).edit().putString("live_agent", agent).apply();
     }
 
+    /** Whose voice live voice uses: "phone" (the phone's own, no account) or "chatgpt" (needs Codex signed in). */
+    static String liveVoice(Context c) {
+        return sp(c).getString("live_voice", "phone");
+    }
+
+    static void setLiveVoice(Context c, String v) {
+        sp(c).edit().putString("live_voice", v).apply();
+    }
+
     /** That live voice continues the latest chat with its agent instead of starting a new one. */
     static boolean liveContinue(Context c) {
         return sp(c).getBoolean("live_continue", false);

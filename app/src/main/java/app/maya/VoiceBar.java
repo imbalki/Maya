@@ -289,6 +289,14 @@ final class VoiceBar extends LinearLayout {
     /** A live call's status (Listening…, Speaking…): shown beside the timer, the waveform stays live. */
     void setLiveStatus(String s) {
         liveStatus = s;
+        boolean taps = LiveTalk.on(); // (the phone's voice can't be talked over: a tap interrupts it)
+        if (taps != isClickable()) {
+            OnClickListener tap = taps ? v -> CodexLive.tapped() : null;
+            setOnClickListener(tap);
+            heard.setOnClickListener(tap); // (its scrolling box keeps the taps to itself)
+            setClickable(taps);
+            heard.setClickable(taps);
+        }
         tick();
     }
 

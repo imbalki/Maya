@@ -929,11 +929,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** The live button: talk with this chat's Codex out loud (see CodexLive). */
     private void startLive() {
-        if (!Voice.micAllowed(svc)) {
-            // only an activity can ask for the microphone permission
-            toast(svc.getString(R.string.bubble_allow_mic_tap_mic));
-            svc.startActivity(new android.content.Intent(svc, MainActivity.class)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
+        if (LiveFixActivity.open(svc, sessions.current)) { // something is missing: an activity asks for it
             collapse();
             return;
         }
@@ -1964,9 +1960,9 @@ final class Bubble implements ChatHub.Listener {
         } else if (!talkListening) talk(true);
     }
 
-    /** Live voice can start: it goes through Codex, which must be signed in (see CodexLive.available). */
+    /** Live voice can start: with the phone's own voice, always (see CodexLive.available). */
     private boolean liveReady() {
-        return SetupState.planSignedIn(svc, "codex");
+        return true;
     }
 
     /**

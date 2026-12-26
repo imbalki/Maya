@@ -40,6 +40,9 @@ import java.util.concurrent.Executors;
  * One call at a time; it ends with End (the chat's live bar or the notification), when the screen goes off, when Maya
  * is paused or stopped, or after a while with nothing said. Every call logs what happens to ~/.maya/live.log in
  * Maya's Linux.
+ *
+ * <p>Maya: with the phone's own voice (the default, no account; Settings, Voice) the call is the same, but its ears and
+ * mouth are {@link LiveTalk} instead of the ChatGPT call.
  */
 final class CodexLive {
     static final String ACTION_END = "app.maya.END_LIVE";
@@ -101,13 +104,20 @@ final class CodexLive {
     /** For the voice, waiting for the call to connect. */
     private static final List<String> pending = new ArrayList<>();
     private static BroadcastReceiver screenOff;
+    /** This call hears and speaks through the phone (LiveTalk), not ChatGPT. */
+    private static boolean phone;
 
     private CodexLive() {
     }
 
-    /** Whether a chat can go live: any agent's chat, with Codex signed in (the call goes through it). */
+    /** Whether a chat can go live: any agent's chat (the phone's own voice needs no account). */
     static boolean available(Context c, Sessions.Session s) {
-        return s != null && SetupState.planSignedIn(c, "codex");
+        return s != null;
+    }
+
+    /** Live voice goes through ChatGPT: chosen in Settings, and Codex is signed in. */
+    static boolean chatGpt(Context c) {
+        return LiveTurns.chatGpt(Prefs.liveVoice(c), SetupState.planSignedIn(c, "codex"));
     }
 
     static boolean on() {
@@ -182,15 +192,17 @@ final class CodexLive {
     /** Go live in this chat (main thread). Returns an error message, or null when starting. */
     static String start(Context c, Sessions.Session s) {
         if (!available(c, s)) return c.getString(R.string.dictation_codex_sign_in);
-        if (!Voice.micAllowed(c)) return c.getString(R.string.voice_mic_needed);
+        String missing = LiveTalk.missing(c);
+        if (missing != null) return LiveFixActivity.text(c, missing);
         if (ses != null) end(null);
+        phone = !chatGpt(c);
         Voice.stopListening();
         Voice.stopSpeaking();
         app = c.getApplicationContext();
         NotifyPrompt.markPending(app);
         SpeechPause.listen(app); // a live voice call listens the whole time: media stays paused until it ends (#56)
         logStartNew();
-        log("start: chat " + s.id);
+        log("start: chat " + s.id + (phone ? ", the phone's voice" : ", ChatGPT"));
         ses = s;
         connected = sent = awaiting = audible = false;
         started = lastActivity = SystemClock.elapsedRealtime();
@@ -198,7 +210,8 @@ final class CodexLive {
         saying.setLength(0);
         pending.clear();
         try {
-            openPage();
+            if (phone) connected = LiveTalk.start(app);
+            else openPage();
         } catch (Exception e) {
             log("start failed: " + e);
             ses = null;
@@ -241,6 +254,7 @@ final class CodexLive {
             u.onStatus(null);
         }
         stopCapture();
+        LiveTalk.stop();
         if (web != null) {
             final WebView w = web;
             web = null;
@@ -302,12 +316,16 @@ final class CodexLive {
                 end(app.getString(R.string.dictation_chatgpt_no_connect, app.getString(R.string.dictation_stage_connecting)));
                 return;
             }
-            if (!sent && heard.length() > 0 && now - lastHeard > PAUSE_MS) utterance("pause");
-            if (ses.running) lastActivity = now; // the agent working counts: its reply is still to come
-            if (now - lastActivity > IDLE_MS) {
-                end(app.getString(R.string.live_ended_idle));
+            if (!phone && !sent && heard.length() > 0 && now - lastHeard > PAUSE_MS) utterance("pause");
+            // (sent, but no run ever began: not waited for any longer)
+            if (phone && awaiting && !ses.running && now - lastActivity > 60_000) awaiting = false;
+            if (ses.running && !LiveTalk.asking() || LiveTalk.speaking()) lastActivity = now; // the agent working counts: its reply is still to come
+            if (now - lastActivity > (phone ? LiveTurns.IDLE_MS : IDLE_MS)) {
+                end(app.getString(phone ? R.string.maya_live_ended_idle : R.string.live_ended_idle));
                 return;
             }
+            if (phone) LiveTalk.tick(app, ses, awaiting);
+            if (ses == null) return; // (it couldn't go on)
             main.postDelayed(this, 250);
         }
     };
@@ -362,11 +380,12 @@ final class CodexLive {
             for (Ui u : new ArrayList<>(uis)) u.onStatus(null);
             return;
         }
-        boolean speaking = audible || saying.length() > 0
+        boolean speaking = phone ? LiveTalk.speaking() : audible || saying.length() > 0
                 || SystemClock.elapsedRealtime() - lastAudible < SPEAKING_HOLD_MS;
         int s = !connected ? R.string.live_connecting
                 : speaking ? R.string.live_status_speaking
                 : heard.length() > 0 && !sent ? R.string.live_status_listening
+                : LiveTalk.listening() ? R.string.live_status_listening
                 : ses.running ? R.string.live_status_working
                 : awaiting ? R.string.live_status_thinking
                 : R.string.live_status_listening;
@@ -390,7 +409,7 @@ final class CodexLive {
 
     /** The agent waits for the user (an approval or a question; main thread): input is its confirm or ask call's. */
     static void agentWaiting(Sessions.Session s, String what, JSONObject input) {
-        if (!on(s)) return;
+        if (!on(s) || phone) return; // (LiveTalk reads the card itself out once it shows)
         org.json.JSONArray o = input == null ? null : input.optJSONArray("options");
         if (o != null && o.length() > 0) {
             StringBuilder b = new StringBuilder();
@@ -417,6 +436,10 @@ final class CodexLive {
 
     private static void tell(String text) {
         lastActivity = SystemClock.elapsedRealtime();
+        if (phone) {
+            LiveTalk.say(text.startsWith(AGENT) ? text.substring(AGENT.length()) : text);
+            return;
+        }
         if (!connected || thread == null) {
             log("to voice (queued): " + clip(text, 200));
             pending.add(text);
@@ -526,6 +549,40 @@ final class CodexLive {
         }
     }
 
+    // ------------------------------------------------------------------ from LiveTalk (the phone's own voice)
+
+    /** The bar's line. */
+    static void line(String text) {
+        for (Ui u : new ArrayList<>(uis)) u.onLine(text);
+    }
+
+    static void level(float v) {
+        for (Ui u : new ArrayList<>(uis)) u.onLevel(v);
+    }
+
+    /** The words heard so far in this turn ("": none after all). */
+    static void hearing(String text) {
+        if (ses == null) return;
+        heard.setLength(0);
+        heard.append(text);
+        sent = false;
+        lastHeard = SystemClock.elapsedRealtime();
+        if (!text.isEmpty()) lastActivity = lastHeard;
+        line(clean(text));
+        status();
+    }
+
+    /** All the person said this turn: to the chat, or the card's answer. */
+    static void heardAll(String text) {
+        hearing(text);
+        utterance("phone");
+    }
+
+    /** The live bar was tapped: with the phone's voice, that interrupts it (ChatGPT's is talked over). */
+    static void tapped() {
+        if (ses != null && phone) LiveTalk.tap(app, ses, awaiting);
+    }
+
     /** The user finished saying something (main thread): it goes to the chat, as if typed. */
     private static void utterance(String why) {
         Sessions.Session s = ses;
@@ -568,6 +625,8 @@ final class CodexLive {
         if (b == null || b.pendingChat() != s) return false;
         String cardId = b.pendingCardId();
         if (cardId == null) return false;
+        // it came up while the person was talking: they weren't answering it (it's read out next)
+        if (phone && !LiveTalk.cardRead(cardId)) return false;
         List<String> options = b.pendingOptions();
         VoiceAnswers.Result r = VoiceAnswers.decide(b.pendingAction(), options, words);
         if (r == VoiceAnswers.Result.TAP_REQUIRED) {

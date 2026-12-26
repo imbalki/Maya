@@ -175,7 +175,7 @@ public class MayaPrivacyActivity extends Activity {
 
     /**
      * The speech row (review finding 2): the ordinary sentence from the voice and speech settings, plus the
-     * live-voice sentence when a live call can happen (it always goes to ChatGPT, whatever these settings say),
+     * live-voice sentence (ChatGPT, or the phone's own voice: a choice of its own),
      * plus the fallback sentence when the service that reads replies can fail to the phone's own voice.
      */
     private String speechBody() {
@@ -197,9 +197,8 @@ public class MayaPrivacyActivity extends Activity {
         } else {
             b.append(getString(R.string.maya_privacy_speech_differ, speechPhrase(listen), speechPhrase(speak)));
         }
-        if (MayaYouLogic.liveVoicePossible(codexSignedIn)) {
-            b.append(' ').append(getString(R.string.maya_privacy_speech_live));
-        }
+        b.append(' ').append(getString(MayaYouLogic.liveVoiceUsesChatGpt(Prefs.liveVoice(this), codexSignedIn)
+                ? R.string.maya_privacy_speech_live : R.string.maya_live_privacy_phone));
         if (MayaYouLogic.speakFallsBack(speak)) {
             b.append(' ').append(getString(R.string.maya_privacy_speech_fallback));
         }

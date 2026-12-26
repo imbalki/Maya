@@ -673,11 +673,11 @@ final class MayaYouLogic {
     }
 
     /**
-     * Whether the live-voice sentence is shown: live voice can be used in any agent's chat when Codex is signed in
-     * (the condition CodexLive.available itself uses), whatever the ordinary voice and speech settings say.
+     * Which live-voice sentence is shown: ChatGPT's when live voice goes through it (chosen, with Codex signed in: the
+     * condition CodexLive itself uses), whatever the ordinary voice and speech settings say; else the phone's own.
      */
-    static boolean liveVoicePossible(boolean codexPlanSignedIn) {
-        return codexPlanSignedIn;
+    static boolean liveVoiceUsesChatGpt(String liveVoice, boolean codexPlanSignedIn) {
+        return LiveTurns.chatGpt(liveVoice, codexPlanSignedIn);
     }
 
     /** The cloud services that read replies fall back to the phone's own voice when they fail (Voice.speak does). */

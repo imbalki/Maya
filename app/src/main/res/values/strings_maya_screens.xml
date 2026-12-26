@@ -163,4 +163,29 @@
     <string name="maya_conn_local_server_sub">Answers here: %1$s</string>
     <string name="maya_conn_local_use_for_new">Use %1$s for new chats</string>
     <string name="maya_conn_local_use_done">New chats use %1$s.</string>
+
+    <!-- Live voice with the phone's own voice (no account) -->
+    <string name="maya_live_voice">Live voice speaks with</string>
+    <string name="maya_live_voice_phone">Phone\'s voice</string>
+    <string name="maya_live_voice_phone_info">Your phone\'s own speech recognition and voice. Free, no account. You and Maya take turns: tap the live bar to interrupt.</string>
+    <string name="maya_live_voice_chatgpt_info">ChatGPT\'s voice, through your Codex sign-in. You can talk over it.</string>
+    <string name="maya_live_option_sub">Talk with %1$s out loud. It answers in your phone\'s voice and works on the phone in this chat.</string>
+    <string name="maya_live_assist_info">Pick Maya in Android\'s Settings → Apps → Default apps → Digital assistant app. Long-pressing the power button then starts Maya: Talk sends one request, Live voice starts a spoken conversation.</string>
+    <string name="maya_live_tap_interrupt">Tap here to interrupt</string>
+    <string name="maya_live_tap_more">Tap here to say something more</string>
+    <string name="maya_live_card_tap">This one needs a tap on the screen. You can also say no.</string>
+    <string name="maya_live_ended_idle">nothing was said for 2 minutes</string>
+    <string name="maya_live_ended_call">a phone call started</string>
+    <string name="maya_live_ended_internet">your phone\'s speech recognition needs the internet, and there is no connection</string>
+    <string name="maya_live_ended_trouble">your phone\'s speech recognition stopped working. Try again in a moment</string>
+    <string name="maya_live_needs_mic">Maya needs the microphone to hear you.</string>
+    <string name="maya_live_needs_recogniser">This phone has nothing that turns speech into text, so Maya can\'t hear you. Google\'s free speech app adds it.</string>
+    <string name="maya_live_needs_voice">This phone has no voice to read answers aloud. Google\'s free speech app adds one.</string>
+    <string name="maya_live_needs_language">Your phone\'s speech recognition doesn\'t have %1$s yet. Add it in the phone\'s voice settings, or pick another language in Maya\'s Settings → Voice.</string>
+    <string name="maya_live_fix_mic">Allow microphone</string>
+    <string name="maya_live_fix_app_settings">Open app settings</string>
+    <string name="maya_live_fix_speech_app">Get the speech app</string>
+    <string name="maya_live_fix_language">Open voice settings</string>
+    <string name="maya_live_not_now">Not now</string>
+    <string name="maya_live_privacy_phone">In live voice, your phone\'s speech service hears you, your phone\'s voice reads the replies, and your request goes to that chat\'s AI.</string>
 </resources>
