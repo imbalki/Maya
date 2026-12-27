@@ -127,9 +127,10 @@ final class Tools {
                 "Open a link on the phone the way tapping it would: https:// pages open in the user's browser or "
                         + "in the app that handles them (a YouTube link in YouTube), and deep links open their app "
                         + "(mailto: a new email with address, cc, bcc, subject and body filled in, tel: the dialer with the "
-                        + "number, geo: or a maps link a map, market:// the Play Store). For a mail, open a mailto: link "
-                        + "with everything filled in: the mail is open and filled in. Your part is done: tell the user "
-                        + "to check it and tap Send themselves. Don't work in the mail app any further for this. Nothing "
+                        + "number, geo: or a maps link a map, market:// the Play Store). For a mail, open a mailto: "
+                        + "link: Android was asked to open a new mail with everything filled in; if several mail apps "
+                        + "fit, the user picks one first. Your part is done: tell the user to check it and tap Send "
+                        + "themselves. Don't work in the mail app any further for this. Nothing "
                         + "is sent or called by opening a link. For public web pages you only need to read, the browser_* "
                         + "tools work without taking over the screen. Returns \"Opened\"; call read_screen to see it.",
                 props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:12345")), "url"));
@@ -500,10 +501,24 @@ final class Tools {
     /** A press Maya never makes in a listed mail app: the person sends it themselves. */
     static final String MAIL_SEND_REFUSAL =
             "Maya doesn't press Send in a mail app. Tell the user to check the mail and tap Send themselves.";
+    /** A notification reply in a listed mail app is refused before any card, waiting entry or reply. */
+    static final String MAIL_NOTIFY_REPLY_REFUSAL =
+            "Maya doesn't send mail. Tell the user to reply in the mail app.";
+    /** type_text with submit in a listed mail app's native field types the text but does not press Enter. */
+    static final String MAIL_ENTER_REFUSAL = "Typed. Maya doesn't press Enter in a mail.";
     /** The exact answer after open_url opens a mailto: draft. */
     static final String MAIL_OPENED =
-            "The mail is open and filled in. Your part is done: tell the user to check it and tap Send themselves. "
-                    + "Don't work in the mail app any further for this.";
+            "Android was asked to open a new mail with everything filled in; if several mail apps fit, the user picks "
+                    + "one first. Your part is done: tell the user to check it and tap Send themselves. Don't work in "
+                    + "the mail app any further for this.";
+
+    static String replyNotificationRefusal(String pkg) {
+        return SendRules.channelOf(pkg) == SendRules.Channel.MAIL ? MAIL_NOTIFY_REPLY_REFUSAL : null;
+    }
+
+    static boolean mailEnterRefused(String pkg, boolean web, boolean searchField) {
+        return !web && !searchField && SendRules.channelOf(pkg) == SendRules.Channel.MAIL;
+    }
 
     JSONObject call(String name, JSONObject a) throws Exception {
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
@@ -1249,6 +1264,8 @@ final class Tools {
             return "There's no notification to answer: reply_notification only works in chats started by a notification "
                     + "rule. Open the app to reply instead.";
         }
+        String mailNo = replyNotificationRefusal(n.pkg);
+        if (mailNo != null) return mailNo;
         if (n.reply == null) return "This notification has no reply field. Open " + n.app + " to answer instead.";
         text = text == null ? "" : text.trim();
         if (text.isEmpty()) return "Give the text to send.";
@@ -3422,8 +3439,10 @@ final class Tools {
             // Hard always asks; Smart lets the reviewer decide, as for a tap the rules don't catch. Not for a search
             // field: Enter there looks something up, it sends nothing (including in a money app)
             boolean web = inWeb(target);
+            boolean searchField = Guard.searchField(target);
+            if (mailEnterRefused(str(target.getPackageName()), web, searchField)) return MAIL_ENTER_REFUSAL;
             boolean lookingUp = !web && !Guard.browser(svc, target.getPackageName()) && !ruleRun()
-                    && Guard.searchField(target);
+                    && searchField;
             boolean send = !Guard.moneyApp(svc, target.getPackageName()) && !lookingUp;
             spotAt(target);
             // only an app's own field in the user's own run: a web page writes its fields' ids and hints itself, a
@@ -3892,7 +3911,10 @@ final class Tools {
                         false, false, true);
             }
             if (mailSend) return MAIL_SEND_REFUSAL;
-            if (SendRules.channelOf(pkg) == SendRules.Channel.MAIL && !inWeb(n) && mailReplyLabel(labels)) return null;
+            List<String> replyLabels = new ArrayList<>(labels);
+            for (String l : mailLabels) if (!replyLabels.contains(l)) replyLabels.add(l);
+            if (SendRules.channelOf(pkg) == SendRules.Channel.MAIL && !inWeb(n)
+                    && mailReplyControl(n, n, replyLabels)) continue;
             if (payOut != ScreenDecision.Outcome.NAV) {
             // 1. calls via swipe/slide
             if (SendRules.callButton(pkg, labels, viewId)) {
@@ -4014,9 +4036,6 @@ final class Tools {
         return to.size() == 1 ? to.get(0) : to.isEmpty() ? null : android.text.TextUtils.join(", ", to);
     }
 
-    private static final java.util.regex.Pattern MAIL_REPLY = java.util.regex.Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:reply(?:\\s+all)?)(?:\\s+button)?[^\\p{L}]*$");
-
     /** A native Send control in a listed mail app (target or thing hit, not in a web page). */
     private boolean mailSendControl(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg,
                                     List<String> labels, String viewId) {
@@ -4027,13 +4046,16 @@ final class Tools {
                 && MailFlow.mailSend(pkg, Collections.<String>emptyList(), str(hit.getViewIdResourceName()));
     }
 
-    /** Reply and Reply all in a mail app only open the editor: no card. */
-    private static boolean mailReplyLabel(List<String> labels) {
-        if (labels == null) return false;
-        for (String l : labels) {
-            if (l != null && MAIL_REPLY.matcher(l.trim()).matches()) return true;
-        }
-        return false;
+    /**
+     * Reply and Reply all in a mail app only open the editor: no card. Every collected label must be Reply or
+     * Reply all (at least one), and target and hit must lead to the same clickable control.
+     */
+    private static boolean mailReplyControl(AccessibilityNodeInfo target, AccessibilityNodeInfo hit,
+                                            List<String> labels) {
+        if (target == null || hit == null || !MailFlow.replyOnly(labels)) return false;
+        AccessibilityNodeInfo a = clickableAncestor(target, false);
+        AccessibilityNodeInfo b = clickableAncestor(hit, false);
+        return a != null && a.equals(b);
     }
 
     /** A finger's path that also remembers its points: the helper of background mode takes points, not a Path. */
@@ -4777,7 +4799,7 @@ final class Tools {
         // A Send in a listed mail app is never pressed by Maya: refused with no card, after real payment/delete checks.
         if (!enter && mailSend) return MAIL_SEND_REFUSAL;
         if (!enter && SendRules.channelOf(pkg) == SendRules.Channel.MAIL
-                && !inWeb(target) && (hit == null || !inWeb(hit)) && mailReplyLabel(labels)) return "";
+                && !inWeb(target) && (hit == null || !inWeb(hit)) && mailReplyControl(target, hit, labels)) return "";
         // a browser's own home, tabs, reload or back button moves between pages: it sends nothing
         if (browserNav) return null;
         // 1. calls: never in a task that doesn't ask for one; else the contact's card

@@ -112,4 +112,19 @@ final class MailFlow {
         String id = viewId.substring(viewId.lastIndexOf('/') + 1).trim().toLowerCase(Locale.ROOT);
         return SEND_IDS.contains(id);
     }
+
+    // ------------------------------------------------------------------ Reply in a mail app
+
+    /** Whole labels that only open the reply editor: Reply or Reply all, never a mixed label. */
+    private static final Pattern REPLY_LABEL = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:reply(?:\\s+all)?)(?:\\s+button)?[^\\p{L}]*$");
+
+    /** True only when there is at least one label and EVERY label is Reply / Reply all. */
+    static boolean replyOnly(List<String> labels) {
+        if (labels == null || labels.isEmpty()) return false;
+        for (String l : labels) {
+            if (l == null || !REPLY_LABEL.matcher(l.trim()).matches()) return false;
+        }
+        return true;
+    }
 }
