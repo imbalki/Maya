@@ -38,6 +38,18 @@ public class NewNoteTest {
     }
 
     @Test
+    public void theWayThatMakesANewNoteIsTaken() {
+        Map<String, String> ways = new HashMap<>();
+        assertNull(NewNote.newOne(ways));
+        ways.put("a.Existing", "Add to existing note");
+        assertNull("none says so", NewNote.newOne(ways));
+        ways.put("a.New", "Add to new note");
+        assertEquals("a.New", NewNote.newOne(ways));
+        ways.put("a.Other", "New note in a folder");
+        assertNull("two do: Android asks", NewNote.newOne(ways));
+    }
+
+    @Test
     public void theTextGoesToThatAppAndTheOldWaysStay() throws Exception {
         String phone = NamelessSpotTest.read("src/main/java/app/maya/PhoneTools.java"), tools = NamelessSpotTest.read("src/main/java/app/maya/Tools.java");
         String note = phone.substring(phone.indexOf("private String newNote("), phone.indexOf("private String saveToDownloads("));

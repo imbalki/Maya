@@ -318,9 +318,15 @@ final class PhoneTools {
         if (pkg == null) return "Error: no notes app \u201c" + asked.trim() + "\u201d that takes a new note this way." + other;
         Intent note = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(pkg);
         if (!title.isEmpty()) note.putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TITLE, title);
+        java.util.Map<String, String> takers = new java.util.HashMap<>();
+        for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(note, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)) {
+            if (ri.activityInfo.exported) takers.put(ri.activityInfo.name, String.valueOf(ri.loadLabel(pm)));
+        }
+        String one = NewNote.newOne(takers);
+        if (one != null) note.setClassName(pkg, one);
         if (!start(note)) return "Error: " + here.get(pkg) + " doesn't take a text from other apps." + other;
         return "A new note with this text is opening in " + here.get(pkg) + ". Call read_screen: if it asks where to put the text, "
-                + "choose a new note, then save it. Check the text and the title there; don't type the text again.";
+                + "choose a new note (and Just once), then save it. Check the text and the title there; don't type the text again.";
     }
 
     private String saveToDownloads(JSONObject a) throws Exception {

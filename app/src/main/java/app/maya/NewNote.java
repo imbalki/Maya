@@ -32,6 +32,22 @@ final class NewNote {
         return null;
     }
 
+    private static final java.util.regex.Pattern NEW = java.util.regex.Pattern.compile("(?i)\\bnew note\\b");
+
+    /**
+     * An app may take a shared text in two ways ("Add to new note", "Add to existing note"), and Android then asks which.
+     * takers: the ways by their class, with their labels. The one that says "new note", or null: leave it to Android.
+     */
+    static String newOne(Map<String, String> takers) {
+        String found = null;
+        for (Map.Entry<String, String> t : takers.entrySet()) {
+            if (t.getValue() == null || !NEW.matcher(t.getValue()).find()) continue;
+            if (found != null) return null;
+            found = t.getKey();
+        }
+        return found;
+    }
+
     private NewNote() {
     }
 }
