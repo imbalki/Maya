@@ -21,7 +21,7 @@ final class Guard {
      * agent asks the same way before shopping, in each of Maya's languages. */
     private static final Pattern RISKY = Pattern.compile("(?iu)^[^\\p{L}]*(?:(?:proceed|continue|go) to |passer (?:à la|au) |weiter zur |zur )?("
             + "send|post|publish|share now|tweet|reply all|submit|confirm|pay|pay now|buy|buy now|purchase|"
-            + "order|place order|checkout|check out|payment|add to cart|add to basket|add to bag|add to trolley|subscribe|transfer|donate|delete|remove|erase|uninstall|"
+            + "order|place order|checkout|check out|payment|add to cart|add to basket|add to bag|add to trolley|subscribe|transfer|donate|delete|remove(?! (?:all )?filters?$)|erase|uninstall|"
             + "unfriend|block|report|unsubscribe|deactivate|factory reset|reset|sign out|log out|logout|call|"
             + "envoyer|envoi|publier|partager maintenant|répondre à tous|valider|confirmer|payer|acheter|commander|"
             + "ajouter au panier|passer la commande|passer commande|caisse|s'abonner|virement|transférer|supprimer|effacer|désinstaller|bloquer|signaler|se désabonner|"
@@ -100,7 +100,7 @@ final class Guard {
             + ")(?![\\p{L}\\p{M}])");
     /** Of those, the ones that delete something. "Remove from cart" counts too: a word can't say how much is lost. */
     private static final Pattern DELETE = Pattern.compile("(?iu)^[^\\p{L}]*("
-            + "delete|remove|erase|uninstall|factory reset|move to trash|move to bin|move to the bin|move to recycle bin|empty trash|empty bin|"
+            + "delete|remove(?! (?:all )?filters?$)|erase|uninstall|factory reset|move to trash|move to bin|move to the bin|move to recycle bin|empty trash|empty bin|"
             + "empty recycle bin|clear data|clear all data|clear storage|"
             + "supprimer|effacer|désinstaller|löschen|entfernen|deinstallieren|eliminar|borrar|elimina|rimuovi|cancella|disinstalla|"
             + "desinstalar|quitar|excluir|apagar|remover|verwijderen|wissen|usuń|odinstaluj|удалить|видалити|sil|kaldır|"
@@ -801,11 +801,70 @@ final class Guard {
         return false;
     }
 
+    // ------------------------------------------------------------ keys that only erase typed characters
+
+    /** The phone's own calculator, clock and dialer apps, where the key may stand away from the digits. */
+    private static final java.util.Set<String> PAD_APPS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "com.google.android.calculator", "com.android.calculator2", "com.sec.android.app.popupcalculator", "com.coloros.calculator",
+            "com.miui.calculator", "com.google.android.deskclock", "com.android.deskclock", "com.sec.android.app.clockpackage",
+            "com.coloros.alarmclock", "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.oneplus.dialer"));
+    /** The id of a backspace key, or of the x in a search box. */
+    private static final Pattern ERASE_ID = Pattern.compile("(?i)[:/_](?:backspace|(?:keypad|dialpad|numpad|pinpad|pin_pad)(?:_(?:btn|button|key))*_(?:del|delete|clear)"
+            + "|clear_(?:text|search|query|input)|(?:search|text|query)(?:_(?:box|bar|view|src|field|input|edit|text))*_(?:clear|close))(?:_(?:btn|button|icon|key|view))*$");
+    /** What may follow the word on such a key ("Delete", "Delete digit"). */
+    private static final Pattern ERASED = Pattern.compile("(?iu)[^\\p{L}]*(?:(?:last )?(?:digit|character|text|input|search text|key|button)[^\\p{L}]*)?");
+    private static final Pattern NOT_ERASED = Pattern.compile("(?i)uninstall|factory|trash|bin|data|storage");
+    private static final Pattern KEY_ID = Pattern.compile("(?i)(?:(?:btn|button|key|digits?|dialpad|keypad|pad|timer|setup) )*delete");
+    private static final Pattern DIGIT_KEY = Pattern.compile("(\\p{Nd})[\\s,+\\p{Lu}]*");
+
+    /** Does this delete label sit on a key that erases typed characters? id: the button's; keys: the keys around it. */
+    static boolean erasesTyping(String label, String id, java.util.Collection<String> keys, boolean keyboard) {
+        java.util.regex.Matcher m = DELETE.matcher(label);
+        if (!KEY_ID.matcher(label).matches()
+                && !(m.find() && !NOT_ERASED.matcher(m.group(1)).find() && ERASED.matcher(label.substring(m.end())).matches())) return false;
+        if (id != null && ERASE_ID.matcher(id).find()) return true;
+        java.util.Set<Integer> digits = new java.util.HashSet<>();
+        java.util.Set<String> single = new java.util.HashSet<>();
+        for (String k : keys) {
+            java.util.regex.Matcher d = DIGIT_KEY.matcher(k);
+            if (d.matches()) digits.add(Character.digit(d.group(1).charAt(0), 10));
+            if (k.codePointCount(0, k.length()) == 1) single.add(k);
+        }
+        return digits.size() == 10 || keyboard && single.size() >= 10; // (a calendar has no 0)
+    }
+
+    private static boolean erasesTyping(AccessibilityNodeInfo n, String label) {
+        AccessibilityNodeInfo button = n;
+        for (int i = 0; i < 4 && button != null && !button.isClickable(); i++) button = button.getParent();
+        if (button == null) button = n;
+        AccessibilityWindowInfo w = n.getWindow();
+        boolean keyboard = w != null && w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        int up = keyboard || PAD_APPS.contains(String.valueOf(n.getPackageName())) ? 40 : 3; // elsewhere only right beside the digits
+        AccessibilityNodeInfo around = button;
+        for (AccessibilityNodeInfo p = button.getParent(); up > 0 && p != null; p = p.getParent(), up--) around = p;
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        keys(around, false, keys, new int[]{600});
+        return erasesTyping(label, button.getViewIdResourceName(), keys, keyboard);
+    }
+
+    /** The words of what can be pressed in there. */
+    private static void keys(AccessibilityNodeInfo n, boolean inButton, java.util.List<String> out, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        boolean button = inButton || n.isClickable();
+        if (button) for (CharSequence s : new CharSequence[]{n.getText(), n.getContentDescription()}) if (s != null) out.add(s.toString().trim());
+        for (int i = 0; i < n.getChildCount(); i++) keys(n.getChild(i), button, out, left);
+    }
+
     /**
      * The risky label of what would be tapped (the node, the button it belongs to, and that button's own
      * labels), or null when it looks harmless.
      */
     static String riskyLabel(AccessibilityNodeInfo n) {
+        String l = riskyWord(n);
+        return l != null && must(l, false) == Must.DELETE && erasesTyping(n, l) ? null : l;
+    }
+
+    private static String riskyWord(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo cur = n;
         for (int i = 0; cur != null && i < 4; i++) {
             String hit = risky(cur);

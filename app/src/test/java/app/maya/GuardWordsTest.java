@@ -115,4 +115,40 @@ public class GuardWordsTest {
         assertTrue(Guard.takeApproval(Guard.Must.DELETE, false, null, true));
         assertFalse("used up", Guard.takeApproval(Guard.Must.DELETE, false, null, true));
     }
+
+    private static final java.util.List<String> NONE = java.util.Collections.emptyList();
+    private static final java.util.List<String> PAD = java.util.Arrays.asList("1", "2 ABC", "3, DEF", "4", "5", "6", "7", "8", "9", "0 +", "00", "+");
+
+    @Test
+    public void aKeyThatErasesTypedCharactersIsNotDeleting() {
+        for (String w : new String[]{"Delete", "delete", "Delete digit", "Erase", "Remove", "L\u00f6schen", "\u0939\u091f\u093e\u090f\u0902", "timer setup delete"})
+            assertTrue(w, Guard.erasesTyping(w, null, PAD, false));
+        for (String id : new String[]{"com.example:id/backspace", "com.example:id/keypad_btn_delete", "com.example:id/clear_text", "com.example:id/search_close_btn"})
+            assertTrue(id, Guard.erasesTyping("Delete", id, NONE, false));
+        java.util.List<String> letters = java.util.Arrays.asList("qwertyuiop".split(""));
+        assertTrue("a keyboard", Guard.erasesTyping("Delete", null, letters, true));
+        assertFalse("letters in an app", Guard.erasesTyping("Delete", null, letters, false));
+        for (String w : new String[]{"Backspace", "Clear"}) assertNull(w, Guard.riskyText(w));
+    }
+
+    @Test
+    public void deletingWhatThePersonHasStillAsks() {
+        for (String w : new String[]{"Delete contact", "Delete call", "Delete alarm", "Delete timer", "Delete note", "Delete photo", "Delete file", "Delete all",
+                "Delete search history", "Uninstall", "Factory reset", "Clear data", "contact delete"}) {
+            assertFalse(w, Guard.erasesTyping(w, null, PAD, false));
+            assertFalse(w, Guard.erasesTyping(w, "com.example:id/clear_text", PAD, false));
+        }
+        assertFalse("an alarm's, a call's", Guard.erasesTyping("Delete", "com.example:id/delete", NONE, false));
+        assertFalse(Guard.erasesTyping("Delete", "com.example:id/clear_search_history", NONE, false));
+        java.util.List<String> month = new java.util.ArrayList<>();
+        for (int i = 1; i <= 31; i++) month.add(String.valueOf(i));
+        assertFalse("beside a calendar", Guard.erasesTyping("Delete", null, month, false));
+        assertEquals(Guard.Must.DELETE, Guard.must("Delete", false));
+    }
+
+    @Test
+    public void removingAFilterIsNotDeleting() {
+        for (String w : new String[]{"Remove filter", "Remove all filters"}) assertNull(w, Guard.riskyText(w));
+        for (String w : new String[]{"Remove", "Remove filter preset", "Remove photo"}) assertEquals(w, Guard.Must.DELETE, Guard.must(w, false));
+    }
 }
