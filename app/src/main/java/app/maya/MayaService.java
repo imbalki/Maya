@@ -1399,7 +1399,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String cardId = CardAnswer.newCardId();
         final MayaCards.Action action = MayaCards.takeNext();
         final int cd = VoiceAnswers.countdownMayApprove(action, countdown, Triggers.ruleRun(chat)) ? countdown : 0;
-        main.post(() -> bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action));
+        final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
+        main.post(() -> bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action, unless));
         Triggers.approvalShown(this, cardId, chat, text, cd,
                 VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), null, from, action);
         cardsOpen(chat, 1);
@@ -1483,7 +1484,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String from = McpServer.CALLER_REMOTE.get();
         final String cardId = CardAnswer.newCardId();
         final MayaCards.Action action = MayaCards.takeNext();
-        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action));
+        final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
+        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action, unless));
         Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options, from, action);
         cardsOpen(chat, 1);
         boolean answered;

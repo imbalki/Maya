@@ -73,7 +73,8 @@ public class DirectRulesTest {
         public ContactNames.Read contacts(boolean ask) {
             return !contacts ? null : complete ? ContactNames.Read.of(people) : ContactNames.Read.incomplete(people);
         }
-        public ContactNames.NumberNorm numbers() { return ContactNames.PLUS_ONLY; }
+        ContactNames.NumberNorm norm = ContactNames.PLUS_ONLY;
+        public ContactNames.NumberNorm numbers() { return norm; }
         public String region() { return null; }
         public DirectRules.Answer choose(SendRules.Channel ch, List<DirectRules.Target> from) { return next("choose " + from.size()); }
         public String ready(SendRules.Channel ch) { return unready; }
@@ -178,7 +179,7 @@ public class DirectRulesTest {
         phone.contacts = false;
         phone.says(DirectRules.Pick.THIS_TIME);
         text("+15550107777", "hi");
-        assertEquals(Collections.singletonList("null/+1 555 010 7777/hi"), phone.cards);
+        assertEquals(Collections.singletonList("null/+15550107777/hi"), phone.cards);
         assertEquals(Collections.singletonList("+15550107777/hi"), phone.out);
     }
 
@@ -197,6 +198,48 @@ public class DirectRulesTest {
         phone.complete = false;
         assertTrue(text("Anna Example", "hi").contains(DirectRules.UNREAD));
         assertTrue(phone.cards.isEmpty() && phone.out.isEmpty());
+    }
+
+    @Test
+    public void oneNumberFromTheContactsToTheSend() throws Exception {
+        phone.people = new ArrayList<>(Arrays.asList(person("Dora Test", "(555) 010-1234", ANNA), person("Eva Short", "555 010 5678")));
+        phone.norm = (raw, region) -> raw.startsWith("+") ? ContactNames.plusE164(raw) : ContactNames.plusE164("+1" + raw);
+        phone.says(DirectRules.Pick.THIS_TIME).says(DirectRules.Pick.NO);
+        assertTrue(text("Dora Test", "hi").startsWith("Sent."));
+        assertEquals("Dora Test/" + ANNA + "/hi", phone.cards.get(0));
+        assertEquals(Collections.singletonList(ANNA + "/hi"), phone.out);
+        text("Eva Short", "hi");
+        assertEquals("the no is for the number, however written", DirectRules.again(SMS), text("555-010-5678", "hi"));
+    }
+
+    @Test
+    public void anUnclearCountryIsAskedAbout() throws Exception {
+        phone.people.add(person("Dora Test", "(555) 010-1234"));
+        assertTrue(text("Dora Test", "hi").contains(DirectRules.NO_CODE));
+        phone.words = "text 555 010 7777 hi";
+        assertTrue(text("555 010 7777", "hi").contains(DirectRules.NO_CODE));
+        assertTrue("a country the user didn't give", text("+15550107777", "hi").contains(DirectRules.NOT_GIVEN));
+        assertTrue(phone.cards.isEmpty() && phone.out.isEmpty());
+    }
+
+    @Test
+    public void aPlainNoInsteadOfNewWordsIsANo() throws Exception {
+        phone.says(DirectRules.Pick.CHANGE).says(DirectRules.Pick.WORDS, "Stop");
+        assertEquals(DirectRules.no(SMS), text("Anna Example", "hi"));
+        assertEquals(DirectRules.again(SMS), text("Anna Example", "hi"));
+        assertTrue(phone.out.isEmpty());
+    }
+
+    @Test
+    public void aNoElsewhereWhileTheCardWaitedCounts() throws Exception {
+        phone.meanwhile = () -> memory.no("c", "1", null);
+        phone.says(DirectRules.Pick.THIS_TIME);
+        assertTrue(text("Anna Example", "hi").startsWith("Not sent:"));
+        assertTrue(phone.out.isEmpty());
+        String tools = NamelessSpotTest.read("src/main/java/app/maya/Tools.java"), bubble = NamelessSpotTest.read("src/main/java/app/maya/Bubble.java");
+        assertEquals("every card on the screen that may send", 4, tools.split("MayaCards.unless\\(DirectPhone.unless", -1).length);
+        assertTrue(tools.contains("startsWith(\"APPROVED\")) return DirectPhone.refused(svc, direct);"));
+        assertTrue(bubble.contains("next.unless.getAsBoolean()"));
     }
 
     @Test
@@ -376,6 +419,10 @@ public class DirectRulesTest {
     @Test
     public void aCallOnlyWhenTheTaskAsksForOne() throws Exception {
         assertEquals(SendRules.NOT_A_CALL, call("Anna Example"));
+        phone.words = null;
+        assertEquals("not read in time", SendRules.NOT_A_CALL, call("Anna Example"));
+        phone.words = "don't call Anna Example";
+        assertEquals(SendRules.NOT_A_CALL, call("Anna Example"));
         rules.put(CALL, "Anna Example", SendRules.Choice.ALWAYS);
         assertEquals(SendRules.NOT_A_CALL, call("Anna Example"));
         assertTrue(phone.out.isEmpty());
@@ -455,7 +502,7 @@ public class DirectRulesTest {
             String l = tools.substring(tools.indexOf(list));
             assertTrue(list, l.substring(0, l.indexOf("));")).contains("DirectPhone.TEXT, DirectPhone.CALL"));
         }
-        for (String gate : new String[]{"private String contactCard(SendRules.Channel ch, String who, String task, boolean permissionTried, boolean oneShot)",
+        for (String gate : new String[]{"private String contactCard(SendRules.Channel ch, String who, boolean permissionTried, boolean oneShot)",
                 "boolean byRule, boolean otherRisk) throws InterruptedException {\n        SendRules.Channel direct"}) {
             int at = tools.replace("\r", "").indexOf(gate);
             assertTrue(gate, at > 0);

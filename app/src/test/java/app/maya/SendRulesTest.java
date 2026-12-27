@@ -24,28 +24,43 @@ public class SendRulesTest {
 
     @Test
     public void cs1_mailTask_refusesCall() {
-        assertNotNull(SendRules.callRefusal("send a mail to rb@example.com with subject Hi"));
-        assertNotNull(SendRules.callRefusal("send an SMS to big friend: Test message from Maya, please ignore"));
+        assertNotNull(SendRules.callRefusal("send a mail to rb@example.com with subject Hi", false));
+        assertNotNull(SendRules.callRefusal("send an SMS to big friend: Test message from Maya, please ignore", false));
     }
 
     @Test
     public void cs1_callTask_mayCall() {
-        assertNull(SendRules.callRefusal("call big friend"));
-        assertNull(SendRules.callRefusal("Please give big friend a call")); // "a call"
-        assertNull(SendRules.callRefusal("video call big friend on WhatsApp"));
-        assertNull(SendRules.callRefusal("phone big friend"));
+        assertNull(SendRules.callRefusal("call big friend", false));
+        assertNull(SendRules.callRefusal("Please give big friend a call", false)); // "a call"
+        assertNull(SendRules.callRefusal("video call big friend on WhatsApp", false));
+        assertNull(SendRules.callRefusal("phone big friend", false));
     }
 
     @Test
     public void cs1_callWordInsideMessage_isNoCall() {
-        assertNotNull(SendRules.callRefusal("text big friend saying call me later"));
-        assertNotNull(SendRules.callRefusal("WhatsApp big friend: \"call me when free\""));
+        assertNotNull(SendRules.callRefusal("text big friend saying call me later", false));
+        assertNotNull(SendRules.callRefusal("WhatsApp big friend: \"call me when free\"", false));
+    }
+
+    @Test
+    public void aRequestNotToCallIsNoRequest() {
+        for (String no : new String[]{"Don't call Anna", "don\u2019t call Anna, text her", "dont ever call Anna", "Do not phone or ring Anna",
+                "never call Anna", "text Anna without calling", "don't text or call Anna", "text Anna instead of calling",
+                "Anna ko call mat karo"}) {
+            assertNotNull(no, SendRules.callRefusal(no, true));
+        }
+        for (String yes : new String[]{"Don't forget to call Anna", "I want to call Anna", "Don't text Anna, call her", "don't text but call Anna",
+                "Why don't you call Anna", "don't call Anna, call Bob", "urgent call to Anna"}) {
+            assertNull(yes, SendRules.callRefusal(yes, true));
+        }
+        assertNotNull("not read in time", SendRules.callRefusal(null, true));
+        assertNotNull(SendRules.callRefusal(" ", true));
     }
 
     @Test
     public void cs1_unknownTask_goesToCard() {
-        assertNull(SendRules.callRefusal(null)); // a session outside Maya: the card asks
-        assertNull(SendRules.callRefusal("  "));
+        assertNull(SendRules.callRefusal(null, false)); // a session outside Maya: the card asks
+        assertNull(SendRules.callRefusal("  ", false));
     }
 
     @Test
@@ -90,12 +105,15 @@ public class SendRulesTest {
     }
 
     @Test
-    public void ap6_callAlways_onlyWhenTaskCallsThatContact() {
-        assertTrue(SendRules.alwaysCounts(SendRules.Channel.CALL, "call big friend", "Big Friend"));
-        assertFalse(SendRules.alwaysCounts(SendRules.Channel.CALL, "call Asha", "Big Friend"));
-        assertFalse(SendRules.alwaysCounts(SendRules.Channel.CALL, "send a mail to big friend", "Big Friend"));
-        assertTrue(SendRules.alwaysCounts(SendRules.Channel.SMS, "send a text to big friend", "Big Friend"));
-        assertTrue(SendRules.alwaysCounts(SendRules.Channel.CALL, "call +91 98765 43210", "098765 43210"));
+    public void ap6_aTextOrACallHasNoAlways() {
+        assertFalse(SendRules.alwaysCounts(SendRules.Channel.CALL));
+        assertFalse(SendRules.alwaysCounts(SendRules.Channel.SMS));
+        assertTrue(SendRules.alwaysCounts(SendRules.Channel.WHATSAPP));
+        for (SendRules.Channel ch : new SendRules.Channel[]{SendRules.Channel.CALL, SendRules.Channel.SMS}) {
+            assertFalse(SendRules.options(ch, false).contains(SendRules.ALWAYS));
+            assertTrue(SendRules.options(ch, false).contains(SendRules.NEVER));
+        }
+        assertEquals(SendRules.options(false), SendRules.options(SendRules.Channel.WHATSAPP, false));
     }
 
     // ---------------------------------------------------------------- AP-6: who it goes to

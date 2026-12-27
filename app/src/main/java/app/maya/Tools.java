@@ -1254,6 +1254,7 @@ final class Tools {
         String refused = DirectPhone.refused(svc, direct);
         if (refused != null) return refused;
         MayaCards.next(MayaCards.Action.MESSAGE);
+        MayaCards.unless(DirectPhone.unless(svc, direct));
         String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
                 () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
         if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
@@ -1268,6 +1269,8 @@ final class Tools {
         if (!answer.startsWith("APPROVED")) return DirectPhone.no(svc, direct, "Not sent. " + answer);
         String revoked = svc.controlRevoked(); // Stop while the card was up
         if (revoked != null) return "Not sent. " + revoked;
+        refused = DirectPhone.refused(svc, direct);
+        if (refused != null) return refused;
         if (Triggers.userAnswered(chat)) return answeredItself(n); // they may have, while the card waited
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
         if (!Triggers.sendReply(svc, n.reply, text)) {
@@ -3254,9 +3257,12 @@ final class Tools {
             MayaCards.next(send ? MayaCards.Action.MESSAGE : MayaCards.Action.UNCLEAR);
         }
         CARD_SHOWN.set(true);
+        MayaCards.unless(DirectPhone.unless(svc, direct));
         String answer = ask(summary, send, what);
-        if (answer.startsWith("APPROVED")) return null;
-        if (answer.startsWith("CHANGES") && !DirectPhone.saysNo(direct, answer)) return "Not tapped: the user wants changes first. " + answer;
+        if (answer.startsWith("APPROVED")) return DirectPhone.refused(svc, direct); // (refused elsewhere while this card waited)
+        if (answer.startsWith("CHANGES") && !DirectPhone.saysNo(direct, answer)) {
+            return "Not tapped: " + (direct != null ? DirectRules.OWN_WORDS + " " : "the user wants changes first. ") + answer;
+        }
         DirectPhone.no(svc, direct, null);
         return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; "
                 + "ask the user what they want.";
@@ -3864,12 +3870,11 @@ final class Tools {
             if (payOut != ScreenDecision.Outcome.NAV) {
             // 1. calls via swipe/slide
             if (SendRules.callButton(pkg, labels, viewId)) {
-                String task = taskWords();
-                String no = SendRules.callRefusal(task);
+                String no = SendRules.callRefusal(taskWords(), McpServer.CALLER_CHAT.get() != null);
                 if (no != null) return no;
                 String who = SendRules.dialer(pkg) ? SendRules.dialerContact(labels) : null;
                 if (who == null) who = titleOnScreen();
-                String r = contactCard(SendRules.Channel.CALL, who, task);
+                String r = contactCard(SendRules.Channel.CALL, who);
                 return r.isEmpty() ? null : r;
             }
             SafetyMode.Kept kept = SafetyMode.keptTap(labels, pkg);
@@ -3897,7 +3902,7 @@ final class Tools {
             if (slide) {
                 if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
                     String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
-                    String r = contactCard(ch, who, null);
+                    String r = contactCard(ch, who);
                     return r.isEmpty() ? null : r;
                 }
                 String label = Guard.buttonLabel(n);
@@ -3915,7 +3920,7 @@ final class Tools {
                     conversationTitleOnScreen()), n.isEditable(), n.isScrollable(), n.isClickable(),
                     inList(n), str(n.getClassName()), roleOf(n)))) {
                 String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
-                String r = withSendLog(labels, viewId, contactCard(ch, who, null));
+                String r = withSendLog(labels, viewId, contactCard(ch, who));
                 return r.isEmpty() ? null : r;
             }
             // 5. slider / SeekBar in a money app (cannot tell what sliding commits): the person does it
@@ -4701,12 +4706,11 @@ final class Tools {
         if (browserNav) return null;
         // 1. calls: never in a task that doesn't ask for one; else the contact's card
         if (!enter && (SendRules.callButton(pkg, labels, viewId) || SendRules.dialerTapMayCall(pkg, labels, target.isEditable()))) {
-            String task = taskWords();
-            String no = SendRules.callRefusal(task);
+            String no = SendRules.callRefusal(taskWords(), McpServer.CALLER_CHAT.get() != null);
             if (no != null) return no;
             String who = SendRules.dialer(pkg) ? SendRules.dialerContact(labels) : null;
             if (who == null) who = titleOnScreen();
-            return contactCard(SendRules.Channel.CALL, who, task);
+            return contactCard(SendRules.Channel.CALL, who);
         }
         // 2. public posts (stories, statuses, comments, reviews): always ask, show text and destination, no Always
         if (!enter && SafetyMode.publicPostTap(labels)) {
@@ -4747,14 +4751,14 @@ final class Tools {
             boolean send = enter ? false // (Enter in a mail's field adds a line or a recipient)
                     : guardSends;
             if (send) {
-                return withSendLog(labels, viewId, contactCard(ch, singleMailTo(), null, false, unclear));
+                return withSendLog(labels, viewId, contactCard(ch, singleMailTo(), false, unclear));
             }
         } else if (ComposerSend.isSend(ch, enter, guardSends, sendLike, labels, viewId, besideFilled,
                 onPicker, target.isEditable(), target.isScrollable(), target.isClickable(), inList,
                 targetClass, targetRole)) {
             String who = titleOnScreen();
             if (who == null && onPicker) who = SendRules.dialerContact(labels);
-            return withSendLog(labels, viewId, contactCard(ch, who, null, false, unclear));
+            return withSendLog(labels, viewId, contactCard(ch, who, false, unclear));
         }
         SafetyNet.ChatAsk chat = SafetyNet.chatAsk(SafetyNet.mayaApp(pkg), lookingUp,
                 SafetyNet.contactChannel(ch), ch == SendRules.Channel.MAIL, sendLike, enter,
@@ -4817,7 +4821,7 @@ final class Tools {
             kind = ApprovalRules.Kind.UNKNOWN;
         }
         if (kind == ApprovalRules.Kind.SEND && (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)) {
-            return withSendLog(labels, viewId, contactCard(ch, titleOnScreen(), null, false, unclear));
+            return withSendLog(labels, viewId, contactCard(ch, titleOnScreen(), false, unclear));
         }
         if (kind == ApprovalRules.Kind.SEND && !SafetyNet.mayaApp(pkg) && !lookingUp) {
             String label = Guard.ownLabel(target);
@@ -5262,8 +5266,8 @@ final class Tools {
      * Never refuses, Always goes ahead (a call's only when the task asks to call them), else This time / Always /
      * Never, or This time / Don't for a vague recipient. "" when it may go ahead, else why not.
      */
-    private String contactCard(SendRules.Channel ch, String who, String task) throws InterruptedException {
-        return contactCard(ch, who, task, false, false);
+    private String contactCard(SendRules.Channel ch, String who) throws InterruptedException {
+        return contactCard(ch, who, false, false);
     }
 
     private static boolean inList(AccessibilityNodeInfo n) {
@@ -5289,7 +5293,7 @@ final class Tools {
     }
 
     /** oneShot: the press doesn't say what it does, so it asks this time, whatever was saved but Never. */
-    private String contactCard(SendRules.Channel ch, String who, String task, boolean permissionTried, boolean oneShot)
+    private String contactCard(SendRules.Channel ch, String who, boolean permissionTried, boolean oneShot)
             throws InterruptedException {
         String refused = DirectPhone.refused(svc, ch);
         if (refused != null) return refused;
@@ -5316,17 +5320,10 @@ final class Tools {
             return ContactCard.blockedNever(what, n, ContactCard.neverNameFromBook(rules, ch, who, resolved,
                     v.fromPhoneBook));
         }
-        if (saveWho != null && !oneShot) {
-            boolean counts = v.alwaysCounts && rules.alwaysApplies(ch, saveWho, numbers, region)
-                    && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL ? taskWords() : task,
-                    saveWho);
-            if (!counts && who != null && !who.equals(saveWho) && v.alwaysCounts
-                    && rules.alwaysApplies(ch, who, numbers, region)
-                    && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL ? taskWords() : task, who)) {
-                counts = true;
-            }
-            ApprovalRules.Step step = ApprovalRules.decide(ch == SendRules.Channel.CALL ? ApprovalRules.Kind.CALL
-                    : ApprovalRules.Kind.SEND, counts ? SendRules.Choice.ALWAYS : null, counts);
+        if (saveWho != null && !oneShot && SendRules.alwaysCounts(ch)) {
+            boolean counts = v.alwaysCounts && (rules.alwaysApplies(ch, saveWho, numbers, region)
+                    || who != null && !who.equals(saveWho) && rules.alwaysApplies(ch, who, numbers, region));
+            ApprovalRules.Step step = ApprovalRules.decide(ApprovalRules.Kind.SEND, counts ? SendRules.Choice.ALWAYS : null, counts);
             if (step == ApprovalRules.Step.GO) return "";
         }
         String q;
@@ -5345,7 +5342,8 @@ final class Tools {
         if (oneShot) q += "\n" + svc.getString(R.string.maya_vague_card);
         if (v.askContacts) q += "\n" + svc.getString(R.string.maya_contact_allow_line);
         List<String> shown = new ArrayList<>();
-        for (String o : SendRules.options(vague || oneShot)) {
+        final List<String> options = SendRules.options(ch, vague || oneShot);
+        for (String o : options) {
             shown.add(SendRules.THIS_TIME.equals(o) ? svc.getString(R.string.maya_contact_this_time)
                     : SendRules.ALWAYS.equals(o) ? svc.getString(R.string.maya_contact_always)
                     : SendRules.NEVER.equals(o) ? svc.getString(R.string.maya_contact_never) : svc.getString(R.string.maya_contact_dont));
@@ -5358,6 +5356,7 @@ final class Tools {
         CARD_SHOWN.set(true);
         MayaCards.next(ch == SendRules.Channel.CALL ? MayaCards.Action.CALL
                 : ch == SendRules.Channel.MAIL ? MayaCards.Action.MAIL : MayaCards.Action.MESSAGE);
+        MayaCards.unless(DirectPhone.unless(svc, ch));
         MayaService.QuestionAnswer first = svc.askQuestionWithOrigin(q, shown, false, null);
         String answer = first.text;
         String picked = SendRules.picked(answer);
@@ -5374,11 +5373,13 @@ final class Tools {
             if (ContactCard.recipientMissingOrChanged(who, whoNow, draftBefore, draftNow)) {
                 return ContactCard.SCREEN_CHANGED;
             }
-            return contactCard(ch, whoNow, task, true, oneShot);
+            return contactCard(ch, whoNow, true, oneShot);
         }
-        String choice = i < 0 || i >= SendRules.options(vague || oneShot).size() ? null
-                : SendRules.options(vague || oneShot).get(i);
-        if (SendRules.THIS_TIME.equals(choice)) return "";
+        String choice = i < 0 || i >= options.size() ? null : options.get(i);
+        if (SendRules.THIS_TIME.equals(choice)) {
+            String late = DirectPhone.refused(svc, ch); // (refused elsewhere while this card waited)
+            return late == null ? "" : late;
+        }
         if (SendRules.ALWAYS.equals(choice)) { // UX-AP2: Always takes two physical taps on Maya's own cards
             if (!ApprovalRules.canConfirmAlways(first.origin)) {
                 return "Not saved and not sent: saving Always needs two taps on Maya's card (the first answer was not tapped). "
@@ -5412,7 +5413,7 @@ final class Tools {
                         + "Ask the user to tap Always and then Yes, always on the screen, or to approve just this time.";
             }
             if (answer2 != null && answer2.startsWith("ANSWER (typed") && !DirectPhone.saysNo(ch, answer2)) {
-                return "Not sent: the user answered the card in their own words instead: "
+                return "Not sent: " + DirectRules.OWN_WORDS + " "
                         + answer2.substring(answer2.indexOf(':') + 1).trim() + " Do what they say; if it's unclear, ask them.";
             }
             return DirectPhone.no(svc, ch, ContactCard.blockedNotConfirmed(what, named, v.fromPhoneBook));
@@ -5422,7 +5423,7 @@ final class Tools {
             return DirectPhone.no(svc, ch, ContactCard.blockedNever(what, saveWho != null ? saveWho : display, v.fromPhoneBook));
         }
         if (answer != null && answer.startsWith("ANSWER (typed") && !DirectPhone.saysNo(ch, answer)) {
-            return "Not sent: the user answered the card in their own words instead: " + answer.substring(answer.indexOf(':') + 1).trim()
+            return "Not sent: " + DirectRules.OWN_WORDS + " " + answer.substring(answer.indexOf(':') + 1).trim()
                     + " Do what they say; if it's unclear, ask them.";
         }
         return DirectPhone.no(svc, ch, ContactCard.blockedNotApproved(what, display != null ? display : who, v.fromPhoneBook, vague));

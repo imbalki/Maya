@@ -272,10 +272,20 @@ final class VoiceAnswers {
         return CARD_GONE;
     }
 
-    /** May a card be answered yes from its notification? One for a text or a call only if all of it shows there. */
-    static boolean showsWhole(MayaCards.Action action, String text) {
-        return action != MayaCards.Action.MESSAGE && action != MayaCards.Action.CALL
-                || text != null && text.length() <= 160 && text.split("\n", -1).length <= 4;
+    /**
+     * A card for a text or a call is read and answered on the full card only: its notification says nothing of it.
+     * otherReply: a notification rule's reply in an app that isn't for texts (its Approve stays).
+     */
+    static boolean onlyOnCard(MayaCards.Action action, boolean otherReply) {
+        return action == MayaCards.Action.CALL || action == MayaCards.Action.MESSAGE && !otherReply;
+    }
+
+    private static final String[] NO_PHRASES = {"no", "nope", "stop", "cancel", "dont", "dont send", "dont send it", "do not send",
+            "do not send it", "no dont", "no stop", "no cancel", "cancel it", "stop it", "nahi", "नहीं", "vendam", "வேண்டாம்"};
+
+    /** Where new words for a text are asked: is this a no, and not the new text ("No, I can't come" is one)? */
+    static boolean onlyNo(String words) {
+        return wholePhrase(clean(words), NO_PHRASES);
     }
 
     /** The This time / Just this time button on a contact or Always-confirm card, or null. */

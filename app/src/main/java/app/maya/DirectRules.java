@@ -26,7 +26,7 @@ final class DirectRules {
     /** The most choices one card shows. */
     static final int MAX_CHOICES = 8;
 
-    /** One number to text or call. name: null when no single contact has it. */
+    /** One number to text or call, in international form: shown, compared and dialled as it is. name: null when no single contact has it. */
     static final class Target {
         final String name, number;
 
@@ -57,78 +57,70 @@ final class DirectRules {
     static final String TOO_MANY = "many contacts fit that name. Ask the user for the full name.";
     static final String NOT_GIVEN = "that number is neither in the user's own words nor in the contacts. Ask the user who it is for.";
 
+    static final String NO_CODE = "Maya can't tell which country that number is in. Ask the user for the number with its country code (like +1 ...).";
+
     /** read: null when Maya may not read the contacts. own: the user's own words for this task, or null. */
     static Found find(String to, ContactNames.Read read, String own, ContactNames.NumberNorm norm, String region) {
         String who = to == null ? "" : to.trim();
         List<ContactNames.Person> people = read == null ? Collections.<ContactNames.Person>emptyList() : read.people;
         if (SendRules.digits(who) != null) {
-            List<Target> has = new ArrayList<>();
-            for (Target t : all(people, norm, region)) if (same(t.number, who, norm, region)) has.add(t);
-            if (has.size() == 1) return new Found(has, null);
-            if (!has.isEmpty()) return new Found(Collections.singletonList(new Target(null, has.get(0).number)), null);
-            String given = given(who, own, norm, region);
-            return given == null ? Found.none(NOT_GIVEN)
-                    : new Found(Collections.singletonList(new Target(null, given)), null);
+            String number = norm.toE164(who, region);
+            if (number == null) return Found.none(NO_CODE);
+            Map<String, String> names = new HashMap<>();
+            for (ContactNames.Person p : people) {
+                if (p == null || p.name == null) continue;
+                for (String n : p.numbers) if (same(number, n, norm, region)) names.put(SendRules.normName(p.name), p.name.trim());
+            }
+            if (names.isEmpty() && !given(number, own, norm, region)) return Found.none(NOT_GIVEN);
+            return new Found(Collections.singletonList(new Target(names.size() == 1 ? names.values().iterator().next() : null, number)), null);
         }
         if (read == null) return Found.none(NO_ACCESS);
         if (!read.complete) return Found.none(UNREAD);
         String name = SendRules.normName(SendRules.visiblePrefix(who));
         if (name.length() < 2) return Found.none(NOBODY);
-        List<Target> whole = new ArrayList<>(), begins = new ArrayList<>();
-        for (Target t : all(people, norm, region)) {
-            String n = SendRules.normName(t.name);
-            if (n.equals(name) && !SendRules.cutShort(who)) whole.add(t);
-            else if (n.startsWith(name)) begins.add(t); // (the card shows the whole name)
-        }
-        List<Target> fit = whole.isEmpty() ? begins : whole;
-        if (fit.isEmpty()) return Found.none(NOBODY);
-        return fit.size() > MAX_CHOICES ? Found.none(TOO_MANY) : new Found(fit, null);
-    }
-
-    /** Every contact's numbers, each once (one person is often saved twice). */
-    private static List<Target> all(List<ContactNames.Person> people, ContactNames.NumberNorm norm, String region) {
-        List<Target> out = new ArrayList<>();
-        Map<String, List<String>> numbers = new HashMap<>();
+        List<ContactNames.Person> whole = new ArrayList<>(), begins = new ArrayList<>();
         for (ContactNames.Person p : people) {
-            if (p == null || p.name == null) continue;
-            List<String> known = numbers.computeIfAbsent(SendRules.normName(p.name), k -> new ArrayList<>());
-            for (String number : p.numbers) {
-                if (SendRules.digits(number) == null) continue;
-                boolean had = false;
-                for (String k : known) had |= same(k, number, norm, region);
-                if (had) continue;
-                known.add(number);
-                out.add(new Target(p.name.trim(), number));
+            if (p == null || p.name == null || !hasNumber(p)) continue;
+            String n = SendRules.normName(p.name);
+            if (n.equals(name) && !SendRules.cutShort(who)) whole.add(p);
+            else if (n.startsWith(name)) begins.add(p); // (the card shows the whole name)
+        }
+        // each number once: one person is often saved twice
+        Map<String, Target> fit = new java.util.LinkedHashMap<>();
+        for (ContactNames.Person p : whole.isEmpty() ? begins : whole) {
+            for (String n : p.numbers) {
+                if (SendRules.digits(n) == null) continue;
+                String number = norm.toE164(n, region);
+                if (number == null) return Found.none(NO_CODE);
+                fit.putIfAbsent(SendRules.normName(p.name) + "|" + number, new Target(p.name.trim(), number));
             }
         }
-        return out;
+        if (fit.isEmpty()) return Found.none(NOBODY);
+        return fit.size() > MAX_CHOICES ? Found.none(TOO_MANY) : new Found(new ArrayList<>(fit.values()), null);
     }
 
-    static boolean same(String a, String b, ContactNames.NumberNorm norm, String region) {
-        if (!tail(a).equals(tail(b))) return false;
-        String x = norm.toE164(a, region), y = norm.toE164(b, region);
-        if (x != null && y != null) return x.equals(y);
-        return plain(a).equals(plain(b));
+    private static boolean hasNumber(ContactNames.Person p) {
+        for (String n : p.numbers) if (SendRules.digits(n) != null) return true;
+        return false;
+    }
+
+    /** Is this, as the phone or the user wrote it, that international number? */
+    static boolean same(String number, String written, ContactNames.NumberNorm norm, String region) {
+        return tail(number).equals(tail(written)) && number.equals(norm.toE164(written, region));
     }
 
     private static String tail(String number) {
-        String d = plain(number);
+        String d = number == null ? "" : number.replaceAll("[^0-9]", "");
         return d.length() > 7 ? d.substring(d.length() - 7) : d;
-    }
-
-    /** What is dialled: the digits, and the + in front. */
-    static String plain(String number) {
-        String t = number == null ? "" : number.trim();
-        return (t.startsWith("+") ? "+" : "") + t.replaceAll("[^0-9]", "");
     }
 
     private static final Pattern NUMBER = Pattern.compile("\\+?\\d[\\d \\-().\u00a0]{5,}\\d");
 
-    /** This number as the user wrote it, or null. */
-    private static String given(String number, String own, ContactNames.NumberNorm norm, String region) {
+    /** Did the user write this number themselves? */
+    private static boolean given(String number, String own, ContactNames.NumberNorm norm, String region) {
         Matcher m = NUMBER.matcher(own == null ? "" : own);
-        while (m.find()) if (SendRules.digits(m.group()) != null && same(m.group(), number, norm, region)) return m.group();
-        return null;
+        while (m.find()) if (SendRules.digits(m.group()) != null && same(number, m.group(), norm, region)) return true;
+        return false;
     }
 
     // ------------------------------------------------------------------ what the user said no to, and what went out
@@ -170,11 +162,11 @@ final class DirectRules {
         synchronized void no(String chat, String mark, String number) {
             if (chat == null) return;
             if (number == null) run(chat, mark).everyone = true;
-            else run(chat, mark).no.add(SendRules.key(number));
+            else run(chat, mark).no.add(number);
         }
 
         synchronized boolean refused(String chat, String mark, String number) {
-            return chat != null && (run(chat, mark).everyone || run(chat, mark).no.contains(SendRules.key(number)));
+            return chat != null && (run(chat, mark).everyone || run(chat, mark).no.contains(number));
         }
 
         /** Does any refusal stand? Then nothing is sent or called on the screen either. */
@@ -306,7 +298,7 @@ final class DirectRules {
         boolean call = ch == SendRules.Channel.CALL;
         String chat = p.chat();
         final String mark = p.mark();
-        String no = call ? SendRules.callRefusal(p.taskWords()) : null;
+        String no = call ? SendRules.callRefusal(p.taskWords(), chat != null) : null;
         if (no != null) return no;
         if (p.over()) return over(ch);
         ContactNames.NumberNorm norm = p.numbers();
@@ -332,21 +324,22 @@ final class DirectRules {
             memory.no(chat, mark, t.number); // (not asked again until the user writes)
             return not(ch) + unready;
         }
-        String e164 = norm.toE164(t.number, region), now = text, what;
+        String now = text, what;
         Went earlier;
         while (true) {
-            what = ch + "|" + (e164 == null ? plain(t.number) : e164) + "|" + now;
+            what = ch + "|" + t.number + "|" + now;
             earlier = memory.tried(chat, what);
             Answer a = p.card(ch, t, now, earlier);
             if (a.pick == Pick.THIS_TIME) break;
             if (a.pick == Pick.WORDS && !VoiceAnswers.refuses(a.words)) return words(ch, a.words);
             if (a.pick == Pick.CHANGE && !call) {
                 Answer w = p.newWords(t, now);
-                if (w.pick == Pick.WORDS && !w.words.trim().isEmpty()) {
+                boolean no2 = w.pick == Pick.NO || w.pick == Pick.WORDS && VoiceAnswers.onlyNo(w.words);
+                if (!no2 && w.pick == Pick.WORDS && !w.words.trim().isEmpty()) {
                     now = w.words;
                     memory.changed(chat);
                 }
-                if (w.pick != Pick.NO) continue; // whatever it is now is shown, and only that may go
+                if (!no2) continue; // whatever it is now is shown, and only that may go
             }
             if (a.pick == Pick.NEVER) {
                 rules.put(ch, t.number, SendRules.Choice.NEVER);
@@ -357,17 +350,17 @@ final class DirectRules {
         }
         if (p.over()) return over(ch);
         memory.tried(chat, what, Went.UNSURE); // until it is known better
-        Went w = p.go(ch, plain(t.number), now, () -> still(p, rules, ch, t, mark));
+        Went w = p.go(ch, t.number, now, () -> still(p, rules, memory, ch, t, mark));
         boolean nothing = w == Went.FAILED || w == Went.CHANGED || w == Went.ALTERED;
         memory.tried(chat, what, nothing && earlier != null ? earlier : nothing ? Went.FAILED : w);
         return went(ch, w) + past(ch, earlier);
     }
 
     /** Is all as it was when the card was shown? */
-    static boolean still(Phone p, SendRules.Store rules, SendRules.Channel ch, Target t, String mark) {
+    static boolean still(Phone p, SendRules.Store rules, Memory memory, SendRules.Channel ch, Target t, String mark) {
         try {
             return !p.over() && !p.locked() && !p.paused() && (p.chat() == null || mark != null && mark.equals(p.mark()))
-                    && !never(rules, ch, t) && p.has(t);
+                    && !never(rules, ch, t) && !memory.refused(p.chat(), mark, t.number) && p.has(t);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
@@ -402,7 +395,8 @@ final class DirectRules {
                 + " this contact (Settings keeps that answer). " + (ch == SendRules.Channel.CALL ? "Nobody was called." : "Nothing was sent.") + STOP;
     }
 
-    private static final String OWN_WORDS = "the user answered the card in their own words instead:";
+    /** Marks an answer as private: what follows is the user's own words, kept in no record (see logged). */
+    static final String OWN_WORDS = "the user answered the card in their own words instead:";
 
     /** A tool's answer as the step record keeps it: without what the user wrote on a card. */
     static String logged(String answer) {

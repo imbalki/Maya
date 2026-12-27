@@ -131,6 +131,8 @@ final class Bubble implements ChatHub.Listener {
         final int countdown;
         final MayaCards.Action action;
         long shownAt;
+        /** Not shown any more if this says so when its turn comes (see MayaCards.unless), or null. */
+        java.util.function.BooleanSupplier unless;
 
         Card(String id, String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open,
              int countdown, MayaCards.Action action) {
@@ -3110,8 +3112,9 @@ final class Bubble implements ChatHub.Listener {
      * key, from: see Card.
      */
     void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
-                    MayaCards.Action action) {
+                    MayaCards.Action action, java.util.function.BooleanSupplier unless) {
         Card c = new Card(cardId, summary, null, chat, cb, true, countdown, action);
+        c.unless = unless;
         showFrom(c, key, from);
     }
 
@@ -3226,9 +3229,11 @@ final class Bubble implements ChatHub.Listener {
      * and opens when they tap it. key, from: see Card.
      */
     void askQuestion(String cardId, String question, java.util.List<String> options, String chat, boolean handsOn,
-                     ConfirmCallback cb, String key, String from, MayaCards.Action action) {
+                     ConfirmCallback cb, String key, String from, MayaCards.Action action,
+                     java.util.function.BooleanSupplier unless) {
         boolean open = !handsOn || action == MayaCards.Action.PAYMENT || action == MayaCards.Action.UNSEEN;
         Card c = new Card(cardId, question, options, chat, cb, open, 0, action);
+        c.unless = unless;
         showFrom(c, key, from);
     }
 
@@ -3457,7 +3462,7 @@ final class Bubble implements ChatHub.Listener {
     private void showNext() {
         while (pendingConfirm == null && !queued.isEmpty()) {
             Card next = queued.poll();
-            if (next.chat != null && sessions.find(next.chat) == null)
+            if (next.chat != null && sessions.find(next.chat) == null || next.unless != null && next.unless.getAsBoolean())
                 next.cb.onAnswer(new CardAnswer.Answer(false, null, CardAnswer.Origin.UNKNOWN));
             else showCard(next);
         }
@@ -3601,7 +3606,7 @@ final class Bubble implements ChatHub.Listener {
      */
     boolean answerFromNotice(String cardId, String chat, String text, boolean approved, String option) {
         Card card = answerable(cardId, CardAnswer.Origin.NOTIFICATION);
-        if (card == null || text == null) return false;
+        if (card == null || text == null || Triggers.onlyOnCard(svc, card.chat, card.action)) return false;
         if (!java.util.Objects.equals(card.chat, chat) || !card.text.equals(text)) return false;
         if (option != null) {
             if (!asking || askOptions == null || !askOptions.contains(option)) return false;

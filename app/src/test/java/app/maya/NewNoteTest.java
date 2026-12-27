@@ -70,6 +70,18 @@ public class NewNoteTest {
         late[0].run();
         assertEquals("given up: it doesn't start later", 1, ran[0]);
         java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1), begun = new java.util.concurrent.CountDownLatch(1);
+        long from = System.nanoTime();
+        assertEquals(NewNote.Start.TOO_LATE, NewNote.start(r -> late[0] = r, () -> ran[0]++, 5000, () -> true));
+        assertTrue(System.nanoTime() - from < 3_000_000_000L);
+        late[0].run();
+        Thread.currentThread().interrupt();
+        try {
+            NewNote.start(r -> late[0] = r, () -> ran[0]++, 5000);
+            org.junit.Assert.fail();
+        } catch (InterruptedException expected) {
+            late[0].run();
+        }
+        assertEquals("nobody waited any more: not begun", 1, ran[0]);
         assertEquals("begun, and no word yet", NewNote.Start.UNSURE, NewNote.start(r -> {
             new Thread(r).start();
             try {

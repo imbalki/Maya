@@ -61,6 +61,12 @@ final class NewNote {
      * here, not Maya. After TOO_LATE it doesn't start any more.
      */
     static Start start(java.util.function.Consumer<Runnable> post, Runnable start, long ms) throws InterruptedException {
+        return start(post, start, ms, () -> false);
+    }
+
+    /** As above. gone (asked on this thread): nobody waits any more, so what hasn't begun doesn't begin; nor after an interrupt. */
+    static Start start(java.util.function.Consumer<Runnable> post, Runnable start, long ms, java.util.function.BooleanSupplier gone)
+            throws InterruptedException {
         java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.atomic.AtomicReference<Start> how = new java.util.concurrent.atomic.AtomicReference<>(Start.UNSURE);
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
@@ -75,8 +81,18 @@ final class NewNote {
                 done.countDown();
             }
         });
-        if (!done.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS) && claimed.compareAndSet(false, true)) return Start.TOO_LATE;
-        return how.get();
+        long end = System.nanoTime() + ms * 1_000_000L;
+        try {
+            while (true) {
+                long left = Math.max(0, (end - System.nanoTime()) / 1_000_000L);
+                if (done.await(Math.min(left, 100), java.util.concurrent.TimeUnit.MILLISECONDS)) return how.get();
+                if ((left == 0 || gone.getAsBoolean()) && claimed.compareAndSet(false, true)) return Start.TOO_LATE;
+                if (left == 0) return how.get();
+            }
+        } catch (InterruptedException e) {
+            claimed.set(true);
+            throw e;
+        }
     }
 
     private NewNote() {

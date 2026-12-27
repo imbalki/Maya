@@ -1003,6 +1003,12 @@ final class Triggers implements ChatHub.Listener {
         approvalShown(c, cardId, chat, summary, seconds, approval, options, from, null);
     }
 
+    /** See VoiceAnswers.onlyOnCard: for a notification rule's run, the app it replies in counts. */
+    static boolean onlyOnCard(Context c, String chat, MayaCards.Action action) {
+        Note n = note(chat);
+        return VoiceAnswers.onlyOnCard(action, n != null && DirectPhone.channel(c, n.pkg, action) == null);
+    }
+
     /** As above; action: the card's kind, so Approve is offered only when the phone can require its own unlock. */
     static void approvalShown(Context c, String cardId, String chat, String summary, int seconds, boolean approval,
                               java.util.List<String> options, String from, MayaCards.Action action) {
@@ -1010,10 +1016,11 @@ final class Triggers implements ChatHub.Listener {
         new Handler(Looper.getMainLooper()).post(() -> { // chats are read on the main thread
             Job j = chat == null ? null : active.get(chat);
             Sessions.Session s = chat == null ? null : ChatHub.get(c).sessions.find(chat);
-            String title = j != null ? c.getString(R.string.rules_approval_title, j.note.who(), j.note.app)
+            final boolean quiet = onlyOnCard(c, chat, action); // (no name, number or words, and no answers: a tap opens the card)
+            String title = quiet ? c.getString(R.string.app_name) : j != null ? c.getString(R.string.rules_approval_title, j.note.who(), j.note.app)
                     : c.getString(R.string.card_locked_title, s != null ? s.label() : from != null ? from
                     : c.getString(R.string.app_name));
-            String text = seconds > 0 ? c.getString(R.string.rules_approval_auto, Rules.Rule.duration(c, seconds), summary) : summary;
+            String text = quiet ? c.getString(R.string.maya_needs_ok) : seconds > 0 ? c.getString(R.string.rules_approval_auto, Rules.Rule.duration(c, seconds), summary) : summary;
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel(APPROVALS, c.getString(R.string.approvals_channel),
                     NotificationManager.IMPORTANCE_HIGH));
@@ -1029,10 +1036,9 @@ final class Triggers implements ChatHub.Listener {
                     .setPublicVersion(new Notification.Builder(c, APPROVALS).setSmallIcon(R.drawable.ic_launcher_monochrome)
                             .setContentTitle(c.getString(R.string.card_locked_title, c.getString(R.string.app_name))).build())
                     .setAutoCancel(true);
-            if (cardId != null && !cardId.isEmpty()) {
-                boolean whole = VoiceAnswers.showsWhole(action, text); // (else a tap opens the full card)
+            if (cardId != null && !cardId.isEmpty() && !quiet) {
                 if (approval) {
-                    if (whole && VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, Build.VERSION.SDK_INT)) {
+                    if (VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, Build.VERSION.SDK_INT)) {
                         b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_approve),
                                 cardAnswer(c, cardId, chat, summary, true))
                                 .setAuthenticationRequired(true).build());
@@ -1040,7 +1046,7 @@ final class Triggers implements ChatHub.Listener {
                     b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_deny),
                             cardAnswer(c, cardId, chat, summary, false)).build());
                 }
-                if (!approval && whole && options != null && options.size() <= 3 && Build.VERSION.SDK_INT >= 31) {
+                if (!approval && options != null && options.size() <= 3 && Build.VERSION.SDK_INT >= 31) {
                     int k = 0;
                     for (String o : options) {
                         String slot = CardAnswer.optionSlot(k++);

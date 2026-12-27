@@ -27,6 +27,21 @@ final class MayaCards {
     /** The next card shown on this thread (Tools, BrowserTools, phone commands). */
     static void next(Action action) {
         NEXT.set(action == null ? Action.UNCLEAR : action);
+        UNLESS.remove(); // (it is for one card)
+    }
+
+    private static final ThreadLocal<java.util.function.BooleanSupplier> UNLESS = new ThreadLocal<>();
+
+    /** Said after {@link #next}: the card, if it has to wait behind another, isn't shown any more when this says so then (main thread): a no. */
+    static void unless(java.util.function.BooleanSupplier refused) {
+        UNLESS.set(refused);
+    }
+
+    /** Takes and clears what {@link #unless} set, or null. */
+    static java.util.function.BooleanSupplier takeUnless() {
+        java.util.function.BooleanSupplier u = UNLESS.get();
+        UNLESS.remove();
+        return u;
     }
 
     /** Takes and clears the kind queued by {@link #next}; UNCLEAR when none was set. */

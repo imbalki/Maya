@@ -94,12 +94,24 @@ public class VoiceAnswersTest {
     }
 
     @Test
-    public void aTextTooLongForANotificationIsNotAnsweredThere() {
-        String full = String.join("", java.util.Collections.nCopies(161, "a"));
-        assertTrue(VoiceAnswers.showsWhole(MayaCards.Action.MESSAGE, "short"));
-        assertFalse(VoiceAnswers.showsWhole(MayaCards.Action.MESSAGE, full));
-        assertFalse(VoiceAnswers.showsWhole(MayaCards.Action.CALL, "a\nb\nc\nd\ne"));
-        assertTrue(VoiceAnswers.showsWhole(MayaCards.Action.QUESTION, full));
+    public void aTextOrACallIsAnsweredOnItsFullCardOnly() throws Exception {
+        assertTrue(VoiceAnswers.onlyOnCard(MayaCards.Action.CALL, false));
+        assertTrue(VoiceAnswers.onlyOnCard(MayaCards.Action.CALL, true));
+        assertTrue(VoiceAnswers.onlyOnCard(MayaCards.Action.MESSAGE, false));
+        assertFalse(VoiceAnswers.onlyOnCard(MayaCards.Action.MESSAGE, true));
+        assertFalse(VoiceAnswers.onlyOnCard(MayaCards.Action.QUESTION, false));
+        String note = NamelessSpotTest.read("src/main/java/app/maya/Triggers.java");
+        assertTrue(note.contains("quiet ? c.getString(R.string.maya_needs_ok)"));
+        assertTrue("no answers", note.contains("!cardId.isEmpty() && !quiet"));
+        String bubble = NamelessSpotTest.read("src/main/java/app/maya/Bubble.java");
+        int at = bubble.indexOf("boolean answerFromNotice(");
+        assertTrue("nor from an old one", bubble.substring(at, at + 400).contains("Triggers.onlyOnCard("));
+    }
+
+    @Test
+    public void onlyAPlainNoWhereNewWordsAreAsked() {
+        for (String no : Arrays.asList("no", "Stop.", "cancel", "Don't send it", "no please")) assertTrue(no, VoiceAnswers.onlyNo(no));
+        for (String text : Arrays.asList("No, I can't come", "stop by at five", "not today", "")) assertFalse(text, VoiceAnswers.onlyNo(text));
     }
 
     @Test

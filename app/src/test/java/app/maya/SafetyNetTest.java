@@ -339,9 +339,9 @@ public class SafetyNetTest {
         assertTrue("a box to write in is bound as before",
                 src.contains("(!enter && !writing && (ApprovalRules.vagueGo(pressed)"));
         assertTrue("an unclear send asks despite a saved Always",
-                src.contains("contactCard(ch, titleOnScreen(), null, false, unclear)")
-                        && src.contains("if (saveWho != null && !oneShot) {")
-                        && src.contains("SendRules.options(vague || oneShot)"));
+                src.contains("contactCard(ch, titleOnScreen(), false, unclear)")
+                        && src.contains("if (saveWho != null && !oneShot && SendRules.alwaysCounts(ch)) {")
+                        && src.contains("SendRules.options(ch, vague || oneShot)"));
         assertTrue("the phone presses what was judged",
                 src.contains("!samePress(hit, Guard.nodeAt(windows(), x, y))) return SCREEN_CHANGED_TAP;"));
         assertTrue("a web button with no name counts as Send while words wait",

@@ -178,23 +178,18 @@ final class SendRules {
         return BODY.matcher(t).replaceAll(" ").trim();
     }
 
+    /** "Don't call him", "without calling", "call mat karo"; not "don't forget to call" or "why don't you call". */
+    private static final Pattern NO_CALL = Pattern.compile(
+            "(?iu)(?<![\\p{L}])(?:(?:(?:do|does|did|ca|could|should|would|wo|must|need)n['\u2019]?t|do not|not|cannot|never|no|without|instead of|rather than|avoid|stop)\\s+"
+                    + "(?:(?!(?:forget|hesitate|fail|just|only|but|and|then|you)\\b)[\\p{L}]+\\s+){0,3}?"
+                    + "(?:(?:video|voice|audio|phone)\\s+)?(?:call|calls|calling|dial|dialing|dialling|redial|ring|phone)"
+                    + "(?:\\s+(?:or|nor)\\s+(?:call|dial|ring|phone))*"
+                    + "|call\\s+(?:mat|na|nahi)|(?:कॉल|फोन|फ़ोन)\\s+(?:मत|न|ना|नहीं))(?![\\p{L}\\p{M}])");
+
     /** Does the task ask for a call (not just mention one inside the message's words)? */
     static boolean asksCall(String task) {
-        String i = instruction(task);
+        String i = NO_CALL.matcher(instruction(task)).replaceAll(" ; ");
         return CALL_ASK.matcher(i).find() || PHONE_VERB.matcher(i).find();
-    }
-
-    /** Does the task's instruction name this contact, by name or by number? */
-    static boolean namesContact(String task, String contact) {
-        if (task == null || contact == null) return false;
-        String said = " " + normName(instruction(task)) + " ";
-        String name = normName(contact);
-        if (digits(contact) == null && !name.isEmpty() && said.contains(" " + name + " ")) return true;
-        String d = digits(contact);
-        if (d == null) return false;
-        Matcher m = Pattern.compile("\\+?\\d[\\d \\-().]{5,}\\d").matcher(task);
-        while (m.find()) if (sameNumber(d, digits(m.group()))) return true;
-        return false;
     }
 
     /** What the model is told when a call is refused in a task that doesn't ask for one (nothing was called). */
@@ -204,19 +199,18 @@ final class SendRules {
             + "number), use ask to ask the user.";
 
     /**
-     * How a call goes in a task. task: the user's words for this run, or null when Maya can't read them (a session
-     * outside Maya): then the card asks. Returns NOT_A_CALL's line when refused, or null when the call may go to the
-     * card (or to the user's Always, see {@link #alwaysCounts}).
+     * How a call goes in a task. task: the user's words for this run, or null when Maya can't read them: that is no
+     * request in a chat of Maya's (inChat), while for a session outside Maya the card asks. Returns NOT_A_CALL's line
+     * when refused, or null when the call may go to the card.
      */
-    static String callRefusal(String task) {
-        if (task == null || task.trim().isEmpty()) return null;
+    static String callRefusal(String task, boolean inChat) {
+        if (task == null || task.trim().isEmpty()) return inChat ? NOT_A_CALL : null;
         return asksCall(task) ? null : NOT_A_CALL;
     }
 
-    /** May a saved Always skip the card? For a call only when the task asks for a call to that very contact. */
-    static boolean alwaysCounts(Channel ch, String task, String contact) {
-        if (ch != Channel.CALL) return true;
-        return task != null && asksCall(task) && namesContact(task, contact);
+    /** May a saved Always skip the card? Never for a text or a call. */
+    static boolean alwaysCounts(Channel ch) {
+        return ch != Channel.SMS && ch != Channel.CALL;
     }
 
     // ------------------------------------------------------------------ who it goes to
@@ -459,13 +453,6 @@ final class SendRules {
         return d.length() >= 7 && d.length() <= 15 ? d : null;
     }
 
-    /** Two numbers are the same when one ends with the other's last 10 digits (a country code or a 0 in front). */
-    static boolean sameNumber(String a, String b) {
-        if (a == null || b == null) return false;
-        String x = a.length() > 10 ? a.substring(a.length() - 10) : a, y = b.length() > 10 ? b.substring(b.length() - 10) : b;
-        return x.equals(y);
-    }
-
     /** The key a rule is kept under: the number's last 10 digits, else the compared name. */
     static String key(String contact) {
         String d = digits(contact);
@@ -619,6 +606,11 @@ final class SendRules {
             o.add(NEVER);
         }
         return o;
+    }
+
+    /** As above; a text and a call are asked about every time, so they get no Always. */
+    static List<String> options(Channel ch, boolean vague) {
+        return vague || ch != Channel.SMS && ch != Channel.CALL ? options(vague) : java.util.Arrays.asList(THIS_TIME, DONT, NEVER);
     }
 
     /** The answer picked on the question card ("ANSWER: “Always”"), or null when typed, skipped or not answered. */

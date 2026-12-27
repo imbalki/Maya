@@ -341,7 +341,7 @@ final class Work {
 
     /** Its output so far, while it runs (Pi). */
     void soFar(String text) {
-        put("out", clip(text));
+        put("out", clip(DirectRules.logged(text)));
         version++;
     }
 

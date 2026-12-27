@@ -857,7 +857,8 @@ final class CodexLive {
         String cardId = b.pendingCardId();
         if (cardId == null) return false;
         List<String> options = b.pendingOptions();
-        VoiceAnswers.Result r = VoiceAnswers.decide(b.pendingAction(), options, words);
+        final MayaCards.Action kind = b.pendingAction();
+        VoiceAnswers.Result r = VoiceAnswers.decide(kind, options, words);
         if (r == VoiceAnswers.Result.TAP_REQUIRED) {
             log("voice tap required");
             tell(AGENT + VoiceAnswers.TAP_PLEASE);
@@ -896,7 +897,7 @@ final class CodexLive {
             String pick = VoiceAnswers.matchingOption(options, words);
             if (pick != null) {
                 log("voice picked a choice");
-                if (b.pickFromLive(cardId, pick)) tell(AGENT + "Got it: " + pick + ".");
+                if (b.pickFromLive(cardId, pick)) tell(AGENT + (VoiceAnswers.onlyOnCard(kind, false) ? "Got it." : "Got it: " + pick + ".")); // (a contact's number isn't said)
                 else tell(AGENT + "That card isn't waiting any more.");
             } else if (count >= 2) {
                 log("voice answered in words");
