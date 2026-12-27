@@ -4767,8 +4767,6 @@ final class ChatHub {
             case "confirm": {
                 // OpenCode reports a step only once it's done, so its approval step carries the answer (_answer)
                 String ans = in.optString("_answer", "");
-                if (ans.startsWith(ApprovalRules.CONFIRM_AUTO))
-                    return MayaApp.str(R.string.maya_tool_no_question_needed, said(full, in.optString("summary"), 80));
                 if (ans.startsWith("APPROVED")) return MayaApp.str(R.string.hub_tool_approved, said(full, in.optString("summary"), 80));
                 if (ans.startsWith("CHANGES")) {
                     int a = ans.indexOf('“'), b = ans.lastIndexOf('”');

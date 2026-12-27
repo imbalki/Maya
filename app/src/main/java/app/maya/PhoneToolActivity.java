@@ -24,9 +24,6 @@ public class PhoneToolActivity extends Activity {
 
     private static CompletableFuture<Object> pending;
     private boolean done;
-    /** The permission of a contact's text or call that this asks for: Maya never presses such a question itself. */
-    private String contactsJob;
-    private boolean leftForDialog;
     /** Android's permission question is up for this one: touches on it aren't the user taking the phone (AutoPause). */
     private boolean asking;
 
@@ -36,8 +33,7 @@ public class PhoneToolActivity extends Activity {
     }
 
     private static String contactPermission(String job) {
-        return CONTACTS_PERMISSION.equals(job) ? android.Manifest.permission.READ_CONTACTS
-                : SMS_PERMISSION.equals(job) ? android.Manifest.permission.SEND_SMS
+        return SMS_PERMISSION.equals(job) ? android.Manifest.permission.SEND_SMS
                 : CALL_PERMISSION.equals(job) ? android.Manifest.permission.CALL_PHONE : null;
     }
 
@@ -48,9 +44,6 @@ public class PhoneToolActivity extends Activity {
         Intent intent = new Intent(c, PhoneToolActivity.class).putExtra("job", job).putExtra("arg", arg)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         try {
-            if (contactPermission(job) != null) {
-                return ContactNames.runContactsWait(() -> c.startActivity(intent), f, timeoutSeconds, TimeUnit.SECONDS);
-            }
             c.startActivity(intent);
             return f.get(timeoutSeconds, TimeUnit.SECONDS);
         } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
@@ -64,7 +57,6 @@ public class PhoneToolActivity extends Activity {
         if (done) return;
         done = true;
         answered();
-        if (contactsJob != null) ContactNames.contactsDialogEnded();
         CompletableFuture<Object> f = pending;
         if (f != null) f.complete(result);
         finish();
@@ -75,8 +67,6 @@ public class PhoneToolActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         String job = getIntent().getStringExtra("job");
-        contactsJob = contactPermission(job);
-        if (contactsJob != null) ContactNames.contactsDialogCreated();
         asking = !CLIPBOARD.equals(job) && !PHOTO.equals(job);
         if (asking) AutoPause.permissionAsked();
         if (state != null) return; // recreated: the first one already started its job
@@ -105,8 +95,8 @@ public class PhoneToolActivity extends Activity {
             if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
                 android.widget.Toast.makeText(this, R.string.maya_contacts_while_using, android.widget.Toast.LENGTH_LONG).show();
             requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS}, REQ);
-        } else if (contactsJob != null) {
-            requestPermissions(new String[]{contactsJob}, REQ);
+        } else if (contactPermission(job) != null) {
+            requestPermissions(new String[]{contactPermission(job)}, REQ);
         } else if (!CLIPBOARD.equals(job)) {
             finish(null);
         }
@@ -144,26 +134,9 @@ public class PhoneToolActivity extends Activity {
     }
 
     @Override
-    protected void onPause() {
-        super.onPause();
-        if (contactsJob != null && !done) leftForDialog = true;
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (ContactNames.contactsDialogDismissedOnResume(contactsJob != null, leftForDialog, done)) {
-            boolean granted = checkSelfPermission(contactsJob)
-                    == PackageManager.PERMISSION_GRANTED;
-            finish(granted);
-        }
-    }
-
-    @Override
     protected void onDestroy() {
         super.onDestroy();
         answered();
-        if (contactsJob != null) ContactNames.contactsDialogEnded();
         if (!done && isFinishing()) {
             CompletableFuture<Object> f = pending;
             if (f != null) f.complete(null);

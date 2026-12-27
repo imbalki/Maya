@@ -1006,7 +1006,7 @@ final class Triggers implements ChatHub.Listener {
     /** See VoiceAnswers.onlyOnCard: for a notification rule's run, the app it replies in counts. */
     static boolean onlyOnCard(Context c, String chat, MayaCards.Action action) {
         Note n = note(chat);
-        return VoiceAnswers.onlyOnCard(action, n != null && DirectPhone.channel(c, n.pkg, action) == null);
+        return VoiceAnswers.onlyOnCard(action, n != null && !n.pkg.equals(android.provider.Telephony.Sms.getDefaultSmsPackage(c)));
     }
 
     /** As above; action: the card's kind, so Approve is offered only when the phone can require its own unlock. */

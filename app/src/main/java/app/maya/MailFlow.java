@@ -99,7 +99,7 @@ final class MailFlow {
 
     /** What follows open_app's answer (a line of its own), for a listed mail app; "" for others. */
     static String openedHint(String pkg) {
-        return SendRules.channelOf(pkg) == SendRules.Channel.MAIL ? "\n" + HINT : "";
+        return SendRules.mailApp(pkg) ? "\n" + HINT : "";
     }
 
     /** What follows a tap's answer when it pressed Compose in a listed mail app; "" else. */
@@ -122,7 +122,7 @@ final class MailFlow {
 
     /** A native control in a listed mail app whose whole label or exact id name is a Send. */
     static boolean mailSend(String pkg, List<String> labels, String viewId) {
-        if (SendRules.channelOf(pkg) != SendRules.Channel.MAIL) return false;
+        if (!SendRules.mailApp(pkg)) return false;
         if (labels != null) {
             for (String l : labels) {
                 if (l != null && SEND_LABEL.matcher(l.trim()).matches()) return true;
@@ -131,20 +131,5 @@ final class MailFlow {
         if (viewId == null) return false;
         String id = viewId.substring(viewId.lastIndexOf('/') + 1).trim().toLowerCase(Locale.ROOT);
         return SEND_IDS.contains(id);
-    }
-
-    // ------------------------------------------------------------------ Reply in a mail app
-
-    /** Whole labels that only open the reply editor: Reply or Reply all, never a mixed label. */
-    private static final Pattern REPLY_LABEL = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:reply(?:\\s+all)?)(?:\\s+button)?[^\\p{L}]*$");
-
-    /** True only when there is at least one label and EVERY label is Reply / Reply all. */
-    static boolean replyOnly(List<String> labels) {
-        if (labels == null || labels.isEmpty()) return false;
-        for (String l : labels) {
-            if (l == null || !REPLY_LABEL.matcher(l.trim()).matches()) return false;
-        }
-        return true;
     }
 }

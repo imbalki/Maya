@@ -285,7 +285,7 @@ final class PlainWords {
             case "ask":
                 return new Sentence(Say.ASKED_YOU, "");
             case "confirm":
-                if (r.startsWith(ApprovalRules.CONFIRM_AUTO) || l.startsWith("No question needed"))
+                if (l.startsWith("No question needed"))
                     return new Sentence(Say.NO_QUESTION, "");
                 if (l.startsWith("✓")) return new Sentence(Say.APPROVED, "");
                 if (l.startsWith("✗")) return new Sentence(Say.DENIED, "");

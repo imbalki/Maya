@@ -144,7 +144,7 @@ final class AutoPause {
      */
     static boolean onPermission(long at, long asked, long until, String front) {
         if (asked == 0 || at < asked) return false;
-        return until != 0 ? at <= until : front == null || ContactCard.permissionUi(front);
+        return until != 0 ? at <= until : front == null || Guard.decisionApp(front);
     }
 
     // ------------------------------------------------------------------ calls

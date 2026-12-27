@@ -11,18 +11,9 @@ final class MayaCards {
     }
 
     /**
-     * message, mail, call, delete, public post, command, payment, unseen, unclear, ordinary question.
-     * Null or an unrecognised value is treated as {@link Action#UNCLEAR} (ask). Paying and unseen never Approve.
+     * Null or an unrecognised value is treated as {@link Action#UNCLEAR}. A payment is approved with a finger only.
      */
-    enum Action { MESSAGE, MAIL, CALL, DELETE, PUBLIC_POST, COMMAND, PAYMENT, UNSEEN, UNCLEAR, QUESTION }
-
-    /** There is deliberately no silent YES here: a card always asks unless ApprovalRules already let it through. */
-    enum Decision { ASK, NO }
-
-    /** Unknown and unimplemented actions ask. */
-    static Decision approval(Action action) {
-        return Decision.ASK;
-    }
+    enum Action { MESSAGE, CALL, DELETE, COMMAND, PAYMENT, UNCLEAR, QUESTION }
 
     /** The next card shown on this thread (Tools, BrowserTools, phone commands). */
     static void next(Action action) {
@@ -63,42 +54,5 @@ final class MayaCards {
 
     static Action orUnclear(Action action) {
         return action == null ? Action.UNCLEAR : action;
-    }
-
-    static Action ofKept(SafetyMode.Kept kept) {
-        if (kept == SafetyMode.Kept.PAY) return Action.PAYMENT;
-        if (kept == SafetyMode.Kept.DELETE) return Action.DELETE;
-        if (kept == SafetyMode.Kept.PUBLIC_POST) return Action.PUBLIC_POST;
-        if (kept == SafetyMode.Kept.UNSEEN) return Action.UNSEEN;
-        return Action.UNCLEAR;
-    }
-
-    /** Always is only offered for a named contact's message, mail or call. */
-    static boolean allowsAlways(Action action) {
-        return action == Action.MESSAGE || action == Action.MAIL || action == Action.CALL;
-    }
-
-    static Action of(ApprovalRules.Kind kind, SendRules.Channel channel) {
-        if (kind == null) return Action.UNCLEAR;
-        switch (kind) {
-            case CALL:
-                return Action.CALL;
-            case SEND:
-                return channel == SendRules.Channel.MAIL ? Action.MAIL : Action.MESSAGE;
-            case PAY:
-                return Action.PAYMENT;
-            case DELETE:
-                return Action.DELETE;
-            case PUBLIC_POST:
-                return Action.PUBLIC_POST;
-            case COMMAND:
-                return Action.COMMAND;
-            case UNKNOWN:
-                return Action.UNCLEAR;
-            case OTHER:
-                return Action.QUESTION;
-            default:
-                return Action.UNCLEAR;
-        }
     }
 }

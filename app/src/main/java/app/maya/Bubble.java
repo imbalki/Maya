@@ -3235,7 +3235,7 @@ final class Bubble implements ChatHub.Listener {
     void askQuestion(String cardId, String question, java.util.List<String> options, String chat, boolean handsOn,
                      ConfirmCallback cb, String key, String from, MayaCards.Action action,
                      java.util.function.BooleanSupplier unless) {
-        boolean open = !handsOn || action == MayaCards.Action.PAYMENT || action == MayaCards.Action.UNSEEN;
+        boolean open = !handsOn;
         Card c = new Card(cardId, question, options, chat, cb, open, 0, action);
         c.unless = unless;
         showFrom(c, key, from);

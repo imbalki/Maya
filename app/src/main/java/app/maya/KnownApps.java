@@ -1,5 +1,8 @@
 package app.maya;
 
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
@@ -27,6 +30,35 @@ final class KnownApps {
         m.put("samsung messages", "com.samsung.android.messaging");
         m.put("samsung my files", "com.sec.android.app.myfiles");
         return Collections.unmodifiableMap(m);
+    }
+
+    /** What an everyday name stands for on any phone: "messages" is the phone's own app for texts, whatever it's called. */
+    enum Usual { SMS, PHONE, BROWSER, MAIL }
+
+    static Usual usual(String name) {
+        switch (name == null ? "" : name.trim().toLowerCase(Locale.ROOT)) {
+            case "messages": case "message": case "messaging": case "text messages": case "texts": case "sms": return Usual.SMS;
+            case "phone": case "dialer": case "dialler": case "calls": return Usual.PHONE;
+            case "browser": case "web browser": case "internet": return Usual.BROWSER;
+            case "mail": case "email": case "e-mail": return Usual.MAIL;
+            default: return null;
+        }
+    }
+
+    /** The phone's own choice of app for that everyday name, or null when the name isn't one or nothing is set. */
+    static String usual(Context c, String name) {
+        Usual u = usual(name);
+        if (u == null) return null;
+        try {
+            if (u == Usual.SMS) return android.provider.Telephony.Sms.getDefaultSmsPackage(c);
+            if (u == Usual.PHONE) return c.getSystemService(android.telecom.TelecomManager.class).getDefaultDialerPackage();
+            Intent i = u == Usual.MAIL ? new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+                    : new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/")).addCategory(Intent.CATEGORY_BROWSABLE);
+            android.content.pm.ResolveInfo r = c.getPackageManager().resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            return r == null || r.activityInfo == null ? null : r.activityInfo.packageName; // ("android": the phone asks each time)
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** The package of that name, or null. */
