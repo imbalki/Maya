@@ -59,10 +59,19 @@ final class Settle {
         return changed && t - from >= (open ? OPEN_MS : busy ? BUSY_MS : STEP_MS) ? Verdict.GIVE_UP : Verdict.WAIT;
     }
 
-    /** Does this element say that something is still loading? A spinner, a browser's loading bar, an empty web page. */
-    static boolean busy(String cls, boolean measured, String viewId, int children) {
+    static final String WEB = "android.webkit.WebView";
+
+    /**
+     * A web page with nothing on it to read yet. share: how much of the screen it takes (a small one is an ad, whose
+     * picture may well say nothing); readable: something in it has words or can be pressed.
+     */
+    static boolean emptyPage(String cls, double share, boolean readable) {
+        return WEB.equals(cls) && !readable && share >= 0.3;
+    }
+
+    /** Does this element say that something is still loading? A spinner, a browser's loading bar. */
+    static boolean busy(String cls, boolean measured, String viewId) {
         String c = cls == null ? "" : cls;
-        if (c.equals("android.webkit.WebView")) return children == 0;
         if (!c.endsWith("ProgressBar")) return false;
         String id = viewId == null ? "" : viewId.substring(viewId.lastIndexOf('/') + 1).toLowerCase(java.util.Locale.ROOT);
         return !measured || id.matches("(?:.*_)?(?:load|loading|page|toolbar|url|web)_?progress.*");

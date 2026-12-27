@@ -1513,13 +1513,15 @@ final class Tools {
         List<AccessibilityWindowInfo> l = svc.getWindowsOnAllDisplays().get(d);
         if (l == null) return true;
         for (AccessibilityWindowInfo w : l) {
-            AccessibilityNodeInfo r = w.getRoot();
+            AccessibilityNodeInfo r = FreshTree.root(w);
             if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && r != null && r.getPackageName() != null) return false;
         }
         return true;
     }
 
+    /** Every look at the screen starts here. */
     private List<AccessibilityWindowInfo> windows() {
+        FreshTree.look(svc);
         int d = display();
         if (d == Display.DEFAULT_DISPLAY) {
             HandBack.look();
@@ -1625,13 +1627,19 @@ final class Tools {
      * app or a link was just opened; appear: how long the action has to show anything at all.
      */
     private void settle(String before, boolean open, long appear) throws InterruptedException {
+        settle(before, open, appear, false);
+    }
+
+    /** page: a web address was opened, so in a browser there is a web page to come. */
+    private void settle(String before, boolean open, long appear, boolean page) throws InterruptedException {
         long start = android.os.SystemClock.elapsedRealtime();
         Settle s = new Settle(before, open, appear);
         while (true) {
-            boolean[] seen = new boolean[3];
+            boolean[] seen = new boolean[4];
             String print = screenPrint(seen);
             long t = android.os.SystemClock.elapsedRealtime() - start;
             boolean blank = open && t < 3000 && print != null && !seen[2]; // (an app's opening picture)
+            blank |= page && !seen[1] && Guard.browser(svc, frontPkg()); // (only the browser's own bar so far)
             if (!open && svc.peekToast() != null) s.reacted();
             Settle.Verdict v = s.look(t, print, seen[0] || blank, seen[1]);
             if (v != Settle.Verdict.WAIT || stoppedNow() != null || !background() && svc.paused()) {
@@ -1673,6 +1681,7 @@ final class Tools {
             lastNodesTaken = HandBack.takeovers();
             List<AccessibilityWindowInfo> windows = windows();
             boolean keyboard = false, mayaShown = false;
+            emptyPage = false;
             String app = null; // the app in front, for its tips
             for (AccessibilityWindowInfo w : windows) {
                 if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
@@ -1680,7 +1689,7 @@ final class Tools {
                     keyboard = true;
                     continue;
                 }
-                AccessibilityNodeInfo root = w.getRoot();
+                AccessibilityNodeInfo root = FreshTree.root(w);
                 CharSequence title = w.getTitle();
                 mayaShown |= Guard.isMaya(root);
                 if (root == null) {
@@ -1709,6 +1718,7 @@ final class Tools {
             if (mayaShown) sb.append("\n(").append(svc.getString(R.string.maya_stay_open_screen_note)).append(")\n");
             if (keyboard) sb.append("\n(The on-screen keyboard is open.)\n");
             if (lastNodes.size() >= MAX_NODES) sb.append("\n(Truncated at ").append(MAX_NODES).append(" elements; scroll for more.)\n");
+            if (emptyPage && (!after || rested())) extra.append(FreshScreen.EMPTY_PAGE);
             String toast = svc.takeToast(TOAST_FRESH_MS);
             if (toast != null) extra.append("\n(A toast just showed: \"").append(clip(toast)).append("\")\n");
             extra.append(Tips.once(svc, McpServer.CALLER_CHAT.get(), app));
@@ -1722,12 +1732,16 @@ final class Tools {
         return after ? FreshScreen.part(body, last, extra.toString(), rested()) : head + body + extra;
     }
 
+    /** The screen being read has a web page with nothing on it yet; set while its nodes are walked. */
+    private boolean emptyPage;
+
     private void walk(AccessibilityNodeInfo n, StringBuilder sb, int depth) {
         if (n == null || lastNodes.size() >= MAX_NODES) return;
         if (!n.isVisibleToUser()) {
             n.recycle();
             return;
         }
+        FreshTree.page(n);
         CharSequence text = n.getText();
         CharSequence desc = n.getContentDescription();
         CharSequence error = n.getError(), tooltip = n.getTooltipText(), pane = n.getPaneTitle();
@@ -1773,9 +1787,14 @@ final class Tools {
             }
             sb.append('\n');
         }
-        int count = n.getChildCount();
+        int count = n.getChildCount(), had = lastNodes.size();
         for (int i = 0; i < count; i++) {
             walk(n.getChild(i), sb, interesting ? depth + 1 : depth);
+        }
+        if (Settle.WEB.contentEquals(String.valueOf(n.getClassName()))) {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            emptyPage |= Settle.emptyPage(Settle.WEB, share(r), lastNodes.size() > had || lastNodes.size() >= MAX_NODES);
         }
     }
 
@@ -1815,15 +1834,14 @@ final class Tools {
 
     private String coverName(AccessibilityWindowInfo w) {
         if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return KEYBOARD;
-        AccessibilityNodeInfo root = w.getRoot();
+        AccessibilityNodeInfo root = FreshTree.root(w);
         CharSequence title = w.getTitle();
         if (!empty(title)) return "\"" + clip(title) + "\"";
         return root != null && root.getPackageName() != null ? "a window of " + root.getPackageName() : "another window";
     }
 
     /** What lies over element n at x, y so that a tap there wouldn't reach it (the keyboard only when nothing else does), or null. */
-    private String coveredBy(AccessibilityNodeInfo n, int x, int y) {
-        List<AccessibilityWindowInfo> windows = windows();
+    private String coveredBy(List<AccessibilityWindowInfo> windows, AccessibilityNodeInfo n, int x, int y) {
         String keyboard = null;
         for (AccessibilityWindowInfo w : windows) {
             if (w.getId() != n.getWindowId()) continue;
@@ -1906,7 +1924,7 @@ final class Tools {
         List<String> out = new ArrayList<>();
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION && w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
-            AccessibilityNodeInfo root = w.getRoot();
+            AccessibilityNodeInfo root = FreshTree.root(w);
             if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
             texts(root, out);
         }
@@ -1916,6 +1934,7 @@ final class Tools {
     private void texts(AccessibilityNodeInfo n, List<String> out) {
         if (n == null || out.size() > 2000) return;
         if (!n.isVisibleToUser()) return;
+        FreshTree.page(n);
         CharSequence t = n.getText(), d = n.getContentDescription();
         if (!empty(t)) out.add(t.toString().trim());
         else if (!empty(d)) out.add(d.toString().trim());
@@ -1929,7 +1948,7 @@ final class Tools {
         AccessibilityNodeInfo[] best = new AccessibilityNodeInfo[2]; // exact, contains
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION && w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
-            AccessibilityNodeInfo root = w.getRoot();
+            AccessibilityNodeInfo root = FreshTree.root(w);
             if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
             findIn(root, want, best);
             if (best[0] != null) return best[0];
@@ -1939,6 +1958,7 @@ final class Tools {
 
     private void findIn(AccessibilityNodeInfo n, String want, AccessibilityNodeInfo[] best) {
         if (n == null || best[0] != null || !n.isVisibleToUser()) return;
+        FreshTree.page(n);
         for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription(),
                 n.isEditable() ? n.getHintText() : null}) {
             if (empty(c)) continue;
@@ -2487,7 +2507,7 @@ final class Tools {
         if (want.isEmpty()) return out;
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION && w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
-            AccessibilityNodeInfo root = w.getRoot();
+            AccessibilityNodeInfo root = FreshTree.root(w);
             if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
             allIn(root, want, part, out, 0);
         }
@@ -2504,6 +2524,7 @@ final class Tools {
 
     private void allIn(AccessibilityNodeInfo n, String want, boolean part, List<AccessibilityNodeInfo> out, int depth) {
         if (n == null || depth > 80 || out.size() > 50 || !n.isVisibleToUser()) return;
+        FreshTree.page(n);
         for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription(), n.isEditable() ? n.getHintText() : null}) {
             if (empty(c)) continue;
             String v = c.toString().trim().toLowerCase(Locale.ROOT);
@@ -2518,7 +2539,7 @@ final class Tools {
     private List<AccessibilityNodeInfo> byId(String id) {
         List<AccessibilityNodeInfo> out = new ArrayList<>();
         for (AccessibilityWindowInfo w : windows()) {
-            AccessibilityNodeInfo root = w.getRoot();
+            AccessibilityNodeInfo root = FreshTree.root(w);
             if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
             for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByViewId(id)) if (n.isVisibleToUser()) out.add(n);
         }
@@ -3119,13 +3140,13 @@ final class Tools {
             a.own = clickableAncestor(n, longPress);
             return a;
         }
-        a.window = coveredBy(n, a.x, a.y);
+        List<AccessibilityWindowInfo> windows = windows();
+        a.window = coveredBy(windows, n, a.x, a.y);
         if (KEYBOARD.equals(a.window) && (a.own = own(n, longPress)) != null) {
             a.keyboard = true;
             a.window = null;
         }
         if (a.window != null || a.keyboard) return a;
-        List<AccessibilityWindowInfo> windows = windows();
         a.hit = Guard.nodeAt(windows, a.x, a.y);
         a.own = own(n, longPress);
         AccessibilityNodeInfo control = null, mine = a.own != null ? a.own : n;
@@ -3139,7 +3160,7 @@ final class Tools {
         // a web page puts a bar over its text wherever that stands in the page, so the order says nothing there
         if (control == null && inWeb(n)) {
             for (AccessibilityWindowInfo w : windows) {
-                if (w.getId() == n.getWindowId()) control = overInPage(w.getRoot(), n, mine, a.x, a.y, new int[]{2000});
+                if (w.getId() == n.getWindowId()) control = overInPage(FreshTree.root(w), n, mine, a.x, a.y, new int[]{2000});
             }
         }
         if (control != null && a.own == null && sameCard(n, control, r)) { // a link laid over the card this text is on
@@ -3253,10 +3274,10 @@ final class Tools {
      * hides its content). Leaves out the bubble (an overlay) and the system bars, whose clock and network speed always move.
      */
     private String screenPrint() {
-        return screenPrint(new boolean[3]);
+        return screenPrint(new boolean[4]);
     }
 
-    /** As above; seen: is something still loading, is there a web page, is there any text (see settle). */
+    /** As above; seen: is something still loading, is there a web page, is there any text, anything at all to read or press (see settle). */
     private String screenPrint(boolean[] seen) {
         DisplayMetrics dm = svc.getResources().getDisplayMetrics();
         StringBuilder b = new StringBuilder();
@@ -3270,7 +3291,7 @@ final class Tools {
             if (type != AccessibilityWindowInfo.TYPE_APPLICATION && type != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
             w.getBoundsInScreen(r);
             if (type == AccessibilityWindowInfo.TYPE_SYSTEM && (r.height() < dm.heightPixels / 5 || r.width() < dm.widthPixels / 5)) continue;
-            AccessibilityNodeInfo root = w.getRoot();
+            AccessibilityNodeInfo root = FreshTree.root(w);
             if (root == null) {
                 if (type == AccessibilityWindowInfo.TYPE_APPLICATION) return null;
                 continue;
@@ -3281,18 +3302,31 @@ final class Tools {
         return b.length() == 0 ? null : b.toString();
     }
 
+    /** How much of the screen this place takes, 0 to 1. */
+    private double share(Rect r) {
+        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        return (double) Math.max(0, r.width()) * Math.max(0, r.height()) / Math.max(1.0, (double) dm.widthPixels * dm.heightPixels);
+    }
+
     private void print(AccessibilityNodeInfo n, StringBuilder b, Rect r, boolean[] seen) {
         if (n == null || b.length() > 200_000 || !n.isVisibleToUser()) return;
+        FreshTree.page(n);
         n.getBoundsInScreen(r);
         String cls = String.valueOf(n.getClassName());
-        seen[0] |= Settle.busy(cls, n.getRangeInfo() != null, n.getViewIdResourceName(), n.getChildCount());
-        seen[1] |= "android.webkit.WebView".equals(cls);
+        seen[0] |= Settle.busy(cls, n.getRangeInfo() != null, n.getViewIdResourceName());
+        boolean web = Settle.WEB.equals(cls), had = seen[3];
+        double share = web ? share(r) : 0;
+        seen[1] |= web;
         seen[2] |= !empty(n.getText()) || !empty(n.getContentDescription());
         b.append(r.left).append(',').append(r.top).append(',').append(r.right).append(',').append(r.bottom)
                 .append(n.isChecked() ? " c" : "").append(n.isSelected() ? " s" : "").append(n.isFocused() ? " f" : "")
                 .append(n.isEnabled() ? "" : " d").append(' ')
                 .append(n.getText()).append('|').append(n.getContentDescription()).append('|').append(n.getStateDescription()).append('\n');
+        if (web) seen[3] = false; // (its own name is the page's title, there before the page is)
+        else seen[3] |= n.isClickable() || n.isEditable() || !empty(n.getText()) || !empty(n.getContentDescription());
         for (int i = 0; i < n.getChildCount(); i++) print(n.getChild(i), b, r, seen);
+        seen[0] |= Settle.emptyPage(cls, share, seen[3]);
+        seen[3] |= had;
     }
 
     /** Send in a mail app is the user's own tap (see MailFlow). */
@@ -3620,7 +3654,7 @@ final class Tools {
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
                     || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
-            AccessibilityNodeInfo root = w.getRoot();
+            AccessibilityNodeInfo root = FreshTree.root(w);
             if (root == null) continue;
             AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
             if (f != null && f.isEditable()) return f;
@@ -3979,7 +4013,7 @@ final class Tools {
         // on the user's real screen, where installers always open (Background.startOnUserScreen)
         HandBack.look();
         for (AccessibilityWindowInfo w : svc.getWindows()) {
-            AccessibilityNodeInfo r = w.getRoot();
+            AccessibilityNodeInfo r = FreshTree.root(w);
             // an app window in front that can't be read: the installer was one (its update screen for Maya itself
             // hid its content), and wait_for_install gave up on it after 12 s while the user was about to tap Update
             if (unreadable && (r == null || r.getPackageName() == null) && w.isActive()
@@ -4271,7 +4305,7 @@ final class Tools {
             } catch (java.io.IOException e) {
                 return "Could not open " + label + " in the background: " + e.getMessage();
             }
-            settle(before, true, Settle.APPEAR_MS);
+            settle(before, true, Settle.APPEAR_MS, true);
             return "Opened " + label + " on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
@@ -4284,7 +4318,7 @@ final class Tools {
             return mail ? "Could not open a new mail." : "Could not open " + url + ".";
         }
         if (mail) Thread.sleep(1500); // (a mail's screen is the user's: not looked at)
-        else settle(before, true, Settle.APPEAR_MS);
+        else settle(before, true, Settle.APPEAR_MS, true);
         if (mail) return MAIL_OPENED;
         return "Opened " + url + ". Call read_screen to see it.";
     }

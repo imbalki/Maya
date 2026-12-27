@@ -859,7 +859,7 @@ final class Guard {
             if (top == null || w.getLayer() > top.getLayer()) top = w;
         }
         if (top == null) return null;
-        AccessibilityNodeInfo n = top.getRoot();
+        AccessibilityNodeInfo n = FreshTree.root(top);
         if (n == null) return null;
         for (int depth = 0; depth < 60; depth++) {
             AccessibilityNodeInfo next = null;

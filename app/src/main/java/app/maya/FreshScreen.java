@@ -40,6 +40,9 @@ final class FreshScreen {
         return !Tools.MAIL_OPENED.equals(said); // (the person's own draft: Maya's part is done)
     }
 
+    /** Under a screen whose web page has nothing on it yet: never passed off as finished. */
+    static final String EMPTY_PAGE = "\n(The web page is still loading: nothing on it can be read yet. Use wait_for with a text you expect.)\n";
+
     /** The answer without its "call read_screen": the screen comes with it. */
     static String trim(String said) {
         return said.replaceAll(" ?Call read_screen (?:to (?:see (?:the result|the new content|it)|act on it)|before going on)\\.", "")

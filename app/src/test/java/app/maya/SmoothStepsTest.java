@@ -55,12 +55,27 @@ public class SmoothStepsTest {
 
     @Test
     public void spinnersAndEmptyPagesAreBusy() {
-        assertTrue(Settle.busy("android.widget.ProgressBar", false, null, 0));
-        assertTrue(Settle.busy("android.widget.ProgressBar", true, "com.example.browser:id/toolbar_progress_bar", 0));
-        assertFalse("how much of a film was seen", Settle.busy("android.widget.ProgressBar", true, "com.example.films:id/watched", 0));
-        assertTrue(Settle.busy("android.webkit.WebView", false, null, 0));
-        assertFalse(Settle.busy("android.webkit.WebView", false, null, 3));
-        assertFalse(Settle.busy("android.widget.TextView", false, null, 0));
+        assertTrue(Settle.busy("android.widget.ProgressBar", false, null));
+        assertTrue(Settle.busy("android.widget.ProgressBar", true, "com.example.browser:id/toolbar_progress_bar"));
+        assertFalse("how much of a film was seen", Settle.busy("android.widget.ProgressBar", true, "com.example.films:id/watched"));
+        assertTrue(Settle.emptyPage(Settle.WEB, 0.8, false));
+        assertFalse(Settle.emptyPage(Settle.WEB, 0.8, true));
+        assertFalse("an ad", Settle.emptyPage(Settle.WEB, 0.1, false));
+        assertFalse(Settle.emptyPage("android.widget.TextView", 0.8, false));
+        assertTrue(FreshScreen.EMPTY_PAGE.contains("still loading"));
+        assertFalse(Settle.busy("android.widget.TextView", false, null));
+    }
+
+    @Test
+    public void everyLookReadsPastWhatAndroidKept() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String windows = tools.substring(tools.indexOf("private List<AccessibilityWindowInfo> windows()"));
+        assertTrue(windows.indexOf("FreshTree.look(svc)") > 0 && windows.indexOf("FreshTree.look(svc)") < windows.indexOf("svc.getWindows()"));
+        assertFalse("before Android 13 a kept root has to be read again", tools.contains(".getRoot()"));
+        assertTrue(TestFiles.read("src/main/java/app/maya/FreshTree.java").contains("svc.clearCache()"));
+        assertFalse("not by waking the service at every change", TestFiles.read("src/main/res/xml/" + new java.io.File(
+                new java.io.File("src/main/res/xml").exists() ? "src/main/res/xml" : "app/src/main/res/xml").list((d, n) -> n.contains("access"))[0])
+                .contains("typeWindowContentChanged"));
     }
 
     // ------------------------------------------------------------ the screen in the answer
