@@ -379,6 +379,23 @@ public class ApprovalRulesTest {
     }
 
     @Test
+    public void addCcBccExactLabelInMailNeedsNoCardButIdPartsDoNotSilence() {
+        for (String label : Arrays.asList("Add Cc", "Add Bcc", "Add Cc/Bcc", "Add CC / BCC")) {
+            assertEquals("silent: " + label, ApprovalRules.Kind.OTHER,
+                    ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                            Arrays.asList(label), "com.google.android.gm:id/action_x", false, false, true, false));
+        }
+        // No rules by id parts: an unlabeled id is still unclear.
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                        Arrays.asList(), "com.google.android.gm:id/add_cc", false, false, true, false));
+        // Other words are not "Add Cc/Bcc".
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                        Arrays.asList("Continue"), "com.google.android.gm:id/add_cc", false, false, true, false));
+    }
+
+    @Test
     public void enterInMoneyAppSearchIsSilentWhilePaymentFieldStillAsks() {
         // Bad case (was): Enter in PhonePe search asked because moneyApp+enter was UNKNOWN
         assertEquals(ApprovalRules.Kind.OTHER,

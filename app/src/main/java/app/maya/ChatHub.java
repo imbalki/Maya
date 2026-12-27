@@ -4754,7 +4754,11 @@ final class ChatHub {
             }
             case "open_app": return MayaApp.str(R.string.hub_tool_open_app, in.optString("app"));
             case "list_apps": return MayaApp.str(R.string.hub_tool_list_apps);
-            case "open_url": return MayaApp.str(R.string.hub_tool_open_url, said(full, in.optString("url"), 40));
+            case "open_url": {
+                String url = in.optString("url");
+                String mail = MailFlow.stepLabel(url);
+                return mail != null ? mail : MayaApp.str(R.string.hub_tool_open_url, said(full, url, 40));
+            }
             case "phone_shell": return MayaApp.str(R.string.hub_tool_phone_shell, said(full, in.optString("command"), 60));
             case "wait":
             case "ToolSearch":

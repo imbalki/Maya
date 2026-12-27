@@ -217,9 +217,9 @@ final class SendRules {
         return asksCall(task) ? null : NOT_A_CALL;
     }
 
-    /** May a saved Always skip the card? Never for a text or a call. */
+    /** May a saved Always skip the card? Never for a text, a call or a mail (Maya never presses Send in a mail app). */
     static boolean alwaysCounts(Channel ch) {
-        return ch != Channel.SMS && ch != Channel.CALL;
+        return ch != Channel.SMS && ch != Channel.CALL && ch != Channel.MAIL;
     }
 
     // ------------------------------------------------------------------ who it goes to

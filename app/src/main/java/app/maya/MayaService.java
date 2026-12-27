@@ -281,15 +281,41 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
         android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();
         CharSequence pkg = root == null ? null : root.getPackageName();
-        // Maya's own windows don't count (the text cursor's handle over the bubble is one)
-        if (pkg == null || pkg.toString().equals(getPackageName())) return;
+        if (pkg == null) return;
         String front = pkg.toString();
+        // Maya's own screen is not the app the person was sent to: what they pointed at is no longer in front.
+        // (An own overlay over another active app, such as a text cursor's handle, does not count.)
+        if (front.equals(getPackageName())) {
+            String other = activeOtherApp();
+            if (other == null) {
+                marks.clear("LEFT: the user switched to another app before doing it.");
+                frontApp = front;
+                return;
+            }
+            front = other;
+        }
         // Recents may belong to another launcher than Home (e.g. the phone's own while Nova handles Home)
         if (!front.equals(frontApp) && isLauncher(front)) bubble.onLauncherShown();
         if (!front.equals(frontApp)) { // what they pointed at was in the app that's gone
             marks.clear("LEFT: the user switched to another app before doing it.");
         }
         frontApp = front;
+    }
+
+    /** Package of the active application window when it is not Maya itself, else null. */
+    private String activeOtherApp() {
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION || !w.isActive()) continue;
+                android.view.accessibility.AccessibilityNodeInfo r = w.getRoot();
+                CharSequence p = r == null ? null : r.getPackageName();
+                if (p == null) continue;
+                String s = p.toString();
+                if (!s.equals(getPackageName())) return s;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private String toast;
