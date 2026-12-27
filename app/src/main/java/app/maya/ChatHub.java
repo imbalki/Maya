@@ -194,6 +194,7 @@ final class ChatHub {
 
     /** After a cut-off run or STOP_AFTER_ACTION: the agent checks what's done and goes on. */
     String resume(Sessions.Session ses) {
+        if (ses == null || busy(ses)) return null; // (a double tap never sends a second time)
         if (ses.pendingFreeCheckFailed && ses.hasPendingFreeCheck()) {
             return retryPendingFreeCheck(ses);
         }
@@ -204,11 +205,22 @@ final class ChatHub {
         FreeModels.ContinuationRecord sessionCont = ses.hasPendingContinuation()
                 ? new FreeModels.ContinuationRecord(ses.pendingContModel, ses.pendingContDone, ses.pendingContPrompt)
                 : null;
+        boolean useTroubleRetry = false;
+        if (sessionCont == null && ses.hasRetryAfterModel()) {
+            sessionCont = new FreeModels.ContinuationRecord(
+                    ses.retryAfterModel, ses.retryAfterDone, ses.retryAfterPrompt);
+            useTroubleRetry = true;
+        }
         FreeModels.ContinuePlan plan = FreeModels.ContinuePlan.build(sessionCont, Lite.on(ses), ses.liteAsk);
         sendingContinuation = plan.continuation;
         try {
-            return sendWithKind(FreeModels.SendGate.SenderKind.CONTINUE, ses,
+            String err = sendWithKind(FreeModels.SendGate.SenderKind.CONTINUE, ses,
                     app.getString(R.string.hub_resume_message), null, plan.prompt, false, false);
+            if (err == null && useTroubleRetry) {
+                ses.clearRetryAfterModel();
+                sessions.save(ses);
+            }
+            return err;
         } finally {
             userSend = was;
             resuming = false;
@@ -3519,7 +3531,9 @@ final class ChatHub {
                 return false;
             case OFFER_LATER_OR_ACCOUNT:
                 if (d.kind == FreeModels.FailureKind.USED_UP) {
-                    addFreeLimitCard(ses, freeLimitText(d.resetAt, System.currentTimeMillis()));
+                    rememberTroubleRetry(ses, state.model, state);
+                    FreeModels.clearChat(ses.id);
+                    addModelTroubleNote(ses, app.getString(R.string.maya_model_free_limit));
                 } else {
                     add(ses, Bubble.Kind.NOTE, d.message);
                 }
@@ -3555,6 +3569,19 @@ final class ChatHub {
                 return true;
             }
             default:
+                if (d.kind == FreeModels.FailureKind.USED_UP && "opencode".equals(ses.backend)) {
+                    long now = System.currentTimeMillis();
+                    if (FreeModels.isOpenCodeFreeLimitFailure(state.model, errs.toString(),
+                            FreeModels.liveEntries(app), now)) {
+                        rememberTroubleRetry(ses, state.model, state);
+                        if (!d.markLimited) {
+                            Limits.Limit lim = Limits.of("opencode", errs.toString(), now);
+                            FreeModels.markLimited(state.model, lim != null && lim.timed ? lim.until : 0L, now);
+                        }
+                        FreeModels.clearChat(ses.id);
+                        addModelTroubleNote(ses, app.getString(R.string.maya_model_free_limit));
+                    }
+                }
                 return false;
         }
     }
@@ -4115,15 +4142,25 @@ final class ChatHub {
         }
         if (isFreeOpenRouterModel(ses) && OpenRouterModels.isProviderOrTimeoutError(text)) {
             // quick plain message with Try again / Choose another model; never auto-switch to a paid model
-            int n = ses.messages.size();
-            add(ses, Bubble.Kind.NOTE, app.getString(R.string.maya_model_provider_failed));
-            if (ses.messages.size() <= n) return;
-            Sessions.Msg card = ses.messages.get(ses.messages.size() - 1);
-            if (card.kind == Bubble.Kind.NOTE) {
-                card.modelTrouble = true;
-                sessions.save(ses);
-            }
+            FreeModels.RunState state = FreeModels.runState(ses.id);
+            String failedModel = state != null && !state.model.isEmpty() ? state.model : Models.effective(ses);
+            rememberTroubleRetry(ses, failedModel, state);
+            addModelTroubleNote(ses, app.getString(R.string.maya_model_provider_failed));
             return;
+        }
+        if ("opencode".equals(ses.backend) && !ses.autoRun) {
+            FreeModels.RunState state = FreeModels.runState(ses.id);
+            String failedModel = state != null && !state.model.isEmpty() ? state.model : Models.effective(ses);
+            long now = System.currentTimeMillis();
+            if (FreeModels.isOpenCodeFreeLimitFailure(failedModel, text, FreeModels.liveEntries(app), now)) {
+                // plain card with Try again / Choose another model / Add a provider; never auto-switch to a paid model
+                rememberTroubleRetry(ses, failedModel, state);
+                Limits.Limit lim = Limits.of("opencode", text, now);
+                FreeModels.markLimited(failedModel, lim != null && lim.timed ? lim.until : 0L, now);
+                FreeModels.clearChat(ses.id); // handled here: no raw error and no silent switch
+                addModelTroubleNote(ses, app.getString(R.string.maya_model_free_limit));
+                return;
+            }
         }
         int n = ses.messages.size();
         add(ses, Bubble.Kind.ERROR, text);
@@ -4362,6 +4399,38 @@ final class ChatHub {
             s.seenSoon.remove(x);
             x.on(w);
             return;
+        }
+    }
+
+    /** Keeps the task the person gave (and what was done) so Try again or a new model sends it once. */
+    private void rememberTroubleRetry(Sessions.Session ses, String failedModel, FreeModels.RunState state) {
+        String prompt = state != null && state.prompt != null && !state.prompt.trim().isEmpty()
+                ? state.prompt : lastUserPrompt(ses);
+        String done = state != null && FreeModels.hadAction(ses.id) ? FreeModels.actionSummary(ses.id) : "";
+        if (!prompt.isEmpty() || !done.isEmpty()) ses.setRetryAfterModel(failedModel, done, prompt);
+        else ses.clearRetryAfterModel();
+    }
+
+    /** The person's last message in this chat, for a retry when the failed run has no saved prompt. */
+    private static String lastUserPrompt(Sessions.Session ses) {
+        for (int i = ses.messages.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = ses.messages.get(i);
+            if (m.kind == Bubble.Kind.USER && m.text != null && !m.text.trim().isEmpty()) return m.text.trim();
+        }
+        return "";
+    }
+
+    /** A plain model-trouble card note (Try again / Choose another model / Add a provider), saved. */
+    private void addModelTroubleNote(Sessions.Session ses, String text) {
+        Sessions.Msg last = ses.messages.isEmpty() ? null : ses.messages.get(ses.messages.size() - 1);
+        if (last != null && last.kind == Bubble.Kind.NOTE && last.modelTrouble && text.equals(last.text)) return;
+        int n = ses.messages.size();
+        add(ses, Bubble.Kind.NOTE, text);
+        if (ses.messages.size() <= n) return;
+        Sessions.Msg card = ses.messages.get(ses.messages.size() - 1);
+        if (card.kind == Bubble.Kind.NOTE) {
+            card.modelTrouble = true;
+            sessions.save(ses);
         }
     }
 

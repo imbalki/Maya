@@ -1340,13 +1340,11 @@ final class Bubble implements ChatHub.Listener {
         // guide tell the user to tap the bubble. During live voice it hides only while the live chat's own screen is in
         // front (that screen has End); on any other Maya screen it stays, as the way to end the call.
         liveUp = CodexLive.on();
-        Sessions.Session liveSes = liveUp ? CodexLive.session() : null;
-        boolean liveOnOwnScreen = liveUp && hub != null && liveSes != null && hub.onScreen(liveSes);
-        boolean inMaya = Screen.anyOpen() && Prefs.bubbleHideInApp(svc) && Prefs.hadReply(svc) && !noteListening
-                && (!liveUp || liveOnOwnScreen);
-        // a chat's card while Maya lists it (the chat list's Waiting rows, or its own chat's inline card): it's there,
-        // so no bubble over it (issue #73). A card from outside Maya has no chat to show it in: the bubble does
-        boolean cardListed = pendingConfirm != null && cardChat != null && inMaya && (MainActivity.shown || hub.onScreen(cardChat));
+        boolean inMaya = hidingInMaya();
+        // a chat's card while Maya itself lists or shows it (the Chats list's Waiting rows, its own chat's inline card,
+        // Settings' waiting bar, Activity's waiting rows, or the task screen's own waiting banner): it's there, so no
+        // bubble over it (issue #73). A card from outside Maya has no chat to show it in: the bubble does
+        boolean cardListed = pendingConfirm != null && inMaya && waitingVisibleOnTop(cardChat);
         // (the assistant asked on the lock screen: it stays up there till that listening is done, issue #160)
         boolean show = talkLocked || (!locked && (((Prefs.bubbleEnabled(svc) || controlling) && !inMaya) || expanded
                 || (pendingConfirm != null && !cardListed)
@@ -1365,6 +1363,26 @@ final class Bubble implements ChatHub.Listener {
     private boolean locked, controlling;
     /** Dragged onto ✕ while paused: it stays hidden until this pause ends (see applyEnabled). */
     private boolean hiddenInPause;
+
+    /** True when Maya's own full screen in front keeps the bubble out of the way (unless something needs the user). */
+    private boolean hidingInMaya() {
+        boolean liveNow = CodexLive.on();
+        Sessions.Session liveSes = liveNow ? CodexLive.session() : null;
+        boolean liveOnOwnScreen = liveNow && hub != null && liveSes != null && hub.onScreen(liveSes);
+        return Screen.anyOpen() && Prefs.bubbleHideInApp(svc) && Prefs.hadReply(svc) && !noteListening
+                && (!liveNow || liveOnOwnScreen);
+    }
+
+    /** True when the Maya screen in front itself lists or shows the waiting card, so no bubble is needed over it. */
+    private boolean waitingVisibleOnTop(Sessions.Session chat) {
+        boolean mainShown = MainActivity.shown;
+        boolean chatOnScreen = hub != null && hub.onScreen(chat);
+        android.app.Activity top = Screen.current();
+        boolean setupShown = top instanceof SetupActivity;
+        boolean activityShows = top instanceof MayaActivityActivity && ((MayaActivityActivity) top).showsWaiting();
+        boolean taskShows = top instanceof MayaTaskActivity && ((MayaTaskActivity) top).showsWaitingFor(chat);
+        return WaitingScreens.listedInFront(mainShown, chatOnScreen, setupShown, activityShows, taskShows);
+    }
 
     /** An agent is operating the phone: show the bubble (even if hidden) in its "in control" state. */
     void setControlling(boolean on) {
@@ -3307,8 +3325,8 @@ final class Bubble implements ChatHub.Listener {
         vibrate(60);
         if (!open) collapse(); // the screen stays free for the step; the pill asks
         // in the chat's own screen the card shows there, with the same buttons: no panel popping up over it (#41)
-        else if (!hub.onScreen(cardChat) && !(MainActivity.shown && cardChat != null && Prefs.bubbleHideInApp(svc)
-                && Prefs.hadReply(svc))) expand(); // (the chat list shows it too: issue #73)
+        // and not over a Maya screen that itself shows the waiting card (Chats list, Activity, task banner, Settings)
+        else if (!hub.onScreen(cardChat) && !(hidingInMaya() && waitingVisibleOnTop(cardChat))) expand();
         // on the lock screen the card waits out of sight (a notification says so): approving needs the phone unlocked
         applyEnabled();
         if (card.countdown > 0) startCountdown(card.countdown);
@@ -4648,6 +4666,7 @@ final class Bubble implements ChatHub.Listener {
                         if (chat == null) return;
                         svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", chat.id)
                                 .putExtra("choose_model", true)
+                                .putExtra("retry_task", true)
                                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                         | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                         | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));

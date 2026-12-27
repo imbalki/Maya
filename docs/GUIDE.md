@@ -218,7 +218,7 @@ Turn on **Settings → Background and automation → Background browser**: the f
 | **Hold the bubble** | Its actions fan out: **Stop task**, **Pause**/**Resume**, **Add instruction** (by voice), **Stop voice**, **Talk**, **Open chat**, **Hide**. Slide onto one and let go, or let go and tap |
 | Drag the bubble | Move it; it snaps to the nearest edge |
 | Drag it onto the ✕ | Hide it. A notification brings it back. It never shows on the lock screen. |
-| Open Maya itself | Once Maya has answered you for the first time, the bubble keeps out of the way while one of Maya's own screens is open, and is back in its place when you leave. An approval card or a question still brings it up there, and it stays while it listens, while its panel is open and while a task is paused. Settings → Bubble and chat → **Hide while Maya is open** turns this off |
+| Open Maya itself | Once Maya has answered you for the first time, the bubble keeps out of the way while one of Maya's own screens is open, and is back in its place when you leave. A waiting question or approval shows on the Chats list, Activity, its own task screen and at the top of Settings (including Agents and models) without the bubble; on Maya's other screens the bubble still brings it up. It stays while it listens, while its panel is open and while a task is paused. Settings → Bubble and chat → **Hide while Maya is open** turns this off |
 | Back | Close the keyboard, then collapse the panel |
 | **Chats** / tap the title | Switch chats, start a new one, or delete one |
 | Long-press a message | Copy it |

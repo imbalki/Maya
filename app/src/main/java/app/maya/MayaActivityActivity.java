@@ -110,6 +110,11 @@ public class MayaActivityActivity extends Activity {
         return false;
     }
 
+    /** This screen lists waiting cards and their count, so the bubble need not cover it. */
+    boolean showsWaiting() {
+        return !forceEmpty();
+    }
+
     // ------------------------------------------------------------------ UI
 
     private void buildUi() {

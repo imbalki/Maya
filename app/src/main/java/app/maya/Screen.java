@@ -47,6 +47,21 @@ abstract class Screen extends Activity {
         return open > 0;
     }
 
+    /** The Maya screen in front right now (most recently resumed), or null. Main thread. */
+    private static Activity front;
+
+    static Activity current() {
+        return front;
+    }
+
+    static void activityResumed(Activity a) {
+        if (a != null && COUNTED.containsKey(a)) front = a;
+    }
+
+    static void activityPaused(Activity a) {
+        if (front == a) front = null;
+    }
+
     /**
      * A Maya activity started (from MayaApp's activity lifecycle callbacks, so screens that don't extend Screen are
      * counted too). Only a screen that has the user's whole display counts: not Maya in half of a split screen or in
@@ -75,6 +90,7 @@ abstract class Screen extends Activity {
 
     private static void uncount(Activity a) {
         if (COUNTED.remove(a) == null) return;
+        if (front == a) front = null;
         // a moment later: a screen that rebuilds itself (a new theme) is gone for an instant, and the bubble would blink.
         // Going from one of Maya's screens to the next needs no wait: the next one starts before this one stops.
         if (--open <= 0) {

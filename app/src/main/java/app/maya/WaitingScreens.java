@@ -1,0 +1,17 @@
+package app.maya;
+
+/** Pure-Java rule for where a waiting bubble card is already shown on one of Maya's own screens. */
+final class WaitingScreens {
+    private WaitingScreens() {
+    }
+
+    /**
+     * True when the Maya screen in front itself lists or shows the waiting card, so the floating bubble stays out of
+     * the way: the Chats list, the card's own chat screen, Settings (with its waiting bar), Activity's waiting rows,
+     * or a task screen whose own waiting banner covers that card. Screens with no such way keep the bubble.
+     */
+    static boolean listedInFront(boolean mainShown, boolean chatOnScreen, boolean setupShown,
+                                 boolean activityShowsWaiting, boolean taskShowsWaiting) {
+        return mainShown || chatOnScreen || setupShown || activityShowsWaiting || taskShowsWaiting;
+    }
+}

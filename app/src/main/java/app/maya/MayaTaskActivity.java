@@ -333,6 +333,11 @@ public class MayaTaskActivity extends Activity {
         render();
     }
 
+    /** This task's screen shows its own waiting card banner, so the bubble need not cover it for that card. */
+    boolean showsWaitingFor(Sessions.Session cardChat) {
+        return cardChat != null && !chatId.isEmpty() && chatId.equals(cardChat.id);
+    }
+
     private void openWaitingCard() {
         if (!guard.tryAcquire()) return;
         try {

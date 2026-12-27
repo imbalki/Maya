@@ -32,17 +32,24 @@ import static app.maya.Ui.*;
  * appearance, backup and about. One long screen of everything had become hard to find anything on.
  */
 public class SetupActivity extends Screen implements Account.Listener, RemoteSession.Listener, SshServer.Listener,
-        CodexRemote.Listener, Browser.Listener, Connections.Listener {
+        CodexRemote.Listener, Browser.Listener, Connections.Listener, ChatHub.Listener {
     private ScrollView scroll;
     private LinearLayout list;
+    private LinearLayout waitingSlot;
+    private String waitingKeyShown = "";
+    private ChatHub hub;
     /** Setup card open state; null = automatic (open until all steps are done). */
     private Boolean setupOpen;
     /** The page shown (see pages()); null: the menu. */
     private String page;
+    private final Runnable waitingChanged = () -> {
+        if (!isFinishing() && !isDestroyed()) renderWaitingBar();
+    };
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        hub = ChatHub.get(this);
         page = getIntent().getStringExtra("page");
         build();
     }
@@ -64,6 +71,11 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             top.addView(t, weight1());
             root.addView(top, full());
         }
+        // A waiting question or approval shows on every Settings page, so the floating bubble can stay away.
+        waitingSlot = column(this);
+        waitingSlot.setPaddingRelative(dp(this, 16), dp(this, 8), dp(this, 16), 0);
+        waitingKeyShown = "";
+        root.addView(waitingSlot, full());
         scroll = new ScrollView(this);
         list = column(this);
         list.setPaddingRelative(0, dp(this, 12), 0, dp(this, 24));
@@ -106,6 +118,9 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         AssistActivity.syncButtons(this); // (back from picking the assistant app in Android's settings)
         if (isFinishing()) return;
         Account.addListener(this);
+        if (hub == null) hub = ChatHub.get(this);
+        hub.addListener(this);
+        Waiting.addListener(waitingChanged);
         if (GitHub.login == null && Linux.installed(this)) GitHub.refresh(this); // for the GitHub row, next time it's drawn
         RemoteSession.addListener(this);
         SshServer.addListener(this);
@@ -128,6 +143,8 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     @Override
     protected void onPause() {
         Account.removeListener(this);
+        if (hub != null) hub.removeListener(this);
+        Waiting.removeListener(waitingChanged);
         RemoteSession.removeListener(this);
         SshServer.removeListener(this);
         CodexRemote.removeListener(this);
@@ -237,6 +254,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     private void render() {
         if (isFinishing() || isDestroyed()) return;
         list.removeAllViews();
+        renderWaitingBar();
         pkMain.removeCallbacks(pkTick); // (Parakeet's row posts it again when it's shown)
         if (page == null) {
             menu();
@@ -273,6 +291,72 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                 footer();
                 break;
         }
+    }
+
+    @Override
+    public void onChatsChanged() {
+        if (!isFinishing() && !isDestroyed()) renderWaitingBar();
+    }
+
+    @Override
+    public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+    }
+
+    /** A waiting card at the top of Settings (Agents and models and every other page): a tap opens it. */
+    private void renderWaitingBar() {
+        if (waitingSlot == null || isFinishing() || isDestroyed()) return;
+        List<MayaChats.WaitingCard> cards = MayaChats.waitingCards(this);
+        StringBuilder key = new StringBuilder();
+        for (MayaChats.WaitingCard c : cards) {
+            if (c == null) continue;
+            key.append(c.kind).append('|').append(c.chatId).append('|').append(c.title).append('|')
+                    .append(c.text).append('|').append(c.waitKey).append('|').append(c.waitAt).append(';');
+        }
+        String k = key.toString();
+        if (k.equals(waitingKeyShown) && (cards.isEmpty() || waitingSlot.getChildCount() > 0)) return;
+        waitingKeyShown = k;
+        waitingSlot.removeAllViews();
+        if (cards.isEmpty()) {
+            waitingSlot.setVisibility(View.GONE);
+            return;
+        }
+        waitingSlot.setVisibility(View.VISIBLE);
+        final MayaChats.WaitingCard first = cards.get(0);
+        boolean question = first.kind == MayaChats.CardKind.QUESTION;
+        boolean reply = first.kind == MayaChats.CardKind.PENDING_REPLY;
+        String barTitle = getString(question ? R.string.bubble_pill_waiting_answer
+                : reply ? R.string.waiting_title : R.string.bubble_pill_waiting_approval);
+        String body = cards.size() > 1 ? getString(R.string.maya_waiting_bar_many, cards.size())
+                : getString(R.string.maya_waiting_bar_body);
+        LinearLayout bar = row(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPaddingRelative(dp(this, 14), dp(this, 12), dp(this, 12), dp(this, 12));
+        bar.setBackground(rounded(this, ACCENT_SOFT, 20));
+        bar.addView(icon(this, question || reply ? R.drawable.ms_chat_bubble : R.drawable.ms_shield_person,
+                ACCENT_TEXT, 24));
+        LinearLayout col = column(this);
+        col.setPaddingRelative(dp(this, 12), 0, dp(this, 8), 0);
+        col.addView(title(this, barTitle, 15));
+        col.addView(text(this, body, 13, MUTED));
+        bar.addView(col, weight1());
+        bar.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
+        bar.setContentDescription(barTitle + ", " + body);
+        bar.setClickable(true);
+        bar.setFocusable(true);
+        bar.setOnClickListener(v -> openWaitingCard(first));
+        waitingSlot.addView(bar, full());
+    }
+
+    /** Opens the waiting card or reply from Settings; if it went away meanwhile, says so and refreshes. */
+    private void openWaitingCard(MayaChats.WaitingCard card) {
+        if (card == null) return;
+        boolean opened = card.kind == MayaChats.CardKind.PENDING_REPLY
+                ? MayaChats.openWaitingReply(this, card)
+                : MayaChats.openWaitingCard(this, card);
+        if (opened) return;
+        Toast.makeText(this, R.string.maya_waiting_bar_open_failed, Toast.LENGTH_LONG).show();
+        waitingKeyShown = "";
+        renderWaitingBar();
     }
 
     /** {page, icon, title, what is on it}: the Settings menu, in its order. */
