@@ -281,7 +281,7 @@ final class VoiceAnswers {
     }
 
     /** A whole answer that cancels (as clean() leaves it). */
-    private static final Pattern ONLY_NO = Pattern.compile("(?:(?:please|no|ok|okay|sorry|maya|actually) )*(?:no|nope|dont|nahi|नहीं|vendam|வேண்டாம்"
+    private static final Pattern ONLY_NO = Pattern.compile("(?:(?:please|no|ok|okay|sorry|maya|actually|ji|जी) )*(?:no|nope|dont|nahi|नहीं|vendam|வேண்டாம்"
             + "|never ?mind|forget (?:it|this|that|about it)|(?:(?:dont|do not) send|cancel|stop)(?: (?:it|this|that|the|my))?(?: (?:text|message|sms))?)"
             + "(?: (?:please|maya|now|thanks|thank you|ji|जी))*");
 

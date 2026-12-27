@@ -60,13 +60,15 @@ public class SendRulesTest {
     @Test
     public void theNewestMessageAboutCallingDecides() {
         String then = SendRules.NEXT_MESSAGE;
-        for (String no : new String[]{"don't call", "no, leave the call", "cancel that call please", "no call"}) {
+        for (String no : new String[]{"don't call", "no, leave the call", "cancel that call please", "Just cancel the call", "no call"}) {
             assertNotNull(no, SendRules.callRefusal("call Anna" + then + no, true));
             assertNotNull(no, SendRules.callRefusal("call Anna" + then + no + then + "text her instead", true));
             assertNull(no, SendRules.callRefusal(no + then + "ok, call Anna now", true));
         }
         assertNull(SendRules.callRefusal("call Anna" + then + "be quick", true));
         assertNull(SendRules.callRefusal("Don't forget the call to Anna", true));
+        assertNull(SendRules.callRefusal("Don\u2019t cancel the call to Anna", true));
+        assertNull(SendRules.callRefusal("Do not skip the call to Anna", true));
     }
 
     @Test

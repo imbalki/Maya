@@ -184,7 +184,7 @@ final class SendRules {
                     + "(?:(?!(?:forget|hesitate|fail|just|only|but|and|then|you)\\b)[\\p{L}]+\\s+){0,3}?"
                     + "(?:(?:video|voice|audio|phone)\\s+)?(?:call|calls|calling|dial|dialing|dialling|redial|ring|phone)"
                     + "(?:\\s+(?:or|nor)\\s+(?:call|dial|ring|phone))*"
-                    + "|(?<!t\\s)(?:leave|cancel|forget(?: about)?|skip|drop)\\s+(?:the|that|this)\\s+(?:phone\\s+)?call"
+                    + "|(?<!n['\u2019]t\\s)(?<!\\bnot\\s)(?<!\\bdont\\s)(?<!\\bnever\\s)(?:leave|cancel|forget(?: about)?|skip|drop)\\s+(?:the|that|this)\\s+(?:phone\\s+)?call"
                     + "|call\\s+(?:mat|na|nahi)|(?:कॉल|फोन|फ़ोन)\\s+(?:मत|न|ना|नहीं))(?![\\p{L}\\p{M}])");
 
     /** Between the user's messages in the task's words (see ChatHub.userWords). */
