@@ -2117,8 +2117,13 @@ final class ChatHub {
 
     /** Turn a chat's Linux tools on or off; the next message uses them (a running one keeps what it started with). */
     void setDev(Sessions.Session ses, boolean on) {
+        boolean was = ses.dev;
         ses.dev = on;
         sessions.save(ses);
+        if (was != on && ses.running && ses.parent.isEmpty()) { // say when the change begins while a task runs
+            add(ses, Bubble.Kind.NOTE, app.getString(on ? R.string.chat_linux_tools_on_next
+                    : R.string.chat_linux_tools_off_next));
+        }
         changed();
     }
 

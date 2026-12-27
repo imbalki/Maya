@@ -483,7 +483,9 @@
     <!-- ~/.maya/work is a folder: keep it as is. -->
     <string name="chat_linux_tools_what">The agent can then run commands, install packages and edit files in ~/.maya/work, so it can build apps.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
-    <string name="chat_linux_tools_when">Only in this chat, from your next message.</string>
+    <string name="chat_linux_tools_when">Only in this chat. They start with your next message.</string>
+    <string name="chat_linux_tools_on_next">Linux tools will start with your next message.</string>
+    <string name="chat_linux_tools_off_next">Linux tools will stop with your next message.</string>
     <!-- "it" = the agent. -->
     <string name="chat_linux_tools_risk">A malicious message or web page on screen could try to trick it into running commands. Approval cards still guard sending, posting, buying and deleting.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->

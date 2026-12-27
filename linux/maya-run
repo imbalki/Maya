@@ -907,7 +907,8 @@ git and the GitHub CLI (gh) are signed in to the user's GitHub account: you can 
 Pushing, creating a repository, and opening an issue or pull request are outward-facing: call confirm first with what you will do."
 elif [ "$DEV" = 0 ]; then
   DEVNOTE="Linux tools are off in this chat: no shell commands or file edits. If the user asks for something that needs them
-(building an app, running commands), tell them to turn on Linux tools with the chip under this chat's title, then ask again."
+(building an app, running commands), tell them to turn on Linux tools with the chip under this chat's title; they start
+with the user's next message, so ask them to send that request again then."
   SYSTEM="$SYSTEM
 
 $DEVNOTE"
