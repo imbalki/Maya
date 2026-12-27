@@ -902,13 +902,9 @@
     <string name="service_pause_expired">Пауза тривала 5 хвилин, тому Maya зупинив завдання.</string>
     <!-- Toast after the user stops the task to use the phone. -->
     <string name="service_stopped_toast">Зупинено. Телефон знову ваш.</string>
-    <!-- Note in the chat when the user pauses the agent. -->
-    <string name="service_paused_note">Пауза: телефон ваш, доки ви не продовжите</string>
-    <string name="service_paused_toast">Пауза. Користуйтеся телефоном, а потім торкніться «Пауза» поруч із бульбашкою, щоб продовжити.</string>
     <!-- Note in the chat when the user resumes the agent. -->
     <string name="service_resumed_note">Продовжено</string>
-    <string name="service_autopaused_touch">Пауза: ви торкнулися екрана. Торкніться «Пауза» поруч із бульбашкою, щоб продовжити.</string>
-    <string name="service_autopaused_call">Пауза через дзвінок. Торкніться «Пауза» поруч із бульбашкою, щоб продовжити.</string>
+    <string name="service_autopaused_call">Пауза через дзвінок.</string>
 
     <!-- Voice input and output -->
     <!-- 🎙 = the mic button. -->

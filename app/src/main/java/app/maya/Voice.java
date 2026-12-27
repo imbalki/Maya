@@ -337,7 +337,7 @@ final class Voice {
      * Returns a typed {@link StartResult} distinguishing missing service from busy/error/denied. Main thread.
      */
     static StartResult startTapToTalkDetailed(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
-        return startRun(c, lang, langs, tap, false);
+        return startRun(c, lang, langs, tap, false, false);
     }
 
     /**
@@ -345,14 +345,24 @@ final class Voice {
      * pause (a short yes needn't wait). Ended with {@link #finishTapToTalk} or {@link #cancelTapToTalk}.
      */
     static StartResult listenLive(Context c, TapListener tap) {
-        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true);
+        return listenLive(c, tap, false);
     }
 
-    private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live) {
+    /** onDevice: with the recogniser that works on the phone itself (only where {@link #onDevice} says there is one). */
+    static StartResult listenLive(Context c, TapListener tap, boolean onDevice) {
+        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true, onDevice);
+    }
+
+    static boolean onDevice(Context c) {
+        return android.os.Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(c);
+    }
+
+    private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live,
+                                        boolean onDevice) {
         if (c == null || tap == null) return new StartResult(null, StartStatus.ERROR, "no context");
         if (!live && CodexLive.on()) return new StartResult(null, StartStatus.LIVE_VOICE_BUSY, "live voice active");
         if (!micAllowed(c)) return new StartResult(null, StartStatus.MIC_DENIED, "no permission");
-        if (!SpeechRecognizer.isRecognitionAvailable(c)) {
+        if (!onDevice && !SpeechRecognizer.isRecognitionAvailable(c)) {
             return new StartResult(null, StartStatus.NO_SERVICE, "not available");
         }
         stopListening();
@@ -375,7 +385,8 @@ final class Voice {
         screenHold();
         SpeechPause.listen(app);
         try {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(app);
+            recognizer = onDevice && onDevice(app) ? SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
+                    : SpeechRecognizer.createSpeechRecognizer(app);
         } catch (Exception e) {
             finish();
             screenHold();

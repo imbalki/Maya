@@ -25,6 +25,7 @@ final class FreshScreen {
 
     /** Answers after which there is nothing new to show, or the agent has to stop, wait or ask first. */
     private static final String[] NOTHING_TO_SHOW = {"BLOCKED", "DENIED", "STOPPED", "PAUSED", "SCREEN CHANGED",
+            "HANDED BACK", // (that answer has the screen in it)
             "The user tapped Stop", "Phone is locked", "No installed app matches ", "Several apps match ",
             "Could not open ", "Not opened", "Say what to wait for", "Maya doesn't press Send", "That's not a link"};
 

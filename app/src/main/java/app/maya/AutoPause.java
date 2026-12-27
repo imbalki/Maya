@@ -35,6 +35,11 @@ final class AutoPause {
     private final MayaService svc;
     private View watcher;
     private boolean watching, inCall, pausedForCall;
+    /** Touches are counted also while no agent operates the phone: the person has control, or a question may go on. */
+    private boolean control;
+    private int questions;
+    /** When the screen was last touched, anywhere (uptime ms; never where). */
+    private volatile long lastTouch;
     /** Until then (uptime ms) Maya's own gesture may be touching the screen. */
     private volatile long ownUntil;
     private final Runnable poll = this::check;
@@ -56,14 +61,35 @@ final class AutoPause {
     void stop() {
         if (!watching) return;
         watching = false;
-        if (watcher != null) {
-            try {
-                svc.getSystemService(WindowManager.class).removeView(watcher);
-            } catch (Exception ignored) {
-            }
-            watcher = null;
-        }
+        dropWatcher();
         schedule();
+    }
+
+    /** The person took control, or handed it back: their touches are counted meanwhile (main thread). */
+    void countTouches(boolean on) {
+        control = on;
+        if (on) addWatcher();
+        else dropWatcher();
+    }
+
+    /** A question that may go on by itself waits (on), or no longer does (main thread). */
+    void questionWaits(boolean on) {
+        questions += on ? 1 : -1;
+        if (on) addWatcher();
+        else dropWatcher();
+    }
+
+    long lastTouch() {
+        return lastTouch;
+    }
+
+    private void dropWatcher() {
+        if (watcher == null || watching || control || questions > 0) return;
+        try {
+            svc.getSystemService(WindowManager.class).removeView(watcher);
+        } catch (Exception ignored) {
+        }
+        watcher = null;
     }
 
     /** The pause ended (resumed or stopped): nothing left to say about a call (main thread). */
@@ -112,6 +138,8 @@ final class AutoPause {
     private void onOutside(MotionEvent e) {
         // Maya's own taps come here too: Android 12+ marks them, and they come while one runs
         if ((e.getFlags() & FLAG_FROM_ACCESSIBILITY) != 0 || e.getEventTime() <= ownUntil) return;
+        lastTouch = e.getEventTime(); // (Maya's own windows and the keyboard included: only when, not where)
+        if (!watching) return;
         // Android only says where a touch landed when it's on one of Maya's own windows (the bubble, a card): that's
         // the user talking to Maya, not taking the phone. Elsewhere every axis reads 0, the pressure too.
         if (e.getPressure() != 0f || e.getTouchMajor() != 0f) return;
@@ -166,6 +194,11 @@ final class AutoPause {
     static void onNotifications(StatusBarNotification[] active) {
         calls.clear();
         if (active != null) for (StatusBarNotification s : active) onNotification(s, true);
+    }
+
+    /** Is the person on a call? ChatGPT's live voice puts the phone in communication mode itself: that is none. */
+    boolean personOnCall() {
+        return CodexLive.phoneCall(svc) || !calls.isEmpty();
     }
 
     private boolean callNow() {

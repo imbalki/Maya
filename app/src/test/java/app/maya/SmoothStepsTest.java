@@ -140,14 +140,16 @@ public class SmoothStepsTest {
         String tap = tools.substring(tools.indexOf("private String tapElement("), tools.indexOf("private static TapPlan.Way way("));
         int guard = tap.indexOf("guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit)");
         assertTrue(guard > 0 && tap.indexOf("performAction(") > guard && tap.indexOf("gesture(") > guard);
-        assertTrue("and once more after a card, and before the finger", tap.split("samePress\\(", -1).length >= 3);
+        assertTrue("and once more after a card, and before the finger", tap.split("TapPlan\\.same\\(", -1).length >= 4);
         String last = tap.substring(tap.indexOf("String print = ready();"), guard);
         assertTrue("the last look is after the snapshot, right before the rules", last.contains("aim(n, longPress, aim.place)"));
+        assertTrue("what is approved is read before anyone is asked", last.contains("press = press(way, aim)"));
         String press = tap.substring(guard);
         assertTrue("after them only a wait looks again", press.indexOf("if (WAITED.get())") < press.indexOf("aim(n, longPress"));
         assertEquals(2, press.split("aim\\(n, longPress", -1).length);
         String point = tools.substring(tools.indexOf("private String tapPoint("), tools.indexOf("private static final class Aim"));
-        assertTrue(point.indexOf("ready()") < point.indexOf("Guard.nodeAt(") && point.indexOf("Guard.nodeAt(") < point.indexOf("guard(null, hit)"));
+        assertTrue(point.indexOf("ready()") < point.indexOf("Guard.nodeAt(") && point.indexOf("Guard.nodeAt(") < point.indexOf("guard(null, hit)")
+                && point.indexOf("press = button(hit)") < point.indexOf("guard(null, hit)"));
         String swipe = tools.substring(tools.indexOf("private String swipe("), tools.indexOf("private String guardStroke("));
         assertTrue(swipe.indexOf("ready()") < swipe.indexOf("Guard.nodeAt(") && swipe.contains("return TAP_CHANGED"));
         assertTrue("the user having the phone holds a direct click too", tap.indexOf("svc.paused()") < tap.indexOf("performAction("));

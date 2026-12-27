@@ -186,6 +186,17 @@ final class Background {
         return false;
     }
 
+    /** The outside sessions that have used the phone's real screen and weren't stopped. */
+    static java.util.List<String> outsideOnRealScreen() {
+        long now = System.currentTimeMillis();
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        for (String k : outsideUsed.keySet()) {
+            Long stop = outsideStopped.get(k);
+            if (!outsideHidden(k) && (stop == null || stop <= now)) keys.add(k);
+        }
+        return keys;
+    }
+
     /** Is this outside session among outsideActive() (without building that list)? */
     static boolean outsideIsActive(String key) {
         long now = System.currentTimeMillis();

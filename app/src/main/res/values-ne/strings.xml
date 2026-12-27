@@ -625,11 +625,8 @@
     <string name="ui_nav_settings">सेटिङ</string>
     <string name="service_pause_expired">५ मिनेटसम्म रोकिएकाले Maya ले काम रोक्यो।</string>
     <string name="service_stopped_toast">रोकियो। फोन फेरि तपाईंको हो।</string>
-    <string name="service_paused_note">रोकिएको: तपाईंले जारी नराखेसम्म फोन तपाईंको हो</string>
-    <string name="service_paused_toast">रोकियो। फोन चलाउनुहोस्, अनि जारी राख्न बबल छेउको रोकिएको ट्याप गर्नुहोस्।</string>
     <string name="service_resumed_note">जारी भयो</string>
-    <string name="service_autopaused_touch">तपाईंले स्क्रिन छोएकाले रोकियो। जारी राख्न बबल छेउको रोकिएको ट्याप गर्नुहोस्।</string>
-    <string name="service_autopaused_call">कल आएकाले रोकियो। जारी राख्न बबल छेउको रोकिएको ट्याप गर्नुहोस्।</string>
+    <string name="service_autopaused_call">कल आएकाले रोकियो।</string>
     <string name="voice_mic_needed">Maya लाई माइक्रोफोन चाहिन्छ। अनुमति दिन Maya एप खोलेर एक पटक 🎙 ट्याप गर्नुहोस्।</string>
     <string name="voice_no_recognizer">यो फोनमा बोली पहिचान सेवा छैन।</string>
     <string name="voice_starting">सुरु हुँदै…</string>

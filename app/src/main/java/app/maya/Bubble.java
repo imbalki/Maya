@@ -1858,10 +1858,11 @@ final class Bubble implements ChatHub.Listener {
                 toast(svc.getString(R.string.bubble_stopping));
             }
         }));
-        if (paused) acts.add(new RadialMenu.Action(R.drawable.ic_play, svc.getString(R.string.menu_resume), false, () -> {
+        if (paused) acts.add(new RadialMenu.Action(R.drawable.ic_play, svc.getString(HandBack.taken() ? R.string.handback_done : R.string.menu_resume), false, () -> {
             svc.resume();
             CodexLive.resumedByTap();
         }));
+        else if (controlling) acts.add(new RadialMenu.Action(R.drawable.maya_ic_hand, svc.getString(R.string.handback_take), false, svc::takeControl));
         else if (working) acts.add(new RadialMenu.Action(R.drawable.ic_pause, svc.getString(R.string.menu_pause), false, svc::pause));
         if (hub.runningCount() > 0) acts.add(new RadialMenu.Action(R.drawable.ms_mic, svc.getString(R.string.menu_add_instruction), false, this::dictateNote));
         if (Voice.isSpeaking()) acts.add(new RadialMenu.Action(R.drawable.ms_volume_off, svc.getString(R.string.menu_stop_voice), false, Voice::stopSpeaking));
@@ -3016,6 +3017,21 @@ final class Bubble implements ChatHub.Listener {
         return pendingConfirm != null && asking ? askOptions : null;
     }
 
+    /** The question comes with a step the person does on the screen first. */
+    boolean pendingHandsOn() {
+        return pendingConfirm != null && handsOn;
+    }
+
+    /**
+     * This card's question and answers are in front of the person now, in the open panel or on its chat's own screen,
+     * and they aren't typing another answer. Not in the folded bubble, nor on a dark or locked screen.
+     */
+    boolean cardSeen(String cardId) {
+        return cardId != null && cardId.equals(pendingCardId()) && !changing && !Triggers.locked(svc) && MayaService.screenOn(svc)
+                && (expanded && root.getVisibility() == View.VISIBLE && confirmCard.getVisibility() == View.VISIBLE
+                || cardChat != null && hub.onScreen(cardChat));
+    }
+
     /** The identity a view or notification must present when it answers the card showing now. */
     String pendingCardId() {
         return pendingConfirm == null || shownCard == null ? null : shownCard.id;
@@ -3749,7 +3765,7 @@ final class Bubble implements ChatHub.Listener {
                 : handsOn ? svc.getString(R.string.bubble_pill_hands_on, clip(confirmText.getText().toString(), 90))
                 : svc.getString(asking ? R.string.bubble_pill_waiting_answer : R.string.bubble_pill_waiting_approval);
         if (paused && pendingConfirm == null) {
-            text = svc.getString(R.string.bubble_pill_paused);
+            text = HandBack.taken() ? null : svc.getString(R.string.bubble_pill_paused); // (HandBackBar says it then)
         } else if (controlling && pendingConfirm == null) {
             // each step shows for a few seconds, then the pill goes until the next one (issue #73: a long phone command
             // kept it on the screen the whole time); the working ring and the screen's edge still say it's at work

@@ -7,7 +7,8 @@ import android.os.SystemClock;
  * Live voice with the phone's own speech recogniser and text-to-speech: no account, any agent. {@link CodexLive} keeps
  * the call (its bar, notification, End, screen off, pause, what goes to the chat); this is only its
  * ears and mouth when the call doesn't use ChatGPT. {@link LiveTurns} says whose turn it is. A card is read out here and
- * answered with a tap: nothing is listened for while it waits. Main thread only.
+ * answered with a tap: nothing is listened for while it waits. Only the agent's own question (the ask tool) is answered
+ * by speaking too. Main thread only.
  */
 final class LiveTalk {
     /** What live voice lacks on this phone (LiveFixActivity explains it and offers the way to fix it). */
@@ -22,6 +23,8 @@ final class LiveTalk {
     private static String partial = "", spoken = "", line = "";
     /** The card last read out. */
     private static String cardRead;
+    /** The question this run of the recogniser listens for an answer to, or null. */
+    private static String runCard;
     /** A card that was read out waits for the person's tap: unanswered, the call ends like any silence. */
     private static boolean asking;
     /** Something is being read aloud, until the voice says it has finished; counts them, so an old one changes nothing. */
@@ -111,6 +114,18 @@ final class LiveTalk {
         return b == null || b.pendingChat() != s || Triggers.locked(c) ? null : b.pendingCardId();
     }
 
+    /** The waiting card is the agent's own question and was read out: what the person says answers it. */
+    static boolean answerable(Context c, Sessions.Session s) {
+        String card = card(c, s);
+        return card != null && card.equals(cardRead) && !CodexLive.taskPaused()
+                && CodexLive.questionOptions(MayaService.get().bubble()) != null;
+    }
+
+    /** The person is saying something. */
+    static boolean hears() {
+        return run != null && !partial.isEmpty();
+    }
+
     /** The speaker button turned live voice off: silent at once, while listening goes on. */
     static void silence() {
         if (turns != null) stopVoice();
@@ -155,7 +170,12 @@ final class LiveTalk {
         String card = card(c, s);
         boolean isNew = card != null && !card.equals(cardRead);
         asking = card != null && !isNew;
-        if (run != null && card == null) {
+        boolean question = answerable(c, s);
+        if (run != null && runCard != null && !runCard.equals(card)) { // answered by hand, or gone: half-heard words too
+            closeMic();
+            CodexLive.hearing("");
+        }
+        if (run != null && (card == null || question)) {
             switch (LiveTurns.mic(now, runAt, readyAt, finishAt)) {
                 case DEAD:
                     closeMic();
@@ -174,7 +194,7 @@ final class LiveTalk {
             }
         }
         switch (turns.next(now, run != null, voiceOn, !partial.isEmpty(), now - wordsAt, Prefs.voicePauseMs(c),
-                working, isNew, asking)) {
+                working && !question, isNew, asking && !question)) {
             case STOP_LISTENING:
                 CodexLive.keepHeard(); // (a card came up over the person's words: they wait in the message box)
                 closeMic();
@@ -196,8 +216,8 @@ final class LiveTalk {
         }
         if (turns != null && run == null) {
             show(voiceOn && !spoken.isEmpty() ? CodexLive.VOICE_MARK + spoken + "\n" + c.getString(R.string.maya_live_tap_interrupt)
-                    : asking ? c.getString(R.string.maya_live_card_tap)
-                    : pausedTask ? c.getString(R.string.maya_live_task_paused_status)
+                    : asking ? c.getString(question ? R.string.ask_say_or_tap : R.string.maya_live_card_tap)
+                    : pausedTask ? CodexLive.pausedText(R.string.maya_live_task_paused_status)
                     : !voiceOn && (s.running || awaiting) ? c.getString(R.string.maya_live_tap_more) : "");
         }
         CodexLive.refresh();
@@ -269,7 +289,7 @@ final class LiveTalk {
         if (!CodexLive.liveSound(c)) return; // silent: the card is still shown and waits for a tap
         String said = options == null ? c.getString(R.string.voice_card_approval, ask)
                 : c.getString(R.string.voice_card_question, ask, android.text.TextUtils.join(", ", options));
-        speak(c, said + " " + c.getString(R.string.maya_live_card_tap));
+        speak(c, said + " " + c.getString(CodexLive.questionOptions(b) == null ? R.string.maya_live_card_tap : R.string.ask_say_or_tap));
     }
 
     // ------------------------------------------------------------------ the recogniser
@@ -277,6 +297,7 @@ final class LiveTalk {
     private static void listen(final Context c, final Sessions.Session s) {
         final int id = ++runs;
         partial = "";
+        runCard = answerable(c, s) ? cardRead : null;
         readyAt = finishAt = 0;
         runAt = SystemClock.elapsedRealtime();
         show("");

@@ -687,11 +687,8 @@
     <!-- Accessibility service: pause from the bubble's hold menu, Stop on the control indicator -->
     <string name="service_pause_expired">Nach 5 Minuten Pause hat Maya die Aufgabe beendet.</string>
     <string name="service_stopped_toast">Gestoppt. Dein Smartphone gehört wieder dir.</string>
-    <string name="service_paused_note">Pausiert: Das Smartphone gehört dir, bis du die Aufgabe fortsetzt</string>
-    <string name="service_paused_toast">Pausiert. Nutze dein Smartphone und tippe dann neben der Bubble auf „Pausiert“, um die Aufgabe fortzusetzen.</string>
     <string name="service_resumed_note">Fortgesetzt</string>
-    <string name="service_autopaused_touch">Pausiert, weil du den Bildschirm berührt hast. Tippe neben der Bubble auf „Pausiert“, um die Aufgabe fortzusetzen.</string>
-    <string name="service_autopaused_call">Pausiert wegen eines Anrufs. Tippe neben der Bubble auf „Pausiert“, um die Aufgabe fortzusetzen.</string>
+    <string name="service_autopaused_call">Pausiert wegen eines Anrufs.</string>
 
     <!-- Voice input and output -->
     <string name="voice_mic_needed">Maya braucht das Mikrofon. Öffne die Maya-App und tippe einmal auf 🎙, um den Zugriff zu erlauben.</string>

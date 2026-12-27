@@ -881,13 +881,9 @@
     <string name="service_pause_expired">已暂停 5 分钟，因此 Maya 停止了任务。</string>
     <!-- Toast after the user stops the task to use the phone. -->
     <string name="service_stopped_toast">已停止。手机重新交给你了。</string>
-    <!-- Note in the chat when the user pauses the agent. -->
-    <string name="service_paused_note">已暂停：在你继续之前，手机由你使用</string>
-    <string name="service_paused_toast">已暂停。你可以使用手机，之后点按气泡旁的“已暂停”即可继续。</string>
     <!-- Note in the chat when the user resumes the agent. -->
     <string name="service_resumed_note">已继续</string>
-    <string name="service_autopaused_touch">你触碰了屏幕，已暂停。点按气泡旁的“已暂停”即可继续。</string>
-    <string name="service_autopaused_call">因来电或通话，已暂停。点按气泡旁的“已暂停”即可继续。</string>
+    <string name="service_autopaused_call">因来电或通话，已暂停。</string>
 
     <!-- Voice input and output -->
     <!-- 🎙 = the mic button. -->

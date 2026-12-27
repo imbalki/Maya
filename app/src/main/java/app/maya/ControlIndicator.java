@@ -18,7 +18,7 @@ import android.os.SystemClock;
  * suspicious app activities") treat a full-screen overlay from an accessibility app as an attack.
  */
 final class ControlIndicator {
-    static final String CHANNEL = "control", ACTION_STOP = "app.maya.STOP_CONTROL";
+    static final String CHANNEL = "control", ACTION_STOP = "app.maya.STOP_CONTROL", ACTION_TAKE = "app.maya.TAKE_CONTROL";
     private static final int NOTIFICATION_ID = 7;
     /** Idle time before it hides when no Maya chat is running (e.g. a terminal session using the tools). */
     private static final long IDLE_EXTERNAL_MS = 15_000, IDLE_MAYA_MS = 4_000, TICK_MS = 1_000;
@@ -111,6 +111,9 @@ final class ControlIndicator {
         PendingIntent stop = PendingIntent.getBroadcast(svc, 2,
                 new Intent(svc, HiddenNotice.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent take = PendingIntent.getBroadcast(svc, 6,
+                new Intent(svc, HiddenNotice.class).setAction(ACTION_TAKE),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Sessions.Session running = ChatHub.get(svc).latestRunning();
         Intent where = running != null ? new Intent(svc, ChatActivity.class).putExtra("id", running.id)
                 : new Intent(svc, MainActivity.class);
@@ -131,6 +134,7 @@ final class ControlIndicator {
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setContentIntent(open)
                 .addExtras(extras)
+                .addAction(new Notification.Action.Builder(null, svc.getString(R.string.handback_take), take).build())
                 .addAction(new Notification.Action.Builder(null, svc.getString(R.string.control_stop), stop).build());
         if (android.os.Build.VERSION.SDK_INT >= 36) b.setShortCriticalText("Maya");
         try {

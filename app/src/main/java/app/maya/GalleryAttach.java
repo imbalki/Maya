@@ -99,8 +99,10 @@ final class GalleryAttach {
         final Intent go = send;
         final Exception[] failed = new Exception[1];
         final java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        HandBack.act();
         svc.runOnMain(() -> {
             try {
+                if (HandBack.taken()) throw new IllegalStateException("the user took control of the phone");
                 svc.startActivity(go);
             } catch (Exception e) {
                 failed[0] = e;

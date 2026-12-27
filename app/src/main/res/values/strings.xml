@@ -453,7 +453,7 @@
     <string name="control_channel_description">Shows in the status bar while an agent operates the phone.</string>
     <string name="control_title">Maya is using your phone</string>
     <!-- "Stop" is the notification's button (control_stop): use the same word. -->
-    <string name="control_text">Don\'t touch the screen until it\'s done, or tap Stop to take over.</string>
+    <string name="control_text">To use it yourself, touch the screen or tap Take control.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->
     <string name="control_stop">Stop</string>
     <string name="work_title">Maya is working in the background</string>
@@ -995,13 +995,9 @@
     <string name="service_pause_expired">Paused for 5 minutes, so Maya stopped the task.</string>
     <!-- Toast after the user stops the task to use the phone. -->
     <string name="service_stopped_toast">Stopped. Your phone is yours again.</string>
-    <!-- Note in the chat when the user pauses the agent. -->
-    <string name="service_paused_note">Paused: the phone is yours until you resume</string>
-    <string name="service_paused_toast">Paused. Use your phone, then tap Paused next to the bubble to resume.</string>
     <!-- Note in the chat when the user resumes the agent. -->
     <string name="service_resumed_note">Resumed</string>
-    <string name="service_autopaused_touch">Paused because you touched the screen. Tap Paused next to the bubble to resume.</string>
-    <string name="service_autopaused_call">Paused because of a call. Tap Paused next to the bubble to resume.</string>
+    <string name="service_autopaused_call">Paused because of a call.</string>
 
     <!-- Voice input and output -->
     <!-- 🎙 = the mic button. -->
@@ -3879,4 +3875,17 @@
     <string name="web_on_phone">Do this on the phone.</string>
     <string name="web_confirm_change">Allow this change from %1$s?</string>
     <string name="web_unchanged">The change wasn’t made.</string>
+
+    <!-- The person has the phone in the middle of a task (HandBackBar) -->
+    <string name="handback_take">Take control</string>
+    <string name="handback_title">You\'re in control</string>
+    <string name="handback_done">Done, Maya continue</string>
+    <string name="handback_question">Have you finished? Can I continue?</string>
+    <string name="handback_yes">Yes</string>
+    <string name="handback_not_yet">Not yet</string>
+    <string name="handback_live">You\'re in control. Say “done” when you\'ve finished.</string>
+    <string name="handback_tap_to_talk">Microphone off. Tap here to talk.</string>
+    <string name="handback_expired">You had control for 30 minutes, so Maya stopped the task.</string>
+    <!-- Live voice: a question Maya asked can be answered aloud -->
+    <string name="ask_say_or_tap">Say your answer, or tap it.</string>
 </resources>

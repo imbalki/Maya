@@ -690,11 +690,8 @@
     <!-- Accessibility service: pause from the bubble's hold menu, Stop on the control indicator -->
     <string name="service_pause_expired">5 dakika duraklatıldığı için Maya görevi durdurdu.</string>
     <string name="service_stopped_toast">Durduruldu. Telefonunuz yeniden sizde.</string>
-    <string name="service_paused_note">Duraklatıldı: devam ettirene kadar telefon sizde</string>
-    <string name="service_paused_toast">Duraklatıldı. Telefonunuzu kullanın, ardından devam etmek için baloncuğun yanındaki “Duraklatıldı” yazısına dokunun.</string>
     <string name="service_resumed_note">Devam ettirildi</string>
-    <string name="service_autopaused_touch">Ekrana dokunduğunuz için duraklatıldı. Devam etmek için baloncuğun yanındaki “Duraklatıldı” yazısına dokunun.</string>
-    <string name="service_autopaused_call">Bir arama nedeniyle duraklatıldı. Devam etmek için baloncuğun yanındaki “Duraklatıldı” yazısına dokunun.</string>
+    <string name="service_autopaused_call">Bir arama nedeniyle duraklatıldı.</string>
 
     <!-- Voice input and output -->
     <string name="voice_mic_needed">Maya\'nin mikrofona ihtiyacı var. Maya uygulamasını açın ve izin vermek için bir kez 🎙 simgesine dokunun.</string>

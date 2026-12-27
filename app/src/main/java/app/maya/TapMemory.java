@@ -29,6 +29,21 @@ final class TapMemory {
 
     private final List<Tap> taps = new ArrayList<>();
     private Tap last, latest;
+    private final long taken;
+
+    /** taken: how often the person had taken control of the phone by now. */
+    TapMemory(long taken) {
+        this.taken = taken;
+    }
+
+    TapMemory() {
+        this(0);
+    }
+
+    /** They haven't taken it since: what it knows still holds. */
+    boolean since(long takenNow) {
+        return taken == takenNow;
+    }
 
     /**
      * About to tap this. key: what it is, wherever it stands (null: nothing to go by, never held back); screen: how the

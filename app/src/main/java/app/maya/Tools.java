@@ -45,6 +45,8 @@ final class Tools {
     private final List<AccessibilityNodeInfo> lastNodes = new ArrayList<>();
     /** The display lastNodes were read on. */
     private int lastNodesDisplay = Display.DEFAULT_DISPLAY;
+    /** How often the person had taken control when they were read: ids from before the last time are invalid. */
+    private long lastNodesTaken;
     /** This call reads the user's real screen for a background chat (read_screen/screenshot with screen "user"). */
     private static final ThreadLocal<Boolean> USER_SCREEN = new ThreadLocal<>();
     /** What this call's last tap or typing went to: how Maya notes the step for a routine (see noteStep). */
@@ -253,11 +255,20 @@ final class Tools {
                         + "hands a step over to the user (a password or code, their details in a form, a file picker, a "
                         + "captcha): e.g. \"Type your password, then tap Done\" with options [\"Done\", \"I can't\"] and the "
                         + "field in highlight. Returns ANSWER with the option picked, ANSWER (typed) with the user's own "
-                        + "words, or NO ANSWER. It is not an approval: still call confirm before anything outward-facing.",
+                        + "words, or NO ANSWER. It is not an approval: still call confirm before anything outward-facing. "
+                        + "Every question to the user goes through ask, never as plain text at the end of a reply. When a page "
+                        + "offers options the user didn't mention and they change the price or the result, ask once, right then, "
+                        + "in one short question that groups the related choices: first the answer that keeps what is included, then the "
+                        + "real alternatives with the price difference, e.g. \"Storage: 512 GB is included. Keep that, or go bigger?\" "
+                        + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
+                        + "When a name sounds misheard, offer the 2 or 3 likely meanings.",
                 props().put("question", strProp("The question, short and clear"))
                         .put("options", new JSONObject().put("type", "array").put("minItems", 2).put("maxItems", 4)
                                 .put("items", new JSONObject().put("type", "string"))
                                 .put("description", "2 to 4 short answers, one per button"))
+                        .put("if_no_answer", strProp("Optional, for look-ups only: the option (its exact text) to go on with when "
+                                + "nobody answers within " + AskRules.NO_ANSWER_MS / 1000 + " seconds. Never for paying, ordering, "
+                                + "deleting, or sending or calling. Without it the question waits."))
                         .put("highlight", marksProp("Optional: what the user has to do on the screen before answering "
                                 + "(as in point_out), e.g. the fields to fill in. Maya marks them, and the question waits "
                                 + "next to the bubble instead of covering the screen; the marks go once they answer. When "
@@ -698,6 +709,7 @@ final class Tools {
         WENT.remove();
         REST.remove();
         AIM.remove();
+        HandBack.forget();
         String revoked = svc.controlRevoked();
         if (revoked != null && !"notify".equals(name)) return text(revoked);
         String stopped = stoppedNow();
@@ -795,14 +807,88 @@ final class Tools {
         // pause them (they waited for a resume that had nothing to do with them)
         if ("phone_shell".equals(name) || "run_on_computer".equals(name)) {
             String held = svc.controlRevoked(); // (only Stop holds them: not the phone's pause, nor the browser's)
+            // but while the person has control, no command runs on the phone they are using
+            if (held == null && "phone_shell".equals(name) && HandBack.taken()) held = svc.awaitResume(name);
             if (held != null) return text(held);
             return text("phone_shell".equals(name) ? phoneShell(a) : runOnComputer(a));
         }
         if (!"confirm".equals(name) && !"ask".equals(name) && !"notify".equals(name) && !"reply_notification".equals(name)
                 && !"point_out".equals(name) && !SCHEDULING.contains(name) && !background()) {
+            long before = HandBack.takeovers();
+            boolean waited = HandBack.taken();
             String held = svc.awaitResume(name);
             if (held != null) return text(held);
+            // (Settings → Routines' Run has no agent to tell: it just begins once the person is done)
+            if (screenKey() != null && (svc.owesScreen() || waited || before != HandBack.takeovers())) return handedBack(name, false);
+            boolean acted;
+            try {
+                HandBack.begin();
+                JSONObject r = go(name, a);
+                if (LOOKS.contains(name)) HandBack.look(); // (what it saw may be from their use of the phone)
+                return r;
+            } catch (HandBack.Taken t) { // they took control in the middle of it
+                acted = HandBack.acted();
+            } finally {
+                HandBack.end();
+            }
+            if (screenKey() == null) return text("Stopped: you took control of the phone."); // (Settings → Routines' Run)
+            held = svc.awaitResume(name);
+            if (held != null) return text(held.startsWith("PAUSED") ? HandBack.waiting(name, acted) : held);
+            return handedBack(name, acted);
         }
+        // pointing at the screen is looking at it too
+        if (HandBack.taken() && !background() && ("point_out".equals(name) || "ask".equals(name) && a.optJSONArray("highlight") != null)) {
+            String held = svc.awaitResume(name);
+            return held != null ? text(held) : handedBack(name, false);
+        }
+        return go(name, a);
+    }
+
+    /** The tools whose answer is what the screen shows. */
+    private static final java.util.Set<String> LOOKS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "read_screen", "screenshot", "find", "collect", "wait_for"));
+
+    /**
+     * What a call on the real screen answers after the person handed the phone back: instead of doing what it was asked,
+     * the screen as they left it, so no other read_screen is needed first.
+     */
+    private JSONObject handedBack(String name, boolean acted) throws Exception {
+        stepWorked(); // (the agent does this step again because of the person, not in a loop)
+        while (true) {
+            JSONObject r = text(HandBack.line(name, acted));
+            if (Triggers.locked(svc)) {
+                r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text",
+                        "The phone is locked now: tell the user to unlock it, then call read_screen."));
+                svc.screenRead(); // (told: their calls aren't answered with this for ever)
+                svc.screenChangedByUser(); // but they read it before acting
+                return r;
+            }
+            if (!ToolSwitch.onForCaller(svc, "read_screen")) {
+                svc.screenRead(); // (there is none to give)
+                return r;
+            }
+            svc.onToolActivity("read_screen", false);
+            WENT.set(true);
+            try {
+                HandBack.begin();
+                Thread.sleep(400); // the bar is gone from the screen, and the app has settled
+                String screen = readScreen();
+                HandBack.look();
+                svc.screenRead();
+                r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", screen));
+                return r;
+            } catch (HandBack.Taken t) { // taken again: wait again
+                HandBack.end();
+                String held = svc.awaitResume(name);
+                if (held != null) return text(held.startsWith("PAUSED") ? HandBack.waiting(name, acted) : held);
+            } finally {
+                HandBack.end();
+            }
+        }
+    }
+
+    /** The call itself, once it may go. */
+    private JSONObject go(String name, JSONObject a) throws Exception {
         svc.onToolActivity(name, background());
         WENT.set(true);
         String step = activity(name, a);
@@ -870,6 +956,12 @@ final class Tools {
                     return text("Give 2 to 4 options (you gave " + options.size() + "). The user can always type their "
                             + "own answer.");
                 }
+                String fallback = a.optString("if_no_answer", "").trim();
+                boolean handsOn = a.optJSONArray("highlight") != null || a.optJSONArray("browser_highlight") != null;
+                if (!fallback.isEmpty() && AskRules.mayGoOn(a.getString("question"), options, fallback, handsOn)) {
+                    String said = svc.askWithFallback(a.getString("question"), options, fallback);
+                    return text(said.startsWith("NO ANSWER") ? said : DirectPhone.heard(svc, said, options));
+                } // (any other question waits, as without it)
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");
                 if (inBrowser != null && inBrowser.length() > 0) return text(askInBrowser(a.getString("question"), options, inBrowser));
                 JSONArray hl = a.optJSONArray("highlight");
@@ -1022,6 +1114,7 @@ final class Tools {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
+        if (HandBack.taken()) return "Not run. " + HandBack.waiting("phone_shell", false);
         svc.showActivity(svc.getString(R.string.activity_shell), null);
         String[] r;
         try {
@@ -1428,7 +1521,10 @@ final class Tools {
 
     private List<AccessibilityWindowInfo> windows() {
         int d = display();
-        if (d == Display.DEFAULT_DISPLAY) return svc.getWindows();
+        if (d == Display.DEFAULT_DISPLAY) {
+            HandBack.look();
+            return svc.getWindows();
+        }
         List<AccessibilityWindowInfo> l = svc.getWindowsOnAllDisplays().get(d);
         return l == null ? new ArrayList<>() : l;
     }
@@ -1483,14 +1579,22 @@ final class Tools {
     private String freshScreen(String name, String said) {
         if (!FreshScreen.tool(name) || !Boolean.TRUE.equals(WENT.get())) return null;
         try {
+            HandBack.again(); // (still this call: the person took control since it began, or takes it now: nothing is read)
             if (!FreshScreen.wanted(name, said, Lite.caller(svc) != null, mayRead())) return null;
             if (REST.get() == null) settle(null, false, 0);
-            return mayRead() ? readScreen(true) : null; // (the user can have taken the phone meanwhile)
+            String screen = mayRead() ? readScreen(true) : null; // (the user can have taken the phone meanwhile)
+            HandBack.look();
+            return screen;
+        } catch (HandBack.Taken t) { // the agent gets the screen as they leave it, with its next call (see handedBack)
+            lastBody = null;
+            return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
         } catch (RuntimeException e) { // (what the action did is still told)
             return null;
+        } finally {
+            HandBack.end();
         }
     }
 
@@ -1566,6 +1670,7 @@ final class Tools {
             for (AccessibilityNodeInfo n : lastNodes) n.recycle();
             lastNodes.clear();
             lastNodesDisplay = display();
+            lastNodesTaken = HandBack.takeovers();
             List<AccessibilityWindowInfo> windows = windows();
             boolean keyboard = false, mayaShown = false;
             String app = null; // the app in front, for its tips
@@ -1776,6 +1881,9 @@ final class Tools {
                 throw new IllegalArgumentException("Element " + id + " is from the other screen's read. Call read_screen "
                         + "(without screen \"user\") to read the screen you act on.");
             }
+            if (lastNodesDisplay == Display.DEFAULT_DISPLAY && lastNodesTaken != HandBack.takeovers())
+                throw new IllegalArgumentException("Element " + id + " is from before the user used the phone themselves. "
+                        + "Call read_screen again.");
             if (id >= 0 && id < firstId) throw new IllegalArgumentException("Element " + id + " is no longer on screen as you "
                     + "read it: that was an earlier screen. Use the element ids of the latest one, or call read_screen again.");
             id -= firstId;
@@ -1964,7 +2072,9 @@ final class Tools {
             return false;
         }
         // (a hidden screen is not the one the user has: only Stop holds it, as for a call of its own)
+        HandBack.look(); // (the person took control since the last step: the rest isn't done, see handedBack)
         String held = background() ? svc.controlRevoked() : svc.awaitResume(tool);
+        HandBack.look();
         // a routine finds each target afresh: the user having used the phone doesn't make its steps stale
         if (routine && held != null && held.startsWith("SCREEN CHANGED")) held = null;
         if (held == null) held = stoppedNow();
@@ -2679,7 +2789,9 @@ final class Tools {
         int exact = all.size();
         if (exact == 0) all = findAll(q, true);
         if (!TapPlan.sure(exact, all.size())) return found + NOT_SURE + all.size() + " things on the screen say this. Tap the right one.";
+        HandBack.look();
         String held = background() ? svc.controlRevoked() : svc.awaitResume("tap"); // (the user may have taken the phone while it scrolled)
+        HandBack.look();
         if (held == null) held = countStep("tap", new JSONObject().put("found", q));
         if (held != null) return held;
         AIM.set(all.get(0));
@@ -2816,7 +2928,9 @@ final class Tools {
     private static final java.util.Map<String, TapMemory> TAPS = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static TapMemory memory() {
-        return TAPS.computeIfAbsent(String.valueOf(screenKey()), k -> new TapMemory());
+        // (what the person did on the phone meanwhile makes an old tap's lesson void; a hidden screen isn't theirs)
+        final long taken = background() ? -1 : HandBack.takeovers();
+        return TAPS.compute(String.valueOf(screenKey()), (k, m) -> m == null || !m.since(taken) ? new TapMemory(taken) : m);
     }
 
     private static String tapKey(AccessibilityNodeInfo n) {
@@ -2845,11 +2959,12 @@ final class Tools {
         TapMemory.Verdict before = memory().before(key, cx, cy, screen, android.os.SystemClock.elapsedRealtime());
         if (before == TapMemory.Verdict.REFUSE) return TAP_AGAIN;
         if (before == TapMemory.Verdict.OTHER_WAY && own(hit, false) != null) return tapElement(hit, false, false);
+        final String press = button(hit); // (read before anyone is asked)
         String blocked = guard(null, hit);
         if (blocked != null) return blocked;
         if (WAITED.get()) { // what was approved must still be what's under the finger
             was = readyAgain();
-            if (!TapPlan.same(button(hit), button(Guard.nodeAt(windows(), x, y)), true)) return TAP_CHANGED;
+            if (!TapPlan.same(press, button(Guard.nodeAt(windows(), x, y)), true)) return TAP_CHANGED;
         }
         tapping(hit);
         boolean ok = gesture(at(x, y), longPress ? 700 : 60);
@@ -2905,22 +3020,25 @@ final class Tools {
         // the last look comes after everything that takes a moment; then the rules on what is there, and the press at once
         String print = ready();
         Aim now = aim(n, longPress, aim.place);
-        if (now == null || now.window != null || way(now, cleared, before, finger) != way || !samePress(way, aim, now, false))
+        if (now == null || now.window != null || way(now, cleared, before, finger) != way || !TapPlan.same(press(way, aim), press(way, now), false))
             return again ? TAP_MOVED : tapElement(n, longPress, true);
         aim = now;
+        final String was = button(n), press = press(way, aim); // (read before anyone is asked: a button's text can be a part of it, read live)
         String blocked = guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit);
         if (blocked != null) return blocked;
         if (WAITED.get()) { // what was approved must still be what gets pressed; it may have moved (the keyboard closed)
-            String was = button(n);
             print = readyAgain();
             now = aim(n, longPress, aim.place);
-            if (now == null || now.window != null || !TapPlan.same(was, button(n), true)
-                    || way(now, cleared, before, finger) != way || !samePress(way, aim, now, true)) return TAP_CHANGED;
+            // (the card closes the keyboard: the button that was under it still gets its own click)
+            if (now != null && aim.keyboard && now.window == null && now.own != null) now.keyboard = true;
+            if (now == null || now.window != null || way(now, cleared, before, finger) != way
+                    || !TapPlan.same(was, button(n), true) || !TapPlan.same(press, press(way, now), true)) return TAP_CHANGED;
             aim = now;
         }
         tapping(n);
         if (way == TapPlan.Way.CLICK) {
             if (!background() && svc.paused()) return "Not tapped: the user has the phone now.";
+            HandBack.act();
             boolean ok = aim.own.performAction(longPress ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
             if (!ok) return "Not tapped: this element doesn't take a direct click" + (aim.cover == null ? "" : ", and something lies over it")
                     + ". Scroll it to the middle of the screen, or try another route.";
@@ -2940,11 +3058,10 @@ final class Tools {
         return TapPlan.choose(a.over, a.own != null, cleared, before, finger);
     }
 
-    /** Would both press the same button? asked: it was approved as it read then. */
-    private static boolean samePress(TapPlan.Way way, Aim a, Aim b, boolean asked) {
-        AccessibilityNodeInfo x = way == TapPlan.Way.CLICK ? a.own : a.hit, y = way == TapPlan.Way.CLICK ? b.own : b.hit;
-        AccessibilityNodeInfo bx = clickableAncestor(x, false), by = clickableAncestor(y, false);
-        return TapPlan.same(button(bx == null ? x : bx), button(by == null ? y : by), asked);
+    /** The button this would press, as it reads now (see TapPlan.same). */
+    private static String press(TapPlan.Way way, Aim a) {
+        AccessibilityNodeInfo n = way == TapPlan.Way.CLICK ? a.own : a.hit, b = clickableAncestor(n, false);
+        return button(b == null ? n : b);
     }
 
     private static String underWindow(Aim a) {
@@ -3392,6 +3509,7 @@ final class Tools {
         REC_NODE.set(target);
         memory().used(TapMemory.lines(screenPrint()));
         REST.remove(); // (the tap into the field was before this)
+        HandBack.act();
         if (!target.isFocused()) target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         String value = text;
         CharSequence cur = target.isShowingHintText() ? null : target.getText();
@@ -3409,6 +3527,7 @@ final class Tools {
         } else {
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+            HandBack.act();
             boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
             if (!ok) throw new IllegalStateException(notTaken(str(target.getPackageName())));
             result = "Typed " + text.length() + " characters.";
@@ -3451,6 +3570,7 @@ final class Tools {
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
             Thread.sleep(150);
+            HandBack.act();
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
             if (sent) used(target.getPackageName());
             result += sent ? " Pressed enter." : " Enter action not supported here; tap the send button instead.";
@@ -3487,8 +3607,10 @@ final class Tools {
         Bundle sel = new Bundle();
         sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, append ? len : 0);
         sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len);
+        HandBack.act();
         target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
         cm.setPrimaryClip(ClipData.newPlainText("Maya", text));
+        HandBack.act();
         return target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
     }
 
@@ -3560,11 +3682,12 @@ final class Tools {
         try {
             String before = ready();
             AccessibilityNodeInfo start = Guard.nodeAt(windows(), x1, y1);
+            final String press = button(start);
             String blocked = tap || Guard.slider(start) ? guard(null, start) : guardStroke(null, x1, y1, x2, y2);
             if (blocked != null) return blocked;
             if (WAITED.get()) { // as for a tap
                 before = readyAgain();
-                if (!TapPlan.same(button(start), button(Guard.nodeAt(windows(), x1, y1)), true)) return TAP_CHANGED;
+                if (!TapPlan.same(press, button(Guard.nodeAt(windows(), x1, y1)), true)) return TAP_CHANGED;
             }
             boolean ok = gesture(p, d);
             return ok ? "Swiped." + afterAction(before, 1000) : "Swipe was cancelled.";
@@ -3616,7 +3739,8 @@ final class Tools {
             final boolean[] ok = {false};
             GestureDescription g = new GestureDescription.Builder()
                     .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs)).build();
-            if (svc.paused()) return false; // the user took the phone since this call began
+            HandBack.act();
+            if (svc.paused()) return false; // a call came in since this one began
             svc.autoPauser().ownGesture(durationMs); // Maya's own touch: not the user taking the phone
             boolean dispatched = svc.dispatchGesture(g, new AccessibilityService.GestureResultCallback() {
                 @Override
@@ -3663,6 +3787,7 @@ final class Tools {
             default: throw new IllegalArgumentException("Unknown button " + button);
         }
         String before = beforeAction();
+        HandBack.act();
         if (!svc.performGlobalAction(action)) return "Could not press " + button + ".";
         String after = afterAction(before, 1000);
         // (home at home: it is where it was asked to be)
@@ -3800,6 +3925,7 @@ final class Tools {
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         String before = beforeAction();
+        HandBack.act();
         svc.startActivity(launch);
         settle(before, true, Settle.APPEAR_MS);
         return "Opened " + bestLabel + " (" + best + "). Call read_screen to see it." + MailFlow.openedHint(best);
@@ -3851,6 +3977,7 @@ final class Tools {
         boolean recent = System.currentTimeMillis() - installerOpenedAt < 10 * 60_000;
         unreadable &= recent;
         // on the user's real screen, where installers always open (Background.startOnUserScreen)
+        HandBack.look();
         for (AccessibilityWindowInfo w : svc.getWindows()) {
             AccessibilityNodeInfo r = w.getRoot();
             // an app window in front that can't be read: the installer was one (its update screen for Maya itself
@@ -3963,6 +4090,7 @@ final class Tools {
                 copy(in, o);
             }
         }
+        HandBack.act();
         if (!svc.getPackageManager().canRequestPackageInstalls()) {
             Background.startOnUserScreen(svc, new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     android.net.Uri.parse("package:" + svc.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -4148,6 +4276,7 @@ final class Tools {
         }
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         String before = beforeAction();
+        HandBack.act();
         try {
             if (background()) Background.startOnUserScreen(svc, i);
             else svc.startActivity(i);
@@ -4183,6 +4312,7 @@ final class Tools {
         final AtomicReference<Bitmap> shot = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
         try {
+            HandBack.look();
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult r) {

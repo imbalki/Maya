@@ -679,11 +679,8 @@
     <!-- Accessibility service: pause from the bubble's hold menu, Stop on the control indicator -->
     <string name="service_pause_expired">5분 동안 일시중지되어 Maya가 작업을 중지했어요.</string>
     <string name="service_stopped_toast">중지했어요. 이제 휴대전화를 직접 쓸 수 있어요.</string>
-    <string name="service_paused_note">일시중지됨: 재개할 때까지 휴대전화를 직접 쓸 수 있어요</string>
-    <string name="service_paused_toast">일시중지했어요. 휴대전화를 쓴 다음 버블 옆의 ‘일시중지됨’을 탭해 재개하세요.</string>
     <string name="service_resumed_note">재개했어요</string>
-    <string name="service_autopaused_touch">화면을 터치해서 일시중지했어요. 버블 옆의 ‘일시중지됨’을 탭하면 재개해요.</string>
-    <string name="service_autopaused_call">전화 때문에 일시중지했어요. 버블 옆의 ‘일시중지됨’을 탭하면 재개해요.</string>
+    <string name="service_autopaused_call">전화 때문에 일시중지했어요.</string>
 
     <!-- Voice input and output -->
     <string name="voice_mic_needed">Maya에 마이크 권한이 필요해요. Maya 앱을 열고 🎙를 한 번 탭해 허용하세요.</string>

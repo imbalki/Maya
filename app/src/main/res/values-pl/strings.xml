@@ -704,11 +704,8 @@
     <!-- Accessibility service: pause from the bubble's hold menu, Stop on the control indicator -->
     <string name="service_pause_expired">Pauza trwała 5 minut, więc Maya zatrzymał zadanie.</string>
     <string name="service_stopped_toast">Zatrzymano. Telefon znowu należy do ciebie.</string>
-    <string name="service_paused_note">Wstrzymano: telefon jest twój, dopóki nie wznowisz</string>
-    <string name="service_paused_toast">Wstrzymano. Korzystaj z telefonu, a potem dotknij „Wstrzymano” obok dymka, by wznowić.</string>
     <string name="service_resumed_note">Wznowiono</string>
-    <string name="service_autopaused_touch">Wstrzymano, bo dotknięto ekranu. Dotknij „Wstrzymano” obok dymka, by wznowić.</string>
-    <string name="service_autopaused_call">Wstrzymano z powodu połączenia. Dotknij „Wstrzymano” obok dymka, by wznowić.</string>
+    <string name="service_autopaused_call">Wstrzymano z powodu połączenia.</string>
 
     <!-- Voice input and output -->
     <string name="voice_mic_needed">Maya potrzebuje mikrofonu. Otwórz aplikację Maya i raz kliknij 🎙, by na to zezwolić.</string>
