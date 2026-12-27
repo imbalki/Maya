@@ -2827,6 +2827,7 @@ final class Tools {
         JSONObject sc = new JSONObject().put("direction", a.optString("direction", "down"));
         if (a.has("element")) sc.put("element", a.getInt("element"));
         String last = null;
+        int same = 0; // scrolls in a row that showed nothing new: one can be a slow page or a tall picture, two are the end
         for (int i = 0; ; i++) {
             AccessibilityNodeInfo n = findText(q);
             if (n != null) {
@@ -2838,8 +2839,9 @@ final class Tools {
                 return a.optBoolean("tap") ? tapFound(q, found) : found + " Call read_screen to act on it.";
             }
             String now = String.join("\n", visibleTexts());
-            if (i >= max || now.equals(last)) {
-                return "NOT FOUND: \"" + q + "\" after " + i + " scrolls" + (now.equals(last) ? " (the end of the list)." : ".");
+            same = now.equals(last) ? same + 1 : 0;
+            if (i >= max || same >= 2) {
+                return "NOT FOUND: \"" + q + "\" after " + i + " scrolls" + (same >= 2 ? " (the end of the list)." : ".");
             }
             last = now;
             String capped = countStep("scroll", sc);
