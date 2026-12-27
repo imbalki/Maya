@@ -126,12 +126,12 @@ final class Tools {
         t.put(tool("open_url",
                 "Open a link on the phone the way tapping it would: https:// pages open in the user's browser or "
                         + "in the app that handles them (a YouTube link in YouTube), and deep links open their app "
-                        + "(mailto: a new email with address, subject and body filled in, tel: the dialer with the "
-                        + "number, geo: or a maps link a map, market:// the Play Store). For a mail, open a mailto: "
-                        + "link with everything filled in, then tap Send, and Maya asks the user to check it and press "
-                        + "Send themselves; Maya never presses Send in a mail app. Nothing is sent or called by opening "
-                        + "a link. For public web pages you only need to read, the browser_* tools work without taking "
-                        + "over the screen. Returns \"Opened\"; call read_screen to see it.",
+                        + "(mailto: a new email with address, cc, bcc, subject and body filled in, tel: the dialer with the "
+                        + "number, geo: or a maps link a map, market:// the Play Store). For a mail, open a mailto: link "
+                        + "with everything filled in: the mail is open and filled in. Your part is done: tell the user "
+                        + "to check it and tap Send themselves. Don't work in the mail app any further for this. Nothing "
+                        + "is sent or called by opening a link. For public web pages you only need to read, the browser_* "
+                        + "tools work without taking over the screen. Returns \"Opened\"; call read_screen to see it.",
                 props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:12345")), "url"));
         t.put(tool("screenshot",
                 "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs). "
@@ -497,6 +497,13 @@ final class Tools {
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer",
             DirectPhone.TEXT, DirectPhone.CALL));
+    /** A press Maya never makes in a listed mail app: the person sends it themselves. */
+    static final String MAIL_SEND_REFUSAL =
+            "Maya doesn't press Send in a mail app. Tell the user to check the mail and tap Send themselves.";
+    /** The exact answer after open_url opens a mailto: draft. */
+    static final String MAIL_OPENED =
+            "The mail is open and filled in. Your part is done: tell the user to check it and tap Send themselves. "
+                    + "Don't work in the mail app any further for this.";
 
     JSONObject call(String name, JSONObject a) throws Exception {
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
@@ -646,6 +653,8 @@ final class Tools {
     private int shownOn(String name, JSONObject a) {
         if (!Boolean.TRUE.equals(WENT.get()) || Boolean.TRUE.equals(USER_SCREEN.get()) || a != null && "user".equals(a.optString("screen")))
             return StepLog.NOWHERE;
+        if ("open_url".equals(name) && MailFlow.isMailto(a == null ? null : a.optString("url")))
+            return StepLog.NOWHERE; // no step picture of a private draft
         if (name.startsWith("browser_")) return Display.DEFAULT_DISPLAY; // (a page's picture needs no display)
         int d = display();
         if (d != Display.DEFAULT_DISPLAY || !Background.onFor(svc, screenKey())) return d;
@@ -764,7 +773,8 @@ final class Tools {
         svc.onToolActivity(name, background());
         WENT.set(true);
         String step = activity(name, a);
-        if (step != null) svc.showActivity(step, pictureKey());
+        boolean mail = "open_url".equals(name) && MailFlow.isMailto(a.optString("url"));
+        if (step != null) svc.showActivity(step, mail ? null : pictureKey());
         if (ACTIONS.contains(name)) svc.runOnMain(() -> svc.marks().clear()); // the screen is about to change
         if (PhoneTools.NAMES.contains(name)) return phone.call(name, a, ruleRun());
         switch (name) {
@@ -1078,7 +1088,7 @@ final class Tools {
     /** Answers that mean the action didn't happen: Maya refused it, the user said no, or it failed. */
     private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:", "Not called:",
             "NOT ANSWERED", "Error", "No installed app matches ", "Several apps match ", "Could not open ",
-            "Element is not visible", "Not swiped"};
+            "Element is not visible", "Not swiped", "Maya doesn't press Send"};
 
     /** Did this answer say the action wasn't done? (its first words) */
     static boolean notDone(JSONObject r) {
@@ -1935,6 +1945,7 @@ final class Tools {
         boolean quotes = "find".equals(action) || "open_app".equals(action) || "open_url".equals(action)
                 || "wait_for".equals(action) || "wait".equals(action);
         if (low.startsWith("failed")) stop = true;
+        else if (r.startsWith(MAIL_SEND_REFUSAL)) stop = true;
         else if ("open_app".equals(action) || "open_url".equals(action)) stop |= !r.startsWith("Opened");
         else if (!quotes && (low.contains("blocked") || low.contains("denied") || low.contains("not done")
                 || low.contains("could not") || low.contains("couldn't") || low.contains("cancelled")
@@ -3836,8 +3847,12 @@ final class Tools {
             List<String> labels = new ArrayList<>();
             collectControlLabels(labels, n);
             String viewId = n.getViewIdResourceName();
-            if (SendRules.channelOf(pkg) == SendRules.Channel.MAIL
-                    && (MailFlow.mailSend(pkg, labels, viewId) || Guard.sends(svc, n))) return mailHandsOn(n, pkg);
+            List<String> mailLabels = new ArrayList<>();
+            addLabels(mailLabels, n);
+            String mailId = viewId;
+            AccessibilityNodeInfo btn = clickableAncestor(n, false);
+            if ((mailId == null || mailId.isEmpty()) && btn != null) mailId = btn.getViewIdResourceName();
+            boolean mailSend = mailSendControl(n, n, pkg, mailLabels, mailId);
             boolean shop = Guard.moneyApp(svc, pkg) || ScreenDecision.shopOrPayPkg(pkg);
             boolean slider = sliderNode(n) || isSliderControl(n);
             boolean browser = Guard.browser(svc, pkg) || inWeb(n);
@@ -3853,7 +3868,7 @@ final class Tools {
             } else {
                 scr = ScreenDecision.screen(title, Collections.emptyList(), null, null, shop);
             }
-            ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
+            ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr, mailSend);
             if (payOut == ScreenDecision.Outcome.UNSEEN) {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
@@ -3876,6 +3891,8 @@ final class Tools {
                 return guardAction(verb("Swipe", l), in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
+            if (mailSend) return MAIL_SEND_REFUSAL;
+            if (SendRules.channelOf(pkg) == SendRules.Channel.MAIL && !inWeb(n) && mailReplyLabel(labels)) return null;
             if (payOut != ScreenDecision.Outcome.NAV) {
             // 1. calls via swipe/slide
             if (SendRules.callButton(pkg, labels, viewId)) {
@@ -3909,7 +3926,6 @@ final class Tools {
                         false, false, true);
             }
             if (slide) {
-                if (ch == SendRules.Channel.MAIL) return mailHandsOn(n, pkg);
                 if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP) {
                     String who = titleOnScreen();
                     String r = contactCard(ch, who);
@@ -3922,14 +3938,13 @@ final class Tools {
                 return guardAction(verb("Swipe", l), in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
-            // 4. send button dragged across in SMS/WhatsApp/Mail
-            if ((ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL)
+            // 4. send button dragged across in SMS/WhatsApp (never a mail app's Send)
+            if ((ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP)
                     && (Guard.sends(svc, n) || ComposerSend.isSend(ch, false, Guard.sends(svc, n),
                     ScreenDecision.isSendLike(ctl), labels, viewId,
                     isBesideFilledMessageBox(n, n), ComposerSend.sharePicker(realWindowTitle(),
                     conversationTitleOnScreen()), n.isEditable(), n.isScrollable(), n.isClickable(),
                     inList(n), str(n.getClassName()), roleOf(n)))) {
-                if (ch == SendRules.Channel.MAIL) return mailHandsOn(n, pkg);
                 String who = titleOnScreen();
                 String r = withSendLog(labels, viewId, contactCard(ch, who));
                 return r.isEmpty() ? null : r;
@@ -3999,70 +4014,26 @@ final class Tools {
         return to.size() == 1 ? to.get(0) : to.isEmpty() ? null : android.text.TextUtils.join(", ", to);
     }
 
-    private static String taskKey() {
-        String run = McpServer.CALLER_RUN.get();
-        if (run != null && !run.isEmpty()) return run;
-        String chat = McpServer.CALLER_CHAT.get();
-        if (chat != null && !chat.isEmpty()) return chat;
-        String key = McpServer.CALLER_KEY.get();
-        return key != null && !key.isEmpty() ? key : String.valueOf(screenKey());
-    }
+    private static final java.util.regex.Pattern MAIL_REPLY = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:reply(?:\\s+all)?)(?:\\s+button)?[^\\p{L}]*$");
 
-    private String userRevision() throws InterruptedException {
-        final String chat = McpServer.CALLER_CHAT.get();
-        if (chat == null) return "";
-        final String[] out = new String[1];
-        final CountDownLatch got = new CountDownLatch(1);
-        svc.runOnMain(() -> {
-            try {
-                out[0] = ChatHub.get(svc).userRevision(chat);
-            } finally {
-                got.countDown();
-            }
-        });
-        got.await(2, TimeUnit.SECONDS);
-        return out[0] == null ? "" : out[0];
-    }
-
-    private boolean mailSendTarget(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg,
-                                   List<String> labels, String viewId) {
+    /** A native Send control in a listed mail app (target or thing hit, not in a web page). */
+    private boolean mailSendControl(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg,
+                                    List<String> labels, String viewId) {
         if (SendRules.channelOf(pkg) != SendRules.Channel.MAIL) return false;
+        if ((target != null && inWeb(target)) || (hit != null && inWeb(hit))) return false;
         if (MailFlow.mailSend(pkg, labels, viewId)) return true;
-        if (Guard.sends(svc, target) || (hit != null && hit != target && Guard.sends(svc, hit))) return true;
         return hit != null && hit != target
                 && MailFlow.mailSend(pkg, Collections.<String>emptyList(), str(hit.getViewIdResourceName()));
     }
 
-    private String mailHandsOn(AccessibilityNodeInfo send, String pkg) throws InterruptedException {
-        String task = taskKey();
-        if (MailFlow.refused(task, userRevision())) return MailFlow.refusedMessage();
-        CARD_SHOWN.set(true);
-        final AccessibilityNodeInfo node = send;
-        String answer = svc.askMailYourself(() -> composeGone(node) ? MailFlow.COMPOSE_GONE : null);
-        if (answer == null) answer = "";
-        if (answer.startsWith("DENIED:")) return answer;
-        String done = svc.getString(R.string.maya_mail_done);
-        if (answer.startsWith(MailFlow.COMPOSE_GONE) || MailFlow.isDoneAnswer(answer, done)) {
-            String screen = readScreen();
-            // (the one look is only to say sent or not; the agent gets no element ids from it and calls read_screen)
-            synchronized (lock) {
-                for (AccessibilityNodeInfo n : lastNodes) n.recycle();
-                lastNodes.clear();
-            }
-            return MailFlow.afterDone(screen);
+    /** Reply and Reply all in a mail app only open the editor: no card. */
+    private static boolean mailReplyLabel(List<String> labels) {
+        if (labels == null) return false;
+        for (String l : labels) {
+            if (l != null && MAIL_REPLY.matcher(l.trim()).matches()) return true;
         }
-        MailFlow.refuse(task, userRevision());
-        return MailFlow.refusedMessage();
-    }
-
-    /** The compose screen is gone once its Send control no longer exists or is no longer visible. */
-    private static boolean composeGone(AccessibilityNodeInfo send) {
-        if (send == null) return true;
-        try {
-            return !send.refresh() || !send.isVisibleToUser();
-        } catch (Exception e) {
-            return true;
-        }
+        return false;
     }
 
     /** A finger's path that also remembers its points: the helper of background mode takes points, not a Path. */
@@ -4600,6 +4571,8 @@ final class Tools {
             i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
             if (m != null) {
                 if (m.addresses.length > 0) i.putExtra(Intent.EXTRA_EMAIL, m.addresses);
+                if (m.cc.length > 0) i.putExtra(Intent.EXTRA_CC, m.cc);
+                if (m.bcc.length > 0) i.putExtra(Intent.EXTRA_BCC, m.bcc);
                 if (!m.subject.isEmpty()) i.putExtra(Intent.EXTRA_SUBJECT, m.subject);
                 if (!m.body.isEmpty()) i.putExtra(Intent.EXTRA_TEXT, m.body);
             }
@@ -4612,24 +4585,25 @@ final class Tools {
                 && !Prefs.agentsTapMaya(svc))
             return "BLOCKED: that link opens Maya itself. Only the user uses Maya's screens.";
         String label = mail ? "a new mail" : url;
-        if (background()) {
+        if (background() && !mail) {
             if (url.indexOf('\t') >= 0 || url.indexOf('\n') >= 0) return "That's not a link.";
             try {
                 Background.call(svc, "view\t" + screenKey() + "\t" + url);
             } catch (java.io.IOException e) {
-                return mail ? "Could not open a new mail in the background." : "Could not open " + label + " in the background: " + e.getMessage();
+                return "Could not open " + label + " in the background: " + e.getMessage();
             }
             Thread.sleep(1500);
             return "Opened " + label + " on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         try {
-            svc.startActivity(i);
+            if (background()) Background.startOnUserScreen(svc, i);
+            else svc.startActivity(i);
         } catch (Exception e) {
             return mail ? "Could not open a new mail." : "Could not open " + url + ".";
         }
         Thread.sleep(1500);
-        if (mail) return "Opened a new mail. Ask the user to check it and tap Send themselves. Call read_screen to see it.";
+        if (mail) return MAIL_OPENED;
         return "Opened " + url + ". Call read_screen to see it.";
     }
 
@@ -4768,11 +4742,10 @@ final class Tools {
         ScreenDecision.Control ctl = ScreenDecision.control(labels, viewId, enter, slider, lookingUp,
                 target.isEditable(), ScreenWalk.inputTypeName(target.getInputType()),
                 str(target.getClassName()), hintOf(target), descOf(target), target.isShowingHintText(), "");
-        // A Send in a listed mail app is always the person's: never pressed by Maya, whatever is saved and even
-        // when payment signs are on the screen. It comes before the payment stop and the contact cards.
-        if (!enter && mailSendTarget(target, hit, pkg, labels, viewId)) return mailHandsOn(target, pkg);
+        boolean mailSend = !enter && mailSendControl(target, hit, pkg, labels, viewId);
         ScreenDecision.Screen scr = screenFor(target, ctl, shop);
-        ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
+        // A native mail Send is not the unknown-text-box payment fallback; real payments, orders and deletes stay.
+        ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr, mailSend);
         boolean browserNav = !enter && !ruleRun() && browserNav(target, hit, pkg, viewId);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
         // A committing control on a checkout or payment screen is the person's, never an Approve card.
@@ -4801,6 +4774,10 @@ final class Tools {
                     in -> tapCard(l, in), null, false, false, true);
             return r == null ? "" : r;
         }
+        // A Send in a listed mail app is never pressed by Maya: refused with no card, after real payment/delete checks.
+        if (!enter && mailSend) return MAIL_SEND_REFUSAL;
+        if (!enter && SendRules.channelOf(pkg) == SendRules.Channel.MAIL
+                && !inWeb(target) && (hit == null || !inWeb(hit)) && mailReplyLabel(labels)) return "";
         // a browser's own home, tabs, reload or back button moves between pages: it sends nothing
         if (browserNav) return null;
         // 1. calls: never in a task that doesn't ask for one; else the contact's card
@@ -4833,7 +4810,8 @@ final class Tools {
         // text is a one-shot card with the draft and receiver, no Always.
         SendRules.Channel ch = SendRules.channelOf(pkg);
         boolean sendLike = ScreenDecision.isSendLike(ctl)
-                || (!enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))));
+                || (ch != SendRules.Channel.MAIL && !enter
+                && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))));
         boolean typedComposer = scr != null && (scr.composerSend || scr.hasMessageBox || scr.composerDecided);
         SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
         String draft = phone.countsAsTyped()
@@ -4846,11 +4824,7 @@ final class Tools {
         String targetClass = onPicker ? str(target.getClassName()) : null;
         String targetRole = onPicker ? roleOf(target) : null;
         boolean guardSends = !enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
-        if (ch == SendRules.Channel.MAIL) {
-            boolean send = enter ? false // (Enter in a mail's field adds a line or a recipient)
-                    : (guardSends || sendLike);
-            if (send) return mailHandsOn(target, pkg);
-        } else if (ComposerSend.isSend(ch, enter, guardSends, sendLike, labels, viewId, besideFilled,
+        if (ch != SendRules.Channel.MAIL && ComposerSend.isSend(ch, enter, guardSends, sendLike, labels, viewId, besideFilled,
                 onPicker, target.isEditable(), target.isScrollable(), target.isClickable(), inList,
                 targetClass, targetRole)) {
             String who = titleOnScreen();

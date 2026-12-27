@@ -259,10 +259,13 @@ final class Work {
                         kind = PHONE;
                         past = str(R.string.work_opened, in.optString("app"));
                         break;
-                    case "open_url":
+                    case "open_url": {
                         kind = PHONE;
-                        past = str(R.string.work_opened, host(in.optString("url")));
+                        String url = in.optString("url");
+                        String mail = MailFlow.stepLabel(url);
+                        past = mail != null ? mail : str(R.string.work_opened, host(url));
                         break;
+                    }
                     case "press":
                     case "do_steps":
                     case "collect":

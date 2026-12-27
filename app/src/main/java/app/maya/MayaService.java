@@ -1304,22 +1304,6 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     }
 
     /**
-     * The person sends a mail themselves. The small hands-on card waits while they check the compose screen and
-     * tap Send; Done or the compose screen going away is checked by the caller with one screen read.
-     */
-    String askMailYourself(java.util.function.Supplier<String> stepDone) throws InterruptedException {
-        final String chat = McpServer.CALLER_CHAT.get();
-        if (Helpers.lookOnly(this, chat)) {
-            return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
-        }
-        MayaCards.next(MayaCards.Action.QUESTION);
-        String question = getString(R.string.maya_mail_yourself);
-        java.util.List<String> options = java.util.Arrays.asList(
-                getString(R.string.maya_mail_done), getString(R.string.maya_mail_dont));
-        return WebDevices.questionOnPhone(this, question, options, true, stepDone);
-    }
-
-    /**
      * Maya could not read what is here. The person taps it. No Approve: Maya does not press.
      */
     String askUnseenYourself(String summary) throws InterruptedException {
