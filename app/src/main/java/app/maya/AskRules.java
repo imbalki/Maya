@@ -21,7 +21,7 @@ final class AskRules {
     private static final Pattern ACTS = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])(?:"
             + "(?:purchas|reserv|donat|delet|remov|eras|wip|messag|phon|shar|invit|approv|recharg)(?:e|es|ed|ing|ion|ions|al|ation|ations)"
             + "|(?:pay|buy|order|book|renew|transfer|refund|uninstall|clear|trash|discard|send|text|(?:e-?)?mail|call|dial|ring|forward|post|publish"
-            + "|submit|confirm|install|cancel)(?:s|es|ed|ing|red|ring|ted|ting|led|ling|ment|ments|al|ation|lation)?"
+            + "|submit|confirm|install|cancel)(?:s|es|ed|ing|red|ring|ted|ting|led|ling|ment|ments|al|ation|lation|ings)?"
             + "|paid|payable|bought|check ?out|carts?|baskets?|subscri(?:be|bes|bed|bing|ptions?)|top[ -]?up|money|sent|sms|whatsapp"
             + "|repl(?:y|ies|ied|ying)|passwords?|pins?|otp)(?![\\p{L}\\p{M}])");
 
