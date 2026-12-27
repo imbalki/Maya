@@ -44,7 +44,7 @@ public class FreeLimitAndWaitingTest {
 
         String free = read("app/src/main/java/app/maya/FreeModels.java");
         assertTrue(free.contains("static boolean isOpenCodeFreeLimitFailure"));
-        assertTrue(free.contains("static boolean isOpenCodeFreeModel"));
+        assertTrue(free.contains("static boolean isFreeOpenCodeModel"));
     }
 
     @Test
@@ -62,7 +62,7 @@ public class FreeLimitAndWaitingTest {
         assertTrue(bubble.contains("top instanceof SetupActivity"));
         assertTrue(bubble.contains("top instanceof MayaActivityActivity"));
         assertTrue(bubble.contains("top instanceof MayaTaskActivity"));
-        assertTrue(bubble.contains("waitingVisibleOnTop(cardChat));"));
+        assertTrue(bubble.contains("waitingVisibleOnTop(cardChat);"));
 
         String setup = read("app/src/main/java/app/maya/SetupActivity.java");
         assertTrue(setup.contains("renderWaitingBar"));
