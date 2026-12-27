@@ -89,6 +89,26 @@ final class MailFlow {
         }
     }
 
+    // ------------------------------------------------------------------ the quick way to a new mail
+
+    static final String HINT = "To write a new email, open a mailto: link with open_url instead; it fills everything in.";
+
+    private static final Pattern COMPOSE_LABEL = Pattern.compile("(?iu)^[^\\p{L}]*(?:compose|(?:compose\\s+|write\\s+)?(?:an?\\s+)?"
+            + "new\\s+(?:e-?mail|mail|message))(?:\\s+button)?[^\\p{L}]*$");
+    private static final Pattern COMPOSE_ID = Pattern.compile("(?i)(?:^|/)(?:compose|fab_compose|compose_(?:button|fab|btn))$");
+
+    /** What follows open_app's answer (a line of its own), for a listed mail app; "" for others. */
+    static String openedHint(String pkg) {
+        return SendRules.channelOf(pkg) == SendRules.Channel.MAIL ? "\n" + HINT : "";
+    }
+
+    /** What follows a tap's answer when it pressed Compose in a listed mail app; "" else. */
+    static String composeHint(String pkg, String label, String viewId) {
+        boolean compose = label != null && COMPOSE_LABEL.matcher(label).matches()
+                || viewId != null && COMPOSE_ID.matcher(viewId).find();
+        return compose ? openedHint(pkg) : "";
+    }
+
     // ------------------------------------------------------------------ Send in a mail app
 
     /** Whole labels that send a mail, with or without "button". Not prefixes, Reply, Reply all, Forward or Sent. */

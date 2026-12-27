@@ -25,7 +25,7 @@ final class Lite {
 
     /** Always there. */
     private static final Set<String> CORE = new HashSet<>(Arrays.asList("read_screen", "tap", "type_text", "scroll",
-            "swipe", "press", "open_app", "wait_for", "ask", "confirm", "notify", "device_status",
+            "swipe", "press", "open_app", "open_url", "wait_for", "ask", "confirm", "notify", "device_status",
             DirectPhone.TEXT, DirectPhone.CALL, MORE));
 
     /** {name, what it's for, its tools}; a tool in none of them goes with "advanced". */

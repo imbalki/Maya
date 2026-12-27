@@ -794,7 +794,7 @@ final class Tools {
         if (PhoneTools.NAMES.contains(name)) return phone.call(name, a, ruleRun());
         switch (name) {
             case "read_screen": return text(readScreen());
-            case "tap": return text(tap(a, false));
+            case "tap": return text(tap(a, false) + mailHint());
             case "long_press": return text(tap(a, true));
             case "type_text": return text(typeText(a));
             case "scroll": return text(scroll(a));
@@ -1914,7 +1914,7 @@ final class Tools {
                 return false;
             }
             switch (action) {
-                case "tap": r = tap(a, false); break;
+                case "tap": r = tap(a, false); r += mailHint(); break;
                 case "long_press": r = tap(a, true); break;
                 case "type": {
                     if (a.has("x")) { // a field found by its text: into it first, then type where the focus is
@@ -2771,6 +2771,12 @@ final class Tools {
         }
         ScreenDecision.Bound fresh = boundOf(now != null ? now : hit, n != null ? hit : null, enter);
         return ScreenDecision.refuseIfChanged(judged, fresh, changed);
+    }
+
+    /** After a tap: the quick way to a new mail when it pressed Compose in a mail app, else "". */
+    private String mailHint() {
+        AccessibilityNodeInfo n = REC_NODE.get(); // (what was pressed; none when nothing was)
+        return n == null ? "" : MailFlow.composeHint(str(n.getPackageName()), Guard.buttonLabel(n), n.getViewIdResourceName());
     }
 
     private String tap(JSONObject a, boolean longPress) throws Exception {
@@ -4268,13 +4274,13 @@ final class Tools {
                 return "Could not open " + bestLabel + " in the background: " + e.getMessage();
             }
             Thread.sleep(1500);
-            return "Opened " + bestLabel + " (" + best + ") on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
+            return "Opened " + bestLabel + " (" + best + ") on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it." + MailFlow.openedHint(best);
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         svc.startActivity(launch);
         Thread.sleep(1500);
-        return "Opened " + bestLabel + " (" + best + "). Call read_screen to see it.";
+        return "Opened " + bestLabel + " (" + best + "). Call read_screen to see it." + MailFlow.openedHint(best);
     }
 
     private long installedVersion(String pkg) {
