@@ -4144,6 +4144,13 @@ final class Tools {
             }
             top.add(new String[]{pkg, label});
         }
+        if (top.isEmpty() && KnownApps.pkg(q) != null) { // "Samsung Notes", where the phone just says "Notes"
+            for (ResolveInfo ri : launchables()) {
+                if (!ri.activityInfo.packageName.equals(KnownApps.pkg(q))) continue;
+                top.add(new String[]{ri.activityInfo.packageName, String.valueOf(ri.loadLabel(pm))});
+                break;
+            }
+        }
         if (top.isEmpty()) return "No installed app matches '" + query + "'. Use list_apps to see names.";
         if (top.size() > 1) {
             // Don't guess between e.g. Amazon Shopping / Amazon Music / Amazon Alexa.

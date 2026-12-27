@@ -19,6 +19,8 @@ final class NewNote {
     static String pick(String asked, Map<String, String> installed) {
         String q = asked == null ? "" : asked.trim().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) return null;
+        String known = KnownApps.pkg(q);
+        if (known != null) return APPS.contains(known) && installed.containsKey(known) ? known : null;
         for (String p : APPS) {
             String name = installed.get(p);
             if (name != null && (p.equals(q) || name.trim().toLowerCase(Locale.ROOT).equals(q))) return p;

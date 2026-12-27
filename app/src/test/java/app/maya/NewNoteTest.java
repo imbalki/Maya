@@ -20,6 +20,13 @@ public class NewNoteTest {
         here.put(KEEP, "Keep Notes");
         assertEquals(KEEP, NewNote.pick("notes", here));
         assertNull("not on this phone", NewNote.pick("Samsung Notes", here));
+        here.put("com.coloros.note", "Notes");
+        assertNull("another maker's isn't it", NewNote.pick("Samsung Notes", here));
+        assertNull(NewNote.pick("Samsung Internet", here));
+        here.remove("com.coloros.note");
+        here.put(SAMSUNG, "Notes");
+        assertEquals("by its everyday name", SAMSUNG, NewNote.pick("Samsung Notes", here));
+        assertEquals(SAMSUNG, NewNote.pick("samsung note", here));
         here.put(SAMSUNG, "Samsung Notes");
         here.put("com.whatsapp", "WhatsApp");
         here.put("com.example.garden", "Notes");
