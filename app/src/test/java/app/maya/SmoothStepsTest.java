@@ -1,0 +1,293 @@
+package app.maya;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+
+/** Each action brings the fresh screen, taps land, and a wrong tap isn't done again. */
+public class SmoothStepsTest {
+    // ------------------------------------------------------------ the screen at rest
+
+    /** Looks every POLL_MS at what the screen reads then; how long it took. */
+    private interface Screen {
+        String at(long t);
+    }
+
+    private static long rest(Settle s, Screen screen, Settle.Verdict want) {
+        for (long t = 0; t < 20_000; t += Settle.POLL_MS) {
+            String now = screen.at(t);
+            Settle.Verdict v = s.look(t, now, now != null && now.contains("spinner"), now != null && now.contains("web"));
+            if (v == Settle.Verdict.WAIT) continue;
+            assertEquals(want, v);
+            return t;
+        }
+        throw new AssertionError("never came to rest");
+    }
+
+    @Test
+    public void aStillScreenIsReadyAtOnceAndAMovingOneIsGivenUpOn() {
+        assertTrue(rest(new Settle(null, false), t -> "a", Settle.Verdict.READY) <= 400);
+        long moved = rest(new Settle(null, false), t -> t < 500 ? "a" + t : "b", Settle.Verdict.READY);
+        assertTrue("" + moved, moved >= 700 && moved <= 1000);
+        assertTrue(rest(new Settle(null, false), t -> "a" + t, Settle.Verdict.GIVE_UP) <= Settle.STEP_MS + Settle.POLL_MS);
+    }
+
+    @Test
+    public void whatLoadsGetsLongerButNotForEver() {
+        long page = rest(new Settle("shop", true), t -> t < 400 ? "shop" : t < 2600 ? "web spinner" : "web page", Settle.Verdict.READY);
+        assertTrue("" + page, page >= 3000 && page < 3600);
+        assertTrue(rest(new Settle(null, false), t -> "spinner", Settle.Verdict.GIVE_UP) <= Settle.BUSY_MS + Settle.POLL_MS);
+        assertTrue(rest(new Settle("a", true), t -> "spinner", Settle.Verdict.GIVE_UP) <= Settle.OPEN_MS + Settle.POLL_MS);
+    }
+
+    @Test
+    public void anAppBeingOpenedIsNotTakenForTheScreenBefore() {
+        assertTrue(rest(new Settle("home", true), t -> t < 900 ? "home" : "app", Settle.Verdict.READY) >= 1200);
+        long there = rest(new Settle("app", true), t -> "app", Settle.Verdict.READY);
+        assertTrue("it was open already", there >= Settle.APPEAR_MS && there <= Settle.APPEAR_MS + 200);
+        assertTrue("one Maya can't read", rest(new Settle(null, false), t -> null, Settle.Verdict.READY) >= Settle.QUIET_BLIND_MS);
+    }
+
+    @Test
+    public void spinnersAndEmptyPagesAreBusy() {
+        assertTrue(Settle.busy("android.widget.ProgressBar", false, null, 0));
+        assertTrue(Settle.busy("android.widget.ProgressBar", true, "com.example.browser:id/toolbar_progress_bar", 0));
+        assertFalse("how much of a film was seen", Settle.busy("android.widget.ProgressBar", true, "com.example.films:id/watched", 0));
+        assertTrue(Settle.busy("android.webkit.WebView", false, null, 0));
+        assertFalse(Settle.busy("android.webkit.WebView", false, null, 3));
+        assertFalse(Settle.busy("android.widget.TextView", false, null, 0));
+    }
+
+    // ------------------------------------------------------------ the screen in the answer
+
+    @Test
+    public void actionsBringTheScreen() {
+        for (String t : new String[]{"tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "wait_for", "find", "do_steps"})
+            assertTrue(t, FreshScreen.wanted(t, "Done.", false, true));
+        for (String t : new String[]{"read_screen", "screenshot", "ask", "confirm", "collect", "browser_open", "notify"})
+            assertFalse(t, FreshScreen.wanted(t, "Done.", false, true));
+        assertFalse("a small model's chat", FreshScreen.wanted("tap", "Tapped (1, 2).", true, true));
+        assertFalse("not to be read", FreshScreen.wanted("tap", "Tapped (1, 2).", false, false));
+        for (String s : new String[]{"BLOCKED: a card is waiting", "PAUSED: the user", "SCREEN CHANGED: the user", "STOPPED by Maya", Tools.MAIL_OPENED})
+            assertFalse(s, FreshScreen.wanted("tap", s, false, true));
+        assertTrue("so it can go on", FreshScreen.wanted("tap", "Not tapped: this element is covered", false, true));
+    }
+
+    @Test
+    public void theSameScreenIsNotRepeated() {
+        String same = FreshScreen.part("## App\n[0] Button", "## App\n[0] Button", "", true);
+        assertTrue(same.contains("NOTHING CHANGED"));
+        assertFalse(same.contains("[0]"));
+        String fresh = FreshScreen.part("## App\n[0] Button", "## App\n[0] Text", "\n(A toast)", true);
+        assertTrue(fresh.contains("[0] Button") && fresh.endsWith("(A toast)"));
+        assertFalse(fresh.contains("still loading"));
+        assertTrue(FreshScreen.part("a", null, "", false).contains("still loading"));
+    }
+
+    @Test
+    public void theAnswerNoLongerAsksForARead() {
+        for (String s : new String[]{"Tapped (1, 2). Call read_screen to see the result.", "Scrolled down. Call read_screen to see the new content.",
+                "Opened Shop (com.example.shop). Call read_screen to see it.", "FOUND after 1 scroll: \"Red\" at 1,2. Call read_screen to act on it.",
+                "Done 2 of 2 steps. Call read_screen before going on."}) {
+            String t = FreshScreen.trim(s);
+            assertFalse(t, t.contains("read_screen"));
+            assertTrue(t, t.endsWith("."));
+        }
+    }
+
+    @Test
+    public void aSmallModelIsStillToldToRead() throws Exception {
+        JSONArray all = new JSONArray().put(new JSONObject().put("name", "tap").put("description", "Tap." + FreshScreen.NOTE))
+                .put(new JSONObject().put("name", "ask").put("description", "Ask."));
+        JSONArray lite = FreshScreen.lite(all);
+        assertEquals("Tap. Call read_screen to see the result.", lite.getJSONObject(0).getString("description"));
+        assertEquals("Ask.", lite.getJSONObject(1).getString("description"));
+        assertTrue("the others' stay", all.getJSONObject(0).getString("description").endsWith(FreshScreen.NOTE));
+        assertTrue(McpServer.INSTRUCTIONS.contains(McpServer.LOOK_LINE));
+        assertFalse(TestFiles.read("../linux/system-prompt.md").contains("After every action, call read_screen"));
+    }
+
+    @Test
+    public void stepsStopAtSomethingUnexpected() {
+        assertTrue(FreshScreen.unexpected("type", "Typed 3 characters. The field now reads “ab”: check it with read_screen."));
+        assertTrue(FreshScreen.unexpected("type", "Not typed: this is a password field."));
+        assertTrue(FreshScreen.unexpected("tap", "Element is not visible; scroll to it first."));
+        assertFalse(FreshScreen.unexpected("type", "Typed 3 characters."));
+        assertFalse(FreshScreen.unexpected("tap", "Tapped (1, 2)."));
+    }
+
+    @Test
+    public void aCardAlwaysEndsTheBatchAndFindTapsThroughTap() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String steps = tools.substring(tools.indexOf("private String doSteps("), tools.indexOf("private boolean step("));
+        assertTrue(steps.contains("if (CARD_SHOWN.get()"));
+        String found = tools.substring(tools.indexOf("private String tapFound("), tools.indexOf("private String find("));
+        assertTrue(found.contains("svc.awaitResume(\"tap\")") && found.contains("countStep(\"tap\"") && found.contains("tap(new JSONObject()"));
+        assertFalse("never its own way round the checks", found.contains("performAction") || found.contains("gesture("));
+    }
+
+    // ------------------------------------------------------------ taps that land
+
+    @Test
+    public void theRulesLookAtWhatIsReallyPressed() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String tap = tools.substring(tools.indexOf("private String tapElement("), tools.indexOf("private static TapPlan.Way way("));
+        int guard = tap.indexOf("guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit)");
+        assertTrue(guard > 0 && tap.indexOf("performAction(") > guard && tap.indexOf("gesture(") > guard);
+        assertTrue("and once more after a card, and before the finger", tap.split("samePress\\(", -1).length >= 3);
+        assertTrue("the user having the phone holds a direct click too", tap.indexOf("svc.paused()") < tap.indexOf("performAction("));
+    }
+
+    @Test
+    public void thePlaceIsUsedOnceTwoReadingsAgree() {
+        TapPlan.Steady s = new TapPlan.Steady();
+        assertFalse(s.same(0, 900, 400, 1000));
+        assertFalse("a banner pushed it down", s.same(0, 1100, 400, 1200));
+        assertTrue(s.same(0, 1100, 400, 1200));
+    }
+
+    private static TapPlan.Way plan(TapPlan.Over over, boolean click, boolean cleared) {
+        return TapPlan.choose(over, click, cleared, TapMemory.Verdict.GO, true);
+    }
+
+    @Test
+    public void underAnotherControlItGetsItsOwnClick() {
+        assertEquals(TapPlan.Way.FINGER, plan(TapPlan.Over.NOTHING, true, false));
+        assertEquals("an invisible layer or a bar", TapPlan.Way.CLICK, plan(TapPlan.Over.CONTROL, true, false));
+        assertEquals(TapPlan.Way.CLICK, plan(TapPlan.Over.PLAIN, true, false));
+        assertEquals("no click of its own", TapPlan.Way.CLEAR, plan(TapPlan.Over.CONTROL, false, false));
+        assertEquals("still under it: say so", TapPlan.Way.REFUSE, plan(TapPlan.Over.CONTROL, false, true));
+        assertEquals("only a label there", TapPlan.Way.FINGER, plan(TapPlan.Over.PLAIN, false, false));
+    }
+
+    @Test
+    public void theOtherWayIsNeverAFingerOnSomethingElse() {
+        TapMemory.Verdict other = TapMemory.Verdict.OTHER_WAY;
+        assertEquals(TapPlan.Way.CLICK, TapPlan.choose(TapPlan.Over.NOTHING, true, false, other, true));
+        assertEquals(TapPlan.Way.FINGER, TapPlan.choose(TapPlan.Over.NOTHING, true, false, other, false));
+        assertEquals(TapPlan.Way.REFUSE, TapPlan.choose(TapPlan.Over.CONTROL, true, false, other, false));
+        assertEquals("nothing else to try: once more", TapPlan.Way.FINGER, TapPlan.choose(TapPlan.Over.NOTHING, false, false, other, true));
+        assertEquals(TapPlan.Way.REFUSE, TapPlan.choose(TapPlan.Over.NOTHING, true, false, TapMemory.Verdict.REFUSE, true));
+    }
+
+    @Test
+    public void scrollingClearGoesTowardsTheMiddle() {
+        assertTrue("under a bar at the top: down", TapPlan.clearBy(150, 2000) > 0);
+        assertTrue("under a bar at the bottom: up", TapPlan.clearBy(1900, 2000) < 0);
+        for (int y = 0; y <= 2000; y += 100) assertTrue(Math.abs(TapPlan.clearBy(y, 2000)) >= 400 && Math.abs(TapPlan.clearBy(y, 2000)) <= 700);
+    }
+
+    @Test
+    public void findTapsOnlyWhenItIsSure() {
+        assertTrue(TapPlan.sure(1, 1));
+        assertTrue(TapPlan.sure(0, 1));
+        assertFalse(TapPlan.sure(2, 2));
+        assertFalse(TapPlan.sure(0, 3));
+        assertFalse(TapPlan.sure(0, 0));
+    }
+
+    // ------------------------------------------------------------ no wrong tap again
+
+    private static final String BUY = TapMemory.key("com.example.browser", "Button", "Buy", null, false);
+
+    private static String page(String... changed) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 40; i++) b.append("line ").append(i).append('\n');
+        for (String c : changed) b.append(c).append('\n');
+        return b.toString();
+    }
+
+    private static final String MENU = "Home\nLaptops\nPhones\nHelp\n";
+
+    @Test
+    public void aTapThatOpenedTheSitesMenuIsMadeAnotherWayThenRefused() {
+        TapMemory m = new TapMemory();
+        assertEquals(TapMemory.Verdict.GO, m.before(BUY, 500, 900, page(), 0));
+        m.tapped(BUY, 500, 900, page(), null, true, 0);
+        m.ledTo(MENU);
+        // the menu is closed again, and a banner has pushed the page down meanwhile
+        String back = page("A banner");
+        assertEquals(TapMemory.Verdict.OTHER_WAY, m.before(BUY, 500, 1100, back, 1000));
+        assertTrue(m.finger(BUY, 500, 1100, back));
+        m.tapped(BUY, 500, 1100, back, null, false, 1000);
+        m.ledTo(MENU);
+        assertEquals(TapMemory.Verdict.REFUSE, m.before(BUY, 500, 1100, back, 2000));
+        assertEquals("forgotten in time", TapMemory.Verdict.GO, m.before(BUY, 500, 1100, back, 3_600_000));
+    }
+
+    @Test
+    public void closingTheWrongMenuDoesNotMakeItRight() {
+        TapMemory m = new TapMemory();
+        m.tapped(BUY, 500, 900, page(), MENU, true, 0);
+        m.tapped(TapMemory.key("com.example.browser", "Button", "Close menu", null, false), 900, 100, MENU, page(), true, 10);
+        assertEquals(TapMemory.Verdict.OTHER_WAY, m.before(BUY, 500, 900, page(), 20));
+    }
+
+    @Test
+    public void usingTheScreenItLedToMakesItRight() {
+        TapMemory m = new TapMemory();
+        m.tapped(BUY, 500, 900, page(), MENU, true, 0);
+        m.tapped(TapMemory.key("com.example.browser", "Link", "Laptops", null, false), 300, 300, MENU, "Laptops page", true, 10);
+        assertEquals(TapMemory.Verdict.GO, m.before(BUY, 500, 900, page(), 20));
+        m.tapped(BUY, 500, 900, page(), "Your name\n", true, 30);
+        m.used("Your name\n");
+        assertEquals("typed there", TapMemory.Verdict.GO, m.before(BUY, 500, 900, page(), 40));
+    }
+
+    @Test
+    public void nothingChangedIsUnwantedToo() {
+        TapMemory m = new TapMemory();
+        m.tapped(BUY, 500, 900, page(), page(), true, 0);
+        assertEquals(TapMemory.Verdict.OTHER_WAY, m.before(BUY, 500, 900, page(), 10));
+        assertEquals("another one that says the same", TapMemory.Verdict.GO, m.before(BUY, 500, 1500, page(), 10));
+        assertEquals("a slow app reacted after all", TapMemory.Verdict.GO, m.before(BUY, 500, 900, page("Added"), 10));
+    }
+
+    @Test
+    public void buttonsPressedAgainAndAgainAreLeftAlone() {
+        TapMemory m = new TapMemory();
+        String plus = TapMemory.key("com.example.shop", "Button", "Increase quantity", null, false);
+        for (int i = 1; i < 12; i++) {
+            assertEquals("press " + i, TapMemory.Verdict.GO, m.before(plus, 700, 900, page("Quantity " + i), i));
+            m.tapped(plus, 700, 900, page("Quantity " + i), null, true, i);
+            m.ledTo(page("Quantity " + (i + 1)));
+        }
+        String next = TapMemory.key("com.example.setup", "Button", "Next", null, false);
+        for (int i = 1; i < 6; i++) {
+            assertEquals(TapMemory.Verdict.GO, m.before(next, 700, 1900, "Page " + i + "\nNext\n", 100 + i));
+            m.tapped(next, 700, 1900, "Page " + i + "\nNext\n", "Page " + (i + 1) + "\nNext\n", true, 100 + i);
+        }
+        assertNull("a keypad's digit", TapMemory.key("com.example.dialer", "Button", "5", "id/five", false));
+        assertNull(TapMemory.key("com.example.shop", "Button", "+", null, false));
+        assertNull("a text field", TapMemory.key("com.example.shop", "EditText", "Search", "id/search", true));
+        assertNull("a map or a game", TapMemory.key("com.example.game", "View", null, null, false));
+        for (int i = 0; i < 9; i++) {
+            assertEquals(TapMemory.Verdict.GO, m.before(null, 1, 1, page(), 200));
+            m.tapped(null, 1, 1, page(), page(), true, 200);
+        }
+    }
+
+    @Test
+    public void plusAfterMinusIsNotAReturn() {
+        TapMemory m = new TapMemory();
+        String plus = TapMemory.key("com.example.shop", "Button", "Increase", null, false), minus = TapMemory.key("com.example.shop", "Button", "Decrease", null, false);
+        m.tapped(plus, 700, 900, page("Quantity 1"), page("Quantity 2"), true, 0);
+        m.tapped(minus, 500, 900, page("Quantity 2"), page("Quantity 1"), true, 1);
+        TapMemory.Verdict v = m.before(plus, 700, 900, page("Quantity 1"), 2);
+        assertTrue("never refused", v != TapMemory.Verdict.REFUSE);
+    }
+
+    @Test
+    public void placesFocusAndClocksDoNotMakeAnotherScreen() {
+        String a = "window 3\n0,10,20,30 f Buy|null|null\n0,40,20,60 Ends in 04:59|null|null\nkeyboard\n";
+        String b = "window 3\n0,110,20,130 Buy|null|null\n0,140,20,160 Ends in 04:12|null|null\n";
+        assertEquals(TapMemory.lines(a), TapMemory.lines(b));
+        assertFalse(TapMemory.lines(a).equals(TapMemory.lines(a.replace(" f Buy", " s Buy"))));
+        assertNull(TapMemory.lines(null));
+    }
+}

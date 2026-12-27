@@ -765,6 +765,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         setServiceInfo(info);
     }
 
+    /** Must the agent look at the screen again before it acts on it, as the user used the phone meanwhile? */
+    boolean mustReread() {
+        return rereadNeeded;
+    }
+
     /** The user did something on the screen the agent asked for: the agent re-reads it before acting. */
     void screenChangedByUser() {
         rereadNeeded = true;
@@ -776,7 +781,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     public JSONArray listTools() throws JSONException {
         Sessions.Session lite = Lite.caller(this); // a small model's chat: a dozen tools, more on request
         JSONArray all = ToolSwitch.filter(this, tools.list()); // (the ones the user turned off aren't offered)
-        return lite != null ? Lite.filter(all, lite) : all;
+        return lite != null ? Lite.filter(FreshScreen.lite(all), lite) : all;
     }
 
     @Override

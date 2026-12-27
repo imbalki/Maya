@@ -925,7 +925,7 @@ final class FreeModels {
      * Any other tool (including any unknown tool name) counts as acting (fail-closed).
      */
     private static final Set<String> READ_ONLY_TOOLS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "read_screen", "screen_text", "screenshot", "list_apps", "current_app", "find",
+            "read_screen", "screen_text", "screenshot", "list_apps", "current_app", // (not find: it scrolls, and can tap)
             "clipboard_get", "sms_list", "contacts_search", "calendar_events", "location",
             "battery", "notifications", "browser_read", "browser_snapshot", "browser_text",
             "read", "glob", "grep", "search", "ls", "web_search", "webfetch",

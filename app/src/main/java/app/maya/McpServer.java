@@ -34,8 +34,13 @@ final class McpServer {
     /** What a client shows its model ahead of the tools: how to work with them, and the rules Maya enforces anyway. */
     /** The last sentence of INSTRUCTIONS: left out for a chat whose tools don't include the browser's (see initialize). */
     static final String BROWSER_LINE = "The browser_* tools are a separate background browser for public web pages that doesn't use the screen.";
+    /** How to look at the screen; a lite chat's answers don't bring it (see FreshScreen), so it is told otherwise. */
+    static final String LOOK_LINE = "Start with read_screen. After that every action's answer ends with the fresh screen and its new "
+            + "element ids: act on those, and don't call read_screen after an action. Scroll to something you can name with find "
+            + "(tap: true taps it too), and send steps you are sure of together in one do_steps. ";
+    static final String LITE_LOOK_LINE = "Start with read_screen, and call it again after every action: element ids change with each read. ";
     static final String INSTRUCTIONS = "Tools to see and operate this Android phone, through the Maya app. "
-            + "Start with read_screen, and call it again after every action: element ids change with each read. "
+            + LOOK_LINE
             + "Prefer read_screen over screenshot; use screenshot for images, maps, games and other drawn content. "
             + "Tap a text field before type_text, and use the app's send button rather than assuming Enter sends. "
             + "Use open_app to switch apps. For a text (SMS) or a call use send_text or call_contact first, never the Messages "
@@ -572,6 +577,7 @@ final class McpServer {
                     if (lite != null) tools.put("listChanged", true);
                     // Qwen4's fixed list has no browser tools: their sentence made it look for tools it wasn't given
                     String said = lite != null && Lite.fixed(lite) ? INSTRUCTIONS.replace(" " + BROWSER_LINE, "") : INSTRUCTIONS;
+                    if (lite != null) said = said.replace(LOOK_LINE, LITE_LOOK_LINE);
                     JSONObject result = new JSONObject()
                             .put("protocolVersion", params.optString("protocolVersion", DEFAULT_PROTOCOL))
                             .put("capabilities", new JSONObject().put("tools", tools))
