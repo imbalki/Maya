@@ -1,0 +1,43 @@
+package app.maya;
+
+import org.junit.Test;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/** A text goes straight into a new note only in a notes app on this phone, never to an app that sends. */
+public class NewNoteTest {
+    private static final String SAMSUNG = "com.samsung.android.app.notes", KEEP = "com.google.android.keep";
+
+    @Test
+    public void onlyANotesAppIsPicked() {
+        Map<String, String> here = new HashMap<>();
+        assertNull("none here", NewNote.pick("notes", here));
+        here.put(KEEP, "Keep Notes");
+        assertEquals(KEEP, NewNote.pick("notes", here));
+        assertNull("not on this phone", NewNote.pick("Samsung Notes", here));
+        here.put(SAMSUNG, "Samsung Notes");
+        here.put("com.whatsapp", "WhatsApp");
+        here.put("com.example.garden", "Notes");
+        assertEquals("the phone's own first", SAMSUNG, NewNote.pick("notes", here));
+        assertEquals(SAMSUNG, NewNote.pick(" samsung notes ", here));
+        assertEquals(KEEP, NewNote.pick("Keep", here));
+        assertEquals(KEEP, NewNote.pick(KEEP, here));
+        for (String s : new String[]{"WhatsApp", "com.whatsapp", "com.example.garden", "Gmail", "", null}) assertNull(s, NewNote.pick(s, here));
+        for (String p : NewNote.APPS) assertTrue(p, PlainOk.notes(p));
+    }
+
+    @Test
+    public void theTextGoesToThatAppAndTheOldWaysStay() throws Exception {
+        String phone = NamelessSpotTest.read("src/main/java/app/maya/PhoneTools.java"), tools = NamelessSpotTest.read("src/main/java/app/maya/Tools.java");
+        String note = phone.substring(phone.indexOf("private String newNote("), phone.indexOf("private String saveToDownloads("));
+        assertTrue(note.contains(".setPackage(") && note.contains("NewNote.pick("));
+        assertTrue("not in a notification rule's run", phone.substring(phone.indexOf("NOT_IN_RULES ="), phone.indexOf("NOT_IN_RULES =") + 200).contains("\"share\""));
+        String refused = tools.substring(tools.indexOf("private static String notTaken("));
+        assertTrue("the refusal tells both ways", refused.contains("note_app") && refused.contains("clipboard_write") && refused.contains("Paste"));
+    }
+}

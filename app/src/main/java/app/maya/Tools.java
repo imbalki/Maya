@@ -3367,7 +3367,7 @@ final class Tools {
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
             boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-            if (!ok) throw new IllegalStateException("This field did not accept text.");
+            if (!ok) throw new IllegalStateException(notTaken(str(target.getPackageName())));
             result = "Typed " + text.length() + " characters.";
             if (!target.isPassword()) { // some fields take the text and then change or drop it
                 Thread.sleep(150);
@@ -3425,6 +3425,13 @@ final class Tools {
             result += sent ? " Pressed enter." : " Enter action not supported here; tap the send button instead.";
         }
         return appendButtonNote(result);
+    }
+
+    /** A field refused the text. In a notes app, whose page may draw itself: the short ways that do work. */
+    private static String notTaken(String pkg) {
+        return "This field did not accept text." + (!PlainOk.notes(pkg) ? "" : " Don't try typing here again. For a new note, the "
+                + "share tool with note_app and the whole text opens one already filled. In this note: clipboard_write the text, "
+                + "long_press the empty page, tap Paste.");
     }
 
     /** Is the node part of a web page (Chrome, an app's WebView)? */

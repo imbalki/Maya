@@ -4731,7 +4731,7 @@ final class ChatHub {
             case "clipboard_write": return MayaApp.str(R.string.hub_tool_clipboard_write);
             case "set_alarm": return MayaApp.str(R.string.hub_tool_set_alarm, in.optString("time"));
             case "set_timer": return MayaApp.str(R.string.hub_tool_set_timer);
-            case "share": return MayaApp.str(R.string.hub_tool_share);
+            case "share": return MayaApp.str(in.optString("note_app").isEmpty() ? R.string.hub_tool_share : R.string.maya_tool_new_note);
             case GalleryAttach.NAME: return MayaApp.str(R.string.maya_tool_attach_picture);
             case "save_to_downloads": return MayaApp.str(R.string.hub_tool_save_downloads, said(full, in.optString("path").replaceAll(".*/", ""), 40));
             case "device_status": return MayaApp.str(R.string.hub_tool_device_status);

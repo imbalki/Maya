@@ -74,10 +74,13 @@ final class PhoneTools {
                 "seconds"));
         t.put(Tools.tool("share", "Open Android's share sheet with a text or a file, so the user picks the app to send "
                 + "it with (a chat, an email, a cloud drive). The user chooses; nothing is sent by opening it. The file "
-                + "must be in your work folder (/root/.maya/work) or this chat's files.",
+                + "must be in your work folder (/root/.maya/work) or this chat's files. To write a note, give note_app: a "
+                + "new note opens there already filled with the text, with no typing.",
                 Tools.props().put("text", Tools.strProp("Text to share (or a caption with the file)"))
+                        .put("note_app", Tools.strProp("Optional, for a text only: open it as a new note in this notes app "
+                                + "(\"Samsung Notes\", \"Keep\", or \"notes\" for the phone's own) instead of the share sheet"))
                         .put("path", Tools.strProp("Optional: full path of a file in Maya's Linux"))
-                        .put("title", Tools.strProp("Optional: the share sheet's title"))));
+                        .put("title", Tools.strProp("Optional: the share sheet's title, or the note's"))));
         t.put(Tools.tool("save_to_downloads", "Copy a file from Maya's Linux into the phone's Downloads folder "
                 + "(Downloads/Maya), where the user and their apps can open it. The file must be in your work folder "
                 + "(/root/.maya/work) or this chat's files.",
@@ -273,6 +276,10 @@ final class PhoneTools {
     private String share(JSONObject a) throws Exception {
         String text = a.optString("text"), path = a.optString("path");
         if (text.isEmpty() && path.isEmpty()) return "Give a text, a file path, or both.";
+        if (!a.optString("note_app").trim().isEmpty()) {
+            return path.isEmpty() ? newNote(a.optString("note_app"), a.optString("title").trim(), text)
+                    : "A new note takes a text only. Share the file without note_app.";
+        }
         Intent send = new Intent(Intent.ACTION_SEND);
         if (!path.isEmpty()) {
             File f = agentFile(path);
@@ -292,6 +299,27 @@ final class PhoneTools {
         svc.runOnMain(() -> svc.startActivity(chooser));
         return "The share sheet is open: the user picks the app. Nothing has been sent; if they asked you to send it "
                 + "somewhere, the approval rules still apply in that app.";
+    }
+
+    /** See {@link NewNote}. */
+    private String newNote(String asked, String title, String text) {
+        android.content.pm.PackageManager pm = svc.getPackageManager();
+        java.util.Map<String, String> here = new java.util.HashMap<>();
+        for (String p : NewNote.APPS) {
+            try {
+                here.put(p, String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(p, 0))));
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                // not on this phone
+            }
+        }
+        String pkg = NewNote.pick(asked, here);
+        String other = " Open the app with open_app instead, put the text on the clipboard with clipboard_write, long_press the empty page and tap Paste.";
+        if (pkg == null) return "Error: no notes app \u201c" + asked.trim() + "\u201d that takes a new note this way." + other;
+        Intent note = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(pkg);
+        if (!title.isEmpty()) note.putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TITLE, title);
+        if (!start(note)) return "Error: " + here.get(pkg) + " doesn't take a text from other apps." + other;
+        return "A new note with this text is opening in " + here.get(pkg) + ". Call read_screen: if it asks where to put the text, "
+                + "choose a new note, then save it. Check the text and the title there; don't type the text again.";
     }
 
     private String saveToDownloads(JSONObject a) throws Exception {

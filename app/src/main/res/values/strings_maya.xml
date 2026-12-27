@@ -50,6 +50,7 @@
     <string name="maya_spot">%1$s %2$s. It has no name.</string>
     <string name="maya_spot_in">%1$s %2$s in %3$s. It has no name.</string>
     <string name="maya_spot_post">%1$s %2$s (it has no name)</string>
+    <string name="maya_tool_new_note">Writing a new note</string>
     <string name="maya_spot_may">It may send or post what is written.</string>
     <string name="maya_vague_card">This button may send or post what is written.</string>
     <string name="maya_chat_card">Send this message?</string>
