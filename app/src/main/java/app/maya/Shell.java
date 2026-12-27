@@ -57,7 +57,7 @@ import java.util.Map;
  */
 public final class Shell {
     /** Raised when the protocol changes: Maya restarts a helper that answers another number. */
-    static final int VERSION = 14; // (14: no change of its own; started by the earlier one, issue #79)
+    static final int VERSION = 15; // (15: mailto: opens a mail compose with address, subject and body)
     /** A chat's display goes when nothing was asked of it for this long (Maya keeps the ones in use alive). */
     private static final long IDLE_MS = 10 * 60_000;
 
@@ -312,12 +312,34 @@ public final class Shell {
             }
             case "view": { // view <chat> <uri> [package]: a link, opened on the chat's display
                 Screen s = awake(a[1]);
-                List<String> c = new ArrayList<>(java.util.Arrays.asList("start", "--display", String.valueOf(s.id),
-                        "-a", "android.intent.action.VIEW", "-d", a[2]));
-                if (a.length > 3 && !a[3].isEmpty()) {
-                    pkg(a[3]);
-                    c.add("-p");
-                    c.add(a[3]);
+                List<String> c;
+                MailFlow.Mailto mail = MailFlow.parseMailto(a[2]);
+                if (mail != null) {
+                    c = new ArrayList<>(java.util.Arrays.asList("start", "--display", String.valueOf(s.id),
+                            "-a", "android.intent.action.SENDTO", "-d", "mailto:"));
+                    if (mail.addresses.length > 0) {
+                        c.add("--esa");
+                        c.add("android.intent.extra.EMAIL");
+                        c.add(String.join(",", mail.addresses));
+                    }
+                    if (!mail.subject.isEmpty()) {
+                        c.add("--es");
+                        c.add("android.intent.extra.SUBJECT");
+                        c.add(mail.subject);
+                    }
+                    if (!mail.body.isEmpty()) {
+                        c.add("--es");
+                        c.add("android.intent.extra.TEXT");
+                        c.add(mail.body);
+                    }
+                } else {
+                    c = new ArrayList<>(java.util.Arrays.asList("start", "--display", String.valueOf(s.id),
+                            "-a", "android.intent.action.VIEW", "-d", a[2]));
+                    if (a.length > 3 && !a[3].isEmpty()) {
+                        pkg(a[3]);
+                        c.add("-p");
+                        c.add(a[3]);
+                    }
                 }
                 return am(c.toArray(new String[0]));
             }

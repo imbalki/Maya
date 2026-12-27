@@ -1159,7 +1159,11 @@ final class ScreenDecision {
         if (c == null) return false;
         if (c.enter) return true;
         if (c.words.isEmpty()) return false;
-        return SEND_LIKE.matcher(c.words).matches();
+        return isSendLikeLabel(c.words);
+    }
+
+    static boolean isSendLikeLabel(String words) {
+        return words != null && !words.trim().isEmpty() && SEND_LIKE.matcher(words.trim()).matches();
     }
 
     static boolean isConfirmContainer(boolean scrollable, boolean wholeWindow, boolean hasText) {
