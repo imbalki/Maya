@@ -63,11 +63,12 @@ final class Voice {
     private static int ttsGen;
     private static String pending;
     /**
-     * The voice the engine started with (the one chosen in the phone's settings: a Marmalade alias, say). A reply in
-     * another language switches the language; the next one back in this language gets this voice again, not the
-     * engine's default for the language.
+     * The voice chosen once when the engine was ready: the same one from the first word on, and the same one next
+     * time when the engine and voice still exist. A reply clearly in another language changes only the language for
+     * that reply; the next one gets this voice again.
      */
-    private static android.speech.tts.Voice userVoice;
+    private static android.speech.tts.Voice baseVoice;
+    private static java.util.Locale baseLocale;
 
     private Voice() {
     }
@@ -1029,6 +1030,8 @@ final class Voice {
         tts = null;
         ttsReady = false;
         boundEngine = null;
+        baseVoice = null;
+        baseLocale = null;
         if (old != null) {
             try {
                 old.shutdown();
@@ -1083,15 +1086,169 @@ final class Voice {
         }
     }
 
+    private static android.content.SharedPreferences ttsPrefs(Context c) {
+        return c.getApplicationContext().getSharedPreferences("voice_tts", Context.MODE_PRIVATE);
+    }
+
+    /**
+     * The remembered voice wins only when the actual engine is the same, the engine's default voice has not changed
+     * since it was saved, and that voice still exists; otherwise the engine's default voice is used. A network voice
+     * that exists is kept too.
+     */
+    static String voiceChoice(String actualEngine, String savedEngine, String savedVoice, String savedDefault,
+                              java.util.Collection<String> available, String defaultVoice) {
+        String ae = actualEngine == null ? "" : actualEngine;
+        String se = savedEngine == null ? "" : savedEngine;
+        String d = defaultVoice == null ? "" : defaultVoice;
+        String sd = savedDefault == null ? "" : savedDefault;
+        if (!ae.equals(se) || !d.equals(sd)) return defaultVoice;
+        if (savedVoice != null && !savedVoice.isEmpty() && available != null && available.contains(savedVoice))
+            return savedVoice;
+        return defaultVoice;
+    }
+
+    /** Only a successful setVoice counts as selecting the voice. */
+    static boolean voiceSet(int result) {
+        return result == TextToSpeech.SUCCESS;
+    }
+
+    /** Without a base voice actually set, skip voice switching and speak with the engine's own voice. */
+    static boolean canSwitchBaseVoice(boolean baseSelected) {
+        return baseSelected;
+    }
+
+    /** Whether this whole reply should temporarily use another language; no base voice means no switching. */
+    static boolean switchForReply(boolean baseSelected, String text, String baseLang, String detectedLang) {
+        return canSwitchBaseVoice(baseSelected) && shouldSwitchLanguage(text, baseLang, detectedLang);
+    }
+
+    /**
+     * Language changes only when the whole reply is clearly in another language: not for a short reply, a single
+     * word or name, a number, or text in the base language.
+     */
+    static boolean shouldSwitchLanguage(String text, String baseLang, String detectedLang) {
+        if (text == null || baseLang == null || detectedLang == null) return false;
+        String b = baseLang.trim().toLowerCase(java.util.Locale.ROOT);
+        String d = detectedLang.trim().toLowerCase(java.util.Locale.ROOT);
+        if (b.isEmpty() || d.isEmpty() || b.equals(d)) return false;
+        String t = text.trim();
+        if (t.isEmpty()) return false;
+        int letters = 0, words = 0;
+        boolean inWord = false;
+        for (int i = 0; i < t.length(); ) {
+            int cp = t.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isLetter(cp)) {
+                letters++;
+                if (!inWord) {
+                    words++;
+                    inWord = true;
+                }
+            } else {
+                inWord = false;
+            }
+        }
+        boolean noSpaces = d.equals("ja") || d.equals("zh") || d.equals("ko") || d.equals("th");
+        return noSpaces ? letters >= 8 : letters >= 18 && words >= 3;
+    }
+
+    /** The engine package actually bound by this TextToSpeech instance (AOSP keeps getCurrentEngine hidden). */
+    private static String actualEngine(TextToSpeech t) {
+        if (t == null) return "";
+        try {
+            Object e = TextToSpeech.class.getMethod("getCurrentEngine").invoke(t);
+            return e instanceof String ? (String) e : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static boolean setVoiceResult(android.speech.tts.Voice v) {
+        if (v == null || tts == null) return false;
+        try {
+            return voiceSet(tts.setVoice(v));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** Choose the voice once when the engine is ready and set it before the first reply. */
+    private static void chooseBaseVoice(Context c) {
+        baseVoice = null;
+        baseLocale = null;
+        android.content.SharedPreferences sp = ttsPrefs(c);
+        String savedEngine = sp.getString("engine", "");
+        String savedName = sp.getString("voice", "");
+        String savedDefault = sp.getString("default", "");
+        java.util.Set<android.speech.tts.Voice> voices = null;
+        try {
+            voices = tts.getVoices();
+        } catch (Exception ignored) {
+        }
+        java.util.Map<String, android.speech.tts.Voice> byName = new java.util.HashMap<>();
+        if (voices != null) {
+            for (android.speech.tts.Voice v : voices) {
+                if (v != null && v.getName() != null) byName.put(v.getName(), v);
+            }
+        }
+        android.speech.tts.Voice def = null;
+        try {
+            def = tts.getDefaultVoice();
+        } catch (Exception ignored) {
+        }
+        if (def == null) {
+            try {
+                def = tts.getVoice();
+            } catch (Exception ignored) {
+            }
+        }
+        String engine = actualEngine(tts);
+        String defName = def == null ? null : def.getName();
+        String chosen = voiceChoice(engine, savedEngine, savedName, savedDefault, byName.keySet(), defName);
+        android.speech.tts.Voice pick = chosen == null ? null : byName.get(chosen);
+        if (pick == null) pick = def;
+        if (pick == null) return; // no voice could be selected: speak with the engine's own voice
+        boolean ok = setVoiceResult(pick);
+        if (!ok) { // the remembered voice failed: take the engine's default voice and stay with it
+            android.speech.tts.Voice fallback = def;
+            if (fallback == null) {
+                try {
+                    fallback = tts.getDefaultVoice();
+                } catch (Exception ignored) {
+                }
+            }
+            if (fallback != null && !fallback.equals(pick)) {
+                pick = fallback;
+                ok = setVoiceResult(pick);
+            }
+        }
+        if (!ok) return; // setVoice refused: skip switching and speak with whatever engine has
+        baseVoice = pick;
+        baseLocale = pick.getLocale();
+        String name = pick.getName();
+        if (name != null && !name.isEmpty()) {
+            sp.edit().putString("engine", actualEngine(tts)).putString("voice", name)
+                    .putString("default", defName == null ? "" : defName).apply();
+        }
+    }
+
+    /** Set and check the chosen voice again; false means do not speak in the wrong voice. */
+    private static boolean restoreBaseVoice() {
+        if (baseVoice == null || tts == null) return false;
+        try {
+            if (baseVoice.equals(tts.getVoice())) return true;
+            return voiceSet(tts.setVoice(baseVoice));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private static void initPhoneTts(Context app, int status, boolean pinned, int gen) {
         if (gen != ttsGen) return; // (a newer instance was made meanwhile)
         ttsReady = status == TextToSpeech.SUCCESS && tts != null;
-        userVoice = null;
+        baseVoice = null;
+        baseLocale = null;
         if (ttsReady) {
-            try {
-                userVoice = tts.getVoice() != null ? tts.getVoice() : tts.getDefaultVoice();
-            } catch (Exception ignored) {
-            }
             try {
                 tts.setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -1099,6 +1256,7 @@ final class Voice {
             } catch (Exception ignored) {
             }
             tts.setOnUtteranceProgressListener(progress);
+            chooseBaseVoice(app); // one voice, set before the first word
             String text = pending;
             pending = null;
             if (text != null) say(text);
@@ -1225,14 +1383,13 @@ final class Voice {
                     spokenEnded(false);
                     return;
                 }
-                android.speech.tts.Voice mine = userVoice;
-                if (loc != null && mine != null && mine.getLocale() != null
-                        && mine.getLocale().getLanguage().equals(loc.getLanguage())) {
-                    try { // back in the user's language: the user's own voice again
-                        if (!mine.equals(tts.getVoice())) tts.setVoice(mine);
-                    } catch (Exception ignored) {
-                    }
-                } else if (loc != null) {
+                boolean switching = canSwitchBaseVoice(baseVoice != null && baseLocale != null);
+                java.util.Locale base = baseLocale != null ? baseLocale
+                        : baseVoice != null ? baseVoice.getLocale() : null;
+                boolean foreign = switchForReply(switching, text,
+                        base == null ? null : base.getLanguage(),
+                        loc == null ? null : loc.getLanguage());
+                if (foreign) {
                     java.util.Locale now = null;
                     try {
                         android.speech.tts.Voice v = tts.getVoice();
@@ -1246,14 +1403,23 @@ final class Voice {
                         } catch (Exception ignored) {
                         }
                     }
-                    // (an engine that doesn't say which language it has is left alone: the user's choice is safer)
-                    boolean same = now == null || now.getLanguage().isEmpty()
-                            || now.getLanguage().equals(loc.getLanguage());
-                    if (!same && tts.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE) {
-                        String region = region(loc.getLanguage());
-                        tts.setLanguage(region.isEmpty() ? loc : new java.util.Locale(loc.getLanguage(), region));
+                    boolean same = now != null && now.getLanguage() != null
+                            && now.getLanguage().equals(loc.getLanguage());
+                    if (!same) {
+                        java.util.Locale target = loc;
+                        if (tts.isLanguageAvailable(target) >= TextToSpeech.LANG_AVAILABLE) {
+                            String region = region(loc.getLanguage());
+                            target = region.isEmpty() ? loc : new java.util.Locale(loc.getLanguage(), region);
+                            int set = tts.setLanguage(target);
+                            if (set < TextToSpeech.LANG_AVAILABLE) restoreBaseVoice();
+                        } else {
+                            restoreBaseVoice();
+                        }
                     }
+                } else if (switching) {
+                    restoreBaseVoice(); // back to the one chosen voice, set and checked again
                 }
+                // (no base voice or a failed restore still speaks with whatever voice the engine has)
                 // (longer than the engine takes in one go, it would read nothing at all)
                 java.util.List<String> parts = pieces(text, PIECE);
                 String id = "maya-" + System.nanoTime() + "-";
@@ -1308,7 +1474,7 @@ final class Voice {
                     c.getSystemService(android.view.textclassifier.TextClassificationManager.class);
             android.view.textclassifier.TextLanguage r = m.getTextClassifier().detectLanguage(
                     new android.view.textclassifier.TextLanguage.Request.Builder(text).build());
-            if (r.getLocaleHypothesisCount() > 0 && r.getConfidenceScore(r.getLocale(0)) > 0.5f) {
+            if (r.getLocaleHypothesisCount() > 0 && r.getConfidenceScore(r.getLocale(0)) > 0.75f) {
                 return r.getLocale(0).toLocale();
             }
         } catch (Exception ignored) {

@@ -111,9 +111,39 @@ final class LiveTalk {
         return b == null || b.pendingChat() != s || Triggers.locked(c) ? null : b.pendingCardId();
     }
 
+    /** The speaker button turned live voice off: silent at once, while listening goes on. */
+    static void silence() {
+        if (turns != null) stopVoice();
+    }
+
+    /** The task paused: close the microphone and drop half-heard words; say the paused line once. */
+    static void pauseForTask() {
+        if (turns == null) return;
+        closeMic();
+        partial = "";
+        line = "";
+        turns.paused(true);
+    }
+
+    /** A tap on the live bar or the bubble's resume wakes a paused task with a fresh turn. */
+    static void resumeFromTap() {
+        if (turns == null) return;
+        closeMic();
+        partial = "";
+        line = "";
+        LiveTurns.Do d = turns.tap(false, voiceOn, false);
+        if (d == LiveTurns.Do.STOP_SPEAKING) stopVoice();
+    }
+
     /** A few times a second while the call lasts. */
     static void tick(Context c, Sessions.Session s, boolean awaiting) {
         if (turns == null || CodexLive.held() || CodexLive.endIfBlocked()) return;
+        boolean pausedTask = CodexLive.taskPaused();
+        if (pausedTask && run != null) {
+            closeMic();
+            partial = "";
+            CodexLive.hearing(""); // drop half-heard words: nothing said while paused is sent
+        }
         long now = SystemClock.elapsedRealtime();
         if (voiceOn && turns.voiceLate(now)) {
             CodexLive.log("the phone's voice didn't start or finish in time");
@@ -121,7 +151,7 @@ final class LiveTalk {
             voiceDone(c, false);
             return;
         }
-        boolean working = s.running || awaiting;
+        boolean working = (s.running || awaiting) || !LiveTurns.listensWhilePaused(pausedTask);
         String card = card(c, s);
         boolean isNew = card != null && !card.equals(cardRead);
         asking = card != null && !isNew;
@@ -167,7 +197,8 @@ final class LiveTalk {
         if (turns != null && run == null) {
             show(voiceOn && !spoken.isEmpty() ? CodexLive.VOICE_MARK + spoken + "\n" + c.getString(R.string.maya_live_tap_interrupt)
                     : asking ? c.getString(R.string.maya_live_card_tap)
-                    : !voiceOn && working ? c.getString(R.string.maya_live_tap_more) : "");
+                    : pausedTask ? c.getString(R.string.maya_live_task_paused_status)
+                    : !voiceOn && (s.running || awaiting) ? c.getString(R.string.maya_live_tap_more) : "");
         }
         CodexLive.refresh();
     }
@@ -180,6 +211,12 @@ final class LiveTalk {
 
     private static void speak(final Context c, String text) {
         if (text == null || turns == null) return;
+        if (!CodexLive.liveSound(c)) { // silent: the answer is in the chat, and listening goes on
+            spoken = "";
+            CodexLive.log("phone voice silent");
+            turns.voiceEnded(true);
+            return;
+        }
         spoken = text.length() > 200 ? text.substring(0, 200) + "…" : text;
         CodexLive.log("phone voice speaks");
         final int id = ++says;
@@ -229,6 +266,7 @@ final class LiveTalk {
         java.util.List<String> options = b.pendingOptions();
         cardRead = card;
         if (ask == null) return;
+        if (!CodexLive.liveSound(c)) return; // silent: the card is still shown and waits for a tap
         String said = options == null ? c.getString(R.string.voice_card_approval, ask)
                 : c.getString(R.string.voice_card_question, ask, android.text.TextUtils.join(", ", options));
         speak(c, said + " " + c.getString(R.string.maya_live_card_tap));

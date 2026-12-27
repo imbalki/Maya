@@ -102,17 +102,65 @@ final class LiveTurns {
         return now - readyAt >= LISTEN_MAX_MS ? Mic.FINISH : Mic.GO_ON;
     }
 
-    /** Whether live voice may run; ownCall: it is ChatGPT's, which itself puts the phone's audio in communication mode. */
+    /**
+     * Whether live voice may run; ownCall: it is ChatGPT's, which itself puts the phone's audio in communication mode.
+     * A locked screen or a phone call is checked first, so both end live voice even while the task is paused.
+     */
     static Block block(boolean paused, boolean screenOffOrLocked, int audioMode, boolean ownCall) {
-        if (paused) return Block.PAUSED;
         if (screenOffOrLocked) return Block.SCREEN;
-        if (ownCall && audioMode == TapToTalk.AUDIO_MODE_IN_COMMUNICATION) return Block.NONE;
-        return TapToTalk.isCallAudioMode(audioMode) ? Block.CALL : Block.NONE;
+        if (!(ownCall && audioMode == TapToTalk.AUDIO_MODE_IN_COMMUNICATION) && TapToTalk.isCallAudioMode(audioMode))
+            return Block.CALL;
+        if (paused) return Block.PAUSED;
+        return Block.NONE;
+    }
+
+    /** A paused task keeps live voice on; only a locked screen or a phone call ends it. */
+    static boolean endsCall(Block b) {
+        return b == Block.SCREEN || b == Block.CALL;
     }
 
     /** Live voice hears and speaks only while its chat's screen is resumed and has the focus; else it waits. */
     static boolean inFront(boolean resumed, boolean focused) {
         return resumed && focused;
+    }
+
+    /** The chat's own task opened another app: live voice carries on while that app is in front. */
+    static boolean carriesOn(boolean inFront, boolean byTask) {
+        return inFront || byTask;
+    }
+
+    /** While the task is paused the microphone is closed; only a tap resumes it. */
+    static boolean listensWhilePaused(boolean taskPaused) {
+        return !taskPaused;
+    }
+
+    /** While the task is paused nothing said is sent to the task. */
+    static boolean sendsWordsWhilePaused(boolean taskPaused) {
+        return !taskPaused;
+    }
+
+    /** A permission window, the keyboard or another overlay over the task's app is not the person leaving it. */
+    static boolean overlayPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String p = pkg.trim().toLowerCase(java.util.Locale.ROOT);
+        return p.contains("inputmethod") || p.contains("keyboard") || p.contains("honeyboard") || p.contains("gboard")
+                || p.contains("permissioncontroller") || p.contains("packageinstaller")
+                || p.equals("com.android.systemui");
+    }
+
+    /** The app Maya's task opened was left when Home or another non-overlay app is in front. */
+    static boolean leftOpenedApp(String openedPkg, String frontPkg) {
+        if (openedPkg == null || openedPkg.isEmpty() || frontPkg == null || frontPkg.isEmpty()) return false;
+        return !openedPkg.equals(frontPkg) && !overlayPackage(frontPkg);
+    }
+
+    /**
+     * A switch from the task-opened app to another app or Home is taken as the task's new opened app while the task
+     * is running and not paused; only when the task is not running, or is paused, does it mean the person left.
+     */
+    static boolean taskSwitchEnds(boolean running, boolean taskPaused, String openedPkg, String frontPkg) {
+        if (!leftOpenedApp(openedPkg, frontPkg)) return false;
+        return !(running && !taskPaused);
     }
 
     /** A ChatGPT call still waits for its chat's focus to begin (no page yet), for longer than the limit: it's given up. */
@@ -159,6 +207,11 @@ final class LiveTurns {
         if (!toSay.isEmpty()) return Do.SPEAK;
         if (now - quietSince < ECHO_GAP_MS || now < notBefore) return Do.NOTHING;
         return tapped || !working ? Do.LISTEN : Do.NOTHING;
+    }
+
+    /** The task was paused: close listening intent; only a later tap sets it again. */
+    void paused(boolean on) {
+        if (on) tapped = false;
     }
 
     /** The person tapped the bar: over the voice, it's their turn; while they talk, they're done; else Maya listens. */

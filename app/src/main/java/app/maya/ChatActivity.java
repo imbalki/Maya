@@ -302,10 +302,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         speaker = iconButton(this, R.drawable.ms_volume_off, getString(R.string.chat_read_aloud), MUTED);
         speaker.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
         speaker.setOnClickListener(v -> {
-            Prefs.setSpeakReplies(this, !Prefs.speakReplies(this));
-            if (!Prefs.speakReplies(this)) Voice.stopSpeaking();
-            Toast.makeText(this, Prefs.speakReplies(this) ? R.string.chat_read_aloud_on : R.string.chat_read_aloud_off,
-                    Toast.LENGTH_SHORT).show();
+            if (CodexLive.on()) {
+                boolean on = !CodexLive.liveSound(this);
+                CodexLive.setLiveSound(this, on);
+                Toast.makeText(this, on ? R.string.live_sound_on : R.string.live_sound_off, Toast.LENGTH_SHORT).show();
+            } else {
+                Prefs.setSpeakReplies(this, !Prefs.speakReplies(this));
+                if (!Prefs.speakReplies(this)) Voice.stopSpeaking();
+                Toast.makeText(this, Prefs.speakReplies(this) ? R.string.chat_read_aloud_on : R.string.chat_read_aloud_off,
+                        Toast.LENGTH_SHORT).show();
+            }
             refresh();
         });
         // which voice reads replies, without leaving the chat: the phone's (Marmalade, Google…) or a cloud one
@@ -3927,6 +3933,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             liveBar.setVisibility(View.GONE);
             pill.setVisibility(View.VISIBLE);
         }
+        paintSpeaker();
+    }
+
+    /** The speaker button shows the live call's sound while live voice is on, else read-aloud for typed chats. */
+    private void paintSpeaker() {
+        boolean live = CodexLive.on();
+        boolean speak = live ? CodexLive.liveSound(this) : Prefs.speakReplies(this);
+        speaker.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
+        speaker.setImageTintList(ColorStateList.valueOf(speak ? ACCENT : MUTED));
+        speaker.setContentDescription(getString(live ? R.string.live_sound : R.string.chat_read_aloud));
     }
 
     /** Go live: talk with Codex out loud in this chat (long-press the mic). */
@@ -4104,9 +4120,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (backgroundPanel != null) backgroundPanel.setShown(resumed && !ses.running && !turns.pictured());
         window.setShown(resumed);
         if (recheck != null) recheck.setVisibility(Triggers.canRecheck(this, ses) ? View.VISIBLE : View.GONE);
-        boolean speak = Prefs.speakReplies(this);
-        speaker.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
-        speaker.setImageTintList(ColorStateList.valueOf(speak ? ACCENT : MUTED));
+        paintSpeaker();
         title.setText(ses.label());
         chipText.setText(Models.chip(ses));
         paintAgentChip();

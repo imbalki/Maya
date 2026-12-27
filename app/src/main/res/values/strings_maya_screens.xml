@@ -188,6 +188,8 @@
     <string name="maya_live_ended_service">Maya\'s screen access was switched off</string>
     <string name="maya_live_not_read">Your phone\'s voice couldn\'t read that aloud. It\'s here in the chat.</string>
     <string name="maya_live_waits">Paused. Open this chat to go on.</string>
+    <string name="maya_live_task_paused">Maya is paused. Say or tap to go on.</string>
+    <string name="maya_live_task_paused_status">Paused. Say or tap to go on.</string>
     <string name="maya_live_start_paused">Maya is paused. Resume it, then start live voice.</string>
     <string name="maya_live_start_locked">Unlock the phone, then start live voice.</string>
     <string name="maya_live_start_call">You\'re on a call. Start live voice when it\'s over.</string>
