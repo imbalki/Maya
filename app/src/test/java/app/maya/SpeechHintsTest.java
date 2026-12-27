@@ -79,10 +79,10 @@ public class SpeechHintsTest {
         String voice = source("app/src/main/java/app/maya/Voice.java");
         int startRun = voice.indexOf("private static StartResult startRun(");
         int startPhone = voice.indexOf("private static void startPhone(", startRun);
-        int phoneRun = voice.indexOf("private static Object phoneRun;", startPhone);
-        assertTrue(startRun >= 0 && startPhone > startRun && phoneRun > startPhone);
+        int watchPipe = voice.indexOf("private static void watchPipe(", startPhone);
+        assertTrue(startRun >= 0 && startPhone > startRun && watchPipe > startPhone);
         assertEquals("one hint call in startRun", 1, count(voice.substring(startRun, startPhone), "SpeechHints."));
-        assertEquals("one hint call in startPhone", 1, count(voice.substring(startPhone, phoneRun), "SpeechHints."));
+        assertEquals("one hint call in startPhone", 1, count(voice.substring(startPhone, watchPipe), "SpeechHints."));
     }
 
     private static int count(String s, String needle) {
