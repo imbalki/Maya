@@ -250,13 +250,13 @@ final class BrowserTools {
         boolean approved = false;
         String risky = riskyTap(t, before == null ? "" : before[0]);
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
-        Guard.Must must = must(t, risky, before == null ? "" : before[0]);
+        Guard.Must must = must(t, before == null ? "" : before[0]);
         allow &= must == null || must == Guard.Must.DELETE;
         if (!allow && (must != null || Guard.listed(svc, "ask", label, null)
                 || (Prefs.guardBuiltin(svc) && risky != null))) {
             String name = !label.isEmpty() ? label : risky != null ? risky : ChatHub.clip(t.optString("ids"), 30);
             String blocked = approve("Tap “" + name + "”", svc.getString(R.string.browser_card_tap, name, host),
-                    t.optString("draft", ""), must == Guard.Must.SEND, must);
+                    t.optString("draft", ""), must == Guard.Must.SEND || must == null && Guard.sendsText(name), must);
             if (blocked != null) return blocked;
             approved = true;
         }
@@ -325,19 +325,20 @@ final class BrowserTools {
                 && (t.optBoolean("payForm") || CHECKOUT.matcher(url + " " + t.optString("form")).find());
     }
 
-    /** Does the tap delete, pay or send (see Guard.Must)? risky: what riskyTap said. */
-    private static Guard.Must must(JSONObject t, String risky, String url) {
+    /** Does the tap delete, pay or send (see Guard.Must)? */
+    private static Guard.Must must(JSONObject t, String url) {
         if (paysForm(t, url)) return Guard.Must.PAY;
-        String label = t.optString("label", "");
-        Guard.Must m = null;
-        if (!"link".equals(t.optString("role"))) { // (a link's words are often a headline)
-            m = Guard.mustLabel(label);
-            if (m == null) m = Guard.mustLabel(t.optString("title", ""));
-            if (m == null) m = Guard.mustId(label, t.optString("ids"));
-        }
-        if (m != null || risky == null) return m;
-        m = Guard.must(risky, false);
-        return m == null && GENERIC.matcher(risky).matches() ? Guard.must(t.optString("ids"), false) : m;
+        String label = t.optString("label", ""), title = t.optString("title", ""), own = t.optString("own", "");
+        boolean link = "link".equals(t.optString("role")); // (a link's words are often a headline)
+        Guard.Must m = link ? null : mustButton(label, title, own);
+        if (m == null) m = Guard.both(Guard.must(Guard.riskyText(label), false), Guard.must(Guard.riskyText(title), false));
+        boolean bare = label.isEmpty() || GENERIC.matcher(label).matches();
+        return m == null && !link && bare && Guard.riskyId(own) ? Guard.must(own, false) : m;
+    }
+
+    /** own: the button's id, name and test id; never its CSS classes, which say how it looks. */
+    static Guard.Must mustButton(String label, String title, String own) {
+        return Guard.both(Guard.both(Guard.mustLabel(label), Guard.mustLabel(title)), Guard.mustId(label, own));
     }
 
     private String type(String key, int ref, String text, boolean append, boolean submit) throws Exception {

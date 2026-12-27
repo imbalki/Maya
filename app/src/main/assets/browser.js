@@ -324,6 +324,7 @@
     return {
       x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
+      own: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid')].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
       submits: submits, payForm: pay, form: form ? clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200) : '',
       href: el.getAttribute('href') || '',

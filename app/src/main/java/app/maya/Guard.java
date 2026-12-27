@@ -143,6 +143,20 @@ final class Guard {
      */
     enum Must { DELETE, PAY, SEND }
 
+    /** Reply and Reply all: they only open the editor, whose own Send asks. */
+    private static final Pattern REPLY = Pattern.compile("(?iu)^[^\\p{L}]*(?:reply|répondre|antworten|responder|rispondi|beantwoorden|odpowiedz|"
+            + "ответить|відповісти|yanıtla|जवाब दें|balas|返信(?!する|を送信)|답장(?! ?(?:보내기|전송))|回复|رد|trả lời)(?![\\p{L}\\p{M}])");
+
+    /** Does the label itself send (not only open the editor)? */
+    private static boolean sendsNow(String l) {
+        return SEND.matcher(l).find() && !REPLY.matcher(l).find();
+    }
+
+    /** What two signs of one button say together: paying wins over sending, else the first counts. */
+    static Must both(Must a, Must b) {
+        return a == null || a == Must.SEND && b == Must.PAY ? b : a;
+    }
+
     /** Which of the three a button with this risky label (see riskyLabel) does, or null. money: in a money app. */
     static Must must(String risky, boolean money) {
         if (risky == null) return null;
@@ -150,7 +164,7 @@ final class Guard {
         String id = l.replaceAll("[-_.:/]+", " "); // (a button known only by its id: "pay-button")
         if (PAY.matcher(l).find() || PAY_ID.matcher(id).find()) return Must.PAY;
         if (DELETE.matcher(l).find() || DELETE_ID.matcher(id).find()) return Must.DELETE;
-        if (SEND.matcher(l).find() || SEND_ID.matcher(id).find()) return money ? Must.PAY : Must.SEND;
+        if (sendsNow(l) || SEND_ID.matcher(id).find()) return money ? Must.PAY : Must.SEND;
         return null;
     }
 
@@ -171,7 +185,7 @@ final class Guard {
         String l = label == null ? "" : label.trim();
         if (l.length() > 60 && !PAY_AMOUNT.matcher(l).find()) return null; // a text, not a button
         return PAY.matcher(l).find() || PAY_AMOUNT.matcher(l).find() ? Must.PAY : DELETE.matcher(l).find() ? Must.DELETE
-                : SEND.matcher(l).find() ? Must.SEND : null;
+                : sendsNow(l) ? Must.SEND : null;
     }
 
     private static final Pattern PAY_IN_ID = Pattern.compile("\\b(?:pay|buy|purchase|place order|send money)\\b");
@@ -201,14 +215,16 @@ final class Guard {
             for (int i = 0; i < Math.min(b.getChildCount(), 6); i++) if (b.getChild(i) != null) texts.addAll(texts(b.getChild(i)));
             if (new java.util.HashSet<>(texts).size() > 1) texts.clear(); // a row, not a button
         }
+        Must m = null;
+        String said = null;
         for (String t : texts) {
-            Must m = mustLabel(t);
-            if (m != null) return m == Must.DELETE && erasesTyping(n, t) ? null : m;
+            m = both(m, mustLabel(t));
+            if (m != null && said == null) said = t;
         }
         String id = b.getViewIdResourceName();
         id = id == null ? null : id.substring(id.lastIndexOf('/') + 1);
-        Must m = mustId(texts.isEmpty() ? null : texts.get(0), id);
-        return m == Must.DELETE && erasesTyping(n, words(id)) ? null : m;
+        m = both(m, mustId(texts.isEmpty() ? null : texts.get(0), id));
+        return m == Must.DELETE && erasesTyping(n, said == null ? words(id) : said) ? null : m;
     }
 
     private static java.util.List<String> texts(AccessibilityNodeInfo n) {
@@ -256,7 +272,7 @@ final class Guard {
     }
 
     /** A send button known only by its id (see RISKY_ID), as riskyLabel words it ("send", "btn send", "send button"). */
-    private static final Pattern SEND_ID = Pattern.compile("(?i)(^|\\s)(send|sendbutton|post|reply)(\\s|$)");
+    private static final Pattern SEND_ID = Pattern.compile("(?i)(^|\\s)(send|sendbutton|post)(\\s|$)");
     /** Resource ids of send buttons that only have an icon (e.g. WhatsApp's "send"). */
     private static final Pattern RISKY_ID = Pattern.compile("(?i)[:/_](send|send_button|sendbutton|btn_send|delete|pay|buy|post|submit|add-to-cart|add_to_cart|addtocart)\\b");
     // long enough for a slow multi-step task between the plan's approval and its risky tap
@@ -678,7 +694,9 @@ final class Guard {
      * crypto app, where "Send" can mean sending money.
      */
     static boolean sends(android.content.Context c, AccessibilityNodeInfo n) {
-        return must(c, n) == Must.SEND;
+        String l = n == null ? null : riskyLabel(n);
+        Must m = must(c, n);
+        return m == Must.SEND || m == null && l != null && SEND.matcher(l.trim()).find() && !moneyApp(c, n.getPackageName()); // ("Reply all")
     }
 
     /**
@@ -687,7 +705,8 @@ final class Guard {
      */
     static boolean otherRisk(AccessibilityNodeInfo n) {
         Must m = mustOf(n);
-        return m == null ? n != null && riskyLabel(n) != null : m != Must.SEND;
+        String l = n == null || m != null ? null : riskyLabel(n);
+        return m == null ? l != null && !SEND.matcher(l.trim()).find() : m != Must.SEND;
     }
 
     /** A payment, banking or crypto app by its name (or one Maya can't tell). */
@@ -769,12 +788,17 @@ final class Guard {
      * A chat set to "Routine allowed" has it for every app such a rule may cover (not money apps, Settings, stores).
      */
     static boolean runRule(android.content.Context c, String pkg) {
+        return runRule(c, pkg, false);
+    }
+
+    /** As above; listedOnly: only an app the user put on the chat's own list, not "Routine allowed" (a browser's address bar). */
+    static boolean runRule(android.content.Context c, String pkg, boolean listedOnly) {
         String chat = McpServer.CALLER_CHAT.get();
         if (chat == null || Triggers.ruleRun(chat) || !allowable(c, pkg)) return false;
         ChatHub hub = ChatHub.get(c);
         String choice = hub.approvalsFor(chat);
         if ("strict".equals(choice)) return false; // "Always ask" is over the chat's own list of allowed apps too
-        return "routine".equals(choice) || hub.allowedFor(chat).contains(pkg);
+        return !listedOnly && "routine".equals(choice) || hub.allowedFor(chat).contains(pkg);
     }
 
     /** Does this text (a confirm's) speak of sending: a send word at the start of one of its words? */
@@ -957,6 +981,19 @@ final class Guard {
         // as for a button on the phone: starts with the word and is short
         if (!buttonSize(s)) return null;
         return RISKY.matcher(s).find() ? s : null;
+    }
+
+    /** A web page button Buddy's own rule counts as sending ("Reply all" too). */
+    static boolean sendsText(String label) {
+        String l = riskyText(label);
+        return l != null && SEND.matcher(l).find();
+    }
+
+    private static final Pattern WEB_ADDRESS = Pattern.compile("(?i)(?:https?://\\S+|[\\p{L}\\p{N}-]+(?:\\.[\\p{L}\\p{N}-]+)+(?::\\d+)?(?:[/?#]\\S*)?)");
+
+    /** Typed in a browser's own bar, this only opens a page. */
+    static boolean webAddress(String text) {
+        return text != null && WEB_ADDRESS.matcher(text.trim()).matches();
     }
 
     /** A web page button's id, name or test id says it sends, pays, buys or deletes ("add-to-cart-button"). */

@@ -2761,12 +2761,15 @@ final class Tools {
         boolean ask = must != null || userAsks || Guard.floor(pkg, target) || (hit != null && Guard.floor(str(hit.getPackageName()), hit))
                 || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)));
         if (ask) {
-            boolean send = must == Guard.Must.SEND;
+            boolean send = must == Guard.Must.SEND || must == null && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
+            // the run rule covers a button that only opens an editor ("Reply all"), never one that sends or pays
+            boolean byRule = must == null && !userAsks && Guard.sends(svc, target)
+                    && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
             // what an OK given only for sending isn't spent on: a button whose own word pays, buys, deletes… Not a
             // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
             // switch or a button on the user's list, which have no such word
             boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
-            return guardAction(what, card, draft == null ? null : draft.toString(), send, false, other, must);
+            return guardAction(what, card, draft == null ? null : draft.toString(), send, byRule, other, must);
         }
         if (!"smart".equals(mode)) return null;
         return review(what, card, target, draft == null ? null : draft.toString(),
@@ -2973,15 +2976,18 @@ final class Tools {
             // browser's address bar goes anywhere, and a notification rule's run asks before every Enter
             // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
             boolean web = inWeb(target);
+            boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
             boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun() && !web
                     && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && Guard.searchField(target) && !Guard.browser(svc, target.getPackageName());
+                    && (bar ? Guard.webAddress(value) : Guard.searchField(target));
             // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
             if (search) Guard.afterSearch();
-            // (no run rule covers Enter: it can send)
+            // the run rule covers Enter in a browser's own bar only: elsewhere it can send
+            final boolean password = target.isPassword();
+            java.util.function.BooleanSupplier byRule = () -> bar && !password && Guard.runRule(svc, pkg, true);
             String blocked = search ? null
-                    : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, false, false, must)
-                    : "smart".equals(mode) ? review("Press Enter to send", card, target, text, () -> false) : null;
+                    : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
+                    : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
             Thread.sleep(150);
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());

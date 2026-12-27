@@ -183,7 +183,9 @@ public class GuardWordsTest {
     @Test
     public void noRunRuleSendsOrPays() throws Exception {
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java"), web = TestFiles.read("src/main/java/app/maya/BrowserTools.java");
-        assertEquals("only for the agent's question and the reviewer's", 2, tools.split("Guard\\.runRule\\(", -1).length - 1);
+        assertTrue(tools.contains("boolean byRule = must == null && !userAsks"));
+        assertTrue("Enter: only in a browser's own bar", tools.contains("byRule = () -> bar && !password && Guard.runRule(svc, pkg, true)"));
+        assertTrue(tools.contains("boolean bar = must == null && !web && Guard.browser("));
         assertTrue(tools.contains("Guard.mustIn(summary) == null && Guard.runRule(svc, front)"));
         assertTrue(tools.contains("if ((must == null || must == Guard.Must.DELETE) && !ruleRun() && Guard.listed(svc, \"allow\", label, pkg))"));
         assertTrue(web.contains("allow &= must == null || must == Guard.Must.DELETE;"));
@@ -197,5 +199,53 @@ public class GuardWordsTest {
         assertTrue(web.contains("        if (ask) {\n            String blocked = approve(\"Press Enter to send\""));
         assertTrue(web.contains("pendingDialog(key, ask)"));
         assertFalse(web.contains("pendingDialog(key, risky)"));
+    }
+
+    @Test
+    public void replyOnlyOpensTheEditor() {
+        for (String w : new String[]{"Reply", "Reply all", "Antworten", "R\u00e9pondre", "R\u00e9pondre \u00e0 tous", "Responder", "Rispondi", "Beantwoorden",
+                "Odpowiedz", "\u041e\u0442\u0432\u0435\u0442\u0438\u0442\u044c", "\u0412\u0456\u0434\u043f\u043e\u0432\u0456\u0441\u0442\u0438", "Yan\u0131tla",
+                "\u091c\u0935\u093e\u092c \u0926\u0947\u0902", "Balas", "\u8fd4\u4fe1", "\ub2f5\uc7a5", "\u56de\u590d", "\u0631\u062f", "Tr\u1ea3 l\u1eddi"}) {
+            assertNull(w, Guard.mustLabel(w));
+            assertNull(w, Guard.must(w, false));
+        }
+        for (String id : new String[]{"reply", "btn_reply", "reply_all"}) {
+            assertNull(id, Guard.mustId(null, id));
+            assertNull(id, Guard.must(id, false));
+        }
+        for (String w : new String[]{"Send", "Send reply", "Senden", "\u0baa\u0ba4\u0bbf\u0bb2\u0bcd \u0b85\u0ba9\u0bc1\u0baa\u0bcd\u0baa\u0bc1"})
+            assertEquals(w, Guard.Must.SEND, Guard.mustLabel(w));
+        assertNotNull("Buddy's own question stays", Guard.riskyText("Reply all"));
+        assertTrue(Guard.sendsText("Reply all"));
+        assertNull(Guard.riskyText("Reply"));
+    }
+
+    @Test
+    public void payingWinsOverSendingOnOneButton() {
+        assertEquals(Guard.Must.PAY, BrowserTools.mustButton("Send", "", "send_money"));
+        assertEquals(Guard.Must.PAY, BrowserTools.mustButton("Pay now", "", "send_message"));
+        assertEquals(Guard.Must.SEND, BrowserTools.mustButton("Send", "", "send_message"));
+        assertEquals(Guard.Must.DELETE, BrowserTools.mustButton("Delete", "", "send_list"));
+        assertEquals(Guard.Must.PAY, Guard.both(Guard.Must.SEND, Guard.Must.PAY));
+        assertEquals(Guard.Must.PAY, Guard.both(Guard.Must.PAY, Guard.Must.SEND));
+        assertNull(Guard.both(null, null));
+    }
+
+    @Test
+    public void howAButtonLooksSaysNothing() throws Exception {
+        assertNull(BrowserTools.mustButton("Edit", "", "edit-address"));
+        assertEquals(Guard.Must.PAY, BrowserTools.mustButton("Continue", "", "pay_now"));
+        String js = TestFiles.read("src/main/assets/browser.js");
+        String own = js.substring(js.indexOf("      own: clean("));
+        assertFalse(own.substring(0, own.indexOf('\n')).contains("className"));
+        String web = TestFiles.read("src/main/java/app/maya/BrowserTools.java");
+        String must = web.substring(web.indexOf("Guard.Must must(JSONObject t"), web.indexOf("static Guard.Must mustButton("));
+        assertFalse(must.contains("\"ids\""));
+    }
+
+    @Test
+    public void aWebAddressInTheBrowsersBarIsNotSent() {
+        for (String a : new String[]{"example.com", "https://example.com/a?b=c", "www.example.com/path", "example.com:8080", " example.org "}) assertTrue(a, Guard.webAddress(a));
+        for (String a : new String[]{null, "", "hello", "Hi Anna, see example.com", "javascript:alert(1)", "e.g. this one"}) assertFalse(String.valueOf(a), Guard.webAddress(a));
     }
 }
