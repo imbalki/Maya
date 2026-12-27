@@ -23,12 +23,12 @@ final class TapMemory {
     private static final class Tap {
         String key, from, to;
         int x, y, bad;
-        boolean finger;
+        boolean finger, worked;
         long at;
     }
 
     private final List<Tap> taps = new ArrayList<>();
-    private Tap last;
+    private Tap last, latest;
 
     /**
      * About to tap this. key: what it is, wherever it stands (null: nothing to go by, never held back); screen: how the
@@ -52,7 +52,7 @@ final class TapMemory {
         // a tap on something else, on the screen an earlier tap led to: the agent had a use for that screen
         // (closing or leaving it says the opposite)
         if (key != null && !LEAVES.matcher(key).find()) used(from, key);
-        last = null;
+        last = latest = null;
         if (key == null || from == null) return;
         Tap was = find(key, x, y, from), t = new Tap();
         t.key = key;
@@ -66,13 +66,18 @@ final class TapMemory {
         if (was != null) taps.remove(was);
         taps.add(t);
         if (taps.size() > KEEP) taps.remove(0);
-        last = t;
+        last = latest = t;
     }
 
     /** What the last tap led to, once the screen came to rest. */
     synchronized void ledTo(String screen) {
         if (last != null && screen != null) last.to = screen;
         last = null;
+    }
+
+    /** The last tap set a clock or timer (see reacted), which the screens' lines leave out. */
+    synchronized void worked() {
+        if (latest != null) latest.worked = true;
     }
 
     /** The agent typed on this screen: the tap that led to it was wanted. */
@@ -100,7 +105,7 @@ final class TapMemory {
     }
 
     private static boolean unwanted(Tap t, int x, int y, String screen) {
-        if (t.to == null) return false;
+        if (t.to == null || t.worked) return false;
         if (t.from.equals(screen)) return near(t, x, y); // (the very same screen: another place is another "Add")
         if (t.to.equals(screen) || t.to.equals(t.from)) return false; // it moved on, or reacted late
         double back = alike(screen, t.from);
@@ -119,6 +124,38 @@ final class TapMemory {
         return (double) both.size() / Math.max(1, x.size() + y.size() - both.size());
     }
 
+    private static final java.util.regex.Pattern TIME = java.util.regex.Pattern.compile("\\d{1,2}:\\d{2}(?::\\d{2})?");
+    private static final java.util.regex.Pattern COUNTS = java.util.regex.Pattern.compile(
+            "(?i).*(?:\\b(?:increase|increment|decrease|decrement|plus|minus|add|next|previous|later|earlier|more|less|up|down)\\b|[+\u2212-]\\s*\\d).*");
+
+    /** A button that is there to be pressed several times, by its label. */
+    static boolean counts(String label) {
+        return label != null && (label.trim().matches("[+\u2212-]") || COUNTS.matcher(label.replace('\n', ' ')).matches());
+    }
+
+    /**
+     * Did the action change what the screen says? before, after: Tools' prints. A clock or countdown that only went on
+     * by itself in those ms doesn't count, but one that was set does; after a button that counts (see counts), any.
+     */
+    static boolean reacted(String before, String after, boolean counts, long ms) {
+        if (before == null || after == null) return false;
+        String a = lines(before), b = lines(after);
+        if (!a.equals(b)) return true;
+        java.util.regex.Matcher x = TIME.matcher(before), y = TIME.matcher(after);
+        while (x.find() && y.find()) {
+            long by = Math.abs(units(x.group()) - units(y.group()));
+            if (by != 0 && (counts || by > ms / 1000 + 2)) return true;
+        }
+        return false;
+    }
+
+    /** A time in its smallest part: "5:10" is 310. */
+    private static long units(String time) {
+        long n = 0;
+        for (String p : time.split(":")) n = n * 60 + Long.parseLong(p);
+        return n;
+    }
+
     /**
      * Tools' print of a screen without what moves by itself: places, the focus, a clock or countdown. null stays null.
      */
@@ -128,7 +165,8 @@ final class TapMemory {
         for (String l : print.split("\n")) {
             if (l.equals("keyboard")) continue;
             l = l.replaceFirst("^-?\\d+,-?\\d+,-?\\d+,-?\\d+(?=[ ])", "").replaceFirst("^( c)?( s)? f(?= )", "$1$2")
-                    .replaceAll("\\d{1,2}:\\d{2}(?::\\d{2})?", "#");
+                    ;
+            l = TIME.matcher(l).replaceAll("#");
             if (!l.trim().equals("null|null|null")) b.append(l).append('\n');
         }
         return b.toString();

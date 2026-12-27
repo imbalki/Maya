@@ -31,26 +31,26 @@ public class SmoothStepsTest {
 
     @Test
     public void aStillScreenIsReadyAtOnceAndAMovingOneIsGivenUpOn() {
-        assertTrue(rest(new Settle(null, false), t -> "a", Settle.Verdict.READY) <= 400);
-        long moved = rest(new Settle(null, false), t -> t < 500 ? "a" + t : "b", Settle.Verdict.READY);
+        assertTrue(rest(new Settle(null, false, 0), t -> "a", Settle.Verdict.READY) <= 400);
+        long moved = rest(new Settle(null, false, 0), t -> t < 500 ? "a" + t : "b", Settle.Verdict.READY);
         assertTrue("" + moved, moved >= 700 && moved <= 1000);
-        assertTrue(rest(new Settle(null, false), t -> "a" + t, Settle.Verdict.GIVE_UP) <= Settle.STEP_MS + Settle.POLL_MS);
+        assertTrue(rest(new Settle(null, false, 0), t -> "a" + t, Settle.Verdict.GIVE_UP) <= Settle.STEP_MS + Settle.POLL_MS);
     }
 
     @Test
     public void whatLoadsGetsLongerButNotForEver() {
-        long page = rest(new Settle("shop", true), t -> t < 400 ? "shop" : t < 2600 ? "web spinner" : "web page", Settle.Verdict.READY);
+        long page = rest(new Settle("shop", true, Settle.APPEAR_MS), t -> t < 400 ? "shop" : t < 2600 ? "web spinner" : "web page", Settle.Verdict.READY);
         assertTrue("" + page, page >= 3000 && page < 3600);
-        assertTrue(rest(new Settle(null, false), t -> "spinner", Settle.Verdict.GIVE_UP) <= Settle.BUSY_MS + Settle.POLL_MS);
-        assertTrue(rest(new Settle("a", true), t -> "spinner", Settle.Verdict.GIVE_UP) <= Settle.OPEN_MS + Settle.POLL_MS);
+        assertTrue(rest(new Settle(null, false, 0), t -> "spinner", Settle.Verdict.GIVE_UP) <= Settle.BUSY_MS + Settle.POLL_MS);
+        assertTrue(rest(new Settle("a", true, Settle.APPEAR_MS), t -> "spinner", Settle.Verdict.GIVE_UP) <= Settle.OPEN_MS + Settle.POLL_MS);
     }
 
     @Test
     public void anAppBeingOpenedIsNotTakenForTheScreenBefore() {
-        assertTrue(rest(new Settle("home", true), t -> t < 900 ? "home" : "app", Settle.Verdict.READY) >= 1200);
-        long there = rest(new Settle("app", true), t -> "app", Settle.Verdict.READY);
+        assertTrue(rest(new Settle("home", true, Settle.APPEAR_MS), t -> t < 900 ? "home" : "app", Settle.Verdict.READY) >= 1200);
+        long there = rest(new Settle("app", true, Settle.APPEAR_MS), t -> "app", Settle.Verdict.READY);
         assertTrue("it was open already", there >= Settle.APPEAR_MS && there <= Settle.APPEAR_MS + 200);
-        assertTrue("one Maya can't read", rest(new Settle(null, false), t -> null, Settle.Verdict.READY) >= Settle.QUIET_BLIND_MS);
+        assertTrue("one Maya can't read", rest(new Settle(null, false, 0), t -> null, Settle.Verdict.READY) >= Settle.QUIET_BLIND_MS);
     }
 
     @Test
@@ -141,6 +141,15 @@ public class SmoothStepsTest {
         int guard = tap.indexOf("guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit)");
         assertTrue(guard > 0 && tap.indexOf("performAction(") > guard && tap.indexOf("gesture(") > guard);
         assertTrue("and once more after a card, and before the finger", tap.split("samePress\\(", -1).length >= 3);
+        String last = tap.substring(tap.indexOf("String print = ready();"), guard);
+        assertTrue("the last look is after the snapshot, right before the rules", last.contains("aim(n, longPress, aim.place)"));
+        String press = tap.substring(guard);
+        assertTrue("after them only a wait looks again", press.indexOf("if (WAITED.get())") < press.indexOf("aim(n, longPress"));
+        assertEquals(2, press.split("aim\\(n, longPress", -1).length);
+        String point = tools.substring(tools.indexOf("private String tapPoint("), tools.indexOf("private static final class Aim"));
+        assertTrue(point.indexOf("ready()") < point.indexOf("Guard.nodeAt(") && point.indexOf("Guard.nodeAt(") < point.indexOf("guard(null, hit)"));
+        String swipe = tools.substring(tools.indexOf("private String swipe("), tools.indexOf("private String guardStroke("));
+        assertTrue(swipe.indexOf("ready()") < swipe.indexOf("Guard.nodeAt(") && swipe.contains("return TAP_CHANGED"));
         assertTrue("the user having the phone holds a direct click too", tap.indexOf("svc.paused()") < tap.indexOf("performAction("));
     }
 
@@ -289,5 +298,69 @@ public class SmoothStepsTest {
         assertEquals(TapMemory.lines(a), TapMemory.lines(b));
         assertFalse(TapMemory.lines(a).equals(TapMemory.lines(a.replace(" f Buy", " s Buy"))));
         assertNull(TapMemory.lines(null));
+    }
+
+    @Test
+    public void whatWasApprovedReadsTheSame() {
+        assertTrue("a countdown, nothing approved", TapPlan.same("app|Skip in 5", "app|Skip in 4", false));
+        assertFalse(TapPlan.same("app|Pay 500", "app|Pay 5,000", true));
+        assertFalse(TapPlan.same("app|Pay 500", "app|Pay 600", true));
+        assertTrue(TapPlan.same("app|Pay 500", "app|Pay 500", true));
+        assertFalse(TapPlan.same("app|Pay", null, true));
+        assertFalse(TapPlan.same("app|Pay", "app|Cancel", false));
+    }
+
+    @Test
+    public void oneWaitTellsBothWhetherAnythingChangedAndWhenItIsAtRest() {
+        Settle end = new Settle("list", false, 700);
+        long t = rest(end, x -> "list", Settle.Verdict.READY);
+        assertTrue("the end of a list is not waited for twice", t >= 700 && t <= 700 + Settle.POLL_MS);
+        assertFalse(end.moved());
+        Settle late = new Settle("a", false, 1200);
+        t = rest(late, x -> x < 1000 ? "a" : x < 2000 ? "b" + x : "c", Settle.Verdict.READY);
+        assertTrue("a late change still gets its time to come to rest", t >= 2300);
+        assertTrue(late.moved());
+        Settle toast = new Settle("a", false, 1200);
+        toast.reacted();
+        assertTrue(rest(toast, x -> "a", Settle.Verdict.READY) < 700);
+    }
+
+    @Test
+    public void aTimerTheTapSetIsAChangeAndATickingOneIsNot() {
+        String five = "window 3\n0,0,9,9 05:00|null|null\n0,9,9,19 Buy|null|null\n";
+        assertFalse(TapMemory.reacted(five, five.replace("05:00", "04:58"), false, 1000));
+        assertTrue(TapMemory.reacted(five, five.replace("05:00", "06:00"), false, 1000));
+        assertTrue("a time picker's next minute", TapMemory.reacted(five, five.replace("05:00", "05:01"), true, 1000));
+        assertTrue(TapMemory.reacted(five, five.replace("Buy", "Added"), false, 1000));
+        assertFalse(TapMemory.reacted(five, five, true, 1000));
+        assertFalse(TapMemory.reacted(null, five, true, 1000));
+        for (String l : new String[]{"Increase", "Next", "+", "Increase minutes", "+1 min", "Next page"}) assertTrue(l, TapMemory.counts(l));
+        for (String l : new String[]{"Buy", "Menu", "Pay 5", null}) assertFalse(String.valueOf(l), TapMemory.counts(l));
+    }
+
+    @Test
+    public void aLabelledIncreaseOnATimerIsNeverHeldBack() {
+        TapMemory m = new TapMemory();
+        String more = TapMemory.key("com.example.clock", "Button", "Increase minutes", null, false);
+        for (int i = 0; i < 9; i++) {
+            assertEquals("press " + i, TapMemory.Verdict.GO, m.before(more, 700, 900, "#\nIncrease minutes\n", i));
+            m.tapped(more, 700, 900, "#\nIncrease minutes\n", "#\nIncrease minutes\n", true, i);
+            m.worked();
+        }
+    }
+
+    @Test
+    public void theStepsShareOneSampleAndTheHiddenScreenDoesNotWait() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java").replace("\r", "");
+        String step = tools.substring(tools.indexOf("private boolean step("), tools.indexOf("private String runFromPage(") < 0
+                ? tools.indexOf("String runFromPage(") : tools.indexOf("private String runFromPage("));
+        assertTrue(step.contains("background() ? svc.controlRevoked() : svc.awaitResume(tool)"));
+        String after = tools.substring(tools.indexOf("private String afterAction("), tools.indexOf("private String screenPrint()"));
+        assertEquals("one wait", 2, after.split("settle\\(", -1).length);
+        assertTrue(after.contains("stepWorked()"));
+        String scroll = tools.substring(tools.indexOf("private String scroll("), tools.indexOf("private String swipe("));
+        assertFalse(scroll.contains("settle("));
+        String fresh = tools.substring(tools.indexOf("private String freshScreen("), tools.indexOf("private boolean mayRead("));
+        assertFalse("no second look for the same answer", fresh.contains("screenPrint("));
     }
 }

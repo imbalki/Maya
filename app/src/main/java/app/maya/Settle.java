@@ -16,14 +16,29 @@ final class Settle {
 
     private final String before;
     private final boolean open;
+    private final long appear;
     private String last;
-    private long since;
-    private boolean any, changed;
+    private long since, from;
+    private boolean any, changed, moved;
 
-    /** before: how the screen read just before an app or a link was opened (open), else not looked at. */
-    Settle(String before, boolean open) {
+    /**
+     * before: how the screen read just before (null: not known); open: an app or a link was opened; appear: how long to
+     * wait for any change at all, the time to come to rest only starts then (0: not waited for).
+     */
+    Settle(String before, boolean open, long appear) {
         this.before = before;
         this.open = open;
+        this.appear = open || before != null ? appear : 0;
+    }
+
+    /** Something else shows that the action did something (a toast): no more waiting for a change. */
+    void reacted() {
+        changed = true;
+    }
+
+    /** The screen read differently from before at some look. */
+    boolean moved() {
+        return moved;
     }
 
     /**
@@ -34,10 +49,14 @@ final class Settle {
         if (!any || !java.util.Objects.equals(last, print)) since = t;
         any = true;
         last = print;
-        changed |= !open || !java.util.Objects.equals(before, print);
+        moved |= !java.util.Objects.equals(before, print);
+        if (!changed && (moved || t >= appear)) {
+            changed = true;
+            if (!open) from = t;
+        }
         long quiet = print == null ? QUIET_BLIND_MS : web ? QUIET_WEB_MS : QUIET_MS;
-        if (!busy && (changed || t >= APPEAR_MS) && t - since >= quiet) return Verdict.READY;
-        return t >= (open ? OPEN_MS : busy ? BUSY_MS : STEP_MS) ? Verdict.GIVE_UP : Verdict.WAIT;
+        if (!busy && changed && t - since >= quiet) return Verdict.READY;
+        return changed && t - from >= (open ? OPEN_MS : busy ? BUSY_MS : STEP_MS) ? Verdict.GIVE_UP : Verdict.WAIT;
     }
 
     /** Does this element say that something is still loading? A spinner, a browser's loading bar, an empty web page. */

@@ -43,6 +43,15 @@ final class TapPlan {
         return Math.max(-most, Math.min(most, by));
     }
 
+    /**
+     * Is this still the same button, by its app and label? While nothing was approved its digits may move on ("Skip in
+     * 5"); what the user or a reviewer was asked about (asked) has to read the same: "Pay 500" is not "Pay 5,000".
+     */
+    static boolean same(String was, String now, boolean asked) {
+        if (asked || was == null || now == null) return java.util.Objects.equals(was, now);
+        return was.replaceAll("\\p{Nd}+", "#").equals(now.replaceAll("\\p{Nd}+", "#"));
+    }
+
     /** An element's place, read until two readings in a row agree. */
     static final class Steady {
         private int[] last;

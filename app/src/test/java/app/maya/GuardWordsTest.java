@@ -187,7 +187,7 @@ public class GuardWordsTest {
         assertTrue("Enter: only in a browser's own bar", tools.contains("byRule = () -> bar && !password && Guard.runRule(svc, pkg, true)"));
         assertTrue(tools.contains("boolean bar = must == null && !web && Guard.browser("));
         assertTrue(tools.contains("Guard.mustIn(summary) == null && Guard.runRule(svc, front)"));
-        assertTrue(tools.contains("if ((must == null || must == Guard.Must.DELETE) && !ruleRun() && Guard.listed(svc, \"allow\", label, pkg))"));
+        assertTrue(tools.replaceAll("\\s+", " ").contains("if ((must == null || must == Guard.Must.DELETE) && !ruleRun() && Guard.listed(svc, \"allow\", Guard.buttonLabel(pressed), str(pressed.getPackageName())))"));
         assertTrue(web.contains("allow &= must == null || must == Guard.Must.DELETE;"));
     }
 

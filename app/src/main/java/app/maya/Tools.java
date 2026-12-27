@@ -696,7 +696,7 @@ final class Tools {
         DISPLAY.remove(); // this thread's last call may have been a background chat's
         USER_SCREEN.remove();
         WENT.remove();
-        RESTED.remove();
+        REST.remove();
         AIM.remove();
         String revoked = svc.controlRevoked();
         if (revoked != null && !"notify".equals(name)) return text(revoked);
@@ -1192,6 +1192,16 @@ final class Tools {
         return null;
     }
 
+    /** The screen moved on after this chat's last step: doing the same again (Next, plus, find with tap) is no loop. */
+    private static void stepWorked() {
+        String chat = McpServer.CALLER_CHAT.get();
+        int[] n = chat == null ? null : steps.get(chat);
+        if (n == null) return;
+        synchronized (n) {
+            if (n[0] < MAX_REPEATS) n[0] = 0;
+        }
+    }
+
     private static final String STOPPED = "STOPPED by Maya: the same action " + MAX_REPEATS + " times in a row looks"
             + " like a loop. Don't try more actions; tell the user what's done and what's left. They can tell you to go on.";
 
@@ -1474,8 +1484,7 @@ final class Tools {
         if (!FreshScreen.tool(name) || !Boolean.TRUE.equals(WENT.get())) return null;
         try {
             if (!FreshScreen.wanted(name, said, Lite.caller(svc) != null, mayRead())) return null;
-            if (RESTED.get() == null) settle(null, false);
-            memory().ledTo(TapMemory.lines(screenPrint()));
+            if (REST.get() == null) settle(null, false, 0);
             return mayRead() ? readScreen(true) : null; // (the user can have taken the phone meanwhile)
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -1491,21 +1500,42 @@ final class Tools {
                 && (background() || !svc.paused() && !svc.mustReread() && !Triggers.locked(svc));
     }
 
-    /** Has the screen come to rest since this call's last action? null: not looked at yet; false: not within the limit. */
-    private static final ThreadLocal<Boolean> RESTED = new ThreadLocal<>();
+    /** The one sample taken after an action, which everything that asks about it goes by. */
+    private static final class Rest {
+        /** It came to rest within the limit; the action did something. */
+        boolean ready, moved;
+        /** How the screen read then. */
+        String print;
+    }
 
-    /** Looks again and again until the screen has come to rest (see Settle). open: an app or a link was just opened. */
-    private void settle(String before, boolean open) throws InterruptedException {
+    /** This call's last action, once the screen was looked at after it; null: not yet. */
+    private static final ThreadLocal<Rest> REST = new ThreadLocal<>();
+
+    private static boolean rested() {
+        Rest r = REST.get();
+        return r == null || r.ready;
+    }
+
+    /**
+     * Looks again and again until the screen has come to rest (see Settle). before: the screen just before; open: an
+     * app or a link was just opened; appear: how long the action has to show anything at all.
+     */
+    private void settle(String before, boolean open, long appear) throws InterruptedException {
         long start = android.os.SystemClock.elapsedRealtime();
-        Settle s = new Settle(before, open);
+        Settle s = new Settle(before, open, appear);
         while (true) {
             boolean[] seen = new boolean[3];
             String print = screenPrint(seen);
             long t = android.os.SystemClock.elapsedRealtime() - start;
             boolean blank = open && t < 3000 && print != null && !seen[2]; // (an app's opening picture)
+            if (!open && svc.peekToast() != null) s.reacted();
             Settle.Verdict v = s.look(t, print, seen[0] || blank, seen[1]);
             if (v != Settle.Verdict.WAIT || stoppedNow() != null || !background() && svc.paused()) {
-                RESTED.set(v != Settle.Verdict.GIVE_UP);
+                Rest rest = new Rest();
+                rest.ready = v != Settle.Verdict.GIVE_UP;
+                rest.moved = s.moved() || v == Settle.Verdict.WAIT; // (broken off: not known)
+                rest.print = print;
+                REST.set(rest);
                 return;
             }
             Thread.sleep(Settle.POLL_MS);
@@ -1584,7 +1614,7 @@ final class Tools {
             lastBody = Boolean.TRUE.equals(USER_SCREEN.get()) ? null : body; // (its elements can't be used)
             if (after && FreshScreen.same(body, last)) firstId = was; // (it isn't given again: the same ids go on)
         }
-        return after ? FreshScreen.part(body, last, extra.toString(), !Boolean.FALSE.equals(RESTED.get())) : head + body + extra;
+        return after ? FreshScreen.part(body, last, extra.toString(), rested()) : head + body + extra;
     }
 
     private void walk(AccessibilityNodeInfo n, StringBuilder sb, int depth) {
@@ -1676,22 +1706,29 @@ final class Tools {
         return out;
     }
 
+    private static final String KEYBOARD = "the keyboard";
+
     private String coverName(AccessibilityWindowInfo w) {
-        if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return "the keyboard";
+        if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return KEYBOARD;
         AccessibilityNodeInfo root = w.getRoot();
         CharSequence title = w.getTitle();
         if (!empty(title)) return "\"" + clip(title) + "\"";
         return root != null && root.getPackageName() != null ? "a window of " + root.getPackageName() : "another window";
     }
 
-    /** What lies over element n at x, y so that a tap there wouldn't reach it, or null when nothing does. */
+    /** What lies over element n at x, y so that a tap there wouldn't reach it (the keyboard only when nothing else does), or null. */
     private String coveredBy(AccessibilityNodeInfo n, int x, int y) {
         List<AccessibilityWindowInfo> windows = windows();
+        String keyboard = null;
         for (AccessibilityWindowInfo w : windows) {
             if (w.getId() != n.getWindowId()) continue;
-            for (Cover c : coversAbove(windows, w)) if (c.area.contains(x, y)) return c.name;
+            for (Cover c : coversAbove(windows, w)) {
+                if (!c.area.contains(x, y)) continue;
+                if (!KEYBOARD.equals(c.name)) return c.name;
+                keyboard = KEYBOARD;
+            }
         }
-        return null;
+        return keyboard;
     }
 
     private static boolean isInside(AccessibilityNodeInfo n, AccessibilityNodeInfo ancestor) {
@@ -1926,7 +1963,8 @@ final class Tools {
             out.append(i + 1).append(". ").append(ToolSwitch.refusal(off)).append('\n');
             return false;
         }
-        String held = svc.awaitResume(tool);
+        // (a hidden screen is not the one the user has: only Stop holds it, as for a call of its own)
+        String held = background() ? svc.controlRevoked() : svc.awaitResume(tool);
         // a routine finds each target afresh: the user having used the phone doesn't make its steps stale
         if (routine && held != null && held.startsWith("SCREEN CHANGED")) held = null;
         if (held == null) held = stoppedNow();
@@ -1938,7 +1976,7 @@ final class Tools {
         boolean stop = false;
         JSONObject a = null;
         REC_NODE.remove();
-        RESTED.remove();
+        REST.remove();
         AIM.remove();
         CARD_SHOWN.set(false);
         try {
@@ -1998,7 +2036,6 @@ final class Tools {
                             r = t;
                             break;
                         }
-                        Thread.sleep(300);
                         a.remove("x");
                         a.remove("y");
                     }
@@ -2052,12 +2089,19 @@ final class Tools {
         out.append(i + 1).append(". ").append(action).append(": ").append(r.replace("Call read_screen to see the new content.", "")
                 .replace("Call read_screen to see the result.", "").replace("Call read_screen to see it.", "").trim());
         if (!stop && st.optJSONObject("until") != null) {
+            long from = android.os.SystemClock.elapsedRealtime();
             String w = waitFor(st.getJSONObject("until"));
+            if (android.os.SystemClock.elapsedRealtime() - from >= 250) REST.remove(); // (it had to wait: another screen now)
             out.append(" · ").append(w);
             if (w.startsWith("TIMED OUT")) stop = true;
             else Routines.untilLast(noteKey(), st.getJSONObject("until"));
         }
         out.append('\n');
+        // the next step looks for its target on a screen at rest; most actions have waited for that themselves
+        if (!stop && REST.get() == null && ("type".equals(action) || st.has("until"))) {
+            settle(null, false, 0);
+            memory().ledTo(TapMemory.lines(REST.get().print)); // (a tap whose page took until now to come)
+        }
         return !stop;
     }
 
@@ -2594,11 +2638,12 @@ final class Tools {
         List<List<String>> pages = new ArrayList<>(); // in screen order; reversed at the end when going up
         String app = frontPkg();
         int scrolls = 0, quiet = 0;
+        boolean end = false; // the last scroll moved nothing
         for (List<String> page = visibleTexts(); ; page = visibleTexts()) {
             List<String> fresh = new ArrayList<>();
             for (String t : page) if (seen.add(t)) fresh.add(t);
             pages.add(fresh);
-            quiet = fresh.isEmpty() ? quiet + 1 : 0;
+            quiet = !fresh.isEmpty() ? 0 : end ? 2 : quiet + 1;
             if (quiet >= 2 || scrolls >= max || seen.size() > 1500) break;
             if (app != null && !app.equals(frontPkg())) break;
             String capped = countStep("scroll", sc);
@@ -2606,6 +2651,7 @@ final class Tools {
             if (capped != null) return capped;
             String r = scroll(sc);
             if (!r.startsWith("Scrolled")) break;
+            end = r.contains(NOTHING_CHANGED);
             scrolls++;
         }
         if ("up".equals(dir)) java.util.Collections.reverse(pages); // older first
@@ -2633,7 +2679,7 @@ final class Tools {
         int exact = all.size();
         if (exact == 0) all = findAll(q, true);
         if (!TapPlan.sure(exact, all.size())) return found + NOT_SURE + all.size() + " things on the screen say this. Tap the right one.";
-        String held = background() ? null : svc.awaitResume("tap"); // (the user may have taken the phone while it scrolled)
+        String held = background() ? svc.controlRevoked() : svc.awaitResume("tap"); // (the user may have taken the phone while it scrolled)
         if (held == null) held = countStep("tap", new JSONObject().put("found", q));
         if (held != null) return held;
         AIM.set(all.get(0));
@@ -2700,14 +2746,47 @@ final class Tools {
 
     // ------------------------------------------------------------- actions
 
-    /**
-     * What a button is, for telling whether it is still the same one after a wait: its app and its label, without
-     * the digits (a "Skip in 5" counts down on its own).
-     */
-    private static String sameButton(AccessibilityNodeInfo n) {
+    /** What a button is, for telling whether it is still the same one (see TapPlan.same): its app and its label. */
+    private static String button(AccessibilityNodeInfo n) {
         if (n == null) return null;
         String label = Guard.buttonLabel(n);
-        return str(n.getPackageName()) + "|" + (label == null ? "" : label.replaceAll("\\p{Nd}+", "#"));
+        return str(n.getPackageName()) + "|" + (label == null ? "" : label);
+    }
+
+    /** This thread's tap waited for a card's answer or a reviewer's: what it was for may have changed. */
+    private static final ThreadLocal<Boolean> WAITED = ThreadLocal.withInitial(() -> false);
+
+    /** The user, or a reviewer, is about to be asked: the bubble is back meanwhile (the card is in it). */
+    private void waits() {
+        WAITED.set(true);
+        passThrough(false);
+    }
+
+    /** Maya's own windows let this thread's touches through just now. */
+    private static final ThreadLocal<Boolean> PASSING = ThreadLocal.withInitial(() -> false);
+
+    private void passThrough(boolean on) {
+        if (background() || on == PASSING.get()) return; // (nothing of the real screen is in a hidden one's way)
+        svc.setBubblePassThrough(on);
+        PASSING.set(on);
+    }
+
+    /**
+     * Just before the last look at what a tap will press: the screen as it is, for afterAction, and the bubble out of
+     * the way. From here nothing is waited for but what the safety rules ask.
+     */
+    private String ready() {
+        String print = beforeAction();
+        if (svc.bubble() == null || !svc.bubble().confirming()) passThrough(true); // (a waiting card stays: guard says so)
+        return print;
+    }
+
+    /** The same after a card or a reviewer. */
+    private String readyAgain() throws InterruptedException {
+        if (CARD_SHOWN.get()) Thread.sleep(300); // the card's panel closes first
+        String print = beforeAction();
+        passThrough(true);
+        return print;
     }
 
     /** This thread's tap put a card in front of the user: the screen may have moved on. */
@@ -2723,9 +2802,14 @@ final class Tools {
         AccessibilityNodeInfo n = node(a);
         if (n == null && a.has("found")) n = AIM.get();
         CARD_SHOWN.set(false);
-        if (n != null) return tapElement(n, longPress, false);
-        if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
-        return tapPoint(a.getInt("x"), a.getInt("y"), longPress);
+        WAITED.set(false);
+        try {
+            if (n != null) return tapElement(n, longPress, false);
+            if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
+            return tapPoint(a.getInt("x"), a.getInt("y"), longPress);
+        } finally {
+            passThrough(false);
+        }
     }
 
     /** Each chat's taps that weren't what it wanted (see TapMemory), by screenKey. */
@@ -2750,8 +2834,9 @@ final class Tools {
 
     /** A tap at a bare point: on whatever is there. */
     private String tapPoint(int x, int y, boolean longPress) throws InterruptedException {
+        String was = ready();
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
-        String screen = TapMemory.lines(screenPrint());
+        String screen = TapMemory.lines(was);
         // (a map, a picture, a game: one element for every point of it, not followed)
         String key = longPress || hit == null || !aimedAt(hit, x, y) ? null : tapKey(hit);
         Rect place = new Rect(x, y, x, y); // (kept by the button's middle, as for an element)
@@ -2762,16 +2847,11 @@ final class Tools {
         if (before == TapMemory.Verdict.OTHER_WAY && own(hit, false) != null) return tapElement(hit, false, false);
         String blocked = guard(null, hit);
         if (blocked != null) return blocked;
-        // the user answered a card: what was approved must still be what's under the finger. An app that
-        // moved on meanwhile would get the tap on something else
-        if (CARD_SHOWN.get()) { // (not after a reviewer's look, which shows nothing and takes its seconds every time)
-            Thread.sleep(300); // the card's panel closes first
-            AccessibilityNodeInfo now = Guard.nodeAt(windows(), x, y);
-            if (now != null && Guard.offLimits(svc, now)) now = hit; // Maya's own panel still in the way: no verdict
-            if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return TAP_CHANGED;
+        if (WAITED.get()) { // what was approved must still be what's under the finger
+            was = readyAgain();
+            if (!TapPlan.same(button(hit), button(Guard.nodeAt(windows(), x, y)), true)) return TAP_CHANGED;
         }
         tapping(hit);
-        String was = beforeAction();
         boolean ok = gesture(at(x, y), longPress ? 700 : 60);
         return tapped(ok, longPress, x, y, was, key, cx, cy, screen);
     }
@@ -2782,6 +2862,8 @@ final class Tools {
         int x, y;
         /** Not on the screen: only its own click can reach it. */
         boolean hidden;
+        /** Only the keyboard is over it: its own click can reach it too. */
+        boolean keyboard;
         /** The other window over it, or null. */
         String window;
         /** What a finger there would press; what its own click would press (null: it has none); what lies over it. */
@@ -2795,7 +2877,6 @@ final class Tools {
      * really going to be pressed. again: the second try, after it moved under the first.
      */
     private String tapElement(AccessibilityNodeInfo n, boolean longPress, boolean again) throws InterruptedException {
-        final String was = sameButton(n);
         String screen = TapMemory.lines(screenPrint());
         final String key = longPress ? null : tapKey(n);
         Aim aim = aim(n, longPress, null);
@@ -2821,57 +2902,49 @@ final class Tools {
             return "Not tapped: " + (over == null ? "another control" : "\"" + clip(over) + "\"") + " lies over this element at ("
                     + aim.x + ", " + aim.y + "), and it can't be clicked directly. Close what covers it, or try another route.";
         }
+        // the last look comes after everything that takes a moment; then the rules on what is there, and the press at once
+        String print = ready();
+        Aim now = aim(n, longPress, aim.place);
+        if (now == null || now.window != null || way(now, cleared, before, finger) != way || !samePress(way, aim, now, false))
+            return again ? TAP_MOVED : tapElement(n, longPress, true);
+        aim = now;
         String blocked = guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit);
         if (blocked != null) return blocked;
-        if (CARD_SHOWN.get()) { // what was approved must still be what gets pressed; it may have moved (the keyboard closed)
-            Thread.sleep(300); // the card's panel closes first
-            Aim now = aim(n, longPress, null);
-            if (now == null || now.window != null || !java.util.Objects.equals(was, sameButton(n))
-                    || way(now, cleared, before, finger) != way || !samePress(way, aim, now)) return TAP_CHANGED;
+        if (WAITED.get()) { // what was approved must still be what gets pressed; it may have moved (the keyboard closed)
+            String was = button(n);
+            print = readyAgain();
+            now = aim(n, longPress, aim.place);
+            if (now == null || now.window != null || !TapPlan.same(was, button(n), true)
+                    || way(now, cleared, before, finger) != way || !samePress(way, aim, now, true)) return TAP_CHANGED;
             aim = now;
         }
         tapping(n);
-        String print = beforeAction();
         if (way == TapPlan.Way.CLICK) {
             if (!background() && svc.paused()) return "Not tapped: the user has the phone now.";
             boolean ok = aim.own.performAction(longPress ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
             if (!ok) return "Not tapped: this element doesn't take a direct click" + (aim.cover == null ? "" : ", and something lies over it")
                     + ". Scroll it to the middle of the screen, or try another route.";
+            passThrough(false);
             String after = afterAction(print, 1200);
-            memory().tapped(key, aim.x, aim.y, screen, after.contains(NOTHING_CHANGED) ? screen : null, false,
-                    android.os.SystemClock.elapsedRealtime());
-            return "Clicked it directly" + (aim.over != TapPlan.Over.NOTHING ? " (something lies over it)"
+            keepTap(key, aim.x, aim.y, screen, print, false);
+            return "Clicked it directly" + (aim.keyboard ? " (the keyboard is over it)" : aim.over != TapPlan.Over.NOTHING ? " (something lies over it)"
                     : aim.hidden ? " (it isn't in view)" : " (a finger tap didn't do it before)") + "."
                     + (after.isEmpty() ? " Call read_screen to see the result." : after);
         }
-        final Aim first = aim;
-        final Aim[] last = {aim};
-        final boolean[] moved = {false};
-        final boolean clear = cleared;
-        boolean ok = gesture(at(aim.x, aim.y), longPress ? 700 : 60, () -> {
-            Aim now = aim(n, longPress, first.place);
-            if (now == null || now.window != null || way(now, clear, before, finger) != TapPlan.Way.FINGER
-                    || !samePress(TapPlan.Way.FINGER, first, now)) {
-                moved[0] = true;
-                return null;
-            }
-            last[0] = now;
-            return at(now.x, now.y);
-        });
-        if (moved[0]) return again || CARD_SHOWN.get() ? TAP_MOVED : tapElement(n, longPress, true);
-        return tapped(ok, longPress, last[0].x, last[0].y, print, key, last[0].x, last[0].y, screen);
+        boolean ok = gesture(at(aim.x, aim.y), longPress ? 700 : 60);
+        return tapped(ok, longPress, aim.x, aim.y, print, key, aim.x, aim.y, screen);
     }
 
     private static TapPlan.Way way(Aim a, boolean cleared, TapMemory.Verdict before, boolean finger) {
-        if (a.hidden) return a.own == null || before == TapMemory.Verdict.REFUSE ? TapPlan.Way.REFUSE : TapPlan.Way.CLICK;
+        if (a.hidden || a.keyboard) return a.own == null || before == TapMemory.Verdict.REFUSE ? TapPlan.Way.REFUSE : TapPlan.Way.CLICK;
         return TapPlan.choose(a.over, a.own != null, cleared, before, finger);
     }
 
-    /** Would both press the same button? */
-    private static boolean samePress(TapPlan.Way way, Aim a, Aim b) {
+    /** Would both press the same button? asked: it was approved as it read then. */
+    private static boolean samePress(TapPlan.Way way, Aim a, Aim b, boolean asked) {
         AccessibilityNodeInfo x = way == TapPlan.Way.CLICK ? a.own : a.hit, y = way == TapPlan.Way.CLICK ? b.own : b.hit;
         AccessibilityNodeInfo bx = clickableAncestor(x, false), by = clickableAncestor(y, false);
-        return java.util.Objects.equals(sameButton(bx == null ? x : bx), sameButton(by == null ? y : by));
+        return TapPlan.same(button(bx == null ? x : bx), button(by == null ? y : by), asked);
     }
 
     private static String underWindow(Aim a) {
@@ -2899,8 +2972,16 @@ final class Tools {
         String done = (ok ? (longPress ? "Long-pressed" : "Tapped") : "Gesture was cancelled at") + " (" + x + ", " + y + ").";
         if (!ok) return done + " Call read_screen to see the result.";
         String after = afterAction(print, 1200);
-        memory().tapped(key, cx, cy, screen, after.contains(NOTHING_CHANGED) ? screen : null, true, android.os.SystemClock.elapsedRealtime());
+        keepTap(key, cx, cy, screen, print, true);
         return done + (after.isEmpty() ? " Call read_screen to see the result." : after);
+    }
+
+    /** TapMemory's note of a tap just made and what it led to, by the sample afterAction took. */
+    private void keepTap(String key, int x, int y, String screen, String print, boolean finger) {
+        Rest rest = REST.get();
+        String to = rest == null ? null : !rest.moved ? screen : TapMemory.lines(rest.print);
+        memory().tapped(key, x, y, screen, to, finger, android.os.SystemClock.elapsedRealtime());
+        if (rest != null && TapMemory.counts(Guard.buttonLabel(REC_NODE.get())) && TapMemory.reacted(print, rest.print, true, 0)) memory().worked();
     }
 
     /** Where element n is, once two readings agree (up to 1.2 s), and what lies there; null when it's gone. */
@@ -2922,7 +3003,11 @@ final class Tools {
             return a;
         }
         a.window = coveredBy(n, a.x, a.y);
-        if (a.window != null) return a;
+        if (KEYBOARD.equals(a.window) && (a.own = own(n, longPress)) != null) {
+            a.keyboard = true;
+            a.window = null;
+        }
+        if (a.window != null || a.keyboard) return a;
         List<AccessibilityWindowInfo> windows = windows();
         a.hit = Guard.nodeAt(windows, a.x, a.y);
         a.own = own(n, longPress);
@@ -3005,7 +3090,7 @@ final class Tools {
         Stroke p = at(a.x, from);
         p.lineTo(a.x, to);
         gesture(p, 350);
-        settle(null, false);
+        settle(null, false, 0);
         return null;
     }
 
@@ -3018,28 +3103,29 @@ final class Tools {
     /** Call just before an action: forgets older toasts and returns the screen's state for {@link #afterAction}. */
     private String beforeAction() {
         svc.takeToast(0);
-        RESTED.remove();
+        REST.remove();
         return screenPrint();
     }
 
     /**
-     * What the agent should know after an action: a toast that showed, or that the screen still reads the same after
-     * waitMs (returning at once when it changes). Empty when the screen simply changed, or when it can't be read.
+     * What the agent should know after an action, once the screen has come to rest (see settle): a toast that showed,
+     * or that nothing changed within waitMs. Empty when the screen simply changed, or when it can't be read. An action
+     * that did something also starts the count of the same step in a row again.
      */
     private String afterAction(String before, long waitMs) {
-        long end = android.os.SystemClock.elapsedRealtime() + waitMs;
+        long start = android.os.SystemClock.elapsedRealtime();
         try {
-            while (before != null && before.equals(screenPrint()) && svc.peekToast() == null
-                    && android.os.SystemClock.elapsedRealtime() < end) {
-                Thread.sleep(150);
-            }
+            settle(before, false, waitMs);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return "";
         }
+        Rest rest = REST.get();
+        if (TapMemory.reacted(before, rest.print, TapMemory.counts(Guard.buttonLabel(REC_NODE.get())),
+                android.os.SystemClock.elapsedRealtime() - start)) stepWorked();
         String toast = svc.takeToast(TOAST_FRESH_MS);
         if (toast != null) return " A toast showed: \"" + clip(toast) + "\".";
-        if (before == null || !before.equals(screenPrint())) return "";
+        if (before == null || rest.moved) return "";
         return " " + NOTHING_CHANGED + ": the screen reads the same as before. It may have missed, the app may be slow, or it "
                 + "draws something Maya can't read (screenshot shows that). The element ids you have still work. Try "
                 + "something different rather than repeating this.";
@@ -3121,7 +3207,9 @@ final class Tools {
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
-        if ((must == null || must == Guard.Must.DELETE) && !ruleRun() && Guard.listed(svc, "allow", label, pkg)) return null; // the user said: never ask for this one
+        AccessibilityNodeInfo pressed = hit != null ? hit : target; // (not what was aimed at, when something else gets the tap)
+        if ((must == null || must == Guard.Must.DELETE) && !ruleRun()
+                && Guard.listed(svc, "allow", Guard.buttonLabel(pressed), str(pressed.getPackageName()))) return null; // the user said: never ask for this one
         AccessibilityNodeInfo field = findFocusedInput();
         CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
         String what = "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
@@ -3152,6 +3240,7 @@ final class Tools {
      */
     private String review(String what, java.util.function.Function<String, String> card, AccessibilityNodeInfo target,
                           String draft, java.util.function.BooleanSupplier rule) throws InterruptedException {
+        waits();
         String app = frontName();
         final String[][] ctx = new String[1][];
         final CountDownLatch got = new CountDownLatch(1);
@@ -3223,6 +3312,7 @@ final class Tools {
                 : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
                 ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
         CARD_SHOWN.set(true);
+        waits();
         MayaCards.next(must == null && send ? MayaCards.Action.MESSAGE : Guard.cardKind(must));
         String answer = ask(summary, send, what);
         if (answer.startsWith("APPROVED")) return null;
@@ -3301,6 +3391,7 @@ final class Tools {
         }
         REC_NODE.set(target);
         memory().used(TapMemory.lines(screenPrint()));
+        REST.remove(); // (the tap into the field was before this)
         if (!target.isFocused()) target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         String value = text;
         CharSequence cur = target.isShowingHintText() ? null : target.getText();
@@ -3450,8 +3541,7 @@ final class Tools {
         String before = beforeAction();
         boolean ok = gesture(p, 350);
         if (!ok) return "Scroll was cancelled.";
-        String after = afterAction(before, 700);
-        settle(null, false); // (the list still glides: what reads it next, find and collect too, needs it at rest)
+        String after = afterAction(before, 700); // (also waits until the list is at rest, for what reads it next)
         return "Scrolled " + dir + "." + (after.isEmpty() ? " Call read_screen to see the new content."
                 : after.contains(NOTHING_CHANGED) ? " " + NOTHING_CHANGED + ": this is probably the end of the list, or that spot doesn't scroll." : after);
     }
@@ -3461,16 +3551,26 @@ final class Tools {
         // A stroke too short to scroll anything lands as a tap, so it gets every check a tap gets
         int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
-        AccessibilityNodeInfo start = Guard.nodeAt(windows(), x1, y1);
-        String blocked = tap || Guard.slider(start) ? guard(null, start) : guardStroke(null, x1, y1, x2, y2);
-        if (blocked != null) return blocked;
+        CARD_SHOWN.set(false);
+        WAITED.set(false);
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
         long d = Math.max(50, Math.min(3000, a.optLong("duration_ms", 300)));
-        String before = beforeAction();
-        boolean ok = gesture(p, d);
-        return ok ? "Swiped." + afterAction(before, 1000) : "Swipe was cancelled.";
+        try {
+            String before = ready();
+            AccessibilityNodeInfo start = Guard.nodeAt(windows(), x1, y1);
+            String blocked = tap || Guard.slider(start) ? guard(null, start) : guardStroke(null, x1, y1, x2, y2);
+            if (blocked != null) return blocked;
+            if (WAITED.get()) { // as for a tap
+                before = readyAgain();
+                if (!TapPlan.same(button(start), button(Guard.nodeAt(windows(), x1, y1)), true)) return TAP_CHANGED;
+            }
+            boolean ok = gesture(p, d);
+            return ok ? "Swiped." + afterAction(before, 1000) : "Swipe was cancelled.";
+        } finally {
+            passThrough(false);
+        }
     }
 
     /**
@@ -3505,24 +3605,13 @@ final class Tools {
     }
 
     private boolean gesture(Stroke path, long durationMs) throws InterruptedException {
-        return gesture(path, durationMs, null);
-    }
-
-    /** A last look just before the finger goes down: where it goes now, or null not to touch at all. */
-    private interface LastLook {
-        Stroke get() throws InterruptedException;
-    }
-
-    private boolean gesture(Stroke path, long durationMs, LastLook look) throws InterruptedException {
-        if (background()) {
-            if (look != null && (path = look.get()) == null) return false; // the helper touches the chat's display; nothing of the real screen is in the way
+        if (background()) { // the helper touches the chat's display; nothing of the real screen is in the way
             boolean ok = Background.gesture(svc, screenKey(), path.points, durationMs);
             Thread.sleep(250);
             return ok;
         }
-        svc.setBubblePassThrough(true);
+        passThrough(true);
         try {
-            if (look != null && (path = look.get()) == null) return false;
             final CountDownLatch done = new CountDownLatch(1);
             final boolean[] ok = {false};
             GestureDescription g = new GestureDescription.Builder()
@@ -3546,7 +3635,7 @@ final class Tools {
             Thread.sleep(250);
             return ok[0];
         } finally {
-            svc.setBubblePassThrough(false);
+            passThrough(false);
         }
     }
 
@@ -3705,14 +3794,14 @@ final class Tools {
                 Team.releaseApp(McpServer.CALLER_CHAT.get(), best);
                 return "Could not open " + bestLabel + " in the background: " + e.getMessage();
             }
-            settle(before, true);
+            settle(before, true, Settle.APPEAR_MS);
             return "Opened " + bestLabel + " (" + best + ") on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it." + MailFlow.openedHint(best);
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         String before = beforeAction();
         svc.startActivity(launch);
-        settle(before, true);
+        settle(before, true, Settle.APPEAR_MS);
         return "Opened " + bestLabel + " (" + best + "). Call read_screen to see it." + MailFlow.openedHint(best);
     }
 
@@ -4054,7 +4143,7 @@ final class Tools {
             } catch (java.io.IOException e) {
                 return "Could not open " + label + " in the background: " + e.getMessage();
             }
-            settle(before, true);
+            settle(before, true, Settle.APPEAR_MS);
             return "Opened " + label + " on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
@@ -4066,7 +4155,7 @@ final class Tools {
             return mail ? "Could not open a new mail." : "Could not open " + url + ".";
         }
         if (mail) Thread.sleep(1500); // (a mail's screen is the user's: not looked at)
-        else settle(before, true);
+        else settle(before, true, Settle.APPEAR_MS);
         if (mail) return MAIL_OPENED;
         return "Opened " + url + ". Call read_screen to see it.";
     }
