@@ -34,10 +34,19 @@ final class PlainError {
         return CONTROL.matcher(s).replaceAll("");
     }
 
+    /**
+     * True when an error event carries an engine's raw text: a result event with is_error (every agent), or a
+     * maya_error marked raw by the helper. Every other maya_error is Maya's own sentence, shown word for word.
+     */
+    static boolean isRawError(String type, boolean isError, boolean raw) {
+        if ("result".equals(type)) return isError;
+        return "maya_error".equals(type) && raw;
+    }
+
     static Kind kind(String raw) {
         String low = stripAnsi(raw).toLowerCase(Locale.ROOT);
         if (low.trim().isEmpty()) return Kind.GENERIC;
-        if (isToolRefusal(low)) return Kind.TOOL_REFUSED;
+        if (refusalText(low)) return Kind.TOOL_REFUSED;
         if (isNoInternet(low)) return Kind.NO_INTERNET;
         if (isSignIn(low)) return Kind.SIGN_IN;
         if (isLimit(low)) return Kind.LIMIT;
@@ -45,10 +54,10 @@ final class PlainError {
     }
 
     static boolean isToolRefusal(String raw) {
-        return isToolRefusal(stripAnsi(raw).toLowerCase(Locale.ROOT));
+        return refusalText(stripAnsi(raw).toLowerCase(Locale.ROOT));
     }
 
-    private static boolean isToolRefusal(String low) {
+    private static boolean refusalText(String low) {
         if (low.contains("cancelled a request for input") || low.contains("canceled a request for input")
                 || low.contains("request for input this run cannot answer")) return true;
         if (low.contains("permission") && (low.contains("denied") || low.contains("rejected")
@@ -94,7 +103,9 @@ final class PlainError {
                 || low.contains("re-authenticate") || low.contains("token expired")
                 || low.contains("invalid token") || low.contains("invalid_grant")
                 || low.contains("no credentials") || low.contains("missing api key")
-                || low.contains("api key is invalid") || low.contains("invalid key");
+                || low.contains("api key is invalid") || low.contains("invalid key")
+                || (low.contains("api key") && (low.contains("rejected") || low.contains("expired")
+                        || low.contains("missing")));
     }
 
     private static boolean isLimit(String low) {
@@ -103,6 +114,6 @@ final class PlainError {
                 || low.contains("usage limit") || low.contains("limit exceeded") || low.contains("limit reached")
                 || low.contains("used up") || low.contains("out of credits") || low.contains("insufficient credit")
                 || low.contains("credit balance") || low.contains("payment required") || low.contains("402")
-                || low.contains("free tier") || low.contains("overloaded") || low.contains("is busy");
+                || low.contains("503") || low.contains("free tier") || low.contains("overloaded") || low.contains("is busy");
     }
 }

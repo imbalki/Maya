@@ -1,9 +1,19 @@
 package app.maya;
 
 import org.junit.Test;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import static org.junit.Assert.*;
 
 public class PlainErrorTest {
+    private static String source(String path) throws Exception {
+        File f = new File(path);
+        if (!f.isFile() && path.startsWith("app/")) f = new File(path.substring(4));
+        if (!f.isFile()) f = new File("../" + path);
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+    }
+
     @Test
     public void stripsTerminalColourCodes() {
         assertEquals("OpenCode failed: model not found",
@@ -39,5 +49,24 @@ public class PlainErrorTest {
     public void plainLimitTextDoesNotOverrideToolRefusal() {
         assertEquals(PlainError.Kind.TOOL_REFUSED,
                 PlainError.kind("permission denied: not allowed to run uptime"));
+    }
+
+    @Test
+    public void ownSentencesStayAsTheyAreAndRawEngineErrorsBecomePlain() throws Exception {
+        // Maya's own maya_error (no raw field) is shown word for word; raw:true and result errors go through PlainError.
+        assertFalse(PlainError.isRawError("maya_error", true, false));
+        assertTrue(PlainError.isRawError("maya_error", true, true));
+        assertTrue("Claude's own result error line has no raw field but carries engine text",
+                PlainError.isRawError("result", true, false));
+        assertFalse(PlainError.isRawError("result", false, true));
+        String hub = source("app/src/main/java/app/maya/ChatHub.java");
+        assertTrue("own Maya sentence path exists", hub.contains("addOwnError(ses, text, text, true)"));
+        assertTrue("raw engine error path exists", hub.contains("addRawError(ses, text, true)"));
+        assertTrue("live voice gets the same plain sentence", hub.contains("CodexLive.agentSaid(ses, said)"));
+        assertTrue("failRun shows why alone", hub.contains("addOwnError(ses, why, raw, true)"));
+        String run = source("linux/maya-run");
+        assertTrue("helper engine failure marked raw", run.contains("event_raw maya_error \"$name failed:"));
+        assertTrue("helper own error not marked raw",
+                run.contains("event maya_error \"OpenCode isn't installed yet"));
     }
 }

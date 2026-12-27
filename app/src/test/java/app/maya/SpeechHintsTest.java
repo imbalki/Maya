@@ -50,14 +50,21 @@ public class SpeechHintsTest {
     @Test
     public void listIsCappedDeduplicatedAndNeverOverHundred() {
         List<String> apps = new ArrayList<>();
-        for (int i = 0; i < 250; i++) apps.add("Sample" + (char) ('A' + (i % 26)));
+        for (int i = 0; i < 250; i++) apps.add("Sample" + (char) ('A' + (i / 26)) + (char) ('A' + (i % 26)));
         List<String> hints = SpeechHints.build(apps, Arrays.asList("Alpha Beta Gamma Delta Epsilon"), 100);
+        assertEquals(100, hints.size());
         assertTrue(hints.size() <= 100);
-        assertEquals(hints.size(), new java.util.HashSet<>(hints.stream().map(String::toLowerCase).toList()).size());
-        List<String> small = SpeechHints.build(Arrays.asList("Maps", "Maya"), Arrays.asList("Spotify Spotify"), 5);
-        assertTrue(small.size() <= 5);
-        assertEquals(1, small.stream().filter(s -> s.equalsIgnoreCase("Maya")).count());
-        assertEquals(1, small.stream().filter(s -> s.equals("Spotify")).count());
+        java.util.Set<String> lower = new java.util.HashSet<>();
+        for (String h : hints) assertTrue("unique", lower.add(h.toLowerCase(java.util.Locale.ROOT)));
+        List<String> small = SpeechHints.build(Arrays.asList("Maps", "Maya"), Arrays.asList("Spotify Spotify"), 20);
+        assertTrue(small.size() <= 20);
+        int maya = 0, spotify = 0;
+        for (String h : small) {
+            if (h.equalsIgnoreCase("Maya")) maya++;
+            if ("Spotify".equals(h)) spotify++;
+        }
+        assertEquals(1, maya);
+        assertEquals(1, spotify);
     }
 
     @Test
@@ -66,6 +73,8 @@ public class SpeechHintsTest {
         assertTrue(hints.contains("RecognizerIntent.EXTRA_BIASING_STRINGS"));
         assertTrue(hints.contains("Build.VERSION.SDK_INT < 33"));
         assertTrue(hints.contains("putStringArrayListExtra"));
+        assertTrue("app names warmed on a background thread", hints.contains("new Thread("));
+        assertTrue("at most every 10 minutes", hints.contains("APP_NAMES_MS"));
         assertFalse("never reads contacts", hints.contains("ContactsContract"));
         String voice = source("app/src/main/java/app/maya/Voice.java");
         int startRun = voice.indexOf("private static StartResult startRun(");

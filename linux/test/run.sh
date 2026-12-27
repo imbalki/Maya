@@ -367,6 +367,30 @@ err_out=$(printf '%s\n' '{"type":"error","sessionID":"s1","error":{"type":"unkno
 oc_check opencode-real-error-plain-result "$(printf '%s\n' "$err_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | head -1)" "OpenCode: Invalid model"
 oc_check opencode-real-error-no-colour "$(printf '%s\n' "$err_out" | grep -c $'\x1b' || true)" 0
 oc_check opencode-real-error-raw-log "$(grep -c $'\x1b\[93m' "$H/.maya/sessions/fixture/last-error.log")" 1
+# B2 item 4: three refusal cases: answer after refusal (no error), refusal after earlier answer (no error),
+# refusal with only thinking text (one error).
+oc_check opencode-refusal-then-answer-no-error \
+  "$(printf '%s\n' "$ref_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | wc -l | tr -d ' ')" 0
+after_out=$(printf '%s\n' \
+  '{"type":"text","sessionID":"s1","part":{"text":"First answer."}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  '{"type":"error","sessionID":"s1","error":{"type":"unknown","message":"Permission denied for bash"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-refused-after-answer-no-error \
+  "$(printf '%s\n' "$after_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | wc -l | tr -d ' ')" 0
+oc_check opencode-refused-after-answer-keeps-answer \
+  "$(printf '%s\n' "$after_out" | jq -r 'select(.type=="assistant") | .message.content[0].text' | head -1)" "First answer."
+think_out=$(printf '%s\n' \
+  '{"type":"error","sessionID":"s1","error":{"type":"unknown","message":"Cancelled a request for input this run cannot answer: Web Search"}}' \
+  '{"type":"text","sessionID":"s1","part":{"text":"<think>should I search?</think>"}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-refused-thinking-only-one-error \
+  "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | wc -l | tr -d ' ')" 1
+oc_check opencode-refused-thinking-only-marked-raw \
+  "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .is_error==true) | .raw' | head -1)" true
+oc_check opencode-refused-thinking-only-no-success \
+  "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .subtype=="success") | .subtype' | wc -l | tr -d ' ')" 0
 rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull" "$H/.maya/sessions/runempty"
 
 # E2: ping-opencode uses the shared OpenCode-only query (never waits for slow other agents, echoes req,

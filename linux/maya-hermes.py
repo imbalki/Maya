@@ -901,7 +901,7 @@ class Chat:
             if why in ("end_turn", "cancelled"):
                 self.emit({"type": "result", "subtype": "success", "result": ""})
             else:
-                self.emit({"type": "result", "subtype": "error", "is_error": True, "result": "Hermes stopped: " + why})
+                self.emit({"type": "result", "subtype": "error", "is_error": True, "raw": True, "result": "Hermes stopped: " + why})
         except Gone as e:
             if self.sid:
                 with contextlib.suppress(OSError):
@@ -912,7 +912,7 @@ class Chat:
         except (RuntimeError, OSError) as e:
             a.open.pop(self.sid, None)
             self.flush()
-            self.emit({"type": "result", "subtype": "error", "is_error": True, "result": "Hermes: " + str(e)})
+            self.emit({"type": "result", "subtype": "error", "is_error": True, "raw": True, "result": "Hermes: " + str(e)})
         finally:
             if self.new:
                 with contextlib.suppress(OSError):
@@ -1088,7 +1088,7 @@ def run(job):
             raise RuntimeError("Hermes ended before it answered.")
     except (RuntimeError, OSError) as e:
         failed = True
-        print(json.dumps({"type": "result", "subtype": "error", "is_error": True, "result": "Hermes: " + str(e)}), flush=True)
+        print(json.dumps({"type": "result", "subtype": "error", "is_error": True, "raw": True, "result": "Hermes: " + str(e)}), flush=True)
     if failed:
         open(j["error"], "w").write("failed")
     return 1 if failed else 0

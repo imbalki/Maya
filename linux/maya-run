@@ -708,8 +708,10 @@ drop_empty_own() {
   return 0
 }
 # How a run ended when the agent itself said nothing: shown only if the run reported no error and wasn't stopped.
-quiet_end() { jq -cn --arg text "$1" --arg s "$SID" '{type:"maya_error",text:$text,quiet:true,maya_session:$s}' | post; }
+quiet_end() { jq -cn --arg text "$1" --arg s "$SID" '{type:"maya_error",text:$text,quiet:true,raw:true,maya_session:$s}' | post; }
 event() { jq -cn --arg type "$1" --arg text "${2:-}" --arg s "$SID" '{type:$type,text:$text,maya_session:$s}' | post; }
+# An error that carries an engine's raw text (shown plain by the app; raw kept in the session error log and runErrors).
+event_raw() { jq -cn --arg type "$1" --arg text "${2:-}" --arg s "$SID" '{type:$type,text:$text,raw:true,maya_session:$s}' | post; }
 tag() { jq -c --arg s "$SID" '. + {maya_session:$s}' 2>/dev/null; }
 # What a step came to, for the chat's live window (see Work.java): {type:"maya_result", id, text, failed, ms, diff},
 # id being its tool_use's. Long output keeps its start and its end. live: more of it comes (the step still runs).
@@ -1222,9 +1224,9 @@ stream_codex() {
       elif .type == "turn.completed" then
         {type:"result", subtype:"success", result:""}
       elif .type == "turn.failed" then
-        {type:"result", subtype:"error", is_error:true, result:("Codex: " + (.error.message // "turn failed"))}
+        {type:"result", subtype:"error", is_error:true, raw:true, result:("Codex: " + (.error.message // "turn failed"))}
       elif .type == "error" then
-        {type:"maya_error", text:("Codex: " + (.message // "error"))}
+        {type:"maya_error", raw:true, text:("Codex: " + (.message // "error"))}
       else empty end) | . + {maya_session:$s}' 2>/dev/null | while IFS= read -r ev; do printf '%s' "$ev" | post; done
   done
 }
@@ -1351,7 +1353,7 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
   # is pinned to the same model or disabled. Never start OpenCode without an explicit model name.
   [ -n "$SVC" ] && MODEL="maya-$SVC/$SVCM"
   if [ -z "${MODEL:-}" ]; then
-    event maya_error "OpenCode model was not specified. Refusing to start so an unexpected or paid model cannot run."
+    event_raw maya_error "OpenCode model was not specified. Refusing to start so an unexpected or paid model cannot run."
     return 1
   fi
   # OpenCode 2 only takes codemode under mcp.servers; without it the phone tools hide behind one "execute" tool
@@ -1474,10 +1476,14 @@ stream_opencode() {
         [ -n "$t" ] && pending="${pending:+$pending$'\n\n'}$t" ;;
       step_finish)
         if [ "$(printf '%s' "$line" | jq -r '.part.reason // empty' 2>/dev/null)" = stop ]; then
-          [ -n "$pending" ] && jq -cn --arg t "$pending" --arg s "$SID" \
-            '{type:"assistant", message:{content:[{type:"text", text:$t}]}, maya_session:$s}' | post
-          jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
-          answered=1
+          if [ -n "$pending" ]; then
+            jq -cn --arg t "$pending" --arg s "$SID" \
+              '{type:"assistant", message:{content:[{type:"text", text:$t}]}, maya_session:$s}' | post
+            answered=1
+          fi
+          if [ "$refused" != 1 ] || [ "$answered" = 1 ]; then
+            jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
+          fi
         else
           printf '%s' "$pending" | post_thinking # (a step that went on to tools: what it wrote is thinking)
         fi
@@ -1524,7 +1530,7 @@ stream_opencode() {
         else
           failed=1
           printf '%s' "OpenCode: $raw" | strip_ansi | jq -Rsc --arg s "$SID" \
-            '{type:"result", subtype:"error", is_error:true, result:., maya_session:$s}' | post
+            '{type:"result", subtype:"error", is_error:true, raw:true, result:., maya_session:$s}' | post
         fi ;;
     esac
   done
@@ -1534,10 +1540,12 @@ stream_opencode() {
     jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
     answered=1
   fi
+  # If there was thinking-only content and a refusal with no answer, no success result was posted above.
+  # A later refusal after an earlier answer (answered=1) gives no error; an answer after a refusal also gives none.
   # A run that ended on a refused tool with no answer at all is a real failure: ChatHub shows one plain sentence.
   if [ "$refused" = 1 ] && [ -z "$failed" ] && [ "$answered" != 1 ]; then
     printf '%s' "OpenCode: $refused_msg" | strip_ansi | jq -Rsc --arg s "$SID" \
-      '{type:"result", subtype:"error", is_error:true, result:., maya_session:$s}' | post
+      '{type:"result", subtype:"error", is_error:true, raw:true, result:., maya_session:$s}' | post
   fi
 }
 
@@ -1757,7 +1765,7 @@ stream_agy() {
           fi
           if [ -n "$denied" ] && [ -z "$said" ]; then
             if [ "${1:-}" = last ]; then
-              jq -cn --arg s "$SID" --arg d "$denied" '{type:"result", subtype:"error", is_error:true,
+              jq -cn --arg s "$SID" --arg d "$denied" '{type:"result", subtype:"error", is_error:true, raw:true,
                 result:("Antigravity stopped after this chat refused: " + $d), maya_session:$s}' | post
             else
               printf '%s' "$denied" > "$S/agy-denied"
@@ -1768,7 +1776,7 @@ stream_agy() {
         else
           printf '%s' "$line" | jq -r '.result.error // "the request failed"' 2>/dev/null > "$S/agy-error"
           jq -cn --arg s "$SID" --arg e "$(cat "$S/agy-error")" \
-            '{type:"result", subtype:"error", is_error:true, result:("Antigravity: " + $e), maya_session:$s}' | post
+            '{type:"result", subtype:"error", is_error:true, raw:true, result:("Antigravity: " + $e), maya_session:$s}' | post
         fi ;;
     esac
   done
@@ -1903,10 +1911,10 @@ stream_grok() {
           | if type == "object" then (said | if . == "" then "" else . end) else . end) as $text
         | res(.tool_use_id; $text; (.is_error // false); null)
       elif .type == "result" and .is_error then
-        {type, subtype, is_error, result:(if $denied != "" and .errors == ["cancelled"] then "Grok stopped after this chat refused: " + $denied
+        {type, subtype, is_error, raw:true, result:(if $denied != "" and .errors == ["cancelled"] then "Grok stopped after this chat refused: " + $denied
           else "Grok: " + ((.errors // []) | join("; ") | if . == "" then "the request failed" else . end) end)}
       elif .type == "result" then {type, subtype, result:(.result // "")}
-      elif .type == "error" then {type:"result", subtype:"error", is_error:true, result:("Grok: " + (.message // "error"))}
+      elif .type == "error" then {type:"result", subtype:"error", is_error:true, raw:true, result:("Grok: " + (.message // "error"))}
       else empty end) | . + {maya_session:$s}' 2>/dev/null | while IFS= read -r ev; do printf '%s' "$ev" | post; done
   done
 }
@@ -2056,7 +2064,7 @@ stream_copilot() {
       elif .type == "tool.execution_complete" then
         res($d.toolCallId; ($d.error.message // $d.result); ($d.success == false); null)
         | withdiff($d.result.detailedContent | if type == "string" and test("(^|\n)@@ ") then . else "" end)
-      elif .type == "session.error" then {type:"result", subtype:"error", is_error:true,
+      elif .type == "session.error" then {type:"result", subtype:"error", is_error:true, raw:true,
         result:("Copilot: " + ($d.message // "the request failed"))}
       # its last word: a failed run already said why (session.error) or leaves it to its exit status and stderr
       elif .type == "result" and (.exitCode // 1) == 0 and $failed == "" then {type:"result", subtype:"success", result:""}
@@ -2227,13 +2235,13 @@ stream_pi() {
       elif .type == "tool_execution_update" then res(.toolCallId; .partialResult; false; null) | select(.text != "") | . + {live:true}
       elif .type == "tool_execution_end" then 
         (.result.details.diff? // "") as $diff | res(.toolCallId; .result; (.isError // false); .durationMs) | withdiff($diff)
-      elif .type == "agent_settled" and $error != "" then {type:"result", subtype:"error", is_error:true, result:("Pi: " + $error)}
+      elif .type == "agent_settled" and $error != "" then {type:"result", subtype:"error", is_error:true, raw:true, result:("Pi: " + $error)}
       elif .type == "agent_settled" and (.aborted | not) then {type:"result", subtype:"success", result:""}
       else empty end) | . + {maya_session:$s}' 2>/dev/null | while IFS= read -r ev; do printf '%s' "$ev" | post; done
   done
   # it ended without settling (it was stopped, or it died) after an error: say it
   if [ -z "$settled" ] && [ -s "$S/pi-error" ]; then
-    jq -cn --arg e "Pi: $(cat "$S/pi-error")" --arg s "$SID" '{type:"result", subtype:"error", is_error:true, result:$e, maya_session:$s}' | post
+    jq -cn --arg e "Pi: $(cat "$S/pi-error")" --arg s "$SID" '{type:"result", subtype:"error", is_error:true, raw:true, result:$e, maya_session:$s}' | post
   fi
 }
 
@@ -2480,7 +2488,7 @@ stream_muse() {
         else
           printf '%s' "$line" | jq -r '.payload.reason // .payload.terminal // "the request failed"' 2>/dev/null > "$S/muse-error"
           jq -cn --arg s "$SID" --arg e "$(cat "$S/muse-error")" \
-            '{type:"result", subtype:"error", is_error:true, result:("Muse Code: " + $e), maya_session:$s}' | post
+            '{type:"result", subtype:"error", is_error:true, raw:true, result:("Muse Code: " + $e), maya_session:$s}' | post
         fi ;;
     esac
   done
@@ -2575,7 +2583,7 @@ fi
       rm -f "$S/agy-capacity"
       lower=$(agy_lower "$busy")
       if [ -z "$lower" ] || [ ! -s "$S/agy-conversation" ]; then
-        event maya_error "Antigravity: HTTP 503: No capacity available for model $busy on the server"
+        event_raw maya_error "Antigravity: HTTP 503: No capacity available for model $busy on the server"
         status=0 FAILED_SAID=1
         break
       fi
@@ -2698,7 +2706,7 @@ tools (call_mcp_tool, ServerName \"phone\") and finish the user's request."
   if [ "$status" -ne 0 ] && [ "$status" -ne 143 ] && [ -s "$S/last-error.log" ]; then
     # the agent's own words: all of them, unless it wrote pages (then the end, and a mark that there was more)
     more=""; [ "$(wc -c < "$S/last-error.log")" -gt 4000 ] && more="… "
-    event maya_error "$name failed: $more$(tail -c 4000 "$S/last-error.log")"
+    event_raw maya_error "$name failed: $more$(tail -c 4000 "$S/last-error.log")"
   elif [ "$status" -gt 128 ] && [ "$status" -ne 143 ]; then
     # killed, and it said nothing: the chat would end without a word (the app drops this if the run said why itself)
     quiet_end "$name was killed (signal $((status - 128)))."

@@ -18,9 +18,10 @@ import java.util.regex.Pattern;
 
 /**
  * Hint words for Android's speech recogniser on Android 13+ (RecognizerIntent.EXTRA_BIASING_STRINGS): installed app
- * names, a short fixed list, and capitalised names already in this chat. Built once per listening start, in memory,
- * without reading contacts or disk, so the microphone starts without waiting. No numbers, mail addresses or contact
- * names. The list itself is pure Java (JVM-tested in SpeechHintsTest).
+ * names, a short fixed list, and capitalised names already in this chat. Built once per listening start from memory,
+ * never waiting for the microphone: installed app labels come from a static list filled on a background thread (first
+ * use, then at most every 10 minutes), so a cold start uses the fixed words and chat names until that list is ready.
+ * No numbers, mail addresses or contact names. The list itself is pure Java (JVM-tested in SpeechHintsTest).
  */
 final class SpeechHints {
     private SpeechHints() {
@@ -30,6 +31,12 @@ final class SpeechHints {
             "Maya", "OpenCode", "OpenRouter", "Claude", "Gemini", "ChatGPT", "YouTube"
     };
     static final int MAX = 100;
+    private static final long APP_NAMES_MS = 10 * 60_000L;
+    private static final Object APPS_LOCK = new Object();
+    private static final List<String> NO_APPS = java.util.Collections.emptyList();
+    private static volatile List<String> appNames = NO_APPS;
+    private static volatile long appNamesAt;
+    private static volatile boolean refreshing;
 
     private static final Pattern EMAIL = Pattern.compile("[\\w.+-]+@[\\w.-]+\\.[\\p{L}]{2,}");
     private static final Pattern URL = Pattern.compile("(?i)https?://\\S+");
@@ -58,11 +65,34 @@ final class SpeechHints {
     static Intent withHints(Intent intent, Context c) {
         if (intent == null || c == null || Build.VERSION.SDK_INT < 33) return intent;
         try {
-            ArrayList<String> hints = new ArrayList<>(build(installedAppNames(c), chatTexts(c), MAX));
+            refreshApps(c); // background only: a start uses the list already in memory, never waits for it
+            ArrayList<String> hints = new ArrayList<>(build(appNames, chatTexts(c), MAX));
             if (!hints.isEmpty()) intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, hints);
         } catch (RuntimeException ignored) { // (never let hints stop the microphone)
         }
         return intent;
+    }
+
+    /** Fills the installed-app list off the main thread: on first use and at most every 10 minutes. */
+    private static void refreshApps(Context c) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (refreshing || (appNamesAt != 0 && now - appNamesAt < APP_NAMES_MS)) return;
+        synchronized (APPS_LOCK) {
+            if (refreshing || (appNamesAt != 0 && now - appNamesAt < APP_NAMES_MS)) return;
+            refreshing = true;
+            appNamesAt = now;
+        }
+        final Context app = c.getApplicationContext() == null ? c : c.getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                appNames = installedAppNames(app);
+            } catch (Throwable ignored) { // (keep what was there)
+            } finally {
+                refreshing = false;
+            }
+        }, "maya-speech-hints");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** The list once: fixed names, installed apps, then capitalised names from this chat; at most max. */
