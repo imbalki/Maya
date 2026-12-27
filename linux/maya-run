@@ -1444,20 +1444,23 @@ post_thinking() {
     | while IFS= read -r ev; do printf '%s' "$ev" | post; done
 }
 
+# Terminal colour codes taken out of text shown in the chat. Raw error text stays in last-error.log only.
+strip_ansi() { sed $'s/\x1b\\[[0-9;?]*[ -\\/]*[@-~]//g'; }
+# True when OpenCode's error is a cancelled or refused tool (web search, shell, file edit), not a failed answer.
+oc_refused() { printf '%s' "$1" | grep -qiE 'cancelled a request for input|canceled a request for input|request for input this run cannot answer|permission.*(denied|rejected|refused|cancel)|rejected.*(permission|tool|user|approval)|denied.*(permission|access|tool|user)|tool.*(cancel|aborted|refused|not allowed|not permitted)|not allowed to (use|run)|operation was (cancelled|canceled)|(cancelled|canceled) by user|was not run|user refused'; }
 # Translate OpenCode's JSON events into the Claude Code stream format the bubble understands.
 # Only the text of the step that ends the turn is the answer. The chat shows the model's thinking, folded: its
 # reasoning (with --thinking), what it wrapped in <think>…</think> or wrote before a lone </think> (free models leak
 # their reasoning so), and the text of a step that went on to tool calls (the model thinking out loud), shown before
 # that step's first tool. Tool calls show as steps.
 stream_opencode() {
-  local pending="" failed="" line sid typ t
+  local pending="" failed="" refused="" refused_msg="" answered=0 line sid typ t raw
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     [ "$line" = "$AGENT_END" ] && break
     sid=$(printf '%s' "$line" | jq -r '.sessionID // empty' 2>/dev/null)
     [ -n "$sid" ] && printf '%s' "$sid" > "$S/opencode-session"
     typ=$(printf '%s' "$line" | jq -r '.type // empty' 2>/dev/null)
-    [ "$typ" = error ] && failed=1
     case "$typ" in
       step_start) pending="" ;;
       reasoning) printf '%s' "$line" | jq -j '.part.text // ""' 2>/dev/null | post_thinking ;;
@@ -1473,23 +1476,23 @@ stream_opencode() {
           [ -n "$pending" ] && jq -cn --arg t "$pending" --arg s "$SID" \
             '{type:"assistant", message:{content:[{type:"text", text:$t}]}, maya_session:$s}' | post
           jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
+          answered=1
         else
           printf '%s' "$pending" | post_thinking # (a step that went on to tools: what it wrote is thinking)
         fi
         pending="" ;;
-      tool_use|error)
-        if [ "$typ" = tool_use ]; then # (its step's text so far is thinking, before the tool)
-          printf '%s' "$pending" | post_thinking
-          pending=""
-        fi
+      tool_use)
+        # (its step's text so far is thinking, before the tool)
+        printf '%s' "$pending" | post_thinking
+        pending=""
         printf '%s' "$line" | jq -c --arg s "$SID" "$WORK"'
           (.part.tool // .part.name // "") as $t
-          | (if .type == "tool_use" and $t == "invalid" then empty   # a mistyped tool name; the model retries
-          elif .type == "tool_use" and $t == "execute" then
+          | (if $t == "invalid" then empty   # a mistyped tool name; the model retries
+          elif $t == "execute" then
             # OpenCode 2 code tool: emit an opaque action marker (fail-closed) so Maya knows a step
             # that may act ran, without cluttering the chat display.
             {type:"maya_action", tool:"execute"}
-          elif .type == "tool_use" then
+          else
             .part.state as $st | (.part.id // .part.partID // .part.callID // "") as $id | ($st.input // {}) as $in
             | ($st.error | if type == "object" then .message // .data.message else . end) as $error
             | ($error // $st.output // $st.content // "") as $out
@@ -1508,16 +1511,32 @@ stream_opencode() {
                 | if ($t == "shell" or $t == "bash") and $st.status == "completed" and (.failed | not)
                       and ($st.metadata.status == "running" or (.text | startswith("Command moved to the background (shell ID:")))
                   then . + {background:true, text:""} else . end)
-          else
-            {type:"result", subtype:"error", is_error:true,
-             result:("OpenCode: " + (.error.data.message // .error.message // .error.name // .error.type // "error"))}
           end) | . + {maya_session:$s}' 2>/dev/null | while IFS= read -r ev; do printf '%s' "$ev" | post; done ;;
+      error)
+        raw=$(printf '%s' "$line" | jq -r '.error.data.message // .error.message // .error.name // .error.type // "error"' 2>/dev/null)
+        # The raw error text stays in the private log only.
+        printf '%s\n' "$raw" >> "$S/last-error.log" 2>/dev/null
+        if oc_refused "$raw"; then
+          # A cancelled or refused tool is not a failed answer: no red error. Its step line (if any) came above.
+          refused=1
+          refused_msg="$raw"
+        else
+          failed=1
+          printf '%s' "OpenCode: $raw" | strip_ansi | jq -Rsc --arg s "$SID" \
+            '{type:"result", subtype:"error", is_error:true, result:., maya_session:$s}' | post
+        fi ;;
     esac
   done
   # OpenCode 2 sometimes ends without the last step_finish: still show the answer
   if [ -n "$pending" ] && [ -z "$failed" ]; then
     jq -cn --arg t "$pending" --arg s "$SID" '{type:"assistant", message:{content:[{type:"text", text:$t}]}, maya_session:$s}' | post
     jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
+    answered=1
+  fi
+  # A run that ended on a refused tool with no answer at all is a real failure: ChatHub shows one plain sentence.
+  if [ "$refused" = 1 ] && [ -z "$failed" ] && [ "$answered" != 1 ]; then
+    printf '%s' "OpenCode: $refused_msg" | strip_ansi | jq -Rsc --arg s "$SID" \
+      '{type:"result", subtype:"error", is_error:true, result:., maya_session:$s}' | post
   fi
 }
 

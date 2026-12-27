@@ -828,6 +828,12 @@
     <!-- The agent ended with an error and gave no message. %1$s = agent name. -->
     <string name="hub_agent_stopped">%1$s stopped.</string>
     <string name="hub_something_wrong">Something went wrong.</string>
+    <!-- Plain run errors shown in the chat; the raw engine text stays only in the private error log. -->
+    <string name="maya_error_tool_refused">Maya couldn\'t use that tool. Try asking again another way.</string>
+    <string name="maya_error_no_internet">No internet connection. Check Wi-Fi or mobile data, then try again.</string>
+    <string name="maya_error_sign_in">Your AI service needs you to sign in again. Open Settings to sign in, then try again.</string>
+    <string name="maya_error_limit">The AI service is busy or out of requests for now. Try again later, or pick another brain.</string>
+    <string name="maya_error_generic">Maya couldn\'t finish this request. Try again, or pick another brain.</string>
     <!-- After the user adds something while the agent works. %1$s = agent name. -->
     <string name="hub_note_added">Added while working: %1$s gets it at its next step</string>
     <string name="hub_note_not_sent">You stopped it, so your note wasn\'t sent: it\'s back in the message box</string>
@@ -3771,6 +3777,9 @@
     <string name="work_changed_any">Changed files</string>
     <string name="work_writing">Writing %1$s</string>
     <string name="work_wrote">Wrote %1$s</string>
+    <string name="work_not_wrote">Didn\'t write %1$s</string>
+    <string name="work_not_changed">Didn\'t change %1$s</string>
+    <string name="work_not_changed_any">Didn\'t change files</string>
     <string name="work_wrote_ran">Wrote %1$s, ran %2$s</string>
     <string name="work_writing_command">Writing a command</string>
     <string name="work_unfinished">Not finished</string>

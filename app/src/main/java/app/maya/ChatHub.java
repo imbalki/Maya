@@ -1640,12 +1640,12 @@ final class ChatHub {
         Limits.Limit limit = !on ? null : skipped ? (failed == null ? null : Limits.Limit.busy())
                 : "failed".equals(ses.outcome) ? Auto.limitOf(ses, failed, ses.runErrors) : null;
         if (limit == null) {
-            for (String e : held) add(ses, Bubble.Kind.ERROR, e); // (as they came, now that they aren't the limit)
+            for (String e : held) showPlainError(ses, e, false); // (plain sentence, now that they aren't the limit)
             if (hold || !"failed".equals(ses.outcome)) endWait(ses); // (it worked, or failed for another reason)
             return false;
         }
-        // a model that isn't available isn't a limit: a try's errors are shown too, the agent's own words
-        if (limit.unavailable) for (String e : held) add(ses, Bubble.Kind.ERROR, e);
+        // a model that isn't available isn't a limit: a try's errors are shown too, in plain words
+        if (limit.unavailable) for (String e : held) showPlainError(ses, e, false);
         long now = System.currentTimeMillis();
         int steps = ses.runSteps;
         String done = stepText(ses);
@@ -4197,13 +4197,51 @@ final class ChatHub {
                 return;
             }
         }
+        String raw = text == null ? "" : text;
+        boolean answered = ses.gotText || !ses.lastReply.isEmpty();
+        if (PlainError.kind(raw) == PlainError.Kind.TOOL_REFUSED && answered) {
+            // a refused or cancelled tool is not a failed answer: no red row, only its small step line
+            recordRunError(ses, raw);
+            return;
+        }
+        if (recordRunError(ses, raw)) return; // (held back while Auto tries: see add)
+        showPlainError(ses, raw, true);
+    }
+
+    /** Keeps the raw engine error for Auto and FreeModels (limits and the like), unchanged. True when held back. */
+    private boolean recordRunError(Sessions.Session ses, String raw) {
+        if (!(ses.autoRun || "opencode".equals(ses.backend))) return false;
+        ses.runErrors.add(raw);
+        if (ses.autoRun && ses.autoHold) {
+            ses.heldErrors.add(raw);
+            return true;
+        }
+        return false;
+    }
+
+    /** Shows one plain sentence for a raw run error; the raw text stays in the log and runErrors only. */
+    private void showPlainError(Sessions.Session ses, String raw, boolean cut) {
+        String shown = app.getString(errorMessage(PlainError.kind(raw)));
+        Sessions.Msg last = ses.messages.isEmpty() ? null : ses.messages.get(ses.messages.size() - 1);
+        if (last != null && last.kind == Bubble.Kind.ERROR && last.madeAt >= ses.runFrom && shown.equals(last.text))
+            return; // (the same failure said twice: result and helper's last words)
         int n = ses.messages.size();
-        add(ses, Bubble.Kind.ERROR, text);
-        if (ses.messages.size() <= n) return; // (held back while Auto tries: see add)
+        add(ses, Bubble.Kind.ERROR, shown, null, false);
+        if (!cut || ses.messages.size() <= n) return;
         Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         if (m.kind != Bubble.Kind.ERROR) return;
         m.cut = true;
         sessions.save(ses);
+    }
+
+    private static int errorMessage(PlainError.Kind kind) {
+        switch (kind) {
+            case TOOL_REFUSED: return R.string.maya_error_tool_refused;
+            case NO_INTERNET: return R.string.maya_error_no_internet;
+            case SIGN_IN: return R.string.maya_error_sign_in;
+            case LIMIT: return R.string.maya_error_limit;
+            default: return R.string.maya_error_generic;
+        }
     }
 
     /** A step of the agent's, with what is known of it (see Work); null: its line alone. */
@@ -4498,8 +4536,12 @@ final class ChatHub {
     }
 
     private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files) {
+        add(ses, kind, text, files, true);
+    }
+
+    private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files, boolean recordError) {
         if (text == null) return;
-        if (kind == Bubble.Kind.ERROR && (ses.autoRun || "opencode".equals(ses.backend))) {
+        if (kind == Bubble.Kind.ERROR && recordError && (ses.autoRun || "opencode".equals(ses.backend))) {
             ses.runErrors.add(text); // (what Auto or FreeModels reads for a limit/busy/gone error)
             if (ses.autoRun && ses.autoHold) { // a try while Auto waits: shown only once it is known not to be the limit again
                 ses.heldErrors.add(text);

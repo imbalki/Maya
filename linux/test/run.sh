@@ -350,6 +350,23 @@ oc_check opencode-no-model-refused "$(wc -l < "$H/oc-log" | tr -d ' '):$(grep -c
 exec_ev=$(printf '%s\n' '{"type":"tool_use","sessionID":"s1","part":{"tool":"execute","id":"c1","state":{"status":"completed","input":{"code":"x"}}}}' \
   | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x | jq -c '{type, tool}')
 oc_check opencode-execute-action-marker "$exec_ev" '{"type":"maya_action","tool":"execute"}'
+# B2: a cancelled/refused tool is not a failed answer; real errors lose terminal colours in chat but stay raw in log
+mkdir -p "$H/.maya/sessions/fixture"
+ref_out=$(printf '%s\n' \
+  '{"type":"error","sessionID":"s1","error":{"type":"unknown","message":"Cancelled a request for input this run cannot answer: Web Search"}}' \
+  '{"type":"text","sessionID":"s1","part":{"text":"Here is what I found."}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-refused-tool-no-error "$(printf '%s\n' "$ref_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | wc -l | tr -d ' ')" 0
+oc_check opencode-refused-tool-answer "$(printf '%s\n' "$ref_out" | jq -r 'select(.type=="assistant") | .message.content[0].text' | head -1)" "Here is what I found."
+oc_check opencode-refused-tool-success "$(printf '%s\n' "$ref_out" | jq -r 'select(.type=="result" and .subtype=="success") | .subtype')" success
+oc_check opencode-refused-tool-in-log "$(grep -c 'Cancelled a request for input' "$H/.maya/sessions/fixture/last-error.log")" 1
+: > "$H/.maya/sessions/fixture/last-error.log"
+err_out=$(printf '%s\n' '{"type":"error","sessionID":"s1","error":{"type":"unknown","message":"\u001b[93mInvalid model\u001b[0m"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-real-error-plain-result "$(printf '%s\n' "$err_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | head -1)" "OpenCode: Invalid model"
+oc_check opencode-real-error-no-colour "$(printf '%s\n' "$err_out" | grep -c $'\x1b' || true)" 0
+oc_check opencode-real-error-raw-log "$(grep -c $'\x1b\[93m' "$H/.maya/sessions/fixture/last-error.log")" 1
 rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull" "$H/.maya/sessions/runempty"
 
 # E2: ping-opencode uses the shared OpenCode-only query (never waits for slow other agents, echoes req,

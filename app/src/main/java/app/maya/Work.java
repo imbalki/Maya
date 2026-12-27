@@ -367,6 +367,11 @@ final class Work {
         count();
         String app = sub; // (the app on the screen, if it was seen before the step was over: see picture)
         sub = result(out);
+        if (failed && kind == EDIT) { // a refused or failed edit must never read "Wrote file"
+            boolean made = has("content") && !has("old_string");
+            past = file.isEmpty() ? str(R.string.work_not_changed_any)
+                    : str(made ? R.string.work_not_wrote : R.string.work_not_changed, name(file));
+        }
         if (!failed && sub.isEmpty() && kind == PHONE) sub = app;
         if (!failed && tool.contains("install") && out.trim().toLowerCase(java.util.Locale.ROOT).startsWith("installed")) past = str(R.string.work_installed);
         if (mayas && !failed) {
@@ -457,7 +462,7 @@ final class Work {
             break;
         }
         if (failed && mayasPhone()) return refusal.isEmpty() ? phoneReason(out) : refusal;
-        if (failed) return brief(WorkText.why(out), 160);
+        if (failed) return brief(WorkText.why(PlainError.stripAnsi(out)), 160);
         android.content.res.Resources r = MayaApp.context().getResources();
         switch (kind) {
             case EDIT:
