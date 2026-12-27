@@ -351,10 +351,10 @@
     <string name="chat_approvals_ask_smart">\'%1$s\' 앱: 위 버튼과 검토자가 확인이 필요하다고 본 탭</string>
     <string name="chat_approvals_routine_sum">일상적인 단계는 모든 앱에서 카드 없이 진행됩니다. 각 단계는 채팅에 기록됩니다.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>메시지 보내기</item>
         <item>검토자가 물어볼 만한 단계</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>메시지 보내기</item>
         <item>결제</item>
         <item>구매</item>
         <item>삭제</item>

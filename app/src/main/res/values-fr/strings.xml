@@ -481,10 +481,10 @@
     <string name="chat_approvals_ask_smart">Applis sur %1$s : ces boutons, et les appuis signalés par le vérificateur</string>
     <string name="chat_approvals_routine_sum">Les étapes de routine se font dans toutes les applis, sans carte. Chacune est notée dans la discussion.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Envoyer un message</item>
         <item>Les étapes que le vérificateur vous soumettrait</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Envoyer un message</item>
         <item>Payer</item>
         <item>Acheter</item>
         <item>Supprimer</item>

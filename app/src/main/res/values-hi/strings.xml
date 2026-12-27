@@ -352,10 +352,10 @@
     <string name="chat_approvals_ask_smart">“%1$s” वाले ऐप: वही बटन, और वे टैप जिन पर समीक्षक को शक हो</string>
     <string name="chat_approvals_routine_sum">रोज़मर्रा के कदम हर ऐप में बिना कार्ड के आगे बढ़ते हैं. हर एक चैट में दर्ज होता है.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>संदेश भेजना</item>
         <item>ऐसे कदम जिन पर समीक्षक पूछता</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>संदेश भेजना</item>
         <item>भुगतान करना</item>
         <item>ख़रीदना</item>
         <item>हटाना</item>

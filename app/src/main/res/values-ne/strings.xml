@@ -307,10 +307,10 @@
     <string name="chat_approvals_ask_smart">%1$s मा भएका एप: ती बटन, र समीक्षकले शङ्का गरेका ट्यापहरू</string>
     <string name="chat_approvals_routine_sum">सामान्य चरणहरू कार्ड बिना सबै एपमा अगाडि बढ्छन्। हरेक कुरा च्याटमा लेखिन्छ।</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>सन्देश पठाउने</item>
         <item>समीक्षकले सोध्ने चरणहरू</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>सन्देश पठाउने</item>
         <item>भुक्तानी गर्ने</item>
         <item>किन्ने</item>
         <item>मेटाउने</item>

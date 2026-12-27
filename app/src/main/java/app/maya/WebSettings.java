@@ -150,6 +150,7 @@ final class WebSettings {
             String app = pkg.isEmpty() ? null : apps(c, false).get(pkg);
             if (!pkg.isEmpty() && app == null) return failed(c);
             Guard.Rule rule = new Guard.Rule(value.trim(), pkg.isEmpty() ? null : pkg, app);
+            if ("allow".equals(id) && !Guard.skippable(rule.label)) return failed(c);
             if ("allow".equals(id) && !WebDevices.confirm(c, device, key, c.getString(R.string.perms_never_ask) + "\n" + rule.describe() + "\n" + pkg))
                 return failed(c);
             return WebDevices.onMain(() -> {

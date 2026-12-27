@@ -364,10 +364,10 @@
     <string name="chat_approvals_ask_smart">تطبيقات وضع «%1$s»: الأزرار نفسها، والنقرات التي ينبّه إليها المراجع</string>
     <string name="chat_approvals_routine_sum">الخطوات الروتينية تمضي في كل تطبيق دون بطاقة. تُدوَّن كل واحدة في المحادثة.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>إرسال رسالة</item>
         <item>الخطوات التي كان المراجع سيسأل عنها</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>إرسال رسالة</item>
         <item>الدفع</item>
         <item>الشراء</item>
         <item>الحذف</item>

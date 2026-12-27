@@ -358,10 +358,10 @@
     <string name="chat_approvals_ask_smart">%1$s ayarlı uygulamalar: bunlar ve denetçinin şüpheli bulduğu dokunuşlar</string>
     <string name="chat_approvals_routine_sum">Rutin adımlar her uygulamada kart olmadan ilerler. Her biri sohbete not edilir.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Mesaj gönderme</item>
         <item>Denetçinin soracağı adımlar</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Mesaj gönderme</item>
         <item>Ödeme</item>
         <item>Satın alma</item>
         <item>Silme</item>

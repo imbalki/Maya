@@ -364,10 +364,10 @@
     <string name="chat_approvals_ask_smart">Aplikacje z ustawieniem %1$s: te same przyciski i kliknięcia, które wskaże weryfikator</string>
     <string name="chat_approvals_routine_sum">Rutynowe kroki przechodzą we wszystkich aplikacjach bez karty. Każdy jest odnotowany w czacie.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Wysłanie wiadomości</item>
         <item>Kroki, o które zapytałby weryfikator</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Wysłanie wiadomości</item>
         <item>Płacenie</item>
         <item>Kupowanie</item>
         <item>Usuwanie</item>

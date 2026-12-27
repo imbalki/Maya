@@ -280,6 +280,7 @@ public class AppPermissionsActivity extends Screen {
             final List<String> labels = new ArrayList<>();
             final java.util.Map<String, Guard.Rule> bySuggestion = new java.util.HashMap<>();
             for (Guard.Rule r : seen) {
+                if ("allow".equals(list) && !Guard.skippable(r.label)) continue;
                 String k = r.describe();
                 if (bySuggestion.containsKey(k)) continue;
                 labels.add(k);
@@ -321,7 +322,8 @@ public class AppPermissionsActivity extends Screen {
             LinearLayout.LayoutParams np = weight1();
             np.setMarginEnd(dp(this, 10));
             row.addView(names, np);
-            row.addView(compact(this, new String[][]{{"allow", getString(R.string.perms_never_ask)}, {"ask", getString(R.string.perms_ask)}}, now, m -> {
+            String[] ask = {"ask", getString(R.string.perms_ask)}; // (paying and sending always ask)
+            row.addView(compact(this, Guard.skippable(r.label) ? new String[][]{{"allow", getString(R.string.perms_never_ask)}, ask} : new String[][]{ask}, now, m -> {
                 Guard.addRule(this, m, r);
                 renderRules();
             }));

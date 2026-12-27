@@ -821,7 +821,7 @@ final class Tools {
                             + "your own there without calling confirm. Apps on Hard or Smart still ask the user.");
                 }
                 String summary = a.getString("summary");
-                if (!ruleRun() && front != null && Guard.routineText(summary) && Guard.runRule(svc, front)) {
+                if (!ruleRun() && front != null && Guard.routineText(summary) && Guard.mustIn(summary) == null && Guard.runRule(svc, front)) {
                     // the user allowed this app until the run ends: no card for the agent's question. Nothing is kept
                     // as an approval: the action itself is judged when it comes (see guard: is it a send, in an app
                     // the rule covers, not a button the user listed as always asking), and noted in the chat then
@@ -2752,7 +2752,7 @@ final class Tools {
         String label = Guard.buttonLabel(target);
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
-        if (must != Guard.Must.PAY && !ruleRun() && Guard.listed(svc, "allow", label, pkg)) return null; // the user said: never ask for this one
+        if ((must == null || must == Guard.Must.DELETE) && !ruleRun() && Guard.listed(svc, "allow", label, pkg)) return null; // the user said: never ask for this one
         AccessibilityNodeInfo field = findFocusedInput();
         CharSequence draft = field == null || field.isShowingHintText() ? null : field.getText();
         String what = "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
@@ -2760,16 +2760,13 @@ final class Tools {
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
         boolean ask = must != null || userAsks || Guard.floor(pkg, target) || (hit != null && Guard.floor(str(hit.getPackageName()), hit))
                 || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)));
-        // the run rule covers a button that only sends, and not one the user listed as always asking
-        boolean byRule = !userAsks && Guard.sends(svc, target)
-                && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
         if (ask) {
-            boolean send = Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit));
+            boolean send = must == Guard.Must.SEND;
             // what an OK given only for sending isn't spent on: a button whose own word pays, buys, deletes… Not a
             // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
             // switch or a button on the user's list, which have no such word
             boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
-            return guardAction(what, card, draft == null ? null : draft.toString(), send, byRule, other, must);
+            return guardAction(what, card, draft == null ? null : draft.toString(), send, false, other, must);
         }
         if (!"smart".equals(mode)) return null;
         return review(what, card, target, draft == null ? null : draft.toString(),
@@ -2970,7 +2967,7 @@ final class Tools {
             // field: Enter there looks something up, it sends nothing (in a money app it asks all the same)
             boolean send = !Guard.moneyApp(svc, target.getPackageName());
             // Enter in a message box sends, and in a money app it can pay: those ask on every setting
-            Guard.Must must = !send ? Guard.Must.PAY : Guard.messages(pkg) ? Guard.Must.SEND : null;
+            Guard.Must must = !send ? Guard.Must.PAY : Guard.messages(svc, pkg) ? Guard.Must.SEND : null;
             String mode = must != null ? "hard" : mode(pkg);
             // only an app's own field in the user's own run: a web page writes its fields' ids and hints itself, a
             // browser's address bar goes anywhere, and a notification rule's run asks before every Enter
@@ -2981,14 +2978,10 @@ final class Tools {
                     && Guard.searchField(target) && !Guard.browser(svc, target.getPackageName());
             // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
             if (search) Guard.afterSearch();
-            // "Routine allowed" doesn't cover Enter on a web page or in a browser: there Maya can't tell a message
-            // box from a checkout form. An app the user put on the chat's own list keeps its rule
-            final AccessibilityNodeInfo field = target;
-            java.util.function.BooleanSupplier byRule = () -> send && !field.isPassword() && Guard.runRule(svc,
-                    str(field.getPackageName()), web || Guard.browser(svc, field.getPackageName()));
+            // (no run rule covers Enter: it can send)
             String blocked = search ? null
-                    : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
-                    : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
+                    : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, false, false, must)
+                    : "smart".equals(mode) ? review("Press Enter to send", card, target, text, () -> false) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
             Thread.sleep(150);
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());

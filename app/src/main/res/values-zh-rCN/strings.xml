@@ -478,10 +478,10 @@
     <string name="chat_approvals_ask_smart">设为“%1$s”的应用：上述按钮，以及审核者认为需要确认的点按</string>
     <string name="chat_approvals_routine_sum">常规步骤在所有应用中直接进行，不弹卡片。每一步都会记录在对话中。</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>发送消息</item>
         <item>审核者会询问的步骤</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>发送消息</item>
         <item>付款</item>
         <item>购买</item>
         <item>删除</item>

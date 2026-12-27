@@ -481,10 +481,10 @@
     <string name="chat_approvals_ask_smart">App su %1$s: quei pulsanti e i tocchi segnalati dal revisore</string>
     <string name="chat_approvals_routine_sum">I passaggi di routine procedono in ogni app, senza scheda. Ognuno viene annotato nella chat.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Inviare un messaggio</item>
         <item>Passaggi su cui il revisore chiederebbe</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Inviare un messaggio</item>
         <item>Pagare</item>
         <item>Acquistare</item>
         <item>Eliminare</item>

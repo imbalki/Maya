@@ -478,10 +478,10 @@
     <string name="chat_approvals_ask_smart">Aplikasi mode %1$s: tombol itu, dan ketukan yang ditandai peninjau</string>
     <string name="chat_approvals_routine_sum">Langkah rutin langsung berjalan di semua aplikasi, tanpa kartu. Setiap langkah dicatat di chat.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Mengirim pesan</item>
         <item>Langkah yang akan ditanyakan peninjau</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Mengirim pesan</item>
         <item>Membayar</item>
         <item>Membeli</item>
         <item>Menghapus</item>

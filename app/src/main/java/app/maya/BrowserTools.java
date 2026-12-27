@@ -251,11 +251,12 @@ final class BrowserTools {
         String risky = riskyTap(t, before == null ? "" : before[0]);
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
         Guard.Must must = must(t, risky, before == null ? "" : before[0]);
-        if (must == Guard.Must.PAY || !allow && (must != null || Guard.listed(svc, "ask", label, null)
+        allow &= must == null || must == Guard.Must.DELETE;
+        if (!allow && (must != null || Guard.listed(svc, "ask", label, null)
                 || (Prefs.guardBuiltin(svc) && risky != null))) {
-            String name = label.isEmpty() ? risky : label;
+            String name = !label.isEmpty() ? label : risky != null ? risky : ChatHub.clip(t.optString("ids"), 30);
             String blocked = approve("Tap “" + name + "”", svc.getString(R.string.browser_card_tap, name, host),
-                    t.optString("draft", ""), Guard.sendsText(name), must);
+                    t.optString("draft", ""), must == Guard.Must.SEND, must);
             if (blocked != null) return blocked;
             approved = true;
         }
@@ -326,9 +327,16 @@ final class BrowserTools {
 
     /** Does the tap delete, pay or send (see Guard.Must)? risky: what riskyTap said. */
     private static Guard.Must must(JSONObject t, String risky, String url) {
-        if (risky == null) return null;
         if (paysForm(t, url)) return Guard.Must.PAY;
-        Guard.Must m = Guard.must(risky, false);
+        String label = t.optString("label", "");
+        Guard.Must m = null;
+        if (!"link".equals(t.optString("role"))) { // (a link's words are often a headline)
+            m = Guard.mustLabel(label);
+            if (m == null) m = Guard.mustLabel(t.optString("title", ""));
+            if (m == null) m = Guard.mustId(label, t.optString("ids"));
+        }
+        if (m != null || risky == null) return m;
+        m = Guard.must(risky, false);
         return m == null && GENERIC.matcher(risky).matches() ? Guard.must(t.optString("ids"), false) : m;
     }
 
@@ -358,16 +366,17 @@ final class BrowserTools {
         String sendLabel = f.optString("submitLabel", "");
         boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
         String[] before = Browser.page(key);
-        Guard.Must must = f.optBoolean("search") ? null : Guard.must(Guard.riskyText(sendLabel), false);
+        Guard.Must must = f.optBoolean("search") ? null : Guard.mustLabel(sendLabel);
         if (must == null && risky && f.optBoolean("multiline")) must = Guard.Must.SEND;
-        if (must != null || risky && Prefs.guardBuiltin(svc)) {
+        boolean ask = must != null || risky && Prefs.guardBuiltin(svc);
+        if (ask) {
             String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), text,
                     must == null || must == Guard.Must.SEND, must);
             if (blocked != null) return result + " Not sent: " + blocked;
         }
         Browser.key(key, "Enter");
         Thread.sleep(500);
-        String dialog = pendingDialog(key, risky);
+        String dialog = pendingDialog(key, ask); // (asked, and approved)
         if (dialog == null) Browser.settle(key, 10_000);
         return after(key, result + " Pressed Enter.", before) + (dialog == null ? "" : "\n" + dialog);
     }

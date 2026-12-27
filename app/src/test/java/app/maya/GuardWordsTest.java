@@ -20,7 +20,7 @@ public class GuardWordsTest {
         };
         for (String word : sendWords) {
             assertNotNull("riskyText should match: " + word, Guard.riskyText(word));
-            assertTrue("sendsText should match: " + word, Guard.sendsText(word));
+            assertEquals(word, Guard.Must.SEND, Guard.must(word, false));
         }
     }
 
@@ -38,7 +38,7 @@ public class GuardWordsTest {
         };
         for (String word : nonSendWords) {
             assertNotNull("riskyText should match: " + word, Guard.riskyText(word));
-            assertFalse("sendsText must NOT match non-send: " + word, Guard.sendsText(word));
+            assertFalse(word, Guard.must(word, false) == Guard.Must.SEND);
         }
     }
 
@@ -50,7 +50,7 @@ public class GuardWordsTest {
         };
         for (String word : ordinary) {
             assertNull("riskyText must NOT match ordinary word: " + word, Guard.riskyText(word));
-            assertFalse("sendsText must NOT match ordinary word: " + word, Guard.sendsText(word));
+            assertNull(word, Guard.must(word, false));
         }
     }
 
@@ -150,5 +150,52 @@ public class GuardWordsTest {
     public void removingAFilterIsNotDeleting() {
         for (String w : new String[]{"Remove filter", "Remove all filters"}) assertNull(w, Guard.riskyText(w));
         for (String w : new String[]{"Remove", "Remove filter preset", "Remove photo"}) assertEquals(w, Guard.Must.DELETE, Guard.must(w, false));
+    }
+
+    @Test
+    public void longerButtonLabelsCountToo() {
+        assertNull("Buddy's optional words stay short", Guard.riskyText("Delete this conversation permanently"));
+        assertEquals(Guard.Must.DELETE, Guard.mustLabel("Delete this conversation permanently"));
+        assertEquals(Guard.Must.PAY, Guard.mustLabel("Buy now with one tap and get it tomorrow"));
+        assertEquals(Guard.Must.SEND, Guard.mustLabel("Send this message to everyone here"));
+        assertEquals("before sending", Guard.Must.PAY, Guard.mustLabel("Send money"));
+        for (String w : new String[]{null, "", "Yes", "Order history", "Never delete this conversation", "Remove filter",
+                "Send me the notes from today, please, and tell Anna that the train is late again"}) assertNull(w, Guard.mustLabel(w));
+    }
+
+    @Test
+    public void idsCountWhereverTheWordStands() {
+        for (String id : new String[]{"delete_conversation", "btn_delete_chat", "item.delete/confirm", "remove-photo"})
+            assertEquals(id, Guard.Must.DELETE, Guard.mustId("Yes", id));
+        for (String id : new String[]{"pay_now", "btn-buy-now", "place_order_button", "send_money"}) assertEquals(id, Guard.Must.PAY, Guard.mustId(null, id));
+        assertEquals(Guard.Must.SEND, Guard.mustId(null, "send_message"));
+        for (String id : new String[]{null, "", "sender_name", "payment_history", "deleted_items", "cancel_delete", "undo_send", "remove_filter", "post_title"})
+            assertNull(id, Guard.mustId(null, id));
+        assertNull("the way out", Guard.mustId("Cancel", "delete_dialog_button"));
+    }
+
+    @Test
+    public void payingAndSendingCanNotBePutOnNeverAsk() {
+        for (String w : new String[]{"Send", "Pay now", "Send money", "Buy", "\u092d\u0947\u091c\u0947\u0902"}) assertFalse(w, Guard.skippable(w));
+        for (String w : new String[]{"Delete", "Confirm", "Call", "Add to cart"}) assertTrue(w, Guard.skippable(w));
+    }
+
+    @Test
+    public void noRunRuleSendsOrPays() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java"), web = TestFiles.read("src/main/java/app/maya/BrowserTools.java");
+        assertEquals("only for the agent's question and the reviewer's", 2, tools.split("Guard\\.runRule\\(", -1).length - 1);
+        assertTrue(tools.contains("Guard.mustIn(summary) == null && Guard.runRule(svc, front)"));
+        assertTrue(tools.contains("if ((must == null || must == Guard.Must.DELETE) && !ruleRun() && Guard.listed(svc, \"allow\", label, pkg))"));
+        assertTrue(web.contains("allow &= must == null || must == Guard.Must.DELETE;"));
+    }
+
+    @Test
+    public void enterCountsTheDefaultTextAppAndDialogsNeedARealYes() throws Exception {
+        assertTrue(TestFiles.read("src/main/java/app/maya/Guard.java").contains("pkg.equals(KnownApps.usual(c, \"sms\"))"));
+        assertTrue(TestFiles.read("src/main/java/app/maya/Tools.java").contains("Guard.messages(svc, pkg)"));
+        String web = TestFiles.read("src/main/java/app/maya/BrowserTools.java");
+        assertTrue(web.contains("        if (ask) {\n            String blocked = approve(\"Press Enter to send\""));
+        assertTrue(web.contains("pendingDialog(key, ask)"));
+        assertFalse(web.contains("pendingDialog(key, risky)"));
     }
 }

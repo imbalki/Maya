@@ -520,11 +520,11 @@
     <string name="chat_approvals_routine_sum">Routine steps go ahead in every app, without a card. Each one is noted in the chat.</string>
     <!-- Routine allowed: what goes ahead, one short tag each. "The reviewer" = Maya's smart reviewer. -->
     <string-array name="chat_approvals_routine_goes">
-        <item>Sending a message</item>
         <item>Steps the reviewer would ask about</item>
     </string-array>
     <!-- Routine allowed: what still asks, one short tag each. -->
     <string-array name="chat_approvals_routine_asks">
+        <item>Sending a message</item>
         <item>Paying</item>
         <item>Buying</item>
         <item>Deleting</item>
@@ -2571,7 +2571,7 @@
     <string name="chat_lite_short">A dozen phone tools to start, more when needed. No Linux tools while on.</string>
     <string name="chat_lite_short_fixed">One short list of phone tools. With Linux tools on, also commands and files.</string>
     <string name="chat_lite_auto">Auto on this phone.</string>
-    <string name="chat_allowed_short">Routine approvals in these apps go ahead until the task ends. Paying, buying, deleting, installing, passwords and security settings still ask you.</string>
+    <string name="chat_allowed_short">Routine approvals in these apps go ahead until the task ends. Sending, paying, buying, deleting, installing, passwords and security settings still ask you.</string>
     <string name="chat_allowed_none">No apps yet</string>
     <string name="tools_of_on">of %1$d tools on</string>
     <string name="tools_group_on">%1$d of %2$d on</string>

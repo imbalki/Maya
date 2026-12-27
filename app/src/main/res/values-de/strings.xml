@@ -355,10 +355,10 @@
     <string name="chat_approvals_ask_smart">Apps auf %1$s: diese und jedes Tippen, bei dem der Prüfer Bedenken hat</string>
     <string name="chat_approvals_routine_sum">Routineschritte laufen in jeder App, ohne Karte. Jeder wird im Chat vermerkt.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Eine Nachricht senden</item>
         <item>Schritte, bei denen der Prüfer nachfragen würde</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Eine Nachricht senden</item>
         <item>Bezahlen</item>
         <item>Kaufen</item>
         <item>Löschen</item>

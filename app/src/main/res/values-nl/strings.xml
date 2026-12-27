@@ -355,10 +355,10 @@
     <string name="chat_approvals_ask_smart">Apps op %1$s: die knoppen, en tikken waar de beoordelaar over twijfelt</string>
     <string name="chat_approvals_routine_sum">Routinestappen gaan in elke app door, zonder kaart. Elke stap wordt in de chat genoteerd.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Een bericht versturen</item>
         <item>Stappen waarover de beoordelaar zou vragen</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Een bericht versturen</item>
         <item>Betalen</item>
         <item>Kopen</item>
         <item>Verwijderen</item>

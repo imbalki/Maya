@@ -487,10 +487,10 @@
     <string name="chat_approvals_ask_smart">Застосунки в режимі «%1$s»: ті самі кнопки й натискання, які позначить перевіряльник</string>
     <string name="chat_approvals_routine_sum">Рутинні кроки виконуються в будь-якому застосунку без картки. Кожен позначається в чаті.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Надсилання повідомлення</item>
         <item>Кроки, про які запитав би перевіряльник</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Надсилання повідомлення</item>
         <item>Оплата</item>
         <item>Покупки</item>
         <item>Видалення</item>

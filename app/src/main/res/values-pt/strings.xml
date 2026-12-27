@@ -480,10 +480,10 @@
     <string name="chat_approvals_ask_smart">Apps em %1$s: esses botões e os toques que o revisor sinalizar</string>
     <string name="chat_approvals_routine_sum">Os passos de rotina seguem em todos os apps, sem cartão. Cada um fica anotado no chat.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Enviar uma mensagem</item>
         <item>Passos sobre os quais o revisor perguntaria</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Enviar uma mensagem</item>
         <item>Pagar</item>
         <item>Comprar</item>
         <item>Excluir</item>

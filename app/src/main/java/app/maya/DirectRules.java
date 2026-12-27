@@ -320,11 +320,12 @@ final class DirectRules {
         }
         String now = text, what;
         Went earlier;
+        boolean changed = false;
         while (true) {
             what = ch + "|" + t.number + "|" + now;
             earlier = memory.tried(chat, what);
-            // Always was said for this contact with this number (the very same text again still shows its card)
-            if (earlier == null && rules.always(t.name, t.number)) break;
+            // Always was said for this contact with this number (the very same text again, and changed words, still show a card)
+            if (earlier == null && !changed && rules.always(t.name, t.number)) break;
             Answer a = p.card(ch, t, now, earlier);
             if (a.pick == Pick.ALWAYS && t.name != null) {
                 rules.putAlways(t.name, t.number);
@@ -333,6 +334,7 @@ final class DirectRules {
             if (a.pick == Pick.THIS_TIME) break;
             if (a.pick == Pick.WORDS && !VoiceAnswers.refuses(a.words)) return words(ch, a.words);
             if (a.pick == Pick.CHANGE && !call) {
+                changed = true;
                 Answer w = p.newWords(t, now);
                 boolean no2 = w.pick == Pick.NO || w.pick == Pick.WORDS && VoiceAnswers.onlyNo(w.words);
                 if (!no2 && w.pick == Pick.WORDS && !w.words.trim().isEmpty()) {

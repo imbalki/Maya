@@ -568,4 +568,15 @@ public class DirectRulesTest {
         assertEquals(DirectRules.Went.NOT_TAKEN, DirectRules.listed(5));
         for (Integer unknown : new Integer[]{null, 1, 3, 4, 6}) assertNull(DirectRules.listed(unknown));
     }
+
+    @Test
+    public void changedWordsShowACardEvenWithAlways() throws Exception {
+        rules.putAlways("Anna Example", ANNA);
+        text("Anna Example", "hi");
+        phone.says(DirectRules.Pick.CHANGE).says(DirectRules.Pick.WORDS, "hello there").says(DirectRules.Pick.NO);
+        text("Anna Example", "hi");
+        assertEquals("the repeat, the new words, and their own card", 3, phone.cards.size());
+        assertEquals("only the first text went", 1, phone.out.size());
+        assertTrue(TestFiles.read("src/main/res/values/strings_maya.xml").contains(">Always for this contact (texts and calls)<"));
+    }
 }

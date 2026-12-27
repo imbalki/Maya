@@ -351,10 +351,10 @@
     <string name="chat_approvals_ask_smart">「%1$s」のアプリ：上記に加え、レビュー担当が確認を求めるタップ</string>
     <string name="chat_approvals_routine_sum">定型的な操作は、どのアプリでもカードなしで進みます。それぞれチャットに記録されます。</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>メッセージの送信</item>
         <item>レビュー担当が確認を求めるような操作</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>メッセージの送信</item>
         <item>支払い</item>
         <item>購入</item>
         <item>削除</item>

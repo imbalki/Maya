@@ -496,10 +496,10 @@
     <string name="chat_approvals_ask_smart">Ứng dụng đặt ở %1$s: các nút đó và những lần nhấn mà trình kiểm duyệt thấy đáng ngờ</string>
     <string name="chat_approvals_routine_sum">Các bước thường lệ được làm luôn trong mọi ứng dụng, không cần thẻ. Mỗi bước đều được ghi lại trong cuộc trò chuyện.</string>
     <string-array name="chat_approvals_routine_goes">
-        <item>Gửi tin nhắn</item>
         <item>Các bước mà trình kiểm duyệt sẽ hỏi</item>
     </string-array>
     <string-array name="chat_approvals_routine_asks">
+        <item>Gửi tin nhắn</item>
         <item>Thanh toán</item>
         <item>Mua</item>
         <item>Xóa</item>
