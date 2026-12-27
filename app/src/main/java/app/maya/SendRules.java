@@ -213,8 +213,9 @@ final class SendRules {
         return asksCall(task) ? null : NOT_A_CALL;
     }
 
-    /** May a saved Always skip the card? For a call only when the task asks for a call to that very contact. */
+    /** May a saved Always skip the card? Never for mail (Maya never presses Send in a mail app); for a call only when the task asks for a call to that very contact. */
     static boolean alwaysCounts(Channel ch, String task, String contact) {
+        if (ch == Channel.MAIL) return false;
         if (ch != Channel.CALL) return true;
         return task != null && asksCall(task) && namesContact(task, contact);
     }
