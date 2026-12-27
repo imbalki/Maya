@@ -57,6 +57,8 @@
     <string name="maya_direct_maybe">An earlier try may already have gone out.</string>
     <string name="maya_direct_change">Change</string>
     <string name="maya_direct_new_words">Write the new text for %1$s. It says now:\n\n“%2$s”</string>
+    <string name="maya_direct_write">Write new words</string>
+    <string name="maya_direct_use">Use these words</string>
     <string name="maya_direct_keep">Keep these words</string>
     <string name="maya_direct_dont_send">Don\'t send</string>
     <string name="maya_direct_which_sms">Who should the text go to?</string>

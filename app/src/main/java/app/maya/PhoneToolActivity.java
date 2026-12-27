@@ -27,6 +27,13 @@ public class PhoneToolActivity extends Activity {
     /** The permission of a contact's text or call that this asks for: Maya never presses such a question itself. */
     private String contactsJob;
     private boolean leftForDialog;
+    /** Android's permission question is up for this one: touches on it aren't the user taking the phone (AutoPause). */
+    private boolean asking;
+
+    private void answered() {
+        if (asking) AutoPause.permissionAnswered();
+        asking = false;
+    }
 
     private static String contactPermission(String job) {
         return CONTACTS_PERMISSION.equals(job) ? android.Manifest.permission.READ_CONTACTS
@@ -56,6 +63,7 @@ public class PhoneToolActivity extends Activity {
     private void finish(Object result) {
         if (done) return;
         done = true;
+        answered();
         if (contactsJob != null) ContactNames.contactsDialogEnded();
         CompletableFuture<Object> f = pending;
         if (f != null) f.complete(result);
@@ -69,6 +77,8 @@ public class PhoneToolActivity extends Activity {
         String job = getIntent().getStringExtra("job");
         contactsJob = contactPermission(job);
         if (contactsJob != null) ContactNames.contactsDialogCreated();
+        asking = !CLIPBOARD.equals(job) && !PHOTO.equals(job);
+        if (asking) AutoPause.permissionAsked();
         if (state != null) return; // recreated: the first one already started its job
         if (PHOTO.equals(job)) {
             FilesProvider.captureFile(this).delete();
@@ -152,6 +162,7 @@ public class PhoneToolActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        answered();
         if (contactsJob != null) ContactNames.contactsDialogEnded();
         if (!done && isFinishing()) {
             CompletableFuture<Object> f = pending;

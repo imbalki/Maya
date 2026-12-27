@@ -981,16 +981,17 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     /**
      * The user touched the screen outside Maya while an agent operates the phone (AutoPause, main thread). While a card
      * waits the agent isn't acting anyway: it re-reads the screen after the answer. Typing in Maya's panel or app
-     * doesn't count.
+     * doesn't count, nor does answering Android's permission question that Maya asked. at: when (uptime ms).
      */
-    void onScreenTouched() {
+    void onScreenTouched(long at) {
         if (bubble == null || paused || bubble.expanded()) return; // the keyboard over Maya's panel, say
         // the agent waits on them (a card, marks, Android's installer): the touch is them doing their part
         if (bubble.confirming() || marks.waiting() || installWaits > 0 || installerInFront()) {
             cardTouches++;
             return;
         }
-        if (getPackageName().equals(foregroundPkg()) || onlyRuleRuns()) return;
+        String front = foregroundPkg();
+        if (getPackageName().equals(front) || AutoPause.onPermission(at, front) || onlyRuleRuns()) return;
         // every agent at work has a hidden screen of its own (background mode): the user's touches aren't in its way
         if (!anyOnRealScreen()) return;
         autoPause(R.string.service_autopaused_touch);

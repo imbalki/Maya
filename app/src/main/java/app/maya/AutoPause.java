@@ -115,7 +115,36 @@ final class AutoPause {
         // Android only says where a touch landed when it's on one of Maya's own windows (the bubble, a card): that's
         // the user talking to Maya, not taking the phone. Elsewhere every axis reads 0, the pressure too.
         if (e.getPressure() != 0f || e.getTouchMajor() != 0f) return;
-        svc.mainHandler().post(svc::onScreenTouched); // not from inside the watcher's own event: pausing removes it
+        final long at = e.getEventTime();
+        svc.mainHandler().post(() -> svc.onScreenTouched(at)); // not from inside the watcher's own event: pausing removes it
+    }
+
+    // ------------------------------------------------- Android's own question for a permission, asked by Maya
+
+    /** Since when the question is up, and when the last one went (uptime ms; 0: none). Main thread. */
+    private static long askedAt, askedUntil;
+
+    static void permissionAsked() {
+        askedAt = SystemClock.uptimeMillis();
+        askedUntil = 0;
+    }
+
+    static void permissionAnswered() {
+        askedUntil = SystemClock.uptimeMillis();
+    }
+
+    /** Was this touch (uptime ms) on the question Maya waits for? front: the app in front now, or null. */
+    static boolean onPermission(long at, String front) {
+        return onPermission(at, askedAt, askedUntil, front);
+    }
+
+    /**
+     * While the question is up only another app in front makes a touch the user's own. The tap that answers it may be
+     * heard of after it has gone, with that other app back in front: then only when the touch came counts.
+     */
+    static boolean onPermission(long at, long asked, long until, String front) {
+        if (asked == 0 || at < asked) return false;
+        return until != 0 ? at <= until : front == null || ContactCard.permissionUi(front);
     }
 
     // ------------------------------------------------------------------ calls

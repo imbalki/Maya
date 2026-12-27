@@ -4314,7 +4314,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout btns = new FitRow(this, dp(this, 8)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
         Button skip = button(this, getString(R.string.chat_skip), false);
-        Button own = button(this, getString(R.string.chat_type_own_answer), false);
+        final boolean words = DirectPhone.asksNewWords(this, options);
+        Button own = button(this, getString(words ? R.string.maya_direct_write : R.string.chat_type_own_answer), false);
         btns.addView(skip, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 2);
         op.setMarginStart(dp(this, 10));
@@ -4325,23 +4326,23 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         skip.setOnClickListener(v -> answer(cardId, false));
         own.setOnClickListener(v -> {
             opts.setVisibility(View.GONE);
-            askChange(card, btns, true, cardId);
+            askChange(card, btns, true, words, cardId);
         });
     }
 
     /** Change: the user writes what to adjust, and the agent gets it back instead of a yes/no. */
     private void askChange(LinearLayout card, LinearLayout btns, String cardId) {
-        askChange(card, btns, false, cardId);
+        askChange(card, btns, false, false, cardId);
     }
 
-    /** answering: the same box types an answer to a question instead. */
-    private void askChange(LinearLayout card, LinearLayout btns, boolean answering, String cardId) {
+    /** answering: the same box types an answer to a question instead; words: a text's new words (nothing is sent yet). */
+    private void askChange(LinearLayout card, LinearLayout btns, boolean answering, boolean words, String cardId) {
         MayaService bs = MayaService.get();
         if (bs != null && bs.bubble() != null) bs.bubble().stopCountdown(); // no approving itself while the user writes
         btns.setVisibility(View.GONE);
         EditText what = new EditText(this);
         Ui.caret(what);
-        what.setHint(answering ? R.string.chat_answer_hint : R.string.chat_change_hint);
+        what.setHint(words ? R.string.maya_direct_write : answering ? R.string.chat_answer_hint : R.string.chat_change_hint);
         what.setHintTextColor(MUTED);
         what.setTextColor(TEXT);
         what.setTextSize(15);
@@ -4355,7 +4356,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout row = new FitRow(this, dp(this, 8)); // (stacked when they don't fit: issue #69)
         row.setGravity(Gravity.CENTER_VERTICAL);
         Button back = button(this, getString(R.string.chat_back), false);
-        Button send = button(this, getString(answering ? R.string.chat_send_answer : R.string.chat_send_change), true);
+        Button send = button(this, getString(words ? R.string.maya_direct_use : answering ? R.string.chat_send_answer : R.string.chat_send_change), true);
         row.addView(back, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
         sp.setMarginStart(dp(this, 10));

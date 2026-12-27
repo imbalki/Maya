@@ -258,7 +258,14 @@ public class DirectRulesTest {
     public void changedWordsNeedTheirOwnApproval() throws Exception {
         phone.says(DirectRules.Pick.CHANGE).says(DirectRules.Pick.WORDS, "hello there")
                 .says(DirectRules.Pick.THIS_TIME);
-        text("Anna Example", "hi");
+        String told = text("Anna Example", "hi");
+        assertTrue(told, told.startsWith("Sent, with words the user changed") && told.contains("Don't quote the text you proposed"));
+        assertFalse("the new words stay on the card", told.contains("hello"));
+        phone.went = DirectRules.Went.UNSURE;
+        phone.says(DirectRules.Pick.THIS_TIME);
+        assertFalse("its own words", text("Bob Sample", "hi").contains("changed the words"));
+        phone.cards.remove(phone.cards.size() - 1);
+        phone.out.remove(phone.out.size() - 1);
         assertEquals(Arrays.asList("Anna Example/" + ANNA + "/hi", "new words", "Anna Example/" + ANNA + "/hello there"), phone.cards);
         assertEquals(Collections.singletonList(ANNA + "/hello there"), phone.out);
     }

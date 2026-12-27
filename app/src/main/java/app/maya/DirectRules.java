@@ -348,7 +348,7 @@ final class DirectRules {
         Went w = p.go(ch, t.number, now, () -> still(p, rules, memory, ch, t, mark));
         boolean nothing = w == Went.FAILED || w == Went.CHANGED || w == Went.ALTERED;
         memory.tried(chat, what, nothing && earlier != null ? earlier : nothing ? Went.FAILED : w);
-        return went(ch, w) + past(ch, earlier);
+        return went(ch, w, !call && !now.equals(text)) + past(ch, earlier);
     }
 
     /** Is all as it was when the card was shown? */
@@ -411,6 +411,14 @@ final class DirectRules {
 
     private static String over(SendRules.Channel ch) {
         return not(ch) + "the task was stopped, or nobody waited for the answer any more.";
+    }
+
+    /** changed: the user wrote other words on the card, which the agent isn't told. */
+    static String went(SendRules.Channel ch, Went w, boolean changed) {
+        if (!changed) return went(ch, w);
+        return w == Went.OUT ? "Sent, with words the user changed on the card. Don't quote the text you proposed: it isn't what was sent. "
+                + "(Maya can't tell whether it has arrived.)"
+                : went(ch, w) + " (The user had changed the words on the card: don't quote the text you proposed.)";
     }
 
     static String went(SendRules.Channel ch, Went w) {

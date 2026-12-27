@@ -109,6 +109,7 @@ final class Bubble implements ChatHub.Listener {
     /** A card's countdown (a notification rule's): when it ends and how long it is (elapsedRealtime ms), or 0. */
     private long countdownEnd, countdownLength;
     private Button confirmDeny, confirmChange, confirmApprove, confirmOwn;
+    private ImageButton sendButton;
     /** The header's Open in the app and Close, and the chat heads' buttons below the panel (see placePanel). */
     private android.widget.ImageButton expandIcon, closeIcon, speakerIcon;
     private View headButtons;
@@ -795,6 +796,7 @@ final class Bubble implements ChatHub.Listener {
         mic.setBackground(ManualMic.idleCircle()); // idle look; micIdle() needs the current chat, which isn't loaded yet
         mic.setImageTintList(android.content.res.ColorStateList.valueOf(ManualMic.symbol()));
         final ImageButton send = new ImageButton(svc);
+        sendButton = send;
         send.setImageResource(R.drawable.ms_arrow_upward);
         send.setContentDescription(svc.getString(R.string.bubble_send));
         send.setScaleType(ImageView.ScaleType.CENTER);
@@ -2870,7 +2872,9 @@ final class Bubble implements ChatHub.Listener {
      */
     private void paintHint() {
         if (input == null) return;
-        String hint = changing ? svc.getString(asking ? R.string.card_answer_hint : R.string.card_change_hint)
+        boolean words = asking && pendingConfirm != null && DirectPhone.asksNewWords(svc, askOptions); // (nothing is sent by it)
+        if (sendButton != null) sendButton.setContentDescription(svc.getString(words ? R.string.maya_direct_use : R.string.bubble_send));
+        String hint = words ? svc.getString(R.string.maya_direct_write) : changing ? svc.getString(asking ? R.string.card_answer_hint : R.string.card_change_hint)
                 : asking && pendingConfirm != null ? svc.getString(R.string.card_answer_hint)
                 : ChatActivity.inputHint(svc, sessions.current);
         if (!android.text.TextUtils.equals(hint, input.getHint())) input.setHint(hint);
@@ -3314,6 +3318,7 @@ final class Bubble implements ChatHub.Listener {
                 v -> answerOption(card.id, o, CardAnswer.Origin.TAP)));
         layoutOptions();
         confirmOptions.setVisibility(asking ? View.VISIBLE : View.GONE);
+        confirmOwn.setText(DirectPhone.asksNewWords(svc, options) ? R.string.maya_direct_write : R.string.chat_type_own_answer);
         confirmOwn.setVisibility(asking ? View.VISIBLE : View.GONE);
         // a question only needs Skip in the bottom row
         confirmDeny.setText(asking ? R.string.chat_skip : R.string.card_deny);

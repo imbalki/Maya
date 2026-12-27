@@ -343,6 +343,11 @@ final class DirectPhone implements DirectRules.Phone {
                 DirectRules.Pick.THIS_TIME, DirectRules.Pick.CHANGE, DirectRules.Pick.NO, DirectRules.Pick.NEVER);
     }
 
+    /** Do these answers belong to the card that asks for a text's new words? */
+    static boolean asksNewWords(Context c, List<String> options) {
+        return options != null && options.contains(c.getString(R.string.maya_direct_keep));
+    }
+
     @Override
     public DirectRules.Answer newWords(DirectRules.Target t, String text) throws InterruptedException {
         return as(ask(MayaCards.Action.MESSAGE, svc.getString(R.string.maya_direct_new_words, who(t), text),
