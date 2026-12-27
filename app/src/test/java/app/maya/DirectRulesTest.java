@@ -213,6 +213,18 @@ public class DirectRulesTest {
     }
 
     @Test
+    public void aNumberWrittenVeryDifferentlyIsTheSame() throws Exception {
+        String written = "0555 15 010-123", number = "+99955550123";
+        phone.norm = (raw, region) -> raw.equals(written) ? number : ContactNames.plusE164(raw);
+        assertTrue(DirectRules.same(number, written, phone.norm, null));
+        assertFalse(DirectRules.same(number, "+99955550124", phone.norm, null));
+        phone.people.add(person("Dora Test", written));
+        phone.says(DirectRules.Pick.THIS_TIME);
+        assertTrue(text(number, "hi").startsWith("Sent."));
+        assertEquals("Dora Test/" + number + "/hi", phone.cards.get(0));
+    }
+
+    @Test
     public void anUnclearCountryIsAskedAbout() throws Exception {
         phone.people.add(person("Dora Test", "(555) 010-1234"));
         assertTrue(text("Dora Test", "hi").contains(DirectRules.NO_CODE));

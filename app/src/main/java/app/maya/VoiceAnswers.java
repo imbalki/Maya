@@ -280,12 +280,14 @@ final class VoiceAnswers {
         return action == MayaCards.Action.CALL || action == MayaCards.Action.MESSAGE && !otherReply;
     }
 
-    private static final String[] NO_PHRASES = {"no", "nope", "stop", "cancel", "dont", "dont send", "dont send it", "do not send",
-            "do not send it", "no dont", "no stop", "no cancel", "cancel it", "stop it", "nahi", "नहीं", "vendam", "வேண்டாம்"};
+    /** A whole answer that cancels (as clean() leaves it). */
+    private static final Pattern ONLY_NO = Pattern.compile("(?:(?:please|no|ok|okay|sorry|maya|actually) )*(?:no|nope|dont|nahi|नहीं|vendam|வேண்டாம்"
+            + "|never ?mind|forget (?:it|this|that|about it)|(?:(?:dont|do not) send|cancel|stop)(?: (?:it|this|that|the|my))?(?: (?:text|message|sms))?)"
+            + "(?: (?:please|maya|now|thanks|thank you|ji|जी))*");
 
     /** Where new words for a text are asked: is this a no, and not the new text ("No, I can't come" is one)? */
     static boolean onlyNo(String words) {
-        return wholePhrase(clean(words), NO_PHRASES);
+        return ONLY_NO.matcher(clean(words)).matches();
     }
 
     /** The This time / Just this time button on a contact or Always-confirm card, or null. */

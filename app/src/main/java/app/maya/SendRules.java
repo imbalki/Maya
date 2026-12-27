@@ -184,12 +184,21 @@ final class SendRules {
                     + "(?:(?!(?:forget|hesitate|fail|just|only|but|and|then|you)\\b)[\\p{L}]+\\s+){0,3}?"
                     + "(?:(?:video|voice|audio|phone)\\s+)?(?:call|calls|calling|dial|dialing|dialling|redial|ring|phone)"
                     + "(?:\\s+(?:or|nor)\\s+(?:call|dial|ring|phone))*"
+                    + "|(?<!t\\s)(?:leave|cancel|forget(?: about)?|skip|drop)\\s+(?:the|that|this)\\s+(?:phone\\s+)?call"
                     + "|call\\s+(?:mat|na|nahi)|(?:कॉल|फोन|फ़ोन)\\s+(?:मत|न|ना|नहीं))(?![\\p{L}\\p{M}])");
+
+    /** Between the user's messages in the task's words (see ChatHub.userWords). */
+    static final String NEXT_MESSAGE = "\n\u001e";
 
     /** Does the task ask for a call (not just mention one inside the message's words)? */
     static boolean asksCall(String task) {
-        String i = NO_CALL.matcher(instruction(task)).replaceAll(" ; ");
-        return CALL_ASK.matcher(i).find() || PHONE_VERB.matcher(i).find();
+        String[] messages = task == null ? new String[0] : task.split(NEXT_MESSAGE);
+        for (int k = messages.length - 1; k >= 0; k--) { // the newest that speaks about calling decides
+            String said = instruction(messages[k]), i = NO_CALL.matcher(said).replaceAll(" ; ");
+            if (CALL_ASK.matcher(i).find() || PHONE_VERB.matcher(i).find()) return true;
+            if (!i.equals(said)) return false;
+        }
+        return false;
     }
 
     /** What the model is told when a call is refused in a task that doesn't ask for one (nothing was called). */

@@ -2997,7 +2997,7 @@ final class ChatHub {
             if (m.kind == Bubble.Kind.USER) words.addFirst(m.text);
             else if (m.kind == Bubble.Kind.MAYA && !words.isEmpty()) break; // an answer before: an earlier task
         }
-        return words.isEmpty() ? null : android.text.TextUtils.join("\n", words);
+        return words.isEmpty() ? null : android.text.TextUtils.join(SendRules.NEXT_MESSAGE, words);
     }
 
     /**

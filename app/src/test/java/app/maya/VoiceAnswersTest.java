@@ -110,8 +110,10 @@ public class VoiceAnswersTest {
 
     @Test
     public void onlyAPlainNoWhereNewWordsAreAsked() {
-        for (String no : Arrays.asList("no", "Stop.", "cancel", "Don't send it", "no please")) assertTrue(no, VoiceAnswers.onlyNo(no));
-        for (String text : Arrays.asList("No, I can't come", "stop by at five", "not today", "")) assertFalse(text, VoiceAnswers.onlyNo(text));
+        for (String no : Arrays.asList("no", "Stop.", "cancel", "Don't send it", "no please", "Please cancel this text", "never mind",
+                "Nevermind", "forget it", "No, don't send the message", "ok stop")) assertTrue(no, VoiceAnswers.onlyNo(no));
+        for (String text : Arrays.asList("No, I can't come", "stop by at five", "not today", "", "cancel the booking",
+                "don't send the parcel", "never mind the rain, come", "please cancel this text subscription")) assertFalse(text, VoiceAnswers.onlyNo(text));
     }
 
     @Test

@@ -106,12 +106,7 @@ final class DirectRules {
 
     /** Is this, as the phone or the user wrote it, that international number? */
     static boolean same(String number, String written, ContactNames.NumberNorm norm, String region) {
-        return tail(number).equals(tail(written)) && number.equals(norm.toE164(written, region));
-    }
-
-    private static String tail(String number) {
-        String d = number == null ? "" : number.replaceAll("[^0-9]", "");
-        return d.length() > 7 ? d.substring(d.length() - 7) : d;
+        return number.equals(norm.toE164(written, region));
     }
 
     private static final Pattern NUMBER = Pattern.compile("\\+?\\d[\\d \\-().\u00a0]{5,}\\d");
