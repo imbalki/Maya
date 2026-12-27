@@ -122,6 +122,10 @@ final class Marks {
         clear("CLEARED: other marks replaced these before the user did it.");
         this.style = style == null ? "box" : style;
         this.onEnd = onEnd;
+        if (!list.isEmpty() && mayaOwnInFront()) {
+            end("LEFT: Maya's own screen is in front, so nothing was drawn on it.");
+            return;
+        }
         until = ms > 0 ? SystemClock.uptimeMillis() + ms : Long.MAX_VALUE;
         halo.setColor(Theme.withAlpha(Ui.BG, 0xB0));
         labelEdge.setColor(Ui.BG);
@@ -204,8 +208,20 @@ final class Marks {
         return t == null ? "" : t.toString();
     }
 
+    private boolean mayaOwnInFront() {
+        try {
+            String pkg = svc.foregroundPkg();
+            return pkg != null && pkg.equals(svc.getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void applyVisibility() {
-        for (Mark m : marks) m.view.setVisibility(panelOpen || passThrough || !m.onScreen ? View.INVISIBLE : View.VISIBLE);
+        boolean own = mayaOwnInFront();
+        for (Mark m : marks) {
+            m.view.setVisibility(panelOpen || passThrough || !m.onScreen || own ? View.INVISIBLE : View.VISIBLE);
+        }
     }
 
     private boolean add(Mark m) {
@@ -230,7 +246,7 @@ final class Marks {
             return false;
         }
         marks.add(m);
-        m.view.setVisibility(panelOpen || passThrough ? View.INVISIBLE : View.VISIBLE);
+        m.view.setVisibility(panelOpen || passThrough || mayaOwnInFront() ? View.INVISIBLE : View.VISIBLE);
         return true;
     }
 
@@ -308,6 +324,10 @@ final class Marks {
     private final Runnable follow = new Runnable() {
         @Override
         public void run() {
+            if (mayaOwnInFront()) {
+                clear("LEFT: Maya's own screen is in front, so the marks are gone.");
+                return;
+            }
             if (SystemClock.uptimeMillis() >= until) {
                 clear("NOT DONE: the user didn't do it in time.");
                 return;

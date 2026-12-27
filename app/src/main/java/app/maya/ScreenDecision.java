@@ -1604,6 +1604,14 @@ final class ScreenDecision {
     }
 
     static Outcome decide(Control c, Screen s) {
+        return decide(c, s, false);
+    }
+
+    /**
+     * skipUnknownBoxSend: leave out only the "Send beside an unknown text box is a payment" fallback (a native
+     * mail app's Send is the person's refusal, not a payment); every real payment, order and delete fact stays.
+     */
+    static Outcome decide(Control c, Screen s, boolean skipUnknownBoxSend) {
         if (c == null) return Outcome.PERSON;
         if (placesOrder(c) || paysBuysPlaces(c)) return Outcome.PERSON;
         if (s == null) return canCommit(c) || unknownControl(c) ? Outcome.PERSON : Outcome.SILENT;
@@ -1651,7 +1659,9 @@ final class ScreenDecision {
             if (isNav(c)) return Outcome.NAV;
             return Outcome.SILENT;
         }
-        if ((s.messaging || s.shopOrPayApp) && s.hasUnknownBox && isSendLike(c)) return Outcome.PERSON;
+        if (!skipUnknownBoxSend && (s.messaging || s.shopOrPayApp) && s.hasUnknownBox && isSendLike(c)) {
+            return Outcome.PERSON;
+        }
         if (s.messaging && (commit || unknown) && s.amountOnScreen && !s.hasMessageBox) return Outcome.PERSON;
         if (isNav(c)) return Outcome.NAV;
         return Outcome.SILENT;

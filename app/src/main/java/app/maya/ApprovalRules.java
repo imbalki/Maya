@@ -94,6 +94,10 @@ final class ApprovalRules {
                     + "home|tab|profile|history|help|info|settings|filter|sort|refresh|scroll|list|row|"
                     + "toolbar|header|title|bottom_nav|fab_new|compose|new_chat|new_message)(?:$|[_.:/-])");
 
+    /** Exact compose chrome label in a mail app: "Add Cc" / "Add Bcc" / "Add Cc/Bcc" only (never id parts). */
+    private static final java.util.regex.Pattern MAIL_ADD_CC_BCC = java.util.regex.Pattern.compile(
+            "(?iu)^\\s*add\\s+(?:cc|bcc)(?:\\s*/\\s*(?:cc|bcc))?\\s*$");
+
     /** Picture-only post / story / tweet / review buttons, known only by id. */
     private static final java.util.regex.Pattern POST_ID = java.util.regex.Pattern.compile(
             "(?i)(?:^|[_.:/-])(?:post|publish|tweet|reels?_?share|story_?share|share_?story|add_?story|"
@@ -200,7 +204,9 @@ final class ApprovalRules {
             return Kind.OTHER;
         }
         if (channel == SendRules.Channel.MAIL) {
-            if (hasMailRecipients && isUnclearComposerButton(labels, viewId)) return Kind.UNKNOWN;
+            if (hasMailRecipients && !mailChromeLabel(labels) && isUnclearComposerButton(labels, viewId)) {
+                return Kind.UNKNOWN;
+            }
             return Kind.OTHER;
         }
         if (SendRules.dialer(pkg)) {
@@ -286,6 +292,14 @@ final class ApprovalRules {
 
     private static boolean isUnclearComposerButton(List<String> labels, String viewId) {
         return isUnclearComposerButton(labels, viewId, false);
+    }
+
+    private static boolean mailChromeLabel(List<String> labels) {
+        if (labels == null) return false;
+        for (String l : labels) {
+            if (l != null && MAIL_ADD_CC_BCC.matcher(l.trim()).matches()) return true;
+        }
+        return false;
     }
 
     private static boolean isUnclearComposerButton(List<String> labels, String viewId, boolean filledComposer) {
