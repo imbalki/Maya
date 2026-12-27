@@ -510,7 +510,7 @@ final class SafetyNet {
     private static final Pattern SEARCH_NAME = Pattern.compile("(?<!re)search"); // a "Research title" isn't one
 
     /** A name's words: camel case (PINCode too), "_" and "-" are word breaks. */
-    private static String nameWords(String s) {
+    static String nameWords(String s) {
         return s == null ? "" : s.replaceAll("([a-z0-9])([A-Z])", "$1 $2")
                 .replaceAll("([A-Z])([A-Z][a-z])", "$1 $2").replace('_', ' ').replace('-', ' ');
     }

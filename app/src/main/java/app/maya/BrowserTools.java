@@ -1178,7 +1178,7 @@ final class BrowserTools {
         if (kept == SafetyMode.Kept.PAY) return "Pay";
         if (kept == SafetyMode.Kept.DELETE) return "Delete";
         if (kept == SafetyMode.Kept.PUBLIC_POST) return "Post";
-        return "a button with no name";
+        return "something with no name";
     }
 
     private static String enterWhat(SafetyMode.Kept kept) {

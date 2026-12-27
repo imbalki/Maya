@@ -4566,11 +4566,19 @@ final class ChatHub {
             if (m.madeAt < t0 - 2000) break; // (an earlier call's step with the same text: this one comes later)
             m.notDone = true;
             if (m.work != null) m.work.refused(reason);
+            hideSecret(m, reason);
             sessions.save(s);
             changed();
             return;
         }
         s.failedSoon.add(new Object[]{label, SystemClock.elapsedRealtime(), reason});
+    }
+
+    /** Text meant for a box for a password or a code wasn't typed, and the chat's step doesn't keep it either. */
+    private static void hideSecret(Sessions.Msg m, String reason) {
+        if (reason == null || !reason.startsWith(Tools.SECRET_MARK)) return;
+        m.text = MayaApp.str(R.string.hub_tool_type, "…");
+        if (m.work != null) m.work.hide(m.text);
     }
 
     /** A step just added: was its call one that failed already (see stepFailed)? */
@@ -4588,6 +4596,7 @@ final class ChatHub {
             if (m != null && m.kind == Bubble.Kind.STEP && label.equals(m.text)) {
                 m.notDone = true;
                 if (m.work != null) m.work.refused((String) f[2]);
+                hideSecret(m, (String) f[2]);
                 sessions.save(s);
             }
             return;

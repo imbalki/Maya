@@ -402,6 +402,12 @@ final class Work {
         version++;
     }
 
+    /** Its lines without the text it was to type. */
+    void hide(String line) {
+        now = past = line;
+        version++;
+    }
+
     /** Keep the reason even after the step's picture and output have expired. */
     private static String phoneReason(String answer) {
         String why = WorkText.phoneWhy(answer);

@@ -563,7 +563,7 @@ final class Tools {
             String said = first == null ? "" : first.optString("text");
             // (text meant for a password field wasn't typed, and isn't kept either)
             JSONObject kept = a;
-            if (said.contains("Not typed: this is a password")) { // on its own, or as a step of do_steps
+            if (said.contains(SECRET_MARK)) { // on its own, or as a step of do_steps
                 kept = new JSONObject(a.toString());
                 if (kept.has("text")) kept.put("text", "…");
                 org.json.JSONArray steps = kept.optJSONArray("steps");
@@ -2567,8 +2567,7 @@ final class Tools {
     }
 
     /** This thread's tap put a card (or a first-use question) in front of the user: the screen may have moved on. */
-    /** Tells what can be said of the thing pressed when it has no name (worked out only for a card), or null; and where the finger goes, or null. */
-    private static final ThreadLocal<java.util.function.Supplier<String>> SPOT = new ThreadLocal<>();
+    /** Where this step touches the screen, for the card about a thing with no name; or null. */
     private static final ThreadLocal<int[]> AT = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> CARD_SHOWN = ThreadLocal.withInitial(() -> false);
     /** A reviewer, countdown or other wait happened: look again before pressing, even if no card showed. */
@@ -2741,6 +2740,7 @@ final class Tools {
             n.getBoundsInScreen(r);
             x = r.centerX();
             y = r.centerY();
+            if (n.isVisibleToUser()) AT.set(new int[]{x, y});
             if (!n.isVisibleToUser() || r.isEmpty()) {
                 CARD_SHOWN.set(false);
                 WAITED.set(false);
@@ -2904,8 +2904,6 @@ final class Tools {
         String permissionRefuse = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
         if (permissionRefuse != null) return permissionRefuse;
         if (target == null) return null;
-        SPOT.set(null);
-        if (Guard.ownLabel(target) == null) spot(target, hit);
         // Maya: calls only when asked; per-contact send cards; pay, delete and public posts always ask
         String gate = mayaGate(target, hit, pkg, false);
         if (gate != null && !gate.isEmpty()) return gate;
@@ -2984,31 +2982,26 @@ final class Tools {
                 false, byRule);
     }
 
-    /** A step in English, for the agent: its name, or what can be told of a thing without one. */
-    private static String verb(String verb, String label) {
-        String spot = label != null ? null : spot();
-        return label != null ? verb + " \u201c" + label + "\u201d" : verb + " " + (spot == null ? "something" : spot) + " (it has no name)";
+    private String act(boolean swipe, boolean enter, boolean hold) {
+        return svc.getString(swipe ? R.string.maya_act_swipe : enter ? R.string.maya_act_enter : hold ? R.string.maya_act_hold : R.string.maya_act_tap);
     }
 
-    private static String spot() {
-        java.util.function.Supplier<String> s = SPOT.get();
-        return s == null ? null : s.get();
+    /** A step in English, for the agent: by its name, or by where it is for a thing without one. */
+    private String verb(String verb, String label) {
+        if ("Tap".equals(verb) && "long press".equals(STEP.get().kind)) verb = "Long press";
+        return label != null ? verb + " \u201c" + label + "\u201d" : verb + " " + spot() + " (it has no name)";
     }
 
-    /** Notes what is pressed and where, for a card about a thing without a name ({@link NamelessSpot}). */
-    private void spot(AccessibilityNodeInfo target, AccessibilityNodeInfo hit) {
-        final int[] finger = AT.get();
-        final String[] known = new String[1];
-        SPOT.set(() -> {
-            AccessibilityNodeInfo on = hit != null ? hit : target;
-            if (known[0] != null || on == null) return known[0];
-            int[] at = finger, sz = screenSize();
-            Rect r = new Rect();
-            on.getBoundsInScreen(r);
-            if (at == null || !r.contains(at[0], at[1])) at = new int[]{r.centerX(), r.centerY()};
-            return known[0] = NamelessSpot.words(wrap(target), wrap(hit), wrapWindows(windows()), at[0], at[1], sz[0], sz[1],
-                    readUntil(ScreenDecision.READ_BUDGET_NS));
-        });
+    /** Where the finger goes, or the box is in which Enter is pressed ({@link NamelessSpot}). */
+    private String spot() {
+        int[] at = AT.get(), sz = screenSize();
+        return at == null ? "a place on the screen" : NamelessSpot.words(at[0], at[1], sz[0], sz[1]);
+    }
+
+    private static void spotAt(AccessibilityNodeInfo n) {
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        AT.set(new int[]{r.centerX(), r.centerY()});
     }
 
     /** The card's line for a tap on label (null: a button without one) in the app named app (null: not known). */
@@ -3018,28 +3011,27 @@ final class Tools {
 
     /** Same line for a swipe. Names the app at most once. */
     private String strokeCard(boolean swipe, String label, String app) {
-        String spot = label == null ? spot() : null;
-        if (spot != null) {
-            return app == null ? svc.getString(swipe ? R.string.maya_spot_swipe : R.string.maya_spot_tap, spot)
-                    : svc.getString(swipe ? R.string.maya_spot_swipe_in : R.string.maya_spot_tap_in, spot, app);
+        String kind = STEP.get().kind;
+        boolean enter = !swipe && "enter".equals(kind), hold = !swipe && "long press".equals(kind);
+        if (label == null) {
+            String act = act(swipe, enter, hold), spot = spot();
+            return app == null ? svc.getString(R.string.maya_spot, act, spot) : svc.getString(R.string.maya_spot_in, act, spot, app);
+        }
+        if (enter || hold) {
+            String act = svc.getString(enter ? R.string.maya_act_enter_on : R.string.maya_act_hold);
+            return app == null ? svc.getString(R.string.maya_act_named, act, label) : svc.getString(R.string.maya_act_named_in, act, label, app);
         }
         if (swipe) {
-            if (label == null) {
-                return app == null ? svc.getString(R.string.tools_card_swipe_this)
-                        : svc.getString(R.string.tools_card_swipe_this_in, app);
-            }
             return app == null ? svc.getString(R.string.tools_card_swipe, label)
                     : svc.getString(R.string.tools_card_swipe_in, label, app);
         }
-        if (label == null) return app == null ? svc.getString(R.string.tools_card_tap_this) : svc.getString(R.string.tools_card_tap_this_in, app);
         return app == null ? svc.getString(R.string.tools_card_tap, label) : svc.getString(R.string.tools_card_tap_in, label, app);
     }
 
     /** Public-post card: the action, the text (or that Maya cannot read it), and where it goes. App named once. */
     private String postCard(boolean swipe, String label, String app, String draft) {
-        String spot = label == null ? spot() : null;
-        String tap = spot == null ? strokeCard(swipe, label, null)
-                : svc.getString(swipe ? R.string.maya_spot_post_swipe : R.string.maya_spot_post, spot);
+        String tap = label != null ? strokeCard(swipe, label, null) : svc.getString(R.string.maya_spot_post,
+                act(swipe, !swipe && "enter".equals(STEP.get().kind), !swipe && "long press".equals(STEP.get().kind)), spot());
         String dest = app != null && !app.trim().isEmpty() ? app : frontName();
         if (dest == null || dest.trim().isEmpty()) dest = titleOnScreen();
         String head = dest == null || dest.trim().isEmpty()
@@ -3083,8 +3075,8 @@ final class Tools {
         MayaCards.next(MayaCards.Action.MESSAGE);
         final String shown = draft == null || draft.trim().isEmpty() ? SafetyNet.WebDraft.CANNOT_READ : draft;
         boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(shown) || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
-        final String may = svc.getString(label == null && spot() == null ? R.string.maya_nameless_card : R.string.maya_vague_card);
-        java.util.function.Function<String, String> line = in -> label == null && spot() != null ? strokeCard(false, null, in) + " " + may : may;
+        java.util.function.Function<String, String> line = in -> label != null ? svc.getString(R.string.maya_vague_card)
+                : strokeCard(false, null, in) + " " + svc.getString(R.string.maya_spot_may);
         String r = guardAction(verb("Tap", label), in -> status ? line.apply(in) + " " + SafetyNet.unclearStatus(shown) : line.apply(in),
                 status ? "" : shown, false, false, false);
         return r == null ? "" : r;
@@ -3113,8 +3105,8 @@ final class Tools {
 
     private static String firstFilledMessage(AccessibilityNodeInfo n, int depth) {
         if (n == null || depth > 40 || !n.isVisibleToUser()) return null;
-        if (n.isEditable() && (!n.isShowingHintText() || hidesTyped(n))) {
-            CharSequence t = typedIn(n);
+        if (n.isEditable() && !n.isShowingHintText()) {
+            CharSequence t = n.getText();
             if (t != null && t.toString().trim().length() > 0) {
                 String kind = ScreenDecision.editKind(t.toString(), n.getViewIdResourceName(),
                         n.getHintText() == null ? "" : n.getHintText().toString(),
@@ -3185,7 +3177,7 @@ final class Tools {
      */
     private static String fieldText(AccessibilityNodeInfo field) {
         if (field == null) return null;
-        CharSequence t = typedIn(field);
+        CharSequence t = field.getText();
         if (t == null) return null;
         String s = t.toString().trim();
         if (s.isEmpty()) return null;
@@ -3341,7 +3333,6 @@ final class Tools {
 
     private String typeText(JSONObject a) throws Exception {
         STEP.set(new ScreenWalk.Step("enter"));
-        AT.set(null);
         String text = a.getString("text");
         AccessibilityNodeInfo target = node(a);
         if (target == null) target = findFocusedInput();
@@ -3353,37 +3344,43 @@ final class Tools {
         if (permissionType != null) return permissionType;
         // passwords, PINs and codes are the user's to type: Maya doesn't put one in for an agent, and so none ends up
         // in the steps kept of a run
-        if (target.isPassword()) {
-            return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
-                    + "with this field in highlight so they enter it themselves, then go on.";
-        }
+        if (target.isPassword() || secretTyping(target, null)) return SECRET_NOT_TYPED;
         REC_NODE.set(target);
-        if (!target.isFocused()) target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        // (the keyboard's line leads to the phone's own screen, never to a background chat's)
+        EditorLine line = android.os.Build.VERSION.SDK_INT >= 33 && !background() ? new EditorLine(svc, target) : null;
+        if (!target.isFocused()) {
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            if (line != null) Thread.sleep(200); // (the line follows the cursor a moment later)
+            target.refresh();
+        }
+        if (secretTyping(target, line)) return SECRET_NOT_TYPED;
         String value = text;
         CharSequence cur = target.isShowingHintText() ? null : target.getText();
         if (a.optBoolean("append")) value = (cur == null ? "" : cur.toString()) + text;
         String result;
-        Clip clip = new Clip();
-        if (!text.isEmpty() && !target.isPassword() && inWeb(target) && paste(target, cur, text, a.optBoolean("append"), clip)) {
-            result = "Typed " + text.length() + " characters (pasted, as this is a web page).";
+        if (!text.isEmpty() && !target.isPassword() && inWeb(target) && paste(target, cur, text, a.optBoolean("append"))) {
+            result = "Typed " + text.length() + " characters (pasted, as this is a web page; the clipboard now holds them).";
             Thread.sleep(300);
             target.refresh();
             CharSequence now = target.isShowingHintText() ? "" : target.getText();
             String got = now == null ? "" : now.toString();
-            if (!TypeWays.same(got, value)) {
-                result += " The field now reads “" + ChatHub.clip(got, 200) + "”: check it with read_screen. The clipboard still holds the text.";
-            } else {
-                result += clip.putBack(); // (only once the page has it: a slow one may not have fetched the paste yet)
+            if (!got.replaceAll("\\s+", " ").trim().equals(value.replaceAll("\\s+", " ").trim())) {
+                result += " The field now reads “" + ChatHub.clip(got, 200) + "”: check it with read_screen.";
             }
         } else {
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
             boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-            boolean other = !ok && !text.isEmpty();
-            if (!ok && !other) throw new IllegalStateException(NO_TEXT_TAKEN);
-            result = other ? typeOtherWays(target, text, a.optBoolean("append")) : "Typed " + text.length() + " characters.";
-            if (!other && typed != null && typed.field.equals(target)) typed = null;
-            if (!other && !target.isPassword()) { // some fields take the text and then change or drop it
+            if (!ok) {
+                LineTyping.End end = line == null || text.isEmpty() ? LineTyping.End.NOTHING : typeByLine(target, line, text, a.optBoolean("append"));
+                if (end == LineTyping.End.SECRET) return SECRET_NOT_TYPED;
+                if (end == LineTyping.End.UNSURE) throw new IllegalStateException("The text was typed, but this field doesn't "
+                        + "show that it arrived as asked. Look with screenshot before doing anything else, and don't type it again if it is there.");
+                if (end != LineTyping.End.DONE) throw new IllegalStateException("This field did not accept text. Nothing was typed. "
+                        + "Tap into the text so that the cursor is there and try once more; else long-press it and use the app's own Paste.");
+            }
+            result = "Typed " + text.length() + " characters.";
+            if (!target.isPassword()) { // some fields take the text and then change or drop it
                 Thread.sleep(150);
                 target.refresh();
                 CharSequence now = target.isShowingHintText() ? "" : target.getText();
@@ -3403,6 +3400,7 @@ final class Tools {
             boolean lookingUp = !web && !Guard.browser(svc, target.getPackageName()) && !ruleRun()
                     && Guard.searchField(target);
             boolean send = !Guard.moneyApp(svc, target.getPackageName()) && !lookingUp;
+            spotAt(target);
             // only an app's own field in the user's own run: a web page writes its fields' ids and hints itself, a
             // browser's address bar goes anywhere, and a notification rule's run asks before every Enter
             // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
@@ -3417,7 +3415,6 @@ final class Tools {
             CARD_SHOWN.set(false);
             WAITED.set(false);
             forgetWalk();
-            spot(target, null);
             // (a rule's run asks before every Enter, and so does the person's own ask list)
             boolean address = !ruleRun() && plainAddressStays(target)
                     && !Guard.listed(svc, "ask", Guard.buttonLabel(target), str(target.getPackageName()));
@@ -3441,6 +3438,45 @@ final class Tools {
         return appendButtonNote(result);
     }
 
+    /** (Its first words are what {@link #call} knows it by, to keep the text out of the steps.) */
+    static final String SECRET_MARK = "Not typed: this is a password";
+    private static final String SECRET_NOT_TYPED = SECRET_MARK + ", PIN, card or code field. Those are the user's to type: call ask "
+            + "with this field in highlight so they enter it themselves, then go on.";
+
+    /** A box for a password, PIN, card or code, by its own names and type, the label beside it, and what the keyboard's line tells. */
+    private static boolean secretTyping(AccessibilityNodeInfo n, EditorLine line) {
+        ScreenWalk.N box = new A11yN(n);
+        List<String> names = SecretTyping.names(box);
+        AccessibilityNodeInfo by = n.getLabeledBy();
+        if (by != null) names.add(str(by.getText()));
+        String[] tells = line == null ? new String[]{"", ""} : line.tells();
+        names.add(tells[0]);
+        return n.isPassword() || SecretTyping.secret(names, box.inputType(), tells[1]);
+    }
+
+    /** The second way to type, for an editor that refuses "set the text". */
+    private LineTyping.End typeByLine(AccessibilityNodeInfo target, EditorLine line, String text, boolean append) throws InterruptedException {
+        return LineTyping.type(text, append, line, new LineTyping.Field() {
+            @Override public String shows() {
+                target.refresh();
+                CharSequence t = target.isShowingHintText() ? null : target.getText();
+                return t == null ? "" : t.toString();
+            }
+
+            @Override public boolean same() {
+                return !stopNow() && !svc.paused() && line.same();
+            }
+
+            @Override public boolean secret() {
+                return secretTyping(target, line);
+            }
+
+            @Override public void pause() throws InterruptedException {
+                Thread.sleep(120);
+            }
+        });
+    }
+
     /** Is the node part of a web page (Chrome, an app's WebView)? */
     private static boolean inWeb(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo p = n;
@@ -3456,7 +3492,7 @@ final class Tools {
      * back. The field's text is selected first so the paste replaces it (or the cursor goes to its end, to append).
      * False when the field won't paste; the caller then sets the text.
      */
-    private boolean paste(AccessibilityNodeInfo target, CharSequence cur, String text, boolean append, Clip clip) {
+    private boolean paste(AccessibilityNodeInfo target, CharSequence cur, String text, boolean append) {
         ClipboardManager cm = svc.getSystemService(ClipboardManager.class);
         if (cm == null) return false;
         int len = cur == null ? 0 : cur.length();
@@ -3464,140 +3500,8 @@ final class Tools {
         sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, append ? len : 0);
         sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len);
         target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
-        clip.hold(cm, text);
+        cm.setPrimaryClip(ClipData.newPlainText("Maya", text));
         return target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
-    }
-
-    private static final String NO_TEXT_TAKEN = "This field did not accept text.";
-
-    /** The clipboard while Maya pastes with it. */
-    private static final class Clip {
-        private ClipboardManager cm;
-        private ClipData old;
-        String note = "";
-
-        void hold(ClipboardManager cm, String text) {
-            if (this.cm == null) {
-                this.cm = cm;
-                try {
-                    old = cm.getPrimaryClip(); // (Android mostly tells only the app in front: null then)
-                } catch (RuntimeException e) {
-                    old = null;
-                }
-            }
-            cm.setPrimaryClip(ClipData.newPlainText("Maya", text));
-        }
-
-        /** The person's own copy again, or, when Android didn't let Maya see it, none: what was typed doesn't stay there.
-         * What to add to the tool's answer. */
-        String putBack() {
-            if (cm == null) return "";
-            ClipboardManager was = cm;
-            cm = null;
-            try {
-                if (old != null) was.setPrimaryClip(old);
-                else was.clearPrimaryClip();
-            } catch (RuntimeException e) {
-                return " The clipboard still holds the text.";
-            }
-            return old != null ? "" : " The clipboard was used for this and is empty now.";
-        }
-    }
-
-    /**
-     * An editor that refuses "set the text" (one that draws its pages itself): types through the keyboard's line to it,
-     * else pastes, and looks whether the words are there, once ({@link TypeWays}). Never into a box for a card, a PIN or
-     * a code.
-     */
-    private String typeOtherWays(AccessibilityNodeInfo target, String text, boolean append) throws InterruptedException {
-        if (secretNode(target)) throw new IllegalStateException(NO_TEXT_TAKEN);
-        String typedBefore = hidesTyped(target) ? typed.text : "";
-        // (the keyboard's line leads to the phone's own screen, not to a background chat's)
-        EditorLine line = android.os.Build.VERSION.SDK_INT >= 33 && !background() ? new EditorLine(svc, target) : null;
-        Clip clip = new Clip();
-        List<TypeWays.Way> ways = new ArrayList<>();
-        if (line != null) ways.add(line::type);
-        ways.add((words, held, after) -> {
-            target.refresh();
-            CharSequence cur = target.isShowingHintText() ? null : target.getText();
-            if (!after && held != null) { // the old words must be selected, or the paste lands amid them
-                if (cur == null || !select(target, cur.length())) return false;
-            }
-            return paste(target, cur, words, after, clip);
-        });
-        TypeWays.Result r;
-        try {
-            r = TypeWays.type(text, append, new TypeWays.Field() {
-                @Override public String read() {
-                    target.refresh();
-                    CharSequence t = target.isShowingHintText() ? null : target.getText();
-                    if (t != null && !t.toString().trim().isEmpty()) return t.toString();
-                    String s = line == null ? null : line.read();
-                    return s == null || s.trim().isEmpty() ? null : s;
-                }
-
-                @Override public boolean stopped() {
-                    return stopNow() || svc.paused() || !target.refresh() || !target.isVisibleToUser() || secretNode(target);
-                }
-
-                @Override public void pause() throws InterruptedException {
-                    Thread.sleep(150);
-                }
-            }, ways);
-        } finally {
-            clip.note = clip.putBack();
-        }
-        if (r.seen == TypeWays.Seen.NONE) throw new IllegalStateException(NO_TEXT_TAKEN + clip.note);
-        if (r.seen == TypeWays.Seen.STOPPED) throw new IllegalStateException("Not typed: this was stopped, or the field is gone." + clip.note);
-        // what the field itself doesn't show still counts as written in it, for every check that comes after
-        CharSequence shows = target.isShowingHintText() ? null : target.getText();
-        typed = shows != null && !shows.toString().trim().isEmpty() ? null : new Typed(target, append ? typedBefore + text : text);
-        String done = "Typed " + text.length() + " characters.";
-        if (r.seen == TypeWays.Seen.UNREAD) {
-            done += " This app doesn't let Maya read the field, so whether it arrived isn't known: look with screenshot. "
-                    + "Don't type it again unless it is missing there.";
-        } else if (r.seen != TypeWays.Seen.ONCE) {
-            done += (r.seen == TypeWays.Seen.TWICE ? " The text is there more than once." : "") + " The field now reads “"
-                    + ChatHub.clip(r.now == null ? "" : r.now, 200) + "”: check it with read_screen.";
-        }
-        return done + clip.note;
-    }
-
-    private static boolean select(AccessibilityNodeInfo n, int len) throws InterruptedException {
-        Bundle sel = new Bundle();
-        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0);
-        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len);
-        if (!n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel)) return false;
-        Thread.sleep(100);
-        n.refresh();
-        int a = n.getTextSelectionStart(), b = n.getTextSelectionEnd();
-        return Math.min(a, b) == 0 && Math.max(a, b) == len;
-    }
-
-    /** What Maya typed last into an editor that refused "set the text". */
-    private static final class Typed {
-        final AccessibilityNodeInfo field;
-        final String text;
-
-        Typed(AccessibilityNodeInfo field, String text) {
-            this.field = field;
-            this.text = text;
-        }
-    }
-
-    private static volatile Typed typed;
-
-    /** Did Maya type into this box, and does the box not tell what it holds? */
-    private static boolean hidesTyped(AccessibilityNodeInfo n) {
-        Typed t = typed;
-        if (t == null || !n.isEditable()) return false;
-        CharSequence shown = n.isShowingHintText() ? null : n.getText();
-        return (shown == null || shown.toString().trim().isEmpty()) && t.field.equals(n);
-    }
-
-    /** What a box holds: its own words, or those Maya typed when it doesn't show any. */
-    private static CharSequence typedIn(AccessibilityNodeInfo n) {
-        return hidesTyped(n) ? typed.text : n.getText();
     }
 
     /**
@@ -3870,8 +3774,6 @@ final class Tools {
                     || kind == ScreenWalk.Kind.DRAG || kind == ScreenWalk.Kind.GESTURE
                     || kind == ScreenWalk.Kind.ROUTINE;
             AT.set(new int[]{x, y});
-            SPOT.set(null);
-            if (Guard.ownLabel(aimed) == null) spot(aimed, Guard.nodeAt(windows(), x, y));
             return guardAction(verb, in -> strokeCard(swipe, null, in), null, false, false, true);
         }
         return null;
@@ -3885,7 +3787,7 @@ final class Tools {
     private String unseenHandsOn(String verb, String pkg, String label, int x, int y, boolean strict) throws InterruptedException {
         if (!strict && !UnreadTries.askPerson(noteKey(), pkg, UnreadTries.step(STEP.get().kind, label, x, y),
                 android.os.SystemClock.elapsedRealtime())) {
-            return UnreadTries.lookAgain(verb.startsWith("Tap") ? "Not tapped" : verb.startsWith("Press") ? "Not pressed" : "Not swiped");
+            return UnreadTries.lookAgain(verb.startsWith("Tap") || verb.startsWith("Long press") ? "Not tapped" : verb.startsWith("Press") ? "Not pressed" : "Not swiped");
         }
         MayaCards.next(MayaCards.Action.UNSEEN);
         String r = guardAction(verb, in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
@@ -3934,8 +3836,6 @@ final class Tools {
             if (n == null || seen.contains(n)) continue;
             seen.add(n);
             AT.set(pt);
-            SPOT.set(null);
-            if (Guard.ownLabel(n) == null) spot(n, null);
             String pkg = str(n.getPackageName());
             String permissionSwipe = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
             if (permissionSwipe != null) return permissionSwipe;
@@ -4915,13 +4815,6 @@ final class Tools {
                 title == null ? labels : Collections.singletonList(title), viewId,
                 target.isEditable(), besideFilled && !keeps, hasMailTo, slider, checkout, lookingUp, filled && typedComposer && !keeps,
                 onPicker, target.isClickable(), target.isScrollable(), inList, targetClass, targetRole);
-        // the picture of a video: a press there plays or pauses it
-        if (kind == ApprovalRules.Kind.UNKNOWN && !enter && !nameless && !writing && labels.isEmpty() && !moneyApp && !shop && !checkout
-                && !slider && !onPicker && !besideFilled && !filled) {
-            int[] sz = screenSize();
-            if (NamelessSpot.plainVideoPress(new A11yN(target), wrap(hit), wrapWindows(windows()), sz[0], sz[1],
-                    readUntil(ScreenDecision.READ_BUDGET_NS))) kind = ApprovalRules.Kind.OTHER;
-        }
         if (nameless && kind == ApprovalRules.Kind.OTHER) return namelessCard(null, pressDraft(scr, target, hit, labels, enter));
         if (vague && kind == ApprovalRules.Kind.OTHER) {
             String label = Guard.ownLabel(target);
@@ -5087,7 +4980,7 @@ final class Tools {
         }
 
         @Override public String words() {
-            CharSequence t = typedIn(n);
+            CharSequence t = n.getText();
             return t == null ? "" : t.toString();
         }
 
@@ -5102,7 +4995,7 @@ final class Tools {
         }
 
         @Override public boolean showingHint() {
-            return n.isShowingHintText() && !hidesTyped(n);
+            return n.isShowingHintText();
         }
 
         @Override public String viewId() {
@@ -5322,9 +5215,9 @@ final class Tools {
         if (n == null || depth > 40 || out.size() > 20 || !n.isVisibleToUser()) return;
         inPage = inPage || "android.webkit.WebView".equals(String.valueOf(n.getClassName()));
         // (a browser's own address bar holds an address, not a message)
-        if (n.isEditable() && (!n.isShowingHintText() || hidesTyped(n))
+        if (n.isEditable() && !n.isShowingHintText()
                 && (inPage || !SafetyNet.addressBar(str(n.getPackageName()), n.getViewIdResourceName()))) {
-            CharSequence t = typedIn(n);
+            CharSequence t = n.getText();
             if (t != null && t.toString().trim().length() > 0) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);

@@ -39,13 +39,18 @@
     <string name="maya_contact_allow_tap">Please tap Allow contacts on Maya\'s card. Maya will not press it.</string>
     <string name="maya_contacts_while_using">Choose “While using the app” so Maya can keep working.</string>
     <string name="maya_nameless_card">This button has no name. It may send or post what is written.</string>
-    <!-- a thing with no name: %1$s = what can be told of it ("the middle of the video"), %2$s = the app -->
-    <string name="maya_spot_tap">Tap %1$s. It has no name.</string>
-    <string name="maya_spot_tap_in">Tap %1$s in %2$s. It has no name.</string>
-    <string name="maya_spot_swipe">Swipe on %1$s. It has no name.</string>
-    <string name="maya_spot_swipe_in">Swipe on %1$s in %2$s. It has no name.</string>
-    <string name="maya_spot_post">Tap %1$s (it has no name)</string>
-    <string name="maya_spot_post_swipe">Swipe on %1$s (it has no name)</string>
+    <!-- a step on a card: %1$s = one of the actions; of a thing with no name, %2$s = where it is ("the middle of the screen"); then the app -->
+    <string name="maya_act_tap">Tap</string>
+    <string name="maya_act_hold">Long press</string>
+    <string name="maya_act_swipe">Swipe at</string>
+    <string name="maya_act_enter">Press Enter at</string>
+    <string name="maya_act_enter_on">Press Enter on</string>
+    <string name="maya_act_named">%1$s “%2$s”</string>
+    <string name="maya_act_named_in">%1$s “%2$s” in %3$s</string>
+    <string name="maya_spot">%1$s %2$s. It has no name.</string>
+    <string name="maya_spot_in">%1$s %2$s in %3$s. It has no name.</string>
+    <string name="maya_spot_post">%1$s %2$s (it has no name)</string>
+    <string name="maya_spot_may">It may send or post what is written.</string>
     <string name="maya_vague_card">This button may send or post what is written.</string>
     <string name="maya_chat_card">Send this message?</string>
     <string name="maya_chat_card_to">Send this message to %1$s?</string>
