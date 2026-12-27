@@ -61,7 +61,7 @@ public class NewNoteTest {
     @Test
     public void aRefusedStartIsToldAndNeverThrown() throws Exception {
         int[] ran = {0};
-        assertEquals(NewNote.Start.OPENED, NewNote.start(Runnable::run, () -> ran[0]++, 50));
+        assertEquals(NewNote.Start.REQUESTED, NewNote.start(Runnable::run, () -> ran[0]++, 50));
         assertEquals(NewNote.Start.REFUSED, NewNote.start(Runnable::run, () -> {
             throw new SecurityException("not allowed");
         }, 50));

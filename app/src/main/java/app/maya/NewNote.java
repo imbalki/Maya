@@ -53,8 +53,8 @@ final class NewNote {
         return exported && (permission == null || permission.isEmpty() || granted.test(permission));
     }
 
-    /** UNSURE: it was begun, and there is no word yet how it went. */
-    enum Start { OPENED, REFUSED, TOO_LATE, UNSURE }
+    /** REQUESTED: Android took the request, which is no proof that the note shows. UNSURE: it was begun, and there is no word yet how it went. */
+    enum Start { REQUESTED, REFUSED, TOO_LATE, UNSURE }
 
     /**
      * Runs start by way of post (on the main thread) and waits at most ms for how it went. What Android refuses ends
@@ -68,7 +68,7 @@ final class NewNote {
             if (!claimed.compareAndSet(false, true)) return;
             try {
                 start.run();
-                how.set(Start.OPENED);
+                how.set(Start.REQUESTED);
             } catch (RuntimeException e) { // ActivityNotFoundException, SecurityException, a text too long to hand over
                 how.set(Start.REFUSED);
             } finally {

@@ -331,7 +331,7 @@ final class PhoneTools {
         if (how == NewNote.Start.TOO_LATE) return "Error: the phone was too busy, so no note was opened. Try once more.";
         if (how == NewNote.Start.UNSURE) return "Error: Maya can't tell whether the note opened in " + here.get(pkg)
                 + ". Call read_screen and look before doing anything else, so that it isn't written twice.";
-        return "A new note with this text is opening in " + here.get(pkg) + ". Call read_screen: if it asks where to put the text, "
+        return "Maya asked Android to open a new note with this text in " + here.get(pkg) + ". It isn't sure yet that it opened: call read_screen. If it isn't there, say so. If it asks where to put the text, "
                 + "choose a new note (and Just once), then save it. Check the text and the title there; don't type the text again.";
     }
 
