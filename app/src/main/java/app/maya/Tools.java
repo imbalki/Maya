@@ -1459,6 +1459,11 @@ final class Tools {
 
     /** The screen an agent was given last (whose, and the words): lastNodes are its elements. */
     private String lastFor;
+    /**
+     * The id of lastNodes' first element. Ids go on counting from screen to screen: an id from an earlier one (a step
+     * sent together with the one before it) is told to be old instead of meaning whatever has its number now.
+     */
+    private int firstId;
     private static volatile String lastBody;
 
     /**
@@ -1526,6 +1531,8 @@ final class Tools {
         sb.setLength(0);
         final String last;
         synchronized (lock) {
+            int was = firstId; // (a small model only gets a screen when it asks: its ids stay short)
+            firstId = Lite.caller(svc) != null || firstId > 9000 ? 0 : firstId + lastNodes.size();
             for (AccessibilityNodeInfo n : lastNodes) n.recycle();
             lastNodes.clear();
             lastNodesDisplay = display();
@@ -1575,6 +1582,7 @@ final class Tools {
             last = who.equals(lastFor) ? lastBody : null;
             lastFor = who;
             lastBody = Boolean.TRUE.equals(USER_SCREEN.get()) ? null : body; // (its elements can't be used)
+            if (after && FreshScreen.same(body, last)) firstId = was; // (it isn't given again: the same ids go on)
         }
         return after ? FreshScreen.part(body, last, extra.toString(), !Boolean.FALSE.equals(RESTED.get())) : head + body + extra;
     }
@@ -1592,7 +1600,7 @@ final class Tools {
                 || n.isScrollable() || n.isCheckable() || n.isLongClickable()
                 || !empty(error) || !empty(tooltip) || !empty(pane);
         if (interesting) {
-            int id = lastNodes.size();
+            int id = firstId + lastNodes.size();
             lastNodes.add(AccessibilityNodeInfo.obtain(n));
             Rect r = new Rect();
             n.getBoundsInScreen(r);
@@ -1731,13 +1739,16 @@ final class Tools {
                 throw new IllegalArgumentException("Element " + id + " is from the other screen's read. Call read_screen "
                         + "(without screen \"user\") to read the screen you act on.");
             }
+            if (id >= 0 && id < firstId) throw new IllegalArgumentException("Element " + id + " is no longer on screen as you "
+                    + "read it: that was an earlier screen. Use the element ids of the latest one, or call read_screen again.");
+            id -= firstId;
             if (id < 0 || id >= lastNodes.size())
-                throw new IllegalArgumentException("Unknown element " + id + ". Call read_screen again.");
+                throw new IllegalArgumentException("Unknown element " + (id + firstId) + ". Call read_screen again.");
             AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain(lastNodes.get(id));
             // gone since read_screen (a dialog closed, the page changed): say so instead of acting on a stale
             // node, which would also put a pointless approval card in front of the user
             if (!n.refresh())
-                throw new IllegalArgumentException("Element " + id + " is no longer on screen; the screen changed. "
+                throw new IllegalArgumentException("Element " + (id + firstId) + " is no longer on screen; the screen changed. "
                         + "Call read_screen again.");
             return n;
         }

@@ -80,9 +80,10 @@ public class SmoothStepsTest {
 
     @Test
     public void theSameScreenIsNotRepeated() {
-        String same = FreshScreen.part("## App\n[0] Button", "## App\n[0] Button", "", true);
+        String same = FreshScreen.part("## App\n[7] Row\n  [8] Button \"[1]\"", "## App\n[0] Row\n  [1] Button \"[1]\"", "", true);
         assertTrue(same.contains("NOTHING CHANGED"));
-        assertFalse(same.contains("[0]"));
+        assertFalse(same.contains("[8]"));
+        assertFalse(FreshScreen.same("[7] Button \"[2]\"", "[0] Button \"[1]\""));
         String fresh = FreshScreen.part("## App\n[0] Button", "## App\n[0] Text", "\n(A toast)", true);
         assertTrue(fresh.contains("[0] Button") && fresh.endsWith("(A toast)"));
         assertFalse(fresh.contains("still loading"));
@@ -278,8 +279,7 @@ public class SmoothStepsTest {
         String plus = TapMemory.key("com.example.shop", "Button", "Increase", null, false), minus = TapMemory.key("com.example.shop", "Button", "Decrease", null, false);
         m.tapped(plus, 700, 900, page("Quantity 1"), page("Quantity 2"), true, 0);
         m.tapped(minus, 500, 900, page("Quantity 2"), page("Quantity 1"), true, 1);
-        TapMemory.Verdict v = m.before(plus, 700, 900, page("Quantity 1"), 2);
-        assertTrue("never refused", v != TapMemory.Verdict.REFUSE);
+        assertEquals(TapMemory.Verdict.GO, m.before(plus, 700, 900, page("Quantity 1"), 2));
     }
 
     @Test

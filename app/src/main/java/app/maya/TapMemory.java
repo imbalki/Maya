@@ -84,7 +84,7 @@ final class TapMemory {
             "(?i)\\|(?:close|cancel|dismiss|back|go back|navigate up|menu|not now|no thanks)\\b[^|]*\\|");
 
     private void used(String screen, String key) {
-        if (screen != null) taps.removeIf(t -> !t.key.equals(key) && t.to != null && !t.to.equals(t.from) && same(screen, t.to) && !same(screen, t.from));
+        if (screen != null) taps.removeIf(t -> !t.key.equals(key) && t.to != null && !t.to.equals(t.from) && same(screen, t.to) && alike(screen, t.to) > alike(screen, t.from));
     }
 
     /** The same thing's tap from the same place on the screen if there is one, else its latest. */

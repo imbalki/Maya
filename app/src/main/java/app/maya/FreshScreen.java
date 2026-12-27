@@ -53,8 +53,17 @@ final class FreshScreen {
      */
     static String part(String body, String last, String extra, boolean ready) {
         String wait = ready ? "" : "(It was still loading or moving when this was read. To wait for something on it, use wait_for.)\n";
-        if (body.equals(last)) return "\nNOTHING CHANGED on the screen since you last got it: its element ids still work.\n" + wait + extra;
+        if (same(body, last)) return "\nNOTHING CHANGED on the screen since you last got it: its element ids still work.\n" + wait + extra;
         return "\nThe screen now (use these element ids, the earlier ones are gone):\n" + wait + body + extra;
+    }
+
+    /** The same screen, whatever numbers its elements have (they go on counting from one to the next). */
+    static boolean same(String body, String last) {
+        return last != null && bare(body).equals(bare(last));
+    }
+
+    private static String bare(String body) {
+        return body.replaceAll("(?m)^( *)\\[\\d+\\]", "$1[]");
     }
 
     /** A lite chat's tools: their answers don't bring the screen (it would fill a small model), so they don't say so. */
