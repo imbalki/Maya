@@ -795,7 +795,8 @@ final class Tools {
             boolean waited = HandBack.taken();
             String held = svc.awaitResume(name);
             if (held != null) return text(held);
-            if (svc.takeOwed() | (waited || before != HandBack.takeovers())) return handedBack(name, false);
+            // (Settings → Routines' Run has no agent to tell: it just begins once the person is done)
+            if (screenKey() != null && (svc.takeOwed() | (waited || before != HandBack.takeovers()))) return handedBack(name, false);
             boolean acted;
             try {
                 HandBack.begin();
@@ -3598,6 +3599,7 @@ final class Tools {
                 copy(in, o);
             }
         }
+        HandBack.act();
         if (!svc.getPackageManager().canRequestPackageInstalls()) {
             Background.startOnUserScreen(svc, new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     android.net.Uri.parse("package:" + svc.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

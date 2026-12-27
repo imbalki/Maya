@@ -348,7 +348,10 @@ final class PhoneTools {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         HandBack.act();
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
-        return NewNote.start(svc::runOnMain, () -> svc.startActivity(i), 3000);
+        return NewNote.start(svc::runOnMain, () -> {
+            if (HandBack.taken()) throw new IllegalStateException("the user took control of the phone");
+            svc.startActivity(i);
+        }, 3000);
     }
 
     private String saveToDownloads(JSONObject a) throws Exception {
