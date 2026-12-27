@@ -63,11 +63,12 @@ final class Voice {
     private static int ttsGen;
     private static String pending;
     /**
-     * The voice the engine started with (the one chosen in the phone's settings: a Marmalade alias, say). A reply in
-     * another language switches the language; the next one back in this language gets this voice again, not the
-     * engine's default for the language.
+     * The voice chosen once when the engine was ready: the same one from the first word on, and the same one next
+     * time when the engine and voice still exist. A reply clearly in another language changes only the language for
+     * that reply; the next one gets this voice again.
      */
-    private static android.speech.tts.Voice userVoice;
+    private static android.speech.tts.Voice baseVoice;
+    private static java.util.Locale baseLocale;
 
     private Voice() {
     }
@@ -1029,6 +1030,8 @@ final class Voice {
         tts = null;
         ttsReady = false;
         boundEngine = null;
+        baseVoice = null;
+        baseLocale = null;
         if (old != null) {
             try {
                 old.shutdown();
@@ -1042,11 +1045,106 @@ final class Voice {
         // the words spoken in place of code and links are plain text, not regex replacement syntax
         String code = " " + java.util.regex.Matcher.quoteReplacement(c.getString(R.string.voice_code_omitted)) + " ";
         String link = java.util.regex.Matcher.quoteReplacement(c.getString(R.string.voice_link));
-        return text.replaceAll("```[\\s\\S]*?```", code)
+        return speechText(text.replaceAll("```[\\s\\S]*?```", code)
                 .replaceAll("[*_`#>|]", "")
                 .replaceAll("\\[(.*?)\\]\\(.*?\\)", "$1")
                 .replaceAll("https?://\\S+", link)
-                .trim();
+                .trim());
+    }
+
+    // ------------------------------------------------------------------ what the voice says
+
+    private static final java.util.regex.Pattern PHONE_SPAN = java.util.regex.Pattern.compile(
+            "(?<![\\d])(?:\\+?\\d[\\d\\s().\\-\\u00a0]{5,}\\d)(?![\\d])");
+    private static final java.util.regex.Pattern DATE_LIKE = java.util.regex.Pattern.compile(
+            "^\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}$");
+    private static final java.util.regex.Pattern WORD = java.util.regex.Pattern.compile("[\\p{L}][\\p{L}'\\u2019-]*");
+    private static final java.util.Set<String> NOT_NAMES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "send", "sending", "call", "calling", "calls", "text", "texting", "texts", "message", "messaging",
+            "email", "emailing", "the", "this", "that", "these", "those", "your", "my", "his", "her", "their",
+            "our", "its", "it", "is", "are", "was", "were", "be", "been", "at", "on", "in", "to", "for", "from",
+            "with", "and", "or", "but", "please", "maya", "phone", "number", "numbers", "contact", "now", "ok",
+            "okay", "yes", "no", "hi", "hello", "new", "a", "an", "i", "you", "we", "he", "she", "they", "can",
+            "will", "did", "do", "does", "has", "have", "had", "of", "by", "as", "if", "so", "not", "dont", "let's",
+            "lets", "here", "there", "what", "whats", "where", "who", "when", "why", "how", "saved", "dial",
+            "dialing", "dials", "mobile", "cell", "reach", "available", "unavailable", "using", "use", "used"));
+
+    /**
+     * The text spoken aloud: a phone number is left out when a name was said beside it (the name identifies the
+     * person), otherwise its digits are spaced so the voice reads them one by one. Dates and short codes stay as they
+     * are. Pure Java; no Android.
+     */
+    static String speechText(String text) {
+        if (text == null || text.isEmpty()) return "";
+        java.util.regex.Matcher m = PHONE_SPAN.matcher(text);
+        StringBuilder out = new StringBuilder();
+        int last = 0;
+        boolean changed = false;
+        while (m.find()) {
+            String cand = m.group();
+            String digits = SendRules.digits(cand);
+            if (digits == null || DATE_LIKE.matcher(cand.trim()).matches()) continue;
+            boolean named = sentenceHasName(text, m.start(), m.end());
+            if (named) {
+                out.append(text, last, m.start());
+                trimBeforeNumber(out);
+                last = m.end();
+                if (last < text.length() && text.charAt(last) == ')') last++;
+            } else {
+                out.append(text, last, m.start());
+                if (cand.trim().startsWith("+")) out.append("+ ");
+                for (int i = 0; i < digits.length(); i++) {
+                    if (i > 0) out.append(' ');
+                    out.append(digits.charAt(i));
+                }
+                last = m.end();
+            }
+            changed = true;
+        }
+        if (!changed) return text;
+        out.append(text, last, text.length());
+        return out.toString().replaceAll("\\s+", " ").replace(" ,", ",").replace(" .", ".")
+                .replace(" ?", "?").replace(" !", "!").replace("( ", "(").replace(" )", ")").trim();
+    }
+
+    private static boolean sentenceHasName(String text, int from, int to) {
+        int a = from;
+        while (a > 0) {
+            char ch = text.charAt(a - 1);
+            if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') break;
+            a--;
+        }
+        int b = to;
+        while (b < text.length()) {
+            char ch = text.charAt(b);
+            if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') break;
+            b++;
+        }
+        String sentence = text.substring(a, b);
+        java.util.regex.Matcher w = WORD.matcher(sentence);
+        while (w.find()) {
+            String word = w.group();
+            if (word.length() < 2) continue;
+            if (!NOT_NAMES.contains(word.toLowerCase(java.util.Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    private static void trimBeforeNumber(StringBuilder out) {
+        int n = out.length();
+        while (n > 0 && Character.isWhitespace(out.charAt(n - 1))) n--;
+        if (n > 0 && "·•,;:|".indexOf(out.charAt(n - 1)) >= 0) {
+            n--;
+            while (n > 0 && Character.isWhitespace(out.charAt(n - 1))) n--;
+        } else if (n >= 3 && out.substring(n - 3).equalsIgnoreCase(" at")) {
+            n -= 3;
+        } else if (n >= 3 && out.substring(n - 3).equalsIgnoreCase(" is")) {
+            n -= 3;
+        } else if (n > 0 && out.charAt(n - 1) == '(') {
+            n--;
+        }
+        out.setLength(n);
+        if (n > 0) out.append(' ');
     }
 
     private static void phoneSpeak(Context c, String clean) {
@@ -1083,15 +1181,116 @@ final class Voice {
         }
     }
 
+    private static android.content.SharedPreferences ttsPrefs(Context c) {
+        return c.getApplicationContext().getSharedPreferences("voice_tts", Context.MODE_PRIVATE);
+    }
+
+    /**
+     * The remembered voice name is used again only when the engine is the same and the voice still exists. A saved
+     * voice that needs the internet is kept too: it is never swapped for another one just because of that.
+     */
+    static String rememberedVoice(String savedEngine, String savedVoice, String engine,
+                                  java.util.Collection<String> available) {
+        if (savedVoice == null || savedVoice.isEmpty() || available == null) return null;
+        String se = savedEngine == null ? "" : savedEngine;
+        String e = engine == null ? "" : engine;
+        return se.equals(e) && available.contains(savedVoice) ? savedVoice : null;
+    }
+
+    /**
+     * Language changes only when the whole reply is clearly in another language: not for a short reply, a single
+     * word or name, a number, or text in the base language.
+     */
+    static boolean shouldSwitchLanguage(String text, String baseLang, String detectedLang) {
+        if (text == null || baseLang == null || detectedLang == null) return false;
+        String b = baseLang.trim().toLowerCase(java.util.Locale.ROOT);
+        String d = detectedLang.trim().toLowerCase(java.util.Locale.ROOT);
+        if (b.isEmpty() || d.isEmpty() || b.equals(d)) return false;
+        String t = text.trim();
+        if (t.isEmpty()) return false;
+        int letters = 0, words = 0;
+        boolean inWord = false;
+        for (int i = 0; i < t.length(); ) {
+            int cp = t.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isLetter(cp)) {
+                letters++;
+                if (!inWord) {
+                    words++;
+                    inWord = true;
+                }
+            } else {
+                inWord = false;
+            }
+        }
+        boolean noSpaces = d.equals("ja") || d.equals("zh") || d.equals("ko") || d.equals("th");
+        return noSpaces ? letters >= 8 : letters >= 18 && words >= 3;
+    }
+
+    /** Choose the voice once when the engine is ready and set it before the first reply. */
+    private static void chooseBaseVoice(Context c) {
+        baseVoice = null;
+        baseLocale = null;
+        String engine = boundEngine == null ? "" : boundEngine;
+        android.content.SharedPreferences sp = ttsPrefs(c);
+        String savedEngine = sp.getString("engine", "");
+        String savedName = sp.getString("voice", "");
+        java.util.Set<android.speech.tts.Voice> voices = null;
+        try {
+            voices = tts.getVoices();
+        } catch (Exception ignored) {
+        }
+        java.util.Set<String> names = new java.util.HashSet<>();
+        android.speech.tts.Voice saved = null;
+        if (voices != null) {
+            for (android.speech.tts.Voice v : voices) {
+                if (v == null || v.getName() == null) continue;
+                names.add(v.getName());
+                if (v.getName().equals(savedName)) saved = v;
+            }
+        }
+        android.speech.tts.Voice pick = rememberedVoice(savedEngine, savedName, engine, names) == null ? null : saved;
+        if (pick == null) {
+            try {
+                pick = tts.getVoice();
+            } catch (Exception ignored) {
+            }
+            if (pick == null) {
+                try {
+                    pick = tts.getDefaultVoice();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (pick == null && voices != null && !voices.isEmpty()) pick = voices.iterator().next();
+        if (pick != null) {
+            try {
+                tts.setVoice(pick);
+            } catch (Exception ignored) {
+            }
+            baseVoice = pick;
+            baseLocale = pick.getLocale();
+            String name = pick.getName();
+            if (name != null && !name.isEmpty()) {
+                sp.edit().putString("engine", engine).putString("voice", name).apply();
+            }
+        }
+    }
+
+    private static void restoreBaseVoice() {
+        if (baseVoice == null || tts == null) return;
+        try {
+            if (!baseVoice.equals(tts.getVoice())) tts.setVoice(baseVoice);
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void initPhoneTts(Context app, int status, boolean pinned, int gen) {
         if (gen != ttsGen) return; // (a newer instance was made meanwhile)
         ttsReady = status == TextToSpeech.SUCCESS && tts != null;
-        userVoice = null;
+        baseVoice = null;
+        baseLocale = null;
         if (ttsReady) {
-            try {
-                userVoice = tts.getVoice() != null ? tts.getVoice() : tts.getDefaultVoice();
-            } catch (Exception ignored) {
-            }
             try {
                 tts.setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -1099,6 +1298,7 @@ final class Voice {
             } catch (Exception ignored) {
             }
             tts.setOnUtteranceProgressListener(progress);
+            chooseBaseVoice(app); // one voice, set before the first word
             String text = pending;
             pending = null;
             if (text != null) say(text);
@@ -1225,14 +1425,11 @@ final class Voice {
                     spokenEnded(false);
                     return;
                 }
-                android.speech.tts.Voice mine = userVoice;
-                if (loc != null && mine != null && mine.getLocale() != null
-                        && mine.getLocale().getLanguage().equals(loc.getLanguage())) {
-                    try { // back in the user's language: the user's own voice again
-                        if (!mine.equals(tts.getVoice())) tts.setVoice(mine);
-                    } catch (Exception ignored) {
-                    }
-                } else if (loc != null) {
+                java.util.Locale base = baseLocale != null ? baseLocale
+                        : baseVoice != null ? baseVoice.getLocale() : null;
+                boolean foreign = loc != null && base != null && base.getLanguage() != null
+                        && shouldSwitchLanguage(text, base.getLanguage(), loc.getLanguage());
+                if (foreign) {
                     java.util.Locale now = null;
                     try {
                         android.speech.tts.Voice v = tts.getVoice();
@@ -1246,13 +1443,20 @@ final class Voice {
                         } catch (Exception ignored) {
                         }
                     }
-                    // (an engine that doesn't say which language it has is left alone: the user's choice is safer)
-                    boolean same = now == null || now.getLanguage().isEmpty()
-                            || now.getLanguage().equals(loc.getLanguage());
-                    if (!same && tts.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE) {
-                        String region = region(loc.getLanguage());
-                        tts.setLanguage(region.isEmpty() ? loc : new java.util.Locale(loc.getLanguage(), region));
+                    boolean same = now != null && now.getLanguage() != null
+                            && now.getLanguage().equals(loc.getLanguage());
+                    if (!same) {
+                        java.util.Locale target = loc;
+                        if (tts.isLanguageAvailable(target) >= TextToSpeech.LANG_AVAILABLE) {
+                            String region = region(loc.getLanguage());
+                            target = region.isEmpty() ? loc : new java.util.Locale(loc.getLanguage(), region);
+                            tts.setLanguage(target);
+                        } else {
+                            restoreBaseVoice();
+                        }
                     }
+                } else {
+                    restoreBaseVoice(); // back to the one chosen voice
                 }
                 // (longer than the engine takes in one go, it would read nothing at all)
                 java.util.List<String> parts = pieces(text, PIECE);
@@ -1308,7 +1512,7 @@ final class Voice {
                     c.getSystemService(android.view.textclassifier.TextClassificationManager.class);
             android.view.textclassifier.TextLanguage r = m.getTextClassifier().detectLanguage(
                     new android.view.textclassifier.TextLanguage.Request.Builder(text).build());
-            if (r.getLocaleHypothesisCount() > 0 && r.getConfidenceScore(r.getLocale(0)) > 0.5f) {
+            if (r.getLocaleHypothesisCount() > 0 && r.getConfidenceScore(r.getLocale(0)) > 0.75f) {
                 return r.getLocale(0).toLocale();
             }
         } catch (Exception ignored) {

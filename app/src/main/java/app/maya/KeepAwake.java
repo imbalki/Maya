@@ -56,7 +56,7 @@ final class KeepAwake {
         }
         if (!locked) {
             heldAt = 0;
-            return any || Voice.listening() || LiveTalk.on() && !CodexLive.held(); // And while Maya listens (see Voice.screenHold)
+            return holdsUnlocked(any, Voice.listening(), CodexLive.on());
         }
         // Locked, the screen is let go: the user locking it means they want it off, and an agent on the real screen
         // can't act there anyway. Not for a chat on its hidden screen, on a phone where that screen sleeps with this
@@ -72,6 +72,11 @@ final class KeepAwake {
         if (now - heldAt >= LOCKED_MAX_MS) return false; // (until the screen has been off or the phone unlocked once)
         main.postDelayed(again, LOCKED_MAX_MS - (now - heldAt) + 500);
         return true;
+    }
+
+    /** Unlocked: keep the screen on while a chat works, Maya listens, or live voice is on (even when held). */
+    static boolean holdsUnlocked(boolean anyRun, boolean voiceListening, boolean liveVoice) {
+        return anyRun || voiceListening || liveVoice;
     }
 
     private void add() {

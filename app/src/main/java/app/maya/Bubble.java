@@ -84,7 +84,7 @@ final class Bubble implements ChatHub.Listener {
     private final Runnable listenCheck = new Runnable() {
         @Override
         public void run() {
-            boolean l = Voice.listening();
+            boolean l = Voice.listening() || CodexLive.listening();
             if (l != listeningFace && !working && !faceDragging()) {
                 listeningFace = l;
                 showFace(restFace());
@@ -454,10 +454,16 @@ final class Bubble implements ChatHub.Listener {
         // reading replies aloud, on or off, as the chat screen's speaker button; off also stops what is being read
         // (issue #97)
         speakerIcon = toolIcon(R.drawable.ms_volume_off, svc.getString(R.string.chat_read_aloud), Ui.MUTED, v -> {
-            boolean on = !Prefs.speakReplies(svc);
-            Prefs.setSpeakReplies(svc, on);
-            if (!on) Voice.stopSpeaking();
-            Toast.makeText(svc, on ? R.string.chat_read_aloud_on : R.string.chat_read_aloud_off, Toast.LENGTH_SHORT).show();
+            if (CodexLive.on()) {
+                boolean on = !CodexLive.liveSound(svc);
+                CodexLive.setLiveSound(svc, on);
+                Toast.makeText(svc, on ? R.string.live_sound_on : R.string.live_sound_off, Toast.LENGTH_SHORT).show();
+            } else {
+                boolean on = !Prefs.speakReplies(svc);
+                Prefs.setSpeakReplies(svc, on);
+                if (!on) Voice.stopSpeaking();
+                Toast.makeText(svc, on ? R.string.chat_read_aloud_on : R.string.chat_read_aloud_off, Toast.LENGTH_SHORT).show();
+            }
             updateHeader();
         });
         // long-press: which voice reads (the phone's engine, ChatGPT or ElevenLabs), on the Voice settings it lives on
@@ -915,6 +921,7 @@ final class Bubble implements ChatHub.Listener {
         live.setVisibility(CodexLive.available(svc, ses) && !manualMic.active() ? View.VISIBLE : View.GONE); // (not while the mic records)
         boolean on = CodexLive.on(ses) && !showingList;
         boolean shown = liveBar.getVisibility() == View.VISIBLE;
+        paintSpeakerIcon();
         if (on) {
             if (!shown) {
                 if (voiceBar.getVisibility() == View.VISIBLE) Voice.stopListening();
@@ -1345,12 +1352,16 @@ final class Bubble implements ChatHub.Listener {
         // front (that screen has End); on any other Maya screen it stays, as the way to end the call.
         liveUp = CodexLive.on();
         boolean inMaya = hidingInMaya();
+        boolean liveNowShow = CodexLive.on();
+        Sessions.Session liveSesShow = liveNowShow ? CodexLive.session() : null;
+        boolean liveOnOwnScreen = liveNowShow && hub != null && liveSesShow != null && hub.onScreen(liveSesShow);
         // a chat's card while Maya itself lists or shows it (the Chats list's Waiting rows, its own chat's inline card,
         // Settings' waiting bar, Activity's waiting rows, or the task screen's own waiting banner): it's there, so no
         // bubble over it (issue #73). A card from outside Maya has no chat to show it in: the bubble does
         boolean cardListed = pendingConfirm != null && inMaya && waitingVisibleOnTop(cardChat);
         // (the assistant asked on the lock screen: it stays up there till that listening is done, issue #160)
         boolean show = talkLocked || (!locked && (((Prefs.bubbleEnabled(svc) || controlling) && !inMaya) || expanded
+                || (liveNowShow && !liveOnOwnScreen) // live voice always lets the bubble end it
                 || (pendingConfirm != null && !cardListed)
                 || (svc.paused() && !hiddenInPause) || talkListening)); // (it listens: it stays till that's done)
         boolean wasHidden = root.getVisibility() != View.VISIBLE;
@@ -2836,17 +2847,23 @@ final class Bubble implements ChatHub.Listener {
         Account.HERMES.warm(svc, now.backend);
     }
 
+    /** The bubble's speaker button matches the chat's: live voice's sound while live, else typed read-aloud. */
+    private void paintSpeakerIcon() {
+        if (speakerIcon == null) return;
+        boolean live = CodexLive.on();
+        boolean speak = live ? CodexLive.liveSound(svc) : Prefs.speakReplies(svc);
+        speakerIcon.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
+        speakerIcon.setImageTintList(android.content.res.ColorStateList.valueOf(speak ? Ui.ACCENT : Ui.MUTED));
+        speakerIcon.setContentDescription(svc.getString(live ? R.string.live_sound : R.string.chat_read_aloud));
+    }
+
     private void updateHeader() {
         Sessions.Session ses = sessions.current;
         if (!expanded) { // painted as the panel opens (some of it reads files, Auto's routes, the rules)
             paintStrip(); // (what the engine's card kept from a run ends with it)
             return;
         }
-        if (speakerIcon != null) { // (it can change on the chat screen too)
-            boolean speak = Prefs.speakReplies(svc);
-            speakerIcon.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
-            speakerIcon.setImageTintList(android.content.res.ColorStateList.valueOf(speak ? Ui.ACCENT : Ui.MUTED));
-        }
+        paintSpeakerIcon(); // (it can change on the chat screen too)
         header.setText(pickingModel ? svc.getString(R.string.bubble_model_effort_title)
                 : picking ? svc.getString(R.string.bubble_new_chat)
                 : showingList ? svc.getString(R.string.bubble_chats_title) : ses.label());
@@ -4314,7 +4331,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void setWorking(boolean on, boolean force) {
         working = on;
-        listeningFace = Voice.listening();
+        listeningFace = Voice.listening() || CodexLive.listening();
         // Birdie gets the starred ring over the working pose; a picture picked in Settings keeps the round ring
         boolean own = Face.bubble(svc) != null;
         ring.setSpinning(on && own);

@@ -37,11 +37,11 @@ import java.util.concurrent.Executors;
  * the chat's agent answers and does the work with Maya's phone tools, its approval cards and Guard exactly as always;
  * what the agent says goes back to the call for the voice to say. (The voice's own hand-off tool is unreliable for short
  * commands, and it then claims things it never did, so Maya doesn't depend on it: a hand-off is taken like the rest.)
- * One call at a time, on its chat's own visible screen: it ends with End (the chat's live bar or the notification),
- * when that chat is left, when the screen goes off, on a phone call, when Maya is paused or stopped, or after a while
- * with nothing said. When the chat's task itself opens another app, the call waits, microphone closed, until the chat
- * is back. Every call logs what happens to ~/.maya/live.log in Maya's Linux: states only, never what was said or what
- * a card asks.
+ * One call at a time: it ends with End (the chat's live bar, the bubble or the notification), when the person leaves
+ * that chat, when the screen goes off or locks, on a phone call, when the task is stopped, or after a while with
+ * nothing said. When the chat's task itself opens another app the call carries on. A pause keeps the call on: it says
+ * once that it paused and goes on when the person says "go on" or taps the bar. Every call logs what happens to
+ * ~/.maya/live.log in Maya's Linux: states only, never what was said or what a card asks.
  *
  * <p>Maya: with the phone's own voice (the default, no account; Settings, Voice) the call is the same, but its ears and
  * mouth are {@link LiveTalk} instead of the ChatGPT call.
@@ -127,6 +127,8 @@ final class CodexLive {
     private static boolean focused;
     /** The call waits, microphone closed, until its chat is back in front. */
     private static volatile boolean held;
+    /** The task is paused because the person used the phone: live voice stays on and listens for "go on". */
+    private static volatile boolean taskPaused;
     /** The chat's own task opened another app over it. */
     private static boolean byTask;
     /** The chat whose task is opening an app, and when (from its tool's thread). */
@@ -140,6 +142,29 @@ final class CodexLive {
         return ses != null && held;
     }
 
+    static boolean taskPaused() {
+        return ses != null && taskPaused;
+    }
+
+    /** Live voice's microphone is open now (the bubble shows its listening pose). */
+    static boolean listening() {
+        return ses != null && !held && !taskPaused && phone && LiveTalk.listening();
+    }
+
+    /** Live voice has its own speaker switch, separate from reading typed chats aloud; it starts on. */
+    static boolean liveSound(Context c) {
+        if (c == null) return true;
+        return c.getSharedPreferences("maya", Context.MODE_PRIVATE).getBoolean("live_sound", true);
+    }
+
+    static void setLiveSound(Context c, boolean on) {
+        if (c == null) return;
+        c.getSharedPreferences("maya", Context.MODE_PRIVATE).edit().putBoolean("live_sound", on).apply();
+        if (!on) LiveTalk.silence();
+        if (web != null) web.evaluateJavascript("sound(" + on + ")", null);
+        status();
+    }
+
     /** A chat's screen is in front (main thread): its call goes on; one in another chat ends. */
     static void shown(Object owner, Sessions.Session s, boolean hasFocus) {
         screen = owner;
@@ -149,7 +174,7 @@ final class CodexLive {
         byTask = false;
         if (ses == null) return;
         if (ses != s) end(app.getString(R.string.maya_live_ended_left));
-        else if (!endIfBlocked()) hold(!LiveTurns.inFront(visible, focused));
+        else if (!endIfBlocked()) hold(!LiveTurns.carriesOn(LiveTurns.inFront(visible, focused), byTask));
     }
 
     /** That screen got or lost the focus (main thread): without it the call waits, microphone closed, though it still shows. */
@@ -157,7 +182,7 @@ final class CodexLive {
         if (screen != owner) return;
         focused = hasFocus;
         if (ses == null || endIfBlocked()) return;
-        hold(!LiveTurns.inFront(visible, focused));
+        hold(!LiveTurns.carriesOn(LiveTurns.inFront(visible, focused), byTask));
     }
 
     /** That screen isn't in front any more (main thread): the microphone closes at once. closing: it won't be back. */
@@ -166,7 +191,7 @@ final class CodexLive {
         visible = false;
         if (ses == null) return;
         byTask = taskLeft();
-        hold(true);
+        hold(!LiveTurns.carriesOn(false, byTask));
         if (closing && !byTask) end(app.getString(R.string.maya_live_ended_left));
     }
 
@@ -286,15 +311,57 @@ final class CodexLive {
         }
     }
 
-    /** Ends the call when Maya is paused, the screen is off or locked, or a phone call is on (main thread). */
+    /**
+     * Ends the call when the screen is off or locked, or a phone call is on (main thread). A paused task keeps live
+     * voice on and says once that it paused; it goes on when the person says "go on" or taps the bar.
+     */
     static boolean endIfBlocked() {
         if (ses == null) return true;
         LiveTurns.Block b = block(app, ownCall());
-        if (b == LiveTurns.Block.NONE) return false;
+        if (b == LiveTurns.Block.PAUSED) {
+            markTaskPaused();
+            return false;
+        }
+        if (b == LiveTurns.Block.NONE) {
+            if (taskPaused) clearTaskPaused();
+            return false;
+        }
+        if (!LiveTurns.endsCall(b)) return false;
         log("blocked: " + b);
-        end(app.getString(b == LiveTurns.Block.PAUSED ? R.string.live_ended_paused
-                : b == LiveTurns.Block.SCREEN ? R.string.live_ended_screen_off : R.string.maya_live_ended_call));
+        finish(app.getString(b == LiveTurns.Block.SCREEN ? R.string.live_ended_screen_off : R.string.maya_live_ended_call));
         return true;
+    }
+
+    private static void markTaskPaused() {
+        if (ses == null || taskPaused) return;
+        taskPaused = true;
+        log("task paused: live voice stays on");
+        if (app != null) {
+            String msg = app.getString(R.string.maya_live_task_paused);
+            if (phone) LiveTalk.say(msg);
+            else tell(AGENT + msg);
+        }
+        status();
+    }
+
+    private static void clearTaskPaused() {
+        if (!taskPaused) return;
+        taskPaused = false;
+        log("task resumed: live voice goes on");
+        status();
+    }
+
+    /** The person said or tapped to go on while the task was paused: resumes it. */
+    private static boolean resumePausedTask() {
+        if (ses == null || !taskPaused) return false;
+        MayaService svc = MayaService.get();
+        if (svc != null && svc.paused()) {
+            svc.resume();
+            clearTaskPaused();
+            return true;
+        }
+        if (svc == null || !svc.paused()) clearTaskPaused();
+        return false;
     }
 
     /** Whether a chat can go live: any agent's chat (the phone's own voice needs no account). */
@@ -396,8 +463,10 @@ final class CodexLive {
         logStartNew();
         log("start: chat " + s.id + (phone ? ", the phone's voice" : ", ChatGPT"));
         ses = s;
+        taskPaused = false;
         connected = sent = awaiting = audible = false;
         started = lastActivity = SystemClock.elapsedRealtime();
+        Voice.screenHold(); // the screen stays on from live voice's start until it ends
         heard.setLength(0);
         saying.setLength(0);
         pending.clear();
@@ -425,15 +494,33 @@ final class CodexLive {
     }
 
     /**
-     * End the call (main thread); why: shown in the chat, or null. The microphone, the voice and the page are let go
-     * first, each on its own, so nothing else that fails can keep them; then the chat and the bar change.
+     * End the call (main thread); why: shown in the chat, or null. A pause from taking back the phone keeps live voice
+     * on instead, unless the service also stopped the task.
      */
     static void end(String why) {
+        if (ses == null) return;
+        if (app != null && why != null && why.equals(app.getString(R.string.live_ended_paused))) {
+            final Sessions.Session s = ses;
+            main.post(() -> {
+                if (ses != s) return;
+                MayaService svc = MayaService.get();
+                if (svc != null && svc.paused()) {
+                    markTaskPaused();
+                    return;
+                }
+                finish(why);
+            });
+            return;
+        }
+        finish(why);
+    }
+
+    private static void finish(String why) {
         final Sessions.Session s = ses;
         if (s == null) return;
         log(why == null ? "end" : "end, with a reason shown in the chat");
         ses = null;
-        connected = held = byTask = false;
+        connected = held = byTask = taskPaused = false;
         main.removeCallbacks(watchdog);
         stopCapture();
         try {
@@ -441,6 +528,7 @@ final class CodexLive {
         } catch (Exception e) {
             log("end: phone voice " + e.getClass().getSimpleName());
         }
+        Voice.screenHold(); // live voice ended: the screen may sleep again
         if (!phone) ownCallEnded = SystemClock.elapsedRealtime();
         if (web != null) {
             final WebView w = web;
@@ -594,7 +682,8 @@ final class CodexLive {
                 : ses.running ? R.string.live_status_working
                 : awaiting ? R.string.live_status_thinking
                 : R.string.live_status_listening;
-        String t = app.getString(held ? R.string.maya_live_waits : s);
+        String t = app.getString(taskPaused ? R.string.maya_live_task_paused_status
+                : held ? R.string.maya_live_waits : s);
         if (!t.equals(statusText)) log("status: " + t);
         statusText = t;
         for (Ui u : new ArrayList<>(uis)) u.onStatus(t);
@@ -645,10 +734,15 @@ final class CodexLive {
             LiveTalk.say(text.startsWith(AGENT) ? text.substring(AGENT.length()) : text);
             return;
         }
+        if (text.startsWith(AGENT) && !liveSound(app)) return; // silent live voice: the answer is in the chat
+        String prefix = text.startsWith(AGENT) ? AGENT : "";
+        String say = Voice.speechText(text.startsWith(AGENT) ? text.substring(AGENT.length()) : text);
+        if (say.isEmpty()) return;
+        final String voiceText = prefix + say;
         if (!connected || thread == null || held) {
             log("to voice: queued");
             if (held) pending.clear(); // (only the latest is said later; all of it is in the chat)
-            pending.add(text);
+            pending.add(voiceText);
             return;
         }
         log("to voice");
@@ -656,7 +750,7 @@ final class CodexLive {
         new Thread(() -> {
             try {
                 JSONObject r = CodexDictation.request("thread/realtime/appendText", new JSONObject()
-                        .put("threadId", t).put("role", "user").put("text", text), 15_000);
+                        .put("threadId", t).put("role", "user").put("text", voiceText), 15_000);
                 if (r.has("error")) throw new Exception(r.getJSONObject("error").optString("message"));
             } catch (Exception e) {
                 final String msg = e.getMessage();
@@ -803,14 +897,31 @@ final class CodexLive {
 
     /** The live bar was tapped: with the phone's voice, that interrupts it (ChatGPT's is talked over). */
     static void tapped() {
-        if (ses != null && phone && !held) LiveTalk.tap(app, ses, awaiting);
+        if (ses == null || !phone || held) return;
+        if (taskPaused) resumePausedTask();
+        LiveTalk.tap(app, ses, awaiting);
     }
 
     /** The user finished saying something (main thread): it goes to the chat, as if typed. */
     private static void utterance(String why) {
         Sessions.Session s = ses;
         String words = clean(heard);
-        if (s == null || held || sent || words.isEmpty() || endIfBlocked()) return;
+        if (s == null || held || sent || words.isEmpty()) return;
+        if (taskPaused) {
+            boolean resumed = resumePausedTask();
+            if (!resumed && MayaChats.isPaused(app)) {
+                line("");
+                status();
+                return; // still paused: no note goes to the task yet
+            }
+            if (resumed && LiveTurns.goOn(words)) { // "go on" just resumes; it isn't a note
+                heard.setLength(0);
+                line("");
+                status();
+                return;
+            }
+        }
+        if (endIfBlocked()) return;
         if (phone && LiveTalk.card(app, s) != null) { // a card came up meanwhile: only a tap answers it
             log("a card waits: the words stay in the box");
             keepHeard();
@@ -995,6 +1106,7 @@ final class CodexLive {
                 main.post(() -> {
                     if (web != mine || connected) return; // reported by more than one event
                     connected = true;
+                    if (!liveSound(app)) web.evaluateJavascript("sound(false)", null);
                     lastActivity = SystemClock.elapsedRealtime();
                     List<String> waiting = new ArrayList<>(pending);
                     pending.clear();
@@ -1017,6 +1129,11 @@ final class CodexLive {
             }
         }, "Maya");
         web.loadDataWithBaseURL("https://maya.local/", PAGE, "text/html", "utf-8", null);
+        if (!liveSound(app)) {
+            main.postDelayed(() -> {
+                if (web == mine) web.evaluateJavascript("sound(false)", null);
+            }, 150);
+        }
     }
 
     /** Codex places the call with ChatGPT on a conversation of its own; the answer comes back as a notification. */
@@ -1141,7 +1258,7 @@ final class CodexLive {
      * It logs its states and the data channel's events through Maya.log.
      */
     private static final String PAGE = "<!doctype html><html><body><audio id=out autoplay></audio><script>\n"
-            + "let pc, ctx, mic, timer, stats, sender, own = false, held = false, heard = () => 0;\n"
+            + "let pc, ctx, mic, timer, stats, sender, own = false, held = false, soundOn = true, heard = () => 0;\n"
             + "const MIC = {audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}};\n"
             + "const L = s => { try { Maya.log(s); } catch (e) {} };\n"
             + "function meter(stream) {\n"
@@ -1199,7 +1316,7 @@ final class CodexLive {
             + "      L('remote track ' + e.track.kind + ', muted ' + e.track.muted);\n"
             + "      e.track.onunmute = () => L('remote track unmuted'); e.track.onmute = () => L('remote track muted');\n"
             + "      const s = e.streams[0] || new MediaStream([e.track]);\n"
-            + "      const out = document.getElementById('out'); out.muted = held; out.volume = 1; out.srcObject = s;\n"
+            + "      const out = document.getElementById('out'); out.muted = held || !soundOn; out.volume = 1; out.srcObject = s;\n"
             + "      out.onplaying = () => L('audio element playing'); out.onpause = () => L('audio element paused');\n"
             + "      out.play().then(() => L('audio element play ok')).catch(err => L('audio element play failed: ' + err));\n"
             + "      said = meter(s);\n"
@@ -1225,10 +1342,11 @@ final class CodexLive {
             + "  } catch (e) { Maya.failed(String(e && e.message || e)); }\n"
             + "}\n"
             + "function answer(sdp) { L('answer received'); pc.setRemoteDescription({type: 'answer', sdp}).catch(e => Maya.failed(String(e.message || e))); }\n"
+            + "function sound(on) { soundOn = on; const out = document.getElementById('out'); if (out) out.muted = held || !soundOn; }\n"
             // the chat isn't in front (on) or is back: the microphone is let go and opened again, the voice is silent
             + "async function hold(on) {\n"
             + "  held = on;\n"
-            + "  document.getElementById('out').muted = on;\n"
+            + "  document.getElementById('out').muted = on || !soundOn;\n"
             + "  if (on) { if (mic) mic.getTracks().forEach(t => t.stop()); return; }\n"
             + "  if (own) { if (!Maya.ownMic()) Maya.failed('microphone'); return; }\n"
             + "  if (!mic || !sender) return;\n" // (still starting)

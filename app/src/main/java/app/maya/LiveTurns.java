@@ -110,9 +110,36 @@ final class LiveTurns {
         return TapToTalk.isCallAudioMode(audioMode) ? Block.CALL : Block.NONE;
     }
 
+    /** A paused task keeps live voice on; only a locked screen or a phone call ends it. */
+    static boolean endsCall(Block b) {
+        return b == Block.SCREEN || b == Block.CALL;
+    }
+
     /** Live voice hears and speaks only while its chat's screen is resumed and has the focus; else it waits. */
     static boolean inFront(boolean resumed, boolean focused) {
         return resumed && focused;
+    }
+
+    /** The chat's own task opened another app: live voice carries on while that app is in front. */
+    static boolean carriesOn(boolean inFront, boolean byTask) {
+        return inFront || byTask;
+    }
+
+    /** A short "go on" said while the task is paused resumes it without being sent as a note. */
+    static boolean goOn(String text) {
+        if (text == null) return false;
+        String s = text.toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\s]", " ")
+                .trim().replaceAll("\\s+", " ");
+        if (s.isEmpty() || s.length() > 40) return false;
+        String[] words = s.split(" ");
+        int i = 0;
+        while (i < words.length && (words[i].equals("ok") || words[i].equals("okay") || words[i].equals("yes")
+                || words[i].equals("please") || words[i].equals("maya"))) i++;
+        if (i >= words.length) return false;
+        String rest = String.join(" ", java.util.Arrays.copyOfRange(words, i, words.length));
+        if (rest.endsWith(" please")) rest = rest.substring(0, rest.length() - 7).trim();
+        return rest.equals("go on") || rest.equals("go ahead") || rest.equals("continue") || rest.equals("resume")
+                || rest.equals("carry on") || rest.equals("keep going") || rest.equals("proceed");
     }
 
     /** A ChatGPT call still waits for its chat's focus to begin (no page yet), for longer than the limit: it's given up. */
