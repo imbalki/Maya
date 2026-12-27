@@ -243,11 +243,20 @@ final class Tools {
                         + "hands a step over to the user (a password or code, their details in a form, a file picker, a "
                         + "captcha): e.g. \"Type your password, then tap Done\" with options [\"Done\", \"I can't\"] and the "
                         + "field in highlight. Returns ANSWER with the option picked, ANSWER (typed) with the user's own "
-                        + "words, or NO ANSWER. It is not an approval: still call confirm before anything outward-facing.",
+                        + "words, or NO ANSWER. It is not an approval: still call confirm before anything outward-facing. "
+                        + "Every question to the user goes through ask, never as plain text at the end of a reply. When a page "
+                        + "offers options the user didn't mention and they change the price or the result, ask once, right then, "
+                        + "in one short question that groups the related choices: first the answer that keeps what is included, then the "
+                        + "real alternatives with the price difference, e.g. \"Storage: 512 GB is included. Keep that, or go bigger?\" "
+                        + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
+                        + "When a name sounds misheard, offer the 2 or 3 likely meanings.",
                 props().put("question", strProp("The question, short and clear"))
                         .put("options", new JSONObject().put("type", "array").put("minItems", 2).put("maxItems", 4)
                                 .put("items", new JSONObject().put("type", "string"))
                                 .put("description", "2 to 4 short answers, one per button"))
+                        .put("if_no_answer", strProp("Optional, for look-ups only: the option (its exact text) to go on with when "
+                                + "nobody answers within " + AskRules.NO_ANSWER_MS / 1000 + " seconds. Never for paying, ordering, "
+                                + "deleting, or sending or calling. Without it the question waits."))
                         .put("highlight", marksProp("Optional: what the user has to do on the screen before answering "
                                 + "(as in point_out), e.g. the fields to fill in. Maya marks them, and the question waits "
                                 + "next to the bubble instead of covering the screen; the marks go once they answer. When "
@@ -775,14 +784,82 @@ final class Tools {
         // pause them (they waited for a resume that had nothing to do with them)
         if ("phone_shell".equals(name) || "run_on_computer".equals(name)) {
             String held = svc.controlRevoked(); // (only Stop holds them: not the phone's pause, nor the browser's)
+            // but while the person has control, no command runs on the phone they are using
+            if (held == null && "phone_shell".equals(name) && HandBack.taken()) held = svc.awaitResume(name);
             if (held != null) return text(held);
             return text("phone_shell".equals(name) ? phoneShell(a) : runOnComputer(a));
         }
         if (!"confirm".equals(name) && !"ask".equals(name) && !"notify".equals(name) && !"reply_notification".equals(name)
                 && !"point_out".equals(name) && !SCHEDULING.contains(name) && !background()) {
+            long before = HandBack.takeovers();
+            boolean waited = HandBack.taken();
             String held = svc.awaitResume(name);
             if (held != null) return text(held);
+            if (svc.takeOwed() | (waited || before != HandBack.takeovers())) return handedBack(name, false);
+            boolean acted;
+            try {
+                HandBack.begin();
+                JSONObject r = go(name, a);
+                if (LOOKS.contains(name)) HandBack.look(); // (what it saw may be from their use of the phone)
+                return r;
+            } catch (HandBack.Taken t) { // they took control in the middle of it
+                acted = HandBack.acted();
+            } finally {
+                HandBack.end();
+            }
+            if (screenKey() == null) return text("Stopped: you took control of the phone."); // (Settings → Routines' Run)
+            held = svc.awaitResume(name);
+            if (held != null) return text(held.startsWith("PAUSED") ? HandBack.waiting(name, acted) : held);
+            return handedBack(name, acted);
         }
+        // pointing at the screen is looking at it too
+        if (HandBack.taken() && !background() && ("point_out".equals(name) || "ask".equals(name) && a.optJSONArray("highlight") != null)) {
+            String held = svc.awaitResume(name);
+            return held != null ? text(held) : handedBack(name, false);
+        }
+        return go(name, a);
+    }
+
+    /** The tools whose answer is what the screen shows. */
+    private static final java.util.Set<String> LOOKS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "read_screen", "screenshot", "find", "collect", "wait_for"));
+
+    /**
+     * What a call on the real screen answers after the person handed the phone back: instead of doing what it was asked,
+     * the screen as they left it, so no other read_screen is needed first.
+     */
+    private JSONObject handedBack(String name, boolean acted) throws Exception {
+        while (true) {
+            svc.takeOwed();
+            JSONObject r = text(HandBack.line(name, acted));
+            if (Triggers.locked(svc)) {
+                r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text",
+                        "The phone is locked now: tell the user to unlock it, then call read_screen."));
+                return r;
+            }
+            if (!ToolSwitch.onForCaller(svc, "read_screen")) return r;
+            svc.onToolActivity("read_screen", false);
+            WENT.set(true);
+            try {
+                HandBack.begin();
+                Thread.sleep(400); // the bar is gone from the screen, and the app has settled
+                String screen = readScreen();
+                HandBack.look();
+                svc.screenRead();
+                r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", screen));
+                return r;
+            } catch (HandBack.Taken t) { // taken again: wait again
+                HandBack.end();
+                String held = svc.awaitResume(name);
+                if (held != null) return text(held.startsWith("PAUSED") ? HandBack.waiting(name, acted) : held);
+            } finally {
+                HandBack.end();
+            }
+        }
+    }
+
+    /** The call itself, once it may go. */
+    private JSONObject go(String name, JSONObject a) throws Exception {
         svc.onToolActivity(name, background());
         WENT.set(true);
         String step = activity(name, a);
@@ -849,6 +926,17 @@ final class Tools {
                 if (options.size() < 2 || options.size() > 4) { // the card has room for four: none is dropped quietly
                     return text("Give 2 to 4 options (you gave " + options.size() + "). The user can always type their "
                             + "own answer.");
+                }
+                String fallback = a.optString("if_no_answer", "").trim();
+                if (!fallback.isEmpty()) {
+                    boolean handsOn = a.optJSONArray("highlight") != null || a.optJSONArray("browser_highlight") != null;
+                    String no = AskRules.refuse(a.getString("question"), options, fallback, handsOn);
+                    if (no != null) {
+                        MayaCards.takeNext(); // (no card is shown for this call)
+                        return text("Nothing was asked: " + no);
+                    }
+                    String said = svc.askWithFallback(a.getString("question"), options, fallback);
+                    return text(said.startsWith("NO ANSWER") ? said : DirectPhone.heard(svc, said, options));
                 }
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");
                 if (inBrowser != null && inBrowser.length() > 0) return text(askInBrowser(a.getString("question"), options, inBrowser));
@@ -1002,6 +1090,7 @@ final class Tools {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
+        if (HandBack.taken()) return "Not run. " + HandBack.waiting("phone_shell", false);
         svc.showActivity(svc.getString(R.string.activity_shell), null);
         String[] r;
         try {
@@ -1396,7 +1485,10 @@ final class Tools {
 
     private List<AccessibilityWindowInfo> windows() {
         int d = display();
-        if (d == Display.DEFAULT_DISPLAY) return svc.getWindows();
+        if (d == Display.DEFAULT_DISPLAY) {
+            HandBack.look();
+            return svc.getWindows();
+        }
         List<AccessibilityWindowInfo> l = svc.getWindowsOnAllDisplays().get(d);
         return l == null ? new ArrayList<>() : l;
     }
@@ -1825,7 +1917,9 @@ final class Tools {
             out.append(i + 1).append(". ").append(ToolSwitch.refusal(off)).append('\n');
             return false;
         }
+        HandBack.look(); // (the person took control since the last step: the rest isn't done, see handedBack)
         String held = svc.awaitResume(tool);
+        HandBack.look();
         // a routine finds each target afresh: the user having used the phone doesn't make its steps stale
         if (routine && held != null && held.startsWith("SCREEN CHANGED")) held = null;
         if (held == null) held = stoppedNow();
@@ -2594,6 +2688,7 @@ final class Tools {
                 used(n.getPackageName());
                 // Off-screen or stale: fall back to an accessibility click.
                 AccessibilityNodeInfo target = clickableAncestor(n, longPress);
+                HandBack.act();
                 boolean ok = target != null && target.performAction(longPress
                         ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
                 return ok ? "Clicked element via accessibility action." : "Element is not visible; scroll to it first.";
@@ -2931,6 +3026,7 @@ final class Tools {
                     + "with this field in highlight so they enter it themselves, then go on.";
         }
         REC_NODE.set(target);
+        HandBack.act();
         if (!target.isFocused()) target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         String value = text;
         CharSequence cur = target.isShowingHintText() ? null : target.getText();
@@ -2948,6 +3044,7 @@ final class Tools {
         } else {
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+            HandBack.act();
             boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
             if (!ok) throw new IllegalStateException(notTaken(str(target.getPackageName())));
             result = "Typed " + text.length() + " characters.";
@@ -2990,6 +3087,7 @@ final class Tools {
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
             Thread.sleep(150);
+            HandBack.act();
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
             if (sent) used(target.getPackageName());
             result += sent ? " Pressed enter." : " Enter action not supported here; tap the send button instead.";
@@ -3026,8 +3124,10 @@ final class Tools {
         Bundle sel = new Bundle();
         sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, append ? len : 0);
         sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len);
+        HandBack.act();
         target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
         cm.setPrimaryClip(ClipData.newPlainText("Maya", text));
+        HandBack.act();
         return target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
     }
 
@@ -3146,7 +3246,8 @@ final class Tools {
             final boolean[] ok = {false};
             GestureDescription g = new GestureDescription.Builder()
                     .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs)).build();
-            if (svc.paused()) return false; // the user took the phone since this call began
+            HandBack.act();
+            if (svc.paused()) return false; // a call came in since this one began
             svc.autoPauser().ownGesture(durationMs); // Maya's own touch: not the user taking the phone
             boolean dispatched = svc.dispatchGesture(g, new AccessibilityService.GestureResultCallback() {
                 @Override
@@ -3194,6 +3295,7 @@ final class Tools {
             default: throw new IllegalArgumentException("Unknown button " + button);
         }
         String before = "back".equals(button) ? beforeAction() : null;
+        HandBack.act();
         boolean ok = svc.performGlobalAction(action);
         try {
             Thread.sleep(500);
@@ -3331,6 +3433,7 @@ final class Tools {
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+        HandBack.act();
         svc.startActivity(launch);
         Thread.sleep(1500);
         return "Opened " + bestLabel + " (" + best + "). Call read_screen to see it." + MailFlow.openedHint(best);
@@ -3382,6 +3485,7 @@ final class Tools {
         boolean recent = System.currentTimeMillis() - installerOpenedAt < 10 * 60_000;
         unreadable &= recent;
         // on the user's real screen, where installers always open (Background.startOnUserScreen)
+        HandBack.look();
         for (AccessibilityWindowInfo w : svc.getWindows()) {
             AccessibilityNodeInfo r = w.getRoot();
             // an app window in front that can't be read: the installer was one (its update screen for Maya itself
@@ -3677,6 +3781,7 @@ final class Tools {
             return "Opened " + label + " on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+        HandBack.act();
         try {
             if (background()) Background.startOnUserScreen(svc, i);
             else svc.startActivity(i);
@@ -3711,6 +3816,7 @@ final class Tools {
         final AtomicReference<Bitmap> shot = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
         try {
+            HandBack.look();
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult r) {

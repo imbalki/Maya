@@ -235,8 +235,11 @@ final class PhoneTools {
     private boolean start(Intent i) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (i.resolveActivity(svc.getPackageManager()) == null) return false;
+        HandBack.act();
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
-        svc.runOnMain(() -> svc.startActivity(i));
+        svc.runOnMain(() -> {
+            if (!HandBack.taken()) svc.startActivity(i);
+        });
         return true;
     }
 
@@ -299,8 +302,11 @@ final class PhoneTools {
         if (!text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
         Intent chooser = Intent.createChooser(send, a.optString("title", null));
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        HandBack.act();
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
-        svc.runOnMain(() -> svc.startActivity(chooser));
+        svc.runOnMain(() -> {
+            if (!HandBack.taken()) svc.startActivity(chooser);
+        });
         return "The share sheet is open: the user picks the app. Nothing has been sent; if they asked you to send it "
                 + "somewhere, the approval rules still apply in that app.";
     }
@@ -340,6 +346,7 @@ final class PhoneTools {
 
     private NewNote.Start startNote(Intent i) throws InterruptedException {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        HandBack.act();
         CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
         return NewNote.start(svc::runOnMain, () -> svc.startActivity(i), 3000);
     }

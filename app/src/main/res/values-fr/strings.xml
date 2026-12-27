@@ -888,13 +888,9 @@
     <string name="service_pause_expired">En pause depuis 5 minutes : Maya a arrêté la tâche.</string>
     <!-- Toast after the user stops the task to use the phone. -->
     <string name="service_stopped_toast">Arrêté. Votre téléphone est de nouveau à vous.</string>
-    <!-- Note in the chat when the user pauses the agent. -->
-    <string name="service_paused_note">En pause : le téléphone est à vous jusqu\'à la reprise</string>
-    <string name="service_paused_toast">En pause. Utilisez votre téléphone, puis appuyez sur « En pause » à côté de la bulle pour reprendre.</string>
     <!-- Note in the chat when the user resumes the agent. -->
     <string name="service_resumed_note">Reprise</string>
-    <string name="service_autopaused_touch">En pause, car vous avez touché l’écran. Appuyez sur « En pause » à côté de la bulle pour reprendre.</string>
-    <string name="service_autopaused_call">En pause à cause d’un appel. Appuyez sur « En pause » à côté de la bulle pour reprendre.</string>
+    <string name="service_autopaused_call">En pause à cause d’un appel.</string>
 
     <!-- Voice input and output -->
     <!-- 🎙 = the mic button. -->

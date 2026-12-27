@@ -679,11 +679,8 @@
     <!-- Accessibility service: pause from the bubble's hold menu, Stop on the control indicator -->
     <string name="service_pause_expired">5 分間一時停止したままだったため、Maya はタスクを停止しました。</string>
     <string name="service_stopped_toast">停止しました。スマートフォンを自由に使えます。</string>
-    <string name="service_paused_note">一時停止中：再開するまでスマートフォンを自由に使えます</string>
-    <string name="service_paused_toast">一時停止しました。スマートフォンを使ったら、バブルの横の「一時停止中」をタップして再開してください。</string>
     <string name="service_resumed_note">再開しました</string>
-    <string name="service_autopaused_touch">画面に触れたため一時停止しました。バブルの横の「一時停止中」をタップすると再開します。</string>
-    <string name="service_autopaused_call">通話のため一時停止しました。バブルの横の「一時停止中」をタップすると再開します。</string>
+    <string name="service_autopaused_call">通話のため一時停止しました。</string>
 
     <!-- Voice input and output -->
     <string name="voice_mic_needed">Maya にはマイクが必要です。Maya アプリを開き、🎙 を一度タップして許可してください。</string>

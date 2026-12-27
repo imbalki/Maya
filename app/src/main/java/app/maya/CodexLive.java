@@ -150,7 +150,7 @@ final class CodexLive {
 
     /** Live voice's microphone is open now (the bubble shows its listening pose). */
     static boolean listening() {
-        return ses != null && phone && LiveTalk.listening();
+        return ses != null && (phone && LiveTalk.listening() || HandBackEars.open());
     }
 
     /** Live voice has its own speaker switch, separate from reading typed chats aloud; it starts on. */
@@ -185,7 +185,7 @@ final class CodexLive {
         if (screen != owner) return;
         focused = hasFocus;
         if (ses == null || endIfBlocked()) return;
-        hold(!LiveTurns.carriesOn(LiveTurns.inFront(visible, focused), byTask));
+        hold(!LiveTurns.carriesOn(LiveTurns.inFront(visible, focused), byTask || HandBack.taken()));
     }
 
     /** That screen isn't in front any more (main thread): the microphone closes at once. closing: it won't be back. */
@@ -193,7 +193,7 @@ final class CodexLive {
         if (screen != owner) return;
         visible = false;
         if (ses == null) return;
-        if (taskLeft()) useTaskOpen();
+        if (taskLeft() || HandBack.taken()) useTaskOpen(); // (the person has control: they go where they like)
         else hold(!LiveTurns.carriesOn(false, byTask));
         if (closing && !byTask) end(app.getString(R.string.maya_live_ended_left));
     }
@@ -204,7 +204,7 @@ final class CodexLive {
         screen = null;
         screenChat = null;
         visible = false;
-        if (ses != null && !byTask && !taskLeft()) end(app.getString(R.string.maya_live_ended_left));
+        if (ses != null && !byTask && !HandBack.taken() && !taskLeft()) end(app.getString(R.string.maya_live_ended_left));
     }
 
     /** A chat's tool is about to open another app on the phone's screen (any thread). */
@@ -240,7 +240,7 @@ final class CodexLive {
      * goes to Home or another app without a new open by Maya. A permission window or keyboard over that app stays.
      */
     private static boolean taskSwitchedAway() {
-        if (ses == null) return false;
+        if (ses == null || HandBack.taken()) return false;
         if (!visible && taskLeft()) useTaskOpen();
         if (!byTask) return false;
         MayaService svc = MayaService.get();
@@ -374,13 +374,34 @@ final class CodexLive {
         return false;
     }
 
+    /** The person took control (MayaService.pause, main thread): the talk stays on, only for the words that hand back. */
+    static void personTookControl() {
+        if (ses == null || endIfBlocked()) return;
+        markTaskPaused();
+    }
+
+    /** What the bar and the voice say while the task waits. */
+    static String pausedText(int paused) {
+        return app.getString(!HandBack.taken() ? paused : HandBackEars.can(app) ? R.string.handback_live : R.string.handback_title);
+    }
+
+    /** Something Maya itself asks out loud, when live voice's speaker is on. */
+    static void sayToPerson(String text) {
+        if (ses != null) tell(AGENT + text);
+    }
+
+    /** The voice is audible, or the person is in the middle of saying something. */
+    static boolean midTurn() {
+        return ses != null && (phone ? LiveTalk.speaking() || LiveTalk.hears() : audible || heard.length() > 0 && !sent);
+    }
+
     private static void markTaskPaused() {
         if (ses == null || taskPaused) return;
         taskPaused = true;
         log("task paused: live voice stays on");
         heard.setLength(0);
         if (app != null) {
-            String msg = app.getString(R.string.maya_live_task_paused);
+            String msg = pausedText(R.string.maya_live_task_paused);
             if (phone) {
                 LiveTalk.pauseForTask(); // close the microphone; half-heard words are dropped
                 LiveTalk.say(msg);
@@ -395,6 +416,8 @@ final class CodexLive {
     private static void clearTaskPaused() {
         if (!taskPaused) return;
         taskPaused = false;
+        HandBackEars.stop();
+        byTaskPkg = byTaskPrev = null; // (the person may have gone to another app: that one is the task's now)
         log("task resumed: live voice goes on");
         status();
     }
@@ -586,6 +609,7 @@ final class CodexLive {
         opensChat = null;
         opensAt = 0;
         main.removeCallbacks(watchdog);
+        HandBackEars.stop();
         stopCapture();
         try {
             LiveTalk.stop();
@@ -687,6 +711,8 @@ final class CodexLive {
             }
             if (phone) LiveTalk.tick(app, ses, awaiting);
             if (ses == null) return; // (it couldn't go on)
+            // (ChatGPT's voice begins a moment after it was told something)
+            HandBackEars.tick(app, phone ? LiveTalk.speaking() : audible || now - toldAt < 2_500);
             main.postDelayed(this, 250);
         }
     };
@@ -750,8 +776,8 @@ final class CodexLive {
                 : ses.running ? R.string.live_status_working
                 : awaiting ? R.string.live_status_thinking
                 : R.string.live_status_listening;
-        String t = app.getString(taskPaused ? R.string.maya_live_task_paused_status
-                : held ? R.string.maya_live_waits : s);
+        String t = taskPaused ? pausedText(R.string.maya_live_task_paused_status)
+                : app.getString(held ? R.string.maya_live_waits : s);
         if (!t.equals(statusText)) log("status: " + t);
         statusText = t;
         for (Ui u : new ArrayList<>(uis)) u.onStatus(t);
@@ -796,6 +822,8 @@ final class CodexLive {
         status();
     }
 
+    private static long toldAt;
+
     private static void tell(String text) {
         lastActivity = SystemClock.elapsedRealtime();
         if (phone) {
@@ -811,6 +839,7 @@ final class CodexLive {
             return;
         }
         log("to voice");
+        toldAt = lastActivity;
         final String t = thread;
         new Thread(() -> {
             try {
@@ -964,7 +993,7 @@ final class CodexLive {
     static void tapped() {
         if (ses == null) return;
         if (taskPaused) {
-            resumedByTap();
+            if (!HandBack.taken()) resumedByTap(); // (control is handed back only with Done, Yes or the words)
             return;
         }
         if (!phone || held) return;
@@ -977,6 +1006,14 @@ final class CodexLive {
         String words = clean(heard);
         if (s == null || held || sent || words.isEmpty() || !LiveTurns.sendsWordsWhilePaused(taskPaused)) return;
         if (endIfBlocked()) return;
+        if (phone && LiveTalk.answerable(app, s)) { // the agent's own question: the words are its answer
+            lastActivity = SystemClock.elapsedRealtime();
+            heard.setLength(0);
+            line("");
+            answerQuestion(s, words);
+            status();
+            return;
+        }
         if (phone && LiveTalk.card(app, s) != null) { // a card came up meanwhile: only a tap answers it
             log("a card waits: the words stay in the box");
             keepHeard();
@@ -1009,6 +1046,30 @@ final class CodexLive {
 
     // ------------------------------------------------- answering a card out loud
 
+    /** The answers of the question the agent asked with the ask tool, or null: every other card stays as it is. */
+    static List<String> questionOptions(Bubble b) {
+        return b.pendingAction() == MayaCards.Action.QUESTION ? b.pendingOptions() : null;
+    }
+
+    /** Spoken words while such a question waits: one of its answers, or else the person's own answer. */
+    private static void answerQuestion(Sessions.Session s, String words) {
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        String card = b == null || b.pendingChat() != s ? null : b.pendingCardId();
+        List<String> options = card == null ? null : questionOptions(b);
+        if (options == null || AskRules.noise(words)) return;
+        String pick = AskRules.spoken(options, words);
+        if (pick != null) {
+            log("voice picked a choice");
+            if (b.pickFromLive(card, pick) && !phone) tell(AGENT + "Got it: " + pick + ".");
+        } else if (b.pendingHandsOn()) { // a step to do on the screen first: other words don't end it
+            tell(AGENT + "Say one of the choices, or answer on the screen.");
+        } else {
+            log("voice answered in words");
+            if (b.changeFromLive(card, words) && !phone) tell(AGENT + "Got it.");
+        }
+    }
+
     /**
      * ChatGPT's voice only (with the phone's voice a card always takes a tap, see utterance).
      * The user said something while this chat's approval or question waits (main thread): a clear answer answers it,
@@ -1022,6 +1083,10 @@ final class CodexLive {
         if (b == null || b.pendingChat() != s) return false;
         String cardId = b.pendingCardId();
         if (cardId == null) return false;
+        if (questionOptions(b) != null) {
+            answerQuestion(s, words);
+            return true;
+        }
         List<String> options = b.pendingOptions();
         final MayaCards.Action kind = b.pendingAction();
         VoiceAnswers.Result r = VoiceAnswers.decide(kind, options, words);

@@ -684,11 +684,8 @@
     <!-- Accessibility service: pause from the bubble's hold menu, Stop on the control indicator -->
     <string name="service_pause_expired">5 मिनट तक पॉज़ रहने की वजह से Maya ने टास्क रोक दिया.</string>
     <string name="service_stopped_toast">रोक दिया गया. आपका फ़ोन अब फिर से आपके हाथ में है.</string>
-    <string name="service_paused_note">पॉज़ किया गया: जब तक आप फिर से शुरू नहीं करते, फ़ोन आपके हाथ में है</string>
-    <string name="service_paused_toast">पॉज़ किया गया. अपना फ़ोन इस्तेमाल करें, फिर दोबारा शुरू करने के लिए बबल के पास “पॉज़ है” पर टैप करें.</string>
     <string name="service_resumed_note">फिर से शुरू किया गया</string>
-    <string name="service_autopaused_touch">पॉज़ किया गया, क्योंकि आपने स्क्रीन छुई. फिर शुरू करने के लिए बबल के पास “पॉज़ है” पर टैप करें.</string>
-    <string name="service_autopaused_call">कॉल की वजह से पॉज़ किया गया. फिर शुरू करने के लिए बबल के पास “पॉज़ है” पर टैप करें.</string>
+    <string name="service_autopaused_call">कॉल की वजह से पॉज़ किया गया.</string>
 
     <!-- Voice input and output -->
     <string name="voice_mic_needed">Maya को माइक्रोफ़ोन की ज़रूरत है. अनुमति देने के लिए Maya ऐप खोलें और एक बार 🎙 पर टैप करें.</string>

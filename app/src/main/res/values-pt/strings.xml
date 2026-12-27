@@ -887,13 +887,9 @@
     <string name="service_pause_expired">Ficou pausado por 5 minutos, então o Maya parou a tarefa.</string>
     <!-- Toast after the user stops the task to use the phone. -->
     <string name="service_stopped_toast">Interrompido. O telefone é seu de novo.</string>
-    <!-- Note in the chat when the user pauses the agent. -->
-    <string name="service_paused_note">Pausado: o telefone é seu até você retomar</string>
-    <string name="service_paused_toast">Pausado. Use o telefone e depois toque em “Pausado” ao lado do balão para retomar.</string>
     <!-- Note in the chat when the user resumes the agent. -->
     <string name="service_resumed_note">Retomado</string>
-    <string name="service_autopaused_touch">Pausado porque você tocou na tela. Toque em “Pausado” ao lado do balão para retomar.</string>
-    <string name="service_autopaused_call">Pausado por causa de uma chamada. Toque em “Pausado” ao lado do balão para retomar.</string>
+    <string name="service_autopaused_call">Pausado por causa de uma chamada.</string>
 
     <!-- Voice input and output -->
     <!-- 🎙 = the mic button. -->

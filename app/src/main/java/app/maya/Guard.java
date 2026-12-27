@@ -252,6 +252,11 @@ final class Guard {
         return says(text, PAY) ? Must.PAY : says(text, DELETE) ? Must.DELETE : says(text, SEND) ? Must.SEND : null;
     }
 
+    /** Does the text name anything a button of that name would ask about? (For AskRules.) */
+    static boolean risky(String text) {
+        return says(text, RISKY);
+    }
+
     private static final Pattern SLIDER = Pattern.compile("(?iu)^[^\\p{L}]*(?:slide|swipe) to ");
 
     /** A "Slide to pay" control: a swipe over it does what a tap on a button does. */
@@ -631,6 +636,11 @@ final class Guard {
     private static String who() {
         String k = McpServer.CALLER_KEY.get();
         return k != null ? k : McpServer.CALLER_CHAT.get();
+    }
+
+    /** The person took the phone, or gave it back: an OK from before isn't for the screen there is now. */
+    static synchronized void screenTaken() {
+        approvedAt = 0;
     }
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */

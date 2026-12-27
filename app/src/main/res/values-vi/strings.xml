@@ -931,13 +931,9 @@
     <string name="service_pause_expired">Đã tạm dừng 5 phút, nên Maya đã dừng việc.</string>
     <!-- Toast after the user stops the task to use the phone. -->
     <string name="service_stopped_toast">Đã dừng. Điện thoại lại là của bạn.</string>
-    <!-- Note in the chat when the user pauses the agent. -->
-    <string name="service_paused_note">Đã tạm dừng: bạn dùng điện thoại cho đến khi tiếp tục</string>
-    <string name="service_paused_toast">Đã tạm dừng. Hãy dùng điện thoại, rồi nhấn Đã tạm dừng cạnh bong bóng để tiếp tục.</string>
     <!-- Note in the chat when the user resumes the agent. -->
     <string name="service_resumed_note">Đã tiếp tục</string>
-    <string name="service_autopaused_touch">Đã tạm dừng vì bạn chạm vào màn hình. Nhấn Đã tạm dừng cạnh bong bóng để tiếp tục.</string>
-    <string name="service_autopaused_call">Đã tạm dừng vì có cuộc gọi. Nhấn Đã tạm dừng cạnh bong bóng để tiếp tục.</string>
+    <string name="service_autopaused_call">Đã tạm dừng vì có cuộc gọi.</string>
 
     <!-- Voice input and output -->
     <!-- 🎙 = the mic button. -->

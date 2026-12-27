@@ -473,6 +473,8 @@ final class WebPlaces {
         synchronized (shotLock) {
             String pkg = svc.foregroundPkg();
             if (pkg == null || hiddenWhy(svc, "phone") != null) return null;
+            final long takeovers = HandBack.takeovers(); // the person has control: nothing of the screen is taken
+            if (HandBack.taken()) return null;
             if (!pkg.equals(lastPackage)) lastShot = null;
             long now = android.os.SystemClock.elapsedRealtime();
             if (lastShot != null && now - shotAt < 1200 && lastWidth == width) return lastShot;
@@ -500,6 +502,7 @@ final class WebPlaces {
             });
             done.await(5, TimeUnit.SECONDS);
             Bitmap full = shot.get();
+            if (HandBack.takeovers() != takeovers) return null;
             // (too soon after another one: the one before, if it's from just now; never an old one as if it were now)
             if (full == null) return lastShot != null && android.os.SystemClock.elapsedRealtime() - shotAt < 4000 ? lastShot : null;
             float scale = Math.min(1f, (float) width / full.getWidth());

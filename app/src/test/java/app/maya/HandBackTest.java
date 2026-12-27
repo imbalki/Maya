@@ -1,0 +1,153 @@
+package app.maya;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import org.junit.After;
+import org.junit.Test;
+
+/** Taking control and handing back: the words, the one question after a quiet spell, and the stop of calls under way. */
+public class HandBackTest {
+    @After
+    public void reset() {
+        HandBack.end();
+        HandBack.set(false);
+    }
+
+    @Test
+    public void wordsThatHandBack() {
+        for (String w : new String[]{"done", "Done.", "I'm done", "I am done", "okay I'm done", "continue", "Maya, continue please",
+                "done, you can continue", "Done, Maya continue", "go on", "carry on", "I have finished", "go ahead", "हो गया", "தொடரவும்"}) {
+            assertEquals(w, HandBackWords.Said.CONTINUE, HandBackWords.said(w, false));
+            assertEquals(w, HandBackWords.Said.CONTINUE, HandBackWords.said(w, true));
+        }
+    }
+
+    @Test
+    public void wordsThatDoNot() {
+        for (String w : new String[]{"I'm not done", "don't continue", "do not continue", "not done", "I'm not done yet", "never continue",
+                "when I'm done", "I'm almost done", "is it done", "are you done", "done with work for today", "continue the story", "don't stop",
+                "should I continue", "I will continue later", "Can I continue?", "Have you finished? Can I continue?", "", null}) {
+            assertEquals(w, HandBackWords.Said.NONE, HandBackWords.said(w, false));
+            assertFalse(w, HandBackWords.said(w, true) == HandBackWords.Said.CONTINUE);
+        }
+    }
+
+    @Test
+    public void yesAndNoOnlyAnswerTheQuestion() {
+        for (String w : new String[]{"yes", "yeah", "ok", "sure"}) {
+            assertEquals(w, HandBackWords.Said.NONE, HandBackWords.said(w, false));
+            assertEquals(w, HandBackWords.Said.CONTINUE, HandBackWords.said(w, true));
+        }
+        for (String w : new String[]{"no", "not yet", "wait", "I'm not done", "no, don't continue"}) {
+            assertEquals(w, HandBackWords.Said.NONE, HandBackWords.said(w, false));
+            assertEquals(w, HandBackWords.Said.NOT_YET, HandBackWords.said(w, true));
+        }
+    }
+
+    @Test
+    public void stopAlwaysStops() {
+        for (String w : new String[]{"stop", "Stop!", "Maya stop", "please stop it", "cancel"}) {
+            assertEquals(w, HandBackWords.Said.STOP, HandBackWords.said(w, false));
+            assertEquals(w, HandBackWords.Said.STOP, HandBackWords.said(w, true));
+        }
+    }
+
+    @Test
+    public void asksOnceAfterAQuietSpell() {
+        HandBackQuiet q = new HandBackQuiet();
+        q.taken(1_000);
+        assertFalse(q.askNow(8_999, 0, false));
+        assertFalse("a touch starts it again", q.askNow(9_000, 5_000, false));
+        assertTrue(q.askNow(13_000, 5_000, false));
+        assertFalse("only once", q.askNow(60_000, 5_000, false));
+        q.taken(70_000);
+        assertTrue("once more for the next takeover", q.askNow(78_000, 5_000, false));
+    }
+
+    @Test
+    public void neverAsksDuringACall() {
+        HandBackQuiet q = new HandBackQuiet();
+        q.taken(0);
+        assertFalse(q.askNow(20_000, 0, true));
+        assertFalse("the quiet spell starts after the call", q.askNow(27_999, 0, false));
+        assertTrue(q.askNow(28_000, 0, false));
+    }
+
+    @Test
+    public void aCallUnderWayStopsAtItsNextLookOrTouch() {
+        HandBack.begin();
+        HandBack.look();
+        HandBack.act();
+        assertTrue(HandBack.acted());
+        HandBack.set(true);
+        taken(HandBack::look);
+        taken(HandBack::act);
+        HandBack.set(false);
+        taken(HandBack::act); // handed back meanwhile: what it knew is still from before
+        HandBack.end();
+        HandBack.look(); // no call on the real screen
+        HandBack.begin();
+        assertFalse(HandBack.acted());
+        HandBack.act();
+    }
+
+    @Test
+    public void noCallBeginsWhileThePersonHasControl() {
+        HandBack.set(true);
+        taken(HandBack::begin);
+    }
+
+    private static void taken(Runnable r) {
+        try {
+            r.run();
+        } catch (HandBack.Taken t) {
+            return;
+        }
+        fail("went on");
+    }
+
+    @Test
+    public void theAnswerSaysToKeepTheChanges() {
+        String s = HandBack.line("tap", false);
+        assertTrue(s.contains("Keep what they changed, do not undo it, and carry on from this screen"));
+        assertTrue(s.contains("\"tap\" was not done"));
+        assertTrue(s.contains("not an approval"));
+        assertTrue(HandBack.line("do_steps", true).contains("check on this screen before"));
+        assertFalse(HandBack.waiting("tap", true).contains("Nothing was done"));
+    }
+
+    @Test
+    public void everyWayToActOrLookIsGated() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java").replace("\r", "");
+        String[] lines = tools.split("\n");
+        int found = 0;
+        for (int i = 0; i < lines.length; i++) {
+            String l = lines[i];
+            if (!l.contains(".performAction(") && !l.contains("svc.dispatchGesture(") && !l.contains("svc.performGlobalAction(")
+                    && !l.contains("svc.startActivity(launch)") && !l.contains("svc.startActivity(i)") && !l.contains("svc.takeScreenshot(")
+                    && !l.contains("svc.getWindows()")) continue;
+            found++;
+            boolean gated = false;
+            for (int k = Math.max(0, i - 4); k <= i; k++) gated |= lines[k].contains("HandBack.");
+            assertTrue("line " + (i + 1) + ": " + l.trim(), gated);
+        }
+        assertTrue("found them", found >= 11);
+        assertFalse("nothing may swallow the stop", tools.contains("catch (Throwable") || tools.contains("catch (Error"));
+        for (String f : new String[]{"PhoneTools", "GalleryAttach"})
+            assertTrue(f, TestFiles.read("src/main/java/app/maya/" + f + ".java").contains("HandBack.act()"));
+        for (String f : new String[]{"StepLog", "WebPlaces"})
+            assertTrue(f, TestFiles.read("src/main/java/app/maya/" + f + ".java").contains("HandBack.taken"));
+    }
+
+    @Test
+    public void onlyThePersonHandsBack() throws Exception {
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java").replace("\r", "");
+        String expired = svc.substring(svc.indexOf("Runnable pauseExpired"), svc.indexOf("private Tools tools;"));
+        assertFalse(expired.contains("resume()"));
+        String bar = TestFiles.read("src/main/java/app/maya/HandBackBar.java");
+        assertEquals("Done, Yes and the words only", 1, bar.split("svc\\.resume\\(\\)", -1).length - 1);
+    }
+}

@@ -881,13 +881,9 @@
     <string name="service_pause_expired">Dijeda selama 5 menit, jadi Maya menghentikan tugas.</string>
     <!-- Toast after the user stops the task to use the phone. -->
     <string name="service_stopped_toast">Dihentikan. Sekarang ponsel kembali ke tangan Anda.</string>
-    <!-- Note in the chat when the user pauses the agent. -->
-    <string name="service_paused_note">Dijeda: ponsel bisa Anda pakai sampai tugas dilanjutkan</string>
-    <string name="service_paused_toast">Dijeda. Gunakan ponsel Anda, lalu ketuk “Dijeda” di samping balon untuk melanjutkan.</string>
     <!-- Note in the chat when the user resumes the agent. -->
     <string name="service_resumed_note">Dilanjutkan</string>
-    <string name="service_autopaused_touch">Dijeda karena Anda menyentuh layar. Ketuk “Dijeda” di samping balon untuk melanjutkan.</string>
-    <string name="service_autopaused_call">Dijeda karena ada panggilan. Ketuk “Dijeda” di samping balon untuk melanjutkan.</string>
+    <string name="service_autopaused_call">Dijeda karena ada panggilan.</string>
 
     <!-- Voice input and output -->
     <!-- 🎙 = the mic button. -->

@@ -687,11 +687,8 @@
     <!-- Accessibility service: pause from the bubble's hold menu, Stop on the control indicator -->
     <string name="service_pause_expired">Na 5 minuten pauze heeft Maya de taak gestopt.</string>
     <string name="service_stopped_toast">Gestopt. Je telefoon is weer van jou.</string>
-    <string name="service_paused_note">Gepauzeerd: de telefoon is van jou tot je hervat</string>
-    <string name="service_paused_toast">Gepauzeerd. Gebruik je telefoon en tik daarna op ‘Gepauzeerd’ naast de bubbel om te hervatten.</string>
     <string name="service_resumed_note">Hervat</string>
-    <string name="service_autopaused_touch">Gepauzeerd omdat je het scherm aanraakte. Tik op ‘Gepauzeerd’ naast de bubbel om te hervatten.</string>
-    <string name="service_autopaused_call">Gepauzeerd vanwege een oproep. Tik op ‘Gepauzeerd’ naast de bubbel om te hervatten.</string>
+    <string name="service_autopaused_call">Gepauzeerd vanwege een oproep.</string>
 
     <!-- Voice input and output -->
     <string name="voice_mic_needed">Maya heeft de microfoon nodig. Open de Maya-app en tik één keer op 🎙 om toegang te geven.</string>

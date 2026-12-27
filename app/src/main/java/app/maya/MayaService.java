@@ -46,6 +46,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     private int waiters;
     private final Object pauseLock = new Object();
     private static final long PAUSE_MAX_MS = 5 * 60_000, PAUSE_WAIT_MS = 45_000;
+    /** While the person has control a phone tool waits longer (agents give one 10 minutes): each answer costs a turn. */
+    private static final long TAKEN_WAIT_MS = 8 * 60_000;
     private final Runnable pauseExpired = () -> {
         if (!paused) return;
         // nothing waited for it and no chat is running (a session outside Maya that had finished): just end it
@@ -63,6 +65,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     }
     private McpServer server;
     private AutoPause autoPause;
+    private HandBackBar handBackBar;
+    /** The chats and outside sessions whose next phone action gets the screen as the person left it (see Tools). */
+    private final java.util.Set<String> owed = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private final KeepAwake keepAwake = new KeepAwake(this);
     private final WorkNotice workNotice = new WorkNotice(this);
 
@@ -118,6 +123,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }, "providers").start();
         tools = new Tools(this);
         autoPause = new AutoPause(this);
+        handBackBar = new HandBackBar(this);
+        HandBack.set(false);
         marks = new Marks(this);
         bubble = new Bubble(this);
         control = new ControlIndicator(this);
@@ -232,6 +239,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (now - lockCheckedAt < 400) return;
         lockCheckedAt = now;
         bubble.setLocked(!screenOn(this) || getSystemService(KeyguardManager.class).isKeyguardLocked());
+        handBackBar.visible();
     }
 
     private final BroadcastReceiver cardReceiver = new BroadcastReceiver() {
@@ -276,7 +284,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 app = w;
             }
         }
-        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) bubble.onKeyboardTop(top, bottom);
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            bubble.onKeyboardTop(top, bottom);
+            handBackBar.onKeyboardTop(top);
+        }
         // Opening Home or Recents folds the panel. Decided by the app actually in front changing: the home
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
         android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();
@@ -527,7 +538,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         WarmUp.end(this);
         main.removeCallbacks(updateCheck);
         if (server != null) server.stop();
-        if (autoPause != null) autoPause.stop();
+        if (handBackBar != null) handBackBar.hide();
+        HandBack.set(false);
+        if (autoPause != null) {
+            autoPause.countTouches(false);
+            autoPause.stop();
+        }
         keepAwake.remove();
         ChatHub.get(this).removeListener(workNotice);
         workNotice.remove();
@@ -560,6 +576,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     void applyTheme() {
         main.post(() -> {
             if (bubble != null) bubble.applyTheme();
+            if (handBackBar != null) handBackBar.rebuild();
         });
     }
 
@@ -569,6 +586,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (Theme.load(this)) applyTheme();
+        if (handBackBar != null) handBackBar.rebuild(); // (another text size or shape of the screen too)
         if (newConfig.orientation != orientation) {
             orientation = newConfig.orientation;
             main.post(() -> {
@@ -746,6 +764,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return autoPause;
     }
 
+    HandBackBar handBackBar() {
+        return handBackBar;
+    }
+
     /** The point_out tool's marks (main thread). */
     Marks marks() {
         return marks;
@@ -763,6 +785,22 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (types == info.eventTypes) return;
         info.eventTypes = types;
         setServiceInfo(info);
+    }
+
+    private static String callerKey() {
+        String k = McpServer.CALLER_KEY.get();
+        return k != null ? k : McpServer.CALLER_CHAT.get();
+    }
+
+    /** The person handed the phone back since this caller last saw the screen; true once (tool thread). */
+    boolean takeOwed() {
+        String k = callerKey();
+        return k != null && owed.remove(k);
+    }
+
+    /** The agent has just been given the screen as it is now. */
+    void screenRead() {
+        rereadNeeded = false;
     }
 
     /** The user did something on the screen the agent asked for: the agent re-reads it before acting. */
@@ -946,13 +984,21 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         workNotice.update();
     }
 
-    /** Pause (main thread): the agent's next phone action waits until resume, so the user can use the phone. */
+    /**
+     * The person takes control of the phone (main thread): a touch, "Take control" or Pause. The agent's next phone
+     * action waits, nothing reads the screen, and HandBackBar is up until they hand it back.
+     */
     void pause() {
-        pause(R.string.service_paused_note, R.string.service_paused_toast);
+        pause(R.string.handback_title, 0, true);
+    }
+
+    /** "Take control" on the notification or the bubble's menu (main thread): the same as touching the screen. */
+    void takeControl() {
+        if (controlActive() || ChatHub.get(this).runningCount() > 0) pause();
     }
 
     /**
-     * The user took the phone while an agent operated it (AutoPause: a touch, a call; main thread): pause, saying why.
+     * A call came in while an agent operated the phone (AutoPause; main thread): pause, saying why.
      * Only while a task is under way: a Maya chat running, or another session that just acted. True if it paused.
      */
     boolean autoPause(int why) {
@@ -961,7 +1007,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             return false;
         }
         if (ChatHub.get(this).runningCount() == 0 && !control.recent(10_000)) return false;
-        pause(why, why);
+        pause(why, why, false);
         return true;
     }
 
@@ -978,7 +1024,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         // only when an agent works in this very tab: signing in from Settings mustn't hold up another chat
         Sessions.Session ses = Browser.USER.equals(key) ? null : ChatHub.get(this).sessions.find(key);
         if (!Browser.agentBusy(key) || (ses != null && !ses.running)) return;
-        pause(R.string.browser_paused_note, R.string.browser_paused_toast);
+        pause(R.string.browser_paused_note, R.string.browser_paused_toast, false);
         pausedForBrowser = true;
     }
 
@@ -986,22 +1032,54 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return paused && pausedForBrowser;
     }
 
-    private void pause(int note, int toast) {
+    private void pause(int note, int toast, boolean person) {
         if (paused) return;
-        CodexLive.end(getString(R.string.live_ended_paused)); // the user takes the phone: the live call ends
+        if (person) {
+            HandBack.set(true); // first: a call under way stops at its next look or touch
+            Guard.screenTaken();
+        } else {
+            CodexLive.end(getString(R.string.live_ended_paused));
+        }
         paused = true;
         pauseToken++;
         pausedForBrowser = false;
         heldInPause = false;
+        taskSeen = false;
         control.end();
         keepAwake.update();
-        main.postDelayed(pauseExpired, PAUSE_MAX_MS);
+        if (!person) main.postDelayed(pauseExpired, PAUSE_MAX_MS);
         ChatHub hub = ChatHub.get(this);
         Sessions.Session ses = hub.latestRunning();
         if (ses != null) hub.note(ses, Bubble.Kind.STEP, getString(note));
+        if (person) {
+            autoPause.countTouches(true);
+            handBackBar.show();
+            CodexLive.personTookControl(); // the talk goes on, listening only for the words that hand back
+        }
         if (bubble != null) bubble.onPauseChanged();
         workNotice.update();
-        android.widget.Toast.makeText(this, toast, android.widget.Toast.LENGTH_SHORT).show();
+        if (!person) android.widget.Toast.makeText(this, toast, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** A moment of the person's control passed (HandBackBar, main thread): the task may have ended meanwhile. */
+    void takenCheck() {
+        if (ChatHub.get(this).runningCount() > 0) taskSeen = true;
+        else if (taskSeen) onRunsEnded();
+    }
+
+    /** A chat was at work in this pause: once none is, the pause has nothing left to hold. */
+    private boolean taskSeen;
+
+    /** The person left it for a long time: the waiting task stops. It never goes on by itself. */
+    void takenTooLong() {
+        // (a session outside Maya can't be stopped for good from here: it just keeps waiting)
+        if (Background.outsideOnRealScreenWithin(2 * HandBackQuiet.GIVE_UP_MS)) return;
+        if (!heldInPause && ChatHub.get(this).runningCount() == 0) {
+            endPause();
+            return;
+        }
+        takeBackControl();
+        android.widget.Toast.makeText(this, R.string.handback_expired, android.widget.Toast.LENGTH_LONG).show();
     }
 
     /**
@@ -1020,7 +1098,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (getPackageName().equals(front) || AutoPause.onPermission(at, front) || onlyRuleRuns()) return;
         // every agent at work has a hidden screen of its own (background mode): the user's touches aren't in its way
         if (!anyOnRealScreen()) return;
-        autoPause(R.string.service_autopaused_touch);
+        if (ChatHub.get(this).runningCount() == 0 && !control.recent(10_000)) return;
+        pause();
     }
 
     /** Is an agent working on the user's real screen: a chat without background mode, or a session from outside? */
@@ -1059,14 +1138,26 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         synchronized (pauseLock) {
             if (waiters > 0) return;
         }
+        // (an outside session may be thinking between two taps: it doesn't get the phone back by itself)
+        if (HandBack.taken() && Background.outsideOnRealScreenWithin(10 * 60_000)) return;
+        boolean person = HandBack.taken();
         endPause();
+        if (person) CodexLive.resumedByTap(); // (nothing is left to hand back: the talk listens again)
+        owed.removeIf(k -> !Background.outside(k));
     }
 
     /** Resume (main thread): waiting phone actions go on, after the agent re-reads the screen. */
     void resume() {
         if (!paused) return;
-        if (!pausedForBrowser) rereadNeeded = true; // the phone wasn't touched when the pause was the browser's
+        boolean person = HandBack.taken();
+        if (person) { // each agent at work gets the screen as it is now with its next phone action (Tools.handedBack)
+            for (Sessions.Session s : ChatHub.get(this).sessions.all) {
+                if (s.running && !Background.on(this, s.id)) owed.add(s.id);
+            }
+            owed.addAll(Background.outsideOnRealScreen());
+        } else if (!pausedForBrowser) rereadNeeded = true; // the phone wasn't touched when the pause was the browser's
         endPause();
+        if (person) CodexLive.resumedByTap();
         ChatHub hub = ChatHub.get(this);
         Sessions.Session ses = hub.latestRunning();
         if (ses != null) hub.note(ses, Bubble.Kind.STEP, getString(R.string.service_resumed_note));
@@ -1097,6 +1188,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (!paused) return;
         main.removeCallbacks(shadeResume); // (a Resume tap was for this pause: not for the next one)
         HiddenNotice.pauseEnded(this); // the hidden bubble's notice loses its Resume
+        if (HandBack.taken()) {
+            handBackBar.hide();
+            autoPause.countTouches(false);
+            Guard.screenTaken(); // an OK given meanwhile was for a screen that has changed since
+            HandBack.set(false);
+        }
         paused = false;
         heldInPause = false;
         main.removeCallbacks(pauseExpired);
@@ -1123,17 +1220,28 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * tools (phone false) have their own check for that (see Browser.takeTouched).
      */
     String awaitResume(String tool, boolean phone) throws InterruptedException {
-        long until = android.os.SystemClock.elapsedRealtime() + PAUSE_WAIT_MS;
+        final long start = android.os.SystemClock.elapsedRealtime();
         if (paused && (phone || pausedForBrowser)) heldInPause = true;
+        final java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
+        boolean person = HandBack.taken();
         synchronized (pauseLock) {
-            long left;
             waiters++;
-            try {
-                // the background browser doesn't use the screen: a pause for the phone doesn't hold it up
-                while (paused && (phone || pausedForBrowser) && (left = until - android.os.SystemClock.elapsedRealtime()) > 0) {
-                    pauseLock.wait(left);
+        }
+        try {
+            // the background browser doesn't use the screen: a pause for the phone doesn't hold it up
+            while (paused && (phone || pausedForBrowser)) {
+                person |= HandBack.taken();
+                long left = start + (person ? TAKEN_WAIT_MS : PAUSE_WAIT_MS) - android.os.SystemClock.elapsedRealtime();
+                if (left <= 0) break;
+                synchronized (pauseLock) {
+                    if (paused) pauseLock.wait(Math.min(left, 1000));
                 }
-            } finally {
+                if (person && gone != null && gone.getAsBoolean()) {
+                    return HandBack.waiting(tool, false); // nobody waits for this call any more: it does nothing
+                }
+            }
+        } finally {
+            synchronized (pauseLock) {
                 waiters--;
             }
         }
@@ -1141,13 +1249,14 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             return "PAUSED: the user is using the background browser in the live view. Nothing was done. Don't use other "
                     + "tools; call " + tool + " again to keep waiting until they tap Continue.";
         }
+        if (paused && phone && HandBack.taken()) return HandBack.waiting(tool, false);
         if (paused && phone) {
             return "PAUSED: the user paused you to use the phone themselves. Nothing was done. Don't use other phone "
                     + "tools; call " + tool + " again to keep waiting until they resume.";
         }
         String revoked = controlRevoked();
         if (revoked != null) return revoked;
-        if (rereadNeeded && phone) {
+        if (rereadNeeded && phone && !person && !owed.contains(callerKey())) { // (those get the new screen itself)
             if ("read_screen".equals(tool) || "screenshot".equals(tool)) rereadNeeded = false;
             // only what acts on the screen by what was read there: a phone command, the notifications, the clipboard
             // or opening an app don't depend on it, and go ahead (the flag stays for the next tap)
@@ -1447,9 +1556,47 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return askQuestionWithOrigin(question, options, handsOn, stepDone).text;
     }
 
+    private static final String UNANSWERED = "NO ANSWER: the user did not answer. Don't guess; stop and ask in your reply.";
+
+    /**
+     * A look-up question that goes on with one of its options when nobody answers (see AskRules, which refuses any
+     * other). The time stands still while the person uses the phone, or while the card isn't there to be answered.
+     */
+    String askWithFallback(final String question, final java.util.List<String> options, final String fallback)
+            throws InterruptedException {
+        final AskRules.Clock clock = new AskRules.Clock();
+        final java.util.concurrent.atomic.AtomicBoolean held = new java.util.concurrent.atomic.AtomicBoolean(true);
+        final java.util.concurrent.atomic.AtomicBoolean over = new java.util.concurrent.atomic.AtomicBoolean();
+        final AtomicReference<String> card = new AtomicReference<>();
+        main.post(() -> autoPause.questionWaits(true));
+        try {
+            QuestionAnswer a = askQuestionWithOrigin(question, options, false, () -> {
+                final long now = android.os.SystemClock.uptimeMillis();
+                if (clock.over(now, held.get() || HandBack.taken() || now - autoPause.lastTouch() < AskRules.TOUCHING_MS)) {
+                    over.set(true);
+                    return "";
+                }
+                main.post(() -> held.set(Triggers.locked(this) || !bubble.cardOpen(card.get()) || CodexLive.midTurn()));
+                return null;
+            }, card);
+            if (!over.get() || !UNANSWERED.equals(a.text)) return a.text; // (answered, or closed, at the last moment)
+            return "NO ANSWER in " + AskRules.NO_ANSWER_MS / 1000 + " seconds: go on with \u201c" + fallback + "\u201d and tell the "
+                    + "user that you chose it. This is not an approval of anything.";
+        } finally {
+            main.post(() -> autoPause.questionWaits(false));
+        }
+    }
+
     /** Same as {@link #askQuestion}, preserving how the user answered (tapped, spoken, notification, typed, etc.). */
     QuestionAnswer askQuestionWithOrigin(final String question, final java.util.List<String> options, boolean handsOn,
                                          java.util.function.Supplier<String> stepDone) throws InterruptedException {
+        return askQuestionWithOrigin(question, options, handsOn, stepDone, null);
+    }
+
+    /** card (may be null) gets the card's identity before it shows. */
+    private QuestionAnswer askQuestionWithOrigin(final String question, final java.util.List<String> options, boolean handsOn,
+                                                 java.util.function.Supplier<String> stepDone, AtomicReference<String> card)
+            throws InterruptedException {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Boolean> picked = new AtomicReference<>();
         final AtomicReference<String> answer = new AtomicReference<>();
@@ -1472,6 +1619,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final String cardId = CardAnswer.newCardId();
         final MayaCards.Action action = MayaCards.takeNext();
         final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
+        if (card != null) card.set(cardId);
         main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action, unless));
         Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options, from, action);
         cardsOpen(chat, 1);
@@ -1483,7 +1631,15 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
         boolean usedScreen = handsOn || cardTouches != touches;
         if (usedScreen) rereadNeeded = true;
-        if (!answered) {
+        if (!answered && card != null) { // the card goes first: an answer that came just before still counts
+            final CountDownLatch closed = new CountDownLatch(1);
+            main.post(() -> {
+                bubble.cancelConfirm(cb);
+                closed.countDown();
+            });
+            closed.await(3, TimeUnit.SECONDS);
+            if (done.getCount() > 0) return new QuestionAnswer(UNANSWERED, CardAnswer.Origin.UNKNOWN);
+        } else if (!answered) {
             main.post(() -> bubble.cancelConfirm(cb));
             String step = stepDone == null ? null : stepDone.get();
             if (step != null) {

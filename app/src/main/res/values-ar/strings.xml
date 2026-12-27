@@ -712,11 +712,8 @@
     <!-- Accessibility service: pause from the bubble's hold menu, Stop on the control indicator -->
     <string name="service_pause_expired">استمر الإيقاف المؤقت 5 دقائق، لذا أوقف Maya المهمة.</string>
     <string name="service_stopped_toast">تم الإيقاف. أصبح هاتفك تحت تصرفك مجددًا.</string>
-    <string name="service_paused_note">متوقف مؤقتًا: الهاتف تحت تصرفك حتى تستأنف</string>
-    <string name="service_paused_toast">تم الإيقاف المؤقت. استخدم هاتفك، ثم اضغط على «متوقف مؤقتًا» بجانب الفقاعة للاستئناف.</string>
     <string name="service_resumed_note">تم الاستئناف</string>
-    <string name="service_autopaused_touch">توقف مؤقتًا لأنك لمست الشاشة. اضغط على «متوقف مؤقتًا» بجانب الفقاعة للاستئناف.</string>
-    <string name="service_autopaused_call">توقف مؤقتًا بسبب مكالمة. اضغط على «متوقف مؤقتًا» بجانب الفقاعة للاستئناف.</string>
+    <string name="service_autopaused_call">توقف مؤقتًا بسبب مكالمة.</string>
 
     <!-- Voice input and output -->
     <string name="voice_mic_needed">يحتاج Maya إلى الميكروفون. افتح تطبيق Maya وانقر على 🎙 مرة واحدة للسماح بذلك.</string>

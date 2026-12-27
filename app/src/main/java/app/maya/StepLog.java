@@ -308,6 +308,8 @@ final class StepLog {
                     new File(out + ".web").createNewFile();
                 return;
             }
+            final long takeovers = HandBack.takeovers(); // no picture of what the person does while they have control
+            if (HandBack.taken()) return;
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
             String pkg = Prefs.webScreens(svc) ? svc.foregroundPkg() : null;
             String before = eligible(svc, pkg) ? pkg : null;
@@ -317,7 +319,8 @@ final class StepLog {
                     try {
                         Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
                         r.getHardwareBuffer().close();
-                        if (hw != null) {
+                        if (hw != null && HandBack.takeovers() != takeovers) hw.recycle();
+                        else if (hw != null) {
                             float scale = Math.min(1f, (float) SHORT_SIDE / Math.min(hw.getWidth(), hw.getHeight()));
                             Bitmap full = hw.copy(Bitmap.Config.ARGB_8888, false);
                             hw.recycle();
