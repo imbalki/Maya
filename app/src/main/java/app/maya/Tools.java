@@ -4144,6 +4144,13 @@ final class Tools {
             }
             top.add(new String[]{pkg, label});
         }
+        if (top.isEmpty() && KnownApps.pkg(q) != null) { // "Samsung Notes", where the phone just says "Notes"
+            for (ResolveInfo ri : launchables()) {
+                if (!ri.activityInfo.packageName.equals(KnownApps.pkg(q))) continue;
+                top.add(new String[]{ri.activityInfo.packageName, String.valueOf(ri.loadLabel(pm))});
+                break;
+            }
+        }
         if (top.isEmpty()) return "No installed app matches '" + query + "'. Use list_apps to see names.";
         if (top.size() > 1) {
             // Don't guess between e.g. Amazon Shopping / Amazon Music / Amazon Alexa.
@@ -4772,11 +4779,13 @@ final class Tools {
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
-        // "OK" or "Save" in the phone's own clock and notes keeps what is written: it sends nothing
-        boolean keeps = !enter && !nameless && !writing && (vague || besideFilled || (filled && typedComposer)) && !moneyApp && !shop
+        // "OK" or "Save" in the phone's own clock and notes keeps what is written, and a number on the clock's wheel only
+        // turns it (a number is no name otherwise): it sends nothing
+        boolean keeps = !enter && (!nameless || PlainOk.number(labels)) && !writing
+                && (nameless || vague || besideFilled || (filled && typedComposer)) && !moneyApp && !shop
                 && !checkout && !slider && !onPicker && PlainOk.ordinary(new A11yN(target), hit == null ? null : new A11yN(hit), labels,
                 wrapWindows(windows()), phoneLanguage(), readUntil(ScreenDecision.READ_BUDGET_NS));
-        if (keeps) vague = false;
+        if (keeps) nameless = vague = false;
         // (labels leaves out long words: an item with a long title has a name all the same)
         String title = !enter && labels.isEmpty() && !moneyApp && !checkout
                 ? ScreenWalk.itemTitle(new A11yN(target), hit == null ? null : new A11yN(hit)) : null;

@@ -135,8 +135,8 @@ public class PlainOkTest {
         int at = gate.indexOf("PlainOk.ordinary(");
         assertTrue("paying, deleting, calls, posts and sends are judged first", at > gate.indexOf("SafetyMode.keptTap(") && at > gate.indexOf("ScreenDecision.deleteAsk(")
                 && at > gate.indexOf("SendRules.callButton(") && at > gate.indexOf("SafetyMode.publicPostTap(") && at > gate.indexOf("SafetyNet.chatAsk("));
-        assertTrue(gate.contains("boolean keeps = !enter && !nameless && !writing"));
-        assertTrue(gate.contains("if (keeps) vague = false;"));
+        assertTrue(gate.contains("boolean keeps = !enter && (!nameless || PlainOk.number(labels)) && !writing"));
+        assertTrue(gate.contains("if (keeps) nameless = vague = false;"));
         List<String> save = Collections.singletonList("Save");
         assertEquals("beside its box", ApprovalRules.Kind.SEND,
                 ApprovalRules.classifyUnclassified(false, NOTES, false, null, save, "", false, true, false, false, false, false));
@@ -153,6 +153,38 @@ public class PlainOkTest {
         assertFalse("reset on another word", goes(CLOCK, button("OK", "reset_ok"), box("20", "Minute")));
         assertFalse("more than a reset", goes(CLOCK, button("Reset", "reset_and_delete"), box("20", "Minute")));
         for (String w : new String[]{"Start", "Stop", "Cancel", "Reset"}) assertFalse(w, goes(NOTES, button(w), box("Roses", "Title")));
+    }
+
+    @Test
+    public void aNumberOnTheClocksWheelGoes() {
+        for (String w : new String[]{"21", "5", "05", "21 min", "21, Minutes", "1 hour"}) {
+            assertTrue(w, goes(CLOCK, button(w), box("20", "Minute")));
+            for (String pkg : new String[]{NOTES, OTHER, CALENDAR, "com.whatsapp", "com.google.android.gm"}) assertFalse(pkg + " " + w, goes(pkg, button(w), box("Roses", "Name")));
+        }
+        // why it asked: a number is no name, and beside a filled box a button without one counts as a send
+        assertTrue(ScreenWalk.nameless(button("21")) && ScreenWalk.namelessPress(button("21"), null));
+        assertEquals(ApprovalRules.Kind.SEND, ApprovalRules.classifyUnclassified(false, CLOCK, false, null,
+                Collections.singletonList("21"), "", false, true, false, false, false, false));
+        assertEquals("in a chat it still does", ApprovalRules.Kind.SEND, ApprovalRules.classifyUnclassified(false, "com.example.chat", false, null,
+                Collections.singletonList("21"), "", false, true, false, false, false, false));
+        for (String w : new String[]{"210", "21 people", "2:05", "+21", "-1", "21 min call"}) assertFalse(w, goes(CLOCK, button(w), box("20", "Minute")));
+        assertFalse(PlainOk.number(Arrays.asList("21", "Start")) || PlainOk.number(Collections.<String>emptyList()));
+    }
+
+    @Test
+    public void aNumberInAClockThatIsNotPlainStillAsks() {
+        ScreenWalk.Tree n = button("21");
+        ScreenWalk.Win own = win(CLOCK, 1, n, box("20", "Minute"));
+        assertTrue(ordinary(n, "en", own));
+        assertFalse("a part that can't be read", ordinary(n, "en", own,
+                new ScreenWalk.Win(ScreenDecision.WIN_APPLICATION, 2, "", null, 0, 0, 1080, 2000, false, false)));
+        assertFalse("no time to read it to the end", PlainOk.ordinary(n, null, Collections.singletonList("21"), Arrays.asList(own), "en", System.nanoTime() - 1));
+        assertFalse("another app over it", ordinary(n, "en", own, win(OTHER, 2, text("Garden"))));
+        assertFalse("its id acts", goes(CLOCK, button("21", "send_button"), box("20", "Minute")));
+        assertFalse("others see it", goes(CLOCK, button("21"), box("20", "Minute"), text("Shared alarm")));
+        ScreenWalk.Tree other = button("21"), over = button("");
+        assertFalse("a button without a name lies on it", PlainOk.ordinary(other, over, Collections.singletonList("21"),
+                Arrays.asList(win(CLOCK, 1, other, over, box("20", "Minute"))), "en", System.nanoTime() + 5_000_000_000L));
     }
 
     @Test

@@ -19,6 +19,8 @@ final class NewNote {
     static String pick(String asked, Map<String, String> installed) {
         String q = asked == null ? "" : asked.trim().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) return null;
+        String known = KnownApps.pkg(q);
+        if (known != null) return APPS.contains(known) && installed.containsKey(known) ? known : null;
         for (String p : APPS) {
             String name = installed.get(p);
             if (name != null && (p.equals(q) || name.trim().toLowerCase(Locale.ROOT).equals(q))) return p;
@@ -28,6 +30,22 @@ final class NewNote {
             if (q.equals("notes") || q.equals("note") || p.endsWith(".keep") && (q.equals("keep") || q.equals("google keep") || q.equals("keep notes"))) return p;
         }
         return null;
+    }
+
+    private static final java.util.regex.Pattern NEW = java.util.regex.Pattern.compile("(?i)\\bnew note\\b");
+
+    /**
+     * An app may take a shared text in two ways ("Add to new note", "Add to existing note"), and Android then asks which.
+     * takers: the ways by their class, with their labels. The one that says "new note", or null: leave it to Android.
+     */
+    static String newOne(Map<String, String> takers) {
+        String found = null;
+        for (Map.Entry<String, String> t : takers.entrySet()) {
+            if (t.getValue() == null || !NEW.matcher(t.getValue()).find()) continue;
+            if (found != null) return null;
+            found = t.getKey();
+        }
+        return found;
     }
 
     private NewNote() {

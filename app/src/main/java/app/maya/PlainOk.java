@@ -28,6 +28,8 @@ final class PlainOk {
     private static final Pattern RESET = Pattern.compile("(?i)reset(?: (?:timer|stopwatch))?[.!]?");
     private static final Pattern CLOCK_WORDS = Pattern.compile("(?i)(?:(?:ok|okay|done|save|next|apply|set|rename)|"
             + "(?:start|stop|pause|resume|reset|cancel)(?: (?:timer|stopwatch))?)[.!]?");
+    /** A number on the clock's own wheel ("21", "05 min"): pressing it only turns the wheel there. */
+    private static final Pattern WHEEL = Pattern.compile("(?i)[0-9]{1,2}(?:,? ?(?:h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?))?");
     /** The keyboard's key that goes to the next box or closes the keyboard; never Send, Go, Search or Enter. */
     private static final Pattern KEY_WORDS = Pattern.compile("(?i)(?:next|done)");
     /** An id that says the button does more than its word. */
@@ -45,6 +47,13 @@ final class PlainOk {
         return CLOCKS.contains(p) ? CLOCK_WORDS : NOTES.contains(p) ? WORDS : null;
     }
 
+    /** Is it known only by such a number? */
+    static boolean number(List<String> labels) {
+        if (labels == null || labels.isEmpty()) return false;
+        for (String l : labels) if (l == null || !WHEEL.matcher(l.trim()).matches()) return false;
+        return true;
+    }
+
     /**
      * Is this press such an ordinary one? target: what is pressed; hit: what lies under the finger (or null); labels:
      * all the words it is known by; windows: the whole screen; language: the phone's.
@@ -54,6 +63,14 @@ final class PlainOk {
         if (target == null || windows == null) return false;
         ScreenWalk.Win keys = keyboard(target, windows);
         Pattern allowed = keys != null ? KEY_WORDS : allowed(target.pkg());
+        if (allowed == CLOCK_WORDS && number(labels)) {
+            allowed = WHEEL;
+            // the finger is on that number itself, not on a button with no name lying there
+            if (hit != null && !hit.sameAs(target)) {
+                ScreenWalk.N a = ScreenWalk.press(target), b = ScreenWalk.press(hit);
+                if (a == null || b == null || !a.sameAs(b)) return false;
+            }
+        }
         if (allowed == null || !"en".equals(language) || labels == null || labels.isEmpty()) return false;
         for (String l : labels) if (l == null || !allowed.matcher(l.trim()).matches()) return false;
         for (ScreenWalk.N n : new ScreenWalk.N[]{target, hit, ScreenWalk.press(target), hit == null ? null : ScreenWalk.press(hit)}) {

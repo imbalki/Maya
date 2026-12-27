@@ -20,6 +20,13 @@ public class NewNoteTest {
         here.put(KEEP, "Keep Notes");
         assertEquals(KEEP, NewNote.pick("notes", here));
         assertNull("not on this phone", NewNote.pick("Samsung Notes", here));
+        here.put("com.coloros.note", "Notes");
+        assertNull("another maker's isn't it", NewNote.pick("Samsung Notes", here));
+        assertNull(NewNote.pick("Samsung Internet", here));
+        here.remove("com.coloros.note");
+        here.put(SAMSUNG, "Notes");
+        assertEquals("by its everyday name", SAMSUNG, NewNote.pick("Samsung Notes", here));
+        assertEquals(SAMSUNG, NewNote.pick("samsung note", here));
         here.put(SAMSUNG, "Samsung Notes");
         here.put("com.whatsapp", "WhatsApp");
         here.put("com.example.garden", "Notes");
@@ -28,6 +35,18 @@ public class NewNoteTest {
         assertEquals(KEEP, NewNote.pick("Keep", here));
         assertEquals(KEEP, NewNote.pick(KEEP, here));
         for (String s : new String[]{"WhatsApp", "com.whatsapp", "com.example.garden", "Gmail", "", null}) assertNull(s, NewNote.pick(s, here));
+    }
+
+    @Test
+    public void theWayThatMakesANewNoteIsTaken() {
+        Map<String, String> ways = new HashMap<>();
+        assertNull(NewNote.newOne(ways));
+        ways.put("a.Existing", "Add to existing note");
+        assertNull("none says so", NewNote.newOne(ways));
+        ways.put("a.New", "Add to new note");
+        assertEquals("a.New", NewNote.newOne(ways));
+        ways.put("a.Other", "New note in a folder");
+        assertNull("two do: Android asks", NewNote.newOne(ways));
     }
 
     @Test
