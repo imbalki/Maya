@@ -2567,6 +2567,8 @@ final class Tools {
     }
 
     /** This thread's tap put a card (or a first-use question) in front of the user: the screen may have moved on. */
+    /** Where this step touches the screen, for the card about a thing with no name; or null. */
+    private static final ThreadLocal<int[]> AT = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> CARD_SHOWN = ThreadLocal.withInitial(() -> false);
     /** A reviewer, countdown or other wait happened: look again before pressing, even if no card showed. */
     private static final ThreadLocal<Boolean> WAITED = ThreadLocal.withInitial(() -> false);
@@ -2730,6 +2732,7 @@ final class Tools {
 
     private String tap(JSONObject a, boolean longPress) throws Exception {
         STEP.set(new ScreenWalk.Step(longPress ? "long press" : "tap"));
+        AT.set(null);
         AccessibilityNodeInfo n = node(a);
         int x, y;
         if (n != null) {
@@ -2737,6 +2740,7 @@ final class Tools {
             n.getBoundsInScreen(r);
             x = r.centerX();
             y = r.centerY();
+            if (n.isVisibleToUser()) AT.set(new int[]{x, y});
             if (!n.isVisibleToUser() || r.isEmpty()) {
                 CARD_SHOWN.set(false);
                 WAITED.set(false);
@@ -2759,6 +2763,7 @@ final class Tools {
             if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
             x = a.getInt("x");
             y = a.getInt("y");
+            AT.set(new int[]{x, y});
         }
         int[] sz = screenSize();
         A11yN under = (A11yN) ScreenWalk.rowUnder(wrapWindows(windows()), x, y, sz[0], sz[1]);
@@ -2909,7 +2914,7 @@ final class Tools {
         String draft = shownFocusedDraft();
         // (the rules may go by the words beside it; the card and the agent's answer name only the button itself)
         final String own = Guard.ownLabel(target);
-        String what = "Tap “" + (own == null ? "this" : own) + "”";
+        java.util.function.Supplier<String> what = () -> verb("Tap", own);
         java.util.function.Function<String, String> card = in -> tapCard(own, in);
         // Ordinary (OTHER/NAV): still the person's ask list, Guard.floor and risky words.
         // Smart-mode reviewer and Buddy's longer questions stay out.
@@ -2919,7 +2924,7 @@ final class Tools {
     /**
      * Old Buddy checks after Maya called a step ordinary. already: a card just approved this step.
      */
-    private String oldNet(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, String what,
+    private String oldNet(AccessibilityNodeInfo target, AccessibilityNodeInfo hit, String pkg, java.util.function.Supplier<String> what,
                           java.util.function.Function<String, String> card, String draft, boolean already)
             throws InterruptedException {
         if (target == null) return null;
@@ -2939,7 +2944,7 @@ final class Tools {
         boolean byRule = SafetyNet.ruleMaySkip(MayaCards.peek(), userAsks, floorT || floorH)
                 && Guard.sends(svc, target)
                 && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
-        return guardAction(what, card, draft, send, byRule, other);
+        return guardAction(what.get(), card, draft, send, byRule, other);
     }
 
     /**
@@ -2977,6 +2982,28 @@ final class Tools {
                 false, byRule);
     }
 
+    private String act(boolean swipe, boolean enter, boolean hold) {
+        return svc.getString(swipe ? R.string.maya_act_swipe : enter ? R.string.maya_act_enter : hold ? R.string.maya_act_hold : R.string.maya_act_tap);
+    }
+
+    /** A step in English, for the agent: by its name, or by where it is for a thing without one. */
+    private String verb(String verb, String label) {
+        if ("Tap".equals(verb) && "long press".equals(STEP.get().kind)) verb = "Long press";
+        return label != null ? verb + " \u201c" + label + "\u201d" : verb + " " + spot() + " (it has no name)";
+    }
+
+    /** Where the finger goes, or the box is in which Enter is pressed ({@link NamelessSpot}). */
+    private String spot() {
+        int[] at = AT.get(), sz = screenSize();
+        return at == null ? "a place on the screen" : NamelessSpot.words(at[0], at[1], sz[0], sz[1]);
+    }
+
+    private static void spotAt(AccessibilityNodeInfo n) {
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        AT.set(new int[]{r.centerX(), r.centerY()});
+    }
+
     /** The card's line for a tap on label (null: a button without one) in the app named app (null: not known). */
     private String tapCard(String label, String app) {
         return strokeCard(false, label, app);
@@ -2984,21 +3011,27 @@ final class Tools {
 
     /** Same line for a swipe. Names the app at most once. */
     private String strokeCard(boolean swipe, String label, String app) {
+        String kind = STEP.get().kind;
+        boolean enter = !swipe && "enter".equals(kind), hold = !swipe && "long press".equals(kind);
+        if (label == null) {
+            String act = act(swipe, enter, hold), spot = spot();
+            return app == null ? svc.getString(R.string.maya_spot, act, spot) : svc.getString(R.string.maya_spot_in, act, spot, app);
+        }
+        if (enter || hold) {
+            String act = svc.getString(enter ? R.string.maya_act_enter_on : R.string.maya_act_hold);
+            return app == null ? svc.getString(R.string.maya_act_named, act, label) : svc.getString(R.string.maya_act_named_in, act, label, app);
+        }
         if (swipe) {
-            if (label == null) {
-                return app == null ? svc.getString(R.string.tools_card_swipe_this)
-                        : svc.getString(R.string.tools_card_swipe_this_in, app);
-            }
             return app == null ? svc.getString(R.string.tools_card_swipe, label)
                     : svc.getString(R.string.tools_card_swipe_in, label, app);
         }
-        if (label == null) return app == null ? svc.getString(R.string.tools_card_tap_this) : svc.getString(R.string.tools_card_tap_this_in, app);
         return app == null ? svc.getString(R.string.tools_card_tap, label) : svc.getString(R.string.tools_card_tap_in, label, app);
     }
 
     /** Public-post card: the action, the text (or that Maya cannot read it), and where it goes. App named once. */
     private String postCard(boolean swipe, String label, String app, String draft) {
-        String tap = strokeCard(swipe, label, null);
+        String tap = label != null ? strokeCard(swipe, label, null) : svc.getString(R.string.maya_spot_post,
+                act(swipe, !swipe && "enter".equals(STEP.get().kind), !swipe && "long press".equals(STEP.get().kind)), spot());
         String dest = app != null && !app.trim().isEmpty() ? app : frontName();
         if (dest == null || dest.trim().isEmpty()) dest = titleOnScreen();
         String head = dest == null || dest.trim().isEmpty()
@@ -3042,8 +3075,9 @@ final class Tools {
         MayaCards.next(MayaCards.Action.MESSAGE);
         final String shown = draft == null || draft.trim().isEmpty() ? SafetyNet.WebDraft.CANNOT_READ : draft;
         boolean status = SafetyNet.WebDraft.CANNOT_READ.equals(shown) || SafetyNet.WebDraft.CANNOT_TELL.equals(shown);
-        final String line = svc.getString(label == null ? R.string.maya_nameless_card : R.string.maya_vague_card);
-        String r = guardAction(label == null ? "Tap a button with no name" : "Tap \u201c" + label + "\u201d", in -> status ? line + " " + SafetyNet.unclearStatus(shown) : line,
+        java.util.function.Function<String, String> line = in -> label != null ? svc.getString(R.string.maya_vague_card)
+                : strokeCard(false, null, in) + " " + svc.getString(R.string.maya_spot_may);
+        String r = guardAction(verb("Tap", label), in -> status ? line.apply(in) + " " + SafetyNet.unclearStatus(shown) : line.apply(in),
                 status ? "" : shown, false, false, false);
         return r == null ? "" : r;
     }
@@ -3355,6 +3389,7 @@ final class Tools {
             boolean lookingUp = !web && !Guard.browser(svc, target.getPackageName()) && !ruleRun()
                     && Guard.searchField(target);
             boolean send = !Guard.moneyApp(svc, target.getPackageName()) && !lookingUp;
+            spotAt(target);
             // only an app's own field in the user's own run: a web page writes its fields' ids and hints itself, a
             // browser's address bar goes anywhere, and a notification rule's run asks before every Enter
             // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
@@ -3377,7 +3412,7 @@ final class Tools {
             if (gate != null && !gate.isEmpty()) return result + " Not sent: " + gate;
             boolean already = gate != null; // "": a card just approved this Enter
             String blocked = already || address ? null
-                    : oldNet(target, null, str(target.getPackageName()), "Press Enter to send", card, text, false);
+                    : oldNet(target, null, str(target.getPackageName()), () -> "Press Enter to send", card, text, false);
             if (blocked != null) return result + " Not sent: " + blocked;
             if (judged != null) {
                 String again = lookAgainBeforePress(target, target, new int[]{0, 0}, true, judged, SCREEN_CHANGED_ENTER);
@@ -3590,6 +3625,7 @@ final class Tools {
         int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
         STEP.set(new ScreenWalk.Step(tap ? "tap" : UnreadTries.stroke("swipe", x2, y2)));
+        AT.set(new int[]{x1, y1});
         CARD_SHOWN.set(false);
         WAITED.set(false);
         forgetWalk();
@@ -3687,6 +3723,7 @@ final class Tools {
             boolean swipe = kind == ScreenWalk.Kind.SWIPE || kind == ScreenWalk.Kind.SCROLL
                     || kind == ScreenWalk.Kind.DRAG || kind == ScreenWalk.Kind.GESTURE
                     || kind == ScreenWalk.Kind.ROUTINE;
+            AT.set(new int[]{x, y});
             return guardAction(verb, in -> strokeCard(swipe, null, in), null, false, false, true);
         }
         return null;
@@ -3700,7 +3737,7 @@ final class Tools {
     private String unseenHandsOn(String verb, String pkg, String label, int x, int y, boolean strict) throws InterruptedException {
         if (!strict && !UnreadTries.askPerson(noteKey(), pkg, UnreadTries.step(STEP.get().kind, label, x, y),
                 android.os.SystemClock.elapsedRealtime())) {
-            return UnreadTries.lookAgain(verb.startsWith("Tap") ? "Not tapped" : verb.startsWith("Press") ? "Not pressed" : "Not swiped");
+            return UnreadTries.lookAgain(verb.startsWith("Tap") || verb.startsWith("Long press") ? "Not tapped" : verb.startsWith("Press") ? "Not pressed" : "Not swiped");
         }
         MayaCards.next(MayaCards.Action.UNSEEN);
         String r = guardAction(verb, in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
@@ -3748,6 +3785,7 @@ final class Tools {
             AccessibilityNodeInfo n = Guard.nodeAt(windows, pt[0], pt[1]);
             if (n == null || seen.contains(n)) continue;
             seen.add(n);
+            AT.set(pt);
             String pkg = str(n.getPackageName());
             String permissionSwipe = ContactCard.refusePermissionTouch(ContactNames.contactsDialogState(), pkg);
             if (permissionSwipe != null) return permissionSwipe;
@@ -3773,7 +3811,7 @@ final class Tools {
             if (payOut == ScreenDecision.Outcome.UNSEEN) {
                 String label = Guard.buttonLabel(n);
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
-                return unseenHandsOn("Swipe \u201c" + (label == null ? "this" : label) + "\u201d", pkg,
+                return unseenHandsOn(verb("Swipe", label), pkg,
                         label, x1, y1, shop || secretNode(n));
             }
             if (payOut == ScreenDecision.Outcome.PERSON) {
@@ -3781,7 +3819,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.PAYMENT);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
+                return guardAction(verb("Swipe", l), in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             if (ScreenDecision.deleteAsk(ctl, scr)) {
@@ -3789,7 +3827,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.DELETE);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
+                return guardAction(verb("Swipe", l), in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             if (payOut != ScreenDecision.Outcome.NAV) {
@@ -3813,7 +3851,7 @@ final class Tools {
                 final String l = label;
                 final String postDraft = composerCardDraft(scr, n);
                 MayaCards.next(MayaCards.Action.PUBLIC_POST);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d",
+                return guardAction(verb("Swipe", l),
                         in -> postCard(true, l, in, postDraft), null, false, false, true);
             }
             // 3. paying / deleting / slide-to-* actions
@@ -3822,7 +3860,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.ofKept(kept));
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
+                return guardAction(verb("Swipe", l), in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             if (slide) {
@@ -3835,7 +3873,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.UNCLEAR);
-                return guardAction("Swipe \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
+                return guardAction(verb("Swipe", l), in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             // 4. send button dragged across in SMS/WhatsApp/Mail
@@ -3855,14 +3893,14 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.PAYMENT);
-                return guardAction("Slide \u201c" + (l == null ? "this" : l) + "\u201d", in -> strokeCard(true, l, in), null,
+                return guardAction(verb("Slide", l), in -> strokeCard(true, l, in), null,
                         false, false, true);
             }
             }
             String swipeLabel = Guard.buttonLabel(n);
             if (swipeLabel == null && !labels.isEmpty()) swipeLabel = labels.get(0);
             final String sl = swipeLabel;
-            String net = oldNet(n, n, pkg, "Swipe \u201c" + (sl == null ? "this" : sl) + "\u201d",
+            String net = oldNet(n, n, pkg, () -> verb("Swipe", sl),
                     in -> strokeCard(true, sl, in), null, false);
             if (net != null) return net;
         }
@@ -4601,15 +4639,14 @@ final class Tools {
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             Rect r = new Rect();
             target.getBoundsInScreen(r);
-            return unseenHandsOn((enter ? "Press Enter on \u201c" : "Tap \u201c") + (label == null ? "this" : label)
-                    + "\u201d", pkg, label, r.centerX(), r.centerY(), shop || secretNode(target) || secretNode(hit));
+            return unseenHandsOn(verb(enter ? "Press Enter on" : "Tap", label), pkg, label, r.centerX(), r.centerY(), shop || secretNode(target) || secretNode(hit));
         }
         if (payOut == ScreenDecision.Outcome.PERSON) {
             String label = Guard.ownLabel(target);
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.Action.PAYMENT);
-            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+            String r = guardAction(verb(enter ? "Press Enter on" : "Tap", l),
                     in -> tapCard(l, in), null, false, false, true);
             return r == null ? "" : r;
         }
@@ -4618,7 +4655,7 @@ final class Tools {
             if (label == null && !labels.isEmpty()) label = labels.get(0);
             final String l = label;
             MayaCards.next(MayaCards.Action.DELETE);
-            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+            String r = guardAction(verb(enter ? "Press Enter on" : "Tap", l),
                     in -> tapCard(l, in), null, false, false, true);
             return r == null ? "" : r;
         }
@@ -4640,7 +4677,7 @@ final class Tools {
             final String l = label;
             final String postDraft = pressDraft(scr, target, hit, labels, enter);
             MayaCards.next(MayaCards.Action.PUBLIC_POST);
-            String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+            String r = guardAction(verb(enter ? "Press Enter on" : "Tap", l),
                     in -> postCard(false, l, in, postDraft), null, false, false, true);
             return r == null ? "" : r;
         }
@@ -4701,7 +4738,7 @@ final class Tools {
                 MayaCards.next(MayaCards.of(k, ch));
                 final String keptDraft = k == ApprovalRules.Kind.PUBLIC_POST
                         ? pressDraft(scr, target, hit, labels, enter) : null;
-                String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+                String r = guardAction(verb(enter ? "Press Enter on" : "Tap", l),
                         k == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, keptDraft) : in -> tapCard(l, in),
                         k == ApprovalRules.Kind.PUBLIC_POST ? null : keptDraft, false, false, true);
                 return r == null ? "" : r;
@@ -4756,8 +4793,7 @@ final class Tools {
                 if (label == null && !labels.isEmpty()) label = labels.get(0);
                 final String l = label;
                 MayaCards.next(MayaCards.Action.PAYMENT);
-                String r = guardAction((enter ? "Press Enter on \u201c" : "Tap \u201c") + (l == null ? "this" : l)
-                        + "\u201d", in -> tapCard(l, in), null, false, false, true);
+                String r = guardAction(verb(enter ? "Press Enter on" : "Tap", l), in -> tapCard(l, in), null, false, false, true);
                 return r == null ? "" : r;
             }
             String label = Guard.ownLabel(target);
@@ -4770,7 +4806,7 @@ final class Tools {
                     ? (nameless || vague ? SafetyNet.unclearStatus(pressDraft(scr, target, hit, labels, false)) : shownFocusedDraft())
                     : SafetyNet.secretBox(descOf(target), viewId, hintOf(target),
                     ScreenWalk.inputTypeName(target.getInputType())) ? null : fieldText(target));
-            String r = guardAction((enter ? "Press Enter in \u201c" : "Tap \u201c") + (l == null ? "this" : l) + "\u201d",
+            String r = guardAction(verb(enter ? "Press Enter in" : "Tap", l),
                     kind == ApprovalRules.Kind.PUBLIC_POST ? in -> postCard(false, l, in, askDraft) : in -> tapCard(l, in),
                     kind == ApprovalRules.Kind.PUBLIC_POST ? null : askDraft, false, false, true);
             return r == null ? "" : r;
