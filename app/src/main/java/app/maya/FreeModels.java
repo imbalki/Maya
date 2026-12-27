@@ -975,7 +975,7 @@ final class FreeModels {
         if (did) {
             b.append(" stopped partway after already doing:\n").append(doneSummary.trim()).append("\n");
         } else {
-            b.append(" stopped before doing anything.\n");
+            b.append(" stopped, and no finished steps were recorded. Check on the phone whether the step was already done before you send, call, post or delete anything.\n");
         }
         b.append("\nDo NOT repeat any step that is already done. Carry on from where it stopped for this request:\n");
         b.append(safe(originalPrompt));

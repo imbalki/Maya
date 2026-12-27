@@ -540,6 +540,9 @@ public class FreeModelsTest {
         assertTrue(cont.contains("Send the message"));
         assertTrue(cont.contains("Do NOT repeat any step that is already done."));
         assertFalse(cont.contains("(an action on the phone)"));
+        assertTrue(cont.contains("no finished steps were recorded"));
+        assertTrue(cont.contains("Check on the phone whether the step was already done before you send, call, post or delete anything."));
+        assertFalse(cont.contains("stopped before doing anything"));
         FreeModels.ContinuePlan plan = FreeModels.ContinuePlan.build(
                 new FreeModels.ContinuationRecord("opencode/deepseek-v4.1-flash-free", "", "Send the message"),
                 false, "");
