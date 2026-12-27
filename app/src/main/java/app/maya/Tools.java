@@ -4779,11 +4779,13 @@ final class Tools {
         boolean moneyApp = Guard.moneyApp(svc, pkg);
         boolean hasMailTo = !enter && ch == SendRules.Channel.MAIL && !mailTo().isEmpty();
         boolean checkout = checkoutContext(target, hit);
-        // "OK" or "Save" in the phone's own clock and notes keeps what is written: it sends nothing
-        boolean keeps = !enter && !nameless && !writing && (vague || besideFilled || (filled && typedComposer)) && !moneyApp && !shop
+        // "OK" or "Save" in the phone's own clock and notes keeps what is written, and a number on the clock's wheel only
+        // turns it (a number is no name otherwise): it sends nothing
+        boolean keeps = !enter && (!nameless || PlainOk.number(labels)) && !writing
+                && (nameless || vague || besideFilled || (filled && typedComposer)) && !moneyApp && !shop
                 && !checkout && !slider && !onPicker && PlainOk.ordinary(new A11yN(target), hit == null ? null : new A11yN(hit), labels,
                 wrapWindows(windows()), phoneLanguage(), readUntil(ScreenDecision.READ_BUDGET_NS));
-        if (keeps) vague = false;
+        if (keeps) nameless = vague = false;
         // (labels leaves out long words: an item with a long title has a name all the same)
         String title = !enter && labels.isEmpty() && !moneyApp && !checkout
                 ? ScreenWalk.itemTitle(new A11yN(target), hit == null ? null : new A11yN(hit)) : null;
