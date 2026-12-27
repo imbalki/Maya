@@ -3429,7 +3429,7 @@ final class Tools {
 
     /** A field refused the text. In a notes app, whose page may draw itself: the short ways that do work. */
     private static String notTaken(String pkg) {
-        return "This field did not accept text." + (!PlainOk.notes(pkg) ? "" : " Don't try typing here again. For a new note, the "
+        return "This field did not accept text." + (!NewNote.APPS.contains(pkg) ? "" : " Don't try typing here again. For a new note, the "
                 + "share tool with note_app and the whole text opens one already filled. In this note: clipboard_write the text, "
                 + "long_press the empty page, tap Paste.");
     }
@@ -3721,10 +3721,6 @@ final class Tools {
         }
         if (slept) step.spent(System.nanoTime() - start);
         if (t == null) return null;
-        // the empty page of a note: the finger only puts the cursor there
-        if (t.outcome == ScreenDecision.Outcome.UNSEEN && t.node != null && !shop && !money && !secretNode(aimed)
-                && (kind == ScreenWalk.Kind.TAP || kind == ScreenWalk.Kind.LONG_PRESS)
-                && emptyPage(aimed == null ? t.node : new A11yN(aimed), t.node)) return null;
         if (t.outcome == ScreenDecision.Outcome.UNSEEN) {
             return t.rereadThenUnseen ? unseenHandsOn(verb, x, y, aimed)
                     : unseenHandsOn(verb, pkg, Guard.ownLabel(aimed), x, y, t.node == null ? null
@@ -4767,9 +4763,6 @@ final class Tools {
                 return r == null ? "" : r;
             }
         }
-        // the empty page of a note has no name, but it is no button: nothing is sent there
-        if (!enter && !shop && !checkoutContext(target, hit) && !onPicker
-                && emptyPage(new A11yN(target), new A11yN(hit == null ? target : hit))) return null;
         // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
         // A button with no name may send or post what is written on the screen, wherever the button is
         boolean nameless = !enter && !SafetyNet.mayaApp(pkg) && namelessMaySend(target, hit);
@@ -5151,13 +5144,6 @@ final class Tools {
         String pkg = str(target.getPackageName());
         if (ScreenWalk.calculatorKey(t) && (h == null || h.sameAs(t)) && !Guard.moneyApp(svc, pkg)) return false;
         return !SendRules.calculator(pkg) && ScreenWalk.namelessPress(t, h) && wordsWait();
-    }
-
-    /** See {@link PlainOk#emptyPage}. */
-    private boolean emptyPage(ScreenWalk.N target, ScreenWalk.N hit) {
-        if (!PlainOk.notes(hit.pkg())) return false;
-        int[] sz = screenSize();
-        return PlainOk.emptyPage(target, hit, wrapWindows(windows()), sz[0], sz[1], phoneLanguage(), readUntil(ScreenDecision.READ_BUDGET_NS));
     }
 
     /** The phone's own language, not the one Maya may be set to. */

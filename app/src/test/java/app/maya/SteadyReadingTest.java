@@ -294,12 +294,15 @@ public class SteadyReadingTest {
     }
 
     @Test
-    public void theAgentIsToldWhatThePersonAnswered() {
+    public void theAgentIsToldWhatThePersonAnswered() throws Exception {
         String done = SafetyMode.unseenStopped("ANSWER: \u201cDone\u201d The user may have", "Done"),
                 skip = SafetyMode.unseenStopped("NO ANSWER: the user closed the question.", "Done"),
                 own = SafetyMode.unseenStopped("ANSWER (typed by the user): \u201cuse the other app\u201d", "Done");
         for (String s : new String[]{done, skip, own, SafetyMode.unseenStopped(null, "Done")}) assertTrue(s, s.startsWith("STOPPED"));
         assertTrue(done.contains("they tapped it") && skip.contains("another way") && own.contains("use the other app"));
+        assertTrue(skip.contains("skipped the question") && !skip.contains("did the user"));
+        assertTrue(SafetyMode.unseenStopped("NO ANSWER: the user did not answer within 5 minutes.", "Done").contains("didn't answer"));
+        assertTrue("what the question says when it is skipped", source("MayaService.java").contains("NO ANSWER: the user closed the question."));
         assertFalse(skip.contains("they tapped it") || own.contains("they tapped it"));
     }
 

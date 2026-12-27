@@ -28,7 +28,6 @@ public class NewNoteTest {
         assertEquals(KEEP, NewNote.pick("Keep", here));
         assertEquals(KEEP, NewNote.pick(KEEP, here));
         for (String s : new String[]{"WhatsApp", "com.whatsapp", "com.example.garden", "Gmail", "", null}) assertNull(s, NewNote.pick(s, here));
-        for (String p : NewNote.APPS) assertTrue(p, PlainOk.notes(p));
     }
 
     @Test
@@ -37,7 +36,8 @@ public class NewNoteTest {
         String note = phone.substring(phone.indexOf("private String newNote("), phone.indexOf("private String saveToDownloads("));
         assertTrue(note.contains(".setPackage(") && note.contains("NewNote.pick("));
         assertTrue("not in a notification rule's run", phone.substring(phone.indexOf("NOT_IN_RULES ="), phone.indexOf("NOT_IN_RULES =") + 200).contains("\"share\""));
+        assertTrue(phone.contains("use this first, with note_app"));
         String refused = tools.substring(tools.indexOf("private static String notTaken("));
-        assertTrue("the refusal tells both ways", refused.contains("note_app") && refused.contains("clipboard_write") && refused.contains("Paste"));
+        assertTrue("the refusal tells both ways", refused.contains("NewNote.APPS.contains(pkg)") && refused.contains("note_app") && refused.contains("clipboard_write") && refused.contains("Paste"));
     }
 }

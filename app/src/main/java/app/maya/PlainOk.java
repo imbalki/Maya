@@ -78,44 +78,6 @@ final class PlainOk {
                 && readsPlain(null, front.root.pkg(), windows, deadlineNs);
     }
 
-    /** Is this one of the phone's own notes apps? */
-    static boolean notes(String pkg) {
-        return pkg != null && NOTES.contains(pkg.toLowerCase(Locale.ROOT));
-    }
-
-    /**
-     * Is the finger on the empty page of a note that is being written? Such a page draws itself and tells no words, so
-     * it reads as a big blank. There the finger only puts the cursor, or (held down) opens the app's Paste menu. Only in
-     * a notes app, on its front window, beside a box to write in, and with nothing on the page, or in what holds it, that
-     * has a name or acts. hit: what lies under the finger; target: what is aimed at, hit or something that holds it.
-     */
-    static boolean emptyPage(ScreenWalk.N target, ScreenWalk.N hit, List<ScreenWalk.Win> windows, int screenW, int screenH,
-                             String language, long deadlineNs) {
-        if (hit == null || target == null || windows == null || !"en".equals(language) || !notes(hit.pkg())
-                || !ScreenWalk.largeBlank(hit, screenW, screenH)) return false;
-        boolean aimed = false;
-        ScreenWalk.N top = hit;
-        for (ScreenWalk.N n = hit; n != null; n = n.parent()) {
-            if (!hit.pkg().equals(n.pkg()) || ScreenWalk.webViewClass(n) || ACTING_ID.matcher(idName(n)).find()) return false;
-            if (n.clickable() && !(blank(n.words()) && blank(n.desc()))) return false;
-            aimed |= n.sameAs(target);
-            top = n;
-        }
-        return aimed && readsPlain(top, hit.pkg(), windows, deadlineNs) && writes(top, new int[]{ScreenWalk.FILLED_VISIT}, 0);
-    }
-
-    private static boolean blank(String s) {
-        return s == null || s.trim().isEmpty();
-    }
-
-    /** Is there a box to write in? */
-    private static boolean writes(ScreenWalk.N n, int[] left, int depth) {
-        if (n == null || --left[0] < 0 || depth > ScreenDecision.MAX_DEPTH) return false;
-        if (n.editable() && n.visible()) return true;
-        for (int i = 0; i < n.childCount(); i++) if (writes(n.child(i), left, depth + 1)) return true;
-        return false;
-    }
-
     /** The keyboard's window, when that is where the thing pressed is; else null. */
     private static ScreenWalk.Win keyboard(ScreenWalk.N target, List<ScreenWalk.Win> windows) {
         ScreenWalk.N top = target;

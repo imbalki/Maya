@@ -182,7 +182,8 @@ final class SafetyMode {
             return not + "The user says they tapped it. Call read_screen and carry on from what it shows; don't tap there again.";
         }
         if (a.startsWith("ANSWER")) return not + a;
-        return not + "Nor did the user. Don't try it again: go another way, or stop and say what is left for the user to do. "
+        return not + (a.contains("the user closed the question") ? "The user skipped the question. " : "The user didn't answer. ")
+                + "Don't try it again: go another way, or stop and say what is left for the user to do. "
                 + "Call read_screen before going on.";
     }
 

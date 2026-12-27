@@ -74,8 +74,9 @@ final class PhoneTools {
                 "seconds"));
         t.put(Tools.tool("share", "Open Android's share sheet with a text or a file, so the user picks the app to send "
                 + "it with (a chat, an email, a cloud drive). The user chooses; nothing is sent by opening it. The file "
-                + "must be in your work folder (/root/.maya/work) or this chat's files. To write a note, give note_app: a "
-                + "new note opens there already filled with the text, with no typing.",
+                + "must be in your work folder (/root/.maya/work) or this chat's files. When the user asks for a new "
+                + "note in Samsung Notes, Keep or the phone's own notes app, use this first, with note_app and the whole text: "
+                + "the note opens already filled. Don't open the app and type.",
                 Tools.props().put("text", Tools.strProp("Text to share (or a caption with the file)"))
                         .put("note_app", Tools.strProp("Optional, for a text only: open it as a new note in this notes app "
                                 + "(\"Samsung Notes\", \"Keep\", or \"notes\" for the phone's own) instead of the share sheet"))
