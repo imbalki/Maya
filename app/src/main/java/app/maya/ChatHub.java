@@ -487,7 +487,7 @@ final class ChatHub {
     }
 
     /** A new message from the person makes any saved retry from an older model-trouble card stale at once. */
-    private void clearRetryOnNewMessage(Sessions.Session ses) {
+    void clearRetryOnNewMessage(Sessions.Session ses) {
         if (TroubleRetry.clearOnNewMessage(ses)) sessions.save(ses);
     }
 
@@ -868,6 +868,8 @@ final class ChatHub {
     /** rule: a notification rule's run (someone else's message): no shell, files or web. */
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt, boolean scheduled,
                         boolean rule) {
+        FreeModels.SendGate.SenderKind kindNow = replayingFromGate ? replayingKind : sendingKind;
+        if (TroubleRetry.clearsOnNewMessage(kindNow)) clearRetryOnNewMessage(ses);
         // an edit's copy the user writes in again is a chat like any: its folder counts as its from now on
         if (ses.editCopy) {
             ses.editCopy = false;
@@ -1793,6 +1795,7 @@ final class ChatHub {
         }
         ses.liteAsk = lite ? ses.autoPrompt : ""; // (the user's message Auto carries: see liteBefore)
         ses.liteEarlier = lite ? liteHistory(ses, autoAt(ses), null) : ""; // (the words autoText gave with it)
+        clearRetryOnNewMessage(ses); // (the carried message moved the chat on)
         ses.interrupted = false;
         startRun(ses);
         ses.autoRun = true;
@@ -3612,6 +3615,7 @@ final class ChatHub {
 
     /** A note that arrived too late for the run: becomes the next message (already shown in the chat). */
     private void sendNoteAsMessage(Sessions.Session ses, String text) {
+        clearRetryOnNewMessage(ses); // (the person's newer words move the chat on)
         if (AgentUpdates.updating(ses.backend)) { // (its agent is being updated: the words wait in the message box)
             ses.unsent = ses.unsent == null ? text : ses.unsent + "\n" + text;
             add(ses, Bubble.Kind.STEP, app.getString(R.string.agent_being_updated, Account.nameOf(ses.backend)));

@@ -505,6 +505,7 @@ final class Team {
         if (!hub.busy(h)) h.background = screen;
         hub.sessions.save(h);
         if (from == null) { // the user's own message lifts a Stop, as one to the chat's own agent does
+            hub.clearRetryOnNewMessage(h); // (the person's newer words move the member chat on too)
             MayaService svc = MayaService.get();
             if (svc != null) svc.allowControl();
         }

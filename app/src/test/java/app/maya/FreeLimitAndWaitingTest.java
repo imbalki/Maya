@@ -104,6 +104,37 @@ public class FreeLimitAndWaitingTest {
     }
 
     @Test
+    public void wordsAddedDuringFailedTaskRunNextThenOldCardSendsNothing() throws Exception {
+        Sessions.Session ses = new Sessions.Session("fresh-words", "opencode");
+        ses.setRetryAfterModel("opencode/deepseek-v4.1-flash-free", "- Sent a message", "Send big friend a message");
+        // A message added while the failed task worked runs next through sendNoteAsMessage (LATE_NOTE).
+        assertTrue(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.LATE_NOTE));
+        assertTrue(TroubleRetry.clearOnNewMessage(ses));
+        assertFalse(ses.hasRetryAfterModel());
+        assertEquals(TroubleRetry.Attempt.MOVED_ON, TroubleRetry.attempt(ses, false));
+
+        // Which other sender kinds move the chat on; Continue must not clear (Try again uses it).
+        assertTrue(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.USER));
+        assertTrue(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.SCHEDULED));
+        assertTrue(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.MEMBER));
+        assertFalse(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.CONTINUE));
+        assertFalse(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.CARRY_ON));
+        assertFalse(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.HELPER));
+        assertFalse(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.RULE));
+        assertFalse(TroubleRetry.clearsOnNewMessage(FreeModels.SendGate.SenderKind.RECHECK));
+        assertFalse(TroubleRetry.clearsOnNewMessage(null));
+
+        String hub = read("app/src/main/java/app/maya/ChatHub.java");
+        int note = hub.indexOf("private void sendNoteAsMessage");
+        int clear = hub.indexOf("clearRetryOnNewMessage(ses);", note);
+        assertTrue("sendNoteAsMessage clears saved retry at its start", clear > note && clear - note < 200);
+        assertTrue(hub.contains("TroubleRetry.clearsOnNewMessage(kindNow)"));
+        assertTrue(hub.contains("clearRetryOnNewMessage(ses); // (the carried message moved the chat on)"));
+        String team = read("app/src/main/java/app/maya/Team.java");
+        assertTrue(team.contains("hub.clearRetryOnNewMessage(h)"));
+    }
+
+    @Test
     public void doubleTapSendsOnceAndLaterTapsSendNothing() {
         Sessions.Session ses = new Sessions.Session("fresh-2", "opencode");
         ses.setRetryAfterModel("opencode/deepseek-v4.1-flash-free", "", "Call big friend");
