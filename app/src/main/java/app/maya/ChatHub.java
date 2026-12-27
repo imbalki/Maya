@@ -2810,8 +2810,8 @@ final class ChatHub {
                 if (error) {
                     String said;
                     if (r.isEmpty()) {
-                        String own = app.getString(R.string.hub_agent_stopped, ses.brainName());
-                        said = addOwnError(ses, own, own, true);
+                        String ownText = app.getString(R.string.hub_agent_stopped, ses.brainName());
+                        said = addOwnError(ses, ownText, ownText, true);
                     } else {
                         said = addRawError(ses, r, true); // raw engine error: plain sentence in chat and voice
                     }
