@@ -968,6 +968,37 @@ public class ScreenDecisionTest {
     }
 
     @Test
+    public void mailComposeSendWithUnreadableBodyStaysSilentWhileCheckoutSendStops() {
+        ScreenDecision.Control send = sendCtl();
+        // The body box is unclassified once typed in: no hint, no named id. It must not turn compose Send into a payment.
+        ScreenDecision.Node compose = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("name@example.com", "com.example.mail:id/to", "To", 20, 200, 1000, 280),
+                ScreenDecision.Node.edit("Invoice", "com.example.mail:id/subject", "Subject", 20, 300, 1000, 380),
+                ScreenDecision.Node.edit("The total is 500", "", "", 20, 400, 1000, 900),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen mail = ScreenDecision.fromTree("Compose", null, null, false, false, false,
+                send, compose, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "com.google.android.gm");
+        assertTrue(mail.hasUnknownBox);
+        assertTrue(mail.composerSend);
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, mail));
+        // Another mail app button that pays stays the person's, and a reply with only a body box also uses the mail card.
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(
+                ScreenDecision.control("Pay now", "btn", "button", false, false, false), mail));
+        ScreenDecision.Node reply = ScreenDecision.Node.group(0, 0, 1080, CHAT_H, false,
+                ScreenDecision.Node.edit("Reply text", "", "", 20, 400, 1000, 900),
+                ScreenDecision.Node.button("Send", SEND_L, SEND_T, SEND_R, SEND_B));
+        ScreenDecision.Screen replyScreen = ScreenDecision.fromTree("Reply", null, null, false, false, false,
+                send, reply, SEND_L, SEND_T, SEND_R, SEND_B, CHAT_H, false, true, "com.google.android.gm");
+        assertEquals(ScreenDecision.Outcome.SILENT, ScreenDecision.decide(send, replyScreen));
+        // The same Send words on a checkout are still the person's payment.
+        assertEquals(ScreenDecision.Outcome.PERSON,
+                ScreenDecision.decide(send, checkout("https://shop.example/checkout", "Checkout", "Order summary", "UPI")));
+        // A web page keeps the usual rules too.
+        ScreenDecision.Screen web = ScreenDecision.browserPage("Checkout", "https://shop.example/checkout", "", false);
+        assertEquals(ScreenDecision.Outcome.PERSON, ScreenDecision.decide(send, web));
+    }
+
+    @Test
     public void keyboardOpenComposerUsesTheUsableAppArea() {
         assertEquals(1200, ScreenDecision.usableScreenH(1920, 1200));
         assertEquals(1920, ScreenDecision.usableScreenH(1920, 0));

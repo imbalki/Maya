@@ -380,6 +380,93 @@ final class SendRules {
         return out;
     }
 
+    private static final Pattern MAIL_TO_ID = Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:to|to_field|to_content|to_edit|recipient[a-z0-9_]*|peoplekit[a-z0-9_]*|cc|bcc)(?:$|[_.:/-])");
+    private static final Pattern MAIL_TO_LABEL = Pattern.compile("(?iu)^\\s*(?:to|recipient|recipients|cc|bcc|email address)\\s*$");
+    private static final Pattern MAIL_BODY_ID = Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:body|message|compose|compose_body|email_body|message_body|editor|input_text|content)(?:$|[_.:/-])");
+
+    /**
+     * What a field on a mail compose screen is: "recipient", "subject", "body" or "" when it is something else.
+     * View ids and hints only; words typed in the field never decide this.
+     */
+    static String mailFieldKind(String viewId, String hint, String desc) {
+        String raw = viewId == null ? "" : viewId.trim();
+        int slash = raw.lastIndexOf('/');
+        String id = (slash >= 0 ? raw.substring(slash + 1) : raw).toLowerCase(Locale.ROOT);
+        String h = hint == null ? "" : hint.trim().toLowerCase(Locale.ROOT);
+        String d = desc == null ? "" : desc.trim().toLowerCase(Locale.ROOT);
+        if (MAIL_TO_ID.matcher(id).find() || MAIL_TO_LABEL.matcher(h).matches() || MAIL_TO_LABEL.matcher(d).matches()) {
+            return "recipient";
+        }
+        String blob = id + " " + h + " " + d;
+        if (blob.contains("subject") || blob.contains("विषय") || blob.contains("பொருள்")) return "subject";
+        if (MAIL_BODY_ID.matcher(id).find() || h.contains("compose") || h.contains("body") || h.contains("message")
+                || d.contains("body") || d.contains("message")) return "body";
+        return "";
+    }
+
+    /** One mail compose screen: its recipients, whether they could be read, its subject and its body. */
+    static final class MailDraft {
+        final List<String> recipients;
+        final boolean recipientUnreadable;
+        final String subject, body;
+
+        MailDraft(List<String> recipients, String subject, String body) {
+            this.recipients = recipients == null ? new ArrayList<String>() : new ArrayList<>(recipients);
+            this.recipientUnreadable = this.recipients.isEmpty();
+            this.subject = cleanField(subject);
+            this.body = cleanField(body);
+        }
+
+        /** All recipients, in order, separated by a comma; null when none could be read. */
+        String recipientText() {
+            if (recipientUnreadable) return null;
+            StringBuilder b = new StringBuilder();
+            for (String r : recipients) {
+                if (r == null || r.trim().isEmpty()) continue;
+                if (b.length() > 0) b.append(", ");
+                b.append(r.trim());
+            }
+            return b.length() == 0 ? null : b.toString();
+        }
+
+        /** The contact title for the card: the one address or all of them (null when unreadable). */
+        String who() {
+            return recipientText();
+        }
+
+        /** Never an Always for several or unreadable recipients. */
+        boolean vague() {
+            return recipientUnreadable || recipients.size() != 1 || SendRules.vague(recipientText());
+        }
+
+        /** Same mail: the same recipients, subject and body. */
+        String key() {
+            return (recipientUnreadable ? "?" : String.valueOf(recipientText())) + "\n" + subject + "\n" + body;
+        }
+    }
+
+    static MailDraft mailDraft(List<String> toTexts, List<String> subjectTexts, List<String> bodyTexts) {
+        return new MailDraft(mailRecipients(toTexts), joinField(subjectTexts), joinField(bodyTexts));
+    }
+
+    private static String joinField(List<String> texts) {
+        StringBuilder b = new StringBuilder();
+        if (texts == null) return "";
+        for (String t : texts) {
+            String s = cleanField(t);
+            if (s.isEmpty()) continue;
+            if (b.length() > 0) b.append('\n');
+            b.append(s);
+        }
+        return b.toString();
+    }
+
+    private static String cleanField(String s) {
+        return s == null ? "" : s.trim();
+    }
+
     /** A dialer item's own words that name one contact or a number (a favourite's tile: "big friend"), or null. */
     static String dialerContact(List<String> labels) {
         for (String l : labels) {

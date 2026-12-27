@@ -42,6 +42,27 @@ final class ContactCard {
                 + ". Nothing was sent. Don't retry it; ask the user what they want.";
     }
 
+    /** The person said no (Don't, or skipped) on a mail card. */
+    static String mailSaidNo() {
+        return "BLOCKED by Maya: the user said no to this email. Maya did not send it. Stop; don't send this email "
+                + "again unless the user writes something new.";
+    }
+
+    /** Another Send of the same mail after the person already said no in this task. */
+    static String mailAlreadyRefused() {
+        return "BLOCKED by Maya: the user already said no to this email in this task. Nothing was sent. Stop; don't "
+                + "send it again unless the user writes something new.";
+    }
+
+    /** To, Subject and Message lines for a mail card; an unreadable recipient is said plainly. */
+    static String mailDetails(SendRules.MailDraft mail) {
+        if (mail == null) return "";
+        String to = mail.recipientUnreadable ? "Maya can't read the recipient." : mail.recipientText();
+        String subject = mail.subject.isEmpty() ? "(empty)" : mail.subject;
+        String body = mail.body.isEmpty() ? "(empty)" : mail.body;
+        return "To: " + to + "\nSubject: " + subject + "\nMessage: " + body;
+    }
+
     /**
      * A saved Never under the title as shown or under the resolved/suggested name refuses.
      * Old keys stay as they are.

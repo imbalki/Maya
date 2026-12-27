@@ -127,7 +127,9 @@ final class Tools {
                 "Open a link on the phone the way tapping it would: https:// pages open in the user's browser or "
                         + "in the app that handles them (a YouTube link in YouTube), and deep links open their app "
                         + "(mailto: an email draft, tel: the dialer with the number, geo: or a maps link a map, "
-                        + "market:// the Play Store). Nothing is sent or called by opening a link. For public web pages "
+                        + "market:// the Play Store). To write an email, open_url a mailto: link with address, subject "
+                        + "and body first (e.g. mailto:name@example.com?subject=Hi&body=Text, URL-encoded) instead of "
+                        + "typing the fields one by one. Nothing is sent or called by opening a link. For public web pages "
                         + "you only need to read, the browser_* tools work without taking over the screen. Returns "
                         + "\"Opened\"; call read_screen to see it.",
                 props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:12345")), "url"));
@@ -2659,10 +2661,13 @@ final class Tools {
         ScreenDecision.Screen scr = screenFor(n, ctl, shop);
         String people = "", draft = "", posted = "";
         String who = titleOnScreen();
-        String mail = singleMailTo();
+        SendRules.MailDraft boundMail = !enter && SendRules.channelOf(pkg) == SendRules.Channel.MAIL
+                && (ScreenDecision.isSendLike(ctl) || Guard.sends(svc, n)) ? readMailDraft() : null;
+        String mail = boundMail != null ? boundMail.who() : singleMailTo();
         people = mail != null && !mail.isEmpty() ? mail : (who == null ? "" : who);
         SafetyNet.WebDraft phone = SafetyNet.phoneComposer(scr);
         String d = phone.countsAsTyped() ? phone.boundText() : focusedDraft();
+        if (boundMail != null) d = boundMail.key();
         draft = d == null ? "" : d;
         // words the card could not show still have to be the same when it is pressed (kept with the app's name, which
         // is compared for every control)
@@ -3833,13 +3838,27 @@ final class Tools {
                 return unseenHandsOn(verb("Swipe", label), pkg,
                         label, x1, y1, shop || secretNode(n));
             }
+            final String swipeTask = taskKey();
+            final String swipeScreen = gateScreenKey(pkg, scr);
+            final String swipeControl = gateControlKey(ctl, viewId);
+            boolean sendControl = ScreenDecision.isSendLike(ctl) || Guard.sends(svc, n);
             if (payOut == ScreenDecision.Outcome.PERSON) {
-                String label = Guard.buttonLabel(n);
-                if (label == null && !labels.isEmpty()) label = labels.get(0);
-                final String l = label;
-                MayaCards.next(MayaCards.Action.PAYMENT);
-                return guardAction(verb("Swipe", l), in -> strokeCard(true, l, in), null,
-                        false, false, true);
+                boolean bypass = GateMemory.canBypassPayment(scr, ctl, pkg, sendControl)
+                        && GateMemory.takeNotPaying(swipeTask, swipeScreen, swipeControl);
+                if (bypass) {
+                    payOut = ScreenDecision.Outcome.SILENT;
+                } else {
+                    String label = Guard.buttonLabel(n);
+                    if (label == null && !labels.isEmpty()) label = labels.get(0);
+                    final String l = label;
+                    MayaCards.next(MayaCards.Action.PAYMENT);
+                    String r = guardAction(verb("Swipe", l), in -> strokeCard(true, l, in), null,
+                            false, false, true);
+                    if (GateMemory.canBypassPayment(scr, ctl, pkg, sendControl) && SafetyMode.notPayingReply(r)) {
+                        GateMemory.rememberNotPaying(swipeTask, swipeScreen, swipeControl);
+                    }
+                    return r;
+                }
             }
             if (ScreenDecision.deleteAsk(ctl, scr)) {
                 String label = Guard.buttonLabel(n);
@@ -3883,8 +3902,12 @@ final class Tools {
                         false, false, true);
             }
             if (slide) {
-                if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP || ch == SendRules.Channel.MAIL) {
-                    String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
+                if (ch == SendRules.Channel.MAIL) {
+                    String r = mailSendCard(labels, viewId, false);
+                    return r.isEmpty() ? null : r;
+                }
+                if (ch == SendRules.Channel.SMS || ch == SendRules.Channel.WHATSAPP) {
+                    String who = titleOnScreen();
                     String r = contactCard(ch, who, null);
                     return r.isEmpty() ? null : r;
                 }
@@ -3902,7 +3925,11 @@ final class Tools {
                     isBesideFilledMessageBox(n, n), ComposerSend.sharePicker(realWindowTitle(),
                     conversationTitleOnScreen()), n.isEditable(), n.isScrollable(), n.isClickable(),
                     inList(n), str(n.getClassName()), roleOf(n)))) {
-                String who = ch == SendRules.Channel.MAIL ? singleMailTo() : titleOnScreen();
+                if (ch == SendRules.Channel.MAIL) {
+                    String r = mailSendCard(labels, viewId, false);
+                    return r.isEmpty() ? null : r;
+                }
+                String who = titleOnScreen();
                 String r = withSendLog(labels, viewId, contactCard(ch, who, null));
                 return r.isEmpty() ? null : r;
             }
@@ -3969,6 +3996,26 @@ final class Tools {
     private String singleMailTo() {
         List<String> to = mailTo();
         return to.size() == 1 ? to.get(0) : to.isEmpty() ? null : android.text.TextUtils.join(", ", to);
+    }
+
+    /** Whose task this is: the chat run, else the chat or outside session. */
+    private static String taskKey() {
+        String run = McpServer.CALLER_RUN.get();
+        if (run != null && !run.isEmpty()) return run;
+        String chat = McpServer.CALLER_CHAT.get();
+        if (chat != null && !chat.isEmpty()) return chat;
+        String key = McpServer.CALLER_KEY.get();
+        return key != null && !key.isEmpty() ? key : String.valueOf(screenKey());
+    }
+
+    private static String gateScreenKey(String pkg, ScreenDecision.Screen scr) {
+        if (scr == null) return pkg == null ? "" : pkg;
+        return (pkg == null ? "" : pkg) + "\n" + scr.title + "\n" + scr.url + "\n" + scr.form;
+    }
+
+    private static String gateControlKey(ScreenDecision.Control ctl, String viewId) {
+        if (ctl == null) return "";
+        return (viewId == null ? "" : viewId) + "\n" + ctl.words + "\n" + ctl.type;
     }
 
     /** A finger's path that also remembers its points: the helper of background mode takes points, not a Path. */
@@ -4657,6 +4704,11 @@ final class Tools {
                 str(target.getClassName()), hintOf(target), descOf(target), target.isShowingHintText(), "");
         ScreenDecision.Screen scr = screenFor(target, ctl, shop);
         ScreenDecision.Outcome payOut = ScreenDecision.decide(ctl, scr);
+        final String gateTask = taskKey();
+        final String gateScreen = gateScreenKey(pkg, scr);
+        final String gateControl = gateControlKey(ctl, viewId);
+        boolean sendControl = !enter && (ScreenDecision.isSendLike(ctl) || Guard.sends(svc, target)
+                || (hit != null && Guard.sends(svc, hit)));
         boolean browserNav = !enter && !ruleRun() && browserNav(target, hit, pkg, viewId);
         // Paying never goes through a notification rule's run: Maya never presses pay, even with no one there.
         // A committing control on a checkout or payment screen is the person's, never an Approve card.
@@ -4668,13 +4720,23 @@ final class Tools {
             return unseenHandsOn(verb(enter ? "Press Enter on" : "Tap", label), pkg, label, r.centerX(), r.centerY(), shop || secretNode(target) || secretNode(hit));
         }
         if (payOut == ScreenDecision.Outcome.PERSON) {
-            String label = Guard.ownLabel(target);
-            if (label == null && !labels.isEmpty()) label = labels.get(0);
-            final String l = label;
-            MayaCards.next(MayaCards.Action.PAYMENT);
-            String r = guardAction(verb(enter ? "Press Enter on" : "Tap", l),
-                    in -> tapCard(l, in), null, false, false, true);
-            return r == null ? "" : r;
+            boolean bypass = GateMemory.canBypassPayment(scr, ctl, pkg, sendControl)
+                    && GateMemory.takeNotPaying(gateTask, gateScreen, gateControl);
+            if (bypass) {
+                // "That's not paying" was pressed for this same control and screen: judge it once more, never approve it.
+                payOut = ScreenDecision.Outcome.SILENT;
+            } else {
+                String label = Guard.ownLabel(target);
+                if (label == null && !labels.isEmpty()) label = labels.get(0);
+                final String l = label;
+                MayaCards.next(MayaCards.Action.PAYMENT);
+                String r = guardAction(verb(enter ? "Press Enter on" : "Tap", l),
+                        in -> tapCard(l, in), null, false, false, true);
+                if (GateMemory.canBypassPayment(scr, ctl, pkg, sendControl) && SafetyMode.notPayingReply(r)) {
+                    GateMemory.rememberNotPaying(gateTask, gateScreen, gateControl);
+                }
+                return r == null ? "" : r;
+            }
         }
         if (ScreenDecision.deleteAsk(ctl, scr)) {
             String label = Guard.ownLabel(target);
@@ -4733,9 +4795,9 @@ final class Tools {
         boolean guardSends = !enter && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
         if (ch == SendRules.Channel.MAIL) {
             boolean send = enter ? false // (Enter in a mail's field adds a line or a recipient)
-                    : guardSends;
+                    : (guardSends || sendLike);
             if (send) {
-                return withSendLog(labels, viewId, contactCard(ch, singleMailTo(), null, false, unclear));
+                return mailSendCard(labels, viewId, unclear);
             }
         } else if (ComposerSend.isSend(ch, enter, guardSends, sendLike, labels, viewId, besideFilled,
                 onPicker, target.isEditable(), target.isScrollable(), target.isClickable(), inList,
@@ -5251,7 +5313,13 @@ final class Tools {
      * Never, or This time / Don't for a vague recipient. "" when it may go ahead, else why not.
      */
     private String contactCard(SendRules.Channel ch, String who, String task) throws InterruptedException {
-        return contactCard(ch, who, task, false, false);
+        return contactCard(ch, who, task, false, false, null);
+    }
+
+    private String mailSendCard(List<String> labels, String viewId, boolean unclear) throws InterruptedException {
+        SendRules.MailDraft mail = readMailDraft();
+        if (GateMemory.mailRefused(taskKey(), mail.key(), taskWords())) return ContactCard.mailAlreadyRefused();
+        return withSendLog(labels, viewId, contactCard(SendRules.Channel.MAIL, mail.who(), null, false, unclear, mail));
     }
 
     private static boolean inList(AccessibilityNodeInfo n) {
@@ -5279,6 +5347,11 @@ final class Tools {
     /** oneShot: the press doesn't say what it does, so it asks this time, whatever was saved but Never. */
     private String contactCard(SendRules.Channel ch, String who, String task, boolean permissionTried, boolean oneShot)
             throws InterruptedException {
+        return contactCard(ch, who, task, permissionTried, oneShot, null);
+    }
+
+    private String contactCard(SendRules.Channel ch, String who, String task, boolean permissionTried, boolean oneShot,
+                               SendRules.MailDraft mail) throws InterruptedException {
         SendRules.Store rules = contactRules(svc);
         ContactNames.Access acc = ContactNames.access(svc);
         ContactNames.Book book = acc == ContactNames.Access.GRANTED ? ContactNames.phoneBook(svc)
@@ -5291,12 +5364,18 @@ final class Tools {
         ContactNames.Verdict v = ContactNames.decide(pick, book, acc, ContactNames.askedThisTask() || permissionTried,
                 numbers, region);
         boolean vague = v.kind != ContactNames.Kind.NAMED || !v.offerAlways;
+        if (mail != null) vague = vague || mail.vague();
         String display = v.display != null && !v.display.trim().isEmpty() ? v.display.trim() : who;
         String what = ch == SendRules.Channel.CALL ? "call" : ch == SendRules.Channel.MAIL ? "email" : ch == SendRules.Channel.SMS
                 ? "text" : "WhatsApp message";
         String resolved = v.matchName != null && !v.matchName.trim().isEmpty() ? v.matchName.trim() : display;
         String saveWho = resolved != null && !SendRules.vague(resolved) ? resolved
                 : (!vague && display != null && !SendRules.vague(display) ? display : null);
+        if (mail != null) {
+            for (String addr : mail.recipients) {
+                if (rules.neverApplies(ch, addr)) return ContactCard.blockedNever(what, addr, false);
+            }
+        }
         if (ContactCard.neverRefuses(rules, ch, who, resolved)) {
             String n = ContactCard.neverName(rules, ch, who, resolved);
             return ContactCard.blockedNever(what, n, ContactCard.neverNameFromBook(rules, ch, who, resolved,
@@ -5316,7 +5395,11 @@ final class Tools {
             if (step == ApprovalRules.Step.GO) return "";
         }
         String q;
-        if (v.kind == ContactNames.Kind.SUGGESTION && display != null && !display.isEmpty()) {
+        if (ch == SendRules.Channel.MAIL && mail != null) {
+            q = mail.recipientUnreadable ? svc.getString(R.string.maya_contact_card_mail_unknown)
+                    : svc.getString(R.string.maya_contact_card_mail, mail.recipientText());
+            q += "\n" + ContactCard.mailDetails(mail);
+        } else if (v.kind == ContactNames.Kind.SUGGESTION && display != null && !display.isEmpty()) {
             q = svc.getString(R.string.maya_contact_looks_like, display);
         } else if (vague) {
             q = svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_contact_card_unknown_call
@@ -5360,7 +5443,7 @@ final class Tools {
             if (ContactCard.recipientMissingOrChanged(who, whoNow, draftBefore, draftNow)) {
                 return ContactCard.SCREEN_CHANGED;
             }
-            return contactCard(ch, whoNow, task, true, oneShot);
+            return contactCard(ch, whoNow, task, true, oneShot, mail);
         }
         String choice = i < 0 || i >= SendRules.options(vague || oneShot).size() ? null
                 : SendRules.options(vague || oneShot).get(i);
@@ -5411,6 +5494,10 @@ final class Tools {
             return "Not sent: the user answered the card in their own words instead: " + answer.substring(answer.indexOf(':') + 1).trim()
                     + " Do what they say; if it's unclear, ask them.";
         }
+        if (ch == SendRules.Channel.MAIL && mail != null) {
+            GateMemory.rememberMailRefusal(taskKey(), mail.key(), taskWords());
+            return ContactCard.mailSaidNo();
+        }
         return ContactCard.blockedNotApproved(what, display != null ? display : who, v.fromPhoneBook, vague);
     }
 
@@ -5460,7 +5547,19 @@ final class Tools {
         return SendRules.mailRecipients(texts);
     }
 
-    private static final java.util.regex.Pattern TO_ID = java.util.regex.Pattern.compile("(?i)[:/](to|to_field|to_content|recipient[a-z_]*|peoplekit[a-z_]*)$");
+    /** The whole mail on a compose screen: all recipients, subject and body (the fields as the app names them). */
+    private SendRules.MailDraft readMailDraft() {
+        List<String> to = new ArrayList<>(), subject = new ArrayList<>(), body = new ArrayList<>();
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || Guard.isMaya(root)) continue;
+            collectMail(root, to, subject, body, false, 0);
+        }
+        return SendRules.mailDraft(to, subject, body);
+    }
+
+    private static final java.util.regex.Pattern TO_ID = java.util.regex.Pattern.compile("(?i)[:/](to|to_field|to_content|recipient[a-z_]*|peoplekit[a-z_]*|cc|bcc)$");
 
     private static void collectTo(AccessibilityNodeInfo n, List<String> out, boolean inTo, int depth) {
         if (n == null || depth > 40 || out.size() > 200) return;
@@ -5471,5 +5570,46 @@ final class Tools {
             if (n.getContentDescription() != null) out.add(n.getContentDescription().toString());
         }
         for (int i = 0; i < n.getChildCount(); i++) collectTo(n.getChild(i), out, to, depth + 1);
+    }
+
+    private static void collectMail(AccessibilityNodeInfo n, List<String> to, List<String> subject, List<String> body,
+                                    boolean inTo, int depth) {
+        if (n == null || depth > 40 || to.size() + subject.size() + body.size() > 300) return;
+        if (!n.isVisibleToUser()) return;
+        String id = n.getViewIdResourceName();
+        String hint = hintOf(n), desc = descOf(n);
+        String kind = SendRules.mailFieldKind(id, hint, desc);
+        boolean toNode = inTo || "recipient".equals(kind) || (id != null && TO_ID.matcher(id).find());
+        if (toNode) {
+            addMailText(to, n.getText());
+            addMailText(to, n.getContentDescription());
+        } else if ("subject".equals(kind)) {
+            if (n.isEditable()) addMailText(subject, fieldText(n));
+        } else if (n.isEditable() && mailBodyEditable(n, id, hint, desc, kind)) {
+            addMailText(body, fieldText(n));
+        }
+        for (int i = 0; i < n.getChildCount(); i++) collectMail(n.getChild(i), to, subject, body, toNode, depth + 1);
+    }
+
+    private static boolean mailBodyEditable(AccessibilityNodeInfo n, String id, String hint, String desc,
+                                            String kind) {
+        if ("body".equals(kind)) return true;
+        if (!kind.isEmpty()) return false; // recipient or subject node
+        String blob = ((id == null ? "" : id) + " " + hint + " " + desc).toLowerCase(Locale.ROOT);
+        if (blob.contains("search")) return false;
+        String type = ScreenWalk.inputTypeName(n.getInputType());
+        if (n.isPassword() || ScreenDecision.isNumericType(type) || "phone".equals(type) || "password".equals(type)) {
+            return false;
+        }
+        if (id != null && ScreenDecision.namedAmount(id, hint)) return false;
+        return !SafetyNet.secretBox(desc, id, hint, type);
+    }
+
+    private static void addMailText(List<String> out, CharSequence cs) {
+        if (cs == null || out.size() > 200) return;
+        String s = cs.toString().trim();
+        if (s.isEmpty()) return;
+        if (!out.isEmpty() && s.equals(out.get(out.size() - 1))) return;
+        out.add(s);
     }
 }

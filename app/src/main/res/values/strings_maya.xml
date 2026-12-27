@@ -31,6 +31,7 @@
     <string name="maya_contact_card_sms">Send a text to %1$s?</string>
     <string name="maya_contact_card_whatsapp">Send a WhatsApp message to %1$s?</string>
     <string name="maya_contact_card_mail">Send this email to %1$s?</string>
+    <string name="maya_contact_card_mail_unknown">Send this email? Maya can\'t read the recipient.</string>
     <string name="maya_contact_card_unknown_call">Place this call? Maya can\'t tell who it goes to.</string>
     <string name="maya_contact_card_unknown_send">Send this? Maya can\'t tell who it goes to.</string>
     <string name="maya_contact_looks_like">Looks like %1$s</string>

@@ -396,4 +396,27 @@ public class ApprovalRulesTest {
                         Arrays.asList(), "com.phonepe.app:id/amount",
                         true, false, false, false, false, false));
     }
+
+    @Test
+    public void mailComposeChromeNeedsNoCard() {
+        for (String label : Arrays.asList("Add Cc", "Add Bcc", "Add Cc/Bcc", "Compose", "Add recipients",
+                "Close keyboard", "Hide keyboard")) {
+            assertEquals("silent: " + label, ApprovalRules.Kind.OTHER,
+                    ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                            Arrays.asList(label), "com.google.android.gm:id/mail_action", false, false, true, false));
+        }
+        for (String id : Arrays.asList("add_cc", "add_bcc", "add_recipients", "compose", "close_keyboard",
+                "hide_keyboard")) {
+            assertEquals("silent id: " + id, ApprovalRules.Kind.OTHER,
+                    ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                            Arrays.asList(), "com.google.android.gm:id/" + id, false, false, true, false));
+        }
+        // An unclear button in a mail compose still asks.
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                        Arrays.asList("Continue"), "com.google.android.gm:id/next", false, false, true, false));
+        assertEquals(ApprovalRules.Kind.UNKNOWN,
+                ApprovalRules.classifyUnclassified(false, "com.google.android.gm", false, SendRules.Channel.MAIL,
+                        Arrays.asList(), "com.google.android.gm:id/action_x", false, false, true, false));
+    }
 }

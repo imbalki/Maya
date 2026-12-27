@@ -166,13 +166,19 @@ final class SafetyMode {
      * "That's not paying" (a wrong match) goes another way; every other answer, skip or timeout stops
      * without Maya pressing, swiping, typing a PIN or submitting.
      */
+    static final String NOT_PAYING =
+            "BLOCKED by Maya's safety rule: that step is not a payment. Maya did not press it. Go another way.";
+
     static String payStopped(String questionAnswer) {
         String a = questionAnswer == null ? "" : questionAnswer.toLowerCase(Locale.ROOT);
-        if (a.contains("not paying")) {
-            return "BLOCKED by Maya's safety rule: that step is not a payment. Maya did not press it. Go another way.";
-        }
+        if (a.contains("not paying")) return NOT_PAYING;
         return "STOPPED: Maya never pays. You pay in the store app. Maya did not press, swipe, type a PIN or submit. "
                 + "Call read_screen before going on.";
+    }
+
+    /** The payment card's answer was "That's not paying" (not any other stop). */
+    static boolean notPayingReply(String result) {
+        return result != null && result.contains("that step is not a payment");
     }
 
     /** After the unseen card: Maya never presses. answer: the question's; done: the words of its button. */

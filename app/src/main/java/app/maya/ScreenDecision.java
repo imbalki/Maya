@@ -642,7 +642,7 @@ final class ScreenDecision {
     static final class Scene {
         static final Scene NONE = new Scene(false, false, false, "", false, false);
         final boolean composerSend, hasMessageBox, inlineDelete, hasAmount, hasUnknown;
-        final boolean composerDecided, composerUnreadable, composerUnknown;
+        final boolean composerDecided, composerUnreadable, composerUnknown, mailCompose;
         final String containerText, composerText;
         final int composerL, composerT, composerR, composerB;
 
@@ -678,6 +678,15 @@ final class ScreenDecision {
               boolean hasAmount, boolean hasUnknown, String composerText, boolean composerDecided,
               boolean composerUnreadable, boolean composerUnknown,
               int composerL, int composerT, int composerR, int composerB) {
+            this(composerSend, hasMessageBox, inlineDelete, containerText, hasAmount, hasUnknown, composerText,
+                    composerDecided, composerUnreadable, composerUnknown, composerL, composerT, composerR, composerB,
+                    false);
+        }
+
+        Scene(boolean composerSend, boolean hasMessageBox, boolean inlineDelete, String containerText,
+              boolean hasAmount, boolean hasUnknown, String composerText, boolean composerDecided,
+              boolean composerUnreadable, boolean composerUnknown,
+              int composerL, int composerT, int composerR, int composerB, boolean mailCompose) {
             this.composerSend = composerSend;
             this.hasMessageBox = hasMessageBox;
             this.inlineDelete = inlineDelete;
@@ -692,6 +701,7 @@ final class ScreenDecision {
             this.composerT = composerT;
             this.composerR = composerR;
             this.composerB = composerB;
+            this.mailCompose = mailCompose;
         }
     }
 
@@ -913,7 +923,13 @@ final class ScreenDecision {
         // Composer Send is a message in any app (Telegram, web chat, an unlisted messenger),
         // not only packages on Buddy's chat list. Payment signs still use all snippets when
         // this is not a messaging app (see !messaging below).
-        boolean composerSend = scene.composerSend;
+        // A native mail app's Send is a mail send even when its body box is unclassified:
+        // it goes to the mail card, never the payment card. A web page or any other app's control
+        // keeps the ordinary payment rules.
+        boolean mailSend = !browserPage && control != null && !control.enter
+                && SendRules.channelOf(pkg) == SendRules.Channel.MAIL
+                && (isSendLike(control) || ComposerSend.sendId(control.id));
+        boolean composerSend = scene.composerSend || mailSend;
         long started = System.nanoTime();
         boolean cutShort = partMissing;
         StringBuilder text = new StringBuilder();
@@ -1257,7 +1273,7 @@ final class ScreenDecision {
         int cr = picked == null ? 0 : picked.r;
         int cb = picked == null ? 0 : picked.b;
         return new Scene(composer, hasBox, inline, containerText, hasAmount, hasUnknown,
-                composerText, decided, unreadable, composerUnknown, cl, ct, cr, cb);
+                composerText, decided, unreadable, composerUnknown, cl, ct, cr, cb, mailComposeFields);
     }
 
     /** The same box collected twice (around walk, then rest walk) is one composer. */

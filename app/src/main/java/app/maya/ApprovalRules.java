@@ -94,6 +94,16 @@ final class ApprovalRules {
                     + "home|tab|profile|history|help|info|settings|filter|sort|refresh|scroll|list|row|"
                     + "toolbar|header|title|bottom_nav|fab_new|compose|new_chat|new_message)(?:$|[_.:/-])");
 
+    /** Mail compose chrome that sends nothing: Add Cc/Bcc, Compose, Add recipients, close/hide keyboard. */
+    private static final java.util.regex.Pattern MAIL_COMPOSE_SAFE_LABEL = java.util.regex.Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:(?:add\\s+)?(?:cc|bcc)(?:\\s*/\\s*(?:cc|bcc))?|add\\s+(?:recipients?|more\\s+recipients?)|"
+                    + "recipients?|compose|new\\s+(?:email|mail|message)|close\\s+keyboard|hide\\s+keyboard|"
+                    + "dismiss\\s+keyboard|keyboard)[^\\p{L}]*$");
+    private static final java.util.regex.Pattern MAIL_COMPOSE_SAFE_ID = java.util.regex.Pattern.compile(
+            "(?i)(?:^|[_.:/-])(?:add_?cc|add_?bcc|cc|bcc|add_?recipients?|recipients?|compose|"
+                    + "new_?(?:email|mail|message)|close_?keyboard|hide_?keyboard|dismiss_?keyboard|keyboard|"
+                    + "ime_?action_?none)(?:$|[_.:/-])");
+
     /** Picture-only post / story / tweet / review buttons, known only by id. */
     private static final java.util.regex.Pattern POST_ID = java.util.regex.Pattern.compile(
             "(?i)(?:^|[_.:/-])(?:post|publish|tweet|reels?_?share|story_?share|share_?story|add_?story|"
@@ -200,7 +210,8 @@ final class ApprovalRules {
             return Kind.OTHER;
         }
         if (channel == SendRules.Channel.MAIL) {
-            if (hasMailRecipients && isUnclearComposerButton(labels, viewId)) return Kind.UNKNOWN;
+            if (hasMailRecipients && !mailComposeSafeButton(labels, viewId)
+                    && isUnclearComposerButton(labels, viewId)) return Kind.UNKNOWN;
             return Kind.OTHER;
         }
         if (SendRules.dialer(pkg)) {
@@ -286,6 +297,15 @@ final class ApprovalRules {
 
     private static boolean isUnclearComposerButton(List<String> labels, String viewId) {
         return isUnclearComposerButton(labels, viewId, false);
+    }
+
+    private static boolean mailComposeSafeButton(List<String> labels, String viewId) {
+        if (labels != null) {
+            for (String l : labels) {
+                if (l != null && MAIL_COMPOSE_SAFE_LABEL.matcher(l.trim()).matches()) return true;
+            }
+        }
+        return labelsEmpty(labels) && matchesId(MAIL_COMPOSE_SAFE_ID, viewId);
     }
 
     private static boolean isUnclearComposerButton(List<String> labels, String viewId, boolean filledComposer) {
