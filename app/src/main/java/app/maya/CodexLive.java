@@ -254,7 +254,12 @@ final class CodexLive {
             }
             return false;
         }
-        return LiveTurns.leftOpenedApp(byTaskPkg, front);
+        if (!LiveTurns.leftOpenedApp(byTaskPkg, front)) return false;
+        if (LiveTurns.taskSwitchEnds(ses.running, taskPaused, byTaskPkg, front)) return true;
+        byTaskPkg = front; // the task's own tap or link opened another app: follow it
+        byTaskPrev = null;
+        log("task opened another app");
+        return false;
     }
 
     /** The chat isn't in front: neither provider hears or speaks until it is again. */

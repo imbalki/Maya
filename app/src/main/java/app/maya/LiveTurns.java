@@ -154,6 +154,15 @@ final class LiveTurns {
         return !openedPkg.equals(frontPkg) && !overlayPackage(frontPkg);
     }
 
+    /**
+     * A switch from the task-opened app to another app or Home is taken as the task's new opened app while the task
+     * is running and not paused; only when the task is not running, or is paused, does it mean the person left.
+     */
+    static boolean taskSwitchEnds(boolean running, boolean taskPaused, String openedPkg, String frontPkg) {
+        if (!leftOpenedApp(openedPkg, frontPkg)) return false;
+        return !(running && !taskPaused);
+    }
+
     /** A ChatGPT call still waits for its chat's focus to begin (no page yet), for longer than the limit: it's given up. */
     static boolean focusLate(boolean phone, boolean pageOpen, long sinceStartMs, long limitMs) {
         return !phone && !pageOpen && sinceStartMs > limitMs;

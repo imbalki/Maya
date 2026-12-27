@@ -32,10 +32,23 @@ public class LiveVoiceSmoothTest {
         assertTrue(LiveTurns.overlayPackage("com.android.permissioncontroller"));
         assertTrue(LiveTurns.overlayPackage("com.samsung.android.honeyboard"));
         assertFalse(LiveTurns.overlayPackage("com.android.contacts"));
+        assertFalse("a running, unpaused task follows its own tap or link",
+                LiveTurns.taskSwitchEnds(true, false, "com.samsung.android.messaging",
+                        "com.google.android.apps.messaging"));
+        assertFalse("Home while the task still runs is taken as the new front app",
+                LiveTurns.taskSwitchEnds(true, false, "com.android.contacts",
+                        "com.google.android.apps.nexuslauncher"));
+        assertTrue("a paused task ends when another app or Home opens",
+                LiveTurns.taskSwitchEnds(true, true, "com.samsung.android.messaging",
+                        "com.google.android.apps.messaging"));
+        assertTrue("a finished task ends when the person opens another app or Home",
+                LiveTurns.taskSwitchEnds(false, false, "com.android.contacts",
+                        "com.google.android.apps.nexuslauncher"));
+        assertFalse(LiveTurns.taskSwitchEnds(true, false, "com.android.contacts", "com.android.contacts"));
         String live = source("app/src/main/java/app/maya/CodexLive.java");
         assertTrue(live.contains("private static boolean taskSwitchedAway()"));
         assertTrue(live.contains("private static void useTaskOpen()"));
-        assertTrue(live.contains("LiveTurns.leftOpenedApp(byTaskPkg, front)"));
+        assertTrue(live.contains("LiveTurns.taskSwitchEnds(ses.running, taskPaused, byTaskPkg, front)"));
         assertTrue(live.contains("if (taskSwitchedAway()) {"));
     }
 
@@ -79,22 +92,34 @@ public class LiveVoiceSmoothTest {
     @Test
     public void oneVoiceIsSelectedBeforeFirstReplyAndSavedOnlyWhenSet() throws Exception {
         assertEquals("saved", Voice.voiceChoice("com.google.android.tts", "com.google.android.tts", "saved",
-                java.util.Arrays.asList("saved", "other"), "default"));
+                "default", java.util.Arrays.asList("saved", "other"), "default"));
         assertEquals("the engine asked for is not the actual engine", "default",
-                Voice.voiceChoice("com.google.android.tts", "com.samsung.SMT", "saved",
+                Voice.voiceChoice("com.google.android.tts", "com.samsung.SMT", "saved", "default",
                         java.util.Arrays.asList("saved", "other"), "default"));
         assertEquals("a missing voice takes the engine default", "default",
-                Voice.voiceChoice("com.google.android.tts", "com.google.android.tts", "gone",
+                Voice.voiceChoice("com.google.android.tts", "com.google.android.tts", "gone", "default",
                         java.util.Arrays.asList("other"), "default"));
+        assertEquals("a later default voice picked by the person wins over the remembered one", "new-default",
+                Voice.voiceChoice("com.google.android.tts", "com.google.android.tts", "saved", "old-default",
+                        java.util.Arrays.asList("saved", "new-default"), "new-default"));
         assertTrue(Voice.voiceSet(android.speech.tts.TextToSpeech.SUCCESS));
         assertFalse(Voice.voiceSet(android.speech.tts.TextToSpeech.ERROR));
         String voice = source("app/src/main/java/app/maya/Voice.java");
         assertTrue(voice.contains("private static String actualEngine(TextToSpeech t)"));
         assertTrue(voice.contains("voiceSet(tts.setVoice(v))"));
         assertTrue(voice.contains("putString(\"engine\", actualEngine(tts))"));
+        assertTrue(voice.contains(".putString(\"default\", defName == null ? \"\" : defName)"));
         assertTrue(voice.contains("private static boolean restoreBaseVoice()"));
         assertTrue(voice.contains("return voiceSet(tts.setVoice(baseVoice));"));
-        assertTrue(voice.contains("if (!restoreBaseVoice())"));
+        assertFalse("without a base voice, voice switching is skipped", Voice.canSwitchBaseVoice(false));
+        assertTrue(Voice.canSwitchBaseVoice(true));
+        assertFalse("no base voice means no language switching",
+                Voice.switchForReply(false, "La reunión empieza a las tres de la tarde en la sala.", "en", "es"));
+        assertTrue(Voice.switchForReply(true, "La reunión empieza a las tres de la tarde en la sala.", "en", "es"));
+        assertFalse(Voice.switchForReply(true, "Hola", "en", "es"));
+        assertTrue("a failed restore still speaks with the engine's voice", voice.contains("else if (switching) {"));
+        assertTrue(voice.contains("restoreBaseVoice(); // back to the one chosen voice"));
+        assertFalse("restore failure never returns before speak", voice.contains("if (!restoreBaseVoice())"));
         assertFalse(voice.contains("rememberedVoice"));
     }
 

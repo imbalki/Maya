@@ -1091,21 +1091,35 @@ final class Voice {
     }
 
     /**
-     * The remembered voice wins only when the actual engine is the same and that voice still exists; otherwise the
-     * engine's default voice is used for the whole session. A network voice that exists is kept too.
+     * The remembered voice wins only when the actual engine is the same, the engine's default voice has not changed
+     * since it was saved, and that voice still exists; otherwise the engine's default voice is used. A network voice
+     * that exists is kept too.
      */
-    static String voiceChoice(String actualEngine, String savedEngine, String savedVoice,
+    static String voiceChoice(String actualEngine, String savedEngine, String savedVoice, String savedDefault,
                               java.util.Collection<String> available, String defaultVoice) {
         String ae = actualEngine == null ? "" : actualEngine;
         String se = savedEngine == null ? "" : savedEngine;
-        if (savedVoice != null && !savedVoice.isEmpty() && available != null && available.contains(savedVoice)
-                && ae.equals(se)) return savedVoice;
+        String d = defaultVoice == null ? "" : defaultVoice;
+        String sd = savedDefault == null ? "" : savedDefault;
+        if (!ae.equals(se) || !d.equals(sd)) return defaultVoice;
+        if (savedVoice != null && !savedVoice.isEmpty() && available != null && available.contains(savedVoice))
+            return savedVoice;
         return defaultVoice;
     }
 
     /** Only a successful setVoice counts as selecting the voice. */
     static boolean voiceSet(int result) {
         return result == TextToSpeech.SUCCESS;
+    }
+
+    /** Without a base voice actually set, skip voice switching and speak with the engine's own voice. */
+    static boolean canSwitchBaseVoice(boolean baseSelected) {
+        return baseSelected;
+    }
+
+    /** Whether this whole reply should temporarily use another language; no base voice means no switching. */
+    static boolean switchForReply(boolean baseSelected, String text, String baseLang, String detectedLang) {
+        return canSwitchBaseVoice(baseSelected) && shouldSwitchLanguage(text, baseLang, detectedLang);
     }
 
     /**
@@ -1165,6 +1179,7 @@ final class Voice {
         android.content.SharedPreferences sp = ttsPrefs(c);
         String savedEngine = sp.getString("engine", "");
         String savedName = sp.getString("voice", "");
+        String savedDefault = sp.getString("default", "");
         java.util.Set<android.speech.tts.Voice> voices = null;
         try {
             voices = tts.getVoices();
@@ -1188,11 +1203,11 @@ final class Voice {
             }
         }
         String engine = actualEngine(tts);
-        String chosen = voiceChoice(engine, savedEngine, savedName, byName.keySet(),
-                def == null ? null : def.getName());
+        String defName = def == null ? null : def.getName();
+        String chosen = voiceChoice(engine, savedEngine, savedName, savedDefault, byName.keySet(), defName);
         android.speech.tts.Voice pick = chosen == null ? null : byName.get(chosen);
         if (pick == null) pick = def;
-        if (pick == null) return; // no voice could be selected: do not speak in an unknown one
+        if (pick == null) return; // no voice could be selected: speak with the engine's own voice
         boolean ok = setVoiceResult(pick);
         if (!ok) { // the remembered voice failed: take the engine's default voice and stay with it
             android.speech.tts.Voice fallback = def;
@@ -1207,12 +1222,13 @@ final class Voice {
                 ok = setVoiceResult(pick);
             }
         }
-        if (!ok) return; // only a voice that was actually set is used and saved
+        if (!ok) return; // setVoice refused: skip switching and speak with whatever engine has
         baseVoice = pick;
         baseLocale = pick.getLocale();
         String name = pick.getName();
         if (name != null && !name.isEmpty()) {
-            sp.edit().putString("engine", actualEngine(tts)).putString("voice", name).apply();
+            sp.edit().putString("engine", actualEngine(tts)).putString("voice", name)
+                    .putString("default", defName == null ? "" : defName).apply();
         }
     }
 
@@ -1363,14 +1379,16 @@ final class Voice {
                 if (gen != sayGen) return;
                 sayPending--;
                 // (listening began while the language was being found, or the engine started: not over the user)
-                if (tts == null || !ttsReady || listening() || liveRun || baseVoice == null) {
+                if (tts == null || !ttsReady || listening() || liveRun) {
                     spokenEnded(false);
                     return;
                 }
+                boolean switching = canSwitchBaseVoice(baseVoice != null && baseLocale != null);
                 java.util.Locale base = baseLocale != null ? baseLocale
                         : baseVoice != null ? baseVoice.getLocale() : null;
-                boolean foreign = loc != null && base != null && base.getLanguage() != null
-                        && shouldSwitchLanguage(text, base.getLanguage(), loc.getLanguage());
+                boolean foreign = switchForReply(switching, text,
+                        base == null ? null : base.getLanguage(),
+                        loc == null ? null : loc.getLanguage());
                 if (foreign) {
                     java.util.Locale now = null;
                     try {
@@ -1393,19 +1411,15 @@ final class Voice {
                             String region = region(loc.getLanguage());
                             target = region.isEmpty() ? loc : new java.util.Locale(loc.getLanguage(), region);
                             int set = tts.setLanguage(target);
-                            if (set < TextToSpeech.LANG_AVAILABLE && !restoreBaseVoice()) {
-                                spokenEnded(false);
-                                return;
-                            }
-                        } else if (!restoreBaseVoice()) {
-                            spokenEnded(false);
-                            return;
+                            if (set < TextToSpeech.LANG_AVAILABLE) restoreBaseVoice();
+                        } else {
+                            restoreBaseVoice();
                         }
                     }
-                } else if (!restoreBaseVoice()) { // back to the one chosen voice, set and checked again
-                    spokenEnded(false);
-                    return;
+                } else if (switching) {
+                    restoreBaseVoice(); // back to the one chosen voice, set and checked again
                 }
+                // (no base voice or a failed restore still speaks with whatever voice the engine has)
                 // (longer than the engine takes in one go, it would read nothing at all)
                 java.util.List<String> parts = pieces(text, PIECE);
                 String id = "maya-" + System.nanoTime() + "-";
