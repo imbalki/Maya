@@ -750,8 +750,10 @@ final class CodexLive {
                 : ses.running ? R.string.live_status_working
                 : awaiting ? R.string.live_status_thinking
                 : R.string.live_status_listening;
-        String t = app.getString(taskPaused ? R.string.maya_live_task_paused_status
-                : held ? R.string.maya_live_waits : s);
+        String t = taskPaused ? app.getString(R.string.maya_live_task_paused_status)
+                : held ? app.getString(R.string.maya_live_waits)
+                : s == R.string.live_status_working && ses.status != null && !ses.status.isEmpty() ? ses.status
+                : app.getString(s);
         if (!t.equals(statusText)) log("status: " + t);
         statusText = t;
         for (Ui u : new ArrayList<>(uis)) u.onStatus(t);

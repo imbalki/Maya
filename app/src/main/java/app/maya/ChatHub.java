@@ -1171,7 +1171,7 @@ final class ChatHub {
             ses.autoRun = auto;
             if (auto) sessions.save(ses);
             ses.scheduledRun = scheduled;
-            ses.status = app.getString(R.string.hub_thinking);
+            ses.status = app.getString(R.string.hub_got_it);
             changed();
             run[0] = ses.runId;
             watch(ses);
@@ -1801,7 +1801,7 @@ final class ChatHub {
         ses.autoRun = true;
         ses.autoHold = hold;
         run[0] = ses.runId;
-        ses.status = app.getString(R.string.hub_thinking);
+        ses.status = app.getString(R.string.hub_got_it);
         if (hold) { // (the wait's alarm is set again for while it tries: if Android closes Maya now, it tries again)
             ses.autoWaitAt = System.currentTimeMillis() + AUTO_RETRY_MS;
             Auto.arm(app, ses);
@@ -2669,7 +2669,7 @@ final class ChatHub {
                                 Models.tokens(cm.optLong("pre_tokens")), Models.tokens(ses.ctxUsed)));
                     }
                 } else if ("init".equals(ev.optString("subtype"))) {
-                    ses.status = app.getString(R.string.hub_thinking);
+                    thinkingStatus(ses);
                     // the model really in use (Claude Code says it here), shown when the chat is on "Default"
                     String m = ev.optString("model", "");
                     if (!m.isEmpty() && !m.equals(ses.actualModel)) {
@@ -2712,6 +2712,7 @@ final class ChatHub {
                             add(ses, Bubble.Kind.MAYA, t, replyFiles(ses, t));
                             ses.lastReply = t;
                             ses.gotText = true;
+                            if (ses.running) ses.status = ""; // (an answer replaced the short starting line)
                             CodexLive.agentSaid(ses, t); // a live voice call in this chat tells the user
                         }
                     } else if ("tool_use".equals(c.optString("type"))) {
@@ -3602,7 +3603,7 @@ final class ChatHub {
                 }
                 startRun(ses);
                 run[0] = ses.runId;
-                ses.status = app.getString(R.string.hub_thinking);
+                ses.status = app.getString(R.string.hub_got_it);
                 sessions.save(ses);
                 watch(ses);
                 return true;
@@ -3749,7 +3750,7 @@ final class ChatHub {
         }
         startRun(ses);
         run[0] = ses.runId;
-        ses.status = app.getString(R.string.hub_thinking);
+        ses.status = app.getString(R.string.hub_got_it);
         changed();
         watch(ses); // (an agent that stops answering is given up on, as in send)
     }
@@ -4035,6 +4036,7 @@ final class ChatHub {
         ses.gaveUp = null;
         ses.autoRun = ses.autoHold = false; // (set by Auto's own sends, after this)
         ses.runSteps = 0;
+        ses.status = app.getString(R.string.hub_got_it); // shown at once, no AI call; replaced by first step or answer
         ses.runLog.clear();
         ses.runErrors.clear();
         ses.heldErrors.clear();
@@ -4144,12 +4146,17 @@ final class ChatHub {
         String live = m.thoughtLive.trim();
         m.thought = m.thoughtWhole.isEmpty() ? live : live.isEmpty() ? m.thoughtWhole : m.thoughtWhole + "\n\n" + live;
         m.thoughtMs = SystemClock.elapsedRealtime() - m.thoughtFrom;
-        ses.status = app.getString(R.string.hub_thinking);
+        thinkingStatus(ses);
         if (!made) return; // (the chat and the bubble draw it again from the message on the change that follows)
         if (m.thought.isEmpty()) return;
         ses.thought = m;
         sessions.add(ses, m);
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
+    }
+
+    /** The model is thinking, but keep the immediate "Got it" line until a real step or answer replaces it. */
+    private void thinkingStatus(Sessions.Session ses) {
+        if (!app.getString(R.string.hub_got_it).equals(ses.status)) ses.status = app.getString(R.string.hub_thinking);
     }
 
     /** The agent's thinking is over (a step or its answer came, or the run ended): its step folds to one line. */
@@ -4311,7 +4318,7 @@ final class ChatHub {
                     ses.cmdAt = o.from;
                 }
             }
-            if (ses.open.isEmpty() && ses.running) ses.status = app.getString(R.string.hub_thinking); // (its model has the result now)
+            if (ses.open.isEmpty() && ses.running) thinkingStatus(ses); // (its model has the result now)
             else if (!ses.open.isEmpty()) ses.status = ses.open.get(ses.open.size() - 1).now;
             sessions.saveSoon(ses);
             return;

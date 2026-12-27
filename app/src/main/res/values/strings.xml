@@ -811,6 +811,7 @@
     <string name="hub_accessibility_off">Maya\'s accessibility service is off, so agents can\'t reach the phone. Turn on Maya in Android\'s Settings → Accessibility.</string>
     <string name="voice_mic_while_using">Choose “While using the app”: with “Only this time”, Android stops Maya a minute after you leave it, even in the middle of a task.</string>
     <!-- Status right after a message is sent, until the agent's first step. -->
+    <string name="hub_got_it">Got it. Working on it…</string>
     <string name="hub_thinking">Thinking…</string>
     <string name="hub_still_waiting">Still waiting for the model to answer…</string>
     <string name="hub_still_reading_local">Still reading… A model on your own computer can take a few minutes, mostly for the first answer.</string>
