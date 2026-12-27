@@ -1648,7 +1648,21 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** Sends the failed task once after a model was picked from a model-trouble card. */
     private void retryAfterModelIfAsked(boolean retryAfter) {
-        if (!retryAfter || ses == null || hub == null || hub.busy(ses)) return;
+        if (!retryAfter || ses == null || hub == null) return;
+        if (TroubleRetry.attempt(ses, hub.busy(ses)) != TroubleRetry.Attempt.SEND) return;
+        String err = hub.resume(ses);
+        if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+    }
+
+    /** Try again on a model-trouble card: send only the still-waiting task; an old card says the chat moved on. */
+    private void retryTroubleTask() {
+        if (ses == null || hub == null) return;
+        TroubleRetry.Attempt attempt = TroubleRetry.attempt(ses, hub.busy(ses));
+        if (attempt == TroubleRetry.Attempt.MOVED_ON) {
+            Toast.makeText(this, R.string.maya_model_card_moved_on, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (attempt != TroubleRetry.Attempt.SEND) return;
         String err = hub.resume(ses);
         if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
     }
@@ -4874,10 +4888,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     break;
                 }
                 if (m != null && m.modelTrouble) {
-                    v = ModelTroubleCard.build(this, text, () -> {
-                        String err = hub.resume(ses);
-                        if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
-                    }, () -> chooseModel(true));
+                    v = ModelTroubleCard.build(this, text, this::retryTroubleTask, () -> chooseModel(true));
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }

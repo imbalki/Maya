@@ -48,6 +48,12 @@ final class MayaActivityLogic {
         return fallback;
     }
 
+    /** True when this Activity tab lists the waiting rows (All and Waiting do; Planned and Done do not). */
+    static boolean listsWaiting(Filter filter) {
+        Filter f = filter == null ? Filter.ALL : filter;
+        return f == Filter.ALL || f == Filter.WAITING;
+    }
+
     /** Label for a filter pill. The Waiting label takes the waiting count as its one format argument. */
     static int filterLabelRes(Filter filter) {
         if (filter == null) return R.string.maya_activity_filter_all;

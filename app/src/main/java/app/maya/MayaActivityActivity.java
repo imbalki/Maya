@@ -110,9 +110,9 @@ public class MayaActivityActivity extends Activity {
         return false;
     }
 
-    /** This screen lists waiting cards and their count, so the bubble need not cover it. */
+    /** This screen lists waiting cards and their count only on the All and Waiting tabs. */
     boolean showsWaiting() {
-        return !forceEmpty();
+        return !forceEmpty() && MayaActivityLogic.listsWaiting(filter);
     }
 
     // ------------------------------------------------------------------ UI
@@ -244,6 +244,8 @@ public class MayaActivityActivity extends Activity {
                         filter = MayaActivityLogic.filterAt(index);
                         chipsWaiting = -1;
                         refresh();
+                        MayaService svc = MayaService.get();
+                        if (svc != null && svc.bubble() != null) svc.bubble().applyEnabled();
                     }
                 });
         chipsHolder.addView(chips, new LinearLayout.LayoutParams(

@@ -4660,6 +4660,12 @@ final class Bubble implements ChatHub.Listener {
                     final Sessions.Session chat = renderedFor;
                     v = ModelTroubleCard.build(svc, text, () -> {
                         if (chat == null || hub == null) return;
+                        TroubleRetry.Attempt attempt = TroubleRetry.attempt(chat, hub.busy(chat));
+                        if (attempt == TroubleRetry.Attempt.MOVED_ON) {
+                            toast(svc.getString(R.string.maya_model_card_moved_on));
+                            return;
+                        }
+                        if (attempt != TroubleRetry.Attempt.SEND) return;
                         String err = hub.resume(chat);
                         if (err != null) toast(err);
                     }, () -> {

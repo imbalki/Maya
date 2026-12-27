@@ -6,6 +6,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -71,6 +72,62 @@ public class FreeLimitAndWaitingTest {
         assertTrue(setup.contains("MayaChats.openWaitingReply"));
         assertTrue(setup.contains("R.string.bubble_pill_waiting_answer"));
         assertTrue(setup.contains("implements") && setup.contains("ChatHub.Listener"));
+    }
+
+    @Test
+    public void newMessageAfterAFailureMakesTheOldCardSendNothingOld() throws Exception {
+        Sessions.Session ses = new Sessions.Session("fresh-1", "opencode");
+        ses.setRetryAfterModel("opencode/deepseek-v4.1-flash-free", "- Sent a message", "Send big friend a message");
+        assertEquals(TroubleRetry.Attempt.SEND, TroubleRetry.attempt(ses, false));
+
+        // The person ignores the card and sends a new message in the same chat: cleared at once.
+        assertTrue(TroubleRetry.clearOnNewMessage(ses));
+        assertFalse(ses.hasRetryAfterModel());
+        assertEquals("", ses.retryAfterModel);
+        assertEquals("", ses.retryAfterDone);
+        assertEquals("", ses.retryAfterPrompt);
+        assertEquals(TroubleRetry.Attempt.MOVED_ON, TroubleRetry.attempt(ses, false));
+        // A second send of the same text sees nothing left to clear.
+        assertFalse(TroubleRetry.clearOnNewMessage(ses));
+
+        String hub = read("app/src/main/java/app/maya/ChatHub.java");
+        assertTrue(hub.contains("private void clearRetryOnNewMessage"));
+        assertTrue(hub.contains("TroubleRetry.clearOnNewMessage(ses)"));
+        assertTrue(hub.contains("clearRetryOnNewMessage(ses);"));
+        String chat = read("app/src/main/java/app/maya/ChatActivity.java");
+        assertTrue(chat.contains("R.string.maya_model_card_moved_on"));
+        assertTrue(chat.contains("TroubleRetry.attempt(ses, hub.busy(ses))"));
+        String bubble = read("app/src/main/java/app/maya/Bubble.java");
+        assertTrue(bubble.contains("TroubleRetry.attempt(chat, hub.busy(chat))"));
+        String strings = read("app/src/main/res/values/strings_maya_screens.xml");
+        assertTrue(strings.contains("<string name=\"maya_model_card_moved_on\">"));
+    }
+
+    @Test
+    public void doubleTapSendsOnceAndLaterTapsSendNothing() {
+        Sessions.Session ses = new Sessions.Session("fresh-2", "opencode");
+        ses.setRetryAfterModel("opencode/deepseek-v4.1-flash-free", "", "Call big friend");
+        assertEquals(TroubleRetry.Attempt.SEND, TroubleRetry.attempt(ses, false));
+        // First tap accepted: the saved retry is cleared and the chat is busy; a quick second tap does nothing.
+        ses.clearRetryAfterModel();
+        assertEquals(TroubleRetry.Attempt.BUSY, TroubleRetry.attempt(ses, true));
+        // Even after the run ends, the same old card sends no generic continuation.
+        assertEquals(TroubleRetry.Attempt.MOVED_ON, TroubleRetry.attempt(ses, false));
+    }
+
+    @Test
+    public void activityWithPlannedOrDoneKeepsTheBubble() throws Exception {
+        assertTrue(MayaActivityLogic.listsWaiting(MayaActivityLogic.Filter.ALL));
+        assertTrue(MayaActivityLogic.listsWaiting(MayaActivityLogic.Filter.WAITING));
+        assertFalse(MayaActivityLogic.listsWaiting(MayaActivityLogic.Filter.PLANNED));
+        assertFalse(MayaActivityLogic.listsWaiting(MayaActivityLogic.Filter.DONE));
+        assertFalse(WaitingScreens.listedInFront(false, false, false,
+                MayaActivityLogic.listsWaiting(MayaActivityLogic.Filter.PLANNED), false));
+        assertFalse(WaitingScreens.listedInFront(false, false, false,
+                MayaActivityLogic.listsWaiting(MayaActivityLogic.Filter.DONE), false));
+        String activity = read("app/src/main/java/app/maya/MayaActivityActivity.java");
+        assertTrue(activity.contains("MayaActivityLogic.listsWaiting(filter)"));
+        assertTrue(activity.contains("svc.bubble().applyEnabled()"));
     }
 
     @Test

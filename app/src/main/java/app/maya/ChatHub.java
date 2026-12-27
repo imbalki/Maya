@@ -473,6 +473,7 @@ final class ChatHub {
 
     /** Sends a message with attachments (ids from Attachments); the helper fetches them before the agent runs. */
     String send(final Sessions.Session ses, String text, List<String> files) {
+        clearRetryOnNewMessage(ses);
         boolean was = userSend;
         userSend = true; // (the user's own message: in a chat set to Auto, Auto picks where it goes)
         try {
@@ -485,6 +486,11 @@ final class ChatHub {
         }
     }
 
+    /** A new message from the person makes any saved retry from an older model-trouble card stale at once. */
+    private void clearRetryOnNewMessage(Sessions.Session ses) {
+        if (TroubleRetry.clearOnNewMessage(ses)) sessions.save(ses);
+    }
+
     /** While a message of the user's own is sent (main thread): see Auto. */
     private boolean userSend;
 
@@ -493,6 +499,7 @@ final class ChatHub {
      * where they are after the message (one path a line: a name can have spaces).
      */
     String send(final Sessions.Session ses, String text, List<String> files, List<String> linux) {
+        clearRetryOnNewMessage(ses);
         if (linux == null || linux.isEmpty()) return send(ses, text, files);
         if (ses.running) return app.getString(R.string.hub_still_working_attachments);
         // A free-AI check is already running: queue this send whole, with the same prompt it would have had
@@ -601,6 +608,7 @@ final class ChatHub {
      * chat. Without the leader the chat's own agent doesn't run: it hears of it with its next turn (Team.digest).
      */
     String sendTeam(final Sessions.Session ses, String text, List<String> files, List<String> linux, java.util.Collection<String> to) {
+        clearRetryOnNewMessage(ses);
         Team t = ses.team;
         if (t == null || !ses.parent.isEmpty()) return send(ses, text, files, linux);
         List<Team.Member> members = new ArrayList<>();
@@ -669,6 +677,7 @@ final class ChatHub {
      * is. files, linux, to: null for none. Returns an error text, or null when sent.
      */
     String sendFromUser(Sessions.Session ses, String text, List<String> files, List<String> linux, java.util.Collection<String> to) {
+        clearRetryOnNewMessage(ses);
         NotifyPrompt.markPending(app);
         Sessions.Session lead = ses.member.isEmpty() ? null : sessions.find(ses.parent);
         Team.Member me = lead == null || lead.team == null ? null : lead.team.byId(ses.member);
