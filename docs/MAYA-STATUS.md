@@ -20,9 +20,9 @@ browser panel, the question card (options, "Type my own answer", Skip), voice, A
 | — | Renamed to Maya everywhere (mapping in UPSTREAM.md); NOTICE | built, CI green |
 | UX-icon | Birdie launcher, notification and bubble icons; ring turns while working | built, needs phone test |
 | AG-2 | First run: OpenCode + the user's OpenRouter key; model picked on the service screen; no silent fall back (OpenRouterSetup) | built, unit-tested, needs phone test |
-| AP-6 | Calls, texts, WhatsApp, mail to a person: This time / Always / Never per contact and channel; vague recipients never Always (SendRules) | built, unit-tested, needs phone test |
-| SM-1 | Fewer checks while testing (on by default): only delete, pay and per-contact cards (SafetyMode) | built, unit-tested, needs phone test |
-| CS-1 | No call in a task that doesn't ask for one; dialer taps that could dial refused (real dialers only) | built, unit-tested, needs phone test |
+| AP-6 | Texts and calls Maya makes itself: This time / Always for this contact / Never, for one contact with one number (SendRules, DirectRules) | built, unit-tested, needs phone test |
+| SM-1 | Deleting, paying and sending ask in every app and in the browser, on every setting; everything else follows upstream's own per-app setting (Guard) | built, unit-tested, needs phone test |
+| CS-1 | call_contact places no call in a task that doesn't ask for one | built, unit-tested, needs phone test |
 | GA-1 | attach_picture phone tool: gallery picture to a new Gmail mail (GalleryAttach, GalleryPick) | built, unit-tested, needs phone test |
 
 ## Not ported (on purpose)
