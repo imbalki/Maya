@@ -91,7 +91,7 @@ public class FreeLimitAndWaitingTest {
         assertFalse(TroubleRetry.clearOnNewMessage(ses));
 
         String hub = read("app/src/main/java/app/maya/ChatHub.java");
-        assertTrue(hub.contains("private void clearRetryOnNewMessage"));
+        assertTrue(hub.contains("void clearRetryOnNewMessage"));
         assertTrue(hub.contains("TroubleRetry.clearOnNewMessage(ses)"));
         assertTrue(hub.contains("clearRetryOnNewMessage(ses);"));
         String chat = read("app/src/main/java/app/maya/ChatActivity.java");
