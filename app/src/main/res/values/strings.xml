@@ -483,7 +483,9 @@
     <!-- ~/.maya/work is a folder: keep it as is. -->
     <string name="chat_linux_tools_what">The agent can then run commands, install packages and edit files in ~/.maya/work, so it can build apps.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
-    <string name="chat_linux_tools_when">Only in this chat, from your next message.</string>
+    <string name="chat_linux_tools_when">Only in this chat. They start with your next message.</string>
+    <string name="chat_linux_tools_on_next">Linux tools will start with your next message.</string>
+    <string name="chat_linux_tools_off_next">Linux tools will stop with your next message.</string>
     <!-- "it" = the agent. -->
     <string name="chat_linux_tools_risk">A malicious message or web page on screen could try to trick it into running commands. Approval cards still guard sending, posting, buying and deleting.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
@@ -809,6 +811,7 @@
     <string name="hub_accessibility_off">Maya\'s accessibility service is off, so agents can\'t reach the phone. Turn on Maya in Android\'s Settings → Accessibility.</string>
     <string name="voice_mic_while_using">Choose “While using the app”: with “Only this time”, Android stops Maya a minute after you leave it, even in the middle of a task.</string>
     <!-- Status right after a message is sent, until the agent's first step. -->
+    <string name="hub_got_it">Got it. Working on it…</string>
     <string name="hub_thinking">Thinking…</string>
     <string name="hub_still_waiting">Still waiting for the model to answer…</string>
     <string name="hub_still_reading_local">Still reading… A model on your own computer can take a few minutes, mostly for the first answer.</string>
@@ -828,6 +831,12 @@
     <!-- The agent ended with an error and gave no message. %1$s = agent name. -->
     <string name="hub_agent_stopped">%1$s stopped.</string>
     <string name="hub_something_wrong">Something went wrong.</string>
+    <!-- Plain run errors shown in the chat; the raw engine text stays only in the private error log. -->
+    <string name="maya_error_tool_refused">Maya couldn\'t use that tool. Try asking again another way.</string>
+    <string name="maya_error_no_internet">No internet connection. Check Wi-Fi or mobile data, then try again.</string>
+    <string name="maya_error_sign_in">Your AI service needs you to sign in again. Open Settings to sign in, then try again.</string>
+    <string name="maya_error_limit">The AI service is busy or out of requests for now. Try again later, or pick another brain.</string>
+    <string name="maya_error_generic">Maya couldn\'t finish this request. Try again, or pick another brain.</string>
     <!-- After the user adds something while the agent works. %1$s = agent name. -->
     <string name="hub_note_added">Added while working: %1$s gets it at its next step</string>
     <string name="hub_note_not_sent">You stopped it, so your note wasn\'t sent: it\'s back in the message box</string>
@@ -3767,6 +3776,9 @@
     <string name="work_changed_any">Changed files</string>
     <string name="work_writing">Writing %1$s</string>
     <string name="work_wrote">Wrote %1$s</string>
+    <string name="work_not_wrote">Didn\'t write %1$s</string>
+    <string name="work_not_changed">Didn\'t change %1$s</string>
+    <string name="work_not_changed_any">Didn\'t change files</string>
     <string name="work_wrote_ran">Wrote %1$s, ran %2$s</string>
     <string name="work_writing_command">Writing a command</string>
     <string name="work_unfinished">Not finished</string>

@@ -1171,7 +1171,7 @@ final class ChatHub {
             ses.autoRun = auto;
             if (auto) sessions.save(ses);
             ses.scheduledRun = scheduled;
-            ses.status = app.getString(R.string.hub_thinking);
+            ses.status = app.getString(R.string.hub_got_it);
             changed();
             run[0] = ses.runId;
             watch(ses);
@@ -1272,7 +1272,8 @@ final class ChatHub {
         if (!sessions.all.contains(ses)) return; // deleted meanwhile: a message would bring the chat back
         if (why != null) { // (null: why was said already)
             String err = lastError(ses);
-            addRunError(ses, why + (err.isEmpty() ? "" : "\n\n" + ses.brainName() + ": " + err));
+            String raw = why + (err.isEmpty() ? "" : "\n\n" + ses.brainName() + ": " + err);
+            addOwnError(ses, why, raw, true); // Maya's own sentence shown; engine's words go to runErrors only
         }
         if (ses.outcome == null) ses.outcome = "failed";
         boolean handed = autoEnd(ses);
@@ -1640,12 +1641,12 @@ final class ChatHub {
         Limits.Limit limit = !on ? null : skipped ? (failed == null ? null : Limits.Limit.busy())
                 : "failed".equals(ses.outcome) ? Auto.limitOf(ses, failed, ses.runErrors) : null;
         if (limit == null) {
-            for (String e : held) add(ses, Bubble.Kind.ERROR, e); // (as they came, now that they aren't the limit)
+            for (String e : held) showPlainError(ses, e, false); // (plain sentence, now that they aren't the limit)
             if (hold || !"failed".equals(ses.outcome)) endWait(ses); // (it worked, or failed for another reason)
             return false;
         }
-        // a model that isn't available isn't a limit: a try's errors are shown too, the agent's own words
-        if (limit.unavailable) for (String e : held) add(ses, Bubble.Kind.ERROR, e);
+        // a model that isn't available isn't a limit: a try's errors are shown too, in plain words
+        if (limit.unavailable) for (String e : held) showPlainError(ses, e, false);
         long now = System.currentTimeMillis();
         int steps = ses.runSteps;
         String done = stepText(ses);
@@ -1801,7 +1802,7 @@ final class ChatHub {
         ses.autoRun = true;
         ses.autoHold = hold;
         run[0] = ses.runId;
-        ses.status = app.getString(R.string.hub_thinking);
+        ses.status = app.getString(R.string.hub_got_it);
         if (hold) { // (the wait's alarm is set again for while it tries: if Android closes Maya now, it tries again)
             ses.autoWaitAt = System.currentTimeMillis() + AUTO_RETRY_MS;
             Auto.arm(app, ses);
@@ -2117,8 +2118,13 @@ final class ChatHub {
 
     /** Turn a chat's Linux tools on or off; the next message uses them (a running one keeps what it started with). */
     void setDev(Sessions.Session ses, boolean on) {
+        boolean was = ses.dev;
         ses.dev = on;
         sessions.save(ses);
+        if (was != on && ses.running && ses.parent.isEmpty()) { // say when the change begins while a task runs
+            add(ses, Bubble.Kind.NOTE, app.getString(on ? R.string.chat_linux_tools_on_next
+                    : R.string.chat_linux_tools_off_next));
+        }
         changed();
     }
 
@@ -2664,7 +2670,7 @@ final class ChatHub {
                                 Models.tokens(cm.optLong("pre_tokens")), Models.tokens(ses.ctxUsed)));
                     }
                 } else if ("init".equals(ev.optString("subtype"))) {
-                    ses.status = app.getString(R.string.hub_thinking);
+                    thinkingStatus(ses);
                     // the model really in use (Claude Code says it here), shown when the chat is on "Default"
                     String m = ev.optString("model", "");
                     if (!m.isEmpty() && !m.equals(ses.actualModel)) {
@@ -2707,6 +2713,7 @@ final class ChatHub {
                             add(ses, Bubble.Kind.MAYA, t, replyFiles(ses, t));
                             ses.lastReply = t;
                             ses.gotText = true;
+                            if (ses.running) ses.status = ""; // (an answer replaced the short starting line)
                             CodexLive.agentSaid(ses, t); // a live voice call in this chat tells the user
                         }
                     } else if ("tool_use".equals(c.optString("type"))) {
@@ -2801,9 +2808,14 @@ final class ChatHub {
                 String r = ev.optString("result", "").trim();
                 if (error && ses.outcome == null) ses.outcome = "failed";
                 if (error) {
-                    String shown = r.isEmpty() ? app.getString(R.string.hub_agent_stopped, ses.brainName()) : r;
-                    addRunError(ses, shown);
-                    CodexLive.agentSaid(ses, shown);
+                    String said;
+                    if (r.isEmpty()) {
+                        String ownText = app.getString(R.string.hub_agent_stopped, ses.brainName());
+                        said = addOwnError(ses, ownText, ownText, true);
+                    } else {
+                        said = addRawError(ses, r, true); // raw engine error: plain sentence in chat and voice
+                    }
+                    if (said != null) CodexLive.agentSaid(ses, said);
                 } else if (r.contains(QUIET)) {
                     ses.quietSaid = true;
                     r = r.replace(QUIET, "").trim();
@@ -2842,15 +2854,21 @@ final class ChatHub {
                 if (ev.optBoolean("quiet") && ses.outcome != null) break;
                 if (ses.outcome == null) ses.outcome = "failed";
                 String text = ev.optString("text", app.getString(R.string.hub_something_wrong));
-                addRunError(ses, text);
-                CodexLive.agentSaid(ses, text);
+                String said;
+                if (PlainError.isRawError("maya_error", true, ev.optBoolean("raw"))) {
+                    said = addRawError(ses, text, true); // engine's raw words: plain sentence in chat and voice
+                } else {
+                    said = addOwnError(ses, text, text, true); // Maya's own sentence: shown word for word
+                }
+                if (said != null) CodexLive.agentSaid(ses, said);
                 break;
             }
             case "maya_stopped":
                 // (Maya stopped it: the agent had stopped answering, see giveUp; not when the user's Stop came too)
                 if (ses.gaveUp != null && !"stopped".equals(ses.outcome)) {
-                    String err = lastError(ses);
-                    addRunError(ses, ses.gaveUp + (err.isEmpty() ? "" : "\n\n" + ses.brainName() + ": " + err));
+                    String why = ses.gaveUp, err = lastError(ses);
+                    String raw = why + (err.isEmpty() ? "" : "\n\n" + ses.brainName() + ": " + err);
+                    addOwnError(ses, why, raw, true); // why alone in chat; engine's words in runErrors only
                     ses.outcome = "failed";
                     ses.gaveUp = null;
                     break;
@@ -3597,7 +3615,7 @@ final class ChatHub {
                 }
                 startRun(ses);
                 run[0] = ses.runId;
-                ses.status = app.getString(R.string.hub_thinking);
+                ses.status = app.getString(R.string.hub_got_it);
                 sessions.save(ses);
                 watch(ses);
                 return true;
@@ -3744,7 +3762,7 @@ final class ChatHub {
         }
         startRun(ses);
         run[0] = ses.runId;
-        ses.status = app.getString(R.string.hub_thinking);
+        ses.status = app.getString(R.string.hub_got_it);
         changed();
         watch(ses); // (an agent that stops answering is given up on, as in send)
     }
@@ -4030,6 +4048,7 @@ final class ChatHub {
         ses.gaveUp = null;
         ses.autoRun = ses.autoHold = false; // (set by Auto's own sends, after this)
         ses.runSteps = 0;
+        ses.status = app.getString(R.string.hub_got_it); // shown at once, no AI call; replaced by first step or answer
         ses.runLog.clear();
         ses.runErrors.clear();
         ses.heldErrors.clear();
@@ -4139,12 +4158,17 @@ final class ChatHub {
         String live = m.thoughtLive.trim();
         m.thought = m.thoughtWhole.isEmpty() ? live : live.isEmpty() ? m.thoughtWhole : m.thoughtWhole + "\n\n" + live;
         m.thoughtMs = SystemClock.elapsedRealtime() - m.thoughtFrom;
-        ses.status = app.getString(R.string.hub_thinking);
+        thinkingStatus(ses);
         if (!made) return; // (the chat and the bubble draw it again from the message on the change that follows)
         if (m.thought.isEmpty()) return;
         ses.thought = m;
         sessions.add(ses, m);
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
+    }
+
+    /** The model is thinking, but keep the immediate "Got it" line until a real step or answer replaces it. */
+    private void thinkingStatus(Sessions.Session ses) {
+        if (!app.getString(R.string.hub_got_it).equals(ses.status)) ses.status = app.getString(R.string.hub_thinking);
     }
 
     /** The agent's thinking is over (a step or its answer came, or the run ended): its step folds to one line. */
@@ -4158,30 +4182,31 @@ final class ChatHub {
     }
 
     /**
-     * An error that ended the agent's run (its engine's, or Maya giving up on it), marked so: what the agent said
-     * just before it isn't an answer (see liteHistory). Not other errors, such as a message that couldn't be sent,
-     * which come after an answer that stands.
+     * An engine's raw error: plain sentence in the chat (and live voice), raw text in runErrors and the private log
+     * only. The error row is marked cut so what the agent said just before it isn't taken as an answer.
      */
-    private void addRunError(Sessions.Session ses, String text) {
+    private String addRawError(Sessions.Session ses, String text, boolean cut) {
         if (OpenRouterModels.isNoPictureError(text)) {
             // plain message with a button to pick another model, not the raw engine error
             int n = ses.messages.size();
-            add(ses, Bubble.Kind.NOTE, app.getString(R.string.maya_model_cannot_see_pictures));
-            if (ses.messages.size() <= n) return;
+            String shown = app.getString(R.string.maya_model_cannot_see_pictures);
+            add(ses, Bubble.Kind.NOTE, shown);
+            if (ses.messages.size() <= n) return shown;
             Sessions.Msg card = ses.messages.get(ses.messages.size() - 1);
             if (card.kind == Bubble.Kind.NOTE) {
                 card.noPictures = true;
                 sessions.save(ses);
             }
-            return;
+            return shown;
         }
         if (isFreeOpenRouterModel(ses) && OpenRouterModels.isProviderOrTimeoutError(text)) {
             // quick plain message with Try again / Choose another model; never auto-switch to a paid model
             FreeModels.RunState state = FreeModels.runState(ses.id);
             String failedModel = state != null && !state.model.isEmpty() ? state.model : Models.effective(ses);
             rememberTroubleRetry(ses, failedModel, state);
-            addModelTroubleNote(ses, app.getString(R.string.maya_model_provider_failed));
-            return;
+            String shown = app.getString(R.string.maya_model_provider_failed);
+            addModelTroubleNote(ses, shown);
+            return shown;
         }
         if ("opencode".equals(ses.backend) && !ses.autoRun) {
             FreeModels.RunState state = FreeModels.runState(ses.id);
@@ -4193,17 +4218,64 @@ final class ChatHub {
                 Limits.Limit lim = Limits.of("opencode", text, now);
                 FreeModels.markLimited(failedModel, lim != null && lim.timed ? lim.until : 0L, now);
                 FreeModels.clearChat(ses.id); // handled here: no raw error and no silent switch
-                addModelTroubleNote(ses, app.getString(R.string.maya_model_free_limit));
-                return;
+                String shown = app.getString(R.string.maya_model_free_limit);
+                addModelTroubleNote(ses, shown);
+                return shown;
             }
         }
+        String raw = text == null ? "" : text;
+        if (recordRunError(ses, raw)) return null; // (held back while Auto tries: see add)
+        return showPlainError(ses, raw, cut);
+    }
+
+    /** Maya's own error sentence: shown word for word; rawForErrors keeps the engine's words for Auto/FreeModels. */
+    private String addOwnError(Sessions.Session ses, String shown, String rawForErrors, boolean cut) {
+        if (recordRunError(ses, rawForErrors)) return null;
+        String text = shown == null ? app.getString(R.string.hub_something_wrong) : shown;
+        showErrorText(ses, text, cut);
+        return text;
+    }
+
+    /** Keeps the raw engine error for Auto and FreeModels (limits and the like), unchanged. True when held back. */
+    private boolean recordRunError(Sessions.Session ses, String raw) {
+        if (!(ses.autoRun || "opencode".equals(ses.backend))) return false;
+        ses.runErrors.add(raw);
+        if (ses.autoRun && ses.autoHold) {
+            ses.heldErrors.add(raw);
+            return true;
+        }
+        return false;
+    }
+
+    /** Shows one plain sentence for a raw run error; the raw text stays in the log and runErrors only. */
+    private String showPlainError(Sessions.Session ses, String raw, boolean cut) {
+        String shown = app.getString(errorMessage(PlainError.kind(raw)));
+        showErrorText(ses, shown, cut);
+        return shown;
+    }
+
+    /** Adds the one error row (deduplicated in a run) and marks the run cut when asked. */
+    private void showErrorText(Sessions.Session ses, String shown, boolean cut) {
+        Sessions.Msg last = ses.messages.isEmpty() ? null : ses.messages.get(ses.messages.size() - 1);
+        if (last != null && last.kind == Bubble.Kind.ERROR && last.madeAt >= ses.runFrom && shown.equals(last.text))
+            return; // (the same failure said twice: result and helper's last words)
         int n = ses.messages.size();
-        add(ses, Bubble.Kind.ERROR, text);
-        if (ses.messages.size() <= n) return; // (held back while Auto tries: see add)
+        add(ses, Bubble.Kind.ERROR, shown, null, false);
+        if (!cut || ses.messages.size() <= n) return;
         Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         if (m.kind != Bubble.Kind.ERROR) return;
         m.cut = true;
         sessions.save(ses);
+    }
+
+    private static int errorMessage(PlainError.Kind kind) {
+        switch (kind) {
+            case TOOL_REFUSED: return R.string.maya_error_tool_refused;
+            case NO_INTERNET: return R.string.maya_error_no_internet;
+            case SIGN_IN: return R.string.maya_error_sign_in;
+            case LIMIT: return R.string.maya_error_limit;
+            default: return R.string.maya_error_generic;
+        }
     }
 
     /** A step of the agent's, with what is known of it (see Work); null: its line alone. */
@@ -4268,7 +4340,7 @@ final class ChatHub {
                     ses.cmdAt = o.from;
                 }
             }
-            if (ses.open.isEmpty() && ses.running) ses.status = app.getString(R.string.hub_thinking); // (its model has the result now)
+            if (ses.open.isEmpty() && ses.running) thinkingStatus(ses); // (its model has the result now)
             else if (!ses.open.isEmpty()) ses.status = ses.open.get(ses.open.size() - 1).now;
             sessions.saveSoon(ses);
             return;
@@ -4498,8 +4570,12 @@ final class ChatHub {
     }
 
     private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files) {
+        add(ses, kind, text, files, true);
+    }
+
+    private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files, boolean recordError) {
         if (text == null) return;
-        if (kind == Bubble.Kind.ERROR && (ses.autoRun || "opencode".equals(ses.backend))) {
+        if (kind == Bubble.Kind.ERROR && recordError && (ses.autoRun || "opencode".equals(ses.backend))) {
             ses.runErrors.add(text); // (what Auto or FreeModels reads for a limit/busy/gone error)
             if (ses.autoRun && ses.autoHold) { // a try while Auto waits: shown only once it is known not to be the limit again
                 ses.heldErrors.add(text);

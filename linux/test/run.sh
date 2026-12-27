@@ -251,9 +251,9 @@ EOF
 chmod +x "$OC/bin/opencode"
 ln -sf "$OC/bin/opencode" "$H/.local/bin/opencode"
 for t in sort dirname readlink; do p=$(command -v "$t") && ln -sf "$p" "$H/bin/$t"; done
-oc_run() { # oc_run <chat> [lite]: one message; prints the stand-in's log line for it
+oc_run() { # oc_run <chat> [lite] [dev]: one message; prints the stand-in's log line for it
   : > "$H/oc-log"
-  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$1" opencode 0 hi "opencode/test-model" "" "" "" "${2:-}" >/dev/null 2>&1
+  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$1" opencode "${3:-0}" hi "opencode/test-model" "" "" "" "${2:-}" >/dev/null 2>&1
   cat "$H/oc-log"
 }
 oc_check() { # oc_check <case> <got> <want>
@@ -300,6 +300,44 @@ oc_cfg_check opencode-cfg-resumed runcfgown "anthropic/claude-sonnet-4-5"
 oc_cfg_check opencode-cfg-helper runcfghelper "opencode/hy4-flash-free"
 oc_cfg_check opencode-cfg-lite runcfglite "opencode/hy4-flash-free" lite
 rm -rf "$H/.maya/sessions/runcfgfree" "$H/.maya/sessions/runcfgown" "$H/.maya/sessions/runcfghelper" "$H/.maya/sessions/runcfglite"
+# B1: OpenCode web search: Maya's provider (TinyFish) and its permission in a normal chat and a chat with Linux tools;
+# off in a rule run; lite stays without it; the person's own provider (their config or an environment key) wins, and
+# their config file is never changed.
+oc_ws() { # oc_ws <chat> [lite] [dev]
+  oc_run "$1" "${2:-}" "${3:-}" | jq -r '[
+    (.config.websearch | if type == "object" then .provider elif . == null then "-" else tojson end),
+    (.config.permission.bash // "-"), (.config.permission.edit // "-"),
+    (.config.permission.webfetch // "-"), (.config.permission.websearch // "-")] | join(" ")'
+}
+oc_check opencode-websearch-normal "$(oc_ws runws)" 'tinyfish ask ask - allow'
+oc_check opencode-websearch-linux "$(oc_ws runwsdev "" 1)" 'tinyfish - - - allow'
+oc_check opencode-websearch-rule "$(oc_ws runwsrule "" rule)" 'false ask ask ask -'
+oc_check opencode-websearch-lite "$(oc_ws runwslite lite)" '- ask ask - -'
+oc_check opencode-websearch-lite-linux "$(oc_ws runwslitedev lite 1)" '- - - - -'
+mkdir -p "$H/.config/opencode"
+printf '%s\n' '{"websearch":{"provider":"my-search"},"theme":"dark"}' > "$H/.config/opencode/opencode.json"
+before=$(cat "$H/.config/opencode/opencode.json")
+oc_check opencode-websearch-own-json "$(oc_ws runwsown)" '- ask ask - allow'
+oc_check opencode-websearch-own-json-untouched "$(cat "$H/.config/opencode/opencode.json")" "$before"
+rm -f "$H/.config/opencode/opencode.json"
+cat > "$H/.config/opencode/opencode.jsonc" <<'EOF'
+{
+  // the person's own search provider, with a comment and a trailing comma
+  "websearch": { "provider": "my-search", },
+  "theme": "dark",
+}
+EOF
+before=$(cat "$H/.config/opencode/opencode.jsonc")
+oc_check opencode-websearch-own-jsonc "$(oc_ws runwsownc)" '- ask ask - allow'
+oc_check opencode-websearch-own-jsonc-untouched "$(cat "$H/.config/opencode/opencode.jsonc")" "$before"
+rm -f "$H/.config/opencode/opencode.jsonc"
+printf '%s\n' '{"theme":"light"}' > "$H/.config/opencode/opencode.json"
+before=$(cat "$H/.config/opencode/opencode.json")
+oc_check opencode-websearch-own-env "$(EXA_API_KEY=example-not-real oc_ws runwsenv)" '- ask ask - allow'
+oc_check opencode-websearch-own-env-key-untouched "$(cat "$H/.config/opencode/opencode.json")" "$before"
+rm -rf "$H/.config/opencode" "$H/.maya/sessions/runws" "$H/.maya/sessions/runwsdev" "$H/.maya/sessions/runwsrule" \
+  "$H/.maya/sessions/runwslite" "$H/.maya/sessions/runwslitedev" "$H/.maya/sessions/runwsown" \
+  "$H/.maya/sessions/runwsownc" "$H/.maya/sessions/runwsenv"
 # a failed run whose error names a session: tried again as a new conversation, but never in lite (that one was new)
 oc_run runlite lite >/dev/null
 oc_check opencode-lite-failed-once "$(OC_FAIL=1 oc_run runlite lite | wc -l | tr -d ' ')" 1
@@ -312,6 +350,47 @@ oc_check opencode-no-model-refused "$(wc -l < "$H/oc-log" | tr -d ' '):$(grep -c
 exec_ev=$(printf '%s\n' '{"type":"tool_use","sessionID":"s1","part":{"tool":"execute","id":"c1","state":{"status":"completed","input":{"code":"x"}}}}' \
   | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x | jq -c '{type, tool}')
 oc_check opencode-execute-action-marker "$exec_ev" '{"type":"maya_action","tool":"execute"}'
+# B2: a cancelled/refused tool is not a failed answer; real errors lose terminal colours in chat but stay raw in log
+mkdir -p "$H/.maya/sessions/fixture"
+ref_out=$(printf '%s\n' \
+  '{"type":"error","sessionID":"s1","error":{"type":"unknown","message":"Cancelled a request for input this run cannot answer: Web Search"}}' \
+  '{"type":"text","sessionID":"s1","part":{"text":"Here is what I found."}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-refused-tool-no-error "$(printf '%s\n' "$ref_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | wc -l | tr -d ' ')" 0
+oc_check opencode-refused-tool-answer "$(printf '%s\n' "$ref_out" | jq -r 'select(.type=="assistant") | .message.content[0].text' | head -1)" "Here is what I found."
+oc_check opencode-refused-tool-success "$(printf '%s\n' "$ref_out" | jq -r 'select(.type=="result" and .subtype=="success") | .subtype')" success
+oc_check opencode-refused-tool-in-log "$(grep -c 'Cancelled a request for input' "$H/.maya/sessions/fixture/last-error.log")" 1
+: > "$H/.maya/sessions/fixture/last-error.log"
+err_out=$(printf '%s\n' '{"type":"error","sessionID":"s1","error":{"type":"unknown","message":"\u001b[93mInvalid model\u001b[0m"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-real-error-plain-result "$(printf '%s\n' "$err_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | head -1)" "OpenCode: Invalid model"
+oc_check opencode-real-error-no-colour "$(printf '%s\n' "$err_out" | grep -c $'\x1b' || true)" 0
+oc_check opencode-real-error-raw-log "$(grep -c $'\x1b\[93m' "$H/.maya/sessions/fixture/last-error.log")" 1
+# B2 item 4: three refusal cases: answer after refusal (no error), refusal after earlier answer (no error),
+# refusal with only thinking text (one error).
+oc_check opencode-refusal-then-answer-no-error \
+  "$(printf '%s\n' "$ref_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | wc -l | tr -d ' ')" 0
+after_out=$(printf '%s\n' \
+  '{"type":"text","sessionID":"s1","part":{"text":"First answer."}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  '{"type":"error","sessionID":"s1","error":{"type":"unknown","message":"Permission denied for bash"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-refused-after-answer-no-error \
+  "$(printf '%s\n' "$after_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | wc -l | tr -d ' ')" 0
+oc_check opencode-refused-after-answer-keeps-answer \
+  "$(printf '%s\n' "$after_out" | jq -r 'select(.type=="assistant") | .message.content[0].text' | head -1)" "First answer."
+think_out=$(printf '%s\n' \
+  '{"type":"error","sessionID":"s1","error":{"type":"unknown","message":"Cancelled a request for input this run cannot answer: Web Search"}}' \
+  '{"type":"text","sessionID":"s1","part":{"text":"<think>should I search?</think>"}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-refused-thinking-only-one-error \
+  "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .is_error==true) | .result' | wc -l | tr -d ' ')" 1
+oc_check opencode-refused-thinking-only-marked-raw \
+  "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .is_error==true) | .raw' | head -1)" true
+oc_check opencode-refused-thinking-only-no-success \
+  "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .subtype=="success") | .subtype' | wc -l | tr -d ' ')" 0
 rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull" "$H/.maya/sessions/runempty"
 
 # E2: ping-opencode uses the shared OpenCode-only query (never waits for slow other agents, echoes req,
