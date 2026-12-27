@@ -140,6 +140,7 @@ public class MayaPrivacyActivity extends Activity {
                 == MayaYouLogic.AiRulesNote.HAS_RULES
                 ? R.string.maya_privacy_ai_rules_made : R.string.maya_privacy_ai_rules_if));
         b.append(' ').append(getString(R.string.maya_privacy_ai_free_note));
+        b.append(' ').append(getString(R.string.maya_privacy_ai_web_search));
         return b.toString();
     }
 

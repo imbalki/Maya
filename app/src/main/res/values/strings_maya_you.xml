@@ -135,6 +135,7 @@
     <string name="maya_privacy_ai_rules_made">Messages in notifications also go to the AI, because you made a rule for them.</string>
     <string name="maya_privacy_ai_rules_if">Messages in notifications go to the AI too if you make rules for them.</string>
     <string name="maya_privacy_ai_free_note">Some free models may keep this to improve themselves.</string>
+    <string name="maya_privacy_ai_web_search">Web searches go to TinyFish.</string>
     <string name="maya_privacy_speech_title">Your speech service</string>
     <string name="maya_privacy_speech_same">Your voice when you talk to Maya, and Maya\'s replies read aloud, go to %1$s.</string>
     <string name="maya_privacy_speech_differ">Your voice when you talk to Maya goes to %1$s. Maya\'s replies, read aloud, go to %2$s.</string>

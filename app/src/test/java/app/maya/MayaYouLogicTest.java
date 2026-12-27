@@ -572,6 +572,8 @@ public class MayaYouLogicTest {
         assertTrue(xml.contains("maya_privacy_ai_unknown"));
         assertTrue(xml.contains("maya_privacy_ai_rules_made"));
         assertTrue(xml.contains("maya_privacy_ai_rules_if"));
+        // The web search service is named plainly in the AI row.
+        assertTrue(xml.contains("<string name=\"maya_privacy_ai_web_search\">Web searches go to TinyFish.</string>"));
         // Corrected (N4 review finding 1): the old sentence "Maya never types your passwords" promised an
         // absolute that the phone_shell input path could bypass; the note now states only what the typing
         // tools themselves enforce.
@@ -601,6 +603,7 @@ public class MayaYouLogicTest {
         assertTrue(privacyCode.contains("Parakeet.downloaded(this)"));
         assertTrue(privacyCode.contains("R.string.maya_privacy_speech_listen_sign_in"));
         assertTrue(privacyCode.contains("R.string.maya_privacy_speech_listen_download"));
+        assertTrue(privacyCode.contains("R.string.maya_privacy_ai_web_search"));
     }
 
     @Test
