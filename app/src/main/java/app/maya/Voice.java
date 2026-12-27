@@ -433,7 +433,7 @@ final class Voice {
             @Override public void onEvent(int type, Bundle b) {}
         });
         try {
-            recognizer.startListening(buildSpeechIntent(lang, langs, !live));
+            recognizer.startListening(SpeechHints.withHints(buildSpeechIntent(lang, langs, !live), c));
             return new StartResult(run, StartStatus.STARTED, "");
         } catch (Exception e) {
             finish();
@@ -587,7 +587,7 @@ final class Voice {
             @Override public void onEvent(int type, Bundle b) {}
         });
         ArrayList<String> langs = new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(",")));
-        Intent i = buildSpeechIntent(lang, langs, false);
+        Intent i = SpeechHints.withHints(buildSpeechIntent(lang, langs, false), c);
         if (phoneIn != null) {
             i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, phoneIn)
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
