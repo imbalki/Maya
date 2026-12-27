@@ -13,7 +13,7 @@
     <string name="maya_you_brain_unknown">Status unknown. Tap to check.</string>
     <string name="maya_you_how">How Maya works</string>
     <string name="maya_you_how_sub">Autonomous</string>
-    <string name="maya_how_asks_first">Autonomous, asks first in new apps</string>
+    <string name="maya_how_asks_first">Autonomous, asks before sending, paying or deleting</string>
     <string name="maya_you_voice">Voice and language</string>
     <string name="maya_you_voice_none">Not set yet</string>
     <string name="maya_you_voice_unknown">Language unknown</string>
