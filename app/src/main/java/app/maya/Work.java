@@ -348,6 +348,7 @@ final class Work {
     /** It is over: its output, whether it failed, how long it took (-1: counted here) and the change's diff, if told. */
     void done(String text, boolean bad, long took, String diff) {
         if (!running && has("out")) return;
+        text = DirectRules.logged(text);
         if (unsure) { // (it was done after all)
             unsure = failed = false;
             sub = "";

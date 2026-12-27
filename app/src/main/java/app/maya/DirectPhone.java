@@ -7,11 +7,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
+import android.provider.ContactsContract;
 import android.telephony.SmsManager;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
@@ -32,7 +32,7 @@ final class DirectPhone implements DirectRules.Phone {
     private static final long SENT_MS = 60_000L, START_MS = 5000L;
 
     private final MayaService svc;
-    private final String chat = McpServer.CALLER_CHAT.get();
+    private final String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get();
     /** The SIM the text goes from (see ready). */
     private int sim = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
 
@@ -68,6 +68,7 @@ final class DirectPhone implements DirectRules.Phone {
     private static String[] own(MayaService svc, String chat) throws InterruptedException {
         final String[][] out = {{null, null}};
         if (chat == null) return out[0];
+        if (Looper.myLooper() == Looper.getMainLooper()) return ChatHub.get(svc).ownWords(chat);
         CountDownLatch got = new CountDownLatch(1);
         svc.runOnMain(() -> {
             try {
@@ -83,18 +84,33 @@ final class DirectPhone implements DirectRules.Phone {
         return ch == SendRules.Channel.SMS || ch == SendRules.Channel.CALL;
     }
 
-    /** Was a text or call to them refused already since the user last wrote? (the Messages app's Send asks this too) */
-    static boolean refused(MayaService svc, SendRules.Channel ch, String... who) throws InterruptedException {
-        String chat = McpServer.CALLER_CHAT.get();
-        return here(ch) && DirectRules.MEMORY.refused(chat, own(svc, chat)[1], ch, SystemClock.elapsedRealtime(), who);
+    /** May a card of this kind (null: not known yet) in this app be for a text or a call? null: neither. */
+    static SendRules.Channel channel(MayaService svc, String pkg, MayaCards.Action kind) {
+        if (kind == MayaCards.Action.CALL) return SendRules.Channel.CALL; // (a call button in any app)
+        if (kind != null && kind != MayaCards.Action.MESSAGE && kind != MayaCards.Action.UNCLEAR) return null;
+        SendRules.Channel ch = SendRules.channelOf(pkg);
+        if (ch == null && pkg != null && pkg.equals(android.provider.Telephony.Sms.getDefaultSmsPackage(svc))) return SendRules.Channel.SMS;
+        return here(ch) ? ch : null;
     }
 
-    /** The user said no on the card of a text or call: kept. What the agent is told; usual for any other channel. */
-    static String no(MayaService svc, SendRules.Channel ch, String usual, String... who) throws InterruptedException {
+    /** Before every card for a text or a call on the screen: why not, while the user's no stands; null: go on. */
+    static String refused(MayaService svc, SendRules.Channel ch) throws InterruptedException {
+        String chat = McpServer.CALLER_CHAT.get();
+        return here(ch) && DirectRules.MEMORY.refusal(chat, own(svc, chat)[1]) ? DirectRules.again(ch) : null;
+    }
+
+    /** The user said no on such a card: kept. What the agent is told; usual for any other channel. */
+    static String no(MayaService svc, SendRules.Channel ch, String usual) throws InterruptedException {
         if (!here(ch)) return usual;
         String chat = McpServer.CALLER_CHAT.get();
-        DirectRules.MEMORY.no(chat, own(svc, chat)[1], ch, SystemClock.elapsedRealtime(), who);
+        DirectRules.MEMORY.no(chat, own(svc, chat)[1], null);
         return DirectRules.no(ch);
+    }
+
+    /** Does what the user wrote on the card of a text or a call mean no? */
+    static boolean saysNo(SendRules.Channel ch, String answer) {
+        int from = answer == null ? -1 : answer.indexOf('\u201c'), to = answer == null ? -1 : answer.lastIndexOf('\u201d');
+        return here(ch) && from >= 0 && to > from && VoiceAnswers.refuses(answer.substring(from + 1, to));
     }
 
     /** The answer to the agent's own question: words that are none of its options are the user's own. */
@@ -102,7 +118,7 @@ final class DirectPhone implements DirectRules.Phone {
         DirectRules.Answer a = read(new MayaService.QuestionAnswer(answer, null), options);
         if (a.pick == DirectRules.Pick.WORDS) {
             String chat = McpServer.CALLER_CHAT.get();
-            DirectRules.MEMORY.said(chat, own(svc, chat)[1], a.words, SystemClock.elapsedRealtime());
+            DirectRules.MEMORY.said(chat, own(svc, chat)[1], a.words);
         }
         return answer;
     }
@@ -140,13 +156,34 @@ final class DirectPhone implements DirectRules.Phone {
 
     @Override
     public boolean over() {
-        java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
-        return svc.controlRevoked() != null || McpServer.over(McpServer.CALLER_RUN.get()) || gone != null && gone.getAsBoolean();
+        java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get(); // (none on the main thread, where it isn't asked)
+        return svc.controlRevoked() != null || McpServer.over(run) || gone != null && gone.getAsBoolean();
     }
 
     @Override
-    public long now() {
-        return SystemClock.elapsedRealtime();
+    public boolean locked() {
+        return Triggers.locked(svc);
+    }
+
+    @Override
+    public boolean paused() {
+        return svc.paused();
+    }
+
+    /** Android's own quick look-up by number (this runs right before the send, on the main thread). */
+    @Override
+    public boolean has(DirectRules.Target t) {
+        if (t.name == null) return true;
+        Uri by = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(t.number));
+        try (Cursor c = svc.getContentResolver().query(by, new String[]{ContactsContract.PhoneLookup.DISPLAY_NAME,
+                ContactsContract.PhoneLookup.NUMBER}, null, null, null)) {
+            ContactNames.NumberNorm norm = numbers();
+            while (c != null && c.moveToNext()) {
+                if (t.name.equals(String.valueOf(c.getString(0)).trim()) && DirectRules.same(t.number, c.getString(1), norm, region())) return true;
+            }
+        } catch (RuntimeException ignored) { // (can't be read: not known to be so)
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ contacts, permission, SIM
@@ -233,15 +270,15 @@ final class DirectPhone implements DirectRules.Phone {
     private static DirectRules.Answer read(MayaService.QuestionAnswer a, List<String> options) {
         String t = a.text == null ? "" : a.text;
         int from = t.indexOf('\u201c'), to = t.lastIndexOf('\u201d');
-        if (!t.startsWith("ANSWER") || from < 0 || to <= from) return new DirectRules.Answer(DirectRules.Pick.NO, null, -1, a.origin);
+        if (!t.startsWith("ANSWER") || from < 0 || to <= from) return new DirectRules.Answer(DirectRules.Pick.NO, null, -1);
         String said = t.substring(from + 1, to);
         int i = t.startsWith("ANSWER: ") ? options.indexOf(said) : -1;
-        return i >= 0 ? new DirectRules.Answer(DirectRules.Pick.ONE, null, i, a.origin)
-                : new DirectRules.Answer(DirectRules.Pick.WORDS, said, -1, a.origin);
+        return i >= 0 ? new DirectRules.Answer(DirectRules.Pick.ONE, null, i)
+                : new DirectRules.Answer(DirectRules.Pick.WORDS, said, -1);
     }
 
     private static DirectRules.Answer as(DirectRules.Answer a, DirectRules.Pick... order) {
-        return a.pick != DirectRules.Pick.ONE ? a : new DirectRules.Answer(order[a.index], null, a.index, a.origin);
+        return a.pick != DirectRules.Pick.ONE ? a : new DirectRules.Answer(order[a.index], null, a.index);
     }
 
     private static MayaCards.Action action(SendRules.Channel ch) {
@@ -261,32 +298,18 @@ final class DirectPhone implements DirectRules.Phone {
     }
 
     @Override
-    public DirectRules.Answer card(SendRules.Channel ch, DirectRules.Target t, String text) throws InterruptedException {
-        boolean call = ch == SendRules.Channel.CALL;
-        List<String> shown = new ArrayList<>();
-        List<DirectRules.Pick> picks = new ArrayList<>();
-        shown.add(svc.getString(R.string.maya_contact_this_time));
-        picks.add(DirectRules.Pick.THIS_TIME);
-        if (!call) {
-            shown.add(svc.getString(R.string.maya_direct_change));
-            picks.add(DirectRules.Pick.CHANGE);
+    public DirectRules.Answer card(SendRules.Channel ch, DirectRules.Target t, String text, DirectRules.Went earlier) throws InterruptedException {
+        String once = svc.getString(R.string.maya_contact_this_time), dont = svc.getString(R.string.maya_contact_dont),
+                never = svc.getString(R.string.maya_contact_never);
+        if (ch == SendRules.Channel.CALL) {
+            return as(ask(MayaCards.Action.CALL, svc.getString(R.string.maya_contact_card_call, who(t)), Arrays.asList(once, dont, never)),
+                    DirectRules.Pick.THIS_TIME, DirectRules.Pick.NO, DirectRules.Pick.NEVER);
         }
-        if (t.sure) {
-            shown.add(svc.getString(R.string.maya_contact_always));
-            picks.add(DirectRules.Pick.ALWAYS);
-        }
-        shown.add(svc.getString(t.sure ? R.string.maya_contact_never : R.string.maya_contact_dont));
-        picks.add(t.sure ? DirectRules.Pick.NEVER : DirectRules.Pick.NO);
-        return as(ask(action(ch), call ? svc.getString(R.string.maya_contact_card_call, who(t))
-                : svc.getString(R.string.maya_direct_card, who(t), text), shown), picks.toArray(new DirectRules.Pick[0]));
-    }
-
-    @Override
-    public DirectRules.Answer always(SendRules.Channel ch, DirectRules.Target t) throws InterruptedException {
-        return as(ask(action(ch), svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_always_confirm_call
-                : R.string.maya_always_confirm_sms, who(t)), Arrays.asList(svc.getString(R.string.maya_always_confirm_yes),
-                svc.getString(R.string.maya_always_confirm_once), svc.getString(R.string.maya_always_confirm_dont))),
-                DirectRules.Pick.ALWAYS, DirectRules.Pick.THIS_TIME, DirectRules.Pick.NO);
+        String before = earlier == DirectRules.Went.OUT ? svc.getString(R.string.maya_direct_again) + "\n"
+                : earlier == DirectRules.Went.UNSURE ? svc.getString(R.string.maya_direct_maybe) + "\n" : "";
+        return as(ask(MayaCards.Action.MESSAGE, before + svc.getString(R.string.maya_direct_card, who(t), text),
+                Arrays.asList(once, svc.getString(R.string.maya_direct_change), dont, never)),
+                DirectRules.Pick.THIS_TIME, DirectRules.Pick.CHANGE, DirectRules.Pick.NO, DirectRules.Pick.NEVER);
     }
 
     @Override
@@ -298,66 +321,96 @@ final class DirectPhone implements DirectRules.Phone {
 
     // ------------------------------------------------------------------ out
 
+    /** Runs step on the main thread, where still is asked and step goes in one go; step leaves in how what is known of it. */
+    private DirectRules.Went now(DirectRules.Went[] how, java.util.function.BooleanSupplier still, Runnable step) throws InterruptedException {
+        NewNote.Start start = NewNote.start(svc::runOnMain, () -> {
+            if (still.getAsBoolean()) step.run();
+            else how[0] = DirectRules.Went.CHANGED;
+        }, START_MS);
+        return start == NewNote.Start.TOO_LATE ? DirectRules.Went.FAILED // (it doesn't start any more)
+                : start == NewNote.Start.UNSURE ? DirectRules.Went.UNSURE : how[0];
+    }
+
     @Override
-    public DirectRules.Went go(SendRules.Channel ch, String number, String text) {
-        return ch == SendRules.Channel.CALL ? call(number) : send(number, text);
-    }
-
-    private DirectRules.Went call(String number) {
-        Intent call = new Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            NewNote.Start s = NewNote.start(svc::runOnMain, () -> svc.startActivity(call), START_MS);
-            return s == NewNote.Start.REQUESTED ? DirectRules.Went.OUT
-                    : s == NewNote.Start.UNSURE ? DirectRules.Went.UNSURE : DirectRules.Went.FAILED;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return DirectRules.Went.UNSURE;
-        }
-    }
-
-    private DirectRules.Went send(String number, String text) {
-        final int[] count = new int[2]; // parts that went, parts that failed
-        BroadcastReceiver told = null;
-        try {
-            SmsManager sms = SmsManager.getSmsManagerForSubscriptionId(sim);
-            ArrayList<String> parts = sms.divideMessage(text);
-            final CountDownLatch all = new CountDownLatch(parts.size());
-            final String action = "app.maya.TEXT_WENT." + UUID.randomUUID();
-            ArrayList<PendingIntent> went = new ArrayList<>();
-            for (int i = 0; i < parts.size(); i++) {
-                went.add(PendingIntent.getBroadcast(svc, i, new Intent(action).setPackage(svc.getPackageName()),
-                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT));
-            }
-            told = new BroadcastReceiver() {
-                @Override
-                public void onReceive(Context c, Intent i) {
-                    synchronized (count) {
-                        count[getResultCode() == android.app.Activity.RESULT_OK ? 0 : 1]++;
-                    }
-                    all.countDown();
+    public DirectRules.Went go(SendRules.Channel ch, String number, String text, java.util.function.BooleanSupplier still)
+            throws InterruptedException {
+        final DirectRules.Went[] how = {DirectRules.Went.FAILED}; // nothing was handed to the phone yet
+        if (ch == SendRules.Channel.CALL) {
+            Intent call = new Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            return now(how, still, () -> {
+                how[0] = DirectRules.Went.UNSURE;
+                try {
+                    svc.startActivity(call);
+                    how[0] = DirectRules.Went.OUT;
+                } catch (SecurityException | android.content.ActivityNotFoundException e) {
+                    how[0] = DirectRules.Went.FAILED;
                 }
-            };
-            IntentFilter f = new IntentFilter(action);
-            Handler main = new Handler(Looper.getMainLooper());
-            if (Build.VERSION.SDK_INT >= 33) svc.registerReceiver(told, f, null, main, Context.RECEIVER_NOT_EXPORTED);
-            else svc.registerReceiver(told, f, null, main);
-            sms.sendMultipartTextMessage(number, null, parts, went, null);
+            });
+        }
+        return send(number, text, still, how);
+    }
+
+    private boolean simReady() {
+        int slot = SubscriptionManager.getSlotIndex(sim);
+        TelephonyManager tm = svc.getSystemService(TelephonyManager.class);
+        return slot >= 0 && tm != null && tm.getSimState(slot) == TelephonyManager.SIM_STATE_READY;
+    }
+
+    /** Android's reasons that mean a part never left the phone (no signal, airplane mode, a blocked number...). */
+    private static final List<Integer> NEVER_LEFT = Arrays.asList(SmsManager.RESULT_ERROR_RADIO_OFF, SmsManager.RESULT_ERROR_NULL_PDU,
+            SmsManager.RESULT_ERROR_NO_SERVICE, SmsManager.RESULT_ERROR_LIMIT_EXCEEDED, SmsManager.RESULT_ERROR_FDN_CHECK_FAILURE,
+            SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED, SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED);
+
+    private DirectRules.Went send(String number, String text, java.util.function.BooleanSupplier still, DirectRules.Went[] how)
+            throws InterruptedException {
+        final int[] count = new int[2]; // parts that went, parts that never left
+        final SmsManager sms;
+        final ArrayList<String> parts;
+        try {
+            sms = SmsManager.getSmsManagerForSubscriptionId(sim);
+            parts = sms.divideMessage(text);
+        } catch (RuntimeException e) {
+            return how[0];
+        }
+        if (!DirectRules.whole(parts, text)) return DirectRules.Went.ALTERED;
+        final CountDownLatch all = new CountDownLatch(parts.size());
+        final String action = "app.maya.TEXT_WENT." + UUID.randomUUID();
+        final ArrayList<PendingIntent> went = new ArrayList<>();
+        for (int i = 0; i < parts.size(); i++) {
+            went.add(PendingIntent.getBroadcast(svc, i, new Intent(action).setPackage(svc.getPackageName()),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT));
+        }
+        BroadcastReceiver told = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                synchronized (count) {
+                    if (getResultCode() == android.app.Activity.RESULT_OK) count[0]++;
+                    else if (NEVER_LEFT.contains(getResultCode())) count[1]++;
+                }
+                all.countDown();
+            }
+        };
+        IntentFilter f = new IntentFilter(action);
+        if (Build.VERSION.SDK_INT >= 33) svc.registerReceiver(told, f, Context.RECEIVER_NOT_EXPORTED);
+        else svc.registerReceiver(told, f);
+        try {
+            DirectRules.Went handed = now(how, still, () -> {
+                if (!simReady()) return;
+                how[0] = DirectRules.Went.UNSURE;
+                try {
+                    sms.sendMultipartTextMessage(number, null, parts, went, null);
+                    how[0] = DirectRules.Went.OUT;
+                } catch (SecurityException | IllegalArgumentException e) { // refused before anything went
+                    how[0] = DirectRules.Went.FAILED;
+                }
+            });
+            if (handed != DirectRules.Went.OUT) return handed;
             all.await(SENT_MS, TimeUnit.MILLISECONDS);
             synchronized (count) {
                 return DirectRules.parts(parts.size(), count[0], count[1]);
             }
-        } catch (SecurityException | IllegalArgumentException e) { // refused before anything went
-            return DirectRules.Went.FAILED;
-        } catch (RuntimeException e) {
-            return DirectRules.Went.UNSURE;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return DirectRules.Went.UNSURE;
         } finally {
-            if (told != null) try {
-                svc.unregisterReceiver(told);
-            } catch (RuntimeException ignored) { // (it was never registered)
-            }
+            svc.unregisterReceiver(told);
         }
     }
 }

@@ -272,6 +272,12 @@ final class VoiceAnswers {
         return CARD_GONE;
     }
 
+    /** May a card be answered yes from its notification? One for a text or a call only if all of it shows there. */
+    static boolean showsWhole(MayaCards.Action action, String text) {
+        return action != MayaCards.Action.MESSAGE && action != MayaCards.Action.CALL
+                || text != null && text.length() <= 160 && text.split("\n", -1).length <= 4;
+    }
+
     /** The This time / Just this time button on a contact or Always-confirm card, or null. */
     static String thisTimeOption(List<String> options) {
         if (options == null) return null;
@@ -284,13 +290,29 @@ final class VoiceAnswers {
         return null;
     }
 
-    /** The Don't / Never / Don't send button, or null. */
-    static String denyOption(List<String> options) {
+    private static final Pattern STOPS = Pattern.compile("(?:^| )(?:(?:dont|do not) (?:send|call|text)|cancel|stop)(?: |$)");
+
+    /** Words written or said on the card of a text or a call that mean no; "say I'm not coming" is a change, not a no. */
+    static boolean refuses(String words) {
+        String cleaned = clean(words);
+        if (parse(words) != Heard.NO) return false;
+        return cleaned.split(" ").length <= 3 || NO.matcher(cleaned.split(" ")[0]).find() || cleaned.startsWith("do not ")
+                || STOPS.matcher(cleaned).find();
+    }
+
+    /**
+     * The Don't / Don't send button for a spoken no, or null: then the card closes as a no for this time. Never, which
+     * is kept, only for a spoken "never" alone.
+     */
+    static String denyOption(List<String> options, String words) {
         if (options == null) return null;
+        if (wholePhrase(clean(words), new String[]{"never"})) {
+            for (String o : options) if (o != null && clean(o).equals("never")) return o;
+        }
         for (String o : options) {
             if (o == null) continue;
             String n = o.trim().toLowerCase(Locale.ROOT).replace("'", "");
-            if (n.equals("dont") || n.equals("don't") || n.equals("never") || n.equals("dont send")
+            if (n.equals("dont") || n.equals("don't") || n.equals("dont send")
                     || n.equals("don't send") || n.equals("cancel") || n.startsWith("dont")
                     || n.startsWith("don't") || n.equals("no") || n.contains("not paying")) return o;
         }

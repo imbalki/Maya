@@ -866,9 +866,9 @@ final class CodexLive {
         if (r == VoiceAnswers.Result.DENY) {
             log("voice denied");
             if (options != null) {
-                String deny = VoiceAnswers.denyOption(options);
+                String deny = VoiceAnswers.denyOption(options, words);
                 if (deny != null && b.pickFromLive(cardId, deny)) tell(AGENT + "Okay, I won't.");
-                else if (b.changeFromLive(cardId, words)) tell(AGENT + "Okay, I won't.");
+                else if (deny == null && b.answerFromLive(cardId, false)) tell(AGENT + "Okay, I won't.");
                 else tell(AGENT + "That card isn't waiting any more.");
             } else if (b.answerFromLive(cardId, false)) {
                 tell(AGENT + "Okay, I won't.");

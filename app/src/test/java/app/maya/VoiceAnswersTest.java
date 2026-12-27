@@ -83,8 +83,31 @@ public class VoiceAnswersTest {
             assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, null, "no"));
             assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, CONTACT, "no"));
         }
-        assertEquals("Never", VoiceAnswers.denyOption(CONTACT));
-        assertEquals("Don't send", VoiceAnswers.denyOption(ALWAYS_CONFIRM));
+        for (String no : Arrays.asList("no", "nope", "don't", "never mind", "nahi", "stop")) {
+            assertEquals(VoiceAnswers.Result.DENY, VoiceAnswers.decide(MayaCards.Action.MESSAGE, CONTACT, no));
+            assertNull("only this time: " + no, VoiceAnswers.denyOption(CONTACT, no));
+            assertEquals("Don't", VoiceAnswers.denyOption(Arrays.asList("This time", "Don't", "Never"), no));
+        }
+        assertEquals("Never", VoiceAnswers.denyOption(CONTACT, "Never!"));
+        assertEquals("Never", VoiceAnswers.denyOption(Arrays.asList("This time", "Don't", "Never"), "never"));
+        assertEquals("Don't send", VoiceAnswers.denyOption(ALWAYS_CONFIRM, "no"));
+    }
+
+    @Test
+    public void aTextTooLongForANotificationIsNotAnsweredThere() {
+        String full = String.join("", java.util.Collections.nCopies(161, "a"));
+        assertTrue(VoiceAnswers.showsWhole(MayaCards.Action.MESSAGE, "short"));
+        assertFalse(VoiceAnswers.showsWhole(MayaCards.Action.MESSAGE, full));
+        assertFalse(VoiceAnswers.showsWhole(MayaCards.Action.CALL, "a\nb\nc\nd\ne"));
+        assertTrue(VoiceAnswers.showsWhole(MayaCards.Action.QUESTION, full));
+    }
+
+    @Test
+    public void writtenWordsThatMeanNo() {
+        for (String no : Arrays.asList("no", "No, leave it", "don't", "please don't", "forget it, don't send it", "Cancel that please now"))
+            assertTrue(no, VoiceAnswers.refuses(no));
+        for (String other : Arrays.asList("say I'm not coming today", "make it shorter", "yes", ""))
+            assertFalse(other, VoiceAnswers.refuses(other));
     }
 
     @Test
@@ -105,7 +128,7 @@ public class VoiceAnswersTest {
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.SPOKEN, true));
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.TAP, true));
         List<String> pay = Arrays.asList("Done", "That's not paying");
-        assertEquals("That's not paying", VoiceAnswers.denyOption(pay));
+        assertEquals("That's not paying", VoiceAnswers.denyOption(pay, "no"));
         assertEquals(VoiceAnswers.Result.DENY, VoiceAnswers.decide(MayaCards.Action.PAYMENT, pay, "no"));
     }
 

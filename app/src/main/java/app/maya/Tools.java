@@ -547,7 +547,7 @@ final class Tools {
             if (failed) {
                 final String chat = McpServer.CALLER_CHAT.get();
                 final JSONObject in = a == null ? new JSONObject() : a;
-                final String why = reason;
+                final String why = DirectRules.logged(reason);
                 if (chat != null) svc.runOnMain(() -> ChatHub.get(svc).stepFailed(chat, name, in, t0, why));
             }
             if (outside != null) {
@@ -1250,6 +1250,9 @@ final class Tools {
         // S8 must bind an approval to the exact action, app, receiver and text. Until then every
         // reply that needs a card shows its own; a stored confirm is never spent here.
         final String forChat = chat;
+        SendRules.Channel direct = DirectPhone.channel(svc, n.pkg, MayaCards.Action.MESSAGE);
+        String refused = DirectPhone.refused(svc, direct);
+        if (refused != null) return refused;
         MayaCards.next(MayaCards.Action.MESSAGE);
         String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
                 () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
@@ -1261,8 +1264,8 @@ final class Tools {
                     + "where they'll send, change or skip it. Don't call reply_notification again; end the run and say "
                     + "in one line that your reply is waiting for them.";
         }
-        if (answer.startsWith("CHANGES")) return "Not sent: the user wants changes first. " + answer;
-        if (!answer.startsWith("APPROVED")) return "Not sent. " + answer;
+        if (answer.startsWith("CHANGES") && !DirectPhone.saysNo(direct, answer)) return "Not sent: the user wants changes first. " + answer;
+        if (!answer.startsWith("APPROVED")) return DirectPhone.no(svc, direct, "Not sent. " + answer);
         String revoked = svc.controlRevoked(); // Stop while the card was up
         if (revoked != null) return "Not sent. " + revoked;
         if (Triggers.userAnswered(chat)) return answeredItself(n); // they may have, while the card waited
@@ -3221,6 +3224,12 @@ final class Tools {
     /** otherRisk: a risky button that doesn't send, which an approval given only for sending doesn't cover. */
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk) throws InterruptedException {
+        SendRules.Channel direct = DirectPhone.channel(svc, frontPkg(), MayaCards.peek());
+        String refused = DirectPhone.refused(svc, direct);
+        if (refused != null) {
+            MayaCards.takeNext();
+            return refused;
+        }
         String app = frontName();
         String summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
                 : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
@@ -3247,7 +3256,8 @@ final class Tools {
         CARD_SHOWN.set(true);
         String answer = ask(summary, send, what);
         if (answer.startsWith("APPROVED")) return null;
-        if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
+        if (answer.startsWith("CHANGES") && !DirectPhone.saysNo(direct, answer)) return "Not tapped: the user wants changes first. " + answer;
+        DirectPhone.no(svc, direct, null);
         return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; "
                 + "ask the user what they want.";
     }
@@ -5281,6 +5291,8 @@ final class Tools {
     /** oneShot: the press doesn't say what it does, so it asks this time, whatever was saved but Never. */
     private String contactCard(SendRules.Channel ch, String who, String task, boolean permissionTried, boolean oneShot)
             throws InterruptedException {
+        String refused = DirectPhone.refused(svc, ch);
+        if (refused != null) return refused;
         SendRules.Store rules = contactRules(svc);
         ContactNames.Access acc = ContactNames.access(svc);
         ContactNames.Book book = acc == ContactNames.Access.GRANTED ? ContactNames.phoneBook(svc)
@@ -5304,8 +5316,6 @@ final class Tools {
             return ContactCard.blockedNever(what, n, ContactCard.neverNameFromBook(rules, ch, who, resolved,
                     v.fromPhoneBook));
         }
-        // a text or call the user just said no to isn't asked again, by whatever way it comes
-        if (DirectPhone.refused(svc, ch, who, resolved)) return DirectRules.again(ch);
         if (saveWho != null && !oneShot) {
             boolean counts = v.alwaysCounts && rules.alwaysApplies(ch, saveWho, numbers, region)
                     && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL ? taskWords() : task,
@@ -5401,23 +5411,21 @@ final class Tools {
                 return "Not saved and not sent: saving Always needs two taps on Maya's card (the second answer was not tapped). "
                         + "Ask the user to tap Always and then Yes, always on the screen, or to approve just this time.";
             }
-            if (answer2 != null && answer2.startsWith("ANSWER (typed")) {
+            if (answer2 != null && answer2.startsWith("ANSWER (typed") && !DirectPhone.saysNo(ch, answer2)) {
                 return "Not sent: the user answered the card in their own words instead: "
                         + answer2.substring(answer2.indexOf(':') + 1).trim() + " Do what they say; if it's unclear, ask them.";
             }
-            return DirectPhone.no(svc, ch, ContactCard.blockedNotConfirmed(what, named, v.fromPhoneBook), who, resolved);
+            return DirectPhone.no(svc, ch, ContactCard.blockedNotConfirmed(what, named, v.fromPhoneBook));
         }
         if (SendRules.NEVER.equals(choice)) {
             if (saveWho != null) rules.put(ch, saveWho, SendRules.Choice.NEVER);
-            return DirectPhone.no(svc, ch, ContactCard.blockedNever(what, saveWho != null ? saveWho : display, v.fromPhoneBook),
-                    who, resolved);
+            return DirectPhone.no(svc, ch, ContactCard.blockedNever(what, saveWho != null ? saveWho : display, v.fromPhoneBook));
         }
-        if (answer != null && answer.startsWith("ANSWER (typed")) {
+        if (answer != null && answer.startsWith("ANSWER (typed") && !DirectPhone.saysNo(ch, answer)) {
             return "Not sent: the user answered the card in their own words instead: " + answer.substring(answer.indexOf(':') + 1).trim()
                     + " Do what they say; if it's unclear, ask them.";
         }
-        return DirectPhone.no(svc, ch, ContactCard.blockedNotApproved(what, display != null ? display : who, v.fromPhoneBook, vague),
-                who, resolved);
+        return DirectPhone.no(svc, ch, ContactCard.blockedNotApproved(what, display != null ? display : who, v.fromPhoneBook, vague));
     }
 
     /** The calling chat's latest words from the user (its request and notes added while it works), or null. */

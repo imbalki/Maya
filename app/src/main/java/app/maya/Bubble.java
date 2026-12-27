@@ -3095,7 +3095,7 @@ final class Bubble implements ChatHub.Listener {
         // OpenCode chats show the answer on the approval step itself (it arrives after the answer)
         if (cardChat != null && !"opencode".equals(cardChat.backend)) {
             hub.note(cardChat, Kind.STEP, svc.getString(asking ? R.string.card_note_answered : R.string.card_note_change_requested,
-                    clip(change, 80)));
+                    clip(DirectRules.noted(card.action, null, change), 80)));
         }
         cb.onAnswer(new CardAnswer.Answer(false, change, origin));
         refreshStatus();
@@ -3401,15 +3401,14 @@ final class Bubble implements ChatHub.Listener {
                 }
                 if (r == VoiceAnswers.Result.DENY) {
                     if (card.options != null) {
-                        String deny = VoiceAnswers.denyOption(card.options);
+                        String deny = VoiceAnswers.denyOption(card.options, text);
                         if (deny != null) {
                             answerOption(card.id, deny, CardAnswer.Origin.SPOKEN);
                             return;
                         }
-                    } else {
-                        answerConfirm(card.id, false, CardAnswer.Origin.SPOKEN);
-                        return;
                     }
+                    answerConfirm(card.id, false, CardAnswer.Origin.SPOKEN); // (a question closes: a no for this time)
+                    return;
                 }
                 if (r == VoiceAnswers.Result.PICK_THIS_TIME) {
                     String once = VoiceAnswers.thisTimeOption(card.options);
@@ -3586,7 +3585,7 @@ final class Bubble implements ChatHub.Listener {
         confirmCard.setVisibility(View.GONE);
         cardOnly(false);
         if (cardChat != null && !"opencode".equals(cardChat.backend)) {
-            hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_answered, clip(DirectRules.noted(card.action, option), 80)));
+            hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_answered, clip(DirectRules.noted(card.action, card.options, option), 80)));
         }
         cb.onAnswer(new CardAnswer.Answer(true, option, origin));
         refreshStatus();

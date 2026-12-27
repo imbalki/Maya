@@ -1030,8 +1030,9 @@ final class Triggers implements ChatHub.Listener {
                             .setContentTitle(c.getString(R.string.card_locked_title, c.getString(R.string.app_name))).build())
                     .setAutoCancel(true);
             if (cardId != null && !cardId.isEmpty()) {
+                boolean whole = VoiceAnswers.showsWhole(action, text); // (else a tap opens the full card)
                 if (approval) {
-                    if (VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, Build.VERSION.SDK_INT)) {
+                    if (whole && VoiceAnswers.offersApprove(action, VoiceAnswers.Place.NOTIFICATION, Build.VERSION.SDK_INT)) {
                         b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_approve),
                                 cardAnswer(c, cardId, chat, summary, true))
                                 .setAuthenticationRequired(true).build());
@@ -1039,7 +1040,7 @@ final class Triggers implements ChatHub.Listener {
                     b.addAction(new Notification.Action.Builder(null, c.getString(R.string.card_deny),
                             cardAnswer(c, cardId, chat, summary, false)).build());
                 }
-                if (!approval && options != null && options.size() <= 3 && Build.VERSION.SDK_INT >= 31) {
+                if (!approval && whole && options != null && options.size() <= 3 && Build.VERSION.SDK_INT >= 31) {
                     int k = 0;
                     for (String o : options) {
                         String slot = CardAnswer.optionSlot(k++);

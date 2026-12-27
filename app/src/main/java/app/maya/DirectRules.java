@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,16 +29,10 @@ final class DirectRules {
     /** One number to text or call. name: null when no single contact has it. */
     static final class Target {
         final String name, number;
-        /** One certain contact, by its whole name or its number: only then may an Always or Never be saved or count. */
-        final boolean sure;
-        /** It is that contact's only number: only then does an Always saved for the name count. */
-        final boolean only;
 
-        Target(String name, String number, boolean sure, boolean only) {
+        Target(String name, String number) {
             this.name = name;
             this.number = number;
-            this.sure = sure;
-            this.only = only;
         }
     }
 
@@ -69,14 +64,11 @@ final class DirectRules {
         if (SendRules.digits(who) != null) {
             List<Target> has = new ArrayList<>();
             for (Target t : all(people, norm, region)) if (same(t.number, who, norm, region)) has.add(t);
-            if (has.size() == 1) {
-                Target t = has.get(0);
-                return new Found(Collections.singletonList(read.complete ? t : new Target(t.name, t.number, false, false)), null);
-            }
-            if (!has.isEmpty()) return new Found(Collections.singletonList(new Target(null, has.get(0).number, false, false)), null);
+            if (has.size() == 1) return new Found(has, null);
+            if (!has.isEmpty()) return new Found(Collections.singletonList(new Target(null, has.get(0).number)), null);
             String given = given(who, own, norm, region);
             return given == null ? Found.none(NOT_GIVEN)
-                    : new Found(Collections.singletonList(new Target(null, given, false, false)), null);
+                    : new Found(Collections.singletonList(new Target(null, given)), null);
         }
         if (read == null) return Found.none(NO_ACCESS);
         if (!read.complete) return Found.none(UNREAD);
@@ -86,7 +78,7 @@ final class DirectRules {
         for (Target t : all(people, norm, region)) {
             String n = SendRules.normName(t.name);
             if (n.equals(name) && !SendRules.cutShort(who)) whole.add(t);
-            else if (n.startsWith(name)) begins.add(new Target(t.name, t.number, false, false)); // a part of a name is never the person
+            else if (n.startsWith(name)) begins.add(t); // (the card shows the whole name)
         }
         List<Target> fit = whole.isEmpty() ? begins : whole;
         if (fit.isEmpty()) return Found.none(NOBODY);
@@ -95,34 +87,24 @@ final class DirectRules {
 
     /** Every contact's numbers, each once (one person is often saved twice). */
     private static List<Target> all(List<ContactNames.Person> people, ContactNames.NumberNorm norm, String region) {
-        List<String[]> rows = new ArrayList<>(); // name, compared name, number
+        List<Target> out = new ArrayList<>();
         Map<String, List<String>> numbers = new HashMap<>();
-        Map<String, Integer> persons = new HashMap<>();
         for (ContactNames.Person p : people) {
             if (p == null || p.name == null) continue;
-            String key = SendRules.normName(p.name);
-            List<String> known = numbers.computeIfAbsent(key, k -> new ArrayList<>());
-            boolean added = false;
+            List<String> known = numbers.computeIfAbsent(SendRules.normName(p.name), k -> new ArrayList<>());
             for (String number : p.numbers) {
                 if (SendRules.digits(number) == null) continue;
                 boolean had = false;
                 for (String k : known) had |= same(k, number, norm, region);
                 if (had) continue;
-                rows.add(new String[]{p.name.trim(), key, number});
                 known.add(number);
-                added = true;
+                out.add(new Target(p.name.trim(), number));
             }
-            if (added) persons.merge(key, 1, Integer::sum);
-        }
-        List<Target> out = new ArrayList<>();
-        for (String[] r : rows) {
-            boolean sure = persons.get(r[1]) == 1 && !SendRules.vague(r[0]);
-            out.add(new Target(r[0], r[2], sure, sure && numbers.get(r[1]).size() == 1));
         }
         return out;
     }
 
-    private static boolean same(String a, String b, ContactNames.NumberNorm norm, String region) {
+    static boolean same(String a, String b, ContactNames.NumberNorm norm, String region) {
         if (!tail(a).equals(tail(b))) return false;
         String x = norm.toE164(a, region), y = norm.toE164(b, region);
         if (x != null && y != null) return x.equals(y);
@@ -151,91 +133,79 @@ final class DirectRules {
 
     // ------------------------------------------------------------------ what the user said no to, and what went out
 
-    static final long OUTSIDE_MS = 10 * 60_000L;
-
-    /**
-     * Per chat, since the user last wrote something: who they said no to, and what was sent or called. In memory only.
-     * mark: which words of the user were the last (null: not known now, so nothing is forgotten).
-     */
+    /** Per chat, in memory only. mark: which words of the user were the last (null: not known now, so nothing is forgotten). */
     static final class Memory {
+        /** Since the user last wrote. */
         private static final class Run {
             String mark;
-            long at;
-            final Set<String> no = new HashSet<>(), done = new HashSet<>();
+            /** The numbers they said no to; everyone: to someone Maya doesn't know. */
+            final Set<String> no = new HashSet<>();
+            boolean everyone;
             final StringBuilder said = new StringBuilder();
         }
 
         private final Map<String, Run> runs = new HashMap<>();
+        private final Map<String, Went> tries = new HashMap<>();
+        private final Map<String, Integer> changes = new HashMap<>();
+        private final Set<String> asking = new HashSet<>();
 
-        private Run run(String chat, String mark, long now) {
-            String k = chat == null ? "" : chat;
-            Run r = runs.get(k);
-            // (a session outside Maya: the user's words there can't be seen)
-            boolean old = r != null && (chat == null ? now - r.at > OUTSIDE_MS : mark != null && r.mark != null && !mark.equals(r.mark));
-            if (r == null || old) {
-                r = new Run();
-                r.at = now;
-                runs.put(k, r);
-            }
+        private Run run(String chat, String mark) {
+            Run r = runs.get(chat);
+            if (r == null || mark != null && r.mark != null && !mark.equals(r.mark)) runs.put(chat, r = new Run());
             if (mark != null) r.mark = mark;
             return r;
         }
 
-        /** The user's own answer to a question of the agent's: new words, which may hold a number. */
-        synchronized void said(String chat, String mark, String words, long now) {
-            Run r = run(chat, mark, now);
-            r.no.clear();
-            r.done.clear();
-            r.said.append('\n').append(words);
+        /** The user's own answer to a question of the agent's: it may hold a number. */
+        synchronized void said(String chat, String mark, String words) {
+            if (chat != null) run(chat, mark).said.append('\n').append(words);
         }
 
-        synchronized String words(String chat, String mark, String own, long now) {
-            String more = run(chat, mark, now).said.toString();
+        synchronized String words(String chat, String mark, String own) {
+            String more = chat == null ? "" : run(chat, mark).said.toString();
             return more.isEmpty() ? own : (own == null ? "" : own) + more;
         }
 
-        private static boolean unknown(String who) {
-            return who == null || who.trim().isEmpty() || SendRules.cutShort(who);
+        /** The user said no; number: null when Maya can't tell to whom. (Sessions without a chat share none.) */
+        synchronized void no(String chat, String mark, String number) {
+            if (chat == null) return;
+            if (number == null) run(chat, mark).everyone = true;
+            else run(chat, mark).no.add(SendRules.key(number));
         }
 
-        /** The user said no. who: the names and numbers it goes by; none known: it could be anyone. */
-        synchronized void no(String chat, String mark, SendRules.Channel ch, long now, String... who) {
-            Set<String> no = run(chat, mark, now).no;
-            boolean any = false;
-            for (String w : who) {
-                if (unknown(w)) continue;
-                no.add(ch + "|" + SendRules.key(w));
-                any = true;
-            }
-            if (!any) no.add(ch + "|");
+        synchronized boolean refused(String chat, String mark, String number) {
+            return chat != null && (run(chat, mark).everyone || run(chat, mark).no.contains(SendRules.key(number)));
         }
 
-        /** Did they say no to this one already (or to someone who may be this one)? */
-        synchronized boolean refused(String chat, String mark, SendRules.Channel ch, long now, String... who) {
-            Set<String> no = run(chat, mark, now).no;
-            if (no.contains(ch + "|")) return true;
-            boolean known = false;
-            for (String w : who) {
-                if (unknown(w)) continue;
-                known = true;
-                if (no.contains(ch + "|" + SendRules.key(w))) return true;
-            }
-            if (!known) for (String n : no) if (n.startsWith(ch + "|")) return true;
-            return false;
+        /** Does any refusal stand? Then nothing is sent or called on the screen either. */
+        synchronized boolean refusal(String chat, String mark) {
+            return chat != null && (run(chat, mark).everyone || !run(chat, mark).no.isEmpty());
         }
 
-        /** Uses up the approval: true once for these words to this number, then false until the user writes again. */
-        synchronized boolean claim(String chat, String mark, SendRules.Channel ch, long now, String number, String text) {
-            return run(chat, mark, now).done.add(what(ch, number, text));
+        /** False: this very request is being asked about now. */
+        synchronized boolean claim(String request) {
+            return asking.add(request);
         }
 
-        /** Were these very words to this number approved already, whatever came of it? */
-        synchronized boolean claimed(String chat, String mark, SendRules.Channel ch, long now, String number, String text) {
-            return run(chat, mark, now).done.contains(what(ch, number, text));
+        synchronized void release(String request) {
+            asking.remove(request);
         }
 
-        private static String what(SendRules.Channel ch, String number, String text) {
-            return ch + "|" + plain(number) + "|" + (text == null ? "" : text);
+        synchronized void changed(String chat) {
+            if (chat != null) changes.merge(chat, 1, Integer::sum);
+        }
+
+        synchronized int changes(String chat) {
+            return chat == null ? 0 : changes.getOrDefault(chat, 0);
+        }
+
+        /** How the last try of the same words to the same number in this chat went, or null. */
+        synchronized Went tried(String chat, String what) {
+            return chat == null ? null : tries.get(chat + "|" + what);
+        }
+
+        synchronized void tried(String chat, String what, Went w) {
+            if (chat != null) tries.put(chat + "|" + what, w);
         }
     }
 
@@ -243,25 +213,26 @@ final class DirectRules {
 
     // ------------------------------------------------------------------ the way from the request to the phone
 
-    enum Pick { THIS_TIME, ALWAYS, NEVER, CHANGE, ONE, WORDS, NO }
+    enum Pick { THIS_TIME, NEVER, CHANGE, ONE, WORDS, NO }
 
     /** What the user answered on a card. words: their own, for WORDS; index: which, for ONE. */
     static final class Answer {
         final Pick pick;
         final String words;
         final int index;
-        final CardAnswer.Origin origin;
 
-        Answer(Pick pick, String words, int index, CardAnswer.Origin origin) {
+        Answer(Pick pick, String words, int index) {
             this.pick = pick;
             this.words = words;
             this.index = index;
-            this.origin = origin;
         }
     }
 
-    /** How it went. OUT: every part was passed on (a call: the phone was asked to place it). */
-    enum Went { OUT, FAILED, UNSURE }
+    /**
+     * How it went. OUT: every part was passed on (a call: the phone was asked to place it). FAILED: known to have failed
+     * before anything went. CHANGED: something was different just before. ALTERED: the parts were not the approved words.
+     */
+    enum Went { OUT, FAILED, UNSURE, CHANGED, ALTERED }
 
     interface Phone {
         /** The chat, or null for a session outside Maya. */
@@ -287,20 +258,23 @@ final class DirectRules {
         /** Android's own permission and the SIM: null when ready, else why not. */
         String ready(SendRules.Channel ch) throws InterruptedException;
 
-        Answer card(SendRules.Channel ch, Target t, String text) throws InterruptedException;
-
-        /** The second tap: one of ApprovalRules.confirmOptions() in words, or null. */
-        Answer always(SendRules.Channel ch, Target t) throws InterruptedException;
+        /** earlier: how the same words to the same number went before, or null. */
+        Answer card(SendRules.Channel ch, Target t, String text, Went earlier) throws InterruptedException;
 
         Answer newWords(Target t, String text) throws InterruptedException;
 
         /** The user stopped the task, or nobody waits for this answer any more. */
         boolean over();
 
-        /** Only asks the phone; never tries twice. */
-        Went go(SendRules.Channel ch, String number, String text);
+        boolean locked();
 
-        long now();
+        boolean paused();
+
+        /** Does this contact still have this number? */
+        boolean has(Target t);
+
+        /** Only asks the phone, never twice, and only if still says so in that very step. */
+        Went go(SendRules.Channel ch, String number, String text, BooleanSupplier still) throws InterruptedException;
     }
 
     /** One text or call at a time: a second one asked for meanwhile first hears what the user said to this one. */
@@ -311,95 +285,100 @@ final class DirectRules {
         boolean call = ch == SendRules.Channel.CALL;
         if (to == null || to.trim().isEmpty()) return not(ch) + "say who it goes to.";
         if (!call && (text == null || text.trim().isEmpty())) return not(ch) + "give the words of the text.";
-        ONE.lockInterruptibly();
+        String chat = p.chat(), request = chat + "|" + ch + "|" + to.trim() + "|" + text;
+        if (!memory.claim(request)) return not(ch) + "the user is being asked about this very request already. Wait for that answer.";
         try {
-            return run1(p, rules, memory, ch, to.trim(), call ? null : text);
+            int changes = memory.changes(chat);
+            ONE.lockInterruptibly();
+            try {
+                if (memory.changes(chat) != changes) return not(ch) + "the user changed the words of a text meanwhile, so this request was dropped.";
+                return run1(p, rules, memory, ch, to.trim(), call ? null : text);
+            } finally {
+                ONE.unlock();
+            }
         } finally {
-            ONE.unlock();
+            memory.release(request);
         }
     }
 
     private static String run1(Phone p, SendRules.Store rules, Memory memory, SendRules.Channel ch, String to, String text)
             throws InterruptedException {
-        String chat = p.chat(), mark = p.mark(), task = p.taskWords();
-        if (ch == SendRules.Channel.CALL) {
-            String no = SendRules.callRefusal(task);
-            if (no != null) return no;
-        }
+        boolean call = ch == SendRules.Channel.CALL;
+        String chat = p.chat();
+        final String mark = p.mark();
+        String no = call ? SendRules.callRefusal(p.taskWords()) : null;
+        if (no != null) return no;
         if (p.over()) return over(ch);
-        if (memory.refused(chat, mark, ch, p.now(), to)) return again(ch);
         ContactNames.NumberNorm norm = p.numbers();
         String region = p.region();
-        Found f = find(to, p.contacts(SendRules.digits(to) == null), memory.words(chat, mark, p.ownWords(), p.now()), norm, region);
+        Found f = find(to, p.contacts(SendRules.digits(to) == null), memory.words(chat, mark, p.ownWords()), norm, region);
         if (f.why != null) return not(ch) + f.why;
-        Target t = f.targets.get(0);
-        if (f.targets.size() > 1) {
+        for (Target o : f.targets) if (memory.refused(chat, mark, o.number)) return again(ch);
+        boolean several = f.targets.size() > 1;
+        int one = 0;
+        if (several) {
             Answer a = p.choose(ch, f.targets);
-            if (a.pick == Pick.WORDS) return words(ch, a.words);
-            if (a.pick != Pick.ONE || a.index < 0 || a.index >= f.targets.size()) {
-                List<String> who = new ArrayList<>(Collections.singletonList(to));
-                for (Target o : f.targets) who.addAll(Arrays.asList(o.name, o.number));
-                memory.no(chat, mark, ch, p.now(), who.toArray(new String[0]));
+            if (a.pick == Pick.WORDS && !VoiceAnswers.refuses(a.words)) return words(ch, a.words);
+            if (a.pick != Pick.ONE) {
+                for (Target o : f.targets) memory.no(chat, mark, o.number);
                 return no(ch);
             }
-            t = f.targets.get(a.index);
+            one = a.index;
         }
-        if (memory.refused(chat, mark, ch, p.now(), t.name, t.number)) return again(ch);
+        final Target t = f.targets.get(one);
         if (never(rules, ch, t)) return never(ch);
-        if (memory.claimed(chat, mark, ch, p.now(), t.number, text)) return ALREADY;
         String unready = p.ready(ch);
         if (unready != null) {
-            memory.no(chat, mark, ch, p.now(), to, t.name, t.number); // (not asked again until the user writes)
+            memory.no(chat, mark, t.number); // (not asked again until the user writes)
             return not(ch) + unready;
         }
-        String now = text;
-        if (!alwaysCounts(rules, ch, t, task, norm, region)) {
-            while (true) {
-                Answer a = p.card(ch, t, now);
-                if (a.pick == Pick.WORDS) return words(ch, a.words);
-                if (a.pick == Pick.THIS_TIME) break;
-                if (a.pick == Pick.CHANGE && ch != SendRules.Channel.CALL) {
-                    Answer w = p.newWords(t, now);
-                    if (w.pick == Pick.WORDS && w.words != null && !w.words.trim().isEmpty()) now = w.words;
-                    if (w.pick != Pick.NO) continue; // whatever it is now is shown, and only that may go
-                } else if (a.pick == Pick.ALWAYS && t.sure) {
-                    if (!ApprovalRules.canConfirmAlways(a.origin)) return tap(ch);
-                    Answer second = p.always(ch, t);
-                    if (second.pick == Pick.WORDS) return words(ch, second.words);
-                    ApprovalRules.AfterAlways after = ApprovalRules.afterAlways(second.pick == Pick.ALWAYS ? ApprovalRules.YES_ALWAYS
-                            : second.pick == Pick.THIS_TIME ? ApprovalRules.JUST_THIS_TIME : null, a.origin, second.origin);
-                    if (after == ApprovalRules.AfterAlways.TAP_REQUIRED) return tap(ch);
-                    // kept for this very number: another number of the same name asks
-                    if (after == ApprovalRules.AfterAlways.SAVE_AND_GO) rules.put(ch, t.number, SendRules.Choice.ALWAYS);
-                    if (after == ApprovalRules.AfterAlways.SAVE_AND_GO || after == ApprovalRules.AfterAlways.GO_ONCE) break;
-                } else if (a.pick == Pick.NEVER && t.sure) {
-                    rules.put(ch, t.name, SendRules.Choice.NEVER);
-                    rules.put(ch, t.number, SendRules.Choice.NEVER);
+        String e164 = norm.toE164(t.number, region), now = text, what;
+        Went earlier;
+        while (true) {
+            what = ch + "|" + (e164 == null ? plain(t.number) : e164) + "|" + now;
+            earlier = memory.tried(chat, what);
+            Answer a = p.card(ch, t, now, earlier);
+            if (a.pick == Pick.THIS_TIME) break;
+            if (a.pick == Pick.WORDS && !VoiceAnswers.refuses(a.words)) return words(ch, a.words);
+            if (a.pick == Pick.CHANGE && !call) {
+                Answer w = p.newWords(t, now);
+                if (w.pick == Pick.WORDS && !w.words.trim().isEmpty()) {
+                    now = w.words;
+                    memory.changed(chat);
                 }
-                memory.no(chat, mark, ch, p.now(), to, t.name, t.number);
-                return no(ch);
+                if (w.pick != Pick.NO) continue; // whatever it is now is shown, and only that may go
             }
+            if (a.pick == Pick.NEVER) {
+                rules.put(ch, t.number, SendRules.Choice.NEVER);
+                if (t.name != null && !several) rules.put(ch, t.name, SendRules.Choice.NEVER);
+            }
+            memory.no(chat, mark, t.number);
+            return no(ch) + past(ch, earlier);
         }
         if (p.over()) return over(ch);
-        if (!memory.claim(chat, mark, ch, p.now(), t.number, now)) return ALREADY;
-        return went(ch, p.go(ch, plain(t.number), now));
+        memory.tried(chat, what, Went.UNSURE); // until it is known better
+        Went w = p.go(ch, plain(t.number), now, () -> still(p, rules, ch, t, mark));
+        boolean nothing = w == Went.FAILED || w == Went.CHANGED || w == Went.ALTERED;
+        memory.tried(chat, what, nothing && earlier != null ? earlier : nothing ? Went.FAILED : w);
+        return went(ch, w) + past(ch, earlier);
+    }
+
+    /** Is all as it was when the card was shown? */
+    static boolean still(Phone p, SendRules.Store rules, SendRules.Channel ch, Target t, String mark) {
+        try {
+            return !p.over() && !p.locked() && !p.paused() && (p.chat() == null || mark != null && mark.equals(p.mark()))
+                    && !never(rules, ch, t) && p.has(t);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     private static boolean never(SendRules.Store rules, SendRules.Channel ch, Target t) {
         return rules.neverApplies(ch, t.number) || t.name != null && rules.neverApplies(ch, t.name);
     }
 
-    /** An Always saved for this number, or for the name when it has no other number. */
-    static boolean alwaysCounts(SendRules.Store rules, SendRules.Channel ch, Target t, String task,
-                                ContactNames.NumberNorm norm, String region) {
-        if (!t.sure || never(rules, ch, t)) return false;
-        if (!SendRules.alwaysCounts(ch, task, t.name) && !SendRules.alwaysCounts(ch, task, t.number)) return false;
-        return rules.alwaysApplies(ch, t.number, norm, region) || t.only && rules.alwaysApplies(ch, t.name, norm, region);
-    }
-
     // ------------------------------------------------------------------ what the agent is told
-
-    static final String ALREADY = "BLOCKED by Maya: this already went out once and isn't repeated. Tell the user; they can ask for it again.";
 
     private static String not(SendRules.Channel ch) {
         return ch == SendRules.Channel.CALL ? "Not called: " : "Not sent: ";
@@ -423,13 +402,22 @@ final class DirectRules {
                 + " this contact (Settings keeps that answer). " + (ch == SendRules.Channel.CALL ? "Nobody was called." : "Nothing was sent.") + STOP;
     }
 
-    private static String tap(SendRules.Channel ch) {
-        return not(ch) + "nothing was saved either: Always needs two taps on Maya's card. Ask the user to tap Always and then "
-                + "Yes, always on the screen, or to approve just this time.";
+    private static final String OWN_WORDS = "the user answered the card in their own words instead:";
+
+    /** A tool's answer as the step record keeps it: without what the user wrote on a card. */
+    static String logged(String answer) {
+        int i = answer == null ? -1 : answer.indexOf(OWN_WORDS);
+        return i < 0 ? answer : answer.substring(0, i + OWN_WORDS.length() - 1) + ".";
+    }
+
+    private static String past(SendRules.Channel ch, Went earlier) {
+        if (earlier == null || ch == SendRules.Channel.CALL) return "";
+        return " About the earlier try of the same text: " + (earlier == Went.OUT ? "it was sent."
+                : earlier == Went.FAILED ? "it was not sent." : "Maya can't tell whether it went out.");
     }
 
     private static String words(SendRules.Channel ch, String words) {
-        return not(ch) + "the user answered the card in their own words instead: " + words + " Do what they say; if it's unclear, ask them.";
+        return not(ch) + OWN_WORDS + " " + words + " Do what they say; if it's unclear, ask them.";
     }
 
     private static String over(SendRules.Channel ch) {
@@ -437,9 +425,14 @@ final class DirectRules {
     }
 
     static String went(SendRules.Channel ch, Went w) {
+        if (w == Went.CHANGED) {
+            return not(ch) + "something changed after the user's OK (a new message from them, the contact, a lock, a pause or a stop), "
+                    + "so nothing went out. If they still want it, start again: Maya shows a fresh card.";
+        }
+        if (w == Went.ALTERED) return "Not sent: the phone would have changed the words of this text, so nothing went out. Tell the user.";
         if (ch == SendRules.Channel.CALL) {
             return w == Went.OUT ? "The phone was asked to place the call. Maya can't tell whether anyone answers."
-                    : w == Went.FAILED ? "Not called: the phone refused the call. Don't try again by yourself; tell the user."
+                    : w == Went.FAILED ? "Not called: the phone couldn't place the call. Don't try again by yourself; tell the user."
                     : "Maya can't tell whether the call was placed. Don't call again; tell the user to look at the phone.";
         }
         return w == Went.OUT ? "Sent. (Maya can't tell whether it has arrived.)"
@@ -447,14 +440,20 @@ final class DirectRules {
                 : "Maya can't tell whether the text went out, or only a part of it did. Don't send it again; tell the user to look in their Messages app.";
     }
 
-    /** Sent in parts: ok and failed say how many have reported, of all. */
+    /** Are the parts, put together again, the approved words? */
+    static boolean whole(List<String> parts, String text) {
+        return parts != null && !parts.isEmpty() && String.join("", parts).equals(text);
+    }
+
+    /** Sent in parts: how many went, and how many are known to have failed before going, of all. */
     static Went parts(int all, int ok, int failed) {
         return ok == all ? Went.OUT : failed == all ? Went.FAILED : Went.UNSURE;
     }
 
-    /** A picked option as the chat keeps it: without the number a choice of numbers shows. */
-    static String noted(MayaCards.Action action, String option) {
-        if (action != MayaCards.Action.MESSAGE && action != MayaCards.Action.CALL || option == null) return option;
-        return option.replaceAll("\\s*\u00b7?\\s*\\+?\\d[\\d \\-().\u00a0]{5,}\\d", "");
+    /** An answer as the chat's step keeps it: no number, and none of the user's own words, on a card for a text or a call. */
+    static String noted(MayaCards.Action action, List<String> options, String answer) {
+        if (action != MayaCards.Action.MESSAGE && action != MayaCards.Action.CALL || answer == null) return answer;
+        if (options == null || !options.contains(answer)) return "\u2026";
+        return answer.replaceAll("\\s*\u00b7?\\s*\\+?\\d[\\d \\-().\u00a0]{5,}\\d", "");
     }
 }
