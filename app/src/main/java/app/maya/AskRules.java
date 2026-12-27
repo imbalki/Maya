@@ -17,22 +17,22 @@ final class AskRules {
     /** The person counts as using the phone for this long after a touch: the time doesn't run then. */
     static final long TOUCHING_MS = 3_000;
 
-    /** Paying, ordering, deleting, and sending or calling, in any form of the word (beside Guard's own words). */
-    private static final Pattern ACTS = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])(?:pay|paid|buy|bought|purchas|order|check ?out|cart|basket|book|reserv|subscri"
-            + "|renew|recharg|top[ -]?up|donat|transfer|money|refund|delet|remov|eras|wip|uninstall|clear|trash|discard|send|sent|messag|text|sms|mail|e-mail"
-            + "|whatsapp|call|dial|ring|phone|repl|forward|post|publish|shar|invit|submit|confirm|approv|install|password|pin|otp|cancel)[\\p{L}\\p{M}]*");
+    /** Paying, ordering, deleting, and sending or calling, as whole words in any form (beside Guard's own words). */
+    private static final Pattern ACTS = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])(?:"
+            + "(?:purchas|reserv|donat|delet|remov|eras|wip|messag|phon|shar|invit|approv|recharg)(?:e|es|ed|ing|ion|ions|al|ation|ations)"
+            + "|(?:pay|buy|order|book|renew|transfer|refund|uninstall|clear|trash|discard|send|text|(?:e-?)?mail|call|dial|ring|forward|post|publish"
+            + "|submit|confirm|install|cancel)(?:s|es|ed|ing|red|ring|ted|ting|led|ling|ment|ments|al|ation|lation)?"
+            + "|paid|payable|bought|check ?out|carts?|baskets?|subscri(?:be|bes|bed|bing|ptions?)|top[ -]?up|money|sent|sms|whatsapp"
+            + "|repl(?:y|ies|ied|ying)|passwords?|pins?|otp)(?![\\p{L}\\p{M}])");
 
     private AskRules() {
     }
 
-    /** Why this question may not go on by itself, or null when it may. */
-    static String refuse(String question, List<String> options, String fallback, boolean step) {
-        if (options == null || !options.contains(fallback)) return "if_no_answer must be exactly one of the options.";
-        if (step) return "if_no_answer can't go with a step the user has to do themselves.";
-        boolean acts = acts(question);
-        for (String o : options) acts |= acts(o);
-        return acts ? "if_no_answer is only for look-ups. This question is about paying, ordering, deleting, or sending or "
-                + "calling, so it waits for the user: ask again without if_no_answer." : null;
+    /** May this question go on by itself with fallback? If not, it is shown all the same, and waits for the person. */
+    static boolean mayGoOn(String question, List<String> options, String fallback, boolean step) {
+        if (step || options == null || !options.contains(fallback) || acts(question)) return false;
+        for (String o : options) if (acts(o)) return false;
+        return true;
     }
 
     private static boolean acts(String s) {

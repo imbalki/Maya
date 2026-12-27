@@ -19,12 +19,15 @@ final class HandBackQuiet {
         asked = false;
     }
 
-    /** busy: a call, a locked phone or a card; the quiet spell starts after it. True once: ask now. */
-    boolean askNow(long now, long lastTouch, boolean busy) {
+    /** busy: a call, a locked phone or a card; the quiet spell starts after it. True until asked(): ask now. */
+    boolean due(long now, long lastTouch, boolean busy) {
         if (busy) quietFrom = now;
-        if (asked || busy || now - Math.max(quietFrom, lastTouch) < QUIET_MS) return false;
+        return !asked && !busy && now - Math.max(quietFrom, lastTouch) >= QUIET_MS;
+    }
+
+    /** The question was really shown: not again in this takeover. */
+    void asked() {
         asked = true;
-        return true;
     }
 
     boolean giveUp(long now, long lastTouch) {

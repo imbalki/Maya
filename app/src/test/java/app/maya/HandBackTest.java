@@ -59,21 +59,23 @@ public class HandBackTest {
     public void asksOnceAfterAQuietSpell() {
         HandBackQuiet q = new HandBackQuiet();
         q.taken(1_000);
-        assertFalse(q.askNow(8_999, 0, false));
-        assertFalse("a touch starts it again", q.askNow(9_000, 5_000, false));
-        assertTrue(q.askNow(13_000, 5_000, false));
-        assertFalse("only once", q.askNow(60_000, 5_000, false));
+        assertFalse(q.due(8_999, 0, false));
+        assertFalse("a touch starts it again", q.due(9_000, 5_000, false));
+        assertTrue(q.due(13_000, 5_000, false));
+        assertTrue("it couldn't be shown yet", q.due(14_000, 5_000, false));
+        q.asked();
+        assertFalse("only once", q.due(60_000, 5_000, false));
         q.taken(70_000);
-        assertTrue("once more for the next takeover", q.askNow(78_000, 5_000, false));
+        assertTrue("once more for the next takeover", q.due(78_000, 5_000, false));
     }
 
     @Test
     public void neverAsksDuringACall() {
         HandBackQuiet q = new HandBackQuiet();
         q.taken(0);
-        assertFalse(q.askNow(20_000, 0, true));
-        assertFalse("the quiet spell starts after the call", q.askNow(27_999, 0, false));
-        assertTrue(q.askNow(28_000, 0, false));
+        assertFalse(q.due(20_000, 0, true));
+        assertFalse("the quiet spell starts after the call", q.due(27_999, 0, false));
+        assertTrue(q.due(28_000, 0, false));
     }
 
     @Test
@@ -140,6 +142,32 @@ public class HandBackTest {
             assertTrue(f, TestFiles.read("src/main/java/app/maya/" + f + ".java").contains("HandBack.act()"));
         for (String f : new String[]{"StepLog", "WebPlaces"})
             assertTrue(f, TestFiles.read("src/main/java/app/maya/" + f + ".java").contains("HandBack.taken"));
+    }
+
+    @Test
+    public void onlyAWholeFinalResultCounts() throws Exception {
+        String ears = TestFiles.read("src/main/java/app/maya/HandBackEars.java").replace("\r", "");
+        assertEquals("from onFinal alone", 2, ears.split("words\\(", -1).length - 1);
+        assertFalse(ears.contains("LiveTurns.words(") || ears.contains("finishTapToTalk"));
+        assertTrue(ears.contains("Voice.onDevice(c)"));
+    }
+
+    @Test
+    public void liveVoiceNeverListensByItselfAfterwards() throws Exception {
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java").replace("\r", "");
+        String ended = svc.substring(svc.indexOf("void onRunsEnded()"), svc.indexOf("void resume()"));
+        assertTrue(ended.contains("CodexLive.muteUntilTap()") && !ended.contains("resumedByTap"));
+        String stopped = svc.substring(svc.indexOf("void stopPaused()"), svc.indexOf("private void endPause()"));
+        assertTrue(stopped.contains("if (HandBack.taken()) CodexLive.end(null);"));
+        assertTrue(TestFiles.read("src/main/java/app/maya/CodexLive.java").contains("if (taskPaused && !muted) clearTaskPaused();"));
+    }
+
+    @Test
+    public void oldElementIdsAreRefused() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java").replace("\r", "");
+        String node = tools.substring(tools.indexOf("private AccessibilityNodeInfo node(JSONObject a)"));
+        assertTrue(node.indexOf("lastNodesTaken != HandBack.takeovers()") > 0
+                && node.indexOf("lastNodesTaken != HandBack.takeovers()") < node.indexOf("lastNodes.get(id)"));
     }
 
     @Test

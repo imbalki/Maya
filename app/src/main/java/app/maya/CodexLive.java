@@ -344,6 +344,12 @@ final class CodexLive {
         return ses != null && !phone || SystemClock.elapsedRealtime() - ownCallEnded < OWN_CALL_LINGERS_MS;
     }
 
+    /** A phone call (or one in another app) rings or is on; live voice's own is none. */
+    static boolean phoneCall(Context c) {
+        android.media.AudioManager am = c.getSystemService(android.media.AudioManager.class);
+        return LiveTurns.block(false, false, am == null ? 0 : am.getMode(), ownCall()) == LiveTurns.Block.CALL;
+    }
+
     /** Why live voice can't start now, for the person, or null. */
     static String cannotStart(Context c) {
         switch (block(c, ownCall())) {
@@ -362,7 +368,7 @@ final class CodexLive {
         if (ses == null) return true;
         LiveTurns.Block b = block(app, ownCall());
         if (b == LiveTurns.Block.NONE) {
-            if (taskPaused) clearTaskPaused();
+            if (taskPaused && !muted) clearTaskPaused();
             return false;
         }
         if (LiveTurns.endsCall(b)) {
@@ -380,8 +386,20 @@ final class CodexLive {
         markTaskPaused();
     }
 
+    /** The task ended while the person had control: the microphone stays closed until they tap the live bar. */
+    private static boolean muted;
+
+    static void muteUntilTap() {
+        if (ses == null || !taskPaused) return;
+        muted = true;
+        byTaskPkg = byTaskPrev = null; // (as in clearTaskPaused)
+        HandBackEars.stop();
+        refresh();
+    }
+
     /** What the bar and the voice say while the task waits. */
     static String pausedText(int paused) {
+        if (muted && !HandBack.taken()) return app.getString(R.string.handback_tap_to_talk);
         return app.getString(!HandBack.taken() ? paused : HandBackEars.can(app) ? R.string.handback_live : R.string.handback_title);
     }
 
@@ -415,7 +433,7 @@ final class CodexLive {
 
     private static void clearTaskPaused() {
         if (!taskPaused) return;
-        taskPaused = false;
+        taskPaused = muted = false;
         HandBackEars.stop();
         byTaskPkg = byTaskPrev = null; // (the person may have gone to another app: that one is the task's now)
         log("task resumed: live voice goes on");
@@ -547,7 +565,7 @@ final class CodexLive {
         logStartNew();
         log("start: chat " + s.id + (phone ? ", the phone's voice" : ", ChatGPT"));
         ses = s;
-        taskPaused = false;
+        taskPaused = muted = false;
         connected = sent = awaiting = audible = false;
         started = lastActivity = SystemClock.elapsedRealtime();
         Voice.screenHold(); // the screen stays on from live voice's start until it ends
@@ -604,7 +622,7 @@ final class CodexLive {
         if (s == null) return;
         log(why == null ? "end" : "end, with a reason shown in the chat");
         ses = null;
-        connected = held = byTask = taskPaused = false;
+        connected = held = byTask = taskPaused = muted = false;
         byTaskPkg = byTaskPrev = null;
         opensChat = null;
         opensAt = 0;

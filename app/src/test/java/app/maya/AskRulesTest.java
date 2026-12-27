@@ -2,7 +2,6 @@ package app.maya;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -17,15 +16,39 @@ public class AskRulesTest {
 
     @Test
     public void aLookUpMayGoOn() {
-        assertNull(AskRules.refuse("Which town's weather?", TOWNS, "Springfield North", false));
-        assertNull(AskRules.refuse("Trains today or tomorrow?", Arrays.asList("Today", "Tomorrow"), "Today", false));
+        assertTrue(AskRules.mayGoOn("Which town's weather?", TOWNS, "Springfield North", false));
+        assertTrue(AskRules.mayGoOn("Trains today or tomorrow?", Arrays.asList("Today", "Tomorrow"), "Today", false));
+    }
+
+    @Test
+    public void onlyWholeWordsCount() {
+        for (String q : new String[]{"Pine Street or Oak Street?", "The pink one or the red one?", "Which postcode?", "Which bookshelf?",
+                "Spring or autumn?", "Which context?"}) {
+            assertTrue(q, AskRules.mayGoOn(q, TOWNS, "Springfield North", false));
+        }
+        for (String q : new String[]{"Which PIN?", "Is it cancelled?", "Is it being transferred?", "Two payments or one?", "Emailed already?"}) {
+            assertFalse(q, AskRules.mayGoOn(q, TOWNS, "Springfield North", false));
+        }
+    }
+
+    @Test
+    public void goingOnByItselfUsesUpAnEarlierYes() throws Exception {
+        Guard.approved("Send \"hi\" to Anna");
+        Guard.screenTaken();
+        assertFalse(Guard.takeApproval(Guard.Must.SEND, true, null, false));
+        Guard.approved("Send \"hi\" to Anna");
+        assertTrue("it was there to use", Guard.takeApproval(Guard.Must.SEND, true, null, false));
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java").replace("\r", "");
+        String ask = svc.substring(svc.indexOf("String askWithFallback("), svc.indexOf("return \"NO ANSWER in \""));
+        assertTrue(ask.contains("Guard.screenTaken();"));
+        assertTrue("only while it can be seen", ask.contains("!bubble.cardSeen(card.get())"));
     }
 
     @Test
     public void theAnswerMustBeOneOfTheOptions() {
-        assertNotNull(AskRules.refuse("Which town's weather?", TOWNS, "Springfield", false));
-        assertNotNull(AskRules.refuse("Which town's weather?", TOWNS, "", false));
-        assertNotNull(AskRules.refuse("Which town's weather?", TOWNS, "Springfield North", true));
+        assertFalse(AskRules.mayGoOn("Which town's weather?", TOWNS, "Springfield", false));
+        assertFalse(AskRules.mayGoOn("Which town's weather?", TOWNS, "", false));
+        assertFalse(AskRules.mayGoOn("Which town's weather?", TOWNS, "Springfield North", true));
     }
 
     @Test
@@ -35,10 +58,10 @@ public class AskRulesTest {
                 "Delete these photos?", "Remove the old note?", "Should I be deleting these?", "Send this to Sam?", "Is this message ok?",
                 "Call Sam now?", "Which Sam should I text?", "Reply to the email?", "Post it?", "Book the table?", "paise bhejo?",
                 "हटाएं?", "भेजें?", "அனுப்பு?", "नीचे भुगतान करें?"}) {
-            assertNotNull(q, AskRules.refuse(q, yesNo, "Yes", false));
+            assertFalse(q, AskRules.mayGoOn(q, yesNo, "Yes", false));
         }
         for (String o : new String[]{"Send it", "Delete it", "Pay now", "Order both", "Call them"})
-            assertNotNull(o, AskRules.refuse("What next?", Arrays.asList("Wait", o), "Wait", false));
+            assertFalse(o, AskRules.mayGoOn("What next?", Arrays.asList("Wait", o), "Wait", false));
     }
 
     @Test
@@ -79,7 +102,7 @@ public class AskRulesTest {
     @Test
     public void onlyTheAskToolGoesOnByItself() throws Exception {
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
-        assertEquals("one place", 2, tools.split("AskRules\\.refuse\\(", -1).length);
+        assertEquals("one place", 2, tools.split("AskRules\\.mayGoOn\\(", -1).length);
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java").replace("\r", "");
         String card = svc.substring(svc.indexOf("private String card(String text"), svc.indexOf("static final class QuestionAnswer"));
         assertFalse("approval cards have no such time", card.contains("AskRules"));

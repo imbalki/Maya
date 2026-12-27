@@ -3884,6 +3884,7 @@
     <string name="handback_yes">Yes</string>
     <string name="handback_not_yet">Not yet</string>
     <string name="handback_live">You\'re in control. Say “done” when you\'ve finished.</string>
+    <string name="handback_tap_to_talk">Microphone off. Tap here to talk.</string>
     <string name="handback_expired">You had control for 30 minutes, so Maya stopped the task.</string>
     <!-- Live voice: a question Maya asked can be answered aloud -->
     <string name="ask_say_or_tap">Say your answer, or tap it.</string>

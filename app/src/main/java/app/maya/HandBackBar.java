@@ -39,7 +39,11 @@ final class HandBackBar {
 
     /** The question is showing: a plain yes or no answers it. */
     boolean asking() {
-        return on && asking;
+        return asking && shown();
+    }
+
+    private boolean shown() {
+        return on && bar != null && bar.getVisibility() == View.VISIBLE;
     }
 
     void show() {
@@ -89,9 +93,9 @@ final class HandBackBar {
             boolean locked = Triggers.locked(svc);
             Bubble b = svc.bubble();
             boolean card = b != null && b.confirming();
-            if (quiet.askNow(now, touch, locked || card || svc.autoPauser().callNow())) ask();
-            if (!on) return;
             visible();
+            boolean due = quiet.due(now, touch, locked || card || svc.autoPauser().personOnCall());
+            if (due && shown()) ask(); // (behind Maya's open panel it waits until it can be seen)
             if (quiet.giveUp(now, touch)) svc.takenTooLong();
             else svc.takenCheck();
             if (on) svc.mainHandler().postDelayed(this, TICK_MS);
@@ -101,6 +105,11 @@ final class HandBackBar {
     private void ask() {
         asking = true;
         rebuild();
+        if (!shown()) {
+            asking = false;
+            return;
+        }
+        quiet.asked();
         String q = svc.getString(R.string.handback_question);
         if (CodexLive.on()) {
             CodexLive.sayToPerson(q); // (silent when live voice's speaker is off)

@@ -792,15 +792,17 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return k != null ? k : McpServer.CALLER_CHAT.get();
     }
 
-    /** The person handed the phone back since this caller last saw the screen; true once (tool thread). */
-    boolean takeOwed() {
+    /** The person handed the phone back since this caller last saw the screen (tool thread). */
+    boolean owesScreen() {
         String k = callerKey();
-        return k != null && owed.remove(k);
+        return k != null && owed.contains(k);
     }
 
-    /** The agent has just been given the screen as it is now. */
+    /** The agent has just been given the screen as it is now; until then its other calls get it too. */
     void screenRead() {
         rereadNeeded = false;
+        String k = callerKey();
+        if (k != null) owed.remove(k);
     }
 
     /** The user did something on the screen the agent asked for: the agent re-reads it before acting. */
@@ -1075,6 +1077,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         // (a session outside Maya can't be stopped for good from here: it just keeps waiting)
         if (Background.outsideOnRealScreenWithin(2 * HandBackQuiet.GIVE_UP_MS)) return;
         if (!heldInPause && ChatHub.get(this).runningCount() == 0) {
+            CodexLive.muteUntilTap();
             endPause();
             return;
         }
@@ -1140,9 +1143,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
         // (an outside session may be thinking between two taps: it doesn't get the phone back by itself)
         if (HandBack.taken() && Background.outsideOnRealScreenWithin(10 * 60_000)) return;
-        boolean person = HandBack.taken();
+        if (HandBack.taken()) CodexLive.muteUntilTap(); // (nobody said they are done: it doesn't listen by itself)
         endPause();
-        if (person) CodexLive.resumedByTap(); // (nothing is left to hand back: the talk listens again)
         owed.removeIf(k -> !Background.outside(k));
     }
 
@@ -1180,6 +1182,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     /** A chat was stopped while paused (main thread): end the pause without letting waiting actions go ahead. */
     void stopPaused() {
         if (!paused) return;
+        if (HandBack.taken()) CodexLive.end(null); // as the bar's Stop: live voice ends too
         revokedUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
         endPause();
     }
@@ -1571,15 +1574,27 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         main.post(() -> autoPause.questionWaits(true));
         try {
             QuestionAnswer a = askQuestionWithOrigin(question, options, false, () -> {
+                // the time runs only while the question and its answers can be seen (asked on the main thread each time)
+                final CountDownLatch looked = new CountDownLatch(1);
+                held.set(true);
+                main.post(() -> {
+                    held.set(!bubble.cardSeen(card.get()) || CodexLive.midTurn());
+                    looked.countDown();
+                });
+                try {
+                    looked.await(500, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
                 final long now = android.os.SystemClock.uptimeMillis();
                 if (clock.over(now, held.get() || HandBack.taken() || now - autoPause.lastTouch() < AskRules.TOUCHING_MS)) {
                     over.set(true);
                     return "";
                 }
-                main.post(() -> held.set(Triggers.locked(this) || !bubble.cardOpen(card.get()) || CodexLive.midTurn()));
                 return null;
             }, card);
             if (!over.get() || !UNANSWERED.equals(a.text)) return a.text; // (answered, or closed, at the last moment)
+            Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
             return "NO ANSWER in " + AskRules.NO_ANSWER_MS / 1000 + " seconds: go on with \u201c" + fallback + "\u201d and tell the "
                     + "user that you chose it. This is not an approval of anything.";
         } finally {

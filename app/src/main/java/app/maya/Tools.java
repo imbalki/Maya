@@ -45,6 +45,8 @@ final class Tools {
     private final List<AccessibilityNodeInfo> lastNodes = new ArrayList<>();
     /** The display lastNodes were read on. */
     private int lastNodesDisplay = Display.DEFAULT_DISPLAY;
+    /** How often the person had taken control when they were read: ids from before the last time are invalid. */
+    private long lastNodesTaken;
     /** This call reads the user's real screen for a background chat (read_screen/screenshot with screen "user"). */
     private static final ThreadLocal<Boolean> USER_SCREEN = new ThreadLocal<>();
     /** What this call's last tap or typing went to: how Maya notes the step for a routine (see noteStep). */
@@ -796,7 +798,7 @@ final class Tools {
             String held = svc.awaitResume(name);
             if (held != null) return text(held);
             // (Settings → Routines' Run has no agent to tell: it just begins once the person is done)
-            if (screenKey() != null && (svc.takeOwed() | (waited || before != HandBack.takeovers()))) return handedBack(name, false);
+            if (screenKey() != null && (svc.owesScreen() || waited || before != HandBack.takeovers())) return handedBack(name, false);
             boolean acted;
             try {
                 HandBack.begin();
@@ -831,14 +833,18 @@ final class Tools {
      */
     private JSONObject handedBack(String name, boolean acted) throws Exception {
         while (true) {
-            svc.takeOwed();
             JSONObject r = text(HandBack.line(name, acted));
             if (Triggers.locked(svc)) {
                 r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text",
                         "The phone is locked now: tell the user to unlock it, then call read_screen."));
+                svc.screenRead(); // (told: their calls aren't answered with this for ever)
+                svc.screenChangedByUser(); // but they read it before acting
                 return r;
             }
-            if (!ToolSwitch.onForCaller(svc, "read_screen")) return r;
+            if (!ToolSwitch.onForCaller(svc, "read_screen")) {
+                svc.screenRead(); // (there is none to give)
+                return r;
+            }
             svc.onToolActivity("read_screen", false);
             WENT.set(true);
             try {
@@ -929,16 +935,11 @@ final class Tools {
                             + "own answer.");
                 }
                 String fallback = a.optString("if_no_answer", "").trim();
-                if (!fallback.isEmpty()) {
-                    boolean handsOn = a.optJSONArray("highlight") != null || a.optJSONArray("browser_highlight") != null;
-                    String no = AskRules.refuse(a.getString("question"), options, fallback, handsOn);
-                    if (no != null) {
-                        MayaCards.takeNext(); // (no card is shown for this call)
-                        return text("Nothing was asked: " + no);
-                    }
+                boolean handsOn = a.optJSONArray("highlight") != null || a.optJSONArray("browser_highlight") != null;
+                if (!fallback.isEmpty() && AskRules.mayGoOn(a.getString("question"), options, fallback, handsOn)) {
                     String said = svc.askWithFallback(a.getString("question"), options, fallback);
                     return text(said.startsWith("NO ANSWER") ? said : DirectPhone.heard(svc, said, options));
-                }
+                } // (any other question waits, as without it)
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");
                 if (inBrowser != null && inBrowser.length() > 0) return text(askInBrowser(a.getString("question"), options, inBrowser));
                 JSONArray hl = a.optJSONArray("highlight");
@@ -1541,6 +1542,7 @@ final class Tools {
             for (AccessibilityNodeInfo n : lastNodes) n.recycle();
             lastNodes.clear();
             lastNodesDisplay = display();
+            lastNodesTaken = HandBack.takeovers();
             List<AccessibilityWindowInfo> windows = windows();
             boolean keyboard = false, mayaShown = false;
             String app = null; // the app in front, for its tips
@@ -1748,6 +1750,9 @@ final class Tools {
                 throw new IllegalArgumentException("Element " + id + " is from the other screen's read. Call read_screen "
                         + "(without screen \"user\") to read the screen you act on.");
             }
+            if (lastNodesDisplay == Display.DEFAULT_DISPLAY && lastNodesTaken != HandBack.takeovers())
+                throw new IllegalArgumentException("Element " + id + " is from before the user used the phone themselves. "
+                        + "Call read_screen again.");
             if (id < 0 || id >= lastNodes.size())
                 throw new IllegalArgumentException("Unknown element " + id + ". Call read_screen again.");
             AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain(lastNodes.get(id));

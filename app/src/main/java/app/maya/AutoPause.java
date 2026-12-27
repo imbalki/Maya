@@ -196,7 +196,12 @@ final class AutoPause {
         if (active != null) for (StatusBarNotification s : active) onNotification(s, true);
     }
 
-    boolean callNow() {
+    /** Is the person on a call? ChatGPT's live voice puts the phone in communication mode itself: that is none. */
+    boolean personOnCall() {
+        return CodexLive.phoneCall(svc) || !calls.isEmpty();
+    }
+
+    private boolean callNow() {
         // ringing, in a call, or in a call in an app (MODE_IN_COMMUNICATION), screening one…: any mode but normal
         return svc.getSystemService(AudioManager.class).getMode() > AudioManager.MODE_NORMAL || !calls.isEmpty();
     }

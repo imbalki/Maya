@@ -3022,9 +3022,14 @@ final class Bubble implements ChatHub.Listener {
         return pendingConfirm != null && handsOn;
     }
 
-    /** This card is the one showing, and nobody is typing another answer to it. */
-    boolean cardOpen(String cardId) {
-        return cardId != null && cardId.equals(pendingCardId()) && !changing;
+    /**
+     * This card's question and answers are in front of the person now, in the open panel or on its chat's own screen,
+     * and they aren't typing another answer. Not in the folded bubble, nor on a dark or locked screen.
+     */
+    boolean cardSeen(String cardId) {
+        return cardId != null && cardId.equals(pendingCardId()) && !changing && !Triggers.locked(svc) && MayaService.screenOn(svc)
+                && (expanded && root.getVisibility() == View.VISIBLE && confirmCard.getVisibility() == View.VISIBLE
+                || cardChat != null && hub.onScreen(cardChat));
     }
 
     /** The identity a view or notification must present when it answers the card showing now. */

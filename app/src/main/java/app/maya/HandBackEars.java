@@ -5,7 +5,8 @@ import android.os.SystemClock;
 
 /**
  * Live voice while the person has control of the phone (see MayaService.pause): the phone's own recogniser listens for
- * {@link HandBackWords} only, whichever voice the call uses. Everything else that is said is dropped here: it isn't
+ * {@link HandBackWords} only, whichever voice the call uses: on the phone itself where it can, and only by a whole
+ * final result. Everything else that is said is dropped here: it isn't
  * shown, kept, logged or sent to anyone. Main thread only.
  */
 final class HandBackEars {
@@ -16,6 +17,9 @@ final class HandBackEars {
     private static MicRules.Retries retries = new MicRules.Retries();
     /** The recogniser kept failing in this takeover: the bar's buttons are left. */
     private static boolean off;
+    /** The language the phone's on-device recogniser turned out not to have: then the one live voice uses listens. */
+    private static String notOnDevice;
+    private static boolean deviceRun;
 
     private HandBackEars() {
     }
@@ -25,7 +29,11 @@ final class HandBackEars {
     }
 
     static boolean can(Context c) {
-        return !off && Voice.micAllowed(c) && android.speech.SpeechRecognizer.isRecognitionAvailable(c);
+        return !off && Voice.micAllowed(c) && (android.speech.SpeechRecognizer.isRecognitionAvailable(c) || device(c));
+    }
+
+    private static boolean device(Context c) {
+        return Voice.onDevice(c) && !Prefs.voiceLang(c).equals(notOnDevice);
     }
 
     /** A few times a second while live voice is on; speaking: Maya's voice is audible, so it doesn't hear itself. */
@@ -44,14 +52,13 @@ final class HandBackEars {
         if (quietSince < 0) quietSince = now;
         if (run != null) {
             switch (LiveTurns.mic(now, runAt, readyAt, finishAt)) {
-                case FINISH:
-                    finishAt = now;
-                    Voice.finishTapToTalk(run);
+                case FINISH: // too long for these words: not cut off and taken for whole, but begun anew
+                    close();
                     break;
                 case DEAD:
                 case OVER:
                     close();
-                    nothing(TapToTalk.ERR_CLIENT, now);
+                    failed(c, TapToTalk.ERR_CLIENT, now);
                     break;
                 default:
                     break;
@@ -81,9 +88,8 @@ final class HandBackEars {
         final int id = ++runs;
         readyAt = finishAt = 0;
         runAt = SystemClock.elapsedRealtime();
+        deviceRun = device(c);
         Voice.StartResult r = Voice.listenLive(c, new Voice.TapListener() {
-            private String heard = "";
-
             private boolean mine() {
                 return id == runs && run != null;
             }
@@ -94,23 +100,21 @@ final class HandBackEars {
             }
 
             @Override
-            public void onPartial(String text) {
-                if (mine() && text != null) heard = text;
+            public void onPartial(String text) { // (half a sentence may turn into its opposite)
             }
 
             @Override
             public void onFinal(String text) {
                 if (!mine()) return;
                 run = null;
-                words(LiveTurns.words(text, heard));
+                words(text == null ? "" : text.trim());
             }
 
             @Override
             public void onError(int error) {
                 if (!mine()) return;
                 run = null;
-                if (heard.isEmpty()) nothing(error, SystemClock.elapsedRealtime());
-                else words(heard);
+                failed(c, error, SystemClock.elapsedRealtime());
             }
 
             @Override
@@ -126,9 +130,17 @@ final class HandBackEars {
             public void onCancelled() {
                 if (mine()) run = null;
             }
-        });
+        }, deviceRun);
         if (r.started()) run = r.token;
-        else nothing(TapToTalk.ERR_CLIENT, SystemClock.elapsedRealtime());
+        else failed(c, TapToTalk.ERR_CLIENT, SystemClock.elapsedRealtime());
+    }
+
+    /** An error: any but silence from the on-device recogniser means the other one is used from now on. */
+    private static void failed(Context c, int error, long now) {
+        if (deviceRun && TapToTalk.mapError(error).state != TapToTalk.State.NOTHING_HEARD) {
+            notOnDevice = Prefs.voiceLang(c);
+            notBefore = now + 300;
+        } else nothing(error, now);
     }
 
     private static void words(String said) {
