@@ -3586,7 +3586,7 @@ final class Bubble implements ChatHub.Listener {
         confirmCard.setVisibility(View.GONE);
         cardOnly(false);
         if (cardChat != null && !"opencode".equals(cardChat.backend)) {
-            hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_answered, clip(option, 80)));
+            hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_answered, clip(DirectRules.noted(card.action, option), 80)));
         }
         cb.onAnswer(new CardAnswer.Answer(true, option, origin));
         refreshStatus();

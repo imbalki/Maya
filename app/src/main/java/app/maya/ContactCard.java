@@ -11,7 +11,7 @@ final class ContactCard {
     static final String THIS_CONTACT = "this contact";
 
     static final String PERMISSION_TOUCH =
-            "BLOCKED by Maya: Maya must not press Android's contacts permission. The person taps Allow on the phone.";
+            "BLOCKED by Maya: Maya must not press Android's permission question. The person taps Allow on the phone.";
 
     static final String SCREEN_CHANGED =
             "Not sent: the chat or the draft changed while Maya was asking for contacts, so this send would go "

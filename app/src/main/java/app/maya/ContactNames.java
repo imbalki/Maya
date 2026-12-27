@@ -25,6 +25,8 @@ final class ContactNames {
 
     static final long LOOKUP_MS = 800L;
     private static final int MAX_ROWS = 2000;
+    private static final long ALL_MS = 5000L;
+    private static final int ALL_ROWS = 20_000;
     private static final ExecutorService LOOKUP = Executors.newSingleThreadExecutor();
     private static final Object ASKED_LOCK = new Object();
     private static final int ASKED_MAX = 32;
@@ -358,7 +360,7 @@ final class ContactNames {
 
             @Override
             public List<Person> people() {
-                last = readPhone(c);
+                last = readPhone(c, LOOKUP_MS, MAX_ROWS);
                 return last.people;
             }
 
@@ -372,6 +374,24 @@ final class ContactNames {
     static List<Person> load(Context c, long timeoutMs) {
         if (c == null) return Collections.emptyList();
         return peopleTimed(phoneBook(c), timeoutMs).people;
+    }
+
+    /** The whole phone book for a text or call Maya makes itself: a larger one may take longer than a card's look. */
+    static Read all(Context c) {
+        return peopleTimed(new Book() {
+            private Read last = Read.failed();
+
+            @Override
+            public List<Person> people() {
+                last = readPhone(c, ALL_MS, ALL_ROWS);
+                return last.people;
+            }
+
+            @Override
+            public boolean complete() {
+                return last.complete;
+            }
+        }, ALL_MS + 500);
     }
 
     private static Read peopleTimed(Book book, long timeoutMs) {
@@ -390,7 +410,7 @@ final class ContactNames {
         }
     }
 
-    private static Read readPhone(Context c) {
+    private static Read readPhone(Context c, long ms, int most) {
         if (access(c) != Access.GRANTED) return Read.failed();
         Map<String, Person> byId = new LinkedHashMap<>();
         android.database.Cursor cur = null;
@@ -410,11 +430,11 @@ final class ContactNames {
             if (cur == null) return Read.failed();
             int rows = 0;
             while (cur.moveToNext()) {
-                if (SystemClock.elapsedRealtime() - start > LOOKUP_MS) {
+                if (SystemClock.elapsedRealtime() - start > ms) {
                     timedOut = true;
                     break;
                 }
-                if (rows >= MAX_ROWS) {
+                if (rows >= most) {
                     hitLimit = true;
                     break;
                 }

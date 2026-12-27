@@ -3001,6 +3001,28 @@ final class ChatHub {
     }
 
     /**
+     * {the words of this task the user wrote themselves, which of theirs was the last}: none that the agent scheduled
+     * for itself or that came with someone else's message. Nulls when there is no such chat.
+     */
+    String[] ownWords(String chat) {
+        Sessions.Session s = chat == null ? null : sessions.find(chat);
+        if (s == null) return new String[]{null, null};
+        java.util.LinkedList<String> words = new java.util.LinkedList<>();
+        boolean earlier = false;
+        int count = 0;
+        long last = 0;
+        for (int i = s.messages.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = s.messages.get(i);
+            if (m.kind == Bubble.Kind.MAYA && !words.isEmpty()) earlier = true;
+            if (m.kind != Bubble.Kind.USER || m.rule || m.text == null) continue;
+            if (m.scheduled && (s.schedule == null || s.schedule.text == null || !m.text.trim().equals(s.schedule.text.trim()))) continue;
+            if (count++ == 0) last = m.madeAt;
+            if (!earlier && words.size() < 3) words.addFirst(m.text);
+        }
+        return new String[]{words.isEmpty() ? null : android.text.TextUtils.join("\n", words), count + ":" + last};
+    }
+
+    /**
      * Something the user says while the chat works (typed or dictated): shown in the chat now, passed to the
      * agent with its next phone action (see takeNotes), or sent as the next message if the task ends first.
      */
@@ -4814,6 +4836,8 @@ final class ChatHub {
             case "set_alarm": return MayaApp.str(R.string.hub_tool_set_alarm, in.optString("time"));
             case "set_timer": return MayaApp.str(R.string.hub_tool_set_timer);
             case "share": return MayaApp.str(in.optString("note_app").isEmpty() ? R.string.hub_tool_share : R.string.maya_tool_new_note);
+            case DirectPhone.TEXT: return MayaApp.str(R.string.maya_tool_send_text); // (who and what: on the card only)
+            case DirectPhone.CALL: return MayaApp.str(R.string.maya_tool_call_contact);
             case GalleryAttach.NAME: return MayaApp.str(R.string.maya_tool_attach_picture);
             case "save_to_downloads": return MayaApp.str(R.string.hub_tool_save_downloads, said(full, in.optString("path").replaceAll(".*/", ""), 40));
             case "device_status": return MayaApp.str(R.string.hub_tool_device_status);

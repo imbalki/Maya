@@ -25,7 +25,8 @@ final class Lite {
 
     /** Always there. */
     private static final Set<String> CORE = new HashSet<>(Arrays.asList("read_screen", "tap", "type_text", "scroll",
-            "swipe", "press", "open_app", "wait_for", "ask", "confirm", "notify", "device_status", MORE));
+            "swipe", "press", "open_app", "wait_for", "ask", "confirm", "notify", "device_status",
+            DirectPhone.TEXT, DirectPhone.CALL, MORE));
 
     /** {name, what it's for, its tools}; a tool in none of them goes with "advanced". */
     private static final String[][] GROUPS = {
@@ -37,7 +38,8 @@ final class Lite {
                     "device_status", "notifications", "reply_notification", "location", "calendar_events", "call_log",
                     "sms_list", "media",
                     "clipboard_read", "clipboard_write"},
-            {"quick", "set an alarm or a timer, add a calendar event, share something, take a photo",
+            {"quick", "text or call someone, set an alarm or a timer, add a calendar event, share something, take a photo",
+                    DirectPhone.TEXT, DirectPhone.CALL,
                     "set_alarm", "set_timer", "add_calendar_event", "share", "take_photo"},
             {"browser", "the background browser, for web pages",
                     "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_back",

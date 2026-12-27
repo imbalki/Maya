@@ -490,10 +490,11 @@ final class Tools {
             "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect",
             "find", "take_photo", "set_alarm", "set_timer", "share", "save_to_downloads", "add_calendar_event", "media",
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "routine",
-            "run_on_computer", GalleryAttach.NAME));
+            "run_on_computer", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL));
     /** Of those, the ones that don't change the screen: listed without a picture. */
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
-            "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer"));
+            "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer",
+            DirectPhone.TEXT, DirectPhone.CALL));
 
     JSONObject call(String name, JSONObject a) throws Exception {
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
@@ -843,7 +844,7 @@ final class Tools {
                     if (auto && r.startsWith("DONE")) stepDone.set(r);
                 }));
                 try {
-                    return text(svc.askQuestion(a.getString("question"), options, !marks.isEmpty(), stepDone::get));
+                    return text(DirectPhone.heard(svc, svc.askQuestion(a.getString("question"), options, !marks.isEmpty(), stepDone::get), options));
                 } finally {
                     if (!marks.isEmpty()) svc.runOnMain(() -> svc.marks().clear());
                 }
@@ -1073,7 +1074,7 @@ final class Tools {
     private static final java.util.Map<String, String> lastStep = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Answers that mean the action didn't happen: Maya refused it, the user said no, or it failed. */
-    private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:",
+    private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:", "Not called:",
             "NOT ANSWERED", "Error", "No installed app matches ", "Several apps match ", "Could not open ",
             "Element is not visible", "Not swiped"};
 
@@ -1138,14 +1139,15 @@ final class Tools {
     private static final java.util.Set<String> WORKER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
             "team", "team_change", "team_start", "schedule_message", "add_notification_rule", "cancel_scheduled", "update_maya",
             // (what opens on the user's own screen or reaches the user: the installer, the camera, the share sheet)
-            "install_apk", "wait_for_install", "take_photo", "share", "notify", "point_out", "reply_notification"));
+            "install_apk", "wait_for_install", "take_photo", "share", "notify", "point_out", "reply_notification",
+            DirectPhone.TEXT, DirectPhone.CALL));
 
     /** Not for a helper (see Helpers): what reaches the user, the phone's own settings or a later time. */
     private static final java.util.Set<String> HELPER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
             "team", "team_change", "team_start", "phone_shell", "run_on_computer", "install_apk", "update_maya", "wait_for_install", "schedule_message",
             "add_notification_rule",
             "cancel_scheduled", "notify", "share", "reply_notification", "point_out", "add_calendar_event", "set_alarm",
-            "set_timer", "take_photo", "clipboard_write", "save_to_downloads"));
+            "set_timer", "take_photo", "clipboard_write", "save_to_downloads", DirectPhone.TEXT, DirectPhone.CALL));
 
     /** Tools that act on the screen: the point_out marks go first, as the screen is about to change. */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -5302,6 +5304,8 @@ final class Tools {
             return ContactCard.blockedNever(what, n, ContactCard.neverNameFromBook(rules, ch, who, resolved,
                     v.fromPhoneBook));
         }
+        // a text or call the user just said no to isn't asked again, by whatever way it comes
+        if (DirectPhone.refused(svc, ch, who, resolved)) return DirectRules.again(ch);
         if (saveWho != null && !oneShot) {
             boolean counts = v.alwaysCounts && rules.alwaysApplies(ch, saveWho, numbers, region)
                     && SendRules.alwaysCounts(ch, task == null && ch == SendRules.Channel.CALL ? taskWords() : task,
@@ -5401,17 +5405,19 @@ final class Tools {
                 return "Not sent: the user answered the card in their own words instead: "
                         + answer2.substring(answer2.indexOf(':') + 1).trim() + " Do what they say; if it's unclear, ask them.";
             }
-            return ContactCard.blockedNotConfirmed(what, named, v.fromPhoneBook);
+            return DirectPhone.no(svc, ch, ContactCard.blockedNotConfirmed(what, named, v.fromPhoneBook), who, resolved);
         }
         if (SendRules.NEVER.equals(choice)) {
             if (saveWho != null) rules.put(ch, saveWho, SendRules.Choice.NEVER);
-            return ContactCard.blockedNever(what, saveWho != null ? saveWho : display, v.fromPhoneBook);
+            return DirectPhone.no(svc, ch, ContactCard.blockedNever(what, saveWho != null ? saveWho : display, v.fromPhoneBook),
+                    who, resolved);
         }
         if (answer != null && answer.startsWith("ANSWER (typed")) {
             return "Not sent: the user answered the card in their own words instead: " + answer.substring(answer.indexOf(':') + 1).trim()
                     + " Do what they say; if it's unclear, ask them.";
         }
-        return ContactCard.blockedNotApproved(what, display != null ? display : who, v.fromPhoneBook, vague);
+        return DirectPhone.no(svc, ch, ContactCard.blockedNotApproved(what, display != null ? display : who, v.fromPhoneBook, vague),
+                who, resolved);
     }
 
     /** The calling chat's latest words from the user (its request and notes added while it works), or null. */
