@@ -45,7 +45,7 @@
     <string name="maya_how_stop_new_contacts">New contacts</string>
     <string name="maya_how_stop_deleting">Deleting</string>
     <string name="maya_how_stop_public_posts">Public posts</string>
-    <string name="maya_how_stop_payment">Payment (you pay yourself)</string>
+    <string name="maya_how_stop_payment">Paying and ordering</string>
     <string name="maya_how_always_note">People you marked Always go through without asking.</string>
 
     <!-- Extra features -->

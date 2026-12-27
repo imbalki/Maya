@@ -1578,10 +1578,6 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         people.setOnClickListener(v -> contactRulesSheet());
         ex.addView(people, full());
         ex.addView(divider(), lineParams());
-        ex.addView(protect(switchRow(this, getString(R.string.setup_ask_new_apps),
-                getString(R.string.setup_ask_new_apps_info, getString(R.string.perms_title)),
-                Prefs.askNewApps(this), on -> Prefs.setAskNewApps(this, on))), full());
-        ex.addView(divider(), lineParams());
         final boolean dev = Prefs.devMode(this);
         ex.addView(protect(switchRow(this, getString(R.string.setup_dev_mode), getString(R.string.setup_dev_mode_info),
                 dev, on -> {
@@ -2732,10 +2728,10 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
         String[] items = new String[rules.size()];
         for (int i = 0; i < items.length; i++) {
             SendRules.Store.Rule r = rules.get(i);
-            String ch = r.channel == SendRules.Channel.CALL ? "Calls" : r.channel == SendRules.Channel.SMS ? "Texts"
-                    : r.channel == SendRules.Channel.WHATSAPP ? "WhatsApp" : "Email";
-            items[i] = (r.choice == SendRules.Choice.ALWAYS ? getString(R.string.maya_contact_always)
-                    : getString(R.string.maya_contact_never)) + " \u00b7 " + ch + " \u00b7 " + r.name;
+            boolean always = r.choice == SendRules.Choice.ALWAYS;
+            items[i] = getString(always ? R.string.maya_contact_always : R.string.maya_contact_never) + " \u00b7 "
+                    + getString(always ? R.string.maya_contact_both : r.channel == SendRules.Channel.CALL ? R.string.maya_contact_calls
+                    : R.string.maya_contact_texts) + " \u00b7 " + r.name + (always ? " \u00b7 " + r.key.substring(1) : "");
         }
         new android.app.AlertDialog.Builder(this).setTitle(R.string.maya_contact_rules_title)
                 .setItems(items, (d, which) -> {

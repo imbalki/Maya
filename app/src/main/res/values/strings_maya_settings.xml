@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Maya's Settings front page, Saved choices and the Always confirm card. Kept apart from upstream strings. Plain words. -->
+<!-- Maya's Settings front page and Saved choices. Kept apart from upstream strings. Plain words. -->
 <resources>
     <!-- Settings front page -->
     <string name="maya_settings_title">Settings</string>
@@ -50,11 +50,4 @@
     <string name="maya_saved_removed">Removed. Maya will ask again.</string>
 
     <!-- the second tap after Always on a contact's card -->
-    <string name="maya_always_confirm_call">Always call %1$s without asking?</string>
-    <string name="maya_always_confirm_sms">Always send texts to %1$s without asking?</string>
-    <string name="maya_always_confirm_whatsapp">Always send WhatsApp messages to %1$s without asking?</string>
-    <string name="maya_always_confirm_mail">Always send emails to %1$s without asking?</string>
-    <string name="maya_always_confirm_yes">Yes, always</string>
-    <string name="maya_always_confirm_once">Just this time</string>
-    <string name="maya_always_confirm_dont">Cancel</string>
 </resources>

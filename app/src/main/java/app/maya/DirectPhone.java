@@ -43,7 +43,8 @@ final class DirectPhone implements DirectRules.Phone {
     static void list(JSONArray t) throws org.json.JSONException {
         t.put(Tools.tool(TEXT, "Send a text message (SMS). For a text use this first, never the Messages app's screen. "
                 + "Maya finds the contact, shows the user the person and the exact words, and sends only after their OK: "
-                + "don't call confirm or ask before it. (WhatsApp and mail: in their apps, as before.)",
+                + "don't call confirm or ask before it. For \"text Asha\" call it at once with that name: ask only for missing words, "
+                + "never for the number, and don't open Contacts first. (WhatsApp and mail: in their apps, as before.)",
                 Tools.props().put("to", Tools.strProp("The contact's name as the user said it, or the number the user gave"))
                         .put("text", Tools.strProp("The exact words to send")),
                 "to", "text"));
@@ -78,45 +79,6 @@ final class DirectPhone implements DirectRules.Phone {
             }
         });
         return got.await(2, TimeUnit.SECONDS) ? out[0] : new String[]{null, null};
-    }
-
-    private static boolean here(SendRules.Channel ch) {
-        return ch == SendRules.Channel.SMS || ch == SendRules.Channel.CALL;
-    }
-
-    /** May a card of this kind (null: not known yet) in this app be for a text or a call? null: neither. */
-    static SendRules.Channel channel(Context svc, String pkg, MayaCards.Action kind) {
-        if (kind == MayaCards.Action.CALL) return SendRules.Channel.CALL; // (a call button in any app)
-        if (kind != null && kind != MayaCards.Action.MESSAGE && kind != MayaCards.Action.UNCLEAR) return null;
-        SendRules.Channel ch = SendRules.channelOf(pkg);
-        if (ch == null && pkg != null && pkg.equals(android.provider.Telephony.Sms.getDefaultSmsPackage(svc))) return SendRules.Channel.SMS;
-        return here(ch) ? ch : null;
-    }
-
-    /** Before every card for a text or a call on the screen: why not, while the user's no stands; null: go on. */
-    static String refused(MayaService svc, SendRules.Channel ch) throws InterruptedException {
-        String chat = McpServer.CALLER_CHAT.get();
-        return here(ch) && DirectRules.MEMORY.refusal(chat, own(svc, chat)[1]) ? DirectRules.again(ch) : null;
-    }
-
-    /** The same, asked on the main thread when a card that had to wait is about to show. */
-    static java.util.function.BooleanSupplier unless(MayaService svc, SendRules.Channel ch) {
-        final String chat = McpServer.CALLER_CHAT.get();
-        return !here(ch) || chat == null ? null : () -> DirectRules.MEMORY.refusal(chat, ChatHub.get(svc).ownWords(chat)[1]);
-    }
-
-    /** The user said no on such a card: kept. What the agent is told; usual for any other channel. */
-    static String no(MayaService svc, SendRules.Channel ch, String usual) throws InterruptedException {
-        if (!here(ch)) return usual;
-        String chat = McpServer.CALLER_CHAT.get();
-        DirectRules.MEMORY.no(chat, own(svc, chat)[1], null);
-        return DirectRules.no(ch);
-    }
-
-    /** Does what the user wrote on the card of a text or a call mean no? */
-    static boolean saysNo(SendRules.Channel ch, String answer) {
-        int from = answer == null ? -1 : answer.indexOf('\u201c'), to = answer == null ? -1 : answer.lastIndexOf('\u201d');
-        return here(ch) && from >= 0 && to > from && VoiceAnswers.refuses(answer.substring(from + 1, to));
     }
 
     /** The answer to the agent's own question: words that are none of its options are the user's own. */
@@ -289,7 +251,7 @@ final class DirectPhone implements DirectRules.Phone {
         MayaCards.next(action);
         if (chat != null) MayaCards.unless(() -> {
             String mark = ChatHub.get(svc).ownWords(chat)[1];
-            boolean refused = DirectRules.MEMORY.refused(chat, mark, "");
+            boolean refused = false;
             for (DirectRules.Target t : about) refused |= DirectRules.MEMORY.refused(chat, mark, t.number);
             return refused;
         });
@@ -303,12 +265,12 @@ final class DirectPhone implements DirectRules.Phone {
         if (!t.startsWith("ANSWER") || from < 0 || to <= from) return new DirectRules.Answer(DirectRules.Pick.NO, null, -1);
         String said = t.substring(from + 1, to);
         int i = t.startsWith("ANSWER: ") ? options.indexOf(said) : -1;
-        return i >= 0 ? new DirectRules.Answer(DirectRules.Pick.ONE, null, i)
+        return i >= 0 ? new DirectRules.Answer(DirectRules.Pick.ONE, null, i, a.origin == CardAnswer.Origin.TAP)
                 : new DirectRules.Answer(DirectRules.Pick.WORDS, said, -1);
     }
 
     private static DirectRules.Answer as(DirectRules.Answer a, DirectRules.Pick... order) {
-        return a.pick != DirectRules.Pick.ONE ? a : new DirectRules.Answer(order[a.index], null, a.index);
+        return a.pick != DirectRules.Pick.ONE ? a : new DirectRules.Answer(order[a.index], null, a.index, a.tapped);
     }
 
     private static MayaCards.Action action(SendRules.Channel ch) {
@@ -330,17 +292,26 @@ final class DirectPhone implements DirectRules.Phone {
     @Override
     public DirectRules.Answer card(SendRules.Channel ch, DirectRules.Target t, String text, DirectRules.Went earlier) throws InterruptedException {
         List<DirectRules.Target> about = java.util.Collections.singletonList(t);
-        String once = svc.getString(R.string.maya_contact_this_time), dont = svc.getString(R.string.maya_contact_dont),
-                never = svc.getString(R.string.maya_contact_never);
-        if (ch == SendRules.Channel.CALL) {
-            return as(ask(MayaCards.Action.CALL, svc.getString(R.string.maya_contact_card_call, who(t)), Arrays.asList(once, dont, never), about),
-                    DirectRules.Pick.THIS_TIME, DirectRules.Pick.NO, DirectRules.Pick.NEVER);
-        }
+        boolean call = ch == SendRules.Channel.CALL;
         String before = earlier == DirectRules.Went.OUT ? svc.getString(R.string.maya_direct_again) + "\n"
                 : earlier == DirectRules.Went.UNSURE ? svc.getString(R.string.maya_direct_maybe) + "\n" : "";
-        return as(ask(MayaCards.Action.MESSAGE, before + svc.getString(R.string.maya_direct_card, who(t), text),
-                Arrays.asList(once, svc.getString(R.string.maya_direct_change), dont, never), about),
-                DirectRules.Pick.THIS_TIME, DirectRules.Pick.CHANGE, DirectRules.Pick.NO, DirectRules.Pick.NEVER);
+        String question = call ? svc.getString(R.string.maya_contact_card_call, who(t))
+                : before + svc.getString(R.string.maya_direct_card, who(t), text);
+        List<String> options = new ArrayList<>();
+        List<DirectRules.Pick> picks = new ArrayList<>();
+        add(options, picks, R.string.maya_contact_this_time, DirectRules.Pick.THIS_TIME);
+        if (t.name != null) add(options, picks, R.string.maya_contact_always_this, DirectRules.Pick.ALWAYS);
+        if (!call) add(options, picks, R.string.maya_direct_change, DirectRules.Pick.CHANGE);
+        add(options, picks, R.string.maya_contact_dont, DirectRules.Pick.NO);
+        add(options, picks, R.string.maya_contact_never, DirectRules.Pick.NEVER);
+        DirectRules.Answer a = as(ask(action(ch), question, options, about), picks.toArray(new DirectRules.Pick[0]));
+        // (said aloud, "always" is a yes for now: only a finger keeps it for good)
+        return a.pick == DirectRules.Pick.ALWAYS && !a.tapped ? new DirectRules.Answer(DirectRules.Pick.THIS_TIME, null, a.index) : a;
+    }
+
+    private void add(List<String> options, List<DirectRules.Pick> picks, int label, DirectRules.Pick pick) {
+        options.add(svc.getString(label));
+        picks.add(pick);
     }
 
     /** Do these answers belong to the card that asks for a text's new words? */
@@ -399,7 +370,8 @@ final class DirectPhone implements DirectRules.Phone {
 
     private DirectRules.Went send(String number, String text, java.util.function.BooleanSupplier still, DirectRules.Went[] how)
             throws InterruptedException {
-        final int[] count = new int[2]; // parts that went, parts that never left
+        final int[] count = new int[3]; // parts that went, that never left, that the network did not take
+        final long since = System.currentTimeMillis();
         final SmsManager sms;
         final ArrayList<String> parts;
         try {
@@ -422,6 +394,7 @@ final class DirectPhone implements DirectRules.Phone {
                 synchronized (count) {
                     if (getResultCode() == android.app.Activity.RESULT_OK) count[0]++;
                     else if (NEVER_LEFT.contains(getResultCode())) count[1]++;
+                    else count[2]++;
                 }
                 all.countDown();
             }
@@ -442,9 +415,17 @@ final class DirectPhone implements DirectRules.Phone {
             });
             if (handed != DirectRules.Went.OUT) return handed;
             all.await(SENT_MS, TimeUnit.MILLISECONDS);
+            DirectRules.Went w;
             synchronized (count) {
-                return DirectRules.parts(parts.size(), count[0], count[1]);
+                w = DirectRules.parts(parts.size(), count[0], count[1], count[2]);
             }
+            if (w != DirectRules.Went.UNSURE && w != DirectRules.Went.NOT_TAKEN) return w;
+            DirectRules.Went listed = null; // the phone's own list knows best, where Maya may read it
+            for (int i = 0; listed == null && i < 3 && !over(); i++) {
+                if (i > 0) Thread.sleep(1500);
+                listed = DirectRules.listed(new PhoneTools(svc).textType(number, text, since - 2000, numbers(), region()));
+            }
+            return listed == null ? w : listed;
         } finally {
             svc.unregisterReceiver(told);
         }

@@ -1,7 +1,6 @@
 package app.maya;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -125,9 +124,8 @@ final class DirectRules {
         /** Since the user last wrote. */
         private static final class Run {
             String mark;
-            /** The numbers they said no to; everyone: to someone Maya doesn't know. */
+            /** The numbers they said no to. */
             final Set<String> no = new HashSet<>();
-            boolean everyone;
             final StringBuilder said = new StringBuilder();
         }
 
@@ -153,20 +151,13 @@ final class DirectRules {
             return more.isEmpty() ? own : (own == null ? "" : own) + more;
         }
 
-        /** The user said no; number: null when Maya can't tell to whom. (Sessions without a chat share none.) */
+        /** The user said no. (Sessions without a chat share none.) */
         synchronized void no(String chat, String mark, String number) {
-            if (chat == null) return;
-            if (number == null) run(chat, mark).everyone = true;
-            else run(chat, mark).no.add(number);
+            if (chat != null) run(chat, mark).no.add(number);
         }
 
         synchronized boolean refused(String chat, String mark, String number) {
-            return chat != null && (run(chat, mark).everyone || run(chat, mark).no.contains(number));
-        }
-
-        /** Does any refusal stand? Then nothing is sent or called on the screen either. */
-        synchronized boolean refusal(String chat, String mark) {
-            return chat != null && (run(chat, mark).everyone || !run(chat, mark).no.isEmpty());
+            return chat != null && run(chat, mark).no.contains(number);
         }
 
         /** False: this very request is being asked about now. */
@@ -200,15 +191,22 @@ final class DirectRules {
 
     // ------------------------------------------------------------------ the way from the request to the phone
 
-    enum Pick { THIS_TIME, NEVER, CHANGE, ONE, WORDS, NO }
+    enum Pick { THIS_TIME, ALWAYS, NEVER, CHANGE, ONE, WORDS, NO }
 
     /** What the user answered on a card. words: their own, for WORDS; index: which, for ONE. */
     static final class Answer {
         final Pick pick;
         final String words;
         final int index;
+        /** Given with a finger on Maya's card, not said or typed. */
+        final boolean tapped;
 
         Answer(Pick pick, String words, int index) {
+            this(pick, words, index, false);
+        }
+
+        Answer(Pick pick, String words, int index, boolean tapped) {
+            this.tapped = tapped;
             this.pick = pick;
             this.words = words;
             this.index = index;
@@ -217,9 +215,10 @@ final class DirectRules {
 
     /**
      * How it went. OUT: every part was passed on (a call: the phone was asked to place it). FAILED: known to have failed
-     * before anything went. CHANGED: something was different just before. ALTERED: the parts were not the approved words.
+     * before anything went. NOT_TAKEN: the mobile network didn't take it. CHANGED: something was different just before.
+     * ALTERED: the parts were not the approved words.
      */
-    enum Went { OUT, FAILED, UNSURE, CHANGED, ALTERED }
+    enum Went { OUT, FAILED, NOT_TAKEN, UNSURE, CHANGED, ALTERED }
 
     interface Phone {
         /** The chat, or null for a session outside Maya. */
@@ -324,7 +323,13 @@ final class DirectRules {
         while (true) {
             what = ch + "|" + t.number + "|" + now;
             earlier = memory.tried(chat, what);
+            // Always was said for this contact with this number (the very same text again still shows its card)
+            if (earlier == null && rules.always(t.name, t.number)) break;
             Answer a = p.card(ch, t, now, earlier);
+            if (a.pick == Pick.ALWAYS && t.name != null) {
+                rules.putAlways(t.name, t.number);
+                break;
+            }
             if (a.pick == Pick.THIS_TIME) break;
             if (a.pick == Pick.WORDS && !VoiceAnswers.refuses(a.words)) return words(ch, a.words);
             if (a.pick == Pick.CHANGE && !call) {
@@ -337,8 +342,9 @@ final class DirectRules {
                 if (!no2) continue; // whatever it is now is shown, and only that may go
             }
             if (a.pick == Pick.NEVER) {
-                rules.put(ch, t.number, SendRules.Choice.NEVER);
-                if (t.name != null && !several) rules.put(ch, t.name, SendRules.Choice.NEVER);
+                rules.remove(SendRules.Channel.SMS, "=" + t.number); // (an Always from before)
+                rules.putNever(ch, t.number);
+                if (t.name != null && !several) rules.putNever(ch, t.name);
             }
             memory.no(chat, mark, t.number);
             return no(ch) + past(ch, earlier);
@@ -346,7 +352,7 @@ final class DirectRules {
         if (p.over()) return over(ch);
         memory.tried(chat, what, Went.UNSURE); // until it is known better
         Went w = p.go(ch, t.number, now, () -> still(p, rules, memory, ch, t, mark));
-        boolean nothing = w == Went.FAILED || w == Went.CHANGED || w == Went.ALTERED;
+        boolean nothing = w == Went.FAILED || w == Went.NOT_TAKEN || w == Went.CHANGED || w == Went.ALTERED;
         memory.tried(chat, what, nothing && earlier != null ? earlier : nothing ? Went.FAILED : w);
         return went(ch, w, !call && !now.equals(text)) + past(ch, earlier);
     }
@@ -363,7 +369,7 @@ final class DirectRules {
     }
 
     private static boolean never(SendRules.Store rules, SendRules.Channel ch, Target t) {
-        return rules.neverApplies(ch, t.number) || t.name != null && rules.neverApplies(ch, t.name);
+        return rules.never(ch, t.number) || t.name != null && rules.never(ch, t.name);
     }
 
     // ------------------------------------------------------------------ what the agent is told
@@ -432,6 +438,10 @@ final class DirectRules {
                     : w == Went.FAILED ? "Not called: the phone couldn't place the call. Don't try again by yourself; tell the user."
                     : "Maya can't tell whether the call was placed. Don't call again; tell the user to look at the phone.";
         }
+        if (w == Went.NOT_TAKEN) {
+            return "Not sent: the mobile network didn't take it. Don't send it again by yourself: tell the user just that, and offer to "
+                    + "try again (if they say yes, send_text shows a fresh card).";
+        }
         return w == Went.OUT ? "Sent. (Maya can't tell whether it has arrived.)"
                 : w == Went.FAILED ? "Not sent: the phone couldn't send the text, and nothing went out. Don't try again by yourself; tell the user."
                 : "Maya can't tell whether the text went out, or only a part of it did. Don't send it again; tell the user to look in their Messages app.";
@@ -442,9 +452,14 @@ final class DirectRules {
         return parts != null && !parts.isEmpty() && String.join("", parts).equals(text);
     }
 
-    /** Sent in parts: how many went, and how many are known to have failed before going, of all. */
-    static Went parts(int all, int ok, int failed) {
-        return ok == all ? Went.OUT : failed == all ? Went.FAILED : Went.UNSURE;
+    /** Sent in parts: how many went, how many never left the phone, and how many the network didn't take, of all. */
+    static Went parts(int all, int ok, int failed, int notTaken) {
+        return ok == all ? Went.OUT : failed == all ? Went.FAILED : failed + notTaken == all ? Went.NOT_TAKEN : Went.UNSURE;
+    }
+
+    /** What the phone's own list of texts says of one (its type there: 2 sent, 5 failed, 4 and 6 on the way), or null. */
+    static Went listed(Integer type) {
+        return type == null ? null : type == 2 ? Went.OUT : type == 5 ? Went.NOT_TAKEN : null;
     }
 
     /** An answer as the chat's step keeps it: no number, and none of the user's own words, on a card for a text or a call. */

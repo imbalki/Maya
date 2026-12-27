@@ -28,28 +28,7 @@
 
     <!-- send approvals per contact -->
     <string name="maya_contact_card_call">Call %1$s?</string>
-    <string name="maya_contact_card_sms">Send a text to %1$s?</string>
-    <string name="maya_contact_card_whatsapp">Send a WhatsApp message to %1$s?</string>
-    <string name="maya_contact_card_mail">Send this email to %1$s?</string>
-    <string name="maya_contact_card_unknown_call">Place this call? Maya can\'t tell who it goes to.</string>
-    <string name="maya_contact_card_unknown_send">Send this? Maya can\'t tell who it goes to.</string>
-    <string name="maya_contact_looks_like">Looks like %1$s</string>
-    <string name="maya_contact_allow">Allow contacts</string>
-    <string name="maya_contact_allow_line">Allow contacts to see who this goes to.</string>
-    <string name="maya_contact_allow_tap">Please tap Allow contacts on Maya\'s card. Maya will not press it.</string>
     <string name="maya_contacts_while_using">Choose “While using the app” so Maya can keep working.</string>
-    <string name="maya_nameless_card">This button has no name. It may send or post what is written.</string>
-    <!-- a step on a card: %1$s = one of the actions; of a thing with no name, %2$s = where it is ("the middle of the screen"); then the app -->
-    <string name="maya_act_tap">Tap</string>
-    <string name="maya_act_hold">Long press</string>
-    <string name="maya_act_swipe">Swipe at</string>
-    <string name="maya_act_enter">Press Enter at</string>
-    <string name="maya_act_enter_on">Press Enter on</string>
-    <string name="maya_act_named">%1$s “%2$s”</string>
-    <string name="maya_act_named_in">%1$s “%2$s” in %3$s</string>
-    <string name="maya_spot">%1$s %2$s. It has no name.</string>
-    <string name="maya_spot_in">%1$s %2$s in %3$s. It has no name.</string>
-    <string name="maya_spot_post">%1$s %2$s (it has no name)</string>
     <string name="maya_direct_who">%1$s · %2$s</string>
     <string name="maya_direct_card">Send a text to %1$s?\n\n“%2$s”</string>
     <string name="maya_needs_ok">Maya needs your OK</string>
@@ -73,12 +52,12 @@
     <string name="maya_tool_send_text">Sending a text</string>
     <string name="maya_tool_call_contact">Placing a call</string>
     <string name="maya_tool_new_note">Writing a new note</string>
-    <string name="maya_spot_may">It may send or post what is written.</string>
-    <string name="maya_vague_card">This button may send or post what is written.</string>
-    <string name="maya_chat_card">Send this message?</string>
-    <string name="maya_chat_card_to">Send this message to %1$s?</string>
     <string name="maya_contact_this_time">This time</string>
     <string name="maya_contact_always">Always</string>
+    <string name="maya_contact_always_this">Always for this contact</string>
+    <string name="maya_contact_both">Texts and calls</string>
+    <string name="maya_contact_texts">Texts</string>
+    <string name="maya_contact_calls">Calls</string>
     <string name="maya_contact_never">Never</string>
     <string name="maya_contact_dont">Don\'t</string>
 
@@ -87,7 +66,7 @@
     <string name="maya_tool_attach_picture">Attaching a picture from the gallery to a new email</string>
 
     <string name="maya_contact_rules_title">People Maya may contact</string>
-    <string name="maya_contact_rules_none">No saved answers yet. Cards for calls, texts and emails offer Always and Never.</string>
+    <string name="maya_contact_rules_none">No saved answers yet. Cards for calls and texts offer Always for this contact and Never.</string>
     <string name="maya_contact_rules_forget">Forget</string>
 
     <!-- Build 2 join: reach Buddy's full settings and live sessions from Maya screens -->

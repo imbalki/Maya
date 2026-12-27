@@ -745,8 +745,6 @@ final class WebSettings {
     private void safety() throws Exception {
         link(R.string.setup_rules, R.string.setup_rules_info, "rules");
         link(R.string.setup_app_permissions, R.string.setup_app_permissions_info, "permissions");
-        toggle("new", t(R.string.setup_ask_new_apps), t(R.string.setup_ask_new_apps_info, t(R.string.perms_title)),
-                Prefs.askNewApps(c), on -> Prefs.setAskNewApps(c, on), "false");
         toggle("dev", R.string.setup_dev_mode, R.string.setup_dev_mode_info, Prefs.devMode(c), on -> Prefs.setDevMode(c, on), "true");
         if (Linux.installed(c)) link(R.string.files_title, R.string.files_row_info, "files");
         toggle("tap", R.string.setup_agents_tap, R.string.setup_agents_tap_info, Prefs.agentsTapMaya(c), on -> Prefs.setAgentsTapMaya(c, on), "true");
@@ -786,7 +784,7 @@ final class WebSettings {
         java.util.Set<String> bulk = new java.util.HashSet<>();
         // This page is read on a worker (every app's label). The phone's main thread looks at the choices the modes
         // come from once more, right before a change: one made on the phone meanwhile is not written over.
-        boolean askNew = Prefs.askNewApps(c), auto = Prefs.autonomousDefault(c);
+        boolean auto = Prefs.autonomousDefault(c);
         Map<String,String> chosen = new HashMap<>();
         for (String pkg : ids) {
             String set = Prefs.appSafety(c, pkg);
@@ -794,20 +792,20 @@ final class WebSettings {
             String[] mode = Guard.modeWhy(c, pkg, apps.get(pkg));
             ArrayList<String> ask = new ArrayList<>();
             for (String[] target : modes) if (WebPolicy.weaker(mode[0], target[0], "smart", "hard", "trust")
-                    || "trust".equals(target[0]) || askNew && set == null && !"smart".equals(target[0])) {
+                    || "trust".equals(target[0])) {
                 ask.add(target[0]);
                 if (!pkg.equals(c.getPackageName())) bulk.add(target[0]);
             }
             choice("app." + pkg, apps.get(pkg) + " · " + pkg, mode[1], mode[0], modes,
                     v -> Prefs.setAppSafety(c, pkg, v), ask.toArray(new String[0]));
-            changes.get("app." + pkg).fresh = () -> askNew == Prefs.askNewApps(c) && auto == Prefs.autonomousDefault(c)
+            changes.get("app." + pkg).fresh = () -> auto == Prefs.autonomousDefault(c)
                     && java.util.Objects.equals(set, Prefs.appSafety(c, pkg));
         }
         choice("all", t(R.string.perms_all_apps), "", "", modes, v -> {
             for (String pkg : ids) if (!pkg.equals(c.getPackageName())) Prefs.setAppSafety(c, pkg, v);
         }, bulk.toArray(new String[0]));
         changes.get("all").fresh = () -> {
-            if (askNew != Prefs.askNewApps(c) || auto != Prefs.autonomousDefault(c)) return false;
+            if (auto != Prefs.autonomousDefault(c)) return false;
             for (String pkg : ids) if (!java.util.Objects.equals(chosen.get(pkg), Prefs.appSafety(c, pkg))) return false;
             return true;
         };

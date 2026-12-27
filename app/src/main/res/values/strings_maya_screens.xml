@@ -217,7 +217,6 @@
     <string name="maya_model_card_moved_on">The chat has moved on. This card won\'t send anything now.</string>
     <string name="maya_model_free_limit">This free model has reached its limit for now.</string>
     <string name="maya_model_provider_failed">This free model didn\'t answer. Try again, or choose another free model.</string>
-    <string name="maya_tool_no_question_needed">No question needed: %1$s</string>
     <string name="maya_model_price">About $%1$s to read and $%2$s to write 1 million tokens (roughly 750,000 words)</string>
 
     <!-- Maya stays open unless the person chooses to minimise it or the task opens another app -->
