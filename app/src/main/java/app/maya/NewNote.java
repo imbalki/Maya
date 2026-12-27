@@ -48,6 +48,37 @@ final class NewNote {
         return found;
     }
 
+    /** May Maya open this way in? It is open to other apps, and asks for no permission Maya lacks. */
+    static boolean open(boolean exported, String permission, java.util.function.Predicate<String> granted) {
+        return exported && (permission == null || permission.isEmpty() || granted.test(permission));
+    }
+
+    /** UNSURE: it was begun, and there is no word yet how it went. */
+    enum Start { OPENED, REFUSED, TOO_LATE, UNSURE }
+
+    /**
+     * Runs start by way of post (on the main thread) and waits at most ms for how it went. What Android refuses ends
+     * here, not Maya. After TOO_LATE it doesn't start any more.
+     */
+    static Start start(java.util.function.Consumer<Runnable> post, Runnable start, long ms) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<Start> how = new java.util.concurrent.atomic.AtomicReference<>(Start.UNSURE);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        post.accept(() -> {
+            if (!claimed.compareAndSet(false, true)) return;
+            try {
+                start.run();
+                how.set(Start.OPENED);
+            } catch (RuntimeException e) { // ActivityNotFoundException, SecurityException, a text too long to hand over
+                how.set(Start.REFUSED);
+            } finally {
+                done.countDown();
+            }
+        });
+        if (!done.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS) && claimed.compareAndSet(false, true)) return Start.TOO_LATE;
+        return how.get();
+    }
+
     private NewNote() {
     }
 }

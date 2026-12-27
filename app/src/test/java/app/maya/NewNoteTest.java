@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -47,6 +48,44 @@ public class NewNoteTest {
         assertEquals("a.New", NewNote.newOne(ways));
         ways.put("a.Other", "New note in a folder");
         assertNull("two do: Android asks", NewNote.newOne(ways));
+    }
+
+    @Test
+    public void onlyAWayThatIsOpenToMayaIsChosen() {
+        assertTrue(NewNote.open(true, null, p -> false));
+        assertTrue("a permission Maya has", NewNote.open(true, "x.HAS", "x.HAS"::equals));
+        assertFalse("one it lacks", NewNote.open(true, "x.LACKS", "x.HAS"::equals));
+        assertFalse("not open to other apps", NewNote.open(false, null, p -> true));
+    }
+
+    @Test
+    public void aRefusedStartIsToldAndNeverThrown() throws Exception {
+        int[] ran = {0};
+        assertEquals(NewNote.Start.OPENED, NewNote.start(Runnable::run, () -> ran[0]++, 50));
+        assertEquals(NewNote.Start.REFUSED, NewNote.start(Runnable::run, () -> {
+            throw new SecurityException("not allowed");
+        }, 50));
+        Runnable[] late = {null};
+        assertEquals(NewNote.Start.TOO_LATE, NewNote.start(r -> late[0] = r, () -> ran[0]++, 20));
+        late[0].run();
+        assertEquals("given up: it doesn't start later", 1, ran[0]);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1), begun = new java.util.concurrent.CountDownLatch(1);
+        assertEquals("begun, and no word yet", NewNote.Start.UNSURE, NewNote.start(r -> {
+            new Thread(r).start();
+            try {
+                begun.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }, () -> {
+            begun.countDown();
+            try {
+                go.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }, 20));
+        go.countDown();
     }
 
     @Test

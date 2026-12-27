@@ -303,7 +303,7 @@ final class PhoneTools {
     }
 
     /** See {@link NewNote}. */
-    private String newNote(String asked, String title, String text) {
+    private String newNote(String asked, String title, String text) throws InterruptedException {
         android.content.pm.PackageManager pm = svc.getPackageManager();
         java.util.Map<String, String> here = new java.util.HashMap<>();
         for (String p : NewNote.APPS) {
@@ -320,13 +320,25 @@ final class PhoneTools {
         if (!title.isEmpty()) note.putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TITLE, title);
         java.util.Map<String, String> takers = new java.util.HashMap<>();
         for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(note, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)) {
-            if (ri.activityInfo.exported) takers.put(ri.activityInfo.name, String.valueOf(ri.loadLabel(pm)));
+            if (NewNote.open(ri.activityInfo.exported, ri.activityInfo.permission,
+                    p -> svc.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED)) takers.put(ri.activityInfo.name, String.valueOf(ri.loadLabel(pm)));
         }
         String one = NewNote.newOne(takers);
-        if (one != null) note.setClassName(pkg, one);
-        if (!start(note)) return "Error: " + here.get(pkg) + " doesn't take a text from other apps." + other;
+        NewNote.Start how = NewNote.Start.REFUSED;
+        if (one != null) how = startNote(new Intent(note).setClassName(pkg, one));
+        if (how == NewNote.Start.REFUSED) how = startNote(note);
+        if (how == NewNote.Start.REFUSED) return "Error: " + here.get(pkg) + " didn't take the text. No note was opened." + other;
+        if (how == NewNote.Start.TOO_LATE) return "Error: the phone was too busy, so no note was opened. Try once more.";
+        if (how == NewNote.Start.UNSURE) return "Error: Maya can't tell whether the note opened in " + here.get(pkg)
+                + ". Call read_screen and look before doing anything else, so that it isn't written twice.";
         return "A new note with this text is opening in " + here.get(pkg) + ". Call read_screen: if it asks where to put the text, "
                 + "choose a new note (and Just once), then save it. Check the text and the title there; don't type the text again.";
+    }
+
+    private NewNote.Start startNote(Intent i) throws InterruptedException {
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+        return NewNote.start(svc::runOnMain, () -> svc.startActivity(i), 3000);
     }
 
     private String saveToDownloads(JSONObject a) throws Exception {
