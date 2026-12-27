@@ -9,9 +9,9 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * "OK", "Done" or "Save" in the phone's own clock and notes: it keeps an alarm or a note, so the words on the screen
- * are no message waiting to be sent. Only for these apps, with the phone in English (the signs below are English
- * words), and only when the front window is that app's and could be read to the end. Everything
+ * "OK", "Done" or "Save" in the phone's own clock and notes, and a timer's "Start" or "Stop": it keeps an alarm or a
+ * note, so the words on the screen are no message waiting to be sent. Only for these apps, with the phone in English
+ * (the signs below are English words), and only when the front window is that app's and could be read to the end. Everything
  * else keeps the answer it had. No app belongs here where such a button can also change something other people see
  * without the screen saying so (a calendar, an album, a contact, a cloud folder), or can act for another app (a file picker).
  */
@@ -25,10 +25,15 @@ final class PlainOk {
     }
 
     private static final Pattern WORDS = Pattern.compile("(?i)(?:ok|okay|done|save)[.!]?");
-    private static final Pattern CLOCK_WORDS = Pattern.compile("(?i)(?:ok|okay|done|save|next|apply|set|rename)[.!]?");
+    private static final Pattern RESET = Pattern.compile("(?i)reset(?: (?:timer|stopwatch))?[.!]?");
+    private static final Pattern CLOCK_WORDS = Pattern.compile("(?i)(?:(?:ok|okay|done|save|next|apply|set|rename)|"
+            + "(?:start|stop|pause|resume|reset|cancel)(?: (?:timer|stopwatch))?)[.!]?");
+    /** The keyboard's key that goes to the next box or closes the keyboard; never Send, Go, Search or Enter. */
+    private static final Pattern KEY_WORDS = Pattern.compile("(?i)(?:next|done)");
     /** An id that says the button does more than its word. */
     private static final Pattern ACTING_ID = Pattern.compile(
             "(?i)send|share|post|publish|delete|remove|reset|erase|invite|call|dial(?!og)|message|sms|pay|buy|allow|grant");
+    private static final Pattern RESET_ID = Pattern.compile("(?i)reset");
 
     /** Other people see or get what is kept here. */
     private static final Pattern PEOPLE = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}\\p{N}])(?:participants?|invit(?:e|ed|es|ing|ations?)|collaborat\\p{L}*|"
@@ -46,37 +51,68 @@ final class PlainOk {
      */
     static boolean ordinary(ScreenWalk.N target, ScreenWalk.N hit, List<String> labels, List<ScreenWalk.Win> windows,
                             String language, long deadlineNs) {
-        Pattern allowed = target == null ? null : allowed(target.pkg());
-        if (allowed == null || !"en".equals(language) || windows == null || labels == null || labels.isEmpty()) return false;
+        if (target == null || windows == null) return false;
+        ScreenWalk.Win keys = keyboard(target, windows);
+        Pattern allowed = keys != null ? KEY_WORDS : allowed(target.pkg());
+        if (allowed == null || !"en".equals(language) || labels == null || labels.isEmpty()) return false;
         for (String l : labels) if (l == null || !allowed.matcher(l.trim()).matches()) return false;
         for (ScreenWalk.N n : new ScreenWalk.N[]{target, hit, ScreenWalk.press(target), hit == null ? null : ScreenWalk.press(hit)}) {
             if (n == null) continue;
-            if (!target.pkg().equals(n.pkg()) || n.editable() || ScreenWalk.webViewClass(n) || ACTING_ID.matcher(idName(n)).find()) return false;
+            String id = idName(n);
+            // ("Reset" on a timer is that timer's; "OK" that resets is something else)
+            if (keys == null && RESET.matcher(labels.get(0).trim()).matches()) id = RESET_ID.matcher(id).replaceAll("");
+            if (!target.pkg().equals(n.pkg()) || n.editable() || ScreenWalk.webViewClass(n) || ACTING_ID.matcher(id).find()) return false;
             // (labels leaves out long words)
             for (String s : new String[]{n.words(), n.desc()}) {
                 if (s != null && !s.trim().isEmpty() && !allowed.matcher(s.trim()).matches()) return false;
             }
         }
+        if (keys == null) return readsPlain(target, target.pkg(), windows, deadlineNs);
+        // a key of the keyboard: it acts in the app in front, which must be a clock
+        ScreenWalk.Win front = null;
+        for (ScreenWalk.Win w : windows) {
+            if (w != null && w.type == ScreenDecision.WIN_APPLICATION && w.root != null && !SafetyNet.mayaApp(w.root.pkg())
+                    && (front == null || w.layer > front.layer)) front = w;
+        }
+        return front != null && CLOCKS.contains(front.root.pkg().toLowerCase(Locale.ROOT))
+                && readsPlain(null, front.root.pkg(), windows, deadlineNs);
+    }
+
+    /** The keyboard's window, when that is where the thing pressed is; else null. */
+    private static ScreenWalk.Win keyboard(ScreenWalk.N target, List<ScreenWalk.Win> windows) {
+        ScreenWalk.N top = target;
+        for (int i = 0; i < ScreenDecision.MAX_DEPTH + 20 && top.parent() != null; i++) top = top.parent();
+        for (ScreenWalk.Win w : windows) {
+            if (w != null && w.type == ScreenDecision.WIN_INPUT_METHOD && w.root != null && w.root.sameAs(top)) return w;
+        }
+        return null;
+    }
+
+    /**
+     * The app pkg is in front, its windows can be read to the end, and nothing there takes a code or shows that other
+     * people see it. target: must be in its front window (null: it is on the keyboard).
+     */
+    private static boolean readsPlain(ScreenWalk.N target, String pkg, List<ScreenWalk.Win> windows, long deadlineNs) {
         ScreenWalk.Win front = null;
         for (ScreenWalk.Win w : windows) {
             if (w == null || w.type != ScreenDecision.WIN_APPLICATION) continue;
             if (w.root == null) return false;
             if (SafetyNet.mayaApp(w.root.pkg())) continue;
-            if ((w.focused || w.active) && !target.pkg().equals(w.root.pkg())) return false;
+            if ((w.focused || w.active) && !pkg.equals(w.root.pkg())) return false;
             if (front == null || w.layer > front.layer) front = w;
         }
-        if (front == null || !target.pkg().equals(front.root.pkg())) return false;
+        if (front == null || !pkg.equals(front.root.pkg())) return false;
 
-        boolean pressedThere = false;
+        boolean pressedThere = target == null;
         int seen = 0;
         for (ScreenWalk.Win w : windows) {
-            if (w == null || w.type != ScreenDecision.WIN_APPLICATION || !target.pkg().equals(w.root.pkg())) continue;
+            if (w == null || w.type != ScreenDecision.WIN_APPLICATION || !pkg.equals(w.root.pkg())) continue;
             List<ScreenWalk.N> todo = new ArrayList<>(Arrays.asList(w.root));
             while (!todo.isEmpty()) {
                 if (++seen > ScreenWalk.FILLED_VISIT || System.nanoTime() - deadlineNs > 0) return false;
                 ScreenWalk.N n = todo.remove(todo.size() - 1);
                 if (n.editable() && SafetyNet.secretBox(n.desc(), n.viewId(), n.hint(), n.inputType())) return false;
-                if (w == front && n.sameAs(target)) pressedThere = true;
+                if (w == front && !pressedThere && n.sameAs(target)) pressedThere = true;
                 if (w == front && n.visible()) {
                     // (what is typed in a note or a label says nothing about the app)
                     for (String s : new String[]{n.editable() ? "" : n.words(), n.desc(), n.hint()}) {

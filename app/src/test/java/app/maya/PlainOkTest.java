@@ -20,7 +20,8 @@ public class PlainOkTest {
     private static final String CLOCK = "com.google.android.deskclock", NOTES = "com.samsung.android.app.notes",
             CALENDAR = "com.google.android.calendar", OTHER = "com.example.garden";
     private static final String[] KEPT = {CLOCK, NOTES};
-    private static final String[] WORDS = {"OK", "Done", "Save", "Next", "Apply", "Set", "Rename"};
+    private static final String[] WORDS = {"OK", "Done", "Save", "Next", "Apply", "Set", "Rename", "Start", "Stop", "Pause", "Resume",
+            "Reset", "Cancel", "Start timer", "Reset stopwatch"};
 
     @Test
     public void plainWordsGoInTheseApps() {
@@ -36,7 +37,7 @@ public class PlainOkTest {
     @Test
     public void otherButtonsThereStillAsk() {
         for (String pkg : KEPT) {
-            for (String w : new String[]{"", "Share", "Send", "Post", "Delete", "Remove", "Reset", "Continue", "Submit", "Allow", "Yes", "Call",
+            for (String w : new String[]{"", "Share", "Send", "Post", "Delete", "Remove", "Reset all", "Start call", "Stop sharing", "Continue", "Submit", "Allow", "Yes", "Call",
                     "Save and send", "Done, share"}) {
                 assertFalse(pkg + " " + w, goes(pkg, button(w), box("Roses", "Name")));
             }
@@ -143,6 +144,42 @@ public class PlainOkTest {
                 ApprovalRules.classifyUnclassified(false, NOTES, false, null, save, "", false, false, false, false, false, false));
     }
 
+    @Test
+    public void aTimersOwnButtonsGo() {
+        assertTrue(ApprovalRules.vagueGo("Start"));
+        for (String[] b : new String[][]{{"Start", "timer_start_button"}, {"Stop", "timer_stop"}, {"Reset", "timer_reset_button"}, {"Cancel", "cancel"}}) {
+            assertTrue(b[0], goes(CLOCK, button(b[0], b[1]), box("20", "Minute"), box("Garden", "Timer name")));
+        }
+        assertFalse("reset on another word", goes(CLOCK, button("OK", "reset_ok"), box("20", "Minute")));
+        assertFalse("more than a reset", goes(CLOCK, button("Reset", "reset_and_delete"), box("20", "Minute")));
+        for (String w : new String[]{"Start", "Stop", "Cancel", "Reset"}) assertFalse(w, goes(NOTES, button(w), box("Roses", "Title")));
+    }
+
+    @Test
+    public void theKeyboardsNextKeyGoesInTheClockOnly() {
+        for (String w : new String[]{"Next", "Done"}) {
+            assertTrue(w, ordinary(key(w), "en", win(CLOCK, 1, box("20", "Minute"))));
+            for (String pkg : new String[]{NOTES, OTHER, CALENDAR, "com.whatsapp", "com.google.android.gm", "com.phonepe.app"}) {
+                assertFalse(pkg + " " + w, ordinary(key(w), "en", win(pkg, 1, box("Roses", "Name"))));
+            }
+            assertFalse("another app over it", ordinary(key(w), "en", win(CLOCK, 1, box("20", "Minute")), win(OTHER, 2, box("Roses", "Name"))));
+            assertFalse("a box for a code", ordinary(key(w), "en", win(CLOCK, 1, box("20", "PIN"))));
+            assertFalse("another language", ordinary(key(w), "de", win(CLOCK, 1, box("20", "Minute"))));
+            assertFalse("no keyboard's window", PlainOk.ordinary(key(w), null, Collections.singletonList(w),
+                    Arrays.asList(win(CLOCK, 1, box("20", "Minute"))), "en", System.nanoTime() + 5_000_000_000L));
+        }
+        for (String w : new String[]{"Send", "Go", "Search", "Enter", "OK", "Start", ""}) {
+            assertFalse(w, ordinary(key(w), "en", win(CLOCK, 1, box("20", "Minute"))));
+        }
+    }
+
+    /** A key on a keyboard, which is a window of its own. */
+    private static ScreenWalk.Tree key(String words) {
+        ScreenWalk.Tree key = ScreenWalk.Tree.button(words, 900, 2200, 1080, 2300);
+        setPkg(ScreenWalk.Tree.group(0, 1500, 1080, 2340, key), "com.example.keyboard");
+        return key;
+    }
+
     private static boolean goes(String pkg, ScreenWalk.Tree press, ScreenWalk.Tree... more) {
         ScreenWalk.Tree[] all = Arrays.copyOf(more, more.length + 1);
         all[more.length] = press;
@@ -152,7 +189,11 @@ public class PlainOkTest {
     private static boolean ordinary(ScreenWalk.Tree press, String language, ScreenWalk.Win... windows) {
         List<String> labels = new ArrayList<>();
         for (String s : new String[]{press.words, press.desc}) if (!s.isEmpty() && s.length() <= 60) labels.add(s);
-        return PlainOk.ordinary(press, null, labels, Arrays.asList(windows), language, System.nanoTime() + 5_000_000_000L);
+        List<ScreenWalk.Win> all = new ArrayList<>(Arrays.asList(windows));
+        if ("com.example.keyboard".equals(press.pkg)) {
+            all.add(new ScreenWalk.Win(ScreenDecision.WIN_INPUT_METHOD, 9, press.pkg, press.parent, 0, 1500, 1080, 2340, false, false));
+        }
+        return PlainOk.ordinary(press, null, labels, all, language, System.nanoTime() + 5_000_000_000L);
     }
 
     private static boolean waits(String pkg) {
