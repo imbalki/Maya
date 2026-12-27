@@ -181,7 +181,7 @@ final class SendRules {
     /** "Don't call him", "without calling", "call mat karo"; not "don't forget to call" or "why don't you call". */
     private static final Pattern NO_CALL = Pattern.compile(
             "(?iu)(?<![\\p{L}])(?:(?:(?:do|does|did|ca|could|should|would|wo|must|need)n['\u2019]?t|do not|not|cannot|never|no|without|instead of|rather than|avoid|stop)\\s+"
-                    + "(?:(?!(?:forget|hesitate|fail|just|only|but|and|then|you)\\b)[\\p{L}]+\\s+){0,3}?"
+                    + "(?:(?!(?:forget|hesitate|fail|cancel|leave|skip|drop|just|only|but|and|then|you)\\b)[\\p{L}]+\\s+){0,3}?"
                     + "(?:(?:video|voice|audio|phone)\\s+)?(?:call|calls|calling|dial|dialing|dialling|redial|ring|phone)"
                     + "(?:\\s+(?:or|nor)\\s+(?:call|dial|ring|phone))*"
                     + "|(?<!n['\u2019]t\\s)(?<!\\bnot\\s)(?<!\\bdont\\s)(?<!\\bnever\\s)(?:leave|cancel|forget(?: about)?|skip|drop)\\s+(?:the|that|this)\\s+(?:phone\\s+)?call"
