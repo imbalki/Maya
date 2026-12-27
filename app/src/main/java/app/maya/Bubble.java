@@ -85,9 +85,9 @@ final class Bubble implements ChatHub.Listener {
         @Override
         public void run() {
             boolean l = Voice.listening() || CodexLive.listening();
-            if (l != listeningFace && !working && !faceDragging()) {
+            if (l != listeningFace && !faceDragging()) {
                 listeningFace = l;
-                showFace(restFace());
+                showFace(l ? R.drawable.maya_birdie_listening : working ? R.drawable.maya_birdie_working_plain : restFace());
             }
             faceWatch.postDelayed(this, 500);
         }
@@ -342,8 +342,10 @@ final class Bubble implements ChatHub.Listener {
             if (b - t != ob - ot || r - l != or - ol) updateThumb();
         });
         pill.setOnClickListener(v -> { // paused, the pill is the Resume button
-            if (svc.paused() && pendingConfirm == null) svc.resume();
-            else {
+            if (svc.paused() && pendingConfirm == null) {
+                svc.resume();
+                CodexLive.resumedByTap();
+            } else {
                 selectStatusChat();
                 expand();
             }
@@ -1856,7 +1858,10 @@ final class Bubble implements ChatHub.Listener {
                 toast(svc.getString(R.string.bubble_stopping));
             }
         }));
-        if (paused) acts.add(new RadialMenu.Action(R.drawable.ic_play, svc.getString(R.string.menu_resume), false, svc::resume));
+        if (paused) acts.add(new RadialMenu.Action(R.drawable.ic_play, svc.getString(R.string.menu_resume), false, () -> {
+            svc.resume();
+            CodexLive.resumedByTap();
+        }));
         else if (working) acts.add(new RadialMenu.Action(R.drawable.ic_pause, svc.getString(R.string.menu_pause), false, svc::pause));
         if (hub.runningCount() > 0) acts.add(new RadialMenu.Action(R.drawable.ms_mic, svc.getString(R.string.menu_add_instruction), false, this::dictateNote));
         if (Voice.isSpeaking()) acts.add(new RadialMenu.Action(R.drawable.ms_volume_off, svc.getString(R.string.menu_stop_voice), false, Voice::stopSpeaking));
@@ -4336,8 +4341,9 @@ final class Bubble implements ChatHub.Listener {
         boolean own = Face.bubble(svc) != null;
         ring.setSpinning(on && own);
         spinStarRing(on && !own);
-        // keep the fired-up / bracing face while the bubble is being dragged
-        if (force || !faceDragging()) showFace(on ? R.drawable.maya_birdie_working_plain : restFace());
+        // keep the fired-up / bracing face while the bubble is being dragged; an open microphone shows listening
+        if (force || !faceDragging()) showFace(listeningFace ? R.drawable.maya_birdie_listening
+                : on ? R.drawable.maya_birdie_working_plain : restFace());
         if (on && breathing == null) {
             breathing = ValueAnimator.ofFloat(1f, own ? 0.9f : 0.96f); // Birdie only wobbles a little
             breathing.setDuration(750);

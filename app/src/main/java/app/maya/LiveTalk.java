@@ -116,10 +116,34 @@ final class LiveTalk {
         if (turns != null) stopVoice();
     }
 
+    /** The task paused: close the microphone and drop half-heard words; say the paused line once. */
+    static void pauseForTask() {
+        if (turns == null) return;
+        closeMic();
+        partial = "";
+        line = "";
+        turns.paused(true);
+    }
+
+    /** A tap on the live bar or the bubble's resume wakes a paused task with a fresh turn. */
+    static void resumeFromTap() {
+        if (turns == null) return;
+        closeMic();
+        partial = "";
+        line = "";
+        LiveTurns.Do d = turns.tap(false, voiceOn, false);
+        if (d == LiveTurns.Do.STOP_SPEAKING) stopVoice();
+    }
+
     /** A few times a second while the call lasts. */
     static void tick(Context c, Sessions.Session s, boolean awaiting) {
         if (turns == null || CodexLive.held() || CodexLive.endIfBlocked()) return;
         boolean pausedTask = CodexLive.taskPaused();
+        if (pausedTask && run != null) {
+            closeMic();
+            partial = "";
+            CodexLive.hearing(""); // drop half-heard words: nothing said while paused is sent
+        }
         long now = SystemClock.elapsedRealtime();
         if (voiceOn && turns.voiceLate(now)) {
             CodexLive.log("the phone's voice didn't start or finish in time");
@@ -127,7 +151,7 @@ final class LiveTalk {
             voiceDone(c, false);
             return;
         }
-        boolean working = (s.running || awaiting) && !pausedTask;
+        boolean working = (s.running || awaiting) || !LiveTurns.listensWhilePaused(pausedTask);
         String card = card(c, s);
         boolean isNew = card != null && !card.equals(cardRead);
         asking = card != null && !isNew;
@@ -174,7 +198,7 @@ final class LiveTalk {
             show(voiceOn && !spoken.isEmpty() ? CodexLive.VOICE_MARK + spoken + "\n" + c.getString(R.string.maya_live_tap_interrupt)
                     : asking ? c.getString(R.string.maya_live_card_tap)
                     : pausedTask ? c.getString(R.string.maya_live_task_paused_status)
-                    : !voiceOn && working ? c.getString(R.string.maya_live_tap_more) : "");
+                    : !voiceOn && (s.running || awaiting) ? c.getString(R.string.maya_live_tap_more) : "");
         }
         CodexLive.refresh();
     }
