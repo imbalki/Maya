@@ -175,9 +175,14 @@ final class SafetyMode {
                 + "Call read_screen before going on.";
     }
 
-    /** After the unseen card: Maya never presses. The person taps, then Maya carries on. */
-    static String unseenStopped() {
-        return "STOPPED: Maya can't read what is here. Please tap it yourself, then Maya carries on. "
+    /** After the unseen card: Maya never presses. answer: the question's; done: the words of its button. */
+    static String unseenStopped(String answer, String done) {
+        String a = answer == null ? "" : answer.trim(), not = "STOPPED: Maya can't read what is there and did not press it. ";
+        if (a.startsWith("ANSWER: \u201c" + done + "\u201d")) {
+            return not + "The user says they tapped it. Call read_screen and carry on from what it shows; don't tap there again.";
+        }
+        if (a.startsWith("ANSWER")) return not + a;
+        return not + "Nor did the user. Don't try it again: go another way, or stop and say what is left for the user to do. "
                 + "Call read_screen before going on.";
     }
 

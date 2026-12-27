@@ -3714,9 +3714,14 @@ final class Tools {
         }
         if (slept) step.spent(System.nanoTime() - start);
         if (t == null) return null;
+        // the empty page of a note: the finger only puts the cursor there
+        if (t.outcome == ScreenDecision.Outcome.UNSEEN && t.node != null && !shop && !money && !secretNode(aimed)
+                && (kind == ScreenWalk.Kind.TAP || kind == ScreenWalk.Kind.LONG_PRESS)
+                && emptyPage(aimed == null ? t.node : new A11yN(aimed), t.node)) return null;
         if (t.outcome == ScreenDecision.Outcome.UNSEEN) {
             return t.rereadThenUnseen ? unseenHandsOn(verb, x, y, aimed)
-                    : unseenHandsOn(verb, pkg, Guard.ownLabel(aimed), x, y, shop || money || secretNode(aimed));
+                    : unseenHandsOn(verb, pkg, Guard.ownLabel(aimed), x, y, t.node == null ? null
+                    : new int[]{t.node.l(), t.node.t(), t.node.r(), t.node.b()}, shop || money || secretNode(aimed));
         }
         if (t.outcome == ScreenDecision.Outcome.PERSON) {
             MayaCards.next(MayaCards.Action.PAYMENT);
@@ -3735,10 +3740,21 @@ final class Tools {
      * shop, a paying app, or a card, PIN, code or password box, where the person is asked right away.
      */
     private String unseenHandsOn(String verb, String pkg, String label, int x, int y, boolean strict) throws InterruptedException {
-        if (!strict && !UnreadTries.askPerson(noteKey(), pkg, UnreadTries.step(STEP.get().kind, label, x, y),
-                android.os.SystemClock.elapsedRealtime())) {
-            return UnreadTries.lookAgain(verb.startsWith("Tap") || verb.startsWith("Long press") ? "Not tapped" : verb.startsWith("Press") ? "Not pressed" : "Not swiped");
+        return unseenHandsOn(verb, pkg, label, x, y, null, strict);
+    }
+
+    /** surface: the bounds of the whole place that can't be read, when known: it is asked about once. */
+    private String unseenHandsOn(String verb, String pkg, String label, int x, int y, int[] surface, boolean strict)
+            throws InterruptedException {
+        String did = verb.startsWith("Tap") || verb.startsWith("Long press") ? "Not tapped" : verb.startsWith("Press") ? "Not pressed" : "Not swiped";
+        String step = UnreadTries.step(STEP.get().kind, label, x, y);
+        int[] area = UnreadTries.area(x, y, surface);
+        String asked = UnreadTries.notAgain(noteKey(), pkg, step, x, y, area, strict, did);
+        if (asked != null) return asked;
+        if (!strict && !UnreadTries.askPerson(noteKey(), pkg, step, android.os.SystemClock.elapsedRealtime())) {
+            return UnreadTries.lookAgain(did);
         }
+        UnreadTries.asked(noteKey(), pkg, step, area, strict);
         MayaCards.next(MayaCards.Action.UNSEEN);
         String r = guardAction(verb, in -> ScreenDecision.UNSEEN_CARD, null, false, false, true);
         return r == null ? "" : r;
@@ -4744,6 +4760,9 @@ final class Tools {
                 return r == null ? "" : r;
             }
         }
+        // the empty page of a note has no name, but it is no button: nothing is sent there
+        if (!enter && !shop && !checkoutContext(target, hit) && !onPicker
+                && emptyPage(new A11yN(target), new A11yN(hit == null ? target : hit))) return null;
         // 5. classify remaining steps so uncertain ones ask (UNKNOWN) and public-post picture-only buttons ask
         // A button with no name may send or post what is written on the screen, wherever the button is
         boolean nameless = !enter && !SafetyNet.mayaApp(pkg) && namelessMaySend(target, hit);
@@ -5125,6 +5144,13 @@ final class Tools {
         String pkg = str(target.getPackageName());
         if (ScreenWalk.calculatorKey(t) && (h == null || h.sameAs(t)) && !Guard.moneyApp(svc, pkg)) return false;
         return !SendRules.calculator(pkg) && ScreenWalk.namelessPress(t, h) && wordsWait();
+    }
+
+    /** See {@link PlainOk#emptyPage}. */
+    private boolean emptyPage(ScreenWalk.N target, ScreenWalk.N hit) {
+        if (!PlainOk.notes(hit.pkg())) return false;
+        int[] sz = screenSize();
+        return PlainOk.emptyPage(target, hit, wrapWindows(windows()), sz[0], sz[1], phoneLanguage(), readUntil(ScreenDecision.READ_BUDGET_NS));
     }
 
     /** The phone's own language, not the one Maya may be set to. */

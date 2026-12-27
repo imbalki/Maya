@@ -173,6 +173,41 @@ public class PlainOkTest {
         }
     }
 
+    private static boolean page(String pkg, String language, ScreenWalk.Tree at, ScreenWalk.Tree... more) {
+        ScreenWalk.Tree[] all = Arrays.copyOf(more, more.length + 1);
+        all[more.length] = at;
+        return PlainOk.emptyPage(at, at, Arrays.asList(win(pkg, 1, all)), 1080, 2000, language, System.nanoTime() + 5_000_000_000L);
+    }
+
+    private static ScreenWalk.Tree paper(String words, String id, String cls) {
+        return new ScreenWalk.Tree(words, "", id, "", "", "", cls, 0, 500, 1080, 1800, true, false, true, true, false);
+    }
+
+    /** A note's page draws itself: a finger on it only puts the cursor there. */
+    @Test
+    public void theEmptyPageOfANoteTakesTheCursor() {
+        ScreenWalk.Tree blank = paper("", "body", "android.widget.ScrollView");
+        assertTrue(ScreenWalk.largeBlank(blank, 1080, 2000));
+        assertTrue(page(NOTES, "en", blank, box("Roses", "Title")));
+        for (String pkg : new String[]{CLOCK, OTHER, CALENDAR, "com.whatsapp", "com.google.android.gm", "com.phonepe.app", "com.android.chrome"}) {
+            assertFalse(pkg, page(pkg, "en", paper("", "body", ""), box("Roses", "Title")));
+        }
+        assertFalse("another language", page(NOTES, "de", paper("", "", ""), box("Roses", "Title")));
+        assertFalse("nothing is being written", page(NOTES, "en", paper("", "", ""), text("Roses")));
+        assertFalse("others see it", page(NOTES, "en", paper("", "", ""), box("Roses", "Title"), text("Shared notebook")));
+        assertFalse("a box for a password", page(NOTES, "en", paper("", "", ""), box("", "Password")));
+        assertFalse("it has words", page(NOTES, "en", paper("Delete note", "", ""), box("Roses", "Title")));
+        assertFalse("its id acts", page(NOTES, "en", paper("", "share_area", ""), box("Roses", "Title")));
+        assertFalse("a web page", page(NOTES, "en", paper("", "", "android.webkit.WebView"), box("Roses", "Title")));
+        ScreenWalk.Tree small = ScreenWalk.Tree.button("", 800, 1000, 1000, 1100);
+        assertFalse("a button without a name", page(NOTES, "en", small, box("Roses", "Title")));
+        ScreenWalk.Tree under = paper("", "", "");
+        assertFalse("a dialog over it", PlainOk.emptyPage(under, under, Arrays.asList(win(NOTES, 1, box("Roses", "Title"), under),
+                win(NOTES, 2, text("Delete this note?"))), 1080, 2000, "en", System.nanoTime() + 5_000_000_000L));
+        assertFalse("aimed at something else", PlainOk.emptyPage(small, under, Arrays.asList(win(NOTES, 1, box("Roses", "Title"), under)),
+                1080, 2000, "en", System.nanoTime() + 5_000_000_000L));
+    }
+
     /** A key on a keyboard, which is a window of its own. */
     private static ScreenWalk.Tree key(String words) {
         ScreenWalk.Tree key = ScreenWalk.Tree.button(words, 900, 2200, 1080, 2300);

@@ -1287,9 +1287,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
         MayaCards.next(MayaCards.Action.UNSEEN);
         String question = getString(R.string.maya_unseen_yourself);
-        java.util.List<String> options = java.util.Arrays.asList(getString(R.string.maya_unseen_done));
-        WebDevices.questionOnPhone(this, question, options, true, null);
-        return SafetyMode.unseenStopped();
+        String done = getString(R.string.maya_unseen_done);
+        return SafetyMode.unseenStopped(WebDevices.questionOnPhone(this, question, java.util.Arrays.asList(done), true, null), done);
     }
 
     /**

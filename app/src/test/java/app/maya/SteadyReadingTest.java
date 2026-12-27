@@ -268,6 +268,42 @@ public class SteadyReadingTest {
     }
 
     @Test
+    public void aPlaceIsAskedAboutOnce() {
+        String c = "c4";
+        UnreadTries.forget(c);
+        int[] page = {0, 400, 1080, 1500};
+        assertNull(UnreadTries.notAgain(c, APP, "a", 540, 793, page, false, "Not tapped"));
+        UnreadTries.asked(c, APP, "a", page, false);
+        String first = UnreadTries.notAgain(c, APP, "b", 500, 1100, UnreadTries.area(500, 1100, null), false, "Not tapped");
+        assertTrue("elsewhere on the same page", first.startsWith("Not tapped") && first.contains("aren't asked again") && first.contains("another way"));
+        assertNull("another chat", UnreadTries.notAgain("c5", APP, "a", 540, 793, page, false, "Not tapped"));
+        assertNull("another app", UnreadTries.notAgain(c, CHROME, "a", 540, 793, page, false, "Not tapped"));
+        assertNull("another place", UnreadTries.notAgain(c, APP, "c", 540, 200, UnreadTries.area(540, 200, null), false, "Not tapped"));
+        assertTrue(UnreadTries.notAgain(c, APP, "a", 540, 793, page, false, "Not tapped").contains("another way"));
+        assertTrue("and then it is over", UnreadTries.notAgain(c, APP, "a", 540, 793, page, false, "Not tapped").contains("Stop this task now"));
+        UnreadTries.forget(c);
+        assertNull("a new run", UnreadTries.notAgain(c, APP, "a", 540, 793, page, false, "Not tapped"));
+        for (int i = 0; i < UnreadTries.MAX_ASKED; i++) UnreadTries.asked(c, APP, "x", UnreadTries.area(100, 300 * i, null), false);
+        assertNotNull("not one place after the other either", UnreadTries.notAgain(c, APP, "y", 900, 2000, UnreadTries.area(900, 2000, null), false, "Not tapped"));
+        assertNull("a paying app's other places stay the person's", UnreadTries.notAgain(c, APP, "y", 900, 2000, UnreadTries.area(900, 2000, null), true, "Not tapped"));
+        assertNotNull("the same one isn't asked twice", UnreadTries.notAgain(c, APP, "x", 110, 310, UnreadTries.area(110, 310, null), true, "Not tapped"));
+        UnreadTries.asked(c, "browser", "tap Next #4", null, false);
+        assertNotNull(UnreadTries.notAgain(c, "browser", "tap Next #4", 0, 0, null, false, "Not tapped"));
+        assertNull(UnreadTries.notAgain(c, "browser", "tap Other #5", 0, 0, null, false, "Not tapped"));
+        UnreadTries.forget(c);
+    }
+
+    @Test
+    public void theAgentIsToldWhatThePersonAnswered() {
+        String done = SafetyMode.unseenStopped("ANSWER: \u201cDone\u201d The user may have", "Done"),
+                skip = SafetyMode.unseenStopped("NO ANSWER: the user closed the question.", "Done"),
+                own = SafetyMode.unseenStopped("ANSWER (typed by the user): \u201cuse the other app\u201d", "Done");
+        for (String s : new String[]{done, skip, own, SafetyMode.unseenStopped(null, "Done")}) assertTrue(s, s.startsWith("STOPPED"));
+        assertTrue(done.contains("they tapped it") && skip.contains("another way") && own.contains("use the other app"));
+        assertFalse(skip.contains("they tapped it") || own.contains("they tapped it"));
+    }
+
+    @Test
     public void aStepIsItsGestureItsLabelAndItsPlace() {
         String tap = UnreadTries.step("tap", "Next", 600, 1200);
         assertEquals("about the same spot", tap, UnreadTries.step("tap", " Next ", 610, 1190));
