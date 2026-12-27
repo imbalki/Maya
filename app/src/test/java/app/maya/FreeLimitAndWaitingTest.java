@@ -13,7 +13,7 @@ import static org.junit.Assert.assertTrue;
 public class FreeLimitAndWaitingTest {
     private static String read(String path) throws Exception {
         File f = new File(path);
-        if (!f.isFile()) f = new File(path.replace("app/", ""));
+        if (!f.isFile() && path.startsWith("app/")) f = new File(path.substring(4));
         return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
     }
 
