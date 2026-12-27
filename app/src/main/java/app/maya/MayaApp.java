@@ -31,9 +31,11 @@ public class MayaApp extends Application {
             }
 
             public void onActivityResumed(Activity a) {
+                Screen.activityResumed(a);
             }
 
             public void onActivityPaused(Activity a) {
+                Screen.activityPaused(a);
             }
 
             public void onActivityStopped(Activity a) {

@@ -970,9 +970,13 @@ final class FreeModels {
     /** Builds a continuation prompt telling the next model what is already done and not to repeat it. */
     static String formatContinuationPrompt(String failedModel, String doneSummary, String originalPrompt) {
         StringBuilder b = new StringBuilder();
-        b.append("Previous attempt with ").append(displayName(failedModel))
-                .append(" stopped partway after already doing:\n");
-        b.append(doneSummary == null || doneSummary.trim().isEmpty() ? "- (an action on the phone)\n" : doneSummary.trim() + "\n");
+        boolean did = doneSummary != null && !doneSummary.trim().isEmpty();
+        b.append("Previous attempt with ").append(displayName(failedModel));
+        if (did) {
+            b.append(" stopped partway after already doing:\n").append(doneSummary.trim()).append("\n");
+        } else {
+            b.append(" stopped before doing anything.\n");
+        }
         b.append("\nDo NOT repeat any step that is already done. Carry on from where it stopped for this request:\n");
         b.append(safe(originalPrompt));
         return b.toString();
@@ -1083,6 +1087,40 @@ final class FreeModels {
                 || low.contains("device is offline");
     }
 
+    /** True when the error text is OpenCode's own "free usage limit" refusal (not a paid plan's limit). */
+    static boolean isFreeLimitErrorText(String errorText) {
+        if (errorText == null || errorText.trim().isEmpty()) return false;
+        String low = errorText.toLowerCase(Locale.ROOT);
+        return low.contains("free usage limit") || low.contains("free tier");
+    }
+
+    /**
+     * True when a model is one of OpenCode's free models. The live catalogue decides when it knows the id;
+     * otherwise only OpenCode's free naming (Big Pickle or a "-free" model) counts.
+     */
+    static boolean isFreeOpenCodeModel(String modelId, List<CatalogEntry> catalogue) {
+        String id = modelId == null ? "" : modelId.trim();
+        if (id.isEmpty()) return false;
+        if (catalogue != null) {
+            for (CatalogEntry e : catalogue) {
+                if (e != null && id.equals(e.id)) return e.free;
+            }
+        }
+        String name = id.startsWith("opencode/") ? id.substring("opencode/".length()) : id;
+        return name.equals("big-pickle") || name.endsWith("-free");
+    }
+
+    /**
+     * True when an OpenCode free model failed because its free usage limit was reached. Paid models and
+     * other errors (offline, busy, timeout, gone) are never mistaken for it.
+     */
+    static boolean isOpenCodeFreeLimitFailure(String modelId, String errorText,
+                                              List<CatalogEntry> catalogue, long now) {
+        return isFreeLimitErrorText(errorText)
+                && isFreeOpenCodeModel(modelId, catalogue)
+                && classifyFailure(false, errorText, now) == FailureKind.USED_UP;
+    }
+
     /** Classifies a failed OpenCode run. Offline is checked before busy/gone/used-up. */
     static FailureKind classifyFailure(boolean offline, String errorText, long now) {
         if (offline || isNoInternet(errorText)) return FailureKind.NO_INTERNET;
@@ -1147,6 +1185,13 @@ final class FreeModels {
                     "No internet connection. Check your connection and try again.", false, false);
         }
         if (isUserChosenModel) {
+            if (kind == FailureKind.USED_UP && isFreeLimitErrorText(errorText)
+                    && isFreeOpenCodeModel(failedModel, snapshot == null ? null : snapshot.entries)) {
+                Limits.Limit lim = Limits.of("opencode", errorText, now);
+                long resetAt = lim != null && lim.timed ? lim.until : 0L;
+                return new FailureDecision(kind, FailureAction.OFFER_LATER_OR_ACCOUNT, null, false,
+                        "This free model has reached its limit for now.", true, false, resetAt);
+            }
             return new FailureDecision(kind, FailureAction.SHOW_ERROR, null, false,
                     safe(errorText), false, false);
         }

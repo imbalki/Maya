@@ -377,6 +377,12 @@ final class Sessions {
          */
         String pendingContModel = "", pendingContDone = "", pendingContPrompt = "";
         /**
+         * Retry after a model-trouble card (a free model at its limit or a provider failure): the task the person
+         * gave and what was already done, so Try again or a new model sends it once without repeating steps.
+         * Separate from pendingCont so no extra stopped-after-action card shows; cleared when a retry launches.
+         */
+        String retryAfterModel = "", retryAfterDone = "", retryAfterPrompt = "";
+        /**
          * E2: the sends a person made that this chat has not accepted yet, oldest first, each whole (kind, shown
          * text, exact prompt, files, Linux paths, resuming, who it goes to). Persisted only for non-incognito chats,
          * matching Buddy's privacy rules. An entry leaves the list only when its own send has been accepted.
@@ -395,6 +401,22 @@ final class Sessions {
             pendingContModel = "";
             pendingContDone = "";
             pendingContPrompt = "";
+        }
+
+        boolean hasRetryAfterModel() {
+            return !retryAfterDone.trim().isEmpty() || !retryAfterPrompt.trim().isEmpty();
+        }
+
+        void setRetryAfterModel(String model, String done, String prompt) {
+            retryAfterModel = model == null ? "" : model;
+            retryAfterDone = done == null ? "" : done;
+            retryAfterPrompt = prompt == null ? "" : prompt;
+        }
+
+        void clearRetryAfterModel() {
+            retryAfterModel = "";
+            retryAfterDone = "";
+            retryAfterPrompt = "";
         }
 
         boolean hasPendingFreeCheck() {
@@ -535,6 +557,7 @@ final class Sessions {
             for (String k : new String[]{"auto_prompt", "auto_steps", "auto_msg_at", "auto_files", "auto_tried",
                     "auto_wait_at", "auto_tried_at", "auto_assigned_model",
                     "pending_cont_model", "pending_cont_done", "pending_cont_prompt",
+                    "retry_after_model", "retry_after_done", "retry_after_prompt",
                     "pending_sends", "pending_check_text", "pending_check_files", "pending_check_linux",
                     "pending_check_failed", "pending_check_resuming",
                     "pending_check_error", "last_model_swap_key"}) o.remove(k);
@@ -887,6 +910,11 @@ final class Sessions {
                     .put("pending_cont_done", s.pendingContDone)
                     .put("pending_cont_prompt", s.pendingContPrompt);
         }
+        if (!s.incognito && s.hasRetryAfterModel()) {
+            o.put("retry_after_model", s.retryAfterModel)
+                    .put("retry_after_done", s.retryAfterDone)
+                    .put("retry_after_prompt", s.retryAfterPrompt);
+        }
         if (!s.incognito && !s.pendingSends.isEmpty()) {
             o.put("pending_sends", FreeModels.encodeSavedSends(s.pendingSends));
         }
@@ -978,6 +1006,9 @@ final class Sessions {
         s.pendingContModel = o.optString("pending_cont_model", "");
         s.pendingContDone = o.optString("pending_cont_done", "");
         s.pendingContPrompt = o.optString("pending_cont_prompt", "");
+        s.retryAfterModel = o.optString("retry_after_model", "");
+        s.retryAfterDone = o.optString("retry_after_done", "");
+        s.retryAfterPrompt = o.optString("retry_after_prompt", "");
         // E2: the person's sends this chat has not accepted yet, oldest first. A chat saved before the list keeps
         // its one pending send, read once from the old single fields.
         s.pendingSends.addAll(FreeModels.decodeSavedSends(o.optString("pending_sends", "")));

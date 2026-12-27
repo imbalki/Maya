@@ -500,6 +500,55 @@ public class FreeModelsTest {
     }
 
     @Test
+    public void openCodeFreeLimitFailureRecognisesFreeModelsOnly() {
+        List<FreeModels.CatalogEntry> live = standardLive();
+        String quoted = "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.";
+        assertTrue(FreeModels.isOpenCodeFreeLimitFailure(
+                "opencode/deepseek-v4.1-flash-free", quoted, live, 1000L));
+        assertTrue(FreeModels.isOpenCodeFreeLimitFailure(
+                "opencode/big-pickle", "Free usage limit reached.", Collections.<FreeModels.CatalogEntry>emptyList(), 1000L));
+        assertFalse(FreeModels.isOpenCodeFreeLimitFailure(
+                "opencode/paid-pro", quoted, live, 1000L));
+        assertFalse(FreeModels.isOpenCodeFreeLimitFailure(
+                "opencode/deepseek-v4.1-flash-free", "Provider returned error", live, 1000L));
+        assertFalse(FreeModels.isOpenCodeFreeLimitFailure(
+                "opencode/deepseek-v4.1-flash-free", "HTTP 503", live, 1000L));
+        assertFalse(FreeModels.isOpenCodeFreeLimitFailure(
+                "opencode/deepseek-v4.1-flash-free", "OpenCode Go weekly usage limit reached.", live, 1000L));
+        assertFalse(FreeModels.isOpenCodeFreeLimitFailure(
+                "opencode/paid-other", "Free usage limit reached.",
+                Collections.singletonList(entry("opencode/paid-other", "Paid Other", false, true, true, true, false)), 1000L));
+
+        // A user-chosen free model at its limit stops with the card instead of a raw error, and never switches.
+        List<String> ids = Arrays.asList("opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free");
+        FreeModels.FailureDecision freeUser = FreeModels.decideAfterFailure(
+                true, false, quoted, "opencode/deepseek-v4.1-flash-free",
+                Collections.singleton("opencode/deepseek-v4.1-flash-free"), 0,
+                Collections.<String>emptySet(), Collections.<String, Long>emptyMap(),
+                live, ids, 1000L, false);
+        assertEquals(FreeModels.FailureKind.USED_UP, freeUser.kind);
+        assertEquals(FreeModels.FailureAction.OFFER_LATER_OR_ACCOUNT, freeUser.action);
+        assertNull(freeUser.nextModel);
+        assertTrue(freeUser.markLimited);
+        assertEquals("This free model has reached its limit for now.", freeUser.message);
+    }
+
+    @Test
+    public void freeLimitRetryKeepsTaskAndDoesNotClaimAnAction() {
+        String cont = FreeModels.formatContinuationPrompt(
+                "opencode/deepseek-v4.1-flash-free", "", "Send the message");
+        assertTrue(cont.contains("Send the message"));
+        assertTrue(cont.contains("Do NOT repeat any step that is already done."));
+        assertFalse(cont.contains("(an action on the phone)"));
+        FreeModels.ContinuePlan plan = FreeModels.ContinuePlan.build(
+                new FreeModels.ContinuationRecord("opencode/deepseek-v4.1-flash-free", "", "Send the message"),
+                false, "");
+        assertEquals("Send the message", plan.prompt);
+        assertNotNull(plan.continuation);
+        assertFalse(plan.prompt.contains("Do NOT repeat"));
+    }
+
+    @Test
     public void allLimitedResolvesToAllUsedUpAndLiveChangeIsRespected() {
         List<FreeModels.CatalogEntry> live = Arrays.asList(
                 entry("opencode/deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash Free", true, true, true, true, false));

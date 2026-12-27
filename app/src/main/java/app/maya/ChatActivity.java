@@ -793,8 +793,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         // from the Files screen, when it was opened by an upload's notification rather than from this chat
         if (state == null) mention(getIntent().getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
-        if (state == null && getIntent().getBooleanExtra("choose_model", false))
-            input.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(); }, 300);
+        if (state == null && getIntent().getBooleanExtra("choose_model", false)) {
+            final boolean retry = getIntent().getBooleanExtra("retry_task", false);
+            getIntent().removeExtra("retry_task");
+            input.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(retry); }, 300);
+        }
     }
 
     @Override
@@ -802,8 +805,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         super.onNewIntent(intent);
         if (intent == null) return;
         setIntent(intent);
-        if (input != null && intent.getBooleanExtra("choose_model", false))
-            input.post(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(); });
+        if (input != null && intent.getBooleanExtra("choose_model", false)) {
+            final boolean retry = intent.getBooleanExtra("retry_task", false);
+            intent.removeExtra("retry_task");
+            input.post(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(retry); });
+        }
     }
 
     /** The chat's messages from scratch. */
@@ -1520,11 +1526,19 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** Pick this chat's model; the conversation continues with the new one. */
     private void chooseModel() {
+        chooseModel(false);
+    }
+
+    /**
+     * Pick this chat's model. retryAfter: opened from a model-trouble card, so the failed task is sent once with the
+     * model picked (nothing is sent when the sheet is dismissed without picking).
+     */
+    private void chooseModel(final boolean retryAfter) {
         final Dialog[] d = new Dialog[1];
         Models.refresh(this, () -> { // a service's list changed meanwhile (a model just pulled in Ollama): show it
             if (d[0] == null || !d[0].isShowing() || isFinishing()) return;
             d[0].dismiss();
-            chooseModel();
+            chooseModel(retryAfter);
         });
         LinearLayout c = column(this);
         TextView h = title(this, getString(R.string.chat_model_title, ses.brainName()), 18);
@@ -1534,7 +1548,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         c.addView(sub);
         final boolean auto = Auto.applies(this, ses);
         if (Auto.eligible(this, ses)) { // Auto (issue #32): free agents, one after the other
-            c.addView(autoRow(d), full());
+            c.addView(autoRow(d, retryAfter), full());
             if (auto) c.addView(autoRoutes(), full());
             c.addView(new View(this), new LinearLayout.LayoutParams(1, dp(this, 12)));
         }
@@ -1598,6 +1612,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             r.setOnClickListener(v -> {
                 d[0].dismiss();
                 if (auto || !o[0].equals(ses.model)) hub.setModel(ses, o[0]); // (picked by hand: Auto is off)
+                retryAfterModelIfAsked(retryAfter);
             });
             return r;
             });
@@ -1624,14 +1639,22 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         use.setOnClickListener(v -> {
             d[0].dismiss();
             hub.setModel(ses, et.getText().toString().trim());
+            retryAfterModelIfAsked(retryAfter);
         });
         c.addView(other, full());
         d[0] = bottomSheet(this, c);
         d[0].show();
     }
 
+    /** Sends the failed task once after a model was picked from a model-trouble card. */
+    private void retryAfterModelIfAsked(boolean retryAfter) {
+        if (!retryAfter || ses == null || hub == null || hub.busy(ses)) return;
+        String err = hub.resume(ses);
+        if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+    }
+
     /** The Auto row at the top of the model sheet: picked, it shows its agents to tick. */
-    private View autoRow(final Dialog[] d) {
+    private View autoRow(final Dialog[] d, final boolean retryAfter) {
         boolean on = Auto.applies(this, ses);
         LinearLayout r = row(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -1657,7 +1680,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             hub.setAuto(ses, true);
             d[0].dismiss();
-            chooseModel(); // (again, with its agents to tick)
+            chooseModel(retryAfter); // (again, with its agents to tick)
         });
         return r;
     }
@@ -4854,7 +4877,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     v = ModelTroubleCard.build(this, text, () -> {
                         String err = hub.resume(ses);
                         if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
-                    }, this::chooseModel);
+                    }, () -> chooseModel(true));
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }

@@ -65,6 +65,9 @@
     <string name="maya_task_waiting_banner_body">Open the waiting card to read and answer it. Nothing is sent until you decide.</string>
     <string name="maya_task_waiting_open">Open waiting card</string>
     <string name="maya_task_waiting_open_failed">Could not open the waiting card right now.</string>
+    <string name="maya_waiting_bar_body">Tap to open it. Nothing is sent until you decide.</string>
+    <string name="maya_waiting_bar_many">%1$d are waiting. Tap to open the first one.</string>
+    <string name="maya_waiting_bar_open_failed">Could not open the waiting card right now.</string>
     <string name="maya_task_pause">Pause</string>
     <string name="maya_task_resume">Resume</string>
     <string name="maya_task_stop">Stop</string>
@@ -210,6 +213,8 @@
     <string name="maya_model_keeps_data">May keep your data</string>
     <string name="maya_model_cannot_see_pictures">This model can\'t see pictures, so Maya couldn\'t use it. Pick a model that can see pictures.</string>
     <string name="maya_model_choose_other">Choose another model</string>
+    <string name="maya_model_add_provider">Add a provider</string>
+    <string name="maya_model_free_limit">This free model has reached its limit for now.</string>
     <string name="maya_model_provider_failed">This free model didn\'t answer. Try again, or choose another free model.</string>
     <string name="maya_tool_no_question_needed">No question needed: %1$s</string>
     <string name="maya_model_price">About $%1$s to read and $%2$s to write 1 million tokens (roughly 750,000 words)</string>
