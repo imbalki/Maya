@@ -17,7 +17,6 @@ import static org.junit.Assert.assertTrue;
 public class VoiceAnswersTest {
 
     private static final List<String> CONTACT = Arrays.asList("This time", "Always", "Never");
-    private static final List<String> ALWAYS_CONFIRM = Arrays.asList("Yes, always", "Just this time", "Don't send");
     private static final List<String> QUESTION = Arrays.asList("Done", "I can't");
 
     @Test
@@ -49,35 +48,6 @@ public class VoiceAnswersTest {
     }
 
     @Test
-    public void spokenYesApprovesMessageMailCallThisOnce() {
-        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.MESSAGE, MayaCards.Action.MAIL, MayaCards.Action.CALL)) {
-            assertEquals(a.name(), VoiceAnswers.Result.APPROVE_ONCE, VoiceAnswers.decide(a, null, "yes"));
-            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, CONTACT, "yes"));
-            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, CONTACT, "this time"));
-            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, ALWAYS_CONFIRM, "yes"));
-            assertTrue(a.name(), VoiceAnswers.spokenYesAllowed(a));
-        }
-        assertEquals("This time", VoiceAnswers.thisTimeOption(CONTACT));
-        assertEquals("Just this time", VoiceAnswers.thisTimeOption(ALWAYS_CONFIRM));
-    }
-
-    @Test
-    public void spokenYesOnPayDeletePostCommandUnclearNeedsATap() {
-        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.PAYMENT, null, "yes"));
-        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.PAYMENT, CONTACT, "yes"));
-        assertFalse(VoiceAnswers.spokenYesAllowed(MayaCards.Action.PAYMENT));
-        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.UNSEEN, null, "yes"));
-        assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.UNSEEN, CONTACT, "yes"));
-        assertFalse(VoiceAnswers.spokenYesAllowed(MayaCards.Action.UNSEEN));
-        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.DELETE,
-                MayaCards.Action.PUBLIC_POST, MayaCards.Action.COMMAND, MayaCards.Action.UNCLEAR)) {
-            assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, null, "yes"));
-            assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, CONTACT, "yes"));
-            assertFalse(a.name(), VoiceAnswers.spokenYesAllowed(a));
-        }
-    }
-
-    @Test
     public void spokenNoAlwaysWorks() {
         for (MayaCards.Action a : MayaCards.Action.values()) {
             assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, null, "no"));
@@ -90,7 +60,6 @@ public class VoiceAnswersTest {
         }
         assertEquals("Never", VoiceAnswers.denyOption(CONTACT, "Never!"));
         assertEquals("Never", VoiceAnswers.denyOption(Arrays.asList("This time", "Don't", "Never"), "never"));
-        assertEquals("Don't send", VoiceAnswers.denyOption(ALWAYS_CONFIRM, "no"));
     }
 
     @Test
@@ -100,10 +69,10 @@ public class VoiceAnswersTest {
         assertTrue(VoiceAnswers.onlyOnCard(MayaCards.Action.MESSAGE, false));
         assertFalse(VoiceAnswers.onlyOnCard(MayaCards.Action.MESSAGE, true));
         assertFalse(VoiceAnswers.onlyOnCard(MayaCards.Action.QUESTION, false));
-        String note = NamelessSpotTest.read("src/main/java/app/maya/Triggers.java");
+        String note = TestFiles.read("src/main/java/app/maya/Triggers.java");
         assertTrue(note.contains("quiet ? c.getString(R.string.maya_needs_ok)"));
         assertTrue("no answers", note.contains("!cardId.isEmpty() && !quiet"));
-        String bubble = NamelessSpotTest.read("src/main/java/app/maya/Bubble.java");
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
         int at = bubble.indexOf("boolean answerFromNotice(");
         assertTrue("nor from an old one", bubble.substring(at, at + 400).contains("Triggers.onlyOnCard("));
     }
@@ -136,14 +105,12 @@ public class VoiceAnswersTest {
     @Test
     public void liveVoiceNeverSaysApprovedWhenTheCardRefused() {
         VoiceAnswers.Result r = VoiceAnswers.decide(MayaCards.Action.PAYMENT, null, "yes");
-        assertEquals(VoiceAnswers.Result.NONE, r);
+        assertEquals(VoiceAnswers.Result.TAP_REQUIRED, r);
         assertEquals("Please tap to confirm", VoiceAnswers.TAP_PLEASE);
         assertNotEquals("Approved.", VoiceAnswers.TAP_PLEASE);
         assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.SPOKEN, true));
-        assertFalse(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.TAP, true));
-        List<String> pay = Arrays.asList("Done", "That's not paying");
-        assertEquals("That's not paying", VoiceAnswers.denyOption(pay, "no"));
-        assertEquals(VoiceAnswers.Result.DENY, VoiceAnswers.decide(MayaCards.Action.PAYMENT, pay, "no"));
+        assertTrue(VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, CardAnswer.Origin.TAP, true));
+        assertEquals(VoiceAnswers.Result.DENY, VoiceAnswers.decide(MayaCards.Action.PAYMENT, null, "no"));
     }
 
     @Test
@@ -153,6 +120,31 @@ public class VoiceAnswersTest {
         assertEquals(VoiceAnswers.Heard.NONE, VoiceAnswers.parse("   "));
         assertEquals(VoiceAnswers.Result.NONE, VoiceAnswers.decide(MayaCards.Action.MESSAGE, null, "maybe later"));
         assertNull(VoiceAnswers.thisTimeOption(QUESTION));
+    }
+
+    @Test
+    public void spokenYesApprovesMessageAndCallThisOnce() {
+        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.MESSAGE, MayaCards.Action.CALL)) {
+            assertEquals(a.name(), VoiceAnswers.Result.APPROVE_ONCE, VoiceAnswers.decide(a, null, "yes"));
+            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, CONTACT, "yes"));
+            assertEquals(a.name(), VoiceAnswers.Result.PICK_THIS_TIME, VoiceAnswers.decide(a, CONTACT, "this time"));
+            assertTrue(a.name(), VoiceAnswers.spokenYesAllowed(a));
+        }
+        assertEquals("This time", VoiceAnswers.thisTimeOption(CONTACT));
+    }
+
+    @Test
+    public void payingDeletingAndUnclearStepsNeedATap() {
+        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.PAYMENT, MayaCards.Action.DELETE, MayaCards.Action.COMMAND,
+                MayaCards.Action.UNCLEAR)) {
+            assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, null, "yes"));
+            assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, CONTACT, "yes"));
+            assertFalse(a.name(), VoiceAnswers.spokenYesAllowed(a));
+        }
+        for (CardAnswer.Origin o : CardAnswer.Origin.values()) {
+            assertEquals(o.name(), o == CardAnswer.Origin.TAP, VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, o, true));
+            assertTrue(o.name(), VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, o, false));
+        }
     }
 
     @Test
@@ -170,7 +162,7 @@ public class VoiceAnswersTest {
         assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("is it ok"));
         assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("ok wait"));
         assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("this time last year"));
-        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.MESSAGE, MayaCards.Action.MAIL, MayaCards.Action.CALL)) {
+        for (MayaCards.Action a : Arrays.asList(MayaCards.Action.MESSAGE, MayaCards.Action.CALL)) {
             assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, CONTACT, "not this time"));
             assertEquals(a.name(), VoiceAnswers.Result.NONE, VoiceAnswers.decide(a, CONTACT, "I said yes yesterday"));
             assertEquals(a.name(), VoiceAnswers.Result.NONE, VoiceAnswers.decide(a, CONTACT, "this time last year"));

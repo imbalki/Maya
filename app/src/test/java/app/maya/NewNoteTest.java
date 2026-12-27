@@ -102,7 +102,7 @@ public class NewNoteTest {
 
     @Test
     public void theTextGoesToThatAppAndTheOldWaysStay() throws Exception {
-        String phone = NamelessSpotTest.read("src/main/java/app/maya/PhoneTools.java"), tools = NamelessSpotTest.read("src/main/java/app/maya/Tools.java");
+        String phone = TestFiles.read("src/main/java/app/maya/PhoneTools.java"), tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         String note = phone.substring(phone.indexOf("private String newNote("), phone.indexOf("private String saveToDownloads("));
         assertTrue(note.contains(".setPackage(") && note.contains("NewNote.pick("));
         assertTrue("not in a notification rule's run", phone.substring(phone.indexOf("NOT_IN_RULES ="), phone.indexOf("NOT_IN_RULES =") + 200).contains("\"share\""));

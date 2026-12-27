@@ -33,9 +33,9 @@ public class AutoPauseTest {
 
     @Test
     public void everyPermissionMayaAsksForCounts() throws Exception {
-        String src = NamelessSpotTest.read("src/main/java/app/maya/PhoneToolActivity.java");
+        String src = TestFiles.read("src/main/java/app/maya/PhoneToolActivity.java");
         assertTrue(src.contains("asking = !CLIPBOARD.equals(job) && !PHOTO.equals(job);"));
         assertEquals("told once when it ends, however it ends", 3, src.split("answered\\(\\)", -1).length - 1);
-        assertTrue(NamelessSpotTest.read("src/main/java/app/maya/MayaService.java").contains("AutoPause.onPermission(at, front)"));
+        assertTrue(TestFiles.read("src/main/java/app/maya/MayaService.java").contains("AutoPause.onPermission(at, front)"));
     }
 }

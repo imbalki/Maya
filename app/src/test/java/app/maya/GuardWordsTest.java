@@ -2,12 +2,13 @@ package app.maya;
 
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-/** S1: Hindi and Tamil safety words (native script + Latin transliteration) and money-app name detection. */
+/** The words Guard asks about, in several languages, and which of the three rules (delete, pay, send) each belongs to. */
 public class GuardWordsTest {
     @Test
     public void hindiAndTamilSendWordsMatchRiskyAndSends() {
@@ -53,15 +54,65 @@ public class GuardWordsTest {
         }
     }
 
+    private static void all(Guard.Must kind, String... words) {
+        for (String w : words) {
+            assertNotNull("risky: " + w, Guard.riskyText(w));
+            assertEquals(w, kind, Guard.must(w, false));
+        }
+    }
+
     @Test
-    public void moneyAppNameDetectsSensitiveAppsAndLeavesOrdinaryAppsAlone() {
-        assertTrue(Guard.moneyAppName("com.phonepe.app", "PhonePe"));
-        assertTrue(Guard.moneyAppName("in.org.npci.upiapp", "BHIM"));
-        assertTrue(Guard.moneyAppName("com.google.android.apps.nbu.paisa.user", "Google Pay"));
-        assertTrue(Guard.moneyAppName("com.example.unknown", "My Bank"));
-        assertTrue(Guard.moneyAppName(null, null));
-        assertFalse(Guard.moneyAppName("com.google.android.keep", "Keep Notes"));
-        assertFalse(Guard.moneyAppName("com.whatsapp", "WhatsApp"));
-        assertFalse(Guard.moneyAppName("com.android.settings", "Settings"));
+    public void theThreeRulesInEveryLanguage() {
+        all(Guard.Must.DELETE, "Delete", "Delete all", "Uninstall", "Move to trash", "Supprimer", "L\u00f6schen", "Eliminar",
+                "\u0939\u091f\u093e\u090f\u0902", "\u0ba8\u0bc0\u0b95\u0bcd\u0b95\u0bc1", "delete karo");
+        all(Guard.Must.PAY, "Pay", "Pay now", "Buy now", "Place order", "Place your order", "Send money", "Slide to pay", "Payer", "Kaufen",
+                "\u092d\u0941\u0917\u0924\u093e\u0928 \u0915\u0930\u0947\u0902", "\u0baa\u0ba3\u0bae\u0bcd \u0b9a\u0bc6\u0bb2\u0bc1\u0ba4\u0bcd\u0ba4\u0bc1", "order karo");
+        all(Guard.Must.SEND, "Send", "Envoyer", "Senden", "\u092d\u0947\u091c\u0947\u0902", "\u0b85\u0ba9\u0bc1\u0baa\u0bcd\u0baa\u0bc1", "bhejo");
+        assertEquals("in a money app Send pays", Guard.Must.PAY, Guard.must("Send", true));
+    }
+
+    @Test
+    public void otherRiskyWordsAreBuddysOwn() {
+        for (String w : new String[]{"Confirm", "Submit", "Block", "Report", "Call", "Sign out", "Add to cart"}) {
+            assertNotNull(w, Guard.riskyText(w));
+            assertNull(w, Guard.must(w, false));
+        }
+    }
+
+    @Test
+    public void wordsThatOnlyLookLikeThem() {
+        for (String w : new String[]{"Order history", "Payments made easy", "Sender", "Deleted scenes", "Payday", "Search", "Home"})
+            assertNull(w, Guard.must(w, false));
+        assertNull(Guard.must(null, true));
+    }
+
+    @Test
+    public void aButtonKnownOnlyByItsId() {
+        assertEquals(Guard.Must.PAY, Guard.must("pay-button", false));
+        assertEquals(Guard.Must.DELETE, Guard.must("btn_delete", false));
+        assertEquals(Guard.Must.SEND, Guard.must("send_button", false));
+    }
+
+    @Test
+    public void theAgentsQuestionCoversWhatItNames() {
+        assertEquals(Guard.Must.PAY, Guard.mustIn("Pay 20 for the ticket and delete the draft"));
+        assertEquals(Guard.Must.DELETE, Guard.mustIn("Delete the note Groceries"));
+        assertEquals(Guard.Must.SEND, Guard.mustIn("Send \"hi\" to Anna"));
+        assertNull(Guard.mustIn("Turn on Bluetooth"));
+        assertEquals(MayaCards.Action.PAYMENT, Guard.cardKind(Guard.Must.PAY));
+        assertEquals(MayaCards.Action.DELETE, Guard.cardKind(Guard.Must.DELETE));
+        assertEquals(MayaCards.Action.MESSAGE, Guard.cardKind(Guard.Must.SEND));
+        assertEquals(MayaCards.Action.UNCLEAR, Guard.cardKind(null));
+    }
+
+    @Test
+    public void anOkForOneThingNeverPaysOrDeletes() {
+        Guard.approved("Send \"hi\" to Anna");
+        assertFalse(Guard.takeApproval(Guard.Must.PAY, false, null, true));
+        Guard.approved("Turn on Bluetooth");
+        assertFalse(Guard.takeApproval(Guard.Must.DELETE, false, null, true));
+        Guard.approved("Delete the note Groceries");
+        assertTrue(Guard.takeApproval(Guard.Must.DELETE, false, null, true));
+        assertFalse("used up", Guard.takeApproval(Guard.Must.DELETE, false, null, true));
     }
 }

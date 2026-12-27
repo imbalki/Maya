@@ -61,18 +61,6 @@ public class MayaYouLogicTest {
     }
 
     @Test
-    public void savedChoicesCountPeopleAlwaysOk() {
-        assertNull(MayaYouLogic.alwaysOkPeople(null));
-        assertEquals(Integer.valueOf(0), MayaYouLogic.alwaysOkPeople(new ArrayList<>()));
-        List<SendRules.Store.Rule> rules = Arrays.asList(
-                new SendRules.Store.Rule(SendRules.Channel.CALL, SendRules.Choice.ALWAYS, "#1", "A"),
-                new SendRules.Store.Rule(SendRules.Channel.SMS, SendRules.Choice.ALWAYS, "#1", "A"),
-                new SendRules.Store.Rule(SendRules.Channel.WHATSAPP, SendRules.Choice.ALWAYS, "#2", "B"),
-                new SendRules.Store.Rule(SendRules.Channel.MAIL, SendRules.Choice.NEVER, "#3", "C"));
-        assertEquals(Integer.valueOf(2), MayaYouLogic.alwaysOkPeople(rules));
-    }
-
-    @Test
     public void extrasSummaryChoices() {
         // Corrected (N4 review finding 10): Look is not an on/off feature, so it is never in the summary, and
         // nothing on gives the NONE sentence (the old test repeated the hardcoded lookKnown=TRUE of production).
@@ -645,5 +633,16 @@ public class MayaYouLogicTest {
         assertFalse("There is no Fewer checks", xml.toLowerCase(Locale.ROOT).contains("fewer checks"));
         assertFalse("The name is written Maya, not maya", xml.contains(">maya "));
         assertTrue(xml.contains("Maya"));
+    }
+
+    @Test
+    public void savedChoicesCountPeopleAlwaysOk() {
+        assertNull(MayaYouLogic.alwaysOkPeople(null));
+        assertEquals(Integer.valueOf(0), MayaYouLogic.alwaysOkPeople(new ArrayList<>()));
+        List<SendRules.Store.Rule> rules = Arrays.asList(
+                new SendRules.Store.Rule(SendRules.Channel.SMS, SendRules.Choice.ALWAYS, "=+15550101234", "A"),
+                new SendRules.Store.Rule(SendRules.Channel.SMS, SendRules.Choice.ALWAYS, "=+15550105678", "B"),
+                new SendRules.Store.Rule(SendRules.Channel.CALL, SendRules.Choice.NEVER, "#3", "C"));
+        assertEquals(Integer.valueOf(2), MayaYouLogic.alwaysOkPeople(rules));
     }
 }

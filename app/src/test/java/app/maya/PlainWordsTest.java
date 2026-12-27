@@ -65,6 +65,17 @@ public class PlainWordsTest {
     }
 
     @Test
+    public void webAndUnknownStepsRemainReadable() {
+        PlainWords.Sentence search = PlainWords.step("WebSearch", "WebSearch: sample words", "");
+        assertEquals(PlainWords.Say.WEB_SEARCH, search.say);
+        assertEquals("sample words", search.arg);
+
+        PlainWords.Sentence other = PlainWords.step("future_tool", "Opening com.whatsapp", "");
+        assertEquals(PlainWords.Say.HAPPENED, other.say);
+        assertEquals("Opening WhatsApp", other.arg);
+    }
+
+    @Test
     public void failuresAndCardsUseSafePlainSentences() {
         assertEquals(PlainWords.Say.APP_MISSING,
                 PlainWords.step("open_app", "Opening app", "No installed app matches").say);
@@ -74,23 +85,7 @@ public class PlainWordsTest {
                 PlainWords.step("tap", "Tapping", "BLOCKED by Maya: own screens").say);
         assertEquals(PlainWords.Say.APPROVED,
                 PlainWords.step("confirm", "✓ Approved", "").say);
-        PlainWords.Sentence auto = PlainWords.step("confirm", "No question needed: open Camera", "");
-        assertEquals(PlainWords.Say.NO_QUESTION, auto.say);
-        assertEquals("No question needed", auto.english());
-        assertEquals(PlainWords.Say.NO_QUESTION,
-                PlainWords.step("confirm", "✓ Approved", ApprovalRules.CONFIRM_AUTO).say);
         assertEquals(PlainWords.Say.DENIED,
                 PlainWords.step("confirm", "✗ Denied", "").say);
-    }
-
-    @Test
-    public void webAndUnknownStepsRemainReadable() {
-        PlainWords.Sentence search = PlainWords.step("WebSearch", "WebSearch: sample words", "");
-        assertEquals(PlainWords.Say.WEB_SEARCH, search.say);
-        assertEquals("sample words", search.arg);
-
-        PlainWords.Sentence other = PlainWords.step("future_tool", "Opening com.whatsapp", "");
-        assertEquals(PlainWords.Say.HAPPENED, other.say);
-        assertEquals("Opening WhatsApp", other.arg);
     }
 }

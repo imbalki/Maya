@@ -128,15 +128,6 @@ public class DirectRulesTest {
     }
 
     @Test
-    public void aSavedAlwaysNeverSkipsTheCard() throws Exception {
-        rules.put(SMS, ANNA, SendRules.Choice.ALWAYS);
-        rules.put(SMS, "Anna Example", SendRules.Choice.ALWAYS);
-        phone.says(DirectRules.Pick.THIS_TIME);
-        assertTrue(text("Anna", "hi").startsWith("Sent."));
-        assertEquals(Collections.singletonList("Anna Example/" + ANNA + "/hi"), phone.cards);
-    }
-
-    @Test
     public void severalPeopleAndSeveralNumbersAreForTheUserToPick() throws Exception {
         phone.people.add(person("Anna Example", ANNA2));
         assertEquals(2, find("Anna Example", null).targets.size());
@@ -240,18 +231,6 @@ public class DirectRulesTest {
         assertEquals(DirectRules.no(SMS), text("Anna Example", "hi"));
         assertEquals(DirectRules.again(SMS), text("Anna Example", "hi"));
         assertTrue(phone.out.isEmpty());
-    }
-
-    @Test
-    public void aNoElsewhereWhileTheCardWaitedCounts() throws Exception {
-        phone.meanwhile = () -> memory.no("c", "1", null);
-        phone.says(DirectRules.Pick.THIS_TIME);
-        assertTrue(text("Anna Example", "hi").startsWith("Not sent:"));
-        assertTrue(phone.out.isEmpty());
-        String tools = NamelessSpotTest.read("src/main/java/app/maya/Tools.java"), bubble = NamelessSpotTest.read("src/main/java/app/maya/Bubble.java");
-        assertEquals("every card on the screen that may send", 4, tools.split("MayaCards.unless\\(DirectPhone.unless", -1).length);
-        assertTrue(tools.contains("startsWith(\"APPROVED\")) return DirectPhone.refused(svc, direct);"));
-        assertTrue(bubble.contains("next.unless.getAsBoolean()"));
     }
 
     @Test
@@ -360,7 +339,7 @@ public class DirectRulesTest {
     public void whatChangedAfterTheOkSendsNothing() throws Exception {
         List<Runnable> changes = Arrays.asList(() -> phone.over = true, () -> phone.locked = true, () -> phone.paused = true,
                 () -> phone.has = false, () -> phone.mark = "2", () -> phone.mark = null,
-                () -> rules.put(SMS, ANNA, SendRules.Choice.NEVER), () -> rules.put(SMS, "Anna Example", SendRules.Choice.NEVER));
+                () -> rules.putNever(SMS, ANNA), () -> rules.putNever(SMS, "Anna Example"));
         for (int i = 0; i < changes.size(); i++) {
             fresh();
             phone.meanwhile = changes.get(i);
@@ -377,10 +356,13 @@ public class DirectRulesTest {
         assertFalse(DirectRules.whole(Collections.<String>emptyList(), ""));
         assertFalse(DirectRules.whole(null, "one"));
         assertTrue(DirectRules.went(SMS, DirectRules.Went.ALTERED).startsWith("Not sent:"));
-        assertEquals(DirectRules.Went.OUT, DirectRules.parts(2, 2, 0));
-        assertEquals(DirectRules.Went.FAILED, DirectRules.parts(2, 0, 2));
-        assertEquals("one part went", DirectRules.Went.UNSURE, DirectRules.parts(2, 1, 1));
-        assertEquals("no word yet", DirectRules.Went.UNSURE, DirectRules.parts(2, 0, 1));
+        assertEquals(DirectRules.Went.OUT, DirectRules.parts(2, 2, 0, 0));
+        assertEquals(DirectRules.Went.FAILED, DirectRules.parts(2, 0, 2, 0));
+        assertEquals("one part went", DirectRules.Went.UNSURE, DirectRules.parts(2, 1, 1, 0));
+        assertEquals("no word yet", DirectRules.Went.UNSURE, DirectRules.parts(2, 0, 1, 0));
+        assertEquals(DirectRules.Went.NOT_TAKEN, DirectRules.parts(2, 0, 0, 2));
+        assertEquals(DirectRules.Went.NOT_TAKEN, DirectRules.parts(2, 0, 1, 1));
+        assertEquals("one part went", DirectRules.Went.UNSURE, DirectRules.parts(2, 1, 0, 1));
     }
 
     @Test
@@ -390,20 +372,11 @@ public class DirectRulesTest {
         assertEquals(DirectRules.again(SMS), text("Anna Example", "hello"));
         assertEquals(DirectRules.again(SMS), text(ANNA, "hello"));
         assertEquals("only the first card", 1, phone.cards.size());
-        assertTrue("nothing on the screen either", memory.refusal("c", "1"));
-        assertFalse("another chat", memory.refusal("d", "1"));
+        assertFalse("another chat", memory.refused("d", "1", ANNA));
         memory.said("c", "1", "an answer to some other question");
-        assertTrue(memory.refusal("c", "1"));
+        assertTrue(memory.refused("c", "1", ANNA));
         phone.says(DirectRules.Pick.THIS_TIME);
         assertTrue("someone else may still be asked about", text("Bob Sample", "hi").startsWith("Sent."));
-    }
-
-    @Test
-    public void aNoOnTheScreenCoversEveryone() throws Exception {
-        memory.no("c", "1", null);
-        assertEquals(DirectRules.again(SMS), text("Anna Example", "hi"));
-        phone.words = "call Bob Sample";
-        assertEquals(DirectRules.again(CALL), call("Bob Sample"));
     }
 
     @Test
@@ -432,7 +405,7 @@ public class DirectRulesTest {
         assertTrue(text(ANNA, "hi").contains("said never to text"));
         assertEquals(1, phone.cards.size());
         assertTrue(phone.out.isEmpty());
-        assertNull(rules.get(CALL, "Anna Example"));
+        assertFalse(rules.never(CALL, "Anna Example"));
     }
 
     @Test
@@ -442,8 +415,9 @@ public class DirectRulesTest {
         assertEquals("not read in time", SendRules.NOT_A_CALL, call("Anna Example"));
         phone.words = "don't call Anna Example";
         assertEquals(SendRules.NOT_A_CALL, call("Anna Example"));
-        rules.put(CALL, "Anna Example", SendRules.Choice.ALWAYS);
+        rules.putAlways("Anna Example", ANNA);
         assertEquals(SendRules.NOT_A_CALL, call("Anna Example"));
+        rules.remove(SMS, rules.all().get(0).key);
         assertTrue(phone.out.isEmpty());
         phone.words = "call Bob Sample";
         phone.says(DirectRules.Pick.NO);
@@ -513,20 +487,85 @@ public class DirectRulesTest {
             assertTrue(PhoneTools.NAMES.contains(t));
             assertTrue(McpServer.INSTRUCTIONS.contains(t));
         }
-        String rulesOff = NamelessSpotTest.read("src/main/java/app/maya/PhoneTools.java");
+        String rulesOff = TestFiles.read("src/main/java/app/maya/PhoneTools.java");
         rulesOff = rulesOff.substring(rulesOff.indexOf("NOT_IN_RULES ="), rulesOff.indexOf("private final MayaService"));
         assertTrue("not in a notification rule's run", rulesOff.contains("DirectPhone.TEXT, DirectPhone.CALL"));
-        String tools = NamelessSpotTest.read("src/main/java/app/maya/Tools.java");
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         for (String list : new String[]{"WORKER_NO =", "HELPER_NO ="}) {
             String l = tools.substring(tools.indexOf(list));
             assertTrue(list, l.substring(0, l.indexOf("));")).contains("DirectPhone.TEXT, DirectPhone.CALL"));
         }
-        for (String gate : new String[]{"private String contactCard(SendRules.Channel ch, String who, boolean permissionTried, boolean oneShot)",
-                "boolean byRule, boolean otherRisk) throws InterruptedException {\n        SendRules.Channel direct"}) {
-            int at = tools.replace("\r", "").indexOf(gate);
-            assertTrue(gate, at > 0);
-            assertTrue("asked first", tools.replace("\r", "").substring(at, at + 420).contains("DirectPhone.refused(svc, "));
-        }
-        assertFalse(NamelessSpotTest.read("src/main/java/app/maya/DirectPhone.java").contains("Log."));
+        assertFalse(TestFiles.read("src/main/java/app/maya/DirectPhone.java").contains("Log."));
+    }
+
+    @Test
+    public void alwaysCoversTextsAndCallsToThatContactAndNumber() throws Exception {
+        phone.says(DirectRules.Pick.ALWAYS);
+        assertTrue(text("Anna Example", "hi").startsWith("Sent."));
+        assertTrue(text("Anna Example", "hello").startsWith("Sent."));
+        assertTrue(text(ANNA, "later").startsWith("Sent."));
+        phone.words = "call Anna Example";
+        assertTrue(call("Anna Example").startsWith("The phone was asked"));
+        assertEquals("only the first one was asked about", 1, phone.cards.size());
+        assertEquals(4, phone.out.size());
+        assertEquals(1, new SendRules.Store(new File(dir.getRoot().listFiles()[0], "rules.tsv")).all().size());
+
+        phone.says(DirectRules.Pick.NO);
+        text("Bob Sample", "hi");
+        assertEquals("someone else is asked about", 2, phone.cards.size());
+    }
+
+    @Test
+    public void alwaysAsksAgainForAnotherNumberTheSameTextAndAfterItWasTakenBack() throws Exception {
+        rules.putAlways("Anna Example", ANNA);
+        assertTrue(text("Anna Example", "hi").startsWith("Sent."));
+        phone.says(DirectRules.Pick.NO);
+        text("Anna Example", "hi");
+        assertEquals("the very same text again", 1, phone.cards.size());
+
+        phone.people = new ArrayList<>(Collections.singletonList(person("Anna Example", ANNA2)));
+        phone.says(DirectRules.Pick.NO);
+        text("Anna Example", "new number");
+        assertEquals(2, phone.cards.size());
+
+        phone.people = new ArrayList<>(Collections.singletonList(person("Bob Sample", ANNA)));
+        phone.mark = "2";
+        phone.says(DirectRules.Pick.NO);
+        text("Bob Sample", "the number is someone else's now");
+        assertEquals(3, phone.cards.size());
+
+        phone.people = new ArrayList<>(Collections.singletonList(person("Anna Example", ANNA)));
+        phone.mark = "3";
+        rules.remove(SMS, rules.all().get(0).key);
+        phone.says(DirectRules.Pick.NEVER);
+        text("Anna Example", "taken back");
+        assertEquals(4, phone.cards.size());
+        assertFalse(rules.always("Anna Example", ANNA));
+    }
+
+    @Test
+    public void neverEndsAnEarlierAlways() throws Exception {
+        rules.putAlways("Anna Example", ANNA);
+        text("Anna Example", "hi");
+        phone.says(DirectRules.Pick.NEVER);
+        text("Anna Example", "hi");
+        assertFalse(rules.always("Anna Example", ANNA));
+        assertTrue(rules.never(SMS, ANNA));
+    }
+
+    @Test
+    public void whatTheNetworkDidNotTakeIsSaidAndAskedAgain() throws Exception {
+        rules.putAlways("Anna Example", ANNA);
+        phone.went = DirectRules.Went.NOT_TAKEN;
+        String told = text("Anna Example", "hi");
+        assertTrue(told, told.startsWith("Not sent: the mobile network didn't take it.") && told.contains("Don't send it again by yourself"));
+        phone.went = DirectRules.Went.OUT;
+        phone.says(DirectRules.Pick.THIS_TIME);
+        assertTrue(text("Anna Example", "hi").startsWith("Sent."));
+        assertEquals("even with Always, a second try shows its card", 1, phone.cards.size());
+
+        assertEquals(DirectRules.Went.OUT, DirectRules.listed(2));
+        assertEquals(DirectRules.Went.NOT_TAKEN, DirectRules.listed(5));
+        for (Integer unknown : new Integer[]{null, 1, 3, 4, 6}) assertNull(DirectRules.listed(unknown));
     }
 }
