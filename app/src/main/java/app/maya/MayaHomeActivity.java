@@ -410,6 +410,11 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         input.setHint(target != null ? R.string.maya_home_anything_else
                 : homeStyle == MayaHomeLogic.Style.CHAT ? R.string.maya_home_message_maya : R.string.maya_home_type);
         updateSend();
+        // Maya's access comes on by itself a moment after Android starts Maya (an update, a restart): seen at once
+        if (availability == MayaHomeLogic.Availability.NO_ACCESS && observing && !refreshQueued) {
+            refreshQueued = true;
+            body.postDelayed(refreshLater, 1000);
+        }
 
         List<MayaChats.Message> messages = homeStyle == MayaHomeLogic.Style.CHAT && chatId != null
                 ? MayaChats.transcript(this, chatId) : Collections.emptyList();
