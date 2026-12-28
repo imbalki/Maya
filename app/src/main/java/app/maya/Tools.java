@@ -3098,7 +3098,7 @@ final class Tools {
     }
 
     private static TapPlan.Way way(Aim a, boolean cleared, TapMemory.Verdict before, boolean finger) {
-        if (a.over == TapPlan.Over.MAYBE && a.check && before == TapMemory.Verdict.GO)
+        if ((a.over == TapPlan.Over.MAYBE || a.over == TapPlan.Over.PLAIN) && a.check && before == TapMemory.Verdict.GO)
             return TapPlan.round(a.y, android.content.res.Resources.getSystem().getDisplayMetrics().heightPixels, cleared);
         if (a.hidden || a.keyboard) return a.own == null || before == TapMemory.Verdict.REFUSE ? TapPlan.Way.REFUSE : TapPlan.Way.CLICK;
         return TapPlan.choose(a.over, a.own != null, cleared, before, finger);
@@ -3199,7 +3199,10 @@ final class Tools {
             a.cover = control;
             a.over = inWeb(n) && !Guard.careful(control) ? TapPlan.Over.MAYBE : TapPlan.Over.CONTROL;
             a.check = n.isCheckable() || mine.isCheckable() || control.isCheckable();
-        } else if (a.cover != null) a.over = TapPlan.Over.PLAIN;
+        } else if (a.cover != null) {
+            a.over = TapPlan.Over.PLAIN;
+            a.check = inWeb(n) && (n.isCheckable() || mine.isCheckable()); // (its label, which takes no click itself)
+        }
         return a;
     }
 
