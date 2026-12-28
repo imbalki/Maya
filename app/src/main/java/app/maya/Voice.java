@@ -152,7 +152,7 @@ final class Voice {
         if (CodexLive.on()) return c.getString(R.string.live_mic_busy); // the call has the microphone
         if (!(queue && queues(c) && ClaudeDictation.onlyWriting())) stopListening();
         interrupted = false;
-        stopSpeaking();
+        silenceOutputs();
         final Listener e = endpoint(c, given), l = holdingScreen(e); // (e: what endpoint() watches, for unwatchOnError)
         screenHold(); // On while it listens, off when it's done (see KeepAwake)
         SpeechPause.listen(c); // before the microphone starts, so it hears the user and not the video (#56)
@@ -410,7 +410,7 @@ final class Voice {
         } else {
             stopListening();
         }
-        stopSpeaking();
+        silenceOutputs();
         final Context app = c.getApplicationContext();
         final Object run = new Object();
         tapGate.start(run);
@@ -1019,11 +1019,52 @@ final class Voice {
     // ------------------------------------------------------------- speaking
 
     static void speak(Context c, String text) {
+        speakFor(c, null, text);
+    }
+
+    /** Per-chat order of replies asked to be read: an older reply arriving late is dropped. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
+            chatOrder = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int nextOrder(String chat) {
+        return chatOrder.computeIfAbsent(chat, k -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet();
+    }
+
+    private static boolean latestOrder(String chat, int order) {
+        java.util.concurrent.atomic.AtomicInteger a = chatOrder.get(chat);
+        return a != null && a.get() == order;
+    }
+
+    /** A reply of this chat (chat may be null: a card or question): a newer reply replaces an older one still queued. */
+    static void speakFor(Context c, String chat, String text) {
+        final int stop = Hush.count(); // (before any post: a stop while this waits drops it)
+        final int order = chat == null ? 0 : nextOrder(chat);
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             // (a reply on a chat's worker thread: whether Maya listens is known on the main thread)
             final Context app = c.getApplicationContext();
-            ends.post(() -> speak(app, text));
+            ends.post(() -> {
+                if (Hush.stale(stop)) return;
+                speakForOnMain(app, chat, text, stop, order);
+            });
             return;
+        }
+        speakForOnMain(c, chat, text, stop, order);
+    }
+
+    /** The chat whose reading is playing or queued last. */
+    private static String speakingChat;
+
+    private static void speakForOnMain(Context c, String chat, String text, int stop, int order) {
+        if (Hush.stale(stop)) return;
+        if (chat != null) {
+            if (!latestOrder(chat, order)) return; // (a newer reply of this chat was already asked for)
+            // a newer reply of the same chat: what is still queued from the older one is dropped
+            if (chat.equals(speakingChat) && isSpeaking()) {
+                stopSpeaking(); // (the stop count goes up; the new reply takes the new count)
+                speakForOnMain(c, chat, text, Hush.count(), order);
+                return;
+            }
+            speakingChat = chat;
         }
         if (LiveTalk.on()) { // (Read aloud during live voice: in its turn, never over the microphone)
             LiveTalk.say(text);
@@ -1038,25 +1079,25 @@ final class Voice {
         SpeechPause.begin(c);
         if ("elevenlabs".equals(Prefs.speechEngine(c)) && ElevenLabs.signedIn(c)) {
             final Context app = c.getApplicationContext();
-            final int said = sayGen; // (stopped since: the phone's voice doesn't read it instead)
-            ElevenLabs.speak(app, clean, t -> { // the phone's voice if ElevenLabs' fails (its error shows)
-                if (said != sayGen) return;
+            final int said = stop; // (stopped since: the phone's voice doesn't read it instead)
+            ElevenLabs.speak(app, clean, stop, t -> { // the phone's voice if ElevenLabs' fails (its error shows)
+                if (Hush.stale(said)) return;
                 SpeechPause.begin(app);
-                phoneSpeak(app, t);
+                phoneSpeak(app, t, said);
             });
             return;
         }
         if ("chatgpt".equals(Prefs.speechEngine(c)) && SetupState.planSignedIn(c, "codex")) {
             final Context app = c.getApplicationContext();
-            final int said = sayGen; // (stopped since: the phone's voice doesn't read it instead)
-            CodexSpeech.speak(app, clean, t -> { // the phone's voice if ChatGPT's fails
-                if (said != sayGen) return;
+            final int said = stop; // (stopped since: the phone's voice doesn't read it instead)
+            CodexSpeech.speak(app, clean, stop, t -> { // the phone's voice if ChatGPT's fails
+                if (Hush.stale(said)) return;
                 SpeechPause.begin(app); // what was paused stays so while that voice gets ready
-                phoneSpeak(app, t);
+                phoneSpeak(app, t, said);
             });
             return;
         }
-        phoneSpeak(c, clean);
+        phoneSpeak(c, clean, stop);
     }
 
     /** How a reading goes: it's audible; it has finished or was stopped (ok), or it failed. Main thread, each once. */
@@ -1075,6 +1116,7 @@ final class Voice {
      * (LiveTalk). Main thread.
      */
     static void speakPhone(Context c, String text, Spoken to) {
+        final int stop = Hush.count();
         lastSaid = text;
         String clean = spoken(c, text);
         if (clean.isEmpty()) {
@@ -1083,7 +1125,7 @@ final class Voice {
         }
         spokenTo = to;
         spokenId = spokenLast = null;
-        phoneSpeak(c, clean);
+        phoneSpeak(c, clean, stop);
     }
 
     private static void spokenEnded(boolean ok) {
@@ -1132,7 +1174,7 @@ final class Voice {
 
     /** The phone's voice hangs or failed: let go, so the next reading starts it anew. Main thread. */
     static void dropPhoneVoice() {
-        stopSpeaking();
+        silenceOutputs();
         ttsGen++;
         TextToSpeech old = tts;
         tts = null;
@@ -1160,11 +1202,15 @@ final class Voice {
                 .trim();
     }
 
-    private static void phoneSpeak(Context c, String clean) {
+    private static void phoneSpeak(Context c, String clean, int stop) {
+        if (Hush.stale(stop)) return;
         final Context app = c.getApplicationContext();
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             // a reply arrives on the chat's worker thread: every TextToSpeech call and its callback stay on one thread
-            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> phoneSpeak(app, clean));
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                if (Hush.stale(stop)) return;
+                phoneSpeak(app, clean, stop);
+            });
             return;
         }
         appCtx = app;
@@ -1182,17 +1228,22 @@ final class Voice {
         if (tts == null) {
             boundEngine = wanted;
             pending = clean;
+            pendingStop = stop;
             final boolean pinned = !Prefs.ttsEngine(app).isEmpty();
             final int gen = ++ttsGen;
             tts = wanted == null
                     ? new TextToSpeech(app, status -> initPhoneTts(app, status, pinned, gen))
                     : new TextToSpeech(app, status -> initPhoneTts(app, status, pinned, gen), wanted);
         } else if (ttsReady) {
-            say(clean);
+            say(clean, stop);
         } else {
             pending = clean;
+            pendingStop = stop;
         }
     }
+
+    /** The stop count the pending text was asked under (checked when the engine starts). */
+    private static int pendingStop;
 
     private static android.content.SharedPreferences ttsPrefs(Context c) {
         return c.getApplicationContext().getSharedPreferences("voice_tts", Context.MODE_PRIVATE);
@@ -1394,12 +1445,16 @@ final class Voice {
             tts.setOnUtteranceProgressListener(progress);
             chooseBaseVoice(app); // one voice, set before the first word
             String text = pending;
+            int stop = pendingStop;
             pending = null;
-            if (text != null) say(text);
+            pendingStop = 0;
+            if (text != null && !Hush.stale(stop)) say(text, stop);
             return;
         }
         String text = pending;
+        int textStop = pendingStop;
         pending = null;
+        pendingStop = 0;
         if (!pinned) { // (the phone's own default failed too: nothing more to try)
             ends.post(() -> { // (posted: this can come from within the engine's constructor)
                 if (gen == ttsGen) spokenEnded(false);
@@ -1419,7 +1474,7 @@ final class Voice {
             tts = null;
             ttsReady = false;
             boundEngine = null;
-            if (text != null && said == sayGen) phoneSpeak(app, text);
+            if (text != null && said == sayGen && !Hush.stale(textStop)) phoneSpeak(app, text, textStop);
         });
     }
 
@@ -1532,7 +1587,8 @@ final class Voice {
      * for it (in the user's region: pt-BR, not pt-PT, issue #84). Maya never picks a voice itself: that overrode the
      * user's, which is how Marmalade's own alias/per-app voice was lost.
      */
-    private static void say(String text) {
+    private static void say(String text, int stop) {
+        if (Hush.stale(stop)) return;
         final Context c = appCtx;
         final int gen = sayGen;
         sayPending++;
@@ -1540,10 +1596,10 @@ final class Voice {
             java.util.Locale loc = c == null ? null : detectLanguage(c, text);
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 // (stopped while its language was being found: it doesn't come after all, and Stop counted it out)
-                if (gen != sayGen) return;
+                if (gen != sayGen || Hush.stale(stop)) return;
                 sayPending--;
                 // (listening began while the language was being found, or the engine started: not over the user)
-                if (tts == null || !ttsReady || listening() || liveRun) {
+                if (tts == null || !ttsReady || listening() || liveRun || Hush.stale(stop)) {
                     spokenEnded(false);
                     return;
                 }
@@ -1591,8 +1647,10 @@ final class Voice {
                     spokenId = id;
                     spokenLast = id + (parts.size() - 1);
                 }
+                if (Hush.stale(stop)) return;
                 boolean taken = true;
                 for (int i = 0; i < parts.size() && taken; i++) {
+                    if (Hush.stale(stop)) return;
                     taken = tts.speak(parts.get(i), TextToSpeech.QUEUE_ADD, new Bundle(), id + i) == TextToSpeech.SUCCESS;
                 }
                 if (!taken) spokenEnded(false);
@@ -1658,10 +1716,18 @@ final class Voice {
                 || (tts != null && ttsReady && tts.isSpeaking());
     }
 
+    /** The person acted, or speech is stopped: stop every output and bump the stop counter. */
     static void stopSpeaking() {
+        Hush.stop();
+        silenceOutputs();
+    }
+
+    /** Stops phone, ElevenLabs and ChatGPT speech without counting it as a person's action. */
+    private static void silenceOutputs() {
         sayGen++;
         sayPending = 0; // (the ones still finding their language belong to the stopped reading)
         pending = null;
+        pendingStop = 0;
         CodexSpeech.stop();
         ElevenLabs.stop();
         if (tts != null && ttsReady) tts.stop();

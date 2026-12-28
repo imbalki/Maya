@@ -192,7 +192,11 @@ final class CodexLive {
         status();
     }
 
-    /** Card answered or task stopped: stop the phone voice, ChatGPT voice, or chat read-aloud at once. */
+    /**
+     * The person acted (typed or touched a message box, sent, tapped a card button, stopped, ended,
+     * or started a microphone): stop the phone voice, ElevenLabs, ChatGPT speech, live voice and
+     * everything queued at once. Nothing asked for before this may start afterwards.
+     */
     static void stopSpeech() {
         Voice.stopSpeaking();
         if (ses == null) return;
@@ -204,6 +208,39 @@ final class CodexLive {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** The stop count now (speech asked for under an older count is dropped). */
+    static int stopCount() {
+        return Hush.count();
+    }
+
+    /**
+     * A person's message box (a dialog or screen box whose text only the person writes, after any
+     * initial draft is put in): touching, focusing or typing in it stops speech at once.
+     */
+    static void watchPersonBox(final android.widget.EditText box) {
+        box.setOnFocusChangeListener((v, has) -> {
+            if (has) stopSpeech();
+        });
+        box.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) stopSpeech();
+            return false;
+        });
+        box.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                stopSpeech();
+            }
+        });
     }
 
     /** A chat's screen is in front (main thread): its call goes on; one in another chat ends. */
@@ -384,6 +421,7 @@ final class CodexLive {
      * listening only ever starts from a visible Maya screen. Returns why it can't, or null.
      */
     static String openAndStart(Context c, Sessions.Session s) {
+        stopSpeech(); // starting live voice stops speech at once
         String cannot = cannotStart(c);
         if (cannot != null) return cannot;
         startIn = s.id;
@@ -596,6 +634,7 @@ final class CodexLive {
     /** Only a tap on the live bar or the bubble's resume wakes a paused task and opens listening afresh. */
     static void resumedByTap() {
         if (ses == null || !taskPaused) return;
+        stopSpeech(); // the person tapped: stop speech at once
         MayaService svc = MayaService.get();
         if (svc != null && svc.paused()) svc.resume();
         clearTaskPaused();
@@ -704,7 +743,7 @@ final class CodexLive {
         opensAt = 0;
         phone = !chatGpt(c);
         Voice.stopListening();
-        Voice.stopSpeaking();
+        stopSpeech(); // starting live voice's microphone: stop any speech now
         app = c.getApplicationContext();
         NotifyPrompt.markPending(app);
         SpeechPause.listen(app); // a live voice call listens the whole time: media stays paused until it ends (#56)
@@ -761,6 +800,7 @@ final class CodexLive {
 
     static void end(String why, String reason) {
         if (ses == null) return;
+        stopSpeech(); // ending the call: stop voice and everything queued now
         if (app != null && why != null && why.equals(app.getString(R.string.live_ended_paused))) {
             final Sessions.Session s = ses;
             main.post(() -> {
@@ -782,7 +822,7 @@ final class CodexLive {
         if (s == null) return;
         log("end: " + (reason != null ? reason : (why == null ? "person" : "reason shown")));
         focusLostAt = 0;
-        Voice.stopSpeaking();
+        Voice.stopSpeaking(); // (stopSpeech was called by end(); kept explicit for entry here too)
         if (web != null) {
             try {
                 web.evaluateJavascript("hush()", null);
@@ -1411,6 +1451,7 @@ final class CodexLive {
     /** The live bar was tapped: resumes a paused task (both providers), or interrupts the phone's voice. */
     static void tapped() {
         if (ses == null) return;
+        stopSpeech(); // the person tapped the live bar: stop what is being said now
         if (taskPaused) {
             if (!HandBack.taken()) resumedByTap(); // (control is handed back only with Done, Yes or the words)
             return;

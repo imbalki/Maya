@@ -23,7 +23,16 @@ final class CodexSpeech {
             + "naturally and warmly. Never add, answer, comment, ask, or hand anything off. Say nothing else.";
 
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static final ArrayDeque<String> queue = new ArrayDeque<>();
+    private static final class Line {
+        final String text;
+        final int stop;
+
+        Line(String text, int stop) {
+            this.text = text;
+            this.stop = stop;
+        }
+    }
+    private static final ArrayDeque<Line> queue = new ArrayDeque<>();
     private static WebView web;
     private static Context app;
     private static String threadId;
@@ -31,6 +40,7 @@ final class CodexSpeech {
     private static volatile String sessionThread; // the thread with a live call
     private static boolean connected, reading, playing;
     private static String current;
+    private static int currentStop;
     private static long lastSound, sentAt;
     /** Fallback for what couldn't be spoken (the phone's voice). */
     interface Fallback {
@@ -51,9 +61,15 @@ final class CodexSpeech {
     }
 
     static void speak(Context c, String text, Fallback f) {
+        speak(c, text, Hush.count(), f);
+    }
+
+    /** stop: the stop count taken where speech was first asked for; a stop meanwhile drops this reading. */
+    static void speak(Context c, String text, int stop, Fallback f) {
+        if (Hush.stale(stop)) return;
         app = c.getApplicationContext();
         fallback = f;
-        queue.add(text);
+        queue.add(new Line(text, stop));
         if (web == null) open();
         else if (connected) next();
     }
@@ -137,18 +153,25 @@ final class CodexSpeech {
 
     /** Give the voice the next text (one at a time: it reads, then the next). */
     private static void next() {
+        while (!queue.isEmpty() && Hush.stale(queue.peek().stop)) queue.poll();
         if (reading || queue.isEmpty() || !connected) return;
-        current = queue.poll();
+        Line line = queue.poll();
+        if (Hush.stale(line.stop)) return;
+        current = line.text;
+        currentStop = line.stop;
         reading = true;
         sentAt = System.currentTimeMillis();
         final String t = sessionThread, text = current;
+        final int stop = currentStop;
         new Thread(() -> {
             try {
                 JSONObject r = CodexDictation.request("thread/realtime/appendText", new JSONObject()
                         .put("threadId", t).put("role", "user")
                         .put("text", "Read this aloud exactly, word for word, nothing else:\n\n" + text), 15_000);
                 if (r.has("error")) throw new Exception(r.getJSONObject("error").optString("message"));
+                if (Hush.stale(stop)) return; // (stopped while ChatGPT was being handed the text)
             } catch (Exception e) {
+                if (Hush.stale(stop)) return;
                 main.post(CodexSpeech::fail);
             }
         }, "codex-speech-text").start();
@@ -180,6 +203,10 @@ final class CodexSpeech {
         @Override
         public void run() {
             if (web == null) return;
+            if (current != null && Hush.stale(currentStop)) {
+                stop(); // (stopped while ChatGPT was getting ready: never let it begin)
+                return;
+            }
             long now = System.currentTimeMillis();
             if (reading && current == null && !playing && now - lastSound > 700) {
                 reading = false;
@@ -209,11 +236,13 @@ final class CodexSpeech {
     private static void fail() {
         if (web == null) return;
         StringBuilder rest = new StringBuilder();
-        if (current != null && lastSound < sentAt) rest.append(current);
-        for (String t : queue) rest.append(rest.length() > 0 ? "\n" : "").append(t);
+        boolean stale = current != null && Hush.stale(currentStop);
+        if (current != null && !stale && lastSound < sentAt) rest.append(current);
+        for (Line line : queue)
+            if (!Hush.stale(line.stop)) rest.append(rest.length() > 0 ? "\n" : "").append(line.text);
         queue.clear();
         close();
-        if (rest.length() > 0 && fallback != null) fallback.say(rest.toString());
+        if (!stale && rest.length() > 0 && fallback != null) fallback.say(rest.toString());
     }
 
     private static void close() {
@@ -222,6 +251,7 @@ final class CodexSpeech {
         sentAt = 0;
         reading = false;
         current = null;
+        currentStop = 0;
         if (web != null) {
             web.destroy();
             web = null;

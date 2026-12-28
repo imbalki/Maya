@@ -309,11 +309,13 @@ final class ElevenLabs {
         final String text;
         final CodexSpeech.Fallback fallback;
         final int gen;
+        final int stop;
 
-        Reading(String text, CodexSpeech.Fallback fallback, int gen) {
+        Reading(String text, CodexSpeech.Fallback fallback, int gen, int stop) {
             this.text = text;
             this.fallback = fallback;
             this.gen = gen;
+            this.stop = stop;
         }
     }
 
@@ -329,8 +331,14 @@ final class ElevenLabs {
 
     /** Read aloud in the chosen voice; what can't be (an error) goes to the fallback, with ElevenLabs' error shown. */
     static synchronized void speak(Context c, String text, CodexSpeech.Fallback fallback) {
+        speak(c, text, Hush.count(), fallback);
+    }
+
+    /** stop: the stop count taken where speech was first asked for; a stop meanwhile drops this reading. */
+    static synchronized void speak(Context c, String text, int stop, CodexSpeech.Fallback fallback) {
+        if (Hush.stale(stop)) return;
         final Context app = c.getApplicationContext();
-        queue.add(new Reading(text, fallback, generation));
+        queue.add(new Reading(text, fallback, generation, stop));
         if (worker != null) return; // (it reads this too: it ends only under this lock, with nothing left)
         worker = new Thread(() -> {
             while (true) {
@@ -345,8 +353,8 @@ final class ElevenLabs {
                     continue;
                 }
                 final String t = r.text;
-                final int gen = r.gen;
-                if (gen != generation) continue; // (asked before a Stop)
+                final int gen = r.gen, asked = r.stop;
+                if (gen != generation || Hush.stale(asked)) continue; // (asked before a Stop)
                 busy = true;
                 try {
                     String voice = Prefs.elevenVoiceId(app);
@@ -356,19 +364,21 @@ final class ElevenLabs {
                         voice = vs.get(0)[0];
                         Prefs.setElevenVoice(app, vs.get(0)[0], vs.get(0)[1]);
                     }
+                    if (gen != generation || Hush.stale(asked)) continue;
                     byte[] mp3 = request(app, "POST", "/v1/text-to-speech/" + Uri.encode(voice) + "?output_format=mp3_44100_128",
                             new JSONObject().put("text", t).put("model_id", MODEL));
-                    if (gen != generation) continue; // stopped meanwhile
+                    if (gen != generation || Hush.stale(asked)) continue; // stopped meanwhile
                     File f = new File(app.getCacheDir(), "elevenlabs.mp3");
                     try (FileOutputStream o = new FileOutputStream(f)) {
                         o.write(mp3);
                     }
-                    play(f, gen);
+                    if (gen != generation || Hush.stale(asked)) continue;
+                    play(f, gen, asked);
                 } catch (Exception e) {
                     final String why = e.getMessage(), said = t;
-                    if (gen != generation) continue;
+                    if (gen != generation || Hush.stale(asked)) continue;
                     main.post(() -> {
-                        if (gen != generation) return; // (stopped while this waited its turn: not read after all)
+                        if (gen != generation || Hush.stale(asked)) return; // (stopped while this waited its turn: not read after all)
                         android.widget.Toast.makeText(app, app.getString(R.string.voice_elevenlabs_failed, why),
                                 android.widget.Toast.LENGTH_LONG).show();
                         if (r.fallback != null) r.fallback.say(said);
@@ -382,11 +392,15 @@ final class ElevenLabs {
     }
 
     /** Plays it and waits until it has been heard (or stopped). */
-    private static void play(File f, int gen) throws Exception {
+    private static void play(File f, int gen, int stop) throws Exception {
         final Object done = new Object();
         final boolean[] over = {false};
         main.post(() -> {
             try {
+                if (gen != generation || Hush.stale(stop)) {
+                    finish(null, done, over);
+                    return;
+                }
                 MediaPlayer mp = new MediaPlayer();
                 mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
@@ -397,7 +411,7 @@ final class ElevenLabs {
                     return true;
                 });
                 mp.prepare();
-                if (gen != generation) {
+                if (gen != generation || Hush.stale(stop)) {
                     finish(mp, done, over);
                     return;
                 }
@@ -411,12 +425,12 @@ final class ElevenLabs {
             }
         });
         synchronized (done) {
-            while (!over[0] && gen == generation) done.wait(500);
+            while (!over[0] && gen == generation && !Hush.stale(stop)) done.wait(500);
         }
     }
 
     private static void finish(MediaPlayer m, Object done, boolean[] over) {
-        try {
+        if (m != null) try {
             m.release();
         } catch (Exception ignored) {
         }
