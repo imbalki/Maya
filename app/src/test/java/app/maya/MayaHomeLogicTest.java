@@ -258,6 +258,54 @@ public class MayaHomeLogicTest {
     }
 
     @Test
+    public void allChatsEntryExistsOnActivityTabAndHomeMenu() throws Exception {
+        Document doc = parseXml("src/main/res/values/strings_maya_screens.xml");
+        Map<String, String> strings = new HashMap<>();
+        NodeList nodes = doc.getElementsByTagName("string");
+        for (int i = 0; i < nodes.getLength(); i++) {
+            Element el = (Element) nodes.item(i);
+            strings.put(el.getAttribute("name"), el.getTextContent());
+        }
+        assertEquals("All chats", strings.get("maya_home_all_chats"));
+        assertEquals("Open, search or delete old chats", strings.get("maya_all_chats_sub"));
+
+        String activity = new String(Files.readAllBytes(
+                repoFile("src/main/java/app/maya/MayaActivityActivity.java").toPath()), StandardCharsets.UTF_8);
+        assertTrue(activity.contains("R.string.maya_home_all_chats"));
+        assertTrue(activity.contains("R.string.maya_all_chats_sub"));
+        assertTrue(activity.contains("MayaChatListActivity.class"));
+        int footerStart = activity.indexOf("private View buildLiveSessionsFooter()");
+        int allCard = activity.indexOf("private View buildAllChatsCard()", footerStart);
+        assertTrue(footerStart >= 0 && allCard > footerStart);
+        String footer = activity.substring(footerStart, allCard);
+        int footerChats = footer.indexOf("buildAllChatsCard()");
+        int footerLive = footer.indexOf("buildLiveSessionsCard()");
+        assertTrue("All chats sits above Live sessions in the Activity footer",
+                footerChats >= 0 && footerLive > footerChats);
+        int emptyStart = activity.indexOf("private View buildEmptyView()");
+        int emptyEnd = activity.indexOf("private View buildLiveSessionsFooter()", emptyStart);
+        assertTrue(emptyStart >= 0 && emptyEnd > emptyStart);
+        String empty = activity.substring(emptyStart, emptyEnd);
+        int emptyChats = empty.indexOf("buildAllChatsCard()");
+        int emptyLive = empty.indexOf("buildLiveSessionsCard()");
+        assertTrue("All chats sits above Live sessions when Activity is empty",
+                emptyChats >= 0 && emptyLive > emptyChats);
+
+        String home = new String(Files.readAllBytes(
+                repoFile("src/main/java/app/maya/MayaHomeActivity.java").toPath()), StandardCharsets.UTF_8);
+        int stylesStart = home.indexOf("private void showStyles()");
+        int stylesEnd = home.indexOf("private void showAdd()", stylesStart);
+        assertTrue(stylesStart >= 0 && stylesEnd > stylesStart);
+        String styles = home.substring(stylesStart, stylesEnd);
+        int lastStyleRow = styles.indexOf("content.addView(row);");
+        int menuChats = styles.indexOf("MayaChatListActivity.class");
+        assertTrue("All chats row follows the three styles in the Home menu",
+                lastStyleRow >= 0 && menuChats > lastStyleRow);
+        assertTrue(styles.contains("R.string.maya_home_all_chats"));
+        assertTrue(styles.contains("R.string.maya_all_chats_sub"));
+    }
+
+    @Test
     public void launcherAndOldLinksLandOnMayaHome() throws Exception {
         Document doc = parseXml("src/main/AndroidManifest.xml");
         Element mainAlias = null;

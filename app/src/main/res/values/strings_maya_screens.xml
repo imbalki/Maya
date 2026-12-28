@@ -320,6 +320,7 @@
     <string name="maya_home_attachments">With attachment</string>
     <string name="maya_home_open_chat">Open chat</string>
     <string name="maya_home_all_chats">All chats</string>
+    <string name="maya_all_chats_sub">Open, search or delete old chats</string>
     <string name="maya_home_need">What do you need?</string>
     <string name="maya_home_message">Message</string>
     <string name="maya_home_call">Call</string>

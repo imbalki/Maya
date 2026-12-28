@@ -205,19 +205,33 @@ public class MayaActivityActivity extends Activity {
                 "mic", v -> openHome());
         empty.addView(ask, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams chatsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chatsLp.topMargin = MayaLook.dp(this, 16);
+        empty.addView(buildAllChatsCard(), chatsLp);
         LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        liveLp.topMargin = MayaLook.dp(this, 16);
+        liveLp.topMargin = MayaLook.dp(this, 10);
         empty.addView(buildLiveSessionsCard(), liveLp);
         return empty;
     }
 
     private View buildLiveSessionsFooter() {
-        LinearLayout wrap = MayaLook.column(this, 0);
+        LinearLayout wrap = MayaLook.column(this, 10);
         wrap.setPadding(0, MayaLook.dp(this, 12), 0, MayaLook.dp(this, 8));
+        wrap.addView(buildAllChatsCard(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         wrap.addView(buildLiveSessionsCard(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return wrap;
+    }
+
+    private View buildAllChatsCard() {
+        View row = MayaLook.listRow(this, style, "chat", style.p.blueBg, style.p.blue,
+                getString(R.string.maya_home_all_chats),
+                getString(R.string.maya_all_chats_sub), true,
+                v -> startActivity(new Intent(this, MayaChatListActivity.class)));
+        return MayaLook.listCard(this, style, row);
     }
 
     private View buildLiveSessionsCard() {

@@ -644,6 +644,12 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             MayaLook.applyRadioChoice(row, style == homeStyle, i, 0);
             content.addView(row);
         }
+        content.addView(MayaLook.divider(this, look));
+        content.addView(MayaLook.listRow(this, look, "chat", getString(R.string.maya_home_all_chats),
+                getString(R.string.maya_all_chats_sub), true, v -> {
+                    dialog.dismiss();
+                    open(MayaChatListActivity.class);
+                }));
         showSheet(dialog, content);
     }
 
