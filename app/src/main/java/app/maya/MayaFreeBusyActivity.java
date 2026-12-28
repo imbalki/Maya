@@ -10,10 +10,19 @@ import android.widget.TextView;
 
 /** Maya's free-busy screen (N7 FreeBusy): what happens when nothing free is left, with the same choices as the chat card. */
 public class MayaFreeBusyActivity extends Activity {
+    private int scrollY = 0;
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) scrollY = state.getInt("scroll_y", 0);
         render();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("scroll_y", MayaYouUi.scrollY(this));
     }
 
     private void render() {
@@ -48,6 +57,8 @@ public class MayaFreeBusyActivity extends Activity {
                 MayaLook.quietButton(this, s, getString(R.string.maya_free_busy_pick_free), v ->
                         startActivity(new Intent(this, MayaModelsActivity.class)
                                 .putExtra(MayaModelsActivity.EXTRA_FILTER, MayaModelLogic.Filter.FREE.key))));
-        setContentView(MayaLook.screen(this, s, content, actions));
+        View root = MayaLook.screen(this, s, content, actions);
+        setContentView(root);
+        MayaYouUi.restoreScroll(root, scrollY);
     }
 }
