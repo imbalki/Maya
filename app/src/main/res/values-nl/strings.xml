@@ -323,9 +323,9 @@
 
     <!-- Chat screen: app bar -->
     <string name="chat_back">Terug</string>
-    <string name="chat_read_aloud">Antwoorden voorlezen</string>
-    <string name="chat_read_aloud_on">Antwoorden worden voorgelezen</string>
-    <string name="chat_read_aloud_off">Antwoorden worden niet voorgelezen</string>
+    <string name="chat_read_aloud">Getypte antwoorden voorlezen</string>
+    <string name="chat_read_aloud_on">Getypte antwoorden worden voorgelezen</string>
+    <string name="chat_read_aloud_off">Getypte antwoorden blijven stil</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <string name="chat_linux_tools">Linux-tools</string>
@@ -1086,8 +1086,8 @@
     <string name="setup_panel_compact">Compact</string>
     <string name="setup_panel_size_info">Volledig loopt van rand tot rand. Compact is kleiner en blijft uit de buurt van de schermranden, zodat veeggebaren vanaf de zijkant blijven werken.</string>
     <string name="setup_tap_to_talk_info">Eén tik opent de microfoon: zeg wat je wilt en het wordt verzonden zodra je pauzeert. Houd de bubbel ingedrukt voor de chat en meer.</string>
-    <string name="setup_read_aloud">Antwoorden voorlezen</string>
-    <string name="setup_read_aloud_info">Maya leest de antwoorden van de agents voor, met de stem die je kiest onder Spraak.</string>
+    <string name="setup_read_aloud">Getypte antwoorden voorlezen</string>
+    <string name="setup_read_aloud_info">Uit: Maya spreekt alleen als je tegen haar hebt gesproken. Aan: ze leest ook antwoorden op getypte berichten voor.</string>
     <string name="setup_pause_media">Media pauzeren tijdens het voorlezen</string>
     <string name="setup_pause_media_info">Muziek of een video die speelt, wordt gepauzeerd terwijl Maya een antwoord voorleest en gaat daarna verder. Maya hervat alleen wat het zelf heeft gepauzeerd, en niet als je het afspelen intussen hebt gewijzigd. Vereist ‘Antwoorden voorlezen’ en toegang tot meldingen.</string>
     <string name="setup_pause_listening">Media pauzeren tijdens luisteren</string>

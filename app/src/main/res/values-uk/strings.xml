@@ -446,9 +446,9 @@
          button on the approval card that leaves the text box. Keep short. -->
     <string name="chat_back">Назад</string>
     <!-- Read by TalkBack for the speaker button at the top of the chat (turns reading replies aloud on or off). -->
-    <string name="chat_read_aloud">Читати відповіді вголос</string>
-    <string name="chat_read_aloud_on">Відповіді читатимуться вголос</string>
-    <string name="chat_read_aloud_off">Відповіді не читатимуться вголос</string>
+    <string name="chat_read_aloud">Читати вголос набрані відповіді</string>
+    <string name="chat_read_aloud_on">Набрані відповіді читатимуться вголос</string>
+    <string name="chat_read_aloud_off">Набрані відповіді лишаються без голосу</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <!-- A chat's own switch that lets its agent work in Maya's Linux: run commands, install packages, edit files,
@@ -1427,9 +1427,8 @@
     <string name="setup_panel_size_info">«Повний» — від краю до краю. «Компактний» — панель менша й не заходить на краї екрана, тож бічні жести й далі працюють.</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">Одне натискання вмикає мікрофон: скажіть, що потрібно, і повідомлення надішлеться, коли ви зробите паузу. Утримуйте бульбашку, щоб відкрити чат та інші дії.</string>
-    <string name="setup_read_aloud">Читати відповіді вголос</string>
-    <!-- "Voice" = the Settings section of that name (setup_voice). -->
-    <string name="setup_read_aloud_info">Maya читає відповіді агентів вголос — тим голосом, який ви вибрали в розділі «Голос».</string>
+    <string name="setup_read_aloud">Читати вголос набрані відповіді</string>
+    <string name="setup_read_aloud_info">Вимк.: Maya говорить лише коли ви говорили з нею. Увімк.: вона також читає відповіді на набрані повідомлення.</string>
     <string name="setup_pause_media">Ставити медіа на паузу під час читання вголос</string>
     <string name="setup_pause_media_info">Музика або відео ставляться на паузу, поки Maya читає відповідь, і потім продовжуються. Maya відновлює лише те, що призупинив сам, і не робить цього, якщо ви тим часом змінили відтворення. Потрібні налаштування «Читати відповіді вголос» і доступ до сповіщень.</string>
     <string name="setup_pause_listening">Пауза медіа під час прослуховування</string>

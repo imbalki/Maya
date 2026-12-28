@@ -278,9 +278,9 @@
 
     <!-- ===== Full-screen chat, agent progress lines, transcripts, shared UI, voice (ChatActivity, ChatHub, Ui, MayaService, Voice) ===== -->
     <string name="chat_back">पछाडि</string>
-    <string name="chat_read_aloud">जवाफहरू ठूलो स्वरमा पढ्नुहोस्</string>
-    <string name="chat_read_aloud_on">जवाफहरू ठूलो स्वरमा पढिनेछन्</string>
-    <string name="chat_read_aloud_off">जवाफहरू ठूलो स्वरमा पढिने छैनन्</string>
+    <string name="chat_read_aloud">टाइप गरिएका जवाफ ठूलो स्वरमा पढ्नुहोस्</string>
+    <string name="chat_read_aloud_on">टाइप गरिएका जवाफ ठूलो स्वरमा पढिनेछन्</string>
+    <string name="chat_read_aloud_off">टाइप गरिएका जवाफ चुप रहन्छन्</string>
     <string name="chat_linux_tools">Linux टूलहरू</string>
     <string name="chat_linux_tools_info">Maya को Linux मा कमान्ड, फाइल र एप बिल्ड</string>
     <string name="chat_linux_tools_title">Linux टूलहरू अन गर्ने?</string>
@@ -996,8 +996,8 @@
     <string name="setup_panel_compact">सानो</string>
     <string name="setup_panel_size_info">पूरा किनारादेखि किनारासम्म जान्छ। सानो चाहिँ सानो हुन्छ र स्क्रिनका किनाराबाट टाढा रहन्छ, त्यसैले साइड जेस्चरहरू चलिरहन्छन्।</string>
     <string name="setup_tap_to_talk_info">एक ट्यापले माइक खोल्छ: के चाहिन्छ भन्नुहोस् र रोकिँदा पठाइन्छ। च्याट र थपका लागि बबल थिचिराख्नुहोस्।</string>
-    <string name="setup_read_aloud">जवाफहरू ठूलो स्वरमा पढ्नुहोस्</string>
-    <string name="setup_read_aloud_info">Maya ले एजेन्टहरूका जवाफ, तपाईंले आवाज मा छानेको आवाजमा ठूलो स्वरमा पढ्छ।</string>
+    <string name="setup_read_aloud">टाइप गरिएका जवाफ ठूलो स्वरमा पढ्नुहोस्</string>
+    <string name="setup_read_aloud_info">अफ: तपाईंले बोलेर भनेको बेला मात्र Maya बोल्छ। अन: टाइप गरिएका सन्देशका जवाफ पनि पढ्छ।</string>
     <string name="setup_pause_media">पढ्दा मिडिया रोक्नुहोस्</string>
     <string name="setup_pause_media_info">Maya ले जवाफ पढ्दा बजिरहेको सङ्गीत वा भिडियो रोकिन्छ, र पछि फेरि बज्छ। Maya ले आफूले रोकेको मात्र फेरि बजाउँछ, र बीचमा तपाईंले प्लेब्याक बदल्नुभयो भने बजाउँदैन। “जवाफहरू ठूलो स्वरमा पढ्नुहोस्” र सूचना पहुँच चाहिन्छ।</string>
     <string name="setup_pause_listening">सुन्दा मिडिया रोक्नुहोस्</string>

@@ -320,9 +320,9 @@
 
     <!-- Chat screen: app bar -->
     <string name="chat_back">वापस जाएं</string>
-    <string name="chat_read_aloud">जवाब पढ़कर सुनाएं</string>
-    <string name="chat_read_aloud_on">जवाब पढ़कर सुनाए जाएंगे</string>
-    <string name="chat_read_aloud_off">जवाब पढ़कर नहीं सुनाए जाएंगे</string>
+    <string name="chat_read_aloud">टाइप किए जवाब पढ़कर सुनाएं</string>
+    <string name="chat_read_aloud_on">टाइप किए जवाब पढ़कर सुनाए जाएंगे</string>
+    <string name="chat_read_aloud_off">टाइप किए जवाब चुप रहते हैं</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <string name="chat_linux_tools">Linux टूल</string>
@@ -1081,8 +1081,8 @@
     <string name="setup_panel_compact">कॉम्पैक्ट</string>
     <string name="setup_panel_size_info">“पूरा” किनारे से किनारे तक फैला रहता है. “कॉम्पैक्ट” छोटा है और स्क्रीन के किनारों से दूर रहता है, ताकि साइड जेस्चर काम करते रहें.</string>
     <string name="setup_tap_to_talk_info">एक टैप से माइक खुल जाता है: जो चाहिए वह बोलें, आपके रुकने पर इसे भेज दिया जाएगा. चैट और दूसरे विकल्पों के लिए बबल को दबाकर रखें.</string>
-    <string name="setup_read_aloud">जवाब पढ़कर सुनाएं</string>
-    <string name="setup_read_aloud_info">Maya एजेंटों के जवाब उस आवाज़ में पढ़कर सुनाता है, जो आप “आवाज़” में चुनते हैं.</string>
+    <string name="setup_read_aloud">टाइप किए जवाब पढ़कर सुनाएं</string>
+    <string name="setup_read_aloud_info">बंद: Maya तभी बोलता है जब आपने उससे बात की हो. चालू: टाइप किए संदेशों के जवाब भी पढ़कर सुनाता है.</string>
     <string name="setup_pause_media">पढ़कर सुनाते समय मीडिया रोकें</string>
     <string name="setup_pause_media_info">Maya जब जवाब पढ़कर सुनाता है, तब चल रहा संगीत या वीडियो रुक जाता है और बाद में फिर चलने लगता है. Maya सिर्फ़ वही दोबारा चलाता है जो उसने रोका था, और अगर आपने इस बीच प्लेबैक बदला हो तो नहीं. इसके लिए “जवाब पढ़कर सुनाएं” और सूचनाओं का ऐक्सेस चालू होना चाहिए.</string>
     <string name="setup_pause_listening">सुनते समय मीडिया रोकें</string>

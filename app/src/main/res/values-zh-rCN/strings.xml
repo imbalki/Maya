@@ -437,9 +437,9 @@
          button on the approval card that leaves the text box. Keep short. -->
     <string name="chat_back">返回</string>
     <!-- Read by TalkBack for the speaker button at the top of the chat (turns reading replies aloud on or off). -->
-    <string name="chat_read_aloud">朗读回复</string>
-    <string name="chat_read_aloud_on">将朗读回复</string>
-    <string name="chat_read_aloud_off">不再朗读回复</string>
+    <string name="chat_read_aloud">朗读输入的回复</string>
+    <string name="chat_read_aloud_on">将朗读输入的回复</string>
+    <string name="chat_read_aloud_off">输入的回复保持静音</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <!-- A chat's own switch that lets its agent work in Maya's Linux: run commands, install packages, edit files,
@@ -1397,9 +1397,8 @@
     <string name="setup_panel_size_info">“全屏”会铺满整个屏幕。“紧凑”更小，并会避开屏幕边缘，因此侧边手势仍可正常使用。</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">点按一下即可打开麦克风：说出你的需求，停顿时就会发送。长按气泡可打开对话及更多操作。</string>
-    <string name="setup_read_aloud">朗读回复</string>
-    <!-- "Voice" = the Settings section of that name (setup_voice). -->
-    <string name="setup_read_aloud_info">Maya 会用你在“语音”中选择的声音朗读智能体的回复。</string>
+    <string name="setup_read_aloud">朗读输入的回复</string>
+    <string name="setup_read_aloud_info">关闭：只有你开口说话时 Maya 才会开口。开启：也会朗读对输入消息的回复。</string>
     <string name="setup_pause_media">朗读时暂停媒体</string>
     <string name="setup_pause_media_info">Maya 朗读回复时，会暂停正在播放的音乐或视频，读完后继续播放。Maya 只会恢复它自己暂停的内容；如果你在此期间更改了播放，则不会恢复。需要开启“朗读回复”和通知使用权。</string>
     <string name="setup_pause_listening">聆听时暂停媒体</string>

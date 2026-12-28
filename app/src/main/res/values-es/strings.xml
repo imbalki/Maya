@@ -439,9 +439,9 @@
          button on the approval card that leaves the text box. Keep short. -->
     <string name="chat_back">Atrás</string>
     <!-- Read by TalkBack for the speaker button at the top of the chat (turns reading replies aloud on or off). -->
-    <string name="chat_read_aloud">Leer respuestas en voz alta</string>
-    <string name="chat_read_aloud_on">Las respuestas se leerán en voz alta</string>
-    <string name="chat_read_aloud_off">Las respuestas no se leerán en voz alta</string>
+    <string name="chat_read_aloud">Leer en voz alta las respuestas escritas</string>
+    <string name="chat_read_aloud_on">Las respuestas escritas se leerán en voz alta</string>
+    <string name="chat_read_aloud_off">Las respuestas escritas se quedan en silencio</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <!-- A chat's own switch that lets its agent work in Maya's Linux: run commands, install packages, edit files,
@@ -1396,8 +1396,8 @@
     <string name="setup_panel_compact">Compacto</string>
     <string name="setup_panel_size_info">Grande ocupa la pantalla de borde a borde. Compacto es más pequeño y deja libres los bordes de la pantalla, para que los gestos laterales sigan funcionando.</string>
     <string name="setup_tap_to_talk_info">Un toque abre el micrófono: di lo que quieras y se enviará cuando hagas una pausa. Mantén presionada la burbuja para ver el chat y más.</string>
-    <string name="setup_read_aloud">Leer respuestas en voz alta</string>
-    <string name="setup_read_aloud_info">Maya lee en voz alta las respuestas de los agentes, con la voz que elijas en la sección Voz.</string>
+    <string name="setup_read_aloud">Leer en voz alta las respuestas escritas</string>
+    <string name="setup_read_aloud_info">Apagado: Maya habla solo cuando le has hablado. Encendido: también lee las respuestas a mensajes escritos.</string>
     <string name="setup_pause_media">Pausar el contenido multimedia al leer en voz alta</string>
     <string name="setup_pause_media_info">La música o el vídeo que se esté reproduciendo se pausa mientras Maya lee una respuesta y continúa después. Maya solo reanuda lo que él pausó, y no si cambiaste la reproducción mientras tanto. Requiere «Leer respuestas en voz alta» y el acceso a las notificaciones.</string>
     <string name="setup_pause_listening">Pausar contenido mientras escucha</string>

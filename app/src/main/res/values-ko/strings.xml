@@ -319,9 +319,9 @@
 
     <!-- Chat screen: app bar -->
     <string name="chat_back">뒤로</string>
-    <string name="chat_read_aloud">답변 읽어 주기</string>
-    <string name="chat_read_aloud_on">답변을 읽어 줄게요</string>
-    <string name="chat_read_aloud_off">답변을 읽어 주지 않아요</string>
+    <string name="chat_read_aloud">입력한 답변 읽어 주기</string>
+    <string name="chat_read_aloud_on">입력한 답변을 읽어 줄게요</string>
+    <string name="chat_read_aloud_off">입력한 답변은 소리 내지 않아요</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <string name="chat_linux_tools">Linux 도구</string>
@@ -1075,8 +1075,8 @@
     <string name="setup_panel_compact">작게</string>
     <string name="setup_panel_size_info">‘전체 화면’은 화면 끝까지 꽉 채워요. ‘작게’는 더 작고 화면 가장자리를 비워 두어서 측면 제스처를 그대로 쓸 수 있어요.</string>
     <string name="setup_tap_to_talk_info">한 번 탭하면 마이크가 켜져요. 원하는 걸 말하고 잠시 멈추면 전송돼요. 채팅 등은 버블을 길게 누르세요.</string>
-    <string name="setup_read_aloud">답변 읽어 주기</string>
-    <string name="setup_read_aloud_info">Maya가 에이전트의 답변을 ‘음성’에서 고른 목소리로 읽어 줘요.</string>
+    <string name="setup_read_aloud">입력한 답변 읽어 주기</string>
+    <string name="setup_read_aloud_info">끔: 말로 부탁했을 때만 Maya가 말해요. 켬: 입력한 메시지의 답변도 읽어 줘요.</string>
     <string name="setup_pause_media">읽어 주는 동안 미디어 일시정지</string>
     <string name="setup_pause_media_info">Maya가 답변을 읽어 주는 동안 재생 중인 음악이나 동영상을 일시정지하고, 끝나면 다시 재생해요. Maya가 멈춘 것만 다시 재생하고, 그 사이에 재생을 바꿨다면 다시 재생하지 않아요. ‘답변 읽어 주기’와 알림 접근 권한이 필요해요.</string>
     <string name="setup_pause_listening">듣는 동안 미디어 일시정지</string>

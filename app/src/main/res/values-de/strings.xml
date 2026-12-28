@@ -323,9 +323,9 @@
 
     <!-- Chat screen: app bar -->
     <string name="chat_back">Zurück</string>
-    <string name="chat_read_aloud">Antworten vorlesen</string>
-    <string name="chat_read_aloud_on">Antworten werden vorgelesen</string>
-    <string name="chat_read_aloud_off">Antworten werden nicht vorgelesen</string>
+    <string name="chat_read_aloud">Getippte Antworten vorlesen</string>
+    <string name="chat_read_aloud_on">Getippte Antworten werden vorgelesen</string>
+    <string name="chat_read_aloud_off">Getippte Antworten bleiben still</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <string name="chat_linux_tools">Linux-Tools</string>
@@ -1086,8 +1086,8 @@
     <string name="setup_panel_compact">Kompakt</string>
     <string name="setup_panel_size_info">„Groß“ reicht von Rand zu Rand. „Kompakt“ ist kleiner und hält Abstand zu den Bildschirmrändern, damit Wischgesten am Rand weiterhin funktionieren.</string>
     <string name="setup_tap_to_talk_info">Einmal tippen öffnet das Mikrofon: Sag, was du möchtest, und es wird gesendet, sobald du eine Pause machst. Halte die Bubble gedrückt für den Chat und mehr.</string>
-    <string name="setup_read_aloud">Antworten vorlesen</string>
-    <string name="setup_read_aloud_info">Maya liest die Antworten der Agenten vor, mit der Stimme, die du unter „Stimme“ auswählst.</string>
+    <string name="setup_read_aloud">Getippte Antworten vorlesen</string>
+    <string name="setup_read_aloud_info">Aus: Maya spricht nur, wenn du zu ihr gesprochen hast. An: sie liest auch Antworten auf getippte Nachrichten vor.</string>
     <string name="setup_pause_media">Medien beim Vorlesen pausieren</string>
     <string name="setup_pause_media_info">Laufende Musik oder ein Video wird pausiert, während Maya eine Antwort vorliest, und läuft danach weiter. Maya startet nur, was es selbst pausiert hat, und nicht, wenn du die Wiedergabe inzwischen geändert hast. Benötigt „Antworten vorlesen“ und den Benachrichtigungszugriff.</string>
     <string name="setup_pause_listening">Medien beim Zuhören pausieren</string>
