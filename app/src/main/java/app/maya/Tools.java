@@ -260,8 +260,8 @@ final class Tools {
                         + "offers options the user didn't mention and they change the price or the result, ask once, right then, "
                         + "in one short question that groups the related choices: first the answer that keeps what is included, then the "
                         + "real alternatives with the price difference, e.g. \"Storage: 512 GB is included. Keep that, or go bigger?\" "
-                        + "Looking up the price of something that is configured counts: ask about the choices left on its page "
-                        + "(storage, size, plan), even further down, before you give the price. "
+                        + "Looking up a price counts: once what the user named is picked, look at the next choice on that page (after "
+                        + "memory comes storage) and ask at once, with the prices shown; never select dearer options to try them. "
                         + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
                         + "When a name sounds misheard, offer the 2 or 3 likely meanings.",
                 props().put("question", strProp("The question, short and clear"))
