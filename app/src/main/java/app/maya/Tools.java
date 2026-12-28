@@ -649,12 +649,16 @@ final class Tools {
         if ("confirm".equals(name) || "ask".equals(name)) return r;
         // (the agent gave up on this call: nobody reads its result, so what the user added waits for the next one)
         // (asked only where there is something to hand over: the look at the caller's connection takes a moment)
-        if (ChatHub.get(svc).hasNotes(McpServer.CALLER_CHAT.get())) {
+        ChatHub hub = ChatHub.get(svc);
+        String caller = McpServer.CALLER_CHAT.get();
+        if (hub.hasNotes(caller) || hub.hasSearchReminder(caller)) {
             java.util.function.BooleanSupplier callerGone = McpServer.CALLER_GONE.get();
             if (callerGone != null && callerGone.getAsBoolean()) return r;
         }
-        String notes = ChatHub.get(svc).takeNotes(McpServer.CALLER_CHAT.get());
+        String notes = hub.takeNotes(caller);
         if (notes != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + noteText(mark, notes)));
+        String reminder = hub.takeSearchReminder(caller);
+        if (reminder != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + reminder));
         return r;
     }
 

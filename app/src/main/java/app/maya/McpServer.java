@@ -489,8 +489,9 @@ final class McpServer {
                 HermesServer.start(MayaApp.context());
                 send(out, 204, null, null);
             } else if ("/notes".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-                // what the user added while the chat's agent works, asked for between its steps by Claude Code's hook
-                // (linux/maya-claude-notes), then said to be handed over (?ack=id). Only the chat's latest run asks:
+                // what the user added while the chat's agent works (and a due shop/look-up search reminder), asked for
+                // between its steps by Claude Code's hook (linux/maya-claude-notes) and OpenCode's plugin
+                // (linux/maya-opencode-notes.js), then said to be handed over (?ack=id). Only the chat's latest run asks:
                 // a token kept from before a restart isn't that run's
                 String ack = q >= 0 && rawPath.substring(q + 1).startsWith("ack=") ? rawPath.substring(q + 5) : null;
                 boolean current = chat != null && shown != null && shown.equals(LATEST.get(chat));

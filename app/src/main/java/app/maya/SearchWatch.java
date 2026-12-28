@@ -1,0 +1,139 @@
+package app.maya;
+
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Shop and look-up searches: plain rules, no Android. A shopping or look-up request should get its first useful answer
+ * within about 3 minutes or 5 different sites; if not, the agent is reminded once in that request to answer with what
+ * it has or ask the user whether to keep looking. It never cuts the job off. App actions, requests for a long or
+ * complete search, and a user who already said to keep looking are left alone.
+ */
+final class SearchWatch {
+    static final long LIMIT_MS = 3 * 60_000;
+    static final int LIMIT_SITES = 5;
+    /** The one reminder Maya gives in a request (exact wording). */
+    static final String REMINDER = "You have been searching for a while without a useful answer. Give your best answer "
+            + "now, or ask the user whether to keep looking. Do not stop the search by yourself.";
+
+    private static final Pattern LOOK_UP = Pattern.compile("(?iu)\\b(search|look\\s*up|lookup|find|compare|price|prices|"
+            + "pricing|cost|cheapest|deals?|shops?|stores?|where\\s+to\\s+buy|how\\s+much|best\\s+(?:price|deal|option|phone|laptop))\\b");
+    private static final Pattern APP_ACTION = Pattern.compile("(?iu)\\b(send|reply|open|tap|type|play|pause|resume|set|"
+            + "turn\\s+(?:on|off)|delete|remove|install|uninstall|post|comment|follow|subscribe|pay|checkout|remind|"
+            + "navigate|share|forward|call|message|book|order|add\\s+to\\s+cart)\\b");
+    private static final Pattern LONG_SEARCH = Pattern.compile("(?iu)\\b(all|every|each|complete|completing|full|"
+            + "thorough|thoroughly|exhaustive|exhaustively|deep|research|detailed|in\\s+detail|everything|comprehensive|"
+            + "entire|take\\s+your\\s+time|long\\s+search)\\b");
+    private static final Pattern KEEP_LOOKING = Pattern.compile("(?iu)(keep\\s+(?:on\\s+)?(?:looking|searching)|"
+            + "don'?t\\s+stop|do\\s+not\\s+stop|continue\\s+(?:looking|searching|the\\s+search)|"
+            + "go\\s+on\\s+(?:looking|searching)|carry\\s+on\\s+(?:looking|searching)|search\\s+more|look\\s+more|"
+            + "look\\s+further|try\\s+more\\s+(?:shops|sites|stores)|check\\s+more\\s+(?:shops|sites|stores))");
+    private static final Pattern SEARCH_HOST = Pattern.compile("(?i)^(?:www\\.|m\\.)?(?:google\\.[a-z.]+|bing\\.com|"
+            + "duckduckgo\\.com|search\\.yahoo\\.com|yahoo\\.com|yandex\\.[a-z.]+|search\\.brave\\.com|brave\\.com|"
+            + "ecosia\\.org|startpage\\.com|baidu\\.com|qwant\\.com)$");
+
+    private final long start;
+    private final boolean watch;
+    private final Set<String> sites = new LinkedHashSet<>();
+    private boolean searching, answered, keepLooking, delivered;
+
+    SearchWatch(String request, long startMs) {
+        this.start = startMs;
+        String q = request == null ? "" : request.toLowerCase(Locale.ROOT).trim();
+        this.keepLooking = saysKeepLooking(q);
+        this.watch = !keepLooking && isLookUp(q) && !appAction(q) && !longSearch(q);
+    }
+
+    static boolean isLookUp(String q) {
+        return q != null && LOOK_UP.matcher(q).find();
+    }
+
+    static boolean appAction(String q) {
+        return q != null && APP_ACTION.matcher(q).find();
+    }
+
+    static boolean longSearch(String q) {
+        return q != null && LONG_SEARCH.matcher(q).find();
+    }
+
+    static boolean saysKeepLooking(String q) {
+        return q != null && KEEP_LOOKING.matcher(q).find();
+    }
+
+    /** A web search or a page was opened: this request is really searching (not only acting in apps). */
+    void sawSearch() {
+        if (watch) searching = true;
+    }
+
+    /** A site was opened or fetched. Search engines, mail links and deep links don't count as shops or sites. */
+    void sawUrl(String url) {
+        if (!watch) return;
+        String h = site(url);
+        if (!h.isEmpty()) {
+            searching = true;
+            sites.add(h);
+        }
+    }
+
+    /** The user wrote something while the search runs (a note): "keep looking" stops the reminder. */
+    void userSaid(String text) {
+        if (saysKeepLooking(text)) keepLooking = true;
+    }
+
+    /** The agent gave a reply: the search has its answer. */
+    void answered() {
+        answered = true;
+    }
+
+    boolean due(long now) {
+        return watch && searching && !answered && !keepLooking && !delivered
+                && (now - start >= LIMIT_MS || sites.size() >= LIMIT_SITES);
+    }
+
+    /** The reminder's exact words when it is due, else null; stays due until {@link #reminderDelivered()}. */
+    String reminder(long now) {
+        return due(now) ? REMINDER : null;
+    }
+
+    void reminderDelivered() {
+        delivered = true;
+    }
+
+    int sites() {
+        return sites.size();
+    }
+
+    /** A URL's site name (host without www/m or its port), or "" for links that aren't a public web site. */
+    static String site(String url) {
+        if (url == null) return "";
+        String u = url.trim().toLowerCase(Locale.ROOT);
+        int scheme = u.indexOf("://");
+        if (scheme >= 0) {
+            String s = u.substring(0, scheme);
+            if (!"http".equals(s) && !"https".equals(s)) return "";
+            u = u.substring(scheme + 3);
+        } else if (u.startsWith("mailto:") || u.startsWith("tel:") || u.startsWith("geo:") || u.startsWith("market:")
+                || u.startsWith("sms:") || u.startsWith("whatsapp:")) {
+            return "";
+        }
+        int at = u.indexOf('@');
+        if (at >= 0) u = u.substring(at + 1);
+        int end = u.length();
+        for (char c : new char[]{'/', '?', '#'}) {
+            int i = u.indexOf(c);
+            if (i >= 0 && i < end) end = i;
+        }
+        String h = u.substring(0, end);
+        int colon = h.indexOf(':');
+        if (colon >= 0) h = h.substring(0, colon);
+        while (h.startsWith(".")) h = h.substring(1);
+        if (h.startsWith("www.")) h = h.substring(4);
+        else if (h.startsWith("m.")) h = h.substring(2);
+        if (h.isEmpty() || !h.contains(".") || h.contains(" ") || h.contains("..")) return "";
+        if (h.matches("[0-9.]+")) return ""; // a bare IP address is not a shop or site name
+        if (SEARCH_HOST.matcher(h).matches()) return "";
+        return h;
+    }
+}

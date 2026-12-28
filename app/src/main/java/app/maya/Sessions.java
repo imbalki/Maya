@@ -321,6 +321,10 @@ final class Sessions {
         transient String handId;
         transient List<String> handNotes;
         transient List<Msg> handMsgs;
+        /** The hand-over in progress also carries the current request's one shop/look-up search reminder. */
+        transient boolean handHadReminder;
+        /** This request's shop/look-up search watch (SearchWatch; not saved). */
+        transient SearchWatch search;
         /** Why Maya is stopping this run itself (its agent stopped answering, ChatHub.giveUp), or null. */
         transient String gaveUp;
         /** The last hand-over the hook took (notesHanded): taking it again is the same answer. */

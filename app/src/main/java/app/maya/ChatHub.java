@@ -2746,6 +2746,7 @@ final class ChatHub {
                         String step = describeTool(c.optString("name"), c.optJSONObject("input"));
                         // (every agent's shell step comes here as Bash: see maya-run's stream_<agent>)
                         JSONObject tin = c.optJSONObject("input");
+                        noteSearchTool(ses, tn, tin);
                         if ("Bash".equals(tn) && tin != null && !tin.optString("command").trim().isEmpty()) {
                             ses.cmd = tin.optString("command");
                             ses.cmdAt = SystemClock.elapsedRealtime();
@@ -3077,6 +3078,7 @@ final class ChatHub {
             return err;
         }
         ses.carriedOn = 0; // (the user's word, while it works: its leader may carry on by itself again)
+        if (ses.search != null) ses.search.userSaid(text);
         // writing to the agent while paused in the browser's live view: the user is done there
         MayaService svc = MayaService.get();
         if (svc != null && svc.pausedForBrowser()) svc.resume();
@@ -3097,6 +3099,7 @@ final class ChatHub {
         text = text == null ? "" : text.trim();
         if (text.isEmpty() || !ses.running) return null;
         ses.carriedOn = 0;
+        if (ses.search != null) ses.search.userSaid(text);
         Sessions.Msg note = null;
         for (int i = ses.messages.size() - 1; i >= 0; i--) {
             if (ses.messages.get(i).kind == Bubble.Kind.USER) {
@@ -3905,17 +3908,58 @@ final class ChatHub {
     /** How long Claude Code's hook has to say it handed the notes over before they come back (ms). */
     private static final long HAND_MS = 20_000;
 
+    /** A web search or page fetch/opening step of an agent: this request's search watch sees it. */
+    private static void noteSearchTool(Sessions.Session ses, String tool, JSONObject in) {
+        if (ses == null || ses.search == null || tool == null) return;
+        String name = tool.startsWith(TOOL_PREFIX) ? tool.substring(TOOL_PREFIX.length()) : tool;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        boolean search = "websearch".equals(lower) || "web_search".equals(lower) || "webfetch".equals(lower)
+                || "web_fetch".equals(lower) || "browser_open".equals(lower) || "browser_read".equals(lower)
+                || "open_url".equals(lower);
+        if (!search) return;
+        ses.search.sawSearch();
+        if (in == null) return;
+        String url = in.optString("url", in.optString("uri", ""));
+        if (!url.isEmpty()) ses.search.sawUrl(url);
+    }
+
+    /** Whether takeSearchReminder(chat) would hand one over now (any thread). */
+    boolean hasSearchReminder(String chat) {
+        Sessions.Session s = byId(chat);
+        if (s == null || !s.running || s.search == null) return false;
+        synchronized (s.notes) {
+            return s.handId == null && s.search.due(SystemClock.elapsedRealtime());
+        }
+    }
+
+    /** One shop/look-up search reminder for this request, appended to a phone tool's answer (any thread). */
+    String takeSearchReminder(String chat) {
+        Sessions.Session s = byId(chat);
+        if (s == null || !s.running || s.search == null) return null;
+        synchronized (s.notes) {
+            if (s.handId != null) return null; // (a hand-over under way will say it, or give it back)
+            String r = s.search.reminder(SystemClock.elapsedRealtime());
+            if (r == null) return null;
+            s.search.reminderDelivered();
+            return r;
+        }
+    }
+
     /**
-     * The user's notes for Claude Code's hook between two of its steps (linux/maya-claude-notes): "id\ntext", or ""
-     * when there are none, the run was stopped, or some are on their way already. They stay Maya's (handId) until the
-     * hook says it handed them over (notesHanded); else they come back after HAND_MS or at the run's end. Any thread.
+     * The user's notes (and, when due, the one search reminder) for Claude Code's or OpenCode's step hook:
+     * "id\ntext", or "" when there are none, the run was stopped, or some are on their way already. They stay Maya's
+     * (handId) until the hook says it handed them over (notesHanded); else they come back after HAND_MS or at the
+     * run's end. Any thread.
      */
     String handNotes(String chat) {
         Sessions.Session s = byId(chat);
         if (s == null || !s.running || "stopped".equals(s.outcome)) return "";
-        String joined, id;
+        String id, text;
         synchronized (s.notes) {
-            if (s.notes.isEmpty() || s.handId != null) return "";
+            if (s.handId != null) return "";
+            boolean has = !s.notes.isEmpty();
+            String reminder = s.search == null ? null : s.search.reminder(SystemClock.elapsedRealtime());
+            if (!has && reminder == null) return "";
             byte[] b = new byte[12];
             new java.security.SecureRandom().nextBytes(b);
             StringBuilder h = new StringBuilder();
@@ -3924,7 +3968,10 @@ final class ChatHub {
             s.handId = id;
             s.handNotes = new ArrayList<>(s.notes);
             s.handMsgs = new ArrayList<>(s.noteMsgs);
-            joined = android.text.TextUtils.join("\n", s.notes);
+            s.handHadReminder = reminder != null;
+            String joined = android.text.TextUtils.join("\n", s.notes);
+            text = has ? Tools.noteText(Untrusted.updateMark(chat), joined) : "";
+            if (reminder != null) text = text.isEmpty() ? reminder : text + "\n\n" + reminder;
             s.notes.clear();
             s.noteMsgs.clear();
         }
@@ -3933,7 +3980,7 @@ final class ChatHub {
                 if (id.equals(s.handId)) restoreHand(s);
             }
         }, HAND_MS);
-        return id + "\n" + Tools.noteText(Untrusted.updateMark(chat), joined);
+        return id + "\n" + text;
     }
 
     /**
@@ -3944,15 +3991,19 @@ final class ChatHub {
     boolean notesHanded(String chat, String id) {
         Sessions.Session s = byId(chat);
         if (s == null || id == null || id.isEmpty()) return false;
+        final boolean passed;
         synchronized (s.notes) {
             if (id.equals(s.handedId)) return true;
             if (!id.equals(s.handId) || !s.running || "stopped".equals(s.outcome)) return false;
+            passed = s.handNotes != null && !s.handNotes.isEmpty();
+            if (s.handHadReminder && s.search != null) s.search.reminderDelivered();
             s.handedId = id;
             s.handId = null;
             s.handNotes = null;
             s.handMsgs = null;
+            s.handHadReminder = false;
         }
-        main.post(() -> {
+        if (passed) main.post(() -> {
             if (sessions.find(s.id) != s) return; // (deleted meanwhile: a line would bring it back)
             add(s, Bubble.Kind.STEP, app.getString(R.string.hub_note_passed));
             changed();
@@ -3968,6 +4019,7 @@ final class ChatHub {
         s.handId = null;
         s.handNotes = null;
         s.handMsgs = null;
+        s.handHadReminder = false;
     }
 
     /**
@@ -4072,6 +4124,9 @@ final class ChatHub {
         ses.runErrors.clear();
         ses.heldErrors.clear();
         ses.runStartedAt = System.currentTimeMillis();
+        ses.handHadReminder = false;
+        ses.search = ses.parent.isEmpty() && ses.member.isEmpty()
+                ? new SearchWatch(lastUserPrompt(ses), ses.runFrom) : null;
         Tools.runStarted(ses.id);
         StepLog.runStarted(app, ses);
         Prefs.setBusy(app, ses.id, true);
@@ -4512,6 +4567,10 @@ final class ChatHub {
         seen.url = url;
         Sessions.Session s = sessions.find(chat);
         if (s == null || seen.work == null || s.incognito) return;
+        if (s.search != null && url != null && !url.isEmpty()) {
+            s.search.sawSearch();
+            s.search.sawUrl(url);
+        }
         seen.work.picture(path, app, url);
         if (!s.open.contains(seen.work)) StepLog.keep(s, seen.work); // (its page's address came after it was written)
         sessions.saveSoon(s);
@@ -4603,7 +4662,10 @@ final class ChatHub {
         }
         // the agent a chat was switched to has answered: the conversation is its own from here on
         if (kind == Bubble.Kind.MAYA && ses.handover != null) ses.handover = null;
-        if (kind == Bubble.Kind.MAYA) ses.reseed = false; // (a fork's agent has the conversation now too)
+        if (kind == Bubble.Kind.MAYA) {
+            ses.reseed = false; // (a fork's agent has the conversation now too)
+            if (ses.search != null) ses.search.answered();
+        }
         sessions.add(ses, kind, text, files);
         if (ses.team != null && ses.parent.isEmpty() && (kind == Bubble.Kind.USER || kind == Bubble.Kind.MAYA)) {
             Sessions.Msg made = ses.messages.get(ses.messages.size() - 1);
