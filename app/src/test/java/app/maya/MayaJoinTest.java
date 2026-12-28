@@ -108,7 +108,7 @@ public class MayaJoinTest {
         List<String> required = Arrays.asList(
                 "storage", "browser_settings", "browser_live", "search", "transcript",
                 "task_and_watch", "check", "look", "backup", "onboarding",
-                "brain", "models", "free_busy");
+                "brain", "accounts", "account", "models", "free_busy");
         Set<String> declared = declaredScreens();
         for (String key : required) {
             MayaJoin.ScreenPair pair = MayaJoin.pair(key);
@@ -132,6 +132,10 @@ public class MayaJoinTest {
         assertEquals("app.maya.MayaFirstRunActivity", MayaJoin.pair("onboarding").targetScreen());
         assertTrue(MayaJoin.routeToMaya("brain"));
         assertEquals("app.maya.MayaBrainActivity", MayaJoin.pair("brain").targetScreen());
+        assertTrue("Add a connection routes to the new Accounts screen", MayaJoin.routeToMaya("accounts"));
+        assertEquals("app.maya.MayaAccountsActivity", MayaJoin.pair("accounts").targetScreen());
+        assertTrue("An account routes to the new account detail screen", MayaJoin.routeToMaya("account"));
+        assertEquals("app.maya.MayaAccountActivity", MayaJoin.pair("account").targetScreen());
         assertTrue(MayaJoin.routeToMaya("models"));
         assertEquals("app.maya.MayaModelsActivity", MayaJoin.pair("models").targetScreen());
         assertTrue(MayaJoin.routeToMaya("free_busy"));
@@ -141,6 +145,28 @@ public class MayaJoinTest {
                 "task_and_watch", "look", "backup")) {
             assertFalse("Expected old link kept for " + keptOld, MayaJoin.routeToMaya(keptOld));
         }
+    }
+
+    @Test
+    public void newAccountsScreensKeepBuddyScreensReachable() throws Exception {
+        File srcDir = new File(appDir(), "java/app/maya");
+        String brain = new String(Files.readAllBytes(new File(srcDir, "MayaBrainActivity.java").toPath()), StandardCharsets.UTF_8);
+        String models = new String(Files.readAllBytes(new File(srcDir, "MayaModelsActivity.java").toPath()), StandardCharsets.UTF_8);
+        String accounts = new String(Files.readAllBytes(new File(srcDir, "MayaAccountsActivity.java").toPath()), StandardCharsets.UTF_8);
+        String account = new String(Files.readAllBytes(new File(srcDir, "MayaAccountActivity.java").toPath()), StandardCharsets.UTF_8);
+        String more = new String(Files.readAllBytes(new File(srcDir, "MayaMoreConnectionsActivity.java").toPath()), StandardCharsets.UTF_8);
+        String settings = new String(Files.readAllBytes(new File(srcDir, "MayaConnectionSettingsActivity.java").toPath()), StandardCharsets.UTF_8);
+        String youUi = new String(Files.readAllBytes(new File(srcDir, "MayaYouUi.java").toPath()), StandardCharsets.UTF_8);
+        assertTrue("Brain opens the new Accounts screen from own account and signed-in accounts",
+                brain.contains("startActivity(new Intent(this, MayaAccountsActivity.class))"));
+        assertTrue("Models' add-connection button opens the new Accounts screen",
+                models.contains("startActivity(new Intent(this, MayaAccountsActivity.class))"));
+        assertTrue("More providers / paste a key open Buddy's full Add a connection class",
+                accounts.contains("MayaMoreConnectionsActivity.class") && more.contains("extends AddConnectionActivity"));
+        assertTrue("Model and more settings opens Buddy's full service screen class",
+                account.contains("MayaConnectionSettingsActivity.class") && settings.contains("extends ConnectionActivity"));
+        assertTrue("All settings still opens Buddy's SetupActivity",
+                youUi.contains("new Intent(a, SetupActivity.class)"));
     }
 
     @Test

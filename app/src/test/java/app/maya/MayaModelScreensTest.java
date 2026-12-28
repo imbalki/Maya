@@ -65,9 +65,12 @@ public class MayaModelScreensTest {
 
         String brain = read("src/main/java/app/maya/MayaBrainActivity.java");
         assertTrue(brain.contains("MayaModelsActivity.class"));
-        assertTrue(brain.contains("AddConnectionActivity.class"));
+        assertTrue("own account and signed-in accounts open the new Accounts screen",
+                count(brain, "MayaAccountsActivity.class") >= 2);
+        assertFalse("Brain no longer routes accounts to Buddy's agents page", brain.contains("AddConnectionActivity.class"));
+        assertTrue("More AI settings still reaches Buddy's full settings",
+                brain.contains("MayaYouUi.openSetupPage(this, \"agents\")"));
         assertTrue(brain.contains("OnPhoneActivity.class"));
-        assertTrue(brain.contains("MayaYouUi.openSetupPage(this, \"agents\")"));
         assertTrue(brain.contains("R.string.maya_brain_choose"));
         assertTrue(brain.contains("R.string.maya_brain_own"));
         assertTrue(brain.contains("R.string.maya_brain_accounts"));
@@ -90,6 +93,8 @@ public class MayaModelScreensTest {
         assertTrue(models.contains("FreeModels.catalogSnapshot(this)"));
         assertTrue(models.contains("OpenRouterModels.priceAmounts(info)"));
         assertTrue(models.contains("EXTRA_FILTER"));
+        assertTrue("Add a connection on an empty model screen opens the new Accounts screen",
+                models.contains("MayaAccountsActivity.class"));
         assertTrue("list uses the visible ordering", models.contains("MayaModelLogic.visible(models, filter, query)"));
         assertTrue("typing waits before redrawing", models.contains("MayaModelLogic.SEARCH_DEBOUNCE_MS"));
         assertTrue("Show more pages through the logic", models.contains("MayaModelLogic.moreShown("));

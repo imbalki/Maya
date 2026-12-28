@@ -284,7 +284,7 @@ public class MayaModelsActivity extends Activity {
                 refreshData();
             }));
             if (!offline) card.addView(button(R.string.maya_models_add_connection,
-                    v -> startActivity(new Intent(this, AddConnectionActivity.class))));
+                    v -> startActivity(new Intent(this, MayaAccountsActivity.class))));
             results.addView(card);
             return;
         }

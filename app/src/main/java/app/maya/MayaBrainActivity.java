@@ -88,10 +88,10 @@ public class MayaBrainActivity extends Activity {
                 v -> startActivity(new Intent(this, MayaModelsActivity.class))));
         rows.addView(MayaLook.divider(this, s));
         rows.addView(row(s, "plus", R.string.maya_brain_own, R.string.maya_brain_own_sub,
-                v -> startActivity(new Intent(this, AddConnectionActivity.class))));
+                v -> startActivity(new Intent(this, MayaAccountsActivity.class))));
         rows.addView(MayaLook.divider(this, s));
         rows.addView(row(s, "user", R.string.maya_brain_accounts, R.string.maya_brain_accounts_sub,
-                v -> MayaYouUi.openSetupPage(this, "agents")));
+                v -> startActivity(new Intent(this, MayaAccountsActivity.class))));
         rows.addView(MayaLook.divider(this, s));
         rows.addView(row(s, "disk", R.string.maya_brain_phone, R.string.maya_brain_phone_sub,
                 v -> startActivity(new Intent(this, OnPhoneActivity.class))));
