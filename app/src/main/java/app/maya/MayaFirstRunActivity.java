@@ -228,7 +228,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                 : getString(R.string.maya_first_download_waiting);
         LinearLayout card = MayaLook.card(this, s, MayaLook.text(this, s, status, 19, 700, s.p.ink));
         if (a.step == Account.Step.ERROR) {
-            card.addView(MayaLook.secondary(this, s, a.detail));
+            card.addView(MayaLook.secondary(this, s, getString(R.string.maya_first_download_error_sub)));
             card.addView(MayaLook.secondaryButton(this, s, getString(R.string.maya_first_retry), v -> {
                 MayaFirstRunDownload.start(this, a, mobileData); render();
             }));

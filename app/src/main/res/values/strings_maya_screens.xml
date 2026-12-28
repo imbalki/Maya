@@ -22,6 +22,7 @@
     <string name="maya_first_download_running">Downloading and setting up Maya</string>
     <string name="maya_first_download_ready">Maya is ready</string>
     <string name="maya_first_download_error">The download stopped</string>
+    <string name="maya_first_download_error_sub">Check your internet and the free space on your phone, then try again.</string>
     <string name="maya_first_retry">Try again</string>
     <string name="maya_first_carry_on">Carry on</string>
     <string name="maya_first_mobile_data">Use mobile data instead</string>
