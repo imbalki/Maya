@@ -315,8 +315,7 @@ final class CodexLive {
         startIn = s.id;
         startInAt = SystemClock.elapsedRealtime();
         try {
-            c.startActivity(new Intent(c, ChatActivity.class).putExtra("id", s.id)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            c.startActivity(ChatActivity.openIntent(c, s.id));
         } catch (Exception e) {
             startIn = null;
             return c.getString(R.string.maya_live_open_chat);
@@ -737,8 +736,7 @@ final class CodexLive {
 
     private static void notifyLive() {
         ControlIndicator.channel(app);
-        PendingIntent open = PendingIntent.getActivity(app, NOTIFICATION_ID, new Intent(app, ChatActivity.class)
-                        .putExtra("id", ses.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent open = PendingIntent.getActivity(app, NOTIFICATION_ID, ChatActivity.openIntent(app, ses.id),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop = PendingIntent.getBroadcast(app, NOTIFICATION_ID,
                 new Intent(app, HiddenNotice.class).setAction(ACTION_END),

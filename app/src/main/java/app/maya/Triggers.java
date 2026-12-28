@@ -1147,8 +1147,7 @@ final class Triggers implements ChatHub.Listener {
     }
 
     private static PendingIntent openChat(Context c, String chat) {
-        return PendingIntent.getActivity(c, chat.hashCode(), new Intent(c, ChatActivity.class).putExtra("id", chat)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        return PendingIntent.getActivity(c, chat.hashCode(), ChatActivity.openIntent(c, chat),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 

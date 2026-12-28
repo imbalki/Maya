@@ -29,6 +29,14 @@ import static app.maya.Ui.*;
 public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Listener {
     static final String EXTRA_HOME_PICK = "maya_home_pick";
     static final String EXTRA_HOME_TEAM = "maya_home_team";
+
+    /** Intent from outside (share, bubble, shortcut, notification): always reaches an open chat's onNewIntent. */
+    static android.content.Intent openIntent(android.content.Context c, String chatId) {
+        return new android.content.Intent(c, ChatActivity.class).putExtra("id", chatId)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    }
     private ChatHub hub;
     private Sessions.Session ses;
     /** Maya's look for this chat only; Ui's shared Buddy palette is never changed. */
@@ -714,11 +722,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         setContentView(frame);
 
         // from Search: the message that has the words, shown and marked for a moment
-        int find = state == null ? getIntent().getIntExtra("find", -1) : -1;
-        if (find >= 0 && find < ses.messages.size()) {
-            found = ses.messages.get(find);
-            shownBack = Math.max(shownBack, ses.messages.size() - find + 3);
-        }
+        if (state == null) markFound(getIntent().getIntExtra("find", -1));
         showAll();
         String draft = getIntent().getStringExtra("draft");
         if (draft == null && state == null) { // The box as it was when this chat was left (back)
@@ -748,16 +752,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         });
         // The bubble clears its box on handoff. Keep its words even if the user goes back without editing (#153).
         // What was left unsent in this chat stays too, before them (words shared from another app replaced it).
-        if (draft != null && state == null) {
-            String kept = KEPT.get(ses.id);
-            if (kept != null) kept = kept.replace(" " + ManualMic.DOTS, "").replace(ManualMic.DOTS, "").trim();
-            // (the same hand-off again is what was kept, begun with it or with it after a break; words that only
-            // happen to be inside the older ones are new: "send it" after "don't send it" was dropped)
-            if (kept != null && !kept.isEmpty() && !draft.contains(kept))
-                draft = kept.startsWith(draft.trim()) || kept.contains("\n\n" + draft.trim()) ? kept : kept + "\n\n" + draft;
-            input.setText(draft);
-            input.setSelection(draft.length());
-        }
+        if (draft != null && state == null) applyDraft(draft);
         // A share's draft is used once: rotation restores the box from saved state instead.
         getIntent().removeExtra("draft");
         // made again by Android (a foldable opened or closed, the phone turned, a new text size): what was being
@@ -782,49 +777,82 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             pending.addAll(attached);
             renderTray();
         }
-        // from the bubble's attach button, or images pasted there (already copied into Maya's storage)
-        if (state == null && getIntent().getBooleanExtra("attach", false)) input.post(this::attachSheet);
         if (state == null) {
-            switch (getIntent().getIntExtra(EXTRA_HOME_PICK, -1)) {
-                case 0: input.post(() -> pick(0)); break;
-                case 1: input.post(() -> pick(1)); break;
-                case 2: input.post(() -> pick(2)); break;
-                default: break;
-            }
-            if (getIntent().getBooleanExtra(EXTRA_HOME_TEAM, false) && MayaSettings.advanced(this)
-                    && ses.parent.isEmpty() && !ses.running) input.post(() -> {
-                if (ses.team == null) teamSetup();
-                else openTeamPanel();
-            });
+            attachSharedFiles(getIntent().getStringArrayListExtra("files"));
+            applyOpenExtras(getIntent());
         }
+        getIntent().removeExtra("files"); // each share's files attach once; rotation keeps them in saved state
+    }
+
+    /** Adds files already in Maya's storage (a share, or pictures pasted in the bubble) to the next message. */
+    private void attachSharedFiles(java.util.ArrayList<String> files) {
+        if (files == null) return;
+        pending.addAll(files);
+        renderTray();
+    }
+
+    /** Puts a shared or handed-off draft in the box, keeping what was already typed (never with the mic's dots). */
+    private void applyDraft(String incoming) {
+        if (incoming == null) return;
+        String merged = incoming;
+        String kept = KEPT.get(ses.id);
+        if (kept != null) kept = kept.replace(" " + ManualMic.DOTS, "").replace(ManualMic.DOTS, "").trim();
+        // (the same hand-off again is what was kept, begun with it or with it after a break; words that only
+        // happen to be inside the older ones are new: "send it" after "don't send it" was dropped)
+        if (kept != null && !kept.isEmpty() && !merged.contains(kept))
+            merged = kept.startsWith(merged.trim()) || kept.contains("\n\n" + merged.trim()) ? kept : kept + "\n\n" + merged;
+        input.setText(merged);
+        input.setSelection(merged.length());
+    }
+
+    /** Marks the message Search led to (shown and marked once the chat is drawn). */
+    private void markFound(int at) {
+        if (ses == null || at < 0 || at >= ses.messages.size()) return;
+        found = ses.messages.get(at);
+        shownBack = Math.max(shownBack, ses.messages.size() - at + 3);
+    }
+
+    /**
+     * One-shot extras a fresh launch or a new intent on the open chat applies: attach sheet, full-screen step,
+     * pictures/files, Home choice, sheets, and choose model. Reused by onNewIntent so a second start behaves alike.
+     */
+    private void applyOpenExtras(android.content.Intent intent) {
+        if (intent == null || ses == null || input == null) return;
+        // from the bubble's attach button (already copied into Maya's storage)
+        if (intent.getBooleanExtra("attach", false)) input.post(this::attachSheet);
+        switch (intent.getIntExtra(EXTRA_HOME_PICK, -1)) {
+            case 0: input.post(() -> pick(0)); break;
+            case 1: input.post(() -> pick(1)); break;
+            case 2: input.post(() -> pick(2)); break;
+            default: break;
+        }
+        if (intent.getBooleanExtra(EXTRA_HOME_TEAM, false) && MayaSettings.advanced(this)
+                && ses.parent.isEmpty() && !ses.running) input.post(() -> {
+            if (ses.team == null) teamSetup();
+            else openTeamPanel();
+        });
         // from the bubble's Full screen on a step: that step on the whole screen, wherever it is in the chat
-        int step = state == null ? getIntent().getIntExtra("step", -1) : -1;
+        int step = intent.getIntExtra("step", -1);
         if (step >= 0 && step < ses.messages.size()) {
             final Sessions.Msg stepMsg = ses.messages.get(step);
             input.post(() -> {
                 if (!isFinishing() && !isDestroyed()) rowHost.full(stepMsg);
             });
         }
-        if (state == null && getIntent().getBooleanExtra("approvals", false)) input.post(this::approvalsSheet);
+        if (intent.getBooleanExtra("approvals", false)) input.post(this::approvalsSheet);
         // from the bubble's Linux tools chip: turning them on is this sheet (off is done there at once)
-        if (state == null && getIntent().getBooleanExtra("linux", false)) input.post(() -> {
+        if (intent.getBooleanExtra("linux", false)) input.post(() -> {
             if (!ses.dev) switchLinuxTools();
         });
-        if (state == null && getIntent().getBooleanExtra("background", false)) {
+        if (intent.getBooleanExtra("background", false)) {
             bgConnectOnOpen = true; // from the bubble's dot: connect right away when it isn't
             input.postDelayed(this::backgroundSheet, 250);
         }
-        java.util.ArrayList<String> files = getIntent().getStringArrayListExtra("files");
-        if (state == null && files != null) {
-            pending.addAll(files);
-            renderTray();
-        }
-        getIntent().removeExtra("files"); // each share's files attach once; rotation keeps them in saved state
         // from the Files screen, when it was opened by an upload's notification rather than from this chat
-        if (state == null) mention(getIntent().getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
-        if (state == null && getIntent().getBooleanExtra("choose_model", false)) {
-            final boolean retry = getIntent().getBooleanExtra("retry_task", false);
-            getIntent().removeExtra("retry_task");
+        mention(intent.getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
+        if (intent.getBooleanExtra("choose_model", false)) {
+            final boolean retry = intent.getBooleanExtra("retry_task", false);
+            intent.removeExtra("retry_task");
             input.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(retry); }, 300);
         }
     }
@@ -838,25 +866,29 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         java.util.ArrayList<String> nextFiles = intent.getStringArrayListExtra("files");
         boolean valid = ses != null && nextId != null && !nextId.isEmpty() && hub.sessions.find(nextId) != null;
         boolean otherChat = valid && !nextId.equals(ses.id);
-        boolean carriesShare = (nextDraft != null && !nextDraft.isEmpty())
-                || (nextFiles != null && !nextFiles.isEmpty());
-        if (valid && (otherChat || carriesShare)) {
-            // ChatActivity was the task root (opened from the bubble): Android reused it, so open a fresh screen
-            // in this task with the shared draft/files instead of ignoring the new intent.
+        if (otherChat) {
+            // Leave this chat screen under the new one: Back shows its draft, pictures, quote and recipients unchanged.
             saveCurrentDraft();
-            android.content.Intent fresh = new android.content.Intent(intent);
-            fresh.setClass(this, ChatActivity.class);
-            fresh.setFlags(0);
-            startActivity(fresh);
-            finish();
+            android.content.Intent next = new android.content.Intent(intent);
+            next.setClass(this, ChatActivity.class);
+            next.setFlags(0);
+            startActivity(next);
             return;
         }
-        setIntent(intent);
-        if (input != null && intent.getBooleanExtra("choose_model", false)) {
-            final boolean retry = intent.getBooleanExtra("retry_task", false);
-            intent.removeExtra("retry_task");
-            input.post(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(retry); });
+        if (!valid) return;
+        // Same chat: keep the screen and intent extras (over_chat too) and apply what the start carries as a first launch does.
+        if (nextDraft != null && !nextDraft.isEmpty()) {
+            applyDraft(nextDraft);
+            saveCurrentDraft();
         }
+        attachSharedFiles(nextFiles);
+        int find = intent.getIntExtra("find", -1);
+        if (find >= 0 && find < ses.messages.size()) {
+            markFound(find);
+            showAll();
+            showFound();
+        }
+        applyOpenExtras(intent);
     }
 
     /** Keeps the box's words for this chat before another chat or share takes over this screen. */
@@ -1310,6 +1342,36 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         quoting.set(null);
         pending.clear();
         pendingLinux.clear();
+        renderTray();
+    }
+
+    /** Sends the message a mic recording is for: its own words and the files it started with, not files shared meanwhile. */
+    private void sendSpoken(Object[] snap) {
+        if (notifyWait.isWaiting()) return;
+        java.util.ArrayList<String> ownFiles = new java.util.ArrayList<>();
+        java.util.ArrayList<String> ownLinux = new java.util.ArrayList<>();
+        java.util.ArrayList<String> ownTo = new java.util.ArrayList<>();
+        for (Object o : (java.util.List<?>) snap[0]) if (o instanceof String) ownFiles.add((String) o);
+        for (Object o : (java.util.List<?>) snap[1]) if (o instanceof String) ownLinux.add((String) o);
+        for (Object o : (java.util.List<?>) snap[2]) if (o instanceof String) ownTo.add((String) o);
+        String text = input.getText().toString().trim();
+        if (text.isEmpty() && ownFiles.isEmpty() && ownLinux.isEmpty()) return;
+        if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)) {
+            if (!notifyWait.begin(ses)) return;
+            if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.FIRST_TASK)) return;
+            notifyWait.clear();
+        }
+        text = quoting.around(text);
+        sentAt = android.os.SystemClock.uptimeMillis();
+        String err = hub.sendFromUser(ses, text, ownFiles, ownLinux, ownTo);
+        if (err != null) {
+            Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+            return;
+        }
+        input.setText("");
+        quoting.set(null);
+        pending.removeAll(ownFiles);
+        pendingLinux.removeAll(ownLinux);
         renderTray();
     }
 
@@ -2772,10 +2834,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         final Runnable toChat = () -> { // Maya walked Settings for it: back to this chat, not to a settings screen
             MayaService svc = MayaService.get();
             if (svc != null && !hasWindowFocus()) svc.runOnMain(() -> svc.startActivity(
-                    new android.content.Intent(svc, ChatActivity.class).putExtra("id", ses.id)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                                    | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                                    | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
+                    ChatActivity.openIntent(svc, ses.id)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)));
         };
         Runnable setUp = () -> { // set up or pair again from here: the sheet says the step, and the chat comes back at the end
             MayaService svc = MayaService.get();
@@ -3932,6 +3992,25 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         @Override
         public boolean attachments() {
             return !pending.isEmpty() || !pendingLinux.isEmpty();
+        }
+
+        @Override
+        public Object micFiles() {
+            return new Object[]{new java.util.ArrayList<>(pending), new java.util.ArrayList<>(pendingLinux),
+                    new java.util.ArrayList<>(sendTo)};
+        }
+
+        @Override
+        public boolean attachments(Object files) {
+            if (!(files instanceof Object[])) return attachments();
+            Object[] s = (Object[]) files;
+            return !((java.util.List<?>) s[0]).isEmpty() || !((java.util.List<?>) s[1]).isEmpty();
+        }
+
+        @Override
+        public void send(Object files) {
+            if (files instanceof Object[]) sendSpoken((Object[]) files);
+            else ChatActivity.this.send();
         }
 
         @Override

@@ -198,6 +198,30 @@ public class MayaModelLogicTest {
     }
 
     @Test
+    public void typedSearchLooksAtEveryChatModelExceptFreeStaysFreeOnly() {
+        MayaModelLogic.Model kimi = model("openrouter/kimi-k2", "Kimi K2", "openrouter", false, true,
+                false, true, false, true, true, 1.10, 4.40, 256_000, "2026-05-01", false);
+        List<MayaModelLogic.Model> all = new ArrayList<>(sample());
+        all.add(kimi);
+        // Kimi is neither recommended, cheap nor sees-pictures, but typing its name finds it whatever tab is on.
+        assertEquals(java.util.Collections.singletonList("openrouter/kimi-k2"),
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.RECOMMENDED, "kimi")));
+        assertEquals(java.util.Collections.singletonList("openrouter/kimi-k2"),
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.CHEAP, "kimi")));
+        assertEquals(java.util.Collections.singletonList("openrouter/kimi-k2"),
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.SEES_PICTURES, "kimi")));
+        assertEquals(java.util.Collections.singletonList("openrouter/kimi-k2"),
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.ALL, "kimi")));
+        // Free stays free only while typing.
+        assertTrue(MayaModelLogic.filtered(all, MayaModelLogic.Filter.FREE, "kimi").isEmpty());
+        assertEquals(Arrays.asList("opencode/deepseek-v4.1-flash-free"),
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.FREE, "deepseek")));
+        // The blank Recommended tab still uses the old filter.
+        assertEquals(Arrays.asList("opencode/deepseek-v4.1-flash-free", "openrouter/deepseek-v4.1-flash"),
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.RECOMMENDED, "")));
+    }
+
+    @Test
     public void hiddenCurrentIsNotForcedIntoShortListAtRestButStillLeadsAllFilters() {
         MayaModelLogic.Model current = new MayaModelLogic.Model(
                 "openrouter/hidden-current", "Hidden current", "openrouter", false, true,

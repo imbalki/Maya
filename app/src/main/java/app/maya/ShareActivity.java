@@ -314,8 +314,7 @@ public final class ShareActivity extends Screen {
         if (error != null) Toast.makeText(this, error, Toast.LENGTH_LONG).show();
         hub.select(ses);
         // in Maya's own task, not the sharing app's
-        Intent i = new Intent(this, ChatActivity.class).putExtra("id", ses.id)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent i = ChatActivity.openIntent(this, ses.id);
         if (!text.isEmpty()) i.putExtra("draft", text);
         if (!files.isEmpty()) i.putStringArrayListExtra("files", files);
         startActivity(i);

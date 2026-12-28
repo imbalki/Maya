@@ -488,10 +488,10 @@ final class LinuxFiles {
 
     /** Where a tap on a file's notification leads: the chat it was picked in, or Files at the folder it went into. */
     private static Intent where(Context c, Job j) {
-        Intent i = j.forChat ? new Intent(c, ChatActivity.class).putExtra("id", j.chat)
-                : new Intent(c, FilesActivity.class).putExtra(FilesActivity.EXTRA_CHAT, j.chat)
-                .putExtra(FilesActivity.EXTRA_PATH, FilePlaces.linuxPath(c, j.dir));
-        return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (j.forChat) return ChatActivity.openIntent(c, j.chat);
+        return new Intent(c, FilesActivity.class).putExtra(FilesActivity.EXTRA_CHAT, j.chat)
+                .putExtra(FilesActivity.EXTRA_PATH, FilePlaces.linuxPath(c, j.dir))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     }
 
     /** How an upload from the Files screen ended, when that screen isn't in front any more. */

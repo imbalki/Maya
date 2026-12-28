@@ -193,7 +193,7 @@ public class MayaSavedActivity extends Activity {
         LinearLayout texts = MayaLook.column(this, 0);
         texts.addView(MayaLook.text(this, s, item.name, 17f, 600, s.p.ink));
         texts.addView(MayaLook.secondary(this, s,
-                getString(MayaSavedHealthLogic.channelLabelRes(item.channel))));
+                getString(MayaSavedHealthLogic.savedRowLabelRes(item))));
         top.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button remove = MayaLook.quietButton(this, s, getString(R.string.maya_saved_remove),

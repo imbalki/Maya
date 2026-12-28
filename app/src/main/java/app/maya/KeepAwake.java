@@ -112,8 +112,7 @@ final class KeepAwake {
     /** A chat on Auto waits for a free agent (every one at its limit or overloaded): what its note says. */
     static void notifyWaiting(Context c, Sessions.Session ses, String note) {
         ControlIndicator.channel(c);
-        PendingIntent open = PendingIntent.getActivity(c, ses.id.hashCode(), new Intent(c, ChatActivity.class)
-                        .putExtra("id", ses.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent open = PendingIntent.getActivity(c, ses.id.hashCode(), ChatActivity.openIntent(c, ses.id),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(c, ControlIndicator.CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
@@ -134,8 +133,7 @@ final class KeepAwake {
         int title = "stopped".equals(ses.outcome) ? R.string.run_end_stopped
                 : "failed".equals(ses.outcome) ? R.string.run_end_failed : R.string.run_end_done;
         String text = ses.outcome == null && !ses.lastReply.isEmpty() ? Ui.linkText(ses.lastReply) : ses.label();
-        PendingIntent open = PendingIntent.getActivity(c, ses.id.hashCode(), new Intent(c, ChatActivity.class)
-                        .putExtra("id", ses.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent open = PendingIntent.getActivity(c, ses.id.hashCode(), ChatActivity.openIntent(c, ses.id),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(c, ControlIndicator.CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)

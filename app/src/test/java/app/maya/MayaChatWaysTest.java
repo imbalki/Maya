@@ -103,27 +103,131 @@ public class MayaChatWaysTest {
                         && workUi.contains("st.dark ? st.text2 : 0xFFA39D93"));
     }
 
+    private static int count(String src, String needle) {
+        int n = 0, at = 0;
+        while ((at = src.indexOf(needle, at)) >= 0) {
+            n++;
+            at += needle.length();
+        }
+        return n;
+    }
+
     @Test
-    public void newIntentReopensTheSharedOrOtherChatAndUsesEachShareOnce() throws Exception {
+    public void outsideChatStartsUseTheSharedOpenIntentWithClearTopAndSingleTop() throws Exception {
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        int at = chat.indexOf("static android.content.Intent openIntent(");
+        assertTrue("ChatActivity has one outside-start helper", at >= 0);
+        String helper = chat.substring(at, chat.indexOf('}', at) + 1);
+        assertTrue("helper sets NEW_TASK, CLEAR_TOP and SINGLE_TOP and the chat id",
+                helper.contains("FLAG_ACTIVITY_NEW_TASK")
+                        && helper.contains("FLAG_ACTIVITY_CLEAR_TOP")
+                        && helper.contains("FLAG_ACTIVITY_SINGLE_TOP")
+                        && helper.contains(".putExtra(\"id\", chatId)"));
+        String[][] sites = {
+                {"ShareActivity.java", "1"},
+                {"Bubble.java", "7"},
+                {"ChatActivity.java", "1"},
+                {"CodexLive.java", "2"},
+                {"ControlIndicator.java", "1"},
+                {"KeepAwake.java", "2"},
+                {"LinuxFiles.java", "1"},
+                {"ShortcutActivity.java", "1"},
+                {"Schedules.java", "1"},
+                {"Triggers.java", "1"},
+                {"WorkNotice.java", "1"}
+        };
+        for (String[] site : sites) {
+            String src = read("src/main/java/app/maya/" + site[0]);
+            int got = count(src, "ChatActivity.openIntent(");
+            assertTrue(site[0] + " uses the helper at each outside start (expected " + site[1] + ", got " + got + ")",
+                    got == Integer.parseInt(site[1]));
+        }
+        String bubble = read("src/main/java/app/maya/Bubble.java");
+        assertTrue("bubble keeps its one-shot extras on the helper intent",
+                bubble.contains("if (!draft.trim().isEmpty()) i.putExtra(\"draft\", draft);")
+                        && bubble.contains("if (attach) i.putExtra(\"attach\", true);")
+                        && bubble.contains("if (files != null) i.putStringArrayListExtra(\"files\", files);")
+                        && bubble.contains("if (step >= 0) i.putExtra(\"step\", step);")
+                        && bubble.contains("ChatActivity.openIntent(svc, chat.id).putExtra(\"choose_model\", true)")
+                        && bubble.contains(".putExtra(\"retry_task\", true)")
+                        && bubble.contains("ChatActivity.openIntent(svc, sessions.current.id).putExtra(sheet, true)"));
+        assertTrue("background return keeps REORDER_TO_FRONT as an extra flag",
+                chat.contains("ChatActivity.openIntent(svc, ses.id)")
+                        && chat.contains("FLAG_ACTIVITY_REORDER_TO_FRONT"));
+        String linux = read("src/main/java/app/maya/LinuxFiles.java");
+        assertTrue("Files notification keeps its own task flags; chat uses the helper",
+                linux.contains("if (j.forChat) return ChatActivity.openIntent(c, j.chat);")
+                        && linux.contains(".addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)"));
+    }
+
+    @Test
+    public void newIntentOpensOtherChatOnTopAndAppliesSameChatStartsLikeFirstLaunch() throws Exception {
         String chat = read("src/main/java/app/maya/ChatActivity.java");
         int onNew = chat.indexOf("protected void onNewIntent(");
         int save = chat.indexOf("private void saveCurrentDraft(");
-        assertTrue("onNewIntent handles another chat or a share", onNew >= 0 && save > onNew);
+        assertTrue("onNewIntent and its draft saver exist", onNew >= 0 && save > onNew);
         String body = chat.substring(onNew, save);
-        assertTrue("different chat or draft/files opens a fresh chat screen in this task",
-                body.contains("!nextId.equals(ses.id)")
-                        && body.contains("nextDraft != null && !nextDraft.isEmpty()")
-                        && body.contains("nextFiles != null && !nextFiles.isEmpty()")
+        assertTrue("a different chat opens a fresh screen on top of the old one",
+                body.contains("boolean otherChat = valid && !nextId.equals(ses.id);")
+                        && body.contains("if (otherChat)")
                         && body.contains("saveCurrentDraft();")
-                        && body.contains("fresh.setFlags(0);")
-                        && body.contains("startActivity(fresh);")
-                        && body.contains("finish();"));
-        assertTrue("choose_model still works as before", body.contains("intent.getBooleanExtra(\"choose_model\", false)"));
+                        && body.contains("new android.content.Intent(intent)")
+                        && body.contains("next.setFlags(0);")
+                        && body.contains("startActivity(next);"));
+        assertFalse("the old chat screen is left under the new one, so Back shows its draft, pictures, quote and recipients unchanged",
+                body.contains("finish();"));
+        assertTrue("same chat applies draft, files, find and extras exactly as first launch",
+                body.contains("applyDraft(nextDraft);")
+                        && body.contains("attachSharedFiles(nextFiles);")
+                        && body.contains("markFound(find);")
+                        && body.contains("showAll();")
+                        && body.contains("showFound();")
+                        && body.contains("applyOpenExtras(intent);"));
+        assertFalse("a same-chat start never replaces the intent (over_chat stays as it was)",
+                chat.contains("setIntent(intent)"));
+        assertTrue("first launch and onNewIntent reuse the same extras, draft, files and find code",
+                chat.contains("if (state == null) markFound(getIntent().getIntExtra(\"find\", -1));")
+                        && chat.contains("if (draft != null && state == null) applyDraft(draft);")
+                        && chat.contains("attachSharedFiles(getIntent().getStringArrayListExtra(\"files\"));")
+                        && chat.contains("applyOpenExtras(getIntent());")
+                        && chat.contains("private void applyOpenExtras(android.content.Intent intent)"));
+        String extras = chat.substring(chat.indexOf("private void applyOpenExtras("),
+                chat.indexOf("protected void onNewIntent("));
+        assertTrue("same-chat extras cover attach, full-screen step, choose model, sheets and files",
+                extras.contains("getBooleanExtra(\"attach\", false)")
+                        && extras.contains("getIntExtra(\"step\", -1)")
+                        && extras.contains("getBooleanExtra(\"choose_model\", false)")
+                        && extras.contains("getBooleanExtra(\"approvals\", false)")
+                        && extras.contains("getBooleanExtra(\"linux\", false)")
+                        && extras.contains("getBooleanExtra(\"background\", false)")
+                        && chat.contains("attachSharedFiles(nextFiles);"));
+        assertTrue("a same-chat start with nothing new changes nothing (no finish, no new screen, no setIntent)",
+                body.contains("if (!valid) return;"));
         assertTrue("share extras are consumed once after use, so rotation does not add them again",
                 chat.contains("getIntent().removeExtra(\"draft\");")
                         && chat.contains("getIntent().removeExtra(\"files\");"));
-        assertTrue("current draft is kept before leaving for the new screen",
-                chat.contains("KEPT.flush();"));
+        assertTrue("current draft is flushed before the other chat opens over it",
+                chat.substring(save, Math.min(chat.length(), save + 400)).contains("KEPT.flush();"));
+    }
+
+    @Test
+    public void micSendFinishesWithItsOwnFilesAndExcludesFilesSharedMeanwhile() throws Exception {
+        String mic = read("src/main/java/app/maya/ManualMic.java");
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("mic snapshots the attachments when the bar comes up",
+                mic.contains("private Object micFiles;")
+                        && mic.contains("micFiles = host.micFiles();")
+                        && mic.contains("Object ownFiles = micFiles;")
+                        && mic.contains("host.attachments(ownFiles)")
+                        && mic.contains("host.send(ownFiles);"));
+        assertTrue("chat host snapshots pending files, Linux files and recipients, and sends spoken messages with only those",
+                chat.contains("public Object micFiles()")
+                        && chat.contains("return new Object[]{new java.util.ArrayList<>(pending), new java.util.ArrayList<>(pendingLinux),")
+                        && chat.contains("public boolean attachments(Object files)")
+                        && chat.contains("private void sendSpoken(Object[] snap)")
+                        && chat.contains("hub.sendFromUser(ses, text, ownFiles, ownLinux, ownTo);")
+                        && chat.contains("pending.removeAll(ownFiles);")
+                        && chat.contains("pendingLinux.removeAll(ownLinux);"));
     }
 
     @Test

@@ -141,10 +141,18 @@ final class MayaModelLogic {
     /** The models to show, keeping the list's order. */
     static List<Model> filtered(List<Model> all, Filter filter, String query) {
         if (all == null || all.isEmpty()) return Collections.emptyList();
+        boolean searching = query != null && !query.trim().isEmpty();
+        Filter f = filter == null ? Filter.ALL : filter;
         List<Model> out = new ArrayList<>();
         for (Model m : all) {
-            if (m != null && matchesFilter(m, filter) && matchesQuery(m, query)
-                    && allowedByShortList(m, filter, query)) out.add(m);
+            if (m == null || !matchesQuery(m, query)) continue;
+            if (searching) {
+                // Typing searches every chat model of the service whatever filter is on, except Free stays free only.
+                if (f == Filter.FREE && !matchesFilter(m, Filter.FREE)) continue;
+            } else if (!matchesFilter(m, f) || !allowedByShortList(m, f, query)) {
+                continue;
+            }
+            out.add(m);
         }
         return out;
     }

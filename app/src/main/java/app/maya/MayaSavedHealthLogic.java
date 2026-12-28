@@ -92,6 +92,15 @@ final class MayaSavedHealthLogic {
         return channel == SendRules.Channel.CALL ? R.string.maya_saved_calls : R.string.maya_saved_texts;
     }
 
+    /**
+     * The channel words on a saved row. An Always answer allows both calls and texts to that contact
+     * (DirectRules checks rules.always for both), so say so; Never stays the channel it was saved for.
+     */
+    static int savedRowLabelRes(SendRules.Store.Rule item) {
+        if (item != null && item.choice == SendRules.Choice.ALWAYS) return R.string.maya_saved_calls_texts;
+        return channelLabelRes(item == null ? null : item.channel);
+    }
+
     /** True when the list still has this exact saved rule (used to confirm a removal actually happened). */
     static boolean containsRule(List<SendRules.Store.Rule> items, SendRules.Store.Rule rule) {
         if (items == null || rule == null) return false;

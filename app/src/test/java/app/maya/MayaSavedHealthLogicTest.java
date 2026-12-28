@@ -92,6 +92,28 @@ public class MayaSavedHealthLogicTest {
     }
 
     @Test
+    public void savedAlwaysRowSaysCallsAndTexts() throws Exception {
+        SendRules.Store.Rule always = new SendRules.Store.Rule(SendRules.Channel.SMS,
+                SendRules.Choice.ALWAYS, "=+919876543210", "Gamma");
+        SendRules.Store.Rule neverCall = new SendRules.Store.Rule(SendRules.Channel.CALL,
+                SendRules.Choice.NEVER, "#1", "Alpha");
+        SendRules.Store.Rule neverText = new SendRules.Store.Rule(SendRules.Channel.SMS,
+                SendRules.Choice.NEVER, "#2", "Beta");
+        assertEquals(R.string.maya_saved_calls_texts, MayaSavedHealthLogic.savedRowLabelRes(always));
+        assertEquals(R.string.maya_saved_calls, MayaSavedHealthLogic.savedRowLabelRes(neverCall));
+        assertEquals(R.string.maya_saved_texts, MayaSavedHealthLogic.savedRowLabelRes(neverText));
+        assertEquals(R.string.maya_saved_texts, MayaSavedHealthLogic.savedRowLabelRes(null));
+        String xml = new String(Files.readAllBytes(
+                new File(appDir(), "res/values/strings_maya_settings.xml").toPath()), StandardCharsets.UTF_8);
+        assertTrue(xml.contains("<string name=\"maya_saved_calls_texts\">Calls and texts</string>"));
+        String saved = readSource("MayaSavedActivity.java");
+        assertTrue("the Saved row asks the shared label helper",
+                saved.contains("getString(MayaSavedHealthLogic.savedRowLabelRes(item))"));
+        assertTrue("the rule itself is unchanged: DirectRules checks Always for both calls and texts",
+                readSource("DirectRules.java").contains("rules.always(t.name, t.number)"));
+    }
+
+    @Test
     public void containsRuleMatchesOneChannelAndChoiceOnly() {
         SendRules.Store.Rule saved = new SendRules.Store.Rule(SendRules.Channel.SMS,
                 SendRules.Choice.ALWAYS, "#1", "Alpha");

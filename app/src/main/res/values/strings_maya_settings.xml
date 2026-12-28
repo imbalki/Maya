@@ -43,6 +43,7 @@
     <string name="maya_saved_never">Never</string>
     <string name="maya_saved_calls">Calls</string>
     <string name="maya_saved_texts">Texts</string>
+    <string name="maya_saved_calls_texts">Calls and texts</string>
     <string name="maya_saved_whatsapp">WhatsApp</string>
     <string name="maya_saved_email">Email</string>
     <string name="maya_saved_line">%1$s · %2$s</string>

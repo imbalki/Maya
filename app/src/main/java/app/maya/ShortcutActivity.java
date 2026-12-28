@@ -93,7 +93,7 @@ public final class ShortcutActivity extends Activity {
             return;
         }
         Sessions.Session s = ChatHub.get(this).create(agent, true, Prefs.devMode(this));
-        startActivity(new Intent(this, ChatActivity.class).putExtra("id", s.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        startActivity(ChatActivity.openIntent(this, s.id));
     }
 
     /** The bubble back (if it was dragged away), and its chat open. */

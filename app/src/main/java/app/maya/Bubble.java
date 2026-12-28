@@ -1766,8 +1766,7 @@ final class Bubble implements ChatHub.Listener {
         if (f == null) return;
         toast(svc.getString(R.string.chat_forked));
         collapse();
-        svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", f.id)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        svc.startActivity(ChatActivity.openIntent(svc, f.id));
     }
 
     private ImageButton mic;
@@ -3031,9 +3030,7 @@ final class Bubble implements ChatHub.Listener {
     /** step: the message whose step opens on the whole screen there (its place in the chat), or -1. */
     private void openInApp(boolean attach, java.util.ArrayList<String> files, int step) {
         String draft = quoting.around(input.getText().toString()); // (a quote goes along, as it would be sent)
-        android.content.Intent i = new android.content.Intent(svc, ChatActivity.class)
-                .putExtra("id", sessions.current.id)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        android.content.Intent i = ChatActivity.openIntent(svc, sessions.current.id);
         if (!draft.trim().isEmpty()) i.putExtra("draft", draft);
         if (attach) i.putExtra("attach", true);
         if (files != null) i.putStringArrayListExtra("files", files);
@@ -3970,8 +3967,7 @@ final class Bubble implements ChatHub.Listener {
                         return;
                     }
                     if (sessions.find(id) == null) return;
-                    svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", id)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    svc.startActivity(ChatActivity.openIntent(svc, id));
                     return;
                 }
                 svc.startActivity(new android.content.Intent(svc, BrowserActivity.class).putExtra("key", thumbTab)
@@ -4269,8 +4265,7 @@ final class Bubble implements ChatHub.Listener {
             if (!opens) chevron.setVisibility(View.INVISIBLE); // (the words stay in line with the others')
             r.addView(chevron);
             if (opens) r.setOnClickListener(v -> {
-                svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", h.opens.id)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                svc.startActivity(ChatActivity.openIntent(svc, h.opens.id));
                 collapse();
             });
             rows.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -4777,11 +4772,7 @@ final class Bubble implements ChatHub.Listener {
                     final Sessions.Session chat = renderedFor;
                     v = NoPicturesCard.build(svc, text, () -> {
                         if (chat == null) return;
-                        svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", chat.id)
-                                .putExtra("choose_model", true)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                        svc.startActivity(ChatActivity.openIntent(svc, chat.id).putExtra("choose_model", true));
                     }, st);
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
@@ -4800,12 +4791,8 @@ final class Bubble implements ChatHub.Listener {
                         if (err != null) toast(err);
                     }, () -> {
                         if (chat == null) return;
-                        svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", chat.id)
-                                .putExtra("choose_model", true)
-                                .putExtra("retry_task", true)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                        svc.startActivity(ChatActivity.openIntent(svc, chat.id).putExtra("choose_model", true)
+                                .putExtra("retry_task", true));
                     }, st);
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
@@ -5090,9 +5077,7 @@ final class Bubble implements ChatHub.Listener {
      */
     private void openChatSheet(String sheet) {
         if (sessions.current == null) return;
-        svc.startActivity(new android.content.Intent(svc, ChatActivity.class).putExtra("id", sessions.current.id)
-                .putExtra(sheet, true).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        svc.startActivity(ChatActivity.openIntent(svc, sessions.current.id).putExtra(sheet, true));
         collapse();
     }
 

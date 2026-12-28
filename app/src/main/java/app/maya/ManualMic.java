@@ -44,6 +44,21 @@ final class ManualMic {
             return false;
         }
 
+        /** A snapshot of the attachments (and recipients) that belong to the dictation starting now. */
+        default Object micFiles() {
+            return null;
+        }
+
+        /** Whether this dictation's own snapshot (null: the box now) has attachments. */
+        default boolean attachments(Object files) {
+            return attachments();
+        }
+
+        /** Sends this dictation with its own words and snapshot files (null: the box as it is now). */
+        default void send(Object files) {
+            send();
+        }
+
         /** The text box itself (for the "being written" dots after the words); null: none shown. */
         default android.widget.EditText box() {
             return null;
@@ -76,6 +91,8 @@ final class ManualMic {
     private boolean active, held, paused;
     /** before: the box before this recording; sessionBefore: before the bar came up (Delete goes back to it). */
     private String before = "", sessionBefore = "", heard = "", partial = "", end;
+    /** The attachments (and recipients) the box had when this bar came up: its Send takes only these. */
+    private Object micFiles;
     /** Whether anyone spoke in this recording: the same check as the pause after speech (against the room's noise). */
     private EndOfSpeech speech = new EndOfSpeech(0);
     /** The loudest level heard in this recording; under {@link #SILENT} the microphone heard plainly nothing. */
@@ -242,6 +259,7 @@ final class ManualMic {
     private boolean start(boolean holding) {
         if (!host.micReady()) return false;
         sessionBefore = plain().trim();
+        micFiles = host.micFiles();
         if (micView != null && micView.getParent() instanceof View && micView.getWidth() > 0) { // (Send goes there)
             int[] p = new int[2];
             ((View) micView.getParent()).getLocationOnScreen(p);
@@ -339,6 +357,7 @@ final class ManualMic {
         dots(false);
         live = null;
         sendWanted = closeWanted = false;
+        micFiles = null;
         active = held = paused = binning = letGo = false;
         recordingSince = 0;
         Voice.setHeld(false);
@@ -377,13 +396,14 @@ final class ManualMic {
     /** The bar goes: deleted (the box as before it came up) or sent (if the box has anything; else a hint). */
     private void finish(String how) {
         boolean released = letGo;
+        Object ownFiles = micFiles;
         done();
         if (TRASH.equals(how)) {
             put(before); // (only the last dictation: what was in the box when it started stays)
         } else if (SEND.equals(how)) {
             if (!plain().equals(host.draft())) put(plain()); // (never the dots)
             // (let go with nothing dictated: the box stays as it was, unsent; see MicRules.sends)
-            if (MicRules.sends(released, plain(), sessionBefore, host.attachments())) host.send();
+            if (MicRules.sends(released, plain(), sessionBefore, host.attachments(ownFiles))) host.send(ownFiles);
             else if (micView != null) {
                 final View m = micView;
                 m.postDelayed(() -> tip(m, R.string.voice_bar_no_words), 80); // (once the composer is back)

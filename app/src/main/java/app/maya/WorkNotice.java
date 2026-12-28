@@ -80,7 +80,7 @@ final class WorkNotice implements ChatHub.Listener {
                         .putExtra(EXTRA_OUTSIDE, outside.toArray(new String[0])), // the ones it names, no others
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         // a chat's run opens its chat; only outside sessions working: the Sessions tab, where they are listed
-        Intent where = first != null ? new Intent(svc, ChatActivity.class).putExtra("id", first.id)
+        Intent where = first != null ? ChatActivity.openIntent(svc, first.id)
                 : new Intent(svc, MonitorActivity.class);
         PendingIntent open = PendingIntent.getActivity(svc, ID,
                 where.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
