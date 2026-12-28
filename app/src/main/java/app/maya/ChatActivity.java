@@ -371,8 +371,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 CodexLive.setLiveSound(this, on);
                 Toast.makeText(this, on ? R.string.live_sound_on : R.string.live_sound_off, Toast.LENGTH_SHORT).show();
             } else {
-                Prefs.setSpeakReplies(this, !Prefs.speakReplies(this));
-                if (!Prefs.speakReplies(this)) CodexLive.stopSpeech();
+                boolean on = !SpokenAsk.aloud(this, ses);
+                Prefs.setSpeakReplies(this, on);
+                if (!on) {
+                    if (ses != null) ses.spokenAsk = false;
+                    CodexLive.stopSpeech();
+                }
                 Toast.makeText(this, Prefs.speakReplies(this) ? R.string.chat_read_aloud_on : R.string.chat_read_aloud_off,
                         Toast.LENGTH_SHORT).show();
             }
@@ -642,9 +646,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             return false;
         });
-        input.setOnFocusChangeListener((v, has) -> {
-            if (has) CodexLive.stopSpeech(); // focusing the message box is the person acting
-        });
         input.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
             return false;
@@ -717,7 +718,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
             @Override
             public void afterTextChanged(Editable e) {
-                if (!puttingInput) CodexLive.stopSpeech(); // the person's own typing (not Maya's restored draft)
+                // the person's own typing (not Maya's restored draft, dictated words or dots)
+                if (!puttingInput && !manualMic.mayaWriting()) CodexLive.stopSpeech();
                 paintSend();
                 renderSlash();
             }
@@ -3726,7 +3728,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         msg.setGravity(Gravity.TOP | Gravity.START);
         msg.setBackground(outlined(this, BG, 12, OUTLINE, 1));
         msg.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
-        msg.setOnFocusChangeListener((v, has) -> { if (has) CodexLive.stopSpeech(); });
         msg.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
             return false;
@@ -4203,7 +4204,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** The speaker button shows the live call's sound while live voice is on, else read-aloud for typed chats. */
     private void paintSpeaker() {
         boolean live = CodexLive.on();
-        boolean speak = live ? CodexLive.liveSound(this) : Prefs.speakReplies(this);
+        boolean speak = live ? CodexLive.liveSound(this) : SpokenAsk.aloud(this, ses);
         speaker.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
         speaker.setImageTintList(ColorStateList.valueOf(speak ? chatStyle.accentText : chatStyle.muted));
         speaker.setContentDescription(getString(live ? R.string.live_sound : R.string.chat_read_aloud));
@@ -4766,7 +4767,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         what.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         what.setBackground(rounded(this, chatStyle.card2, 16));
-        what.setOnFocusChangeListener((v, has) -> { if (has) CodexLive.stopSpeech(); });
         what.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
             return false;
@@ -5593,7 +5593,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         et.setBackground(chatStyle.cornersOutlined(this, chatStyle.userBubble, 20, 20, 6, 20,
                 chatStyle.accentText, 2)); // (your bubble, marked as being edited)
         et.setContentDescription(getString(R.string.chat_edit_title));
-        et.setOnFocusChangeListener((v, has) -> { if (has) CodexLive.stopSpeech(); });
         et.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
             return false;

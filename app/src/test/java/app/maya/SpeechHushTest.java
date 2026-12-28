@@ -175,16 +175,16 @@ public class SpeechHushTest {
 
         String chat = src("ChatActivity.java");
         String chatBox = chat.substring(at(chat, "input = field;"), at(chat, "input.addTextChangedListener("));
-        has("chat box focus", chatBox, "if (has) CodexLive.stopSpeech()");
+        assertFalse("chat focus", chatBox.contains("setOnFocusChangeListener"));
         has("chat box touch", chatBox, "if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech()");
         String chatWatch = chat.substring(at(chat, "input.addTextChangedListener(new TextWatcher()"),
                 at(chat, "paintSend();"));
-        has("chat typing guard", chatWatch, "if (!puttingInput) CodexLive.stopSpeech()");
+        has("chat typing guard", chatWatch, "if (!puttingInput && !manualMic.mayaWriting()) CodexLive.stopSpeech()");
         has("chat send", method(chat, "private void send() {"), "CodexLive.stopSpeech()");
         has("chat spoken send", method(chat, "private void sendSpoken(Object[] snap) {"), "CodexLive.stopSpeech()");
         String askChange = method(chat, "private void askChange(LinearLayout card, LinearLayout btns, boolean answering");
         has("card change button", askChange, "CodexLive.stopSpeech()");
-        has("card box focus", askChange, "if (has) CodexLive.stopSpeech()");
+        assertFalse("card box focus", askChange.contains("setOnFocusChangeListener"));
         has("card box touch", askChange, "if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech()");
         has("card box typing", askChange, "CodexLive.stopSpeech(); // typing an answer to the card");
         has("chat card answer", method(chat, "private void answer(String cardId, boolean approved) {"), "CodexLive.stopSpeech()");
@@ -194,7 +194,7 @@ public class SpeechHushTest {
         has("chat live mic", method(chat, "private void startLive() {"), "CodexLive.stopSpeech()");
         String edit = chat.substring(at(chat, "private void editMessage(final Sessions.Msg m, final View bubble) {"),
                 at(chat, "TextView info = text(this, getString(R.string.chat_edit_info)"));
-        has("edit box focus", edit, "if (has) CodexLive.stopSpeech()");
+        assertFalse("edit box focus", edit.contains("setOnFocusChangeListener"));
         has("edit box touch", edit, "if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech()");
         has("edit box typing", edit, "CodexLive.stopSpeech()");
         has("edit send", chat.substring(at(chat, "no.setOnClickListener(v -> back.run());"),
