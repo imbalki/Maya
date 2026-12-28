@@ -41,7 +41,7 @@ public class MayaSavedHealthLogicTest {
 
     @Test
     public void savedSnapshotGroupsAlwaysAndNeverAndResetsToChecking() {
-        SendRules.Store.Rule priya = new SendRules.Store.Rule(SendRules.Channel.WHATSAPP,
+        SendRules.Store.Rule priya = new SendRules.Store.Rule(SendRules.Channel.CALL,
                 SendRules.Choice.ALWAYS, "#1", "Priya");
         SendRules.Store.Rule office = new SendRules.Store.Rule(SendRules.Channel.SMS,
                 SendRules.Choice.NEVER, "#2", "Office");
@@ -123,8 +123,8 @@ public class MayaSavedHealthLogicTest {
         }
         assertTrue("expected a saved Never rule", never != null);
         MayaSavedHealthLogic.remove(store, never);
-        assertNull(store.get(SendRules.Channel.CALL, "Alpha"));
-        assertEquals(SendRules.Choice.NEVER, store.get(SendRules.Channel.SMS, "Beta"));
+        assertFalse(store.never(SendRules.Channel.CALL, "Alpha"));
+        assertTrue(store.never(SendRules.Channel.SMS, "Beta"));
         assertEquals(2, MayaSavedHealthLogic.savedChoices(store).size());
 
         SendRules.Store.Rule always = null;
@@ -133,8 +133,8 @@ public class MayaSavedHealthLogicTest {
         }
         assertTrue("expected a saved Always rule", always != null);
         MayaSavedHealthLogic.remove(store, always);
-        assertTrue(store.all().stream().noneMatch(r -> "Gamma".equals(r.name)));
-        assertEquals(SendRules.Choice.NEVER, store.get(SendRules.Channel.SMS, "Beta"));
+        assertFalse(store.always("Gamma", "+919876543210"));
+        assertTrue(store.never(SendRules.Channel.SMS, "Beta"));
         List<SendRules.Store.Rule> left = MayaSavedHealthLogic.savedChoices(store);
         assertEquals(1, left.size());
         assertEquals(SendRules.Choice.NEVER, left.get(0).choice);
