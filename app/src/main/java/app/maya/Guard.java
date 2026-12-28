@@ -521,9 +521,8 @@ final class Guard {
     /**
      * A field that searches, so Enter in it looks something up and sends nothing to anyone: no password, and it says
      * so itself, by its class (a search view's field), by "search" as a word of its id, or, for a one-line field, by
-     * a hint or name that begins with the word ("Search Amazon", not "Message #job-search"). Only what an app says of
-     * its own field counts: the caller leaves out web pages, whose ids and hints are the page's to write, and
-     * browsers, whose address bar says "search" and goes anywhere (see Tools.typeText). Kept narrow: a field wrongly
+     * a hint or name that begins with the word ("Search Amazon", not "Message #job-search"). The caller leaves out
+     * browsers' address bars, which say "search" and go anywhere (see Tools.typeText). Kept narrow: a field wrongly
      * taken for a search box loses the card before a message goes out.
      */
     static boolean searchField(android.view.accessibility.AccessibilityNodeInfo n) {
@@ -544,6 +543,16 @@ final class Guard {
                     + n.isMultiLine() + " word=" + word + " pkg=" + n.getPackageName());
         }
         return search;
+    }
+
+    /** The same for a web page's field. Google's own is a box of several lines that is named "Search". */
+    static boolean pageSearch(android.view.accessibility.AccessibilityNodeInfo n) {
+        if (searchField(n)) return true;
+        if (n == null || n.isPassword()) return false;
+        for (CharSequence s : new CharSequence[]{n.getHintText(), n.getContentDescription()}) {
+            if (s != null && SEARCH_WORD.matcher(s.toString().trim()).find()) return true;
+        }
+        return false;
     }
 
     /**
@@ -863,8 +872,9 @@ final class Guard {
         if (n == null) return null;
         for (int depth = 0; depth < 60; depth++) {
             AccessibilityNodeInfo next = null;
-            for (int i = n.getChildCount() - 1; i >= 0; i--) { // later children draw on top
-                AccessibilityNodeInfo ch = n.getChild(i);
+            java.util.List<AccessibilityNodeInfo> parts = FreshTree.parts(n);
+            for (int i = parts.size() - 1; i >= 0; i--) { // later children draw on top
+                AccessibilityNodeInfo ch = parts.get(i);
                 if (ch == null || !ch.isVisibleToUser()) continue;
                 ch.getBoundsInScreen(r);
                 if (r.contains(x, y)) {

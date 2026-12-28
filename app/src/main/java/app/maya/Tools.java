@@ -260,6 +260,8 @@ final class Tools {
                         + "offers options the user didn't mention and they change the price or the result, ask once, right then, "
                         + "in one short question that groups the related choices: first the answer that keeps what is included, then the "
                         + "real alternatives with the price difference, e.g. \"Storage: 512 GB is included. Keep that, or go bigger?\" "
+                        + "Looking up the price of something that is configured counts: ask about the choices left on its page "
+                        + "(storage, size, plan), even further down, before you give the price. "
                         + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
                         + "When a name sounds misheard, offer the 2 or 3 likely meanings.",
                 props().put("question", strProp("The question, short and clear"))
@@ -1787,10 +1789,8 @@ final class Tools {
             }
             sb.append('\n');
         }
-        int count = n.getChildCount(), had = lastNodes.size();
-        for (int i = 0; i < count; i++) {
-            walk(n.getChild(i), sb, interesting ? depth + 1 : depth);
-        }
+        int had = lastNodes.size();
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walk(c, sb, interesting ? depth + 1 : depth);
         if (Settle.WEB.contentEquals(String.valueOf(n.getClassName()))) {
             Rect r = new Rect();
             n.getBoundsInScreen(r);
@@ -1938,7 +1938,7 @@ final class Tools {
         CharSequence t = n.getText(), d = n.getContentDescription();
         if (!empty(t)) out.add(t.toString().trim());
         else if (!empty(d)) out.add(d.toString().trim());
-        for (int i = 0; i < n.getChildCount(); i++) texts(n.getChild(i), out);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) texts(c, out);
     }
 
     /** The visible node (in an app, not Maya) whose text or description is q, or else contains it; null if none. */
@@ -1969,7 +1969,7 @@ final class Tools {
             }
             if (best[1] == null && v.contains(want)) best[1] = n;
         }
-        for (int i = 0; i < n.getChildCount(); i++) findIn(n.getChild(i), want, best);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) findIn(c, want, best);
     }
 
     /** wait_for, and a step's until: polls the screen until the condition holds or time runs out. */
@@ -2533,7 +2533,7 @@ final class Tools {
                 break;
             }
         }
-        for (int i = 0; i < n.getChildCount(); i++) allIn(n.getChild(i), want, part, out, depth + 1);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) allIn(c, want, part, out, depth + 1);
     }
 
     private List<AccessibilityNodeInfo> byId(String id) {
@@ -2833,6 +2833,18 @@ final class Tools {
             if (n != null) {
                 Rect r = new Rect();
                 n.getBoundsInScreen(r);
+                // it came in at the edge a page's bar stays at, and the page doesn't tell what lies under the bar
+                if (i > 0 && inWeb(n) && TapPlan.underBar(r.centerY(), svc.getResources().getDisplayMetrics().heightPixels,
+                        "down".equals(sc.getString("direction")))) {
+                    Aim at = new Aim();
+                    at.x = r.centerX();
+                    at.y = r.centerY();
+                    String blocked = scrollClear(n, at);
+                    if (blocked != null) return blocked;
+                    AccessibilityNodeInfo now = findText(q);
+                    if (now != null) n = now;
+                    n.getBoundsInScreen(r);
+                }
                 String found = "FOUND after " + i + (i == 1 ? " scroll" : " scrolls") + ": \"" + clip(n.getText() != null ? n.getText()
                         : n.getContentDescription() != null ? n.getContentDescription() : q) + "\" at " + r.centerX() + ","
                         + r.centerY() + ".";
@@ -3067,6 +3079,23 @@ final class Tools {
                     + ". Scroll it to the middle of the screen, or try another route.";
             passThrough(false);
             String after = afterAction(print, 1200);
+            // a page can't say which of two links lies on top: when the click did nothing, this one does, so a finger.
+            // Not when anyone was asked (that was for one press), and what may be pressed instead gets the same checks
+            if (!longPress && !WAITED.get() && aim.cover != null && aim.over == TapPlan.Over.CONTROL && after.contains(NOTHING_CHANGED) && inWeb(n)) {
+                keepTap(key, aim.x, aim.y, screen, print, false);
+                HandBack.look();
+                Aim top = aim(n, false, aim.place);
+                if (top != null && top.window == null && !top.hidden && !top.keyboard && top.cover != null
+                        && Guard.riskyLabel(top.cover) == null && Guard.riskyLabel(n) == null) {
+                    print = ready();
+                    blocked = guard(n, top.cover);
+                    if (blocked != null) return blocked;
+                    if (!WAITED.get() && (background() || !svc.paused())) {
+                        HandBack.act();
+                        return tapped(gesture(at(top.x, top.y), 60), false, top.x, top.y, print, key, top.x, top.y, screen);
+                    }
+                }
+            }
             keepTap(key, aim.x, aim.y, screen, print, false);
             return "Clicked it directly" + (aim.keyboard ? " (the keyboard is over it)" : aim.over != TapPlan.Over.NOTHING ? " (something lies over it)"
                     : aim.hidden ? " (it isn't in view)" : " (a finger tap didn't do it before)") + "."
@@ -3197,8 +3226,9 @@ final class Tools {
             at.getBoundsInScreen(r);
             if (r.contains(x, y) && !isInside(n, at)) return at;
         }
-        for (int i = at.getChildCount() - 1; i >= 0; i--) {
-            AccessibilityNodeInfo found = overInPage(at.getChild(i), n, mine, x, y, left);
+        List<AccessibilityNodeInfo> parts = FreshTree.parts(at);
+        for (int i = parts.size() - 1; i >= 0; i--) {
+            AccessibilityNodeInfo found = overInPage(parts.get(i), n, mine, x, y, left);
             if (found != null) return found;
         }
         return null;
@@ -3326,7 +3356,7 @@ final class Tools {
                 .append(n.getText()).append('|').append(n.getContentDescription()).append('|').append(n.getStateDescription()).append('\n');
         if (web) seen[3] = false; // (its own name is the page's title, there before the page is)
         else seen[3] |= n.isClickable() || n.isEditable() || !empty(n.getText()) || !empty(n.getContentDescription());
-        for (int i = 0; i < n.getChildCount(); i++) print(n.getChild(i), b, r, seen);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) print(c, b, r, seen);
         seen[0] |= Settle.emptyPage(cls, share, seen[3]);
         seen[3] |= had;
     }
@@ -3588,14 +3618,14 @@ final class Tools {
             // Enter in a message box sends, and in a money app it can pay: those ask on every setting
             Guard.Must must = !send ? Guard.Must.PAY : Guard.messages(svc, pkg) ? Guard.Must.SEND : null;
             String mode = must != null ? "hard" : mode(pkg);
-            // only an app's own field in the user's own run: a web page writes its fields' ids and hints itself, a
-            // browser's address bar goes anywhere, and a notification rule's run asks before every Enter
+            // a search box, an app's own or a page's, in the user's own run (looking something up on a site sends nothing
+            // to anyone); a browser's address bar goes anywhere, and a notification rule's run asks before every Enter
             // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
             boolean web = inWeb(target);
             boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
-            boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun() && !web
+            boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
                     && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && (bar ? Guard.webAddress(value) : Guard.searchField(target));
+                    && (bar ? Guard.webAddress(value) : web ? Guard.pageSearch(target) : Guard.searchField(target));
             // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
             if (search) Guard.afterSearch();
             // the run rule covers Enter in a browser's own bar only: elsewhere it can send
@@ -3668,7 +3698,7 @@ final class Tools {
     private static void collectEditable(AccessibilityNodeInfo n, List<AccessibilityNodeInfo> out) {
         if (n == null || out.size() > 1 || !n.isVisibleToUser()) return;
         if (n.isEditable() && n.isEnabled()) out.add(n);
-        for (int i = 0; i < n.getChildCount(); i++) collectEditable(n.getChild(i), out);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) collectEditable(c, out);
     }
 
     private String scroll(JSONObject a) throws Exception {

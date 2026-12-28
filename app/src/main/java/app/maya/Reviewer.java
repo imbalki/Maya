@@ -179,7 +179,7 @@ final class Reviewer {
             if (!target.isEmpty() && r.equals(target)) sb.append("   <== TARGET");
             sb.append('\n');
         }
-        for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), sb, target, count, depth + 1);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walk(c, sb, target, count, depth + 1);
     }
 
     private static String clip(CharSequence s) {

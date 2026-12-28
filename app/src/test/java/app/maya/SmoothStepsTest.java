@@ -380,4 +380,51 @@ public class SmoothStepsTest {
         String fresh = tools.substring(tools.indexOf("private String freshScreen("), tools.indexOf("private boolean mayRead("));
         assertFalse("no second look for the same answer", fresh.contains("screenPrint("));
     }
+
+    // ------------------------------------------------------------ a page's box out of view
+
+    /** A box: its name starts with "-" when it is out of view. */
+    private static final class Box {
+        final String name;
+        final java.util.List<Box> in;
+
+        Box(String name, Box... in) {
+            this.name = name;
+            this.in = java.util.Arrays.asList(in);
+        }
+    }
+
+    private static String shown(Box box, int deep, int left) {
+        java.util.List<Box> out = new java.util.ArrayList<>();
+        FreshTree.shown(box, new FreshTree.Tree<Box>() {
+            @Override
+            public java.util.List<Box> parts(Box of) {
+                return of.in;
+            }
+
+            @Override
+            public boolean visible(Box b) {
+                return !b.name.startsWith("-");
+            }
+        }, deep, new int[]{left}, out);
+        StringBuilder b = new StringBuilder();
+        for (Box x : out) b.append(x.name).append(' ');
+        return b.toString().trim();
+    }
+
+    @Test
+    public void whatShowsInABoxOutOfViewIsRead() {
+        Box page = new Box("-page", new Box("-bar", new Box("-logo")), new Box("-main", new Box("article", new Box("text")), new Box("foot")), new Box("tip"));
+        assertEquals("article foot tip", shown(page, FreshTree.DEEP, FreshTree.BOXES));
+        assertEquals("only so deep", "tip", shown(page, 1, FreshTree.BOXES));
+        assertEquals("only so many", "", shown(page, FreshTree.DEEP, 2));
+    }
+
+    @Test
+    public void whatWasScrolledToIsBroughtOutFromUnderAPagesBar() {
+        assertTrue("Apple's stock bar", TapPlan.underBar(556, 2340, true));
+        assertFalse(TapPlan.underBar(1100, 2340, true));
+        assertFalse("nothing sticks there going down", TapPlan.underBar(2100, 2340, true));
+        assertTrue(TapPlan.underBar(2100, 2340, false));
+    }
 }

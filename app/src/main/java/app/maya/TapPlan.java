@@ -44,6 +44,14 @@ final class TapPlan {
     }
 
     /**
+     * Scrolling to it left it where a page's fixed bar can hide it: near the top after going down (the page's bar comes
+     * under the browser's), near the bottom after going up.
+     */
+    static boolean underBar(int y, int height, boolean down) {
+        return down ? y < height * 3 / 10 : y > height * 85 / 100;
+    }
+
+    /**
      * Is this still the same button, by its app and label? While nothing was approved its digits may move on ("Skip in
      * 5"); what the user or a reviewer was asked about (asked) has to read the same: "Pay 500" is not "Pay 5,000".
      */
