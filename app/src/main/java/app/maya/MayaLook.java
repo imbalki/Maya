@@ -398,11 +398,16 @@ final class MayaLook {
         return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
     }
 
-    private static Drawable selectable(Context c, boolean borderless) {
+    static Drawable selectable(Context c, boolean borderless) {
         TypedValue tv = new TypedValue();
         int attr = borderless ? android.R.attr.selectableItemBackgroundBorderless : android.R.attr.selectableItemBackground;
         if (c.getTheme().resolveAttribute(attr, tv, true) && tv.resourceId != 0) return c.getDrawable(tv.resourceId);
         return null;
+    }
+
+    /** A filled rounded card background with the shared ripple, for tappable highlighted cards. */
+    static Drawable roundedRipple(Context c, Style s, int fill, int radiusDp) {
+        return ripple(fill, 0, 0, dp(c, radiusDp), rippleColor(s));
     }
 
     /** A transparent drawable with a real width/height, so LinearLayout's divider slots act as gaps. */

@@ -22,11 +22,11 @@ import static app.maya.Ui.*;
 
 /** Home screen: the list of chats. */
 public class MainActivity extends Screen implements ChatHub.Listener, Account.Listener {
-    private ChatHub hub;
-    private LinearLayout list;
+    protected ChatHub hub;
+    protected LinearLayout list;
     /** The archived chats are shown instead of the others (see setArchivedView). */
     private boolean showArchived;
-    private FrameLayout navSlot;
+    protected FrameLayout navSlot;
 
     @Override
     protected void onNewIntent(Intent intent) {
@@ -76,6 +76,13 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         if (getIntent().getBooleanExtra("askMic", false) && !Voice.micAllowed(this)) {
             Voice.askMic(this, 3);
         }
+        setContentView(buildPageFrame());
+        // New chat from the home screen: same as the button, so the user's choice (#141) applies too
+        if (state == null && getIntent().getBooleanExtra("newChat", false)) list.post(this::newChat);
+    }
+
+    /** This screen's page frame: the scrolling chat list above the bottom navigation and New chat button. */
+    protected View buildPageFrame() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         root.setFitsSystemWindows(true);
@@ -109,9 +116,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         fp.setMarginEnd(dp(this, 16));
         fp.bottomMargin = dp(this, getResources().getConfiguration().fontScale >= 1.25f ? 124 : 104); // above the floating nav
         root.addView(fab, fp);
-        setContentView(root);
-        // New chat from the home screen: same as the button, so the user's choice (#141) applies too
-        if (state == null && getIntent().getBooleanExtra("newChat", false)) list.post(this::newChat);
+        return root;
     }
 
     /** The chat list is in front: it lists the cards waiting, so the bubble needn't bring them up (issue #73). */
@@ -209,6 +214,30 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         render();
     }
 
+    /** For Maya's list: switches to the archived chats view or back to all chats. */
+    protected void showArchivedView(boolean on) {
+        setArchivedView(on);
+    }
+
+    /** For Maya's list: whether the archived chats are shown instead of all chats. */
+    protected boolean showingArchived() {
+        return showArchived;
+    }
+
+    /** Turns the archived view off when its last chat left, without drawing again (called from draw). */
+    protected void clearArchivedIfEmpty(int archivedCount) {
+        if (archivedCount == 0 && showArchived) archivedMode(false);
+    }
+
+    /** Top-level archived chats that rest, newest first: the archived view's list. */
+    protected List<Sessions.Session> archivedChats() {
+        final List<Sessions.Session> archived = new ArrayList<>(); // (a helper's chat is listed by its parent's)
+        for (Sessions.Session ses : hub.sessions.all)
+            if (ses.parent.isEmpty() && ses.archived && !ses.running && !ses.messages.isEmpty()) archived.add(ses);
+        java.util.Collections.sort(archived, (a, b) -> Long.compare(b.updated, a.updated));
+        return archived;
+    }
+
     /** As setArchivedView, without drawing again (render itself may call it). */
     private void archivedMode(boolean on) {
         showArchived = on;
@@ -236,11 +265,16 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         }
     }
 
-    private void draw() {
+    /** Starts one drawing pass: resets the redraw limit and clears the old list. */
+    protected void beginDraw() {
         lastRender = android.os.SystemClock.uptimeMillis();
         list.removeCallbacks(renderLater);
         renderQueued = false;
         list.removeAllViews();
+    }
+
+    protected void draw() {
+        beginDraw();
         navSlot.removeAllViews();
         navSlot.addView(bottomNav(this, NAV_CHATS, hub.runningCount()));
 
@@ -277,12 +311,9 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         name.addView(status);
         top.addView(name, weight1());
         // archived chats: a view of their own, one tap from the top (it was a section at the very end of the list)
-        final List<Sessions.Session> archived = new ArrayList<>(); // (a helper's chat is listed by its parent's)
-        for (Sessions.Session ses : hub.sessions.all)
-            if (ses.parent.isEmpty() && ses.archived && !ses.running && !ses.messages.isEmpty()) archived.add(ses);
-        java.util.Collections.sort(archived, (a, b) -> Long.compare(b.updated, a.updated));
+        final List<Sessions.Session> archived = archivedChats();
         int archivedCount = archived.size();
-        if (archivedCount == 0 && showArchived) archivedMode(false); // the last one was taken out of the archive
+        clearArchivedIfEmpty(archivedCount);
         if (archivedCount > 0 || showArchived) {
             android.widget.ImageButton arch = iconButton(this, showArchived ? R.drawable.ms_arrow_back : R.drawable.ms_archive,
                     getString(showArchived ? R.string.main_archived_back : R.string.main_archived_open));
@@ -353,7 +384,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             list.addView(g, inset(this));
         }
 
-        ChatLists lists = new ChatLists(hub.sessions, bubble);
+        ChatLists lists = chatLists(bubble);
         List<Sessions.Session> working = lists.working, pinned = lists.pinned, recent = lists.recent;
         if (!working.isEmpty()) {
             list.addView(sectionHeader(getString(R.string.main_section_working), working.size()));
@@ -425,26 +456,43 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         col.addView(t);
         r.addView(col, weight1());
         r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
-        r.setOnClickListener(v -> {
-            bubble.bringForward(card[0], card[1]);
-            if (ses != null) open(ses);
-            else bubble.expand(); // another session's card has no chat: it is answered in the bubble
-        });
+        r.setOnClickListener(v -> answerCard(card, bubble));
         return r;
     }
 
+    /** Answers a waiting card from the list: brings it forward in the bubble and opens its chat, or expands it. */
+    protected void answerCard(String[] card, Bubble bubble) {
+        Sessions.Session ses = findSession(card[0]);
+        bubble.bringForward(card[0], card[1]);
+        if (ses != null) open(ses);
+        else bubble.expand(); // another session's card has no chat: it is answered in the bubble
+    }
+
+    /** A chat by id, or null. */
+    protected Sessions.Session findSession(String id) {
+        return id == null ? null : hub.sessions.find(id);
+    }
+
+    /** The app's floating bubble, or null when the service is off. */
+    protected Bubble bubble() {
+        return MayaService.get() == null ? null : MayaService.get().bubble();
+    }
+
+    /** The Chats tab's groups (working, pinned, recent) for a bubble state. */
+    protected ChatLists chatLists(Bubble bubble) {
+        return new ChatLists(hub.sessions, bubble);
+    }
+
     /** Chats in one rounded card, a hairline between them. */
-    private LinearLayout chatGroup(List<Sessions.Session> chats) {
+    protected LinearLayout chatGroup(List<Sessions.Session> chats) {
         LinearLayout g = group(this);
         for (Sessions.Session s : chats) addToGroup(this, g, chatRow(s));
         return g;
     }
 
-    private View chatRow(final Sessions.Session ses) {
+    protected View chatRow(final Sessions.Session ses) {
         Bubble b = MayaService.get() == null ? null : MayaService.get().bubble();
-        String sig = System.identityHashCode(ses) + "|" + ses.label() + "|" + ses.pinned + ses.archived + (ses.schedule != null)
-                + ses.unread + ses.running + "|" + ses.updated + "|" + ago(ses.updated) + "|" + ses.backend + "|"
-                + Models.shownModel(ses) + "|" + ses.status + "|" + (b != null && b.waitingIn(ses)) + "|" + ses.messages.size();
+        String sig = rowSignature(ses, b);
         rowsUsed.add(ses.id);
         Object[] had = rowCache.get(ses.id);
         if (had != null && sig.equals(had[0])) {
@@ -457,7 +505,19 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         return made;
     }
 
-    private View makeChatRow(final Sessions.Session ses) {
+    /** What a chat row shows, so the row cache redraws it only when that changes. */
+    protected String rowSignature(Sessions.Session ses, Bubble b) {
+        return System.identityHashCode(ses) + "|" + ses.label() + "|" + ses.pinned + ses.archived + (ses.schedule != null)
+                + ses.unread + ses.running + "|" + ses.updated + "|" + rowTime(ses) + "|" + ses.backend + "|"
+                + Models.shownModel(ses) + "|" + ses.status + "|" + (b != null && b.waitingIn(ses)) + "|" + ses.messages.size();
+    }
+
+    /** A row's time words (Buddy's relative words by default; Maya's list uses clock time, day name or short date). */
+    protected String rowTime(Sessions.Session ses) {
+        return ago(ses.updated);
+    }
+
+    protected View makeChatRow(final Sessions.Session ses) {
         LinearLayout r = listRow(this);
         r.setPaddingRelative(dp(this, 14), dp(this, 14), dp(this, 14), dp(this, 14));
         r.addView(agentTile(this, ses.backend));
@@ -471,7 +531,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
     }
 
     /** A long press on a chat: rename, pin, archive, what it keeps (Storage) or delete it. */
-    private void chatMenu(Sessions.Session ses) {
+    protected void chatMenu(Sessions.Session ses) {
         LinearLayout c = column(this);
         TextView h = single(title(this, ses.label(), 18));
         h.setPaddingRelative(0, 0, 0, dp(this, 8));
@@ -483,24 +543,57 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         }), full());
         if (!ses.archived) c.addView(menuRow(getString(ses.pinned ? R.string.chat_menu_unpin : R.string.chat_menu_pin), TEXT, () -> {
             d[0].dismiss();
-            hub.setPinned(ses, !ses.pinned);
+            togglePinned(ses);
         }), full());
         c.addView(menuRow(getString(ses.archived ? R.string.chat_menu_unarchive : R.string.chat_menu_archive), TEXT, () -> {
             d[0].dismiss();
-            hub.setArchived(ses, !ses.archived);
-            if (ses.archived) android.widget.Toast.makeText(this, ses.schedule != null || !ses.later.isEmpty()
-                    ? R.string.chat_archived_scheduled : R.string.chat_archived, android.widget.Toast.LENGTH_SHORT).show();
+            toggleArchived(ses);
         }), full());
         c.addView(menuRow(getString(R.string.storage_title), TEXT, () -> {
             d[0].dismiss();
-            StorageActivity.chatSheet(this, ses, null);
+            openStorage(ses);
         }), full());
         c.addView(menuRow(getString(R.string.main_delete_action), ERR, () -> {
             d[0].dismiss();
-            StorageActivity.deleteChatSheet(this, ses, null);
+            openDelete(ses);
         }), full());
         d[0] = bottomSheet(this, c);
         d[0].show();
+    }
+
+    /** A chat menu's Pin/Unpin action, shared by Buddy's and Maya's lists. */
+    protected void togglePinned(Sessions.Session ses) {
+        hub.setPinned(ses, !ses.pinned);
+    }
+
+    /** A chat menu's Archive/Take out of archive action, shared by Buddy's and Maya's lists. */
+    protected void toggleArchived(Sessions.Session ses) {
+        hub.setArchived(ses, !ses.archived);
+        if (ses.archived) android.widget.Toast.makeText(this, ses.schedule != null || !ses.later.isEmpty()
+                ? R.string.chat_archived_scheduled : R.string.chat_archived, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** Opens Buddy's per-chat storage sheet. */
+    protected void openStorage(Sessions.Session ses) {
+        StorageActivity.chatSheet(this, ses, null);
+    }
+
+    /** Opens Buddy's delete-chat confirmation sheet. */
+    protected void openDelete(Sessions.Session ses) {
+        StorageActivity.deleteChatSheet(this, ses, null);
+    }
+
+    /** Renames a chat (an empty name goes back to its first message). */
+    protected void saveRename(Sessions.Session ses, String name) {
+        hub.rename(ses, name);
+    }
+
+    /** True when any top-level chat is private, so the list screen keeps FLAG_SECURE. */
+    protected boolean hasPrivateChat() {
+        for (Sessions.Session ses : hub.sessions.all) {
+            if (ses.parent.isEmpty() && ses.incognito) return true;
+        }
+        return false;
     }
 
     private View menuRow(String label, int color, Runnable onTap) {
@@ -512,7 +605,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
     }
 
     /** The chat's name: empty goes back to its first message. */
-    private void renameSheet(Sessions.Session ses) {
+    protected void renameSheet(Sessions.Session ses) {
         LinearLayout c = column(this);
         c.addView(title(this, getString(R.string.chat_rename_title), 18));
         android.widget.EditText name = new android.widget.EditText(this);
@@ -536,7 +629,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         c.addView(save, sp);
         Dialog d = bottomSheet(this, c);
         save.setOnClickListener(v -> {
-            hub.rename(ses, name.getText().toString());
+            saveRename(ses, name.getText().toString());
             d.dismiss();
         });
         name.setOnEditorActionListener((v, id, ev) -> {
@@ -630,14 +723,14 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
      * New chat (the button, the home screen's shortcut): one agent set up opens a chat with it at once (#106);
      * with several, the user's choice (#141) skips the picker for the default agent — the picker a long press away.
      */
-    private void newChat() {
+    protected void newChat() {
         String only = SetupState.onlyReady(this);
         if (only != null) open(hub.create(only, true, Prefs.devMode(this)));
         else if (Prefs.newChatDefaultAgent(this) && SetupState.signedIn(this, Prefs.backend(this))) open(hub.create(Prefs.backend(this), true, Prefs.devMode(this)));
         else newChatSheet();
     }
 
-    private void newChatSheet() {
+    protected void newChatSheet() {
         LinearLayout c = column(this);
         TextView h = title(this, getString(R.string.main_new_chat), 18);
         h.setPaddingRelative(0, 0, 0, dp(this, 8));
@@ -823,11 +916,11 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         return MayaApp.plural(R.plurals.main_ago_days, (int) (s / 86400), s / 86400);
     }
 
-    private void go(Class<?> c) {
+    protected void go(Class<?> c) {
         startActivity(new Intent(this, c));
     }
 
-    private void open(Sessions.Session ses) {
+    protected void open(Sessions.Session ses) {
         leaving = true; // (select changes the chats: the list would be drawn again for nothing)
         list.removeCallbacks(renderLater);
         renderQueued = false;

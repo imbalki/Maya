@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English text for Maya's All chats screen. Not translated yet. -->
+<resources>
+    <string name="maya_chats_title">All chats</string>
+    <string name="maya_chats_search">Search chats</string>
+    <string name="maya_chats_back">Back</string>
+    <string name="maya_chats_waiting">Waiting for you</string>
+    <string name="maya_chats_waiting_count">Waiting for you &#183; %1$d</string>
+    <string name="maya_chats_answer">Answer</string>
+    <string name="maya_chats_working_now">Working now</string>
+    <string name="maya_chats_working">Working</string>
+    <string name="maya_chats_waiting_pill">Waiting</string>
+    <string name="maya_chats_working_default">Working on it</string>
+    <string name="maya_chats_pinned">Pinned</string>
+    <string name="maya_chats_recent">Recent</string>
+    <string name="maya_chats_archived">Archived chats</string>
+    <string name="maya_chats_archived_title">Archived chats</string>
+    <string name="maya_chats_new_chat">New chat</string>
+    <string name="maya_chats_empty">No chats yet. Tap New chat to start one.</string>
+    <string name="maya_chats_hold_more">Hold for more</string>
+    <string name="maya_chats_rename">Rename</string>
+    <string name="maya_chats_rename_title">Rename chat</string>
+    <string name="maya_chats_rename_hint">Empty: its first message</string>
+    <string name="maya_chats_save">Save</string>
+    <string name="maya_chats_pin">Pin to the top</string>
+    <string name="maya_chats_unpin">Unpin</string>
+    <string name="maya_chats_archive">Archive</string>
+    <string name="maya_chats_unarchive">Take out of archive</string>
+    <string name="maya_chats_space">Space it uses</string>
+    <string name="maya_chats_delete">Delete</string>
+    <string name="maya_chats_close">Close</string>
+</resources>
