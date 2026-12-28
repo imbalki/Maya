@@ -54,4 +54,15 @@ public class CardLayoutTest {
         assertTrue(lim[1] >= 1);
         assertTrue(lim[0] + lim[1] <= 100);
     }
+
+    @Test
+    public void cardAndMessageBoxFitAboveTheNavigationBar() {
+        // landscape, 200% text: a short window, a tall composer, a nav bar
+        int room = CardLayout.cardRoom(720, 48, 220, 16);
+        assertEquals(436, room);
+        assertTrue("card leaves the message box above the nav bar", room + 220 + 16 <= 720 - 48);
+        int[] lim = CardLayout.fit(room, 9000, new int[]{110, 110, 110});
+        assertTrue(lim[0] + lim[1] <= room);
+        assertEquals(1, CardLayout.cardRoom(100, 80, 40, 20));
+    }
 }

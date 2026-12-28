@@ -4536,7 +4536,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             // The question text scrolls in its own area and the answers in theirs; Skip and "Type my own answer"
             // stay fixed under both, so a long question never hides the answers at 200% text.
             hideKeyboardForQuestion();
-            final int maxCard = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
+            final int maxCard = cardRoom();
             final int[] cap = {maxCard / 2, maxCard / 2};
             LinearLayout wellBox = column(this);
             wellBox.setBackground(rounded(this, chatStyle.card2, 16));
@@ -4559,7 +4559,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 @Override
                 public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                     int fixed = card.getHeight() - ts.getHeight() - os.getHeight();
-                    int budget = Math.max(dp(ChatActivity.this, 80), maxCard - fixed);
+                    int budget = Math.max(dp(ChatActivity.this, 80), cardRoom() - fixed);
                     int[] hs = optionHeights(opts);
                     int[] lim = CardLayout.fit(budget, wellBox.getMeasuredHeight(), hs);
                     lim[0] = Math.max(dp(ChatActivity.this, 24), lim[0]);
@@ -4575,12 +4575,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             approval.addView(card, full());
             return;
         }
-        // long texts scroll inside the card, so its buttons always stay on screen
-        final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.3f);
+        // long texts scroll inside the card, so its buttons always stay on screen; the text well gives up room
+        // so the card plus the message box stay above the navigation bar (200% text, landscape)
+        final int[] wellCap = {Math.max(dp(this, 48), cardRoom() - dp(this, 140))};
         ScrollView ws = new ScrollView(this) {
             @Override
             protected void onMeasure(int w, int h) {
-                super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST));
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, wellCap[0]), MeasureSpec.AT_MOST));
             }
         };
         ws.setBackground(rounded(this, chatStyle.card2, 16));
@@ -4593,7 +4594,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
         Button deny = chatStyle.outlinedButton(this, getString(R.string.chat_deny), chatStyle.err);
+        chatStyle.paintCardChoice(deny, chatStyle.err);
         Button change = chatStyle.quietButton(this, getString(R.string.chat_change));
+        chatStyle.paintCardChoice(change, chatStyle.text);
         btns.addView(deny, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         cp.setMarginStart(dp(this, 10));
@@ -4609,11 +4612,62 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         card.addView(btns, full());
         deny.setOnClickListener(v -> answer(cardId, false));
         change.setOnClickListener(v -> askChange(card, btns, cardId));
+        card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                int fixed = card.getHeight() - ws.getHeight();
+                int lim = Math.max(dp(ChatActivity.this, 24), cardRoom() - fixed);
+                if (lim == wellCap[0]) return;
+                wellCap[0] = lim;
+                ws.requestLayout();
+                card.requestLayout();
+            }
+        });
         approval.addView(card, full());
+    }
+
+    /**
+     * Pixels the card may take so it and the whole message box sit above the navigation bar, including at 200% text
+     * and in landscape. The card's text area gives up whatever this leaves.
+     */
+    private int cardRoom() {
+        ViewGroup root = approval == null ? null : (ViewGroup) approval.getParent();
+        int window = root != null && root.getHeight() > 0 ? root.getHeight()
+                : getResources().getDisplayMetrics().heightPixels;
+        int nav = 0;
+        if (root == null || root.getHeight() <= 0) {
+            android.view.WindowInsets in = getWindow().getDecorView().getRootWindowInsets();
+            if (in != null) {
+                nav = in.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom;
+            }
+        }
+        int below = 0;
+        if (root != null) {
+            boolean after = false;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                View c = root.getChildAt(i);
+                if (c == approval) {
+                    after = true;
+                    continue;
+                }
+                if (!after || c.getVisibility() == View.GONE) continue;
+                LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) c.getLayoutParams();
+                int h = c.getHeight();
+                if (h <= 0 && c == pill) h = dp(this, 96);
+                below += h + (p == null ? 0 : p.topMargin + p.bottomMargin);
+            }
+        }
+        LinearLayout.LayoutParams ap = approval == null ? null : (LinearLayout.LayoutParams) approval.getLayoutParams();
+        int other = ap == null ? dp(this, 8) : ap.topMargin + ap.bottomMargin;
+        return CardLayout.cardRoom(window, nav, below, other);
     }
 
     /** A question card takes the screen: close the keyboard so its choices and Skip are visible. */
     private void hideKeyboardForQuestion() {
+        hideComposerKeyboard();
+    }
+
+    private void hideComposerKeyboard() {
         if (input == null) return;
         input.clearFocus();
         android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
@@ -4646,7 +4700,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 renderApproval();
             });
             LinearLayout.LayoutParams bp = full();
-            bp.bottomMargin = dp(this, 8);
+            bp.bottomMargin = dp(this, 6);
             opts.addView(b, bp);
         }
         ScrollView os = new ScrollView(this) {
@@ -4661,8 +4715,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
         Button skip = chatStyle.outlinedButton(this, getString(R.string.chat_skip));
+        chatStyle.paintCardChoice(skip, chatStyle.text);
         final boolean words = DirectPhone.asksNewWords(this, options);
         Button own = chatStyle.quietButton(this, getString(words ? R.string.maya_direct_write : R.string.chat_type_own_answer));
+        chatStyle.paintCardChoice(own, chatStyle.text);
         btns.addView(skip, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 2);
         op.setMarginStart(dp(this, 10));
@@ -4722,6 +4778,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout row = new FitRow(this, dp(this, 10)); // (stacked when they don't fit: issue #69)
         row.setGravity(Gravity.CENTER_VERTICAL);
         Button back = chatStyle.outlinedButton(this, getString(R.string.chat_back));
+        chatStyle.paintCardChoice(back, chatStyle.text);
         Button send = chatStyle.mainButton(this, getString(words ? R.string.maya_direct_use : answering ? R.string.chat_send_answer : R.string.chat_send_change));
         row.addView(back, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
