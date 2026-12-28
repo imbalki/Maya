@@ -87,16 +87,9 @@ final class MayaSavedHealthLogic {
         return out;
     }
 
-    /** The channel name shown under a contact on the Saved screen. */
+    /** The channel name shown under a contact on the Saved screen (the app's two saved channels: calls and texts). */
     static int channelLabelRes(SendRules.Channel channel) {
-        if (channel == null) return R.string.maya_saved_email;
-        switch (channel) {
-            case CALL: return R.string.maya_saved_calls;
-            case SMS: return R.string.maya_saved_texts;
-            case WHATSAPP: return R.string.maya_saved_whatsapp;
-            case MAIL:
-            default: return R.string.maya_saved_email;
-        }
+        return channel == SendRules.Channel.CALL ? R.string.maya_saved_calls : R.string.maya_saved_texts;
     }
 
     /** True when the list still has this exact saved rule (used to confirm a removal actually happened). */

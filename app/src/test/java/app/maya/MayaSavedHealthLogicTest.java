@@ -82,15 +82,13 @@ public class MayaSavedHealthLogicTest {
     }
 
     @Test
-    public void savedChannelNamesMatchTheFourChannels() {
+    public void savedChannelNamesMatchTheTwoStoredChannels() {
+        assertEquals(2, SendRules.Channel.values().length);
         assertEquals(R.string.maya_saved_calls,
                 MayaSavedHealthLogic.channelLabelRes(SendRules.Channel.CALL));
         assertEquals(R.string.maya_saved_texts,
                 MayaSavedHealthLogic.channelLabelRes(SendRules.Channel.SMS));
-        assertEquals(R.string.maya_saved_whatsapp,
-                MayaSavedHealthLogic.channelLabelRes(SendRules.Channel.WHATSAPP));
-        assertEquals(R.string.maya_saved_email,
-                MayaSavedHealthLogic.channelLabelRes(SendRules.Channel.MAIL));
+        assertEquals(R.string.maya_saved_texts, MayaSavedHealthLogic.channelLabelRes(null));
     }
 
     @Test
@@ -111,9 +109,9 @@ public class MayaSavedHealthLogicTest {
     @Test
     public void removingSavedChoicesOnlyRemovesTheChosenRule() {
         SendRules.Store store = new SendRules.Store(new File(tmp.getRoot(), "rules.tsv"));
-        store.put(SendRules.Channel.SMS, "Alpha", SendRules.Choice.ALWAYS);
-        store.put(SendRules.Channel.CALL, "Alpha", SendRules.Choice.NEVER);
-        store.put(SendRules.Channel.WHATSAPP, "Beta", SendRules.Choice.ALWAYS);
+        store.putNever(SendRules.Channel.CALL, "Alpha");
+        store.putNever(SendRules.Channel.SMS, "Beta");
+        store.putAlways("Gamma", "+919876543210");
 
         List<SendRules.Store.Rule> saved = MayaSavedHealthLogic.savedChoices(store);
         assertNotNull(saved);
@@ -121,29 +119,28 @@ public class MayaSavedHealthLogicTest {
         assertEquals("Alpha", saved.get(0).name); // sorted by contact name, then channel
         SendRules.Store.Rule never = null;
         for (SendRules.Store.Rule item : saved) {
-            if (item.choice == SendRules.Choice.NEVER) never = item;
+            if (item.choice == SendRules.Choice.NEVER && "Alpha".equals(item.name)) never = item;
         }
         assertTrue("expected a saved Never rule", never != null);
         MayaSavedHealthLogic.remove(store, never);
         assertNull(store.get(SendRules.Channel.CALL, "Alpha"));
-        assertEquals(SendRules.Choice.ALWAYS, store.get(SendRules.Channel.SMS, "Alpha"));
-        assertEquals(SendRules.Choice.ALWAYS, store.get(SendRules.Channel.WHATSAPP, "Beta"));
+        assertEquals(SendRules.Choice.NEVER, store.get(SendRules.Channel.SMS, "Beta"));
         assertEquals(2, MayaSavedHealthLogic.savedChoices(store).size());
 
-        SendRules.Store.Rule sms = null;
+        SendRules.Store.Rule always = null;
         for (SendRules.Store.Rule item : MayaSavedHealthLogic.savedChoices(store)) {
-            if (item.channel == SendRules.Channel.SMS) sms = item;
+            if (item.choice == SendRules.Choice.ALWAYS) always = item;
         }
-        assertTrue("expected a saved Always rule", sms != null);
-        MayaSavedHealthLogic.remove(store, sms);
-        assertNull(store.get(SendRules.Channel.SMS, "Alpha"));
-        assertEquals(SendRules.Choice.ALWAYS, store.get(SendRules.Channel.WHATSAPP, "Beta"));
+        assertTrue("expected a saved Always rule", always != null);
+        MayaSavedHealthLogic.remove(store, always);
+        assertTrue(store.all().stream().noneMatch(r -> "Gamma".equals(r.name)));
+        assertEquals(SendRules.Choice.NEVER, store.get(SendRules.Channel.SMS, "Beta"));
         List<SendRules.Store.Rule> left = MayaSavedHealthLogic.savedChoices(store);
         assertEquals(1, left.size());
-        assertEquals(SendRules.Choice.ALWAYS, left.get(0).choice);
-        assertEquals(SendRules.Channel.WHATSAPP, left.get(0).channel);
+        assertEquals(SendRules.Choice.NEVER, left.get(0).choice);
+        assertEquals(SendRules.Channel.SMS, left.get(0).channel);
         assertNull(MayaSavedHealthLogic.savedChoices(null));
-        MayaSavedHealthLogic.remove(null, sms);
+        MayaSavedHealthLogic.remove(null, always);
         MayaSavedHealthLogic.remove(store, null);
     }
 

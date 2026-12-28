@@ -353,7 +353,8 @@ public class MayaCheckActivity extends CheckActivity {
             texts.addView(d);
         }
         top.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        col.addView(top, full());
+        col.addView(top, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         if (!r.ok && r.fix != null && r.fixLabel != null && !r.fixLabel.trim().isEmpty()) {
             Button b = MayaLook.secondaryButton(this, s, r.fixLabel, v -> {
                 if (r.fix != null) r.fix.run();
