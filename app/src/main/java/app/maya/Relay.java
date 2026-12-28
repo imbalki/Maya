@@ -318,6 +318,7 @@ final class Relay {
             // what it takes in and can call, and its price, where the service says (OpenRouter:
             // architecture.input_modalities and supported_parameters, AI/ML API: modalities.input)
             OpenRouterModels.readCapabilities(m, o);
+            MayaAccountLogic.keepPrice(m, o); // what it costs, where the service says (account screen's own fields)
             out.put(o);
         }
         return out;

@@ -219,6 +219,9 @@ final class Connections {
         }
         sp(c).edit().remove("check_" + id).remove("oauth_" + id).apply();
         balances.remove(id);
+        balanceAt.remove(id);
+        monthly.remove(id);
+        accepted.remove(id);
         refreshAgents(c);
         changed();
     }
@@ -463,6 +466,29 @@ final class Connections {
         return n == null ? -1 : n;
     }
 
+    /** What the key was charged this month, in dollars, as OpenRouter counts it; null when it hasn't said. */
+    private static final java.util.Map<String, Double> monthly = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Did OpenRouter accept the key when last asked? Null: not asked yet, or no clear answer. */
+    private static final java.util.Map<String, Boolean> accepted = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static Double monthly(String id) {
+        return monthly.get(id);
+    }
+
+    static Boolean accepted(String id) {
+        return accepted.get(id);
+    }
+
+    /**
+     * After a browser sign-in (AccountSignIn): everyone's state follows the list and OpenRouter is asked about the key,
+     * which costs nothing. Unlike saved(), it does not pick agent defaults or send a request to a model itself.
+     */
+    static void signedInNow(Context c, Providers.P p) {
+        refreshAgents(c);
+        refreshBalance(c, p, true);
+        changed();
+    }
+
     /**
      * Asks OpenRouter about the key (GET /api/v1/key) at most every 5 minutes, in the background. Only the key's own
      * limit says what's left: a key without one (null) has the account's credit, which a normal key can't read
@@ -484,11 +510,18 @@ final class Connections {
                 con.setConnectTimeout(15_000);
                 con.setReadTimeout(30_000);
                 con.setRequestProperty("Authorization", "Bearer " + key);
-                if (con.getResponseCode() != 200) return; // (no line rather than a guess)
+                int code = con.getResponseCode();
+                if (code == 200) accepted.put(p.id, true);
+                else if (code == 401 || code == 403) accepted.put(p.id, false);
+                if (code != 200) { // (no line rather than a guess)
+                    changed();
+                    return;
+                }
                 JSONObject d = new JSONObject(read(con.getInputStream())).optJSONObject("data");
                 if (d == null) return;
                 balances.put(p.id, d.isNull("limit_remaining") ? "" : MayaApp.str(R.string.conn_balance_left,
                         String.format(Locale.ROOT, "$%.2f", d.optDouble("limit_remaining"))));
+                if (d.has("usage_monthly") && !d.isNull("usage_monthly")) monthly.put(p.id, d.optDouble("usage_monthly"));
                 JSONObject free = d.optJSONObject("free_model_daily_requests");
                 if (free != null && free.has("remaining")) freeLeft.put(p.id, free.optInt("remaining"));
                 if (free != null && free.optInt("limit") > 0) freeLimit.put(p.id, free.optInt("limit"));
