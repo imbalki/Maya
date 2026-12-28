@@ -158,11 +158,20 @@ final class MayaYouLogic {
 
     // ------------------------------------------------------------------ You: rows
 
-    enum YouRow { CHECK, BRAIN, HOW, VOICE, SAVED, EXTRAS, SHOW_HOW, ABOUT, ADVANCED }
+    enum YouRow { CHECK, BRAIN, HOW, VOICE, SAVED, EXTRAS, SHOW_HOW, ABOUT, ADVANCED, ADVANCED_TOOLS }
 
     /** Rows whose screen exists; a row with no working screen is left out. */
     static List<YouRow> youRows(boolean brain, boolean how, boolean voice, boolean saved,
                                 boolean extras, boolean showHow, boolean about) {
+        return youRows(brain, how, voice, saved, extras, showHow, about, false);
+    }
+
+    /**
+     * advancedTools: the Advanced hub (N11) is shown only while the Advanced switch is on, so everyday
+     * You stays simple until the person asks for developer tools.
+     */
+    static List<YouRow> youRows(boolean brain, boolean how, boolean voice, boolean saved,
+                                boolean extras, boolean showHow, boolean about, boolean advancedTools) {
         List<YouRow> rows = new ArrayList<>();
         rows.add(YouRow.CHECK);
         if (brain) rows.add(YouRow.BRAIN);
@@ -173,6 +182,7 @@ final class MayaYouLogic {
         if (showHow) rows.add(YouRow.SHOW_HOW);
         if (about) rows.add(YouRow.ABOUT);
         rows.add(YouRow.ADVANCED);
+        if (advancedTools) rows.add(YouRow.ADVANCED_TOOLS);
         return rows;
     }
 
