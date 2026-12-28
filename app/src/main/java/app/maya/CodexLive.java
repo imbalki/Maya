@@ -1730,7 +1730,7 @@ final class CodexLive {
                     .put("voice", Prefs.speechVoice(app))
                     .put("clientManagedHandoffs", true) // Codex's own turn is stopped: the chat does the work
                     .put("delegationAckFiller", false)
-                    .put("prompt", PROMPT)
+                    .put("prompt", PROMPT + " " + DateLine.now())
                     .put("includeStartupContext", false), 30_000);
             log("call: start " + (r.has("error") ? "refused" : "ok"));
             if (r.has("error")) throw new Exception(r.getJSONObject("error").optString("message"));
