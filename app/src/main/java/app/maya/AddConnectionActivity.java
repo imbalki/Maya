@@ -665,6 +665,22 @@ public class AddConnectionActivity extends Screen implements Account.Listener, C
 
     /** OpenRouter's page in the browser; Maya's sign-in screen waits for it (no accessibility service needed). */
     private void openRouterSignIn(boolean free) {
+        Providers.P there = null;
+        for (Providers.P p : Providers.all()) if (OpenRouterAuth.onlyOpenRouter(p)) there = p;
+        if (there == null || Connections.signedIn(this, there.id)) {
+            openRouterBegin(free);
+            return;
+        }
+        // a pasted key is there: chats that use it would move to the browser's account
+        android.app.AlertDialog d = MayaDialog.builder(this, MayaLook.style(this))
+                .setTitle(getString(R.string.maya_accounts_replace_title, there.name))
+                .setMessage(R.string.maya_accounts_replace_text)
+                .setNegativeButton(R.string.maya_accounts_replace_no, null)
+                .setPositiveButton(R.string.maya_accounts_replace_yes, (x, w) -> openRouterBegin(free)).create();
+        MayaProtectedDialog.show(d, null, true, null);
+    }
+
+    private void openRouterBegin(boolean free) {
         if (!MayaSigningActivity.begin(this, MayaAccountLogic.OPENROUTER, free)) keys("OpenRouter");
     }
 

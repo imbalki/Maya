@@ -31,7 +31,7 @@ public class MayaAccountActivity extends Activity implements Account.Listener, C
     static final String EXTRA_ASK = "ask_default";
 
     private String id;
-    private boolean openCode, ask;
+    private boolean openCode, ask, loading;
     private int scrollY;
     private AlertDialog dialog;
 
@@ -71,10 +71,15 @@ public class MayaAccountActivity extends Activity implements Account.Listener, C
         if (openCode) Account.OPENCODE.refreshIfStale(this);
         else Connections.refreshBalance(this, p, false);
         render();
-        if (ask && dialog == null) {
-            if (openCode) askOpenCode();
-            else askService(p);
-        }
+        if (!openCode) loading = OpenRouterAuth.loadModels(this, p);
+        askNow(p);
+    }
+
+    /** The question after a sign-in; it waits for the model list, which may have missed the sign-in itself. */
+    private void askNow(Providers.P p) {
+        if (!ask || dialog != null || loading) return;
+        if (openCode) askOpenCode();
+        else askService(p);
     }
 
     @Override
@@ -100,7 +105,12 @@ public class MayaAccountActivity extends Activity implements Account.Listener, C
 
     @Override
     public void onConnectionsChanged() {
-        if (!isFinishing() && !isDestroyed()) render();
+        if (isFinishing() || isDestroyed()) return;
+        render();
+        Providers.P p = Providers.find(id);
+        if (!loading || p == null || OpenRouterAuth.loading(p.id)) return;
+        loading = false;
+        askNow(p);
     }
 
     // ------------------------------------------------------------------ what it says
@@ -349,6 +359,10 @@ public class MayaAccountActivity extends Activity implements Account.Listener, C
         show(box(getString(R.string.signin_opencode_sign_out_title), getString(R.string.maya_account_out_opencode))
                 .setNegativeButton(R.string.maya_task_add_cancel, null)
                 .setPositiveButton(R.string.signin_opencode_sign_out, (d, w) -> {
+                    if (Account.OPENCODE.busy()) { // (it would not sign out now: nothing changes)
+                        Toast.makeText(this, R.string.maya_signing_wait, Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     String model = Prefs.agentDefault(this, "opencode");
                     // new tasks go back to free AI, rather than fail on a model the account no longer pays for
                     if (!Prefs.opencodeGo(this) && MayaAccountLogic.accountModel(model, Models.freeZen(model))) {

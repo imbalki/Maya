@@ -447,6 +447,10 @@
     <string name="maya_accounts_who">Who gets what</string>
     <string name="maya_accounts_who_sub">What the AI you choose can see</string>
 
+    <string name="maya_accounts_replace_title">Replace the key for %1$s?</string>
+    <string name="maya_accounts_replace_text">You pasted a key for it before. Signing in puts a new key in its place, and every chat that uses it moves to the account you sign in with.</string>
+    <string name="maya_accounts_replace_no">Keep my key</string>
+    <string name="maya_accounts_replace_yes">Sign in instead</string>
     <string name="maya_signing_heading">Finish signing in</string>
     <string name="maya_signing_text">Sign in on the page that opened, then come back. This screen moves on by itself.</string>
     <string name="maya_signing_nothing_to_copy">There is nothing to copy.</string>
@@ -505,5 +509,5 @@
     <string name="maya_account_opencode_list_text">OpenCode has not listed your account’s models yet. New tasks keep using what they use now. Try again in a minute.</string>
     <string name="maya_account_out_openrouter">Maya deletes its key from this phone. Chats that use its models go back to the usual one. The key also stays on OpenRouter’s Keys page until you delete it there.</string>
     <string name="maya_account_out_key">Maya deletes its key from this phone. Chats that use its models go back to the usual one.</string>
-    <string name="maya_account_out_opencode">Models your OpenCode account pays for stop working in Maya. The free ones stay.</string>
+    <string name="maya_account_out_opencode">This signs out every OpenCode account in Maya, also one added in the terminal. Models they pay for stop working. The free ones stay.</string>
 </resources>

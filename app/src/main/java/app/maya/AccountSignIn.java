@@ -206,7 +206,7 @@ final class AccountSignIn {
         if (now != a || !a.active()) return;
         Account oc = Account.OPENCODE;
         if (!oc.busy()) oc.startLogin(app, false);
-        if (oc.step == Account.Step.WAITING_BROWSER) {
+        if (oc.step == Account.Step.WAITING_BROWSER && !oc.closing()) { // (not the cancelled one's page and code)
             a.began = true;
             openCodeChanged();
         } else if (tries > 0) {
@@ -220,6 +220,7 @@ final class AccountSignIn {
         Attempt a = now;
         if (a == null || !MayaAccountLogic.OPENCODE.equals(a.provider) || !a.active()) return;
         Account oc = Account.OPENCODE;
+        if (oc.closing()) return; // (still the cancelled one's page and code)
         MayaAccountLogic.Step step = MayaAccountLogic.openCodeStep(oc.step.name(), oc.url != null && oc.userCode != null,
                 a.began, a.approved || oc.consoleIn);
         if (step == MayaAccountLogic.Step.DONE || step == MayaAccountLogic.Step.FAILED) {

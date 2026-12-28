@@ -50,6 +50,29 @@ public class AccountSignInTest {
     }
 
     @Test
+    public void aBrowserKeyOnlyGoesToAConnectionThatIsAllOpenRouter() {
+        Providers.P p = new Providers.P("made-up");
+        assertFalse(OpenRouterAuth.onlyOpenRouter(p));
+        p.openai = "https://openrouter.ai/api/v1";
+        assertTrue(OpenRouterAuth.onlyOpenRouter(p));
+        p.anthropic = "https://openrouter.ai/api";
+        assertTrue(OpenRouterAuth.onlyOpenRouter(p));
+        for (String other : new String[]{"http://192.168.1.20:11434", "https://openrouter.ai.example.com/api",
+                "http://openrouter.ai/api", "https://example.com/openrouter.ai"}) {
+            p.anthropic = other;
+            assertFalse(other, OpenRouterAuth.onlyOpenRouter(p));
+        }
+    }
+
+    @Test
+    public void aCancelledOpenCodeSignInIsNotTakenForTheNextOne() throws Exception {
+        String s = source("AccountSignIn");
+        assertTrue(s.contains("oc.step == Account.Step.WAITING_BROWSER && !oc.closing()"));
+        assertTrue(s.contains("if (oc.closing()) return;"));
+        assertTrue(source("Account").contains("if (opencode() && loginCancelled) Linux.killTree(p);"));
+    }
+
+    @Test
     public void nothingStartsWithoutAScreenOrAKnownService() {
         assertFalse(AccountSignIn.start(null, MayaAccountLogic.OPENROUTER, false));
         assertFalse(MayaAccountLogic.known("someone-else"));

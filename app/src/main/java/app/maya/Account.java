@@ -1690,6 +1690,7 @@ final class Account {
                     login = p;
                     loginIn = p.getOutputStream();
                 }
+                if (opencode() && loginCancelled) Linux.killTree(p); // cancelled while it was starting
                 if (agy()) new Thread(() -> {
                     // signed in but agy still busy on its terminal (a first-run question nobody sees): stop it
                     try {
@@ -1750,7 +1751,7 @@ final class Account {
                 exitCode = exit;
                 // nothing printed: the exit code is all there is to show why
                 if (exit != 0 && out.toString().trim().isEmpty()) out.append("exit ").append(exit);
-                if (exit == 0) {
+                if (exit == 0 && !(opencode() && loginCancelled)) {
                     // signed in: bring Maya back from the browser
                     main.post(() -> {
                         try {
@@ -1803,8 +1804,16 @@ final class Account {
         }
     }
 
+    /** A cancelled sign-in is still on its way out: what it shows is no longer good. */
+    boolean closing() {
+        return loginCancelled && busy();
+    }
+
     synchronized void cancelLogin() {
-        if (login == null) return;
+        if (login == null) {
+            if (opencode() && step == Step.WAITING_BROWSER) loginCancelled = true; // (stopped as soon as it has started)
+            return;
+        }
         loginCancelled = true;
         if (opencode()) { // with the private server it started (issue #111)
             final Process p = login;
