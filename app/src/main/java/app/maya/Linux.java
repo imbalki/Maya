@@ -709,6 +709,8 @@ final class Linux {
                 : "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
         List<String> env = new ArrayList<>(Arrays.asList("/usr/bin/env", "-i", home, "LANG=C.UTF-8",
                 "TERM=xterm-256color", "COLORTERM=truecolor", path));
+        env.add("TZ=" + DateLine.tz(System.currentTimeMillis(), java.util.TimeZone.getDefault()));
+        env.add("MAYA_NOW=" + DateLine.now()); // (maya-run adds it to each request's message)
         if (adbPrivate) env.add("ANDROID_ADB_HOME=" + ADB_MOUNT + "/.android");
         a.addAll(env);
         a.addAll(Arrays.asList(cmd));

@@ -934,6 +934,12 @@ $MSG"
     fi ;;
 esac
 
+# The phone's date, weekday and time with every request (Linux has no time zone of its own). Only the agent reads it:
+# the chat shows the app's own copy of the message. Not after a slash command.
+[ -n "${MAYA_NOW:-}" ] && [[ "$MSG" != /* ]] && MSG="$MSG
+
+$MAYA_NOW"
+
 # An npm agent's update cut off as it went in place (the phone restarted midway): the version before it comes back
 # first (linux/maya-update; nothing when none was cut off). Not settled (one still runs, or putting back failed): no run.
 case "$BACKEND" in
