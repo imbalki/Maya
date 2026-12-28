@@ -326,6 +326,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                 return MayaLook.actions(this, s,
                         own ? MayaLook.mainButton(this, s, getString(R.string.maya_first_carry_on),
                                 v -> {
+                                    if (!useOwnKey()) return;
                                     if (Linux.installed(this)) go(MayaFirstRunLogic.ACCESS);
                                     else free.onClick(v); // (a key needs the same download)
                                 }) : null,
@@ -399,6 +400,25 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                         v -> finishGuide()));
                 return bar;
         }
+    }
+
+    /** A key added in the guide is what new chats use, as in Buddy's guide; false: its model is being picked first. */
+    private boolean useOwnKey() {
+        for (Account a : Account.ALL) if (SetupState.signedIn(this, a.agent)) return true;
+        if (Providers.of(Prefs.agentDefault(this, "opencode")) != null) return true;
+        for (Providers.P p : Providers.forAgent("opencode")) {
+            if (p.off) continue;
+            String model = p.defaultModel();
+            if (model == null || model.isEmpty()) {
+                startActivity(new Intent(this, ConnectionActivity.class).putExtra("id", p.id));
+                return false;
+            }
+            Prefs.setAgentDefault(this, "opencode", Providers.ref(p, model));
+            Prefs.setBackend(this, "opencode");
+            ChatHub.get(this).changed();
+            return true;
+        }
+        return true;
     }
 
     private void openTask(String words) {
