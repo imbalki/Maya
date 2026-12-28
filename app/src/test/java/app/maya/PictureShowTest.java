@@ -11,8 +11,9 @@ import static org.junit.Assert.assertTrue;
 /** C6: one confirm covers one named place, and a screenshot asked for is shown in the chat. */
 public class PictureShowTest {
     private static String read(String path) throws Exception {
-        File f = new File(path);
-        if (!f.isFile()) f = new File("app/src/main/java/app/maya/" + path);
+        if (path.startsWith("linux/") || path.contains("/")) return TestFiles.read(path);
+        File f = new File("app/src/main/java/app/maya/" + path);
+        if (!f.isFile()) f = new File("src/main/java/app/maya/" + path);
         return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
     }
 

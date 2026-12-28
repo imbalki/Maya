@@ -200,6 +200,7 @@ final class Work {
             case "WebSearch":
             case "websearch":
             case "web_search":
+            case "web-search":
                 kind = WEB;
                 more.put("query", in.optString("query"));
                 past = str(R.string.work_web_searched, brief(in.optString("query")));
@@ -207,6 +208,8 @@ final class Work {
             case "WebFetch":
             case "webfetch":
             case "web_fetch":
+            case "web-fetch":
+            case "fetch":
             case "browser_open": {
                 kind = WEB;
                 String url = in.optString("url", in.optString("uri", ""));

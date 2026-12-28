@@ -42,7 +42,21 @@ final class WebDigest {
 
     /** A web step that checks a page or a search (not tapping, typing, scrolling or going back inside one). */
     static boolean check(Work w) {
-        return w != null && check(w.kind, w.tool);
+        if (w == null) return false;
+        if (check(w.kind, w.tool)) return true;
+        // an agent's own fetch tool under another name, or a failed fetch whose error names an HTTP status
+        String lower = w.tool == null ? "" : w.tool.trim().toLowerCase(Locale.ROOT);
+        if (lower.contains("fetch") || lower.contains("websearch") || lower.contains("web_search") || lower.contains("web-search"))
+            return true;
+        return w.failed && !lower.equals("bash") && !lower.equals("edit") && !lower.equals("write")
+                && errorIsWeb(w.sub);
+    }
+
+    /** A failed web fetch's error ("StatusCode: non 2xx status code (404 ...)"), never shown as a red row. */
+    static boolean errorIsWeb(String text) {
+        if (text == null) return false;
+        String low = text.toLowerCase(Locale.ROOT);
+        return low.contains("statuscode:") || low.contains("non 2xx status code");
     }
 
     /** The same rule from a step's kind and tool name, without Android objects (pure, for tests). */

@@ -5084,8 +5084,15 @@ final class ChatHub {
             case "Grep":
             case "Glob": return in.optString("pattern").trim().isEmpty() ? MayaApp.str(R.string.hub_tool_other, n)
                     : MayaApp.str(R.string.hub_tool_find, said(full, in.optString("pattern"), 40));
-            case "WebSearch": return MayaApp.str(R.string.hub_tool_web_search, said(full, in.optString("query"), 40));
-            case "WebFetch": return MayaApp.str(R.string.hub_tool_web_fetch, said(full, in.optString("url"), 40));
+            case "WebSearch":
+            case "websearch":
+            case "web_search":
+            case "web-search": return MayaApp.str(R.string.hub_tool_web_search, said(full, in.optString("query"), 40));
+            case "WebFetch":
+            case "webfetch":
+            case "web_fetch":
+            case "web-fetch":
+            case "fetch": return MayaApp.str(R.string.hub_tool_web_fetch, said(full, in.optString("url"), 40));
             case "Bash": return in.has("command") ? MayaApp.str(R.string.hub_tool_command, said(full, in.optString("command"), 40))
                     : MayaApp.str(R.string.hub_tool_command_any);
             case "Edit":
