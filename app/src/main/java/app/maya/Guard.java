@@ -570,9 +570,14 @@ final class Guard {
         return riskyIn(around, new int[]{200});
     }
 
+    /** Would pressing this ask first, by any of the rules (a long label counts too)? */
+    static boolean careful(AccessibilityNodeInfo n) {
+        return riskyLabel(n) != null || mustOf(n) != null;
+    }
+
     private static boolean riskyIn(android.view.accessibility.AccessibilityNodeInfo n, int[] left) {
         if (n == null || left[0]-- <= 0) return false;
-        if (n.isClickable() && !n.isEditable() && riskyLabel(n) != null) return true;
+        if (n.isClickable() && !n.isEditable() && careful(n)) return true;
         for (int i = 0; i < n.getChildCount(); i++) if (riskyIn(n.getChild(i), left)) return true;
         return false;
     }

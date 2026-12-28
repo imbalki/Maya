@@ -2842,10 +2842,9 @@ final class Tools {
                     at.y = r.centerY();
                     String blocked = scrollClear(n, at);
                     if (blocked != null) return blocked;
-                    AccessibilityNodeInfo now = findText(q); // (the same thing, never the next one that contains the words)
-                    if (now == null || !button(now).equals(was)) return "NOT FOUND any more: \"" + clip(q) + "\" was there, but went out of view while Maya "
+                    // (the same thing, never the next one that contains the words)
+                    if (!n.refresh() || !n.isVisibleToUser() || !button(n).equals(was)) return "NOT FOUND any more: \"" + clip(q) + "\" was there, but went out of view while Maya "
                             + "brought it to the middle. Call read_screen to act on it.";
-                    n = now;
                     n.getBoundsInScreen(r);
                 }
                 String found = "FOUND after " + i + (i == 1 ? " scroll" : " scrolls") + ": \"" + clip(n.getText() != null ? n.getText()
@@ -3186,7 +3185,7 @@ final class Tools {
             a.cover = null;
         } else if (control != null) {
             a.cover = control;
-            a.over = inWeb(n) && Guard.riskyLabel(control) == null ? TapPlan.Over.MAYBE : TapPlan.Over.CONTROL;
+            a.over = inWeb(n) && !Guard.careful(control) ? TapPlan.Over.MAYBE : TapPlan.Over.CONTROL;
         } else if (a.cover != null) a.over = TapPlan.Over.PLAIN;
         return a;
     }
