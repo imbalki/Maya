@@ -84,6 +84,22 @@ public class MayaChatListLogicTest {
     }
 
     @Test
+    public void keptDraftWordsNameAndPresenceIgnoreMicDotsAndUntouchedChats() {
+        assertEquals("hello world", MayaChatListLogic.draftWords("  hello \u2022\u2022\u2022\n  world "));
+        assertEquals("", MayaChatListLogic.draftWords("   "));
+        assertEquals("", MayaChatListLogic.draftWords(" \u2022\u2022\u2022 "));
+        assertEquals("", MayaChatListLogic.draftWords(null));
+        assertFalse(MayaChatListLogic.draftExists("   ", 0));
+        assertFalse(MayaChatListLogic.draftExists(" \u2022\u2022\u2022 ", 0));
+        assertTrue(MayaChatListLogic.draftExists("half typed", 0));
+        assertTrue(MayaChatListLogic.draftExists("", 2));
+        assertEquals("half typed", MayaChatListLogic.draftRowName("", "New Maya chat", "half typed"));
+        assertEquals("Trip to Ooty", MayaChatListLogic.draftRowName("Trip to Ooty", "Trip to Ooty", "hello"));
+        assertEquals("New Maya chat", MayaChatListLogic.draftRowName("", "New Maya chat", ""));
+        assertEquals("words", MayaChatListLogic.draftRowName(null, "Label", "words"));
+    }
+
+    @Test
     public void rowIconFollowsTheDrawingKinds() {
         MayaChatListLogic.ChatIcon shop = MayaChatListLogic.iconFor("Compare chargers", "Checking shop 2");
         assertEquals("cart", shop.icon);
@@ -126,6 +142,20 @@ public class MayaChatListLogicTest {
                 && src.contains("MayaLook.secureWindow("));
         assertTrue("rows keep a spoken hold-for-more action", src.contains("maya_chats_action_hold_more")
                 && src.contains("maya_chats_hold_more"));
+        assertTrue("drafts are read once per drawing and reach the groups, archived list and row signature",
+                main.contains("keptDrafts()") && main.contains("drafts = keptDrafts();")
+                        && main.contains("archivedChats(drafts)") && main.contains("chatLists(bubble, drafts)")
+                        && main.contains("draftSig")
+                        && src.contains("drafts = keptDrafts();")
+                        && src.contains("archivedChats(drafts)") && src.contains("chatLists(bubble, drafts)")
+                        && src.contains("chatRowTitle(ses, draft)") && src.contains("showsKeptDraft("));
+        assertTrue("large text puts the pill or time under the name",
+                src.contains("boolean large = MayaLook.effectiveScale(this, look) > 1.4f")
+                        && src.contains("if (large) {"));
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("kept drafts include attached files and send uses only snapshot files still in the tray",
+                chat.contains("PENDING_FILES") && chat.contains("static java.util.Map<String, Draft> keptDrafts()")
+                        && chat.contains("MicRules.stillAttached(") && chat.contains("waitingSpoken"));
 
         String strings = read("src/main/res/values/strings_maya_chats.xml");
         for (String name : new String[]{"maya_chats_title", "maya_chats_waiting", "maya_chats_answer",

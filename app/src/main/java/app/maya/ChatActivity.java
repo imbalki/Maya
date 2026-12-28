@@ -119,12 +119,57 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         /** A chat deleted (or an incognito one gone at start-up): its draft too, from memory and disk. */
         static void drop(String id) {
             KEPT.remove(id);
+            PENDING_FILES.remove(id);
         }
 
         java.util.Set<String> keySet() {
             sp();
             return map.keySet();
         }
+
+        /** A copy of every kept draft's words, read from disk once and memory after that. */
+        java.util.Map<String, String> snapshot() {
+            sp();
+            return new java.util.HashMap<>(map);
+        }
+    }
+
+    /** A chat's kept draft for the chat list: its unsent words and how many attached files wait with them. */
+    static final class Draft {
+        final String text;
+        final int files;
+
+        Draft(String text, int files) {
+            this.text = text == null ? "" : text;
+            this.files = Math.max(0, files);
+        }
+    }
+
+    /**
+     * Every chat's kept draft, read once for a drawing: text from the kept store (disk once), and attached files
+     * from the kept trays of this run. Main thread.
+     */
+    static java.util.Map<String, Draft> keptDrafts() {
+        java.util.Map<String, Draft> out = new java.util.HashMap<>();
+        for (java.util.Map.Entry<String, String> e : KEPT.snapshot().entrySet()) {
+            if (e.getValue() == null) continue;
+            out.put(e.getKey(), new Draft(e.getValue(), 0));
+        }
+        for (java.util.Map.Entry<String, java.util.List<String>> e : PENDING_FILES.entrySet()) {
+            java.util.List<String> l = e.getValue();
+            int n = l == null ? 0 : l.size();
+            if (n <= 0) continue;
+            Draft old = out.get(e.getKey());
+            out.put(e.getKey(), new Draft(old == null ? "" : old.text, n));
+        }
+        for (java.util.Map.Entry<String, java.util.List<String>> e : LINUX_CHIPS.entrySet()) {
+            java.util.List<String> l = e.getValue();
+            int n = l == null ? 0 : l.size();
+            if (n <= 0) continue;
+            Draft old = out.get(e.getKey());
+            out.put(e.getKey(), new Draft(old == null ? "" : old.text, (old == null ? 0 : old.files) + n));
+        }
+        return out;
     }
     /** Each chat's mic, so a paused recording outlives its screen. */
     private static final java.util.HashMap<String, ManualMic> MICS = new java.util.HashMap<>();
@@ -197,7 +242,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private LinearLayout interruptedBox, autoBox;
     private EditText input;
     private int maxBubble;
-    private final java.util.List<String> pending = new java.util.ArrayList<>(); // attachments for the next message
+    /** Attachments for the next message, per chat, kept while Maya runs (like the Linux chips). */
+    private java.util.List<String> pending = new java.util.ArrayList<>();
+    private static final java.util.Map<String, java.util.List<String>> PENDING_FILES = new java.util.HashMap<>();
     /** Each chat's screen now: a file still being copied when the phone turned goes to the new one (issue #148). */
     private static final java.util.Map<String, ChatActivity> SCREENS = new java.util.HashMap<>();
     /** Files sent to the chat's Linux tools, for the next message: their paths there (shown as chips, like attachments). */
@@ -232,6 +279,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         chatStyle = MayaChatStyle.of(this);
         MayaLook.apply(this);
+        boolean hadKeptFiles = PENDING_FILES.containsKey(ses.id);
+        pending = PENDING_FILES.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
         pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
         SCREENS.put(ses.id, this);
         maxBubble = (int) (getResources().getDisplayMetrics().widthPixels * 0.82f);
@@ -772,10 +821,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             input.setSelection(Math.max(0, Math.min(state.getInt("typed_at", typed.length()), typed.length())));
         }
         // and the files attached to it: a photo just taken was lost when the phone turned (issue #148)
-        java.util.ArrayList<String> attached = state == null ? null : state.getStringArrayList("attached");
+        java.util.ArrayList<String> attached = state == null || hadKeptFiles ? null : state.getStringArrayList("attached");
         if (attached != null && !attached.isEmpty()) {
             pending.addAll(attached);
             renderTray();
+        } else if (!pending.isEmpty()) {
+            renderTray(); // (chips kept from before the chat was left)
         }
         if (state == null) {
             attachSharedFiles(getIntent().getStringArrayListExtra("files"));
@@ -1036,6 +1087,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (stepFull != null) stepFull.resume();
         super.onResume();
         notifyWait.clear();
+        waitingSpoken = null;
         if (ses == null || isFinishing()) return;
         hub.addListener(this);
         Account.addListener(agentsChanged);
@@ -1081,6 +1133,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     @Override
     protected void onDestroy() {
         notifyWait.clear();
+        waitingSpoken = null;
         if (stepFull != null) stepFull.close();
         if (livePane != null) livePane.detach();
         // This screen's mic: with its bar up (paused, its words maybe still coming) it waits for this chat's next
@@ -1105,6 +1158,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         ManualMic m = MICS.remove(id);
         if (m != null) m.close();
         KEPT.remove(id);
+        PENDING_FILES.remove(id);
+        LINUX_CHIPS.remove(id);
     }
 
     /** A chat's mic with no screen: its box's text is the chat's kept one (KEPT), shown by its next screen. */
@@ -1317,9 +1372,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** Plain in-memory guard while Android's one-time notification prompt is open; never saved. */
     private final NotifyPrompt.Pending<Sessions.Session> notifyWait = new NotifyPrompt.Pending<>();
+    /** The dictation snapshot waiting on Android's notification prompt, if any. */
+    private Object[] waitingSpoken;
 
     private void send() {
         if (notifyWait.isWaiting()) return;
+        waitingSpoken = null;
         String text = input.getText().toString().trim();
         if (text.isEmpty() && pending.isEmpty() && pendingLinux.isEmpty()) return;
         // Ask BEFORE handing the message to ChatHub so the agent cannot open another app or tap
@@ -1348,18 +1406,25 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** Sends the message a mic recording is for: its own words and the files it started with, not files shared meanwhile. */
     private void sendSpoken(Object[] snap) {
         if (notifyWait.isWaiting()) return;
-        java.util.ArrayList<String> ownFiles = new java.util.ArrayList<>();
-        java.util.ArrayList<String> ownLinux = new java.util.ArrayList<>();
+        java.util.ArrayList<String> snapFiles = new java.util.ArrayList<>();
+        java.util.ArrayList<String> snapLinux = new java.util.ArrayList<>();
         java.util.ArrayList<String> ownTo = new java.util.ArrayList<>();
-        for (Object o : (java.util.List<?>) snap[0]) if (o instanceof String) ownFiles.add((String) o);
-        for (Object o : (java.util.List<?>) snap[1]) if (o instanceof String) ownLinux.add((String) o);
+        for (Object o : (java.util.List<?>) snap[0]) if (o instanceof String) snapFiles.add((String) o);
+        for (Object o : (java.util.List<?>) snap[1]) if (o instanceof String) snapLinux.add((String) o);
         for (Object o : (java.util.List<?>) snap[2]) if (o instanceof String) ownTo.add((String) o);
+        // Only the snapshot's files still in the tray go; files added meanwhile stay in the tray.
+        java.util.ArrayList<String> ownFiles = new java.util.ArrayList<>(MicRules.stillAttached(snapFiles, pending));
+        java.util.ArrayList<String> ownLinux = new java.util.ArrayList<>(MicRules.stillAttached(snapLinux, pendingLinux));
         String text = input.getText().toString().trim();
         if (text.isEmpty() && ownFiles.isEmpty() && ownLinux.isEmpty()) return;
         if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)) {
             if (!notifyWait.begin(ses)) return;
-            if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.FIRST_TASK)) return;
+            if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.FIRST_TASK)) {
+                waitingSpoken = snap; // carry this dictation's snapshot through the permission prompt
+                return;
+            }
             notifyWait.clear();
+            waitingSpoken = null;
         }
         text = quoting.around(text);
         sentAt = android.os.SystemClock.uptimeMillis();
@@ -4004,7 +4069,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         public boolean attachments(Object files) {
             if (!(files instanceof Object[])) return attachments();
             Object[] s = (Object[]) files;
-            return !((java.util.List<?>) s[0]).isEmpty() || !((java.util.List<?>) s[1]).isEmpty();
+            return !MicRules.stillAttached((java.util.List<?>) s[0], pending).isEmpty()
+                    || !MicRules.stillAttached((java.util.List<?>) s[1], pendingLinux).isEmpty();
         }
 
         @Override
@@ -4239,7 +4305,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (code == NotifyPrompt.REQUEST_CODE) {
             Sessions.Session target = notifyWait.consumeResult(code, !isFinishing() && !isDestroyed());
             if (target != null && hub != null && ses == target && hub.sessions.find(target.id) == target) {
-                send();
+                Object[] spoken = waitingSpoken;
+                waitingSpoken = null;
+                if (spoken != null) sendSpoken(spoken);
+                else send();
+            } else {
+                waitingSpoken = null;
             }
         }
         if (code == 3 && Voice.micAllowed(this)) manualMic.tap(); // (the mic's tap asked for it)

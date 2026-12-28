@@ -44,6 +44,21 @@ final class MicRules {
         return !now.isEmpty() || attachments;
     }
 
+    /**
+     * The files from a dictation's snapshot that are still in the tray now, in snapshot order and once each.
+     * Files removed from the tray while dictating stay out; files added meanwhile are not in the snapshot.
+     */
+    static java.util.List<String> stillAttached(java.util.List<?> snapshot, java.util.List<?> tray) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        if (snapshot == null || tray == null || tray.isEmpty()) return out;
+        for (Object o : snapshot) {
+            if (!(o instanceof String)) continue;
+            String f = (String) o;
+            if (tray.contains(f) && !out.contains(f)) out.add(f);
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------------ the phone's recognizer, started again
 
     /** A run of the phone's recognizer that ended sooner than this with nothing heard failed, rather than heard quiet. */

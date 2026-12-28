@@ -27,6 +27,8 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
     /** The archived chats are shown instead of the others (see setArchivedView). */
     private boolean showArchived;
     protected FrameLayout navSlot;
+    /** Every chat's kept draft, read once at the start of each drawing. */
+    protected java.util.Map<String, ChatActivity.Draft> drafts = java.util.Collections.emptyMap();
 
     @Override
     protected void onNewIntent(Intent intent) {
@@ -229,13 +231,33 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         if (archivedCount == 0 && showArchived) archivedMode(false);
     }
 
-    /** Top-level archived chats that rest, newest first: the archived view's list. */
-    protected List<Sessions.Session> archivedChats() {
+    /** Top-level archived chats that rest (or have a kept draft), newest first: the archived view's list. */
+    protected List<Sessions.Session> archivedChats(java.util.Map<String, ChatActivity.Draft> withDrafts) {
         final List<Sessions.Session> archived = new ArrayList<>(); // (a helper's chat is listed by its parent's)
-        for (Sessions.Session ses : hub.sessions.all)
-            if (ses.parent.isEmpty() && ses.archived && !ses.running && !ses.messages.isEmpty()) archived.add(ses);
+        for (Sessions.Session ses : hub.sessions.all) {
+            if (!ses.parent.isEmpty() || !ses.archived || ses.running) continue;
+            if (!ses.messages.isEmpty() || hasKeptDraft(ses, withDrafts)) archived.add(ses);
+        }
         java.util.Collections.sort(archived, (a, b) -> Long.compare(b.updated, a.updated));
         return archived;
+    }
+
+    protected List<Sessions.Session> archivedChats() {
+        return archivedChats(drafts);
+    }
+
+    /** All kept drafts read once for this drawing (disk first time, then memory). */
+    protected java.util.Map<String, ChatActivity.Draft> keptDrafts() {
+        return ChatActivity.keptDrafts();
+    }
+
+    protected ChatActivity.Draft draftFor(Sessions.Session ses) {
+        return ses == null ? null : drafts.get(ses.id);
+    }
+
+    static boolean hasKeptDraft(Sessions.Session ses, java.util.Map<String, ChatActivity.Draft> withDrafts) {
+        ChatActivity.Draft d = ses == null || withDrafts == null ? null : withDrafts.get(ses.id);
+        return d != null && MayaChatListLogic.draftExists(d.text, d.files);
     }
 
     /** As setArchivedView, without drawing again (render itself may call it). */
@@ -275,6 +297,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
 
     protected void draw() {
         beginDraw();
+        drafts = keptDrafts();
         navSlot.removeAllViews();
         navSlot.addView(bottomNav(this, NAV_CHATS, hub.runningCount()));
 
@@ -311,7 +334,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         name.addView(status);
         top.addView(name, weight1());
         // archived chats: a view of their own, one tap from the top (it was a section at the very end of the list)
-        final List<Sessions.Session> archived = archivedChats();
+        final List<Sessions.Session> archived = archivedChats(drafts);
         int archivedCount = archived.size();
         clearArchivedIfEmpty(archivedCount);
         if (archivedCount > 0 || showArchived) {
@@ -384,7 +407,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             list.addView(g, inset(this));
         }
 
-        ChatLists lists = chatLists(bubble);
+        ChatLists lists = chatLists(bubble, drafts);
         List<Sessions.Session> working = lists.working, pinned = lists.pinned, recent = lists.recent;
         if (!working.isEmpty()) {
             list.addView(sectionHeader(getString(R.string.main_section_working), working.size()));
@@ -480,7 +503,11 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
 
     /** The Chats tab's groups (working, pinned, recent) for a bubble state. */
     protected ChatLists chatLists(Bubble bubble) {
-        return new ChatLists(hub.sessions, bubble);
+        return chatLists(bubble, drafts);
+    }
+
+    protected ChatLists chatLists(Bubble bubble, java.util.Map<String, ChatActivity.Draft> withDrafts) {
+        return new ChatLists(hub.sessions, bubble, withDrafts);
     }
 
     /** Chats in one rounded card, a hairline between them. */
@@ -507,9 +534,12 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
 
     /** What a chat row shows, so the row cache redraws it only when that changes. */
     protected String rowSignature(Sessions.Session ses, Bubble b) {
+        ChatActivity.Draft d = draftFor(ses);
+        String draftSig = d == null ? "" : d.text + "\u0001" + d.files;
         return System.identityHashCode(ses) + "|" + ses.label() + "|" + ses.pinned + ses.archived + (ses.schedule != null)
                 + ses.unread + ses.running + "|" + ses.updated + "|" + rowTime(ses) + "|" + ses.backend + "|"
-                + Models.shownModel(ses) + "|" + ses.status + "|" + (b != null && b.waitingIn(ses)) + "|" + ses.messages.size();
+                + Models.shownModel(ses) + "|" + ses.status + "|" + (b != null && b.waitingIn(ses)) + "|" + ses.messages.size()
+                + "|" + draftSig;
     }
 
     /** A row's time words (Buddy's relative words by default; Maya's list uses clock time, day name or short date). */
@@ -521,7 +551,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         LinearLayout r = listRow(this);
         r.setPaddingRelative(dp(this, 14), dp(this, 14), dp(this, 14), dp(this, 14));
         r.addView(agentTile(this, ses.backend));
-        r.addView(chatColumn(this, ses, MayaService.get() == null ? null : MayaService.get().bubble()), weight1());
+        r.addView(chatColumn(this, ses, MayaService.get() == null ? null : MayaService.get().bubble(), draftFor(ses)), weight1());
         r.setOnClickListener(v -> open(ses));
         r.setOnLongClickListener(v -> {
             chatMenu(ses);
@@ -824,10 +854,14 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         final List<Sessions.Session> working = new ArrayList<>(), pinned = new ArrayList<>(), recent = new ArrayList<>();
 
         ChatLists(Sessions sessions, Bubble bubble) {
+            this(sessions, bubble, ChatActivity.keptDrafts());
+        }
+
+        ChatLists(Sessions sessions, Bubble bubble, java.util.Map<String, ChatActivity.Draft> withDrafts) {
             for (Sessions.Session ses : sessions.all) {
                 if (!ses.parent.isEmpty()) continue; // a helper: its parent's chat lists it
                 if (ses.running) working.add(ses);
-                else if (ses.messages.isEmpty()) continue; // hide untouched new chats
+                else if (ses.messages.isEmpty() && !hasKeptDraft(ses, withDrafts)) continue; // hide untouched new chats
                 else if (ses.archived) continue; // in the archived list
                 else if (ses.pinned) pinned.add(ses);
                 else recent.add(ses);
@@ -838,16 +872,43 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         }
     }
 
+    /** True for a chat with no sent message whose unsent words or attached files wait as a kept draft. */
+    static boolean showsKeptDraft(Sessions.Session ses, ChatActivity.Draft d) {
+        return ses != null && ses.messages.isEmpty() && d != null
+                && MayaChatListLogic.draftExists(d.text, d.files);
+    }
+
+    /** A draft-only chat's row name: its title when it has one, else the draft's first words, else its label. */
+    static String chatRowTitle(Sessions.Session ses, ChatActivity.Draft d) {
+        if (showsKeptDraft(ses, d)) {
+            return MayaChatListLogic.draftRowName(ses.title, ses.label(), MayaChatListLogic.draftWords(d.text));
+        }
+        return ses.label();
+    }
+
+    /** The line under a draft-only chat's row: "Not sent: " and its first words (or its attachments). */
+    static String draftLine(Context c, ChatActivity.Draft d) {
+        if (d == null) return "";
+        String words = MayaChatListLogic.draftWords(d.text);
+        String part = words.isEmpty() ? MayaApp.plural(R.plurals.attach_count, d.files, d.files) : words;
+        return c.getString(R.string.maya_chats_not_sent, part);
+    }
+
     /**
      * A chat's row next to its agent tile, the same in the Chats tab and the bubble's list: title, pin, clock, time and
      * unread dot; agent · model; what it does now, or its last message.
      */
     static LinearLayout chatColumn(Context c, Sessions.Session ses, Bubble b) {
+        return chatColumn(c, ses, b, null);
+    }
+
+    static LinearLayout chatColumn(Context c, Sessions.Session ses, Bubble b, ChatActivity.Draft draft) {
         LinearLayout col = column(c);
         col.setPaddingRelative(dp(c, 14), 0, 0, 0);
+        boolean draftOnly = showsKeptDraft(ses, draft);
 
         LinearLayout first = row(c);
-        first.addView(single(title(c, ses.label(), 15)), weight1());
+        first.addView(single(title(c, chatRowTitle(ses, draft), 15)), weight1());
         if (ses.pinned && !ses.archived) {
             android.widget.ImageView pin = icon(c, R.drawable.ms_push_pin, MUTED, 14);
             pin.setContentDescription(c.getString(R.string.chat_pinned_marker));
@@ -888,12 +949,16 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             col.addView(thinBar(c));
         } else {
             String last = "";
-            for (int i = ses.messages.size() - 1; i >= 0; i--) {
-                Sessions.Msg m = ses.messages.get(i);
-                if ((m.kind == Bubble.Kind.MAYA || m.kind == Bubble.Kind.USER) && !m.preview().isEmpty()) {
-                    String preview = Ui.linkText(m.preview()).replace('\n', ' ');
-                    last = m.kind == Bubble.Kind.USER ? c.getString(R.string.main_chat_last_you, preview) : preview;
-                    break;
+            if (draftOnly) {
+                last = draftLine(c, draft);
+            } else {
+                for (int i = ses.messages.size() - 1; i >= 0; i--) {
+                    Sessions.Msg m = ses.messages.get(i);
+                    if ((m.kind == Bubble.Kind.MAYA || m.kind == Bubble.Kind.USER) && !m.preview().isEmpty()) {
+                        String preview = Ui.linkText(m.preview()).replace('\n', ' ');
+                        last = m.kind == Bubble.Kind.USER ? c.getString(R.string.main_chat_last_you, preview) : preview;
+                        break;
+                    }
                 }
             }
             if (!last.isEmpty()) {

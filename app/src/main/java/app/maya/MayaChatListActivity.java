@@ -91,6 +91,7 @@ public final class MayaChatListActivity extends MainActivity {
     @Override
     protected void draw() {
         beginDraw();
+        drafts = keptDrafts(); // read once per drawing, not once per chat
         MayaLook.apply(this);
         MayaLook.Style fresh = MayaLook.style(this);
         String key = styleKey(fresh);
@@ -104,7 +105,7 @@ public final class MayaChatListActivity extends MainActivity {
         boolean hasPrivate = hasPrivateChat();
         MayaLook.secureScreen(this, true, hasPrivate);
 
-        List<Sessions.Session> archived = archivedChats();
+        List<Sessions.Session> archived = archivedChats(drafts);
         int archivedCount = archived.size();
         clearArchivedIfEmpty(archivedCount);
         boolean archivedView = showingArchived();
@@ -155,7 +156,7 @@ public final class MayaChatListActivity extends MainActivity {
                     () -> go(WaitingActivity.class)));
         }
 
-        ChatLists lists = chatLists(bubble);
+        ChatLists lists = chatLists(bubble, drafts);
         addGroup(R.string.maya_chats_working_now, lists.working);
         addGroup(R.string.maya_chats_pinned, lists.pinned);
         addGroup(R.string.maya_chats_recent, lists.recent);
@@ -306,6 +307,8 @@ public final class MayaChatListActivity extends MainActivity {
             String doing = MayaChatListLogic.plainPreview(ses.status);
             return doing.isEmpty() ? getString(R.string.maya_chats_working_default) : doing;
         }
+        ChatActivity.Draft draft = draftFor(ses);
+        if (showsKeptDraft(ses, draft)) return draftLine(this, draft);
         return rowPreview(ses);
     }
 
@@ -324,12 +327,15 @@ public final class MayaChatListActivity extends MainActivity {
     @Override
     protected View makeChatRow(final Sessions.Session ses) {
         Bubble b = bubble();
+        ChatActivity.Draft draft = draftFor(ses);
         boolean waitingCard = b != null && b.waitingIn(ses);
+        String titleText = chatRowTitle(ses, draft);
         String subText = rowSubtitle(ses, b);
         String timeText = rowTime(ses);
         String pillText = getString(waitingCard ? R.string.maya_chats_waiting_pill : R.string.maya_chats_working);
+        boolean large = MayaLook.effectiveScale(this, look) > 1.4f;
 
-        MayaChatListLogic.ChatIcon icon = MayaChatListLogic.iconFor(ses.label(), subText);
+        MayaChatListLogic.ChatIcon icon = MayaChatListLogic.iconFor(titleText, subText);
         LinearLayout r = MayaLook.row(this, 14);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setMinimumHeight(MayaLook.dp(this, 60));
@@ -339,7 +345,7 @@ public final class MayaChatListActivity extends MainActivity {
         LinearLayout col = MayaLook.column(this, 0);
         LinearLayout titleRow = MayaLook.row(this, 6);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = MayaLook.text(this, look, ses.label(), 17f, 600, look.p.ink);
+        TextView title = MayaLook.text(this, look, titleText, 17f, 600, look.p.ink);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
@@ -365,8 +371,8 @@ public final class MayaChatListActivity extends MainActivity {
             sub.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(sub, new LinearLayout.LayoutParams(MATCH, WRAP));
         }
-        r.addView(col, new LinearLayout.LayoutParams(0, WRAP, 1f));
 
+        TextView status = null;
         if (ses.running) {
             TextView pill = MayaLook.text(this, look, pillText, 16f, 600, look.p.green);
             pill.setBackground(MayaLook.pill(this, look.p.greenBg, 0, 15));
@@ -375,20 +381,33 @@ public final class MayaChatListActivity extends MainActivity {
             pill.setMinHeight(MayaLook.dp(this, 30));
             pill.setGravity(Gravity.CENTER);
             pill.setSingleLine(true);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(WRAP, WRAP);
-            plp.gravity = Gravity.CENTER_VERTICAL;
-            r.addView(pill, plp);
+            status = pill;
         } else if (!timeText.isEmpty()) {
             TextView time = MayaLook.text(this, look, timeText, 16f, 400, look.p.sub);
             time.setSingleLine(true);
-            time.setPaddingRelative(0, MayaLook.dp(this, 8), 0, 0);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(WRAP, WRAP);
-            tlp.gravity = Gravity.TOP;
-            r.addView(time, tlp);
+            if (!large) time.setPaddingRelative(0, MayaLook.dp(this, 8), 0, 0);
+            status = time;
+        }
+
+        if (large) {
+            // Large text: the pill or time gets its own line below the name and preview, so the name has full width.
+            if (status != null) {
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                slp.topMargin = MayaLook.dp(this, 4);
+                col.addView(status, slp);
+            }
+            r.addView(col, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        } else {
+            r.addView(col, new LinearLayout.LayoutParams(0, WRAP, 1f));
+            if (status != null) {
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                slp.gravity = ses.running ? Gravity.CENTER_VERTICAL : Gravity.TOP;
+                r.addView(status, slp);
+            }
         }
 
         String right = ses.running ? pillText : timeText;
-        String desc = MayaActivityLogic.joinLabel(ses.label(), subText, ", ");
+        String desc = MayaActivityLogic.joinLabel(titleText, subText, ", ");
         desc = MayaActivityLogic.joinLabel(desc, right, ", ");
         if (ses.schedule != null) {
             desc = MayaActivityLogic.joinLabel(desc, getString(R.string.schedule_marker), ", ");

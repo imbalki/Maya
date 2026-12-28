@@ -47,6 +47,28 @@ final class MayaChatListLogic {
         return plain.replaceAll("\\s+", " ").trim();
     }
 
+    /** A kept draft's first words on one line: mic dots gone, spaces collapsed, trimmed. */
+    static String draftWords(String raw) {
+        if (raw == null) return "";
+        String t = raw.replace(" " + ManualMic.DOTS, "").replace(ManualMic.DOTS, "");
+        return t.replaceAll("\\s+", " ").trim();
+    }
+
+    /** True when a kept draft has half-typed words or attached files waiting. */
+    static boolean draftExists(String rawText, int files) {
+        return !draftWords(rawText).isEmpty() || files > 0;
+    }
+
+    /** A draft-only chat's row name: its title when it has one, else the draft's first words, else its normal label. */
+    static String draftRowName(String sessionTitle, String normalLabel, String draftWords) {
+        if (sessionTitle != null && !sessionTitle.trim().isEmpty()) {
+            String t = normalLabel == null ? "" : normalLabel.trim();
+            return t.isEmpty() ? sessionTitle.trim() : t;
+        }
+        if (draftWords != null && !draftWords.trim().isEmpty()) return draftWords.trim();
+        return normalLabel == null ? "" : normalLabel;
+    }
+
     /** The icon tile a chat row uses, reusing the shared Activity tile palette roles. */
     enum ChatIcon {
         CART("cart", MayaActivityLogic.Tile.ORANGE),

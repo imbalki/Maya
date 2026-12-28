@@ -18,6 +18,7 @@
     <string name="maya_chats_new_chat">New chat</string>
     <string name="maya_chats_empty">No chats yet. Tap New chat to start one.</string>
     <string name="maya_chats_hold_more">Hold for more</string>
+    <string name="maya_chats_not_sent">Not sent: %1$s</string>
     <string name="maya_chats_rename">Rename</string>
     <string name="maya_chats_rename_title">Rename chat</string>
     <string name="maya_chats_rename_hint">Empty: its first message</string>
