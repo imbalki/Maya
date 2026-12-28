@@ -471,6 +471,25 @@ final class ChatHub {
         return send(ses, text, null);
     }
 
+    /**
+     * A message spoken in a live voice call: shown as the user's words, and the agent is told to begin its answer
+     * with the result in one or two short sentences (so the call can read that first and offer the rest).
+     */
+    String sendSpokenByVoice(Sessions.Session ses, String text) {
+        clearRetryOnNewMessage(ses);
+        boolean was = userSend;
+        userSend = true;
+        try {
+            switchNow(ses, false);
+            String prompt = "[Live voice call] " + text
+                    + "\n\n(This message was spoken in a live voice call. Begin your answer with the result in one or"
+                    + " two short sentences.)";
+            return sendWithKind(FreeModels.SendGate.SenderKind.USER, ses, text, null, prompt, false, false);
+        } finally {
+            userSend = was;
+        }
+    }
+
     /** Sends a message with attachments (ids from Attachments); the helper fetches them before the agent runs. */
     String send(final Sessions.Session ses, String text, List<String> files) {
         clearRetryOnNewMessage(ses);

@@ -65,7 +65,9 @@ final class CodexLive {
             + "didn't say. Don't read phone numbers aloud when the contact's name was said. When the agent waits for the user to approve something or to answer a question, say what it "
             + "is in a sentence and ask them to answer out loud (yes or no, or one of the choices) or on the screen. "
             + "Maya takes their spoken answer itself: never say something is approved or chosen unless a "
-            + AGENT.trim() + " message says so.";
+            + AGENT.trim() + " message says so. When a message ends with a question asking whether to read more, "
+            + "ask it exactly as written; if the user says read more, yes or go on right after it, call remain_silent, "
+            + "since Maya will send you the next part.";
 
     /** The chat screen showing the live bar. */
     interface Ui {
@@ -98,6 +100,8 @@ final class CodexLive {
     private static long started, lastActivity;
     /** Short progress lines while the agent works on a long job (plain rules). */
     private static LiveProgress progress = new LiveProgress();
+    /** A long answer's remaining parts while its "read more" offer is fresh. */
+    private static LiveSpeech.Reading reading;
     /** When the ChatGPT call was placed (its page opened): only once the chat has the focus. */
     private static long placed;
     /** The user's words not yet sent to the chat; the voice's current line. */
@@ -271,6 +275,7 @@ final class CodexLive {
         lastActivity = SystemClock.elapsedRealtime();
         if (on) {
             keepHeard();
+            reading = null;
             held = true;
             saying.setLength(0);
             audible = false;
@@ -417,6 +422,7 @@ final class CodexLive {
     private static void markTaskPaused() {
         if (ses == null || taskPaused) return;
         taskPaused = true;
+        reading = null;
         log("task paused: live voice stays on");
         heard.setLength(0);
         if (app != null) {
@@ -571,6 +577,7 @@ final class CodexLive {
         started = lastActivity = SystemClock.elapsedRealtime();
         progress = new LiveProgress();
         progress.start(started);
+        reading = null;
         Voice.screenHold(); // the screen stays on from live voice's start until it ends
         heard.setLength(0);
         saying.setLength(0);
@@ -627,6 +634,7 @@ final class CodexLive {
         ses = null;
         connected = held = byTask = taskPaused = muted = false;
         progress = new LiveProgress();
+        reading = null;
         byTaskPkg = byTaskPrev = null;
         opensChat = null;
         opensAt = 0;
@@ -809,19 +817,32 @@ final class CodexLive {
 
     // ------------------------------------------------------------------ the chat's agent → the voice
 
-    /** Something the chat's agent said (main thread): the voice says it. */
+    /** Something the chat's agent said (main thread): the voice says its start, and offers to read the rest. */
     static void agentSaid(Sessions.Session s, String text) {
         if (!on(s) || text == null || text.trim().isEmpty()) return;
         awaiting = false;
-        String t = text.trim();
-        if (t.length() > 4000) t = t.substring(0, 4000) + "…";
-        tell(AGENT + t);
+        reading = null;
+        if (!liveSound(app)) {
+            status();
+            return;
+        }
+        List<String> parts = LiveSpeech.chunks(text);
+        if (parts.isEmpty()) {
+            tell(AGENT + app.getString(R.string.maya_live_answer_in_chat));
+        } else if (parts.size() == 1) {
+            tell(AGENT + parts.get(0));
+        } else {
+            reading = new LiveSpeech.Reading(parts, SystemClock.elapsedRealtime() + LiveSpeech.FOLLOW_UP_MS);
+            tell(AGENT + parts.get(0) + " " + app.getString(R.string.maya_live_read_more_offer));
+        }
         status();
     }
 
     /** The agent waits for the user (an approval or a question; main thread): input is its confirm or ask call's. */
     static void agentWaiting(Sessions.Session s, String what, JSONObject input) {
-        if (!on(s) || phone || held) return; // (held: hold says it once the chat is back; LiveTalk reads the card itself out once it shows)
+        if (!on(s)) return;
+        reading = null;
+        if (phone || held) return; // (held: hold says it once the chat is back; LiveTalk reads the card itself out once it shows)
         org.json.JSONArray o = input == null ? null : input.optJSONArray("options");
         if (o != null && o.length() > 0) {
             StringBuilder b = new StringBuilder();
@@ -851,6 +872,10 @@ final class CodexLive {
     /** One short progress line while an agent works on a long job, unless paused, a card waits or someone speaks. */
     private static void maybeProgress(long now) {
         if (ses == null || !ses.running || held || taskPaused || HandBack.taken() || !liveSound(app)) return;
+        if (reading != null) {
+            if (reading.active(now)) return;
+            reading = null;
+        }
         boolean voiceBusy = midTurn() || (phone && LiveTalk.listening()) || (!phone && saying.length() > 0);
         if (voiceBusy) {
             progress.active(now); // the quiet spell starts again once speech (or the person) ends
@@ -1065,7 +1090,23 @@ final class CodexLive {
         String words = clean(heard);
         if (s == null || held || sent || words.isEmpty() || !LiveTurns.sendsWordsWhilePaused(taskPaused)) return;
         if (endIfBlocked()) return;
-        progress.active(SystemClock.elapsedRealtime());
+        long now = SystemClock.elapsedRealtime();
+        progress.active(now);
+        if (reading != null) {
+            if (reading.active(now) && LiveSpeech.wantsMore(words)) {
+                log("voice reads the next part");
+                lastActivity = now;
+                heard.setLength(0);
+                line("");
+                reading.fresh(now);
+                String part = reading.nextPart();
+                String offer = reading.hasMore() ? " " + app.getString(R.string.maya_live_read_more_offer) : "";
+                tell(AGENT + part + offer);
+                status();
+                return;
+            }
+            reading = null; // anything else is a normal message
+        }
         if (phone && LiveTalk.answerable(app, s)) { // the agent's own question: the words are its answer
             lastActivity = SystemClock.elapsedRealtime();
             heard.setLength(0);
@@ -1092,7 +1133,7 @@ final class CodexLive {
             return;
         }
         // a new task, or a note for the one under way; cards and Guard work as always
-        String err = ChatHub.get(app).send(s, words);
+        String err = ChatHub.get(app).sendSpokenByVoice(s, words);
         if (err != null) {
             log("to chat failed");
             awaiting = false;

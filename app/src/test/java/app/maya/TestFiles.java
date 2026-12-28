@@ -13,6 +13,7 @@ final class TestFiles {
     static String read(String p) throws Exception {
         Path f = Paths.get(p);
         if (!Files.exists(f)) f = Paths.get("app", p);
+        if (!Files.exists(f)) f = Paths.get("..", p);
         return new String(Files.readAllBytes(f), StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English text for live voice reading long answers. Not translated yet. -->
+<resources>
+    <string name="maya_live_read_more_offer">The rest is in the chat. Shall I read more?</string>
+    <string name="maya_live_answer_in_chat">The answer is in the chat.</string>
+</resources>
