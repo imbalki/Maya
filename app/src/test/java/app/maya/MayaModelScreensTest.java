@@ -90,6 +90,10 @@ public class MayaModelScreensTest {
         assertTrue(models.contains("FreeModels.catalogSnapshot(this)"));
         assertTrue(models.contains("OpenRouterModels.priceAmounts(info)"));
         assertTrue(models.contains("EXTRA_FILTER"));
+        assertTrue("list uses the visible ordering", models.contains("MayaModelLogic.visible(models, filter, query)"));
+        assertTrue("typing waits before redrawing", models.contains("MayaModelLogic.SEARCH_DEBOUNCE_MS"));
+        assertTrue("Show more pages through the logic", models.contains("MayaModelLogic.moreShown("));
+        assertTrue("number shown is saved", models.contains("STATE_VISIBLE"));
     }
 
     @Test
@@ -173,6 +177,7 @@ public class MayaModelScreensTest {
         assertEquals("Cheap", strings.get("maya_models_filter_cheap"));
         assertEquals("Sees pictures", strings.get("maya_models_filter_pictures"));
         assertEquals("All", strings.get("maya_models_filter_all"));
+        assertEquals("Show more", strings.get("maya_models_show_more"));
         assertTrue(strings.get("maya_brain_more_sub").contains("effort"));
     }
 

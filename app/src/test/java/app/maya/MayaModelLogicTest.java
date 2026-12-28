@@ -159,7 +159,7 @@ public class MayaModelLogicTest {
             assertFalse("search does not force a non-matching current model first", m.current);
         }
         List<MayaModelLogic.Model> noCurrent = new ArrayList<>(sample());
-        assertEquals("openrouter/deepseek-v4.1-flash",
+        assertEquals("opencode/deepseek-v4.1-flash-free",
                 MayaModelLogic.visible(noCurrent, MayaModelLogic.Filter.ALL, "").get(0).id);
     }
 
