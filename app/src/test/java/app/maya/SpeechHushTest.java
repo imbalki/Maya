@@ -81,7 +81,7 @@ public class SpeechHushTest {
 
         String phone = method(voice, "private static void phoneSpeak(Context c, String clean, int stop) {");
         has("waiting for the engine", phone, "if (Hush.stale(stop)) return;");
-        has("engine pending", phone, "pendingStop = stop;");
+        has("engine pending", phone, "waiting(clean, stop);");
         String init = method(voice, "private static void initPhoneTts(Context app, int status, boolean pinned, int gen) {");
         has("engine start check", init, "if (text != null && !Hush.stale(stop)) say(text, stop);");
         has("pinned engine fallback", init, "!Hush.stale(textStop)");
