@@ -150,6 +150,51 @@ final class WorkUi {
         return a.text.equals(b.text) && x.sub.equals(y.sub) && x.file.equals(y.file);
     }
 
+    /**
+     * A run of web checks as one plain line (never red): "Checked 6 shops, 3 did not open" / "Checked 6 pages".
+     * The individual steps, with their own errors and results, are behind a tap.
+     */
+    static final class WebGroup {
+        final LinearLayout view;
+        private final TextView label;
+        private final ImageView arrow;
+        private final MayaChatStyle st;
+        private String drawn = "";
+        boolean open;
+
+        WebGroup(Context c, Runnable changed, MayaChatStyle st) {
+            this.st = st;
+            view = row(c);
+            view.setMinimumHeight(dp(c, 44));
+            view.setPaddingRelative(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
+            view.addView(icon(c, R.drawable.ms_public, tint(Work.WEB, false, st)[1], 18));
+            label = st != null ? st.text(c, "", 15f, 400, st.text) : text(c, "", 14, TEXT);
+            label.setPaddingRelative(dp(c, 12), 0, dp(c, 8), 0);
+            view.addView(label, weight1());
+            arrow = icon(c, R.drawable.ms_expand_more, st != null ? st.muted : MUTED, 18);
+            view.addView(arrow);
+            view.setBackgroundResource(ripple(c, false));
+            view.setOnClickListener(v -> {
+                open = !open;
+                changed.run();
+            });
+        }
+
+        void sync(int checked, int failed, boolean shopping) {
+            Context c = view.getContext();
+            String text = WebDigest.line(checked, failed, shopping);
+            String key = checked + "|" + failed + "|" + shopping + "|" + open;
+            if (!view.isShown() && !drawn.isEmpty()) drawn = "";
+            view.setVisibility(View.VISIBLE);
+            if (drawn.equals(key)) return;
+            drawn = key;
+            label.setText(text);
+            view.setContentDescription(text);
+            arrow.setImageResource(open ? R.drawable.ms_expand_less : R.drawable.ms_expand_more);
+            view.setStateDescription(c.getString(open ? R.string.work_details_open : R.string.work_details_closed));
+        }
+    }
+
     /** A tap shows the individual rows, each with its own result, timing and picture. */
     static final class Repeats {
         final LinearLayout view;
@@ -807,9 +852,11 @@ final class WorkUi {
 
     // ------------------------------------------------------------------ the agent's thinking, in the stream
 
-    /** Its thoughts as they come, quiet text without a tap; a long one shows its start, and all of it on a tap. */
+    /**
+     * Its thoughts, hidden by default: one pure line ("Thinking…" while it works, then "Thought for 12 s"), with the
+     * whole text behind a tap. Nothing is removed from the saved chat.
+     */
     static final class Thought {
-        private static final int LINES = 3, LIVE_TAIL = 170;
         final Sessions.Msg msg;
         final TextView view;
         private String drawn;
@@ -824,8 +871,8 @@ final class WorkUi {
             view = st != null ? st.text(c, "", 16f, 400, st.muted) : text(c, "", 15, MUTED);
             view.setLineSpacing(0, 1.15f);
             view.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
-            view.setEllipsize(android.text.TextUtils.TruncateAt.END);
             view.setOnClickListener(v -> {
+                if (msg.thinking) return; // (its words stay behind the tap once it is done)
                 whole = !whole;
                 drawn = null;
                 sync();
@@ -841,20 +888,25 @@ final class WorkUi {
 
         void sync() {
             String t = msg.thought == null ? "" : msg.thought.trim();
-            if (t.equals(drawn) && live == msg.thinking) return;
+            boolean now = msg.thinking;
+            if (t.equals(drawn) && live == now && !(!now && whole)) return;
             drawn = t;
-            live = msg.thinking;
+            live = now;
+            Context c = view.getContext();
             if (live) {
-                view.setMaxLines(Integer.MAX_VALUE);
-                // its latest words, from a whole one; a text without spaces there (Chinese, Japanese, a long address)
-                // is cut where the tail begins, at a whole character
-                int at = t.length() - LIVE_TAIL, word = at <= 0 ? -1 : t.indexOf(' ', at);
-                if (at > 0 && Character.isLowSurrogate(t.charAt(at))) at++;
-                String end = at <= 0 ? t : word >= 0 ? "… " + t.substring(word + 1) : "… " + t.substring(at);
-                view.setText(end.replaceAll("(?m)^\\s*[#*]+\\s*|\\*\\*", "").replaceAll("\n{2,}", "\n"));
+                view.setMaxLines(1);
+                view.setText(c.getString(R.string.hub_thinking));
             } else {
-                view.setMaxLines(whole ? Integer.MAX_VALUE : LINES);
-                view.setText(whole ? markdown(t, null) : Ui.copyText(t).replaceAll("(?m)^\\s*[#*]+\\s*|\\*\\*", "").replaceAll("\n{2,}", "\n"));
+                String head = ThoughtRow.label(c, msg);
+                if (whole && !t.isEmpty()) {
+                    view.setMaxLines(Integer.MAX_VALUE);
+                    android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder(head);
+                    b.append("\n\n").append(markdown(t, null));
+                    view.setText(b);
+                } else {
+                    view.setMaxLines(1);
+                    view.setText(head);
+                }
             }
         }
     }

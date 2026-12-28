@@ -139,6 +139,7 @@ final class Turns {
             final java.util.List<Sessions.Msg> steps = new java.util.ArrayList<>();
             final java.util.List<Object> rows = new java.util.ArrayList<>();
             final java.util.Map<WorkUi.Row, WorkUi.Repeats> groups = new java.util.HashMap<>();
+            final java.util.Map<WorkUi.Row, WorkUi.WebGroup> webGroups = new java.util.HashMap<>();
             LinearLayout box;
             Sessions.Msg said;
             View view;
@@ -232,50 +233,96 @@ final class Turns {
         }
 
         void sync() {
+            Sessions.Session ses = host.ses();
+            boolean shopping = ses != null && ses.search != null && ses.search.shopping();
             for (Part p : parts) {
-                int through = 0;
-                boolean show = true;
-                for (int i = 0; i < p.rows.size(); i++) {
+                for (int i = 0; i < p.rows.size(); ) {
                     Object o = p.rows.get(i);
                     if (o instanceof WorkUi.Thought) {
                         ((WorkUi.Thought) o).sync();
+                        i++;
                         continue;
                     }
                     WorkUi.Row r = (WorkUi.Row) o;
                     if (over && !open) {
                         r.release();
+                        i++;
+                        continue;
+                    }
+                    // Consecutive web checks fold into one plain line; their rows stay behind a tap.
+                    if (isWeb(r.msg)) {
+                        int end = i + 1;
+                        while (end < p.rows.size() && p.rows.get(end) instanceof WorkUi.Row
+                                && isWeb(((WorkUi.Row) p.rows.get(end)).msg)) end++;
+                        int checked = 0, failed = 0;
+                        for (int k = i; k < end; k++) {
+                            Sessions.Msg m = ((WorkUi.Row) p.rows.get(k)).msg;
+                            if (WebDigest.check(m.work)) {
+                                checked++;
+                                if (m.work.failed || m.notDone) failed++;
+                            }
+                        }
+                        WorkUi.WebGroup wg = p.webGroups.get(r);
+                        if (wg == null) {
+                            wg = new WorkUi.WebGroup(c, () -> {
+                                host.rows().toggled();
+                                sync();
+                            }, host.style());
+                            p.webGroups.put(r, wg);
+                            p.box.addView(wg.view, p.box.indexOfChild(r.view), full());
+                        }
+                        wg.sync(checked, failed, shopping);
+                        for (int k = i; k < end; k++) {
+                            WorkUi.Row row = (WorkUi.Row) p.rows.get(k);
+                            if (wg.open) {
+                                row.view.setVisibility(View.VISIBLE);
+                                row.sync(WorkUi.live(ses, row.msg));
+                            } else if (row.view.getVisibility() != View.GONE) {
+                                row.view.setVisibility(View.GONE);
+                                row.release();
+                            }
+                        }
+                        i = end;
                         continue;
                     }
                     // A result or a picture can change a row after the next one has arrived.
                     WorkUi.Repeats group = p.groups.get(r);
-                    if (i >= through) {
-                        through = i + 1;
-                        while (through < p.rows.size() && WorkUi.same(r.msg, p.steps.get(through))) through++;
-                        int count = through - i;
-                        show = true;
-                        if (count > 1) {
-                            if (group == null) {
-                                group = new WorkUi.Repeats(c, r.msg, () -> {
-                                    host.rows().toggled();
-                                    sync();
-                                }, host.style());
-                                group.open = r.opened();
-                                p.groups.put(r, group);
-                                p.box.addView(group.view, p.box.indexOfChild(r.view), full());
-                            }
-                            group.sync(count);
-                            show = group.open;
-                        } else if (group != null) group.view.setVisibility(View.GONE);
+                    int end = i + 1;
+                    while (end < p.rows.size() && p.rows.get(end) instanceof WorkUi.Row
+                            && !isWeb(((WorkUi.Row) p.rows.get(end)).msg)
+                            && WorkUi.same(r.msg, ((WorkUi.Row) p.rows.get(end)).msg)) end++;
+                    int count = end - i;
+                    boolean show = true;
+                    if (count > 1) {
+                        if (group == null) {
+                            group = new WorkUi.Repeats(c, r.msg, () -> {
+                                host.rows().toggled();
+                                sync();
+                            }, host.style());
+                            group.open = r.opened();
+                            p.groups.put(r, group);
+                            p.box.addView(group.view, p.box.indexOfChild(r.view), full());
+                        }
+                        group.sync(count);
+                        show = group.open;
                     } else if (group != null) group.view.setVisibility(View.GONE);
-                    if (show) {
-                        r.view.setVisibility(View.VISIBLE);
-                        r.sync(WorkUi.live(host.ses(), r.msg));
-                    } else if (r.view.getVisibility() != View.GONE) {
-                        r.view.setVisibility(View.GONE);
-                        r.release();
+                    for (int k = i; k < end; k++) {
+                        WorkUi.Row row = (WorkUi.Row) p.rows.get(k);
+                        if (show) {
+                            row.view.setVisibility(View.VISIBLE);
+                            row.sync(WorkUi.live(ses, row.msg));
+                        } else if (row.view.getVisibility() != View.GONE) {
+                            row.view.setVisibility(View.GONE);
+                            row.release();
+                        }
                     }
+                    i = end;
                 }
             }
+        }
+
+        private boolean isWeb(Sessions.Msg m) {
+            return m != null && m.thought == null && WebDigest.check(m.work);
         }
 
         boolean pictured() {

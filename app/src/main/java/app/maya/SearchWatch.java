@@ -105,6 +105,11 @@ final class SearchWatch {
         return sites.size();
     }
 
+    /** A shopping or look-up search request (used for the plain wording of grouped web checks). */
+    boolean shopping() {
+        return watch;
+    }
+
     /** A URL's site name (host without www/m or its port), or "" for links that aren't a public web site. */
     static String site(String url) {
         if (url == null) return "";

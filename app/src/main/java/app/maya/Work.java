@@ -198,14 +198,18 @@ final class Work {
                 if (!in.optString("pattern").trim().isEmpty()) searched(in.optString("pattern"));
                 break;
             case "WebSearch":
+            case "websearch":
+            case "web_search":
                 kind = WEB;
                 more.put("query", in.optString("query"));
                 past = str(R.string.work_web_searched, brief(in.optString("query")));
                 break;
             case "WebFetch":
+            case "webfetch":
+            case "web_fetch":
             case "browser_open": {
                 kind = WEB;
-                String url = in.optString("url");
+                String url = in.optString("url", in.optString("uri", ""));
                 more.put("url", url);
                 now = str(R.string.work_opening, host(url));
                 past = str(R.string.work_opened, host(url));

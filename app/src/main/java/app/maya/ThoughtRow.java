@@ -104,8 +104,7 @@ final class ThoughtRow {
         label.setText(head);
         view.setContentDescription(head);
         if (state == 0) {
-            body.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE);
-            body.setText(t.length() > LIVE_TAIL ? "…" + t.substring(t.length() - LIVE_TAIL) : t);
+            body.setVisibility(View.GONE); // pure line while it thinks: its words stay behind the tap once it is done
         } else if (state == 2) {
             body.setVisibility(View.VISIBLE);
             body.setText(markdown(t, null)); // (a summary may have **headings**, as Codex writes them)
