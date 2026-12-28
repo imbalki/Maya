@@ -318,13 +318,16 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
             case MayaFirstRunLogic.BRAIN:
                 boolean own = false;
                 for (Account a : Account.ALL) own |= SetupState.signedIn(this, a.agent);
+                View.OnClickListener free = v -> {
+                    prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
+                    go(MayaFirstRunLogic.DOWNLOAD);
+                };
+                String startFree = getString(R.string.maya_first_start_free);
                 return MayaLook.actions(this, s,
                         own ? MayaLook.mainButton(this, s, getString(R.string.maya_first_carry_on),
                                 v -> go(MayaFirstRunLogic.ACCESS)) : null,
-                        MayaLook.mainButton(this, s, getString(R.string.maya_first_start_free), v -> {
-                            prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
-                            go(MayaFirstRunLogic.DOWNLOAD);
-                        }),
+                        own ? MayaLook.secondaryButton(this, s, startFree, free)
+                                : MayaLook.mainButton(this, s, startFree, free),
                         MayaLook.quietButton(this, s, getString(R.string.maya_first_own_account), v -> {
                             prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, false).apply();
                             startActivity(new Intent(this, AddConnectionActivity.class)
