@@ -467,6 +467,7 @@
     <string name="chat_linux_tools_risk">Плохая веб-страница может попытаться ими злоупотребить — включайте их только для заданий, которые вы просили.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Включить</string>
+    <string name="chat_linux_tools_carry">Инструменты Linux включены. Продолжаем ваш запрос.</string>
 
     <string name="chat_options">Настройки чата</string>
     <string name="chat_keep_awake">Не выключать экран, пока работает</string>

@@ -338,6 +338,7 @@
     <string name="chat_linux_tools_when">Yalnızca bu sohbette, bir sonraki mesajınızdan itibaren.</string>
     <string name="chat_linux_tools_risk">Kötü bir web sayfası bunları kötüye kullanmaya çalışabilir; yalnızca sizin istediğiniz işler için açın.</string>
     <string name="chat_linux_tools_turn_on">Aç</string>
+    <string name="chat_linux_tools_carry">Linux araçları açık. İsteğinize devam ediliyor.</string>
 
     <string name="chat_options">Sohbet seçenekleri</string>
     <string name="chat_keep_awake">Çalışırken ekranı açık tut</string>

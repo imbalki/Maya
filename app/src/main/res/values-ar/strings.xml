@@ -344,6 +344,7 @@
     <string name="chat_linux_tools_when">في هذه المحادثة فقط، بدءًا من رسالتك التالية.</string>
     <string name="chat_linux_tools_risk">قد تحاول صفحة ويب سيئة إساءة استخدامها، لذا فعّلها فقط للمهام التي طلبتها.</string>
     <string name="chat_linux_tools_turn_on">تفعيل</string>
+    <string name="chat_linux_tools_carry">أدوات Linux مفعّلة. نتابع طلبك.</string>
 
     <string name="chat_options">خيارات المحادثة</string>
     <string name="chat_keep_awake">إبقاء الشاشة مضاءة أثناء العمل</string>

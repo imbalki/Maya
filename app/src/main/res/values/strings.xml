@@ -493,8 +493,8 @@
     <string name="chat_linux_tools_turn_on">Turn on</string>
     <!-- Button on the card the agent shows when a job needs Linux tools: no thanks. Keep short. -->
     <string name="chat_linux_tools_not_now">Not now</string>
-    <!-- Maya's own line in the chat when the user turned Linux tools on for a job that was waiting for them. -->
-    <string name="chat_linux_tools_carry">Linux tools are on now. Carry on with what the user asked.</string>
+    <!-- Shown to the person when Linux tools come on for a waiting job. The AI gets LinuxToolsAsk.PROMPT. -->
+    <string name="chat_linux_tools_carry">Linux tools are on. Carrying on with your request.</string>
     <!-- Live voice's one short line for the Linux tools card: it takes a tap, never a spoken answer. -->
     <string name="linux_tools_tap_only">This needs Linux tools. Tap Turn on.</string>
 

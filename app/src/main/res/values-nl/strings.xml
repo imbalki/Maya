@@ -335,6 +335,7 @@
     <string name="chat_linux_tools_when">Alleen in deze chat, vanaf je volgende bericht.</string>
     <string name="chat_linux_tools_risk">Een slechte webpagina kan ze misbruiken. Zet ze alleen aan voor klussen die jij hebt gevraagd.</string>
     <string name="chat_linux_tools_turn_on">Aanzetten</string>
+    <string name="chat_linux_tools_carry">Linux-tools staan aan. We gaan door met je verzoek.</string>
 
     <string name="chat_options">Chatopties</string>
     <string name="chat_keep_awake">Scherm aan laten terwijl het werkt</string>

@@ -460,6 +460,7 @@
     <string name="chat_linux_tools_risk">Una página web mala podría intentar usarlas mal; actívalas solo para trabajos que hayas pedido.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Activar</string>
+    <string name="chat_linux_tools_carry">Las herramientas de Linux están activadas. Seguimos con tu petición.</string>
 
     <string name="chat_options">Opciones del chat</string>
     <string name="chat_keep_awake">Mantener la pantalla encendida mientras trabaja</string>

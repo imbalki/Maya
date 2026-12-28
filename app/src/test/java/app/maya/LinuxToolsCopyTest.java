@@ -15,6 +15,10 @@ public class LinuxToolsCopyTest {
         assertTrue(en.contains("name=\"chat_linux_tools_what\">This job needs Maya\\'s workshop, where it makes files and runs commands.<"));
         assertTrue(en.contains("name=\"chat_linux_tools_risk\">A bad web page could try to misuse it, so turn it on only for jobs you asked for.<"));
         assertTrue(en.contains("name=\"chat_linux_tools_title\">Turn on Linux tools?<"));
+        assertTrue(en.contains("name=\"chat_linux_tools_carry\">Linux tools are on. Carrying on with your request.<"));
+        assertTrue("the AI still gets its own carry-on line",
+                TestFiles.read("src/main/java/app/maya/LinuxToolsAsk.java")
+                        .contains("Linux tools are on now. Carry on with what the user asked."));
         File res = new File("app/src/main/res");
         if (!res.isDirectory()) res = new File("src/main/res");
         File[] dirs = res.listFiles(f -> f.isDirectory() && f.getName().startsWith("values"));

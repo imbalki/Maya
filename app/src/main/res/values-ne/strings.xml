@@ -288,6 +288,7 @@
     <string name="chat_linux_tools_when">यो च्याटमा मात्र, तपाईंको अर्को सन्देशदेखि।</string>
     <string name="chat_linux_tools_risk">खराब वेब पेजले यसको दुरुपयोग गर्न खोज्न सक्छ, त्यसैले तपाईंले मागेका कामका लागि मात्र अन गर्नुहोस्।</string>
     <string name="chat_linux_tools_turn_on">अन गर्नुहोस्</string>
+    <string name="chat_linux_tools_carry">Linux टूल अन छन्। तपाईंको अनुरोध जारी राख्दैछौं।</string>
     <string name="chat_options">च्याट विकल्पहरू</string>
     <string name="chat_keep_awake">काम गर्दा स्क्रिन अन राख्नुहोस्</string>
     <string name="chat_keep_awake_bg_info">लामो कामका लागि: यो च्याटले काम गर्दा स्क्रिन अन रहन्छ, र काम कस्तो भयो भनेर सूचना आउँछ। यो फोनमा लुकेको स्क्रिन फोनकै स्क्रिनसँगै सुत्छ, त्यसैले फोन लक हुँदा पनि ३० मिनेटसम्म स्क्रिन अन रहन्छ।</string>

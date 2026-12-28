@@ -335,6 +335,7 @@
     <string name="chat_linux_tools_when">Nur in diesem Chat, ab deiner nächsten Nachricht.</string>
     <string name="chat_linux_tools_risk">Eine böse Webseite könnte das missbrauchen. Schalte es nur für Aufträge ein, die du gestellt hast.</string>
     <string name="chat_linux_tools_turn_on">Aktivieren</string>
+    <string name="chat_linux_tools_carry">Linux-Tools sind an. Deine Anfrage geht weiter.</string>
 
     <string name="chat_options">Chat-Optionen</string>
     <string name="chat_keep_awake">Bildschirm anlassen, während es arbeitet</string>

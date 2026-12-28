@@ -344,6 +344,7 @@
     <string name="chat_linux_tools_when">Tylko w tym czacie, od twojej następnej wiadomości.</string>
     <string name="chat_linux_tools_risk">Zła strona może próbować ich nadużyć; włącz je tylko do zadań, o które prosisz.</string>
     <string name="chat_linux_tools_turn_on">Włącz</string>
+    <string name="chat_linux_tools_carry">Narzędzia Linux są włączone. Kontynuujemy twoją prośbę.</string>
 
     <string name="chat_options">Opcje czatu</string>
     <string name="chat_keep_awake">Nie wyłączaj ekranu, gdy pracuje</string>

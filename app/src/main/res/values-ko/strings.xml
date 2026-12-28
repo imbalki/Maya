@@ -331,6 +331,7 @@
     <string name="chat_linux_tools_when">이 채팅에서만, 다음 메시지부터 적용돼요.</string>
     <string name="chat_linux_tools_risk">나쁜 웹페이지가 이를 악용할 수 있으니, 직접 부탁한 일에만 켜 주세요.</string>
     <string name="chat_linux_tools_turn_on">켜기</string>
+    <string name="chat_linux_tools_carry">Linux 도구가 켜져 있어요. 요청을 이어서 진행할게요.</string>
 
     <string name="chat_options">채팅 옵션</string>
     <string name="chat_keep_awake">작업 중에는 화면 켜 두기</string>

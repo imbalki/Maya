@@ -332,6 +332,7 @@
     <string name="chat_linux_tools_when">सिर्फ़ इस चैट में, आपके अगले मैसेज से.</string>
     <string name="chat_linux_tools_risk">कोई खराब वेब पेज इसका गलत इस्तेमाल कर सकता है, इसलिए इसे सिर्फ़ उन कामों के लिए चालू करें जो आपने मांगे हैं.</string>
     <string name="chat_linux_tools_turn_on">चालू करें</string>
+    <string name="chat_linux_tools_carry">Linux टूल चालू हैं. आपका अनुरोध जारी है.</string>
 
     <string name="chat_options">चैट के विकल्प</string>
     <string name="chat_keep_awake">काम करते समय स्क्रीन चालू रखें</string>

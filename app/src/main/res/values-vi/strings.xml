@@ -472,6 +472,7 @@
     <string name="chat_linux_tools_risk">Một trang web xấu có thể tìm cách lạm dụng chúng, nên chỉ bật cho việc bạn đã yêu cầu.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Bật</string>
+    <string name="chat_linux_tools_carry">Công cụ Linux đã bật. Tiếp tục yêu cầu của bạn.</string>
 
     <!-- Chat screen: Chat options (long-task mode, apps allowed without asking until the task ends) -->
     <!-- Chat screen: the options button at the top (tune icon) and the title of its sheet. Keep short. -->

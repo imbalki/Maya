@@ -331,6 +331,7 @@
     <string name="chat_linux_tools_when">このチャットのみで、次のメッセージから有効になります。</string>
     <string name="chat_linux_tools_risk">悪いウェブページが悪用しようとするので、頼んだ作業のときだけオンにしてください。</string>
     <string name="chat_linux_tools_turn_on">オンにする</string>
+    <string name="chat_linux_tools_carry">Linux ツールはオンです。依頼の続きを進めます。</string>
 
     <string name="chat_options">チャットのオプション</string>
     <string name="chat_keep_awake">作業中は画面をオンのままにする</string>

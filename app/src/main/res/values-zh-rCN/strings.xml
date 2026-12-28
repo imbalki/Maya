@@ -458,6 +458,7 @@
     <string name="chat_linux_tools_risk">不良网页可能会滥用它，所以只在你提出的任务上开启。</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">开启</string>
+    <string name="chat_linux_tools_carry">Linux 工具已开启。正在继续你的请求。</string>
 
     <string name="chat_options">对话选项</string>
     <string name="chat_keep_awake">工作时保持屏幕常亮</string>

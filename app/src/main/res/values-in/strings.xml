@@ -458,6 +458,7 @@
     <string name="chat_linux_tools_risk">Halaman web yang buruk bisa menyalahgunakannya, jadi nyalakan hanya untuk pekerjaan yang Anda minta.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Aktifkan</string>
+    <string name="chat_linux_tools_carry">Alat Linux sudah aktif. Melanjutkan permintaan Anda.</string>
 
     <string name="chat_options">Opsi chat</string>
     <string name="chat_keep_awake">Biarkan layar menyala selama bekerja</string>
