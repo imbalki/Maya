@@ -65,6 +65,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private boolean changingDraft;
     private boolean freshChat;
     private String lastSentId;
+    /** What came of the last request sent here, for the styles that don't show the chat itself. */
+    private MayaChats.Message answer;
     private String beforeSpeech;
     private String speechPreview;
     private TapToTalk.Snapshot speech;
@@ -392,6 +394,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         newScene.add(status.waitingCardCount);
         if (task != null) Collections.addAll(newScene, task.chatId, task.title, task.state,
                 task.currentStep, task.paused, task.pauseKind, task.waitingCardCount);
+        answer = answer(task);
+        if (answer != null) Collections.addAll(newScene, lastSentId, answer.kind, answer.text);
         int first = Math.max(0, messages.size() - 24);
         for (MayaChats.Message m : messages.subList(first, messages.size())) {
             if (showMessage(m)) Collections.addAll(newScene, m.kind, m.text, m.attachmentCount);
@@ -428,7 +432,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             unavailableMic = MayaLook.fieldButton(this, look, getString(R.string.maya_home_speak), v -> tapVoice());
             hero.addView(unavailableMic);
         }
-        body.addView(MayaLook.field(this, look, header(greeting(), true), notice(), runningCard(task), hero));
+        body.addView(MayaLook.field(this, look, header(greeting(), true), notice(), runningCard(task), answerCard(), hero));
         LinearLayout suggestions = insetColumn();
         addWaiting(suggestions, waiting);
         if (availability == MayaHomeLogic.Availability.READY) {
@@ -481,6 +485,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         content.addView(header(R.string.maya_home_need, false));
         addIfPresent(content, notice());
         addIfPresent(content, runningCard(task));
+        addIfPresent(content, answerCard());
         addWaiting(content, waiting);
         // Matches kit.py kind(): msg/call green, play purple, photo teal, alarm gold/ink, shop orange.
         int[] backgrounds = {look.p.greenBg, look.p.greenBg, look.p.purpleBg,
@@ -621,6 +626,39 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             refresh();
         })));
         return MayaLook.card(this, look, title, controls);
+    }
+
+    private MayaChats.Message answer(MayaChats.TaskInfo task) {
+        if (homeStyle == MayaHomeLogic.Style.CHAT || lastSentId == null) return null;
+        if (task != null && task.chatId.equals(lastSentId)) return null; // its card shows the step it is at
+        MayaChats.ChatSummary chat = MayaChats.chat(this, lastSentId);
+        if (chat == null || chat.isPrivate) return null;
+        List<MayaChats.Message> all = MayaChats.transcript(this, lastSentId);
+        List<MayaChats.EntryKind> kinds = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        for (MayaChats.Message m : all) {
+            kinds.add(m.kind);
+            texts.add(m.isThought ? "" : m.text);
+        }
+        int at = MayaHomeLogic.answerIndex(kinds, texts);
+        return at < 0 ? null : all.get(at);
+    }
+
+    private View answerCard() {
+        if (answer == null) return null;
+        String id = lastSentId;
+        TextView words = MayaLook.text(this, look, answer.text, 17, look.p.ink);
+        words.setMaxLines(8);
+        words.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout controls = compact() ? MayaLook.column(this, 6) : MayaLook.row(this, 6);
+        addControl(controls, MayaLook.secondaryButton(this, look, getString(R.string.maya_home_open_chat), v -> openChat(id)));
+        addControl(controls, MayaLook.quietButton(this, look, getString(R.string.maya_home_close), v -> {
+            lastSentId = null;
+            refresh();
+        }));
+        return MayaLook.card(this, look, MayaLook.text(this, look, getString(R.string.maya_home_maya), 14, 700, look.p.sub),
+                words, controls);
     }
 
     private void addWaiting(LinearLayout column, int count) {

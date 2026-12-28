@@ -150,6 +150,16 @@ final class MayaHomeLogic {
         return target != null && targetExists ? target : null;
     }
 
+    /** What Maya said last to the last request (its answer, or why it didn't work); -1: nothing yet. */
+    static int answerIndex(java.util.List<MayaChats.EntryKind> kinds, java.util.List<String> texts) {
+        for (int i = Math.min(kinds.size(), texts.size()) - 1; i >= 0; i--) {
+            MayaChats.EntryKind k = kinds.get(i);
+            if (k == MayaChats.EntryKind.USER) return -1;
+            if (k != MayaChats.EntryKind.STEP && !texts.get(i).trim().isEmpty()) return i;
+        }
+        return -1;
+    }
+
     /** The chat Home currently shows, which should be marked viewed: only Chat style while resumed. */
     static String viewedChat(Style style, String chatId, boolean resumed) {
         if (!resumed || style != Style.CHAT || chatId == null || chatId.isEmpty()) return null;
