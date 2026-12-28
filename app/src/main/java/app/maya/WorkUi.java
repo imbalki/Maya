@@ -923,10 +923,15 @@ final class WorkUi {
         final boolean bad, stopped;
 
         Summary(Context a, List<Sessions.Msg> steps) {
+            this(a, steps, false);
+        }
+
+        Summary(Context a, List<Sessions.Msg> steps, boolean shopping) {
             long ms = 0;
             String end = "";
             int count = 0;
             boolean known = false;
+            List<WebDigest.Step> web = new java.util.ArrayList<>();
             for (Sessions.Msg m : steps) {
                 if (m.ranMs > 0) {
                     ms += m.ranMs;
@@ -934,14 +939,23 @@ final class WorkUi {
                     known = true;
                 }
                 if (m.thought == null) count++;
-                if (m.work != null) kinds.add(m.work.kind);
+                if (m.work != null) {
+                    kinds.add(m.work.kind);
+                    if (WebDigest.check(m.work)) web.add(WebDigest.step(m.work, m.work.failed || m.notDone));
+                }
             }
             bad = "failed".equals(end);
             stopped = "stopped".equals(end);
             String took = known ? time(a, Math.max(1000, ms)) : "";
             String n = a.getResources().getQuantityString(R.plurals.work_steps, count, count);
-            head = took.isEmpty() ? n : a.getString(bad ? R.string.work_failed_after : stopped ? R.string.work_stopped_after : R.string.work_done_in, took);
-            many = took.isEmpty() ? "" : n;
+            String webLine = web.isEmpty() ? "" : WebDigest.line(WebDigest.tally(web), shopping);
+            if (!webLine.isEmpty()) {
+                head = webLine;
+                many = "";
+            } else {
+                head = took.isEmpty() ? n : a.getString(bad ? R.string.work_failed_after : stopped ? R.string.work_stopped_after : R.string.work_done_in, took);
+                many = took.isEmpty() ? "" : n;
+            }
         }
     }
 
@@ -953,13 +967,20 @@ final class WorkUi {
     }
 
     static View done(Context a, List<Sessions.Msg> steps, boolean open, Runnable all) {
-        return done(a, steps, open, all, null);
+        return done(a, steps, open, all, null, false);
     }
 
     static View done(Context a, List<Sessions.Msg> steps, boolean open, Runnable all, MayaChatStyle st) {
-        Summary summary = new Summary(a, steps);
+        return done(a, steps, open, all, st, false);
+    }
+
+    static View done(Context a, List<Sessions.Msg> steps, boolean open, Runnable all, MayaChatStyle st, boolean shopping) {
+        Summary summary = new Summary(a, steps, shopping);
         String head = summary.head, many = summary.many;
         TextView t = st != null ? st.text(a, "", 15f, 500, st.muted) : text(a, "", 14, MUTED);
+        t.setSingleLine(false);
+        t.setMaxLines(Integer.MAX_VALUE);
+        t.setEllipsize(null);
         LinearLayout card = new LinearLayout(a) {
             @Override
             protected void onMeasure(int ws, int hs) {

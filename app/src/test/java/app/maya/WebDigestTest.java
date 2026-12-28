@@ -94,6 +94,10 @@ public class WebDigestTest {
         assertTrue("thoughts and note lines between web checks stay in the group", turns.contains("inWebRun"));
         assertTrue("thoughts inside the group go behind its tap", turns.contains("instanceof WorkUi.Thought"));
         assertTrue("the group sync takes the tally", turns.contains("wg.sync(tally, shopping)"));
+        assertTrue("folded header uses the same web tally", thought.contains("WebDigest.line(WebDigest.tally(web), shopping)"));
+        assertTrue("folded header keeps steps when there are no web checks", thought.contains("many = took.isEmpty() ? \"\" : n;"));
+        assertTrue("folded header passes the current shopping state", turns.contains("WorkUi.done(c, all, open"));
+        assertTrue("folded header line wraps at large text", thought.contains("t.setSingleLine(false)") && thought.contains("t.setMaxLines(Integer.MAX_VALUE)"));
         String trow = TestFiles.read("src/main/java/app/maya/ThoughtRow.java");
         assertTrue("no raw thought tail while working", trow.contains("body.setVisibility(View.GONE)") && !trow.contains("LIVE_TAIL :"));
         String sessions = TestFiles.read("src/main/java/app/maya/Sessions.java");

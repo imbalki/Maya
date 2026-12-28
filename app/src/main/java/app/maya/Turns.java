@@ -401,11 +401,12 @@ final class Turns {
                 for (Sessions.Msg m : all) top.addView(new ThoughtRow(c, m, host::copied, host.style()).view, full());
                 return;
             }
+            Sessions.Session ses = host.ses();
+            boolean shopping = ses != null && ses.search != null && ses.search.shopping();
             top.addView(WorkUi.done(c, all, open, () -> {
                 open = !open;
                 fold();
-            }, host.style()), full());
-            Sessions.Session ses = host.ses();
+            }, host.style(), shopping), full());
             boolean known = ses.incognito;
             for (Sessions.Msg m : all) known |= m.work != null;
             if (!known && open && StepLog.dir(c, ses.id).isDirectory()) {
