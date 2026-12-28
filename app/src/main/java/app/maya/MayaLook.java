@@ -19,6 +19,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.graphics.fonts.Font;
 import android.graphics.fonts.FontFamily;
 import android.graphics.fonts.FontStyle;
+import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -27,6 +28,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.Checkable;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -534,6 +536,42 @@ final class MayaLook {
         return v;
     }
 
+    /** A rounded pill background (card fill, subtle stroke) shared by inputs and composer containers. */
+    static GradientDrawable pill(Context c, int fill, int stroke, int radiusDp) {
+        return rounded(fill, stroke, stroke == 0 ? 0 : Math.max(1, dp(c, 1)), dp(c, radiusDp));
+    }
+
+    /** Maya's shared text box: ink words, sub hint, rounded card, scaled text and the same padding everywhere. */
+    static EditText input(Context c, Style s, String hint, String text, int maxLines) {
+        EditText v = inputBase(c, s, hint, text, maxLines);
+        v.setBackground(pill(c, s.p.card, s.p.line2, 24));
+        v.setPaddingRelative(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 8));
+        return v;
+    }
+
+    /** A text box without its own border, for use inside a composer pill. */
+    static EditText bareInput(Context c, Style s, String hint, String text, int maxLines) {
+        EditText v = inputBase(c, s, hint, text, maxLines);
+        v.setBackground(null);
+        v.setPaddingRelative(dp(c, 4), dp(c, 8), dp(c, 4), dp(c, 8));
+        return v;
+    }
+
+    private static EditText inputBase(Context c, Style s, String hint, String text, int maxLines) {
+        EditText v = new EditText(c);
+        v.setTextColor(s.p.ink);
+        v.setHintTextColor(s.p.sub);
+        applyTextSize(v, c, s, 17f);
+        v.setTypeface(typeface(c, false, 500));
+        v.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        v.setMaxLines(Math.max(1, maxLines));
+        v.setMinimumHeight(dp(c, 52));
+        if (hint != null) v.setHint(hint);
+        v.setText(text == null ? "" : text);
+        return v;
+    }
+
     // ------------------------------------------------------------------ screen frame
 
     /** Root with a scrolling middle and an optional actions bar capped at 46% of screen height (kit.actions). */
@@ -679,6 +717,28 @@ final class MayaLook {
         b.setPadding(pad, pad, pad, pad);
         Drawable sb = selectable(c, true);
         b.setBackground(sb);
+        b.setContentDescription(spokenLabel);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(c, size), dp(c, size)));
+        b.setMinimumWidth(dp(c, size));
+        b.setMinimumHeight(dp(c, size));
+        if (l != null) b.setOnClickListener(l);
+        return b;
+    }
+
+    /** A round filled icon-only button (the composer's send arrow). Every one needs a spoken label. */
+    static ImageButton roundIconButton(Context c, Style s, String iconName, String spokenLabel, int sizeDp,
+                                       int bg, int tint, View.OnClickListener l) {
+        if (spokenLabel == null || spokenLabel.trim().isEmpty()) {
+            throw new IllegalArgumentException("An icon-only button needs a spoken label for TalkBack");
+        }
+        ImageButton b = new ImageButton(c);
+        b.setImageResource(iconRes(c, iconName));
+        b.setImageTintList(ColorStateList.valueOf(tint));
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int size = Math.max(48, sizeDp);
+        int pad = Math.max(0, dp(c, (size - 24) / 2f));
+        b.setPadding(pad, pad, pad, pad);
+        b.setBackground(ripple(bg, 0, 0, dp(c, size / 2f), rippleColor(s)));
         b.setContentDescription(spokenLabel);
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(c, size), dp(c, size)));
         b.setMinimumWidth(dp(c, size));
