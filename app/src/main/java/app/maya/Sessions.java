@@ -274,6 +274,8 @@ final class Sessions {
         long updated = System.currentTimeMillis();
         final List<Msg> messages = new ArrayList<>();
         // runtime only
+        /** The latest request here was spoken (SpokenAsk): its reply is read aloud. Not saved. */
+        boolean spokenAsk;
         boolean running, gotText, unread;
         /** When its agent last started a Linux or file step (elapsedRealtime; not saved). */
         volatile long otherToolAt;

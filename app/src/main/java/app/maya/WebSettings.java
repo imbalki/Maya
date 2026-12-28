@@ -720,12 +720,11 @@ final class WebSettings {
         // (the card names the service the replies go to)
         if (!"phone".equals(Prefs.speechEngine(c))) changes.get("speak").detail = t(R.string.setup_voice_output) + " · "
                 + ("chatgpt".equals(Prefs.speechEngine(c)) ? "ChatGPT" : "ElevenLabs");
-        if (Prefs.speakReplies(c)) {
-            toggle("media", R.string.setup_pause_media, R.string.setup_pause_media_info, Prefs.pauseMediaForSpeech(c),
-                    on -> Prefs.setPauseMediaForSpeech(c, on));
-            toggle("cards", R.string.setup_voice_cards, R.string.setup_voice_cards_info, Prefs.voiceCards(c),
-                    on -> Prefs.setVoiceCards(c, on), "true");
-        }
+        // (spoken requests are read aloud with the typed switch off, so these two always show)
+        toggle("media", R.string.setup_pause_media, R.string.setup_pause_media_info, Prefs.pauseMediaForSpeech(c),
+                on -> Prefs.setPauseMediaForSpeech(c, on));
+        toggle("cards", R.string.setup_voice_cards, R.string.setup_voice_cards_info, Prefs.voiceCards(c),
+                on -> Prefs.setVoiceCards(c, on), "true");
     }
 
     private void languages() throws Exception {

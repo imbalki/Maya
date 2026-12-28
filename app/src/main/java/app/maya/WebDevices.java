@@ -1201,6 +1201,7 @@ final class WebDevices {
                 if (!FilePlaces.inside(real, FilePlaces.incoming(c, s.id).getCanonicalFile())
                         && !FilePlaces.inside(real, FilePlaces.work(c).getCanonicalFile())) return "that file isn't in this chat's places";
             }
+            s.spokenAsk = false; // (typed on the other device)
             String e = s.team != null ? hub.sendTeam(s, said, files, linux, WebPlaces.list(in.optJSONArray("to"))) // (who it goes to: the page's boxes)
                     : files.isEmpty() && linux.isEmpty() ? hub.send(s, said) : hub.send(s, said, files, linux);
             return e == null ? "" : e;

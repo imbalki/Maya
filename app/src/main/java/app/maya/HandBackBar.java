@@ -114,7 +114,7 @@ final class HandBackBar {
         String q = svc.getString(R.string.handback_question);
         if (CodexLive.on()) {
             CodexLive.sayToPerson(q); // (silent when live voice's speaker is off)
-        } else if (Prefs.speakReplies(svc)) {
+        } else if (SpokenAsk.aloud(svc, ChatHub.get(svc).latestRunning())) {
             spoke = true;
             Voice.speak(svc, q);
         }

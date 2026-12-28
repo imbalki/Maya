@@ -574,6 +574,7 @@ final class ManualMic {
 
     /** The box shows text, and after it, while Claude is still writing, the dots. */
     private void show(String text) {
+        SpokenAsk.heard(edits.isEmpty() ? text : "");
         self = true;
         try {
             showIn(text);
@@ -803,6 +804,7 @@ final class ManualMic {
 
     /** Maya's own writing in the box (not one of the user's changes). */
     private void put(String text) {
+        SpokenAsk.heard(edits.isEmpty() ? text : "");
         self = true;
         try {
             keepPlace(() -> host.setDraft(text));

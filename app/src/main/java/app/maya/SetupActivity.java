@@ -1494,11 +1494,9 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     /** Reading replies aloud, and what goes with it. */
     private void readAloudSection() {
         LinearLayout ex = card();
-        // these two only do something while replies are read aloud: without it they show as off, greyed out and
-        // not tappable; what the user chose is kept and comes back with it
         final boolean speak = Prefs.speakReplies(this);
         LinearLayout pauseMedia = switchRow(this, getString(R.string.setup_pause_media),
-                getString(R.string.setup_pause_media_info), speak && Prefs.pauseMediaForSpeech(this),
+                getString(R.string.setup_pause_media_info), Prefs.pauseMediaForSpeech(this),
                 on -> {
                     Prefs.setPauseMediaForSpeech(this, on);
                     if (on && !NotificationWatcher.enabled(this)) { // that is how Maya sees what plays
@@ -1507,13 +1505,8 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                     }
                 });
         LinearLayout voiceCards = switchRow(this, getString(R.string.setup_voice_cards),
-                getString(R.string.setup_voice_cards_info), speak && Prefs.voiceCards(this),
+                getString(R.string.setup_voice_cards_info), Prefs.voiceCards(this),
                 on -> Prefs.setVoiceCards(this, on));
-        for (LinearLayout r : new LinearLayout[]{pauseMedia, voiceCards}) {
-            r.setAlpha(speak ? 1f : 0.4f);
-            r.setEnabled(speak);
-            r.setClickable(speak);
-        }
         // while Maya listens: on its own, whether replies are read aloud or not (#56)
         ex.addView(switchRow(this, getString(R.string.setup_pause_listening), getString(R.string.setup_pause_listening_info),
                 Prefs.pauseMediaForListening(this), on -> {

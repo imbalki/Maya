@@ -499,9 +499,12 @@ final class Bubble implements ChatHub.Listener {
                 CodexLive.setLiveSound(svc, on);
                 Toast.makeText(svc, on ? R.string.live_sound_on : R.string.live_sound_off, Toast.LENGTH_SHORT).show();
             } else {
-                boolean on = !Prefs.speakReplies(svc);
+                boolean on = !SpokenAsk.aloud(svc, sessions.current);
                 Prefs.setSpeakReplies(svc, on);
-                if (!on) Voice.stopSpeaking();
+                if (!on) {
+                    if (sessions.current != null) sessions.current.spokenAsk = false;
+                    Voice.stopSpeaking();
+                }
                 Toast.makeText(svc, on ? R.string.chat_read_aloud_on : R.string.chat_read_aloud_off, Toast.LENGTH_SHORT).show();
             }
             updateHeader();
@@ -1985,6 +1988,7 @@ final class Bubble implements ChatHub.Listener {
                     return;
                 }
                 boolean note = ses.running; // (over by now: the words go as a message, which the chat shows)
+                ses.spokenAsk = true; // (said to the working agent: the latest request)
                 String e = hub.addNote(ses, text);
                 if (e != null) toast(e);
                 else if (note) toast(hub.noteLine(ses));
@@ -2143,6 +2147,7 @@ final class Bubble implements ChatHub.Listener {
                     hub.select(ses);
                 }
                 sentAt = SystemClock.uptimeMillis();
+                SpokenAsk.heard(text);
                 String e = hub.sendFromUser(ses, text, null, null, null); // (as typed: see send)
                 if (e != null) {
                     toast(e);
@@ -2184,6 +2189,7 @@ final class Bubble implements ChatHub.Listener {
         if (input == null || text == null || text.trim().isEmpty()) return;
         String was = input.getText().toString().trim();
         putInput(was.isEmpty() ? text.trim() : was + " " + text.trim());
+        SpokenAsk.heard(input.getText().toString());
         input.setSelection(input.length());
     }
 
@@ -2405,6 +2411,7 @@ final class Bubble implements ChatHub.Listener {
                     return;
                 }
                 putInput(before.isEmpty() ? text : before + " " + text);
+                SpokenAsk.heard(input.getText().toString());
                 micIdle();
                 if (!Voice.takeInterrupted()) send(); // Interrupted, it stays a draft
             }
@@ -3008,7 +3015,7 @@ final class Bubble implements ChatHub.Listener {
     private void paintSpeakerIcon() {
         if (speakerIcon == null) return;
         boolean live = CodexLive.on();
-        boolean speak = live ? CodexLive.liveSound(svc) : Prefs.speakReplies(svc);
+        boolean speak = live ? CodexLive.liveSound(svc) : SpokenAsk.aloud(svc, sessions.current);
         speakerIcon.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
         speakerIcon.setImageTintList(android.content.res.ColorStateList.valueOf(speak ? st.accent : st.muted));
         speakerIcon.setContentDescription(svc.getString(live ? R.string.live_sound : R.string.chat_read_aloud));
@@ -3562,7 +3569,7 @@ final class Bubble implements ChatHub.Listener {
      * locked: there an approval takes the fingerprint.
      */
     private void speakCard(final Card card) {
-        if (!Prefs.speakReplies(svc) || CodexLive.on()) return;
+        if (!SpokenAsk.aloud(svc, cardChat) || CodexLive.on()) return;
         final int hush = Hush.count(); // (a stop after this ends the read-out and listening loops)
         if (Voice.listening()) { // Not over the user's dictation; read once it's done
             final ConfirmCallback waiting = card.cb;

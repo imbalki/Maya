@@ -104,8 +104,8 @@ final class SpeechPause {
      * The user sent a message. Just after listening, it's the one they spoke: when its reply will be read aloud with
      * media paused for that too, what's paused stays so until the reply has been read.
      */
-    static void sent(Context c) {
-        if (!Prefs.speakReplies(c) || !Prefs.pauseMediaForSpeech(c)) return;
+    static void sent(Context c, Sessions.Session s) {
+        if (!SpokenAsk.aloud(c, s) || !Prefs.pauseMediaForSpeech(c)) return;
         main.post(() -> {
             if (holding && listenHold) awaitReply = true;
         });

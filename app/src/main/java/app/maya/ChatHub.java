@@ -718,6 +718,15 @@ final class ChatHub {
         NotifyPrompt.markPending(app);
         Sessions.Session lead = ses.member.isEmpty() ? null : sessions.find(ses.parent);
         Team.Member me = lead == null || lead.team == null ? null : lead.team.byId(ses.member);
+        ses.spokenAsk = SpokenAsk.matches(text); // (set before the send: the reply may come at once)
+        if (lead != null) lead.spokenAsk = ses.spokenAsk;
+        String err = routeFromUser(ses, lead, me, text, files, linux, to);
+        if (err == null) SpokenAsk.used();
+        return err;
+    }
+
+    private String routeFromUser(Sessions.Session ses, Sessions.Session lead, Team.Member me, String text,
+                                 List<String> files, List<String> linux, java.util.Collection<String> to) {
         if (me != null) // (files in Linux tools: chips on the message, their paths to its agent, as sendTeam gives them)
             return Team.tell(this, lead, me, null, text, files == null ? null : new ArrayList<>(files), linux);
         if (ses.team != null && ses.parent.isEmpty()) return sendTeam(ses, text, files, linux, to);
@@ -905,6 +914,7 @@ final class ChatHub {
     /** rule: a notification rule's run (someone else's message): no shell, files or web. */
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt, boolean scheduled,
                         boolean rule) {
+        if (scheduled || rule) ses.spokenAsk = false; // (nobody said this one)
         FreeModels.SendGate.SenderKind kindNow = replayingFromGate ? replayingKind : sendingKind;
         if (TroubleRetry.clearsOnNewMessage(kindNow)) clearRetryOnNewMessage(ses);
         // an edit's copy the user writes in again is a chat like any: its folder counts as its from now on
@@ -1055,7 +1065,7 @@ final class ChatHub {
             ses.carriedOn = 0;
             sessions.add(ses, Bubble.Kind.USER, text, hasFiles ? new ArrayList<>(files) : null);
             ses.said++;
-            SpeechPause.sent(app);
+            SpeechPause.sent(app, ses);
             Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
             if (sendingLinux != null) um.linux.addAll(sendingLinux);
             ses.autoMsgAt = ses.messages.size() - 1;
@@ -1163,7 +1173,7 @@ final class ChatHub {
                 sessions.add(ses, finalSendingOwn ? Bubble.Kind.NOTE : Bubble.Kind.USER, finalText,
                         hasFiles ? new ArrayList<>(finalFiles) : null);
                 if (!finalSendingOwn) ses.said++; // (a message that starts its agent's run: a helper's turn, see Helpers; not a note or a member's message)
-                if (!scheduled && !rule && !finalSendingOwn) SpeechPause.sent(app);
+                if (!scheduled && !rule && !finalSendingOwn) SpeechPause.sent(app, ses);
                 Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
                 if (auto) ses.autoMsgAt = ses.messages.size() - 1;
                 if (finalSendingOwn) um.turn = true;
@@ -2081,6 +2091,7 @@ final class ChatHub {
      * "… (before edit)". Returns an error to show, or null.
      */
     String edit(Sessions.Session ses, int index, String text) {
+        ses.spokenAsk = false; // (an edited message is typed)
         // (members too: an answer of one that ends later would land in the chat cut short)
         // (nor while a send of this chat is still waiting on a check: asking again would cut the chat under it)
         if (busy(ses) || Team.working(this, ses)) return app.getString(R.string.chat_edit_running);
@@ -3372,7 +3383,7 @@ final class ChatHub {
                     }
                     if (hasLinux) um.linux.addAll(item.linux);
                     s.said++;
-                    SpeechPause.sent(app);
+                    SpeechPause.sent(app, s);
                     // Update pendingSends BEFORE sessions.add so bubble + saved send hit disk in ONE save.
                     // Observe completion asynchronously (no new waiting step) so a failed save warns the person.
                     applyPendingSends(s, sends);
@@ -4768,7 +4779,7 @@ final class ChatHub {
         }
         if (kind == Bubble.Kind.MAYA && !viewing.contains(ses) && ses.parent.isEmpty()) ses.unread = true;
         // not during a live voice call: the voice tells the user itself (nor a helper's report, which is for its parent)
-        if (kind == Bubble.Kind.MAYA && !text.isEmpty() && Prefs.speakReplies(app) && !CodexLive.on() && ses.parent.isEmpty())
+        if (kind == Bubble.Kind.MAYA && !text.isEmpty() && SpokenAsk.aloud(app, ses) && !CodexLive.on() && ses.parent.isEmpty())
             Voice.speakFor(app, ses.id, text); // (a newer reply of this chat drops what is still queued from the old one)
         Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);

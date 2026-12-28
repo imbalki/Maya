@@ -568,12 +568,13 @@ final class Prefs {
     }
 
     /** Read replies aloud with text-to-speech. */
+    /** "Read typed replies aloud"; spoken requests are read anyway (SpokenAsk). The old "speak" key is ignored. */
     static boolean speakReplies(Context c) {
-        return sp(c).getBoolean("speak", false);
+        return sp(c).getBoolean("speak_typed", false);
     }
 
     static void setSpeakReplies(Context c, boolean on) {
-        sp(c).edit().putBoolean("speak", on).apply();
+        sp(c).edit().putBoolean("speak_typed", on).apply();
     }
 
     /** After a card is read aloud, listen for the answer ("approve", "deny", an option). Off unless switched on. */

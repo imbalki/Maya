@@ -1,0 +1,26 @@
+package app.maya;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/** A spoken request is read aloud; a typed one, or dictated words changed by hand, is not. */
+public class SpokenAskTest {
+    @Test
+    public void onlyTheWordsAsHeardCountAsSpoken() throws Exception {
+        SpokenAsk.used();
+        assertFalse("typed", SpokenAsk.matches("what time is it"));
+        SpokenAsk.heard("what time is it");
+        assertTrue(SpokenAsk.matches("what time is it "));
+        assertTrue("under a quote", SpokenAsk.matches("> earlier\\n\\nwhat time is it"));
+        assertFalse("changed with the keyboard", SpokenAsk.matches("what time is it in Paris"));
+        SpokenAsk.used();
+        assertFalse("sent once", SpokenAsk.matches("what time is it"));
+        String prefs = TestFiles.read("src/main/java/app/maya/Prefs.java");
+        assertTrue("a new key, off", prefs.contains("getBoolean(\"speak_typed\", false)"));
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue(hub.contains("SpokenAsk.aloud(app, ses) && !CodexLive.on()"));
+        assertTrue(hub.contains("ses.spokenAsk = SpokenAsk.matches(text);"));
+    }
+}
