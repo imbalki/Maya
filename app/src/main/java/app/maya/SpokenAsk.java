@@ -6,6 +6,8 @@ package app.maya;
  */
 final class SpokenAsk {
     private static String words = "";
+    /** What stood in the box before the microphone's words, when that was nothing or spoken too. */
+    private static String start = "";
 
     private SpokenAsk() {
     }
@@ -13,6 +15,14 @@ final class SpokenAsk {
     /** What the microphone's words make the message now ("" when the person changed them by hand). */
     static synchronized void heard(String box) {
         words = box == null ? "" : box.trim();
+    }
+
+    /** The box is now whole: what was there before, plus heard words. Typed words before make it typed. */
+    static synchronized void heard(String before, String whole) {
+        String b = before == null ? "" : before.trim();
+        boolean spoken = b.isEmpty() || b.equals(words) || b.equals(start);
+        start = spoken ? b : "";
+        heard(spoken ? whole : "");
     }
 
     /** This message is what was heard (a quote may stand above it). */

@@ -921,7 +921,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             if (MayaHomeLogic.voiceCanDictate(previous, snapshot.state) && draft().equals(speechPreview)) {
                 speechPreview = MayaHomeLogic.dictatedDraft(beforeSpeech, snapshot.words);
                 if (!draft().equals(speechPreview)) replaceDraft(speechPreview);
-                if (!speechPreview.equals(beforeSpeech)) SpokenAsk.heard(speechPreview);
+                if (!speechPreview.equals(beforeSpeech)) SpokenAsk.heard(beforeSpeech, speechPreview);
             }
             if (MayaHomeLogic.shouldClearBeforeSpeech(previous, snapshot.state)) beforeSpeech = null;
         }

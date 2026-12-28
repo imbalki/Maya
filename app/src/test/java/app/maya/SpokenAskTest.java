@@ -8,6 +8,21 @@ import org.junit.Test;
 /** A spoken request is read aloud; a typed one, or dictated words changed by hand, is not. */
 public class SpokenAskTest {
     @Test
+    public void typedWordsAndDraftsPutBackStayTyped() throws Exception {
+        SpokenAsk.used();
+        SpokenAsk.heard("please call", "please call mum");
+        assertFalse("typed words in it", SpokenAsk.matches("please call mum"));
+        SpokenAsk.heard("", "call mum");
+        SpokenAsk.heard("call mum", "call mum now");
+        SpokenAsk.heard("call mum", "call mum now please");
+        assertTrue("spoken, then more spoken", SpokenAsk.matches("call mum now please"));
+        String mic = TestFiles.read("src/main/java/app/maya/ManualMic.java");
+        assertTrue(mic.contains("typed = !sessionBefore.isEmpty() && !SpokenAsk.matches(sessionBefore);"));
+        assertTrue(mic.contains("typed = true; // (a draft put back is not spoken)\n            put(before);"));
+        assertFalse(mic.contains("edits.isEmpty() ? text"));
+    }
+
+    @Test
     public void onlyTheWordsAsHeardCountAsSpoken() throws Exception {
         SpokenAsk.used();
         assertFalse("typed", SpokenAsk.matches("what time is it"));

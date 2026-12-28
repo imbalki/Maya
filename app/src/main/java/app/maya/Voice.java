@@ -63,7 +63,6 @@ final class Voice {
     private static String boundEngine;
     /** Counts recreated engines: a stale instance's callback (shut down mid-start) must not touch the new one. */
     private static int ttsGen;
-    private static String pending;
     /**
      * The voice chosen once when the engine was ready: the same one from the first word on, and the same one next
      * time when the engine and voice still exist. A reply clearly in another language changes only the language for
@@ -1216,14 +1215,20 @@ final class Voice {
         }
     }
 
-    /** Text waiting for the engine to start: an older reply of the same chat gives way, nothing else does. */
+    /** Text waiting for the engine to start: {text, ticket} each, so a newer reply drops only its own chat's. */
+    private static final java.util.List<Object[]> waitingSay = new ArrayList<>();
+
     private static void waiting(String clean, int stop) {
-        if (pending != null && !Hush.stale(pendingStop)) {
-            clean = pending + "\n" + clean;
-            if (pendingStop < 0) stop = pendingStop;
-        }
-        pending = clean;
-        pendingStop = stop;
+        for (java.util.Iterator<Object[]> it = waitingSay.iterator(); it.hasNext(); )
+            if (Hush.stale((int) it.next()[1])) it.remove();
+        waitingSay.add(new Object[]{clean, stop});
+    }
+
+    /** What was waiting, taken out of the list. */
+    private static java.util.List<Object[]> takeWaiting() {
+        java.util.List<Object[]> out = new ArrayList<>(waitingSay);
+        waitingSay.clear();
+        return out;
     }
 
     /** Parts handed to the phone's voice and not yet heard to the end: utterance id to {text, ticket}. */
@@ -1243,9 +1248,6 @@ final class Voice {
         tts.stop();
         for (Object[] q : keep) say((String) q[0], (int) q[1]);
     }
-
-    /** The stop count the pending text was asked under (checked when the engine starts). */
-    private static int pendingStop;
 
     private static android.content.SharedPreferences ttsPrefs(Context c) {
         return c.getApplicationContext().getSharedPreferences("voice_tts", Context.MODE_PRIVATE);
@@ -1446,17 +1448,10 @@ final class Voice {
             }
             tts.setOnUtteranceProgressListener(progress);
             chooseBaseVoice(app); // one voice, set before the first word
-            String text = pending;
-            int stop = pendingStop;
-            pending = null;
-            pendingStop = 0;
-            if (text != null && !Hush.stale(stop)) say(text, stop);
+            for (Object[] w : takeWaiting()) say((String) w[0], (int) w[1]); // (say drops the stale ones)
             return;
         }
-        String text = pending;
-        int textStop = pendingStop;
-        pending = null;
-        pendingStop = 0;
+        final java.util.List<Object[]> texts = takeWaiting();
         if (!pinned) { // (the phone's own default failed too: nothing more to try)
             ends.post(() -> { // (posted: this can come from within the engine's constructor)
                 if (gen == ttsGen) spokenEnded(false);
@@ -1476,7 +1471,7 @@ final class Voice {
             tts = null;
             ttsReady = false;
             boundEngine = null;
-            if (text != null && said == sayGen && !Hush.stale(textStop)) phoneSpeak(app, text, textStop);
+            if (said == sayGen) for (Object[] w : texts) phoneSpeak(app, (String) w[0], (int) w[1]); // (stale ones drop)
         });
     }
 
@@ -1594,7 +1589,7 @@ final class Voice {
         final Context c = appCtx;
         final int gen = sayGen;
         sayPending++;
-        new Thread(() -> {
+        languageThread.execute(() -> {
             java.util.Locale loc = c == null ? null : detectLanguage(c, text);
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 // (stopped while its language was being found: it doesn't come after all, and Stop counted it out)
@@ -1659,9 +1654,12 @@ final class Voice {
                 }
                 if (!taken) spokenEnded(false);
             });
-        }, "tts-language").start();
+        });
     }
 
+    /** One thread, so readings reach the phone's voice in the order they were asked. */
+    private static final java.util.concurrent.ExecutorService languageThread =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "tts-language"));
     private static Context appCtx;
     /** Goes up at each stop: a reply whose language was still being found then isn't read (say). Main thread. */
     private static int sayGen, sayPending;
@@ -1730,8 +1728,7 @@ final class Voice {
     private static void silenceOutputs() {
         sayGen++;
         sayPending = 0; // (the ones still finding their language belong to the stopped reading)
-        pending = null;
-        pendingStop = 0;
+        waitingSay.clear();
         queuedSaid.clear();
         CodexSpeech.stop();
         ElevenLabs.stop();

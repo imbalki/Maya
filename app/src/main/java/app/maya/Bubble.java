@@ -2189,7 +2189,7 @@ final class Bubble implements ChatHub.Listener {
         if (input == null || text == null || text.trim().isEmpty()) return;
         String was = input.getText().toString().trim();
         putInput(was.isEmpty() ? text.trim() : was + " " + text.trim());
-        SpokenAsk.heard(input.getText().toString());
+        SpokenAsk.heard(was, input.getText().toString());
         input.setSelection(input.length());
     }
 
@@ -2411,7 +2411,7 @@ final class Bubble implements ChatHub.Listener {
                     return;
                 }
                 putInput(before.isEmpty() ? text : before + " " + text);
-                SpokenAsk.heard(input.getText().toString());
+                SpokenAsk.heard(before, input.getText().toString());
                 micIdle();
                 if (!Voice.takeInterrupted()) send(); // Interrupted, it stays a draft
             }

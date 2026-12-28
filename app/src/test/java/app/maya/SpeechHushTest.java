@@ -83,8 +83,9 @@ public class SpeechHushTest {
         has("waiting for the engine", phone, "if (Hush.stale(stop)) return;");
         has("engine pending", phone, "waiting(clean, stop);");
         String init = method(voice, "private static void initPhoneTts(Context app, int status, boolean pinned, int gen) {");
-        has("engine start check", init, "if (text != null && !Hush.stale(stop)) say(text, stop);");
-        has("pinned engine fallback", init, "!Hush.stale(textStop)");
+        has("engine start: each text with its own ticket", init, "say((String) w[0], (int) w[1])");
+        has("pinned engine fallback", init, "phoneSpeak(app, (String) w[0], (int) w[1])");
+        assertFalse("texts of different chats are never joined", voice.contains("pending + \"\\n\""));
 
         String say = method(voice, "private static void say(String text, int stop) {");
         has("language wait entry", say, "if (Hush.stale(stop)) return;");

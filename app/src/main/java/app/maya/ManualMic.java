@@ -221,6 +221,7 @@ final class ManualMic {
 
     private void undo() {
         Take t = takes.remove(takes.size() - 1);
+        typed = true; // (a draft put back is not spoken)
         put(t.before);
         before = t.before;
         paused = true;
@@ -261,6 +262,7 @@ final class ManualMic {
         CodexLive.stopSpeech(); // starting any microphone stops speech now
         if (!host.micReady()) return false;
         sessionBefore = plain().trim();
+        typed = !sessionBefore.isEmpty() && !SpokenAsk.matches(sessionBefore);
         micFiles = host.micFiles();
         if (micView != null && micView.getParent() instanceof View && micView.getWidth() > 0) { // (Send goes there)
             int[] p = new int[2];
@@ -402,6 +404,7 @@ final class ManualMic {
         Object ownFiles = micFiles;
         done();
         if (TRASH.equals(how)) {
+            typed = true; // (a draft put back is not spoken)
             put(before); // (only the last dictation: what was in the box when it started stays)
         } else if (SEND.equals(how)) {
             if (!plain().equals(host.draft())) put(plain()); // (never the dots)
@@ -553,6 +556,7 @@ final class ManualMic {
         }
         if (takes.size() >= 2) {
             takes.remove(takes.size() - 1);
+            typed = true; // (a draft put back is not spoken)
             show(t.before != null ? t.before : upTo(takes.size()));
             paused = true;
             Voice.setHeld(false);
@@ -574,7 +578,7 @@ final class ManualMic {
 
     /** The box shows text, and after it, while Claude is still writing, the dots. */
     private void show(String text) {
-        SpokenAsk.heard(edits.isEmpty() ? text : "");
+        SpokenAsk.heard(typed ? "" : text);
         self = true;
         try {
             showIn(text);
@@ -793,6 +797,8 @@ final class ManualMic {
     private final java.util.ArrayList<Edit> edits = new java.util.ArrayList<>();
     /** The box is being written by Maya (words heard, Undo), not by the user. */
     private boolean self;
+    /** This bar's box holds typed words, or a draft put back: not spoken. Kept after the bar goes, until the next. */
+    private boolean typed;
 
     /** Maya is writing in the box right now: not the person's typing. */
     boolean mayaWriting() {
@@ -804,7 +810,7 @@ final class ManualMic {
 
     /** Maya's own writing in the box (not one of the user's changes). */
     private void put(String text) {
-        SpokenAsk.heard(edits.isEmpty() ? text : "");
+        SpokenAsk.heard(typed ? "" : text);
         self = true;
         try {
             keepPlace(() -> host.setDraft(text));
@@ -984,6 +990,7 @@ final class ManualMic {
                 if (!joins) {
                     e = new Edit(beforeChange, selBeforeChange, takes.size(), deleting);
                     edits.add(e);
+                    typed = true;
                 }
                 e.at = start + added;
                 // a paste (or any change of more than one letter) is a step of its own
