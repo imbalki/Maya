@@ -246,8 +246,12 @@ public class GuardWordsTest {
     @Test
     public void aWebAddressInTheBrowsersBarIsNotSent() {
         for (String a : new String[]{"example.com", "https://example.com/a?b=c", "www.example.com/path", "example.com:8080", " example.org "}) assertTrue(a, Guard.webAddress(a));
-        for (String a : new String[]{"Mac mini 48GB RAM price", "hello", "example.com", "weather: tomorrow"}) assertTrue(a, Guard.barSearch(a));
-        for (String a : new String[]{null, " ", "javascript:alert(1)", " intent://scan/#Intent;end", "one\ntwo"}) assertFalse(String.valueOf(a), Guard.barSearch(a));
+        for (String a : new String[]{"Mac mini 48GB RAM price", "hello", "example.com", "weather: tomorrow"}) assertTrue(a, Guard.barSearch(a, "com.android.chrome:id/url_bar"));
+        for (String a : new String[]{null, " ", "javascript:alert(1)", "javascript: alert(1)", " intent://scan/#Intent;end", "one\ntwo"}) assertFalse(String.valueOf(a), Guard.barSearch(a, "com.android.chrome:id/url_bar"));
+        for (String id : new String[]{null, "com.android.chrome:id/feedback_text"}) { // another field of the browser's own
+            assertFalse(Guard.barSearch("hello", id));
+            assertTrue(Guard.barSearch("example.com", id));
+        }
         for (String a : new String[]{null, "", "hello", "Hi Anna, see example.com", "javascript:alert(1)", "e.g. this one"}) assertFalse(String.valueOf(a), Guard.webAddress(a));
     }
 }

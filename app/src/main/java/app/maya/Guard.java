@@ -899,7 +899,7 @@ final class Guard {
         if (n == null) return null;
         for (int depth = 0; depth < 60; depth++) {
             AccessibilityNodeInfo next = null;
-            java.util.List<AccessibilityNodeInfo> parts = FreshTree.parts(n);
+            java.util.List<AccessibilityNodeInfo> parts = FreshTree.underFinger(n);
             for (int i = parts.size() - 1; i >= 0; i--) { // later children draw on top
                 AccessibilityNodeInfo ch = parts.get(i);
                 if (ch == null || !ch.isVisibleToUser()) continue;
@@ -1043,13 +1043,18 @@ final class Guard {
         return text != null && WEB_ADDRESS.matcher(text.trim()).matches();
     }
 
-    /** The same, or words to look up: they go to a search engine, to no one else. Not a line that is code or opens an app. */
-    static boolean barSearch(String text) {
-        return webAddress(text) || text != null && !text.trim().isEmpty() && text.length() <= 200 && text.indexOf('\n') < 0
+    /**
+     * The same, or words to look up: they go to a search engine, to no one else. Only in the address bar itself (id:
+     * the field's), and not a line that is code or opens an app.
+     */
+    static boolean barSearch(String text, String id) {
+        return webAddress(text) || id != null && ADDRESS_BAR.matcher(id.substring(id.indexOf('/') + 1)).find() && text != null && !text.trim().isEmpty() && text.length() <= 200 && text.indexOf('\n') < 0
                 && !NOT_LOOKED_UP.matcher(text).find();
     }
 
-    private static final Pattern NOT_LOOKED_UP = Pattern.compile("(?i)^\\s*[a-z][a-z0-9+.-]*:\\S");
+    private static final Pattern NOT_LOOKED_UP = Pattern.compile("(?i)^\\s*(?:[a-z][a-z0-9+.-]*:\\S"
+            + "|(?:javascript|data|intent|tel|sms|smsto|mailto|file|content|market|upi)\\s*:)");
+    private static final Pattern ADDRESS_BAR = Pattern.compile("(?i)url|omni|location_?bar|address|search_?(?:box|bar)");
 
     /** A web page button's id, name or test id says it sends, pays, buys or deletes ("add-to-cart-button"). */
     static boolean riskyId(String ids) {

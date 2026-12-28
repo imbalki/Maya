@@ -24,6 +24,7 @@ final class FreshTree {
     static void look(AccessibilityService svc) {
         if (Build.VERSION.SDK_INT >= 33) svc.clearCache();
         LEFT.get()[0] = BOXES;
+        SMALL.get()[0] = BOXES;
     }
 
     /** A window's top element. Before Android 13 nothing clears what is kept: at least this one is read again. */
@@ -42,7 +43,8 @@ final class FreshTree {
     static final int BOXES = 120;
     /** How many of them inside each other. Wikipedia's article is two deep. */
     static final int DEEP = 3;
-    private static final ThreadLocal<int[]> LEFT = ThreadLocal.withInitial(() -> new int[]{BOXES});
+    private static final ThreadLocal<int[]> LEFT = ThreadLocal.withInitial(() -> new int[]{BOXES}),
+            SMALL = ThreadLocal.withInitial(() -> new int[]{BOXES});
 
     /**
      * n's parts, for a walk through what is on screen. A web page's box can be out of view while what is in it is not:
@@ -50,6 +52,15 @@ final class FreshTree {
      * gives the parts of it that do show in its place, instead of hiding the page. Apps' own views don't do this.
      */
     static List<AccessibilityNodeInfo> parts(AccessibilityNodeInfo n) {
+        return parts(n, false);
+    }
+
+    /** The same, to see what a finger would press: also through the small boxes out of view (counted on their own). */
+    static List<AccessibilityNodeInfo> underFinger(AccessibilityNodeInfo n) {
+        return parts(n, true);
+    }
+
+    private static List<AccessibilityNodeInfo> parts(AccessibilityNodeInfo n, boolean small) {
         List<AccessibilityNodeInfo> out = new ArrayList<>();
         Rect whole = null, r = new Rect();
         for (AccessibilityNodeInfo c : NODES.parts(n)) {
@@ -60,6 +71,7 @@ final class FreshTree {
             if (whole == null) n.getBoundsInScreen(whole = new Rect());
             c.getBoundsInScreen(r);
             if (around(r.top, r.width(), whole.bottom, whole.width())) shown(c, NODES, DEEP, LEFT.get(), out);
+            else if (small) shown(c, NODES, DEEP, SMALL.get(), out);
         }
         return out;
     }

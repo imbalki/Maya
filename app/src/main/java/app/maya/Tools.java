@@ -3191,7 +3191,7 @@ final class Tools {
                 if (w.getId() == n.getWindowId()) control = overInPage(FreshTree.root(w), n, mine, a.x, a.y, new int[]{2000});
             }
         }
-        if (control != null && (a.own == null || n.isCheckable() && inWeb(n)) && sameCard(n, control, r)) {
+        if (control != null && (a.own == null || n.isCheckable() && inWeb(n) && !Guard.careful(control)) && sameCard(n, control, r)) {
             // a link laid over the card this text is on, or a page's round button under its own label (its click does nothing)
             a.hit = control;
             a.cover = null;
@@ -3228,7 +3228,7 @@ final class Tools {
             at.getBoundsInScreen(r);
             if (r.contains(x, y) && !isInside(n, at)) return at;
         }
-        List<AccessibilityNodeInfo> parts = FreshTree.parts(at);
+        List<AccessibilityNodeInfo> parts = FreshTree.underFinger(at);
         for (int i = parts.size() - 1; i >= 0; i--) {
             AccessibilityNodeInfo found = overInPage(parts.get(i), n, mine, x, y, left);
             if (found != null) return found;
@@ -3627,7 +3627,7 @@ final class Tools {
             boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
             boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
                     && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && (bar ? Guard.barSearch(value) : web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target));
+                    && (bar ? Guard.barSearch(value, target.getViewIdResourceName()) : web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target));
             // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
             if (search) Guard.afterSearch();
             // the run rule covers Enter in a browser's own bar only: elsewhere it can send
