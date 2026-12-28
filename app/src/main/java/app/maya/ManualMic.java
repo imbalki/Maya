@@ -1319,11 +1319,24 @@ final class ManualMic {
         return MicRules.symbolOn(Ui.ACCENT, Ui.DARK);
     }
 
+    /** The mic glyph's ink on a Maya chat's gold button. */
+    static int symbol(MayaChatStyle st) {
+        return st == null ? symbol() : MicRules.symbolOn(st.accent, st.dark);
+    }
+
     /** The idle mic: a circle the size of Send's, in the theme's colour. */
     static android.graphics.drawable.Drawable idleCircle() {
         android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
         d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         d.setColor(Ui.ACCENT); // (the theme's colour, the mic on it as on Send)
+        return d;
+    }
+
+    static android.graphics.drawable.Drawable idleCircle(MayaChatStyle st) {
+        if (st == null) return idleCircle();
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        d.setColor(st.accent);
         return d;
     }
 

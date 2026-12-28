@@ -31,6 +31,9 @@ final class VoiceBar extends LinearLayout {
     private final TextView heard, status;
     private final android.widget.ScrollView heardBox;
     private final Wave wave;
+    /** Maya's chat palette when shown inside ChatActivity or the bubble; null keeps Buddy's old look. */
+    private final MayaChatStyle st;
+    private final int cText, cMuted, cAccent, cOnAccent, cCard, cCard2, cOutline, cErr, cErrSoft, cBg;
     /** The buttons, and what shows instead while the mic is held (not in a live call). */
     private LinearLayout controls, lockCol, topRow;
     private android.widget.FrameLayout lockBox;
@@ -80,13 +83,32 @@ final class VoiceBar extends LinearLayout {
     }
 
     VoiceBar(Context c, Actions a) {
-        this(c, a, false);
+        this(c, a, false, null);
+    }
+
+    VoiceBar(Context c, Actions a, MayaChatStyle style) {
+        this(c, a, false, style);
     }
 
     VoiceBar(Context c, Actions a, boolean live) {
+        this(c, a, live, null);
+    }
+
+    VoiceBar(Context c, Actions a, boolean live, MayaChatStyle style) {
         super(c);
+        st = style;
+        cText = st != null ? st.text : TEXT;
+        cMuted = st != null ? st.muted : MUTED;
+        cAccent = st != null ? st.accent : ACCENT;
+        cOnAccent = st != null ? st.onAccent : ON_ACCENT;
+        cCard = st != null ? st.card : CARD;
+        cCard2 = st != null ? st.card2 : CARD2;
+        cOutline = st != null ? st.outline : OUTLINE;
+        cErr = st != null ? st.err : ERR;
+        cErrSoft = st != null ? st.errSoft : ERR_SOFT;
+        cBg = st != null ? st.bg : BG;
         setOrientation(VERTICAL);
-        heard = text(c, "", 14, MUTED);
+        heard = t(c, "", 14, cMuted);
         heard.setPaddingRelative(dp(c, 14), dp(c, 8), dp(c, 14), 0);
         // All the words, in a box of about four lines that keeps the latest in sight (it was the
         // first three lines only: a long dictation's new words weren't seen)
@@ -103,15 +125,15 @@ final class VoiceBar extends LinearLayout {
             LinearLayout top = row(c);
             top.setGravity(Gravity.CENTER_VERTICAL);
             top.setPaddingRelative(dp(c, 14), dp(c, 4), dp(c, 8), 0);
-            status = text(c, "", 16, TEXT); // The app's sans, a little bigger
-            status.setTypeface(sans(c, 500));
+            status = t(c, "", 16, cText); // The app's sans, a little bigger
+            status.setTypeface(face(c, 500));
             status.setFontFeatureSettings("tnum");
             status.setSingleLine(true);
             top.addView(status, wrap());
-            pen = new Pen(c); // In the time's place while the words are being worked out
+            pen = new Pen(c, cMuted, cText); // In the time's place while the words are being worked out
             pen.setVisibility(GONE);
             top.addView(pen, new LayoutParams(dp(c, 40), dp(c, 24)));
-            wave = new Wave(c);
+            wave = new Wave(c, cMuted, cAccent, cText);
             LayoutParams wp = new LayoutParams(0, dp(c, 28), 1);
             wp.setMarginStart(dp(c, 12));
             top.addView(wave, wp);
@@ -142,8 +164,8 @@ final class VoiceBar extends LinearLayout {
             redo.setImageResource(R.drawable.ms_redo);
             redo.setContentDescription(c.getString(R.string.voice_bar_redo));
             redo.setScaleType(ImageView.ScaleType.CENTER);
-            redo.setImageTintList(ColorStateList.valueOf(TEXT));
-            redo.setBackground(oval(CARD2));
+            redo.setImageTintList(ColorStateList.valueOf(cText));
+            redo.setBackground(oval(cCard2));
             redo.setOnClickListener(v -> {
                 if (onRedo != null) onRedo.run();
             });
@@ -153,13 +175,13 @@ final class VoiceBar extends LinearLayout {
             controls.addView(redo, rp);
             LinearLayout stop = row(c);
             stop.setGravity(Gravity.CENTER);
-            stop.setBackground(rounded(c, CARD2, 22));
+            stop.setBackground(rounded(c, cCard2, 22));
             stop.setForeground(c.getDrawable(ripple(c, false)));
             stop.setContentDescription(c.getString(R.string.voice_bar_pause_info));
             pauseButton = stop;
-            pauseIcon = icon(c, R.drawable.ic_pause, TEXT, 22);
+            pauseIcon = icon(c, R.drawable.ic_pause, cText, 22);
             stop.addView(pauseIcon, new LayoutParams(dp(c, 22), dp(c, 22)));
-            TextView stopText = text(c, c.getString(R.string.voice_bar_pause), 15, TEXT);
+            TextView stopText = t(c, c.getString(R.string.voice_bar_pause), 15, cText);
             pauseText = stopText;
             stopText.setPaddingRelative(dp(c, 6), 0, 0, 0);
             stop.addView(stopText, wrap());
@@ -172,13 +194,13 @@ final class VoiceBar extends LinearLayout {
             send.setImageResource(R.drawable.ms_arrow_upward);
             send.setContentDescription(c.getString(R.string.voice_stop_and_send));
             send.setScaleType(ImageView.ScaleType.CENTER);
-            send.setImageTintList(ColorStateList.valueOf(ManualMic.symbol()));
-            send.setBackground(oval(ACCENT));
+            send.setImageTintList(ColorStateList.valueOf(ManualMic.symbol(st)));
+            send.setBackground(oval(cAccent));
             send.setOnClickListener(v -> a.send());
             controls.addView(send, new LayoutParams(dp(c, 46), dp(c, 46))); // (as big as the mic)
             left.addView(controls, full());
             // held: "‹ Slide to cancel" where the buttons were, and the lock above the mic
-            holdHint = text(c, "‹  " + c.getString(R.string.voice_bar_slide_cancel), 14, MUTED);
+            holdHint = t(c, "‹  " + c.getString(R.string.voice_bar_slide_cancel), 14, cMuted);
             holdHint.setGravity(Gravity.CENTER);
             holdHint.setVisibility(GONE);
             left.addView(holdHint, new LayoutParams(LayoutParams.MATCH_PARENT, dp(c, 52)));
@@ -190,12 +212,13 @@ final class VoiceBar extends LinearLayout {
             lockCol.setClipChildren(false); // (the shackle, up, goes past the lock's own box)
             lockCol.setClipToPadding(false);
             lockCol.setGravity(Gravity.CENTER_HORIZONTAL);
-            lockCol.setBackground(outlined(c, CARD, PILL_W / 2, OUTLINE, 1)); // (the composer's colour)
+            lockCol.setBackground(outlined(c, cCard, PILL_W / 2, cOutline, 1)); // (the composer's colour)
             lockCol.setPaddingRelative(0, dp(c, 14), 0, 0);
             lockCol.setContentDescription(c.getString(R.string.voice_bar_lock));
             lockIcon = new LockIcon(c);
+            lockIcon.setColor(cText);
             lockCol.addView(lockIcon, new LayoutParams(dp(c, 26), dp(c, 26)));
-            lockArrow = icon(c, R.drawable.ms_expand_less, MUTED, 22);
+            lockArrow = icon(c, R.drawable.ms_expand_less, cMuted, 22);
             LayoutParams ap = new LayoutParams(dp(c, 22), dp(c, 22));
             ap.topMargin = dp(c, 14);
             lockCol.addView(lockArrow, ap);
@@ -218,25 +241,26 @@ final class VoiceBar extends LinearLayout {
         row.setPaddingRelative(dp(c, 4), dp(c, 4), dp(c, 4), dp(c, 4));
         if (live) {
             View dot = new View(c);
-            dot.setBackground(oval(ERR));
+            dot.setBackground(oval(cErr));
             LayoutParams dp = new LayoutParams(dp(c, 10), dp(c, 10));
             dp.setMarginStart(dp(c, 12));
             dp.setMarginEnd(dp(c, 6));
             row.addView(dot, dp);
-            row.addView(monoText(c, c.getString(R.string.live_label), 12, ERR), wrap());
+            row.addView(mo(c, c.getString(R.string.live_label), 12, cErr), wrap());
         }
-        wave = new Wave(c);
+        wave = new Wave(c, cMuted, cAccent, cText);
         wave.call = true; // (only a live call's bar is built here)
         LayoutParams wp = new LayoutParams(0, dp(c, 32), 1);
         wp.leftMargin = wp.rightMargin = dp(c, 6);
         row.addView(wave, wp);
-        status = monoText(c, "", 12, MUTED);
+        status = mo(c, "", 12, cMuted);
         status.setSingleLine(true);
         row.addView(status, wrap());
         if (live) {
-            android.widget.Button end = button(c, c.getString(R.string.live_end), false);
-            end.setTextColor(ERR);
-            end.setBackground(rounded(c, ERR_SOFT, 10));
+            android.widget.Button end = st != null ? st.outlinedButton(c, c.getString(R.string.live_end), cErr)
+                    : button(c, c.getString(R.string.live_end), false);
+            end.setTextColor(cErr);
+            end.setBackground(rounded(c, cErrSoft, 10));
             end.setMinHeight(dp(c, 34));
             end.setMinimumHeight(dp(c, 34));
             end.setPaddingRelative(dp(c, 14), 0, dp(c, 14), 0);
@@ -246,16 +270,28 @@ final class VoiceBar extends LinearLayout {
             ep.setMarginEnd(dp(c, 4));
             row.addView(end, ep);
             addView(row, full());
-            setBackground(outlined(c, CARD, 26, ERR, 1));
+            setBackground(outlined(c, cCard, 26, cErr, 1));
             return;
         }
     }
 
     /** Recording starts now (or once a status like "Starting Claude…" is cleared). */
+    private TextView t(Context c, String s, float sp, int color) {
+        return st != null ? st.text(c, s, sp, 400, color) : text(c, s, Math.round(sp), color);
+    }
+
+    private TextView mo(Context c, String s, float sp, int color) {
+        return st != null ? st.monoText(c, s, sp, color) : monoText(c, s, Math.round(sp), color);
+    }
+
+    private android.graphics.Typeface face(Context c, int weight) {
+        return st != null ? st.sans(c, weight) : sans(c, weight);
+    }
+
     void begin(String initialState) {
         started = System.currentTimeMillis();
         pausedAt = stateSince = 0;
-        if (sendButton != null) sendButton.setImageTintList(ColorStateList.valueOf(ManualMic.symbol()));
+        if (sendButton != null) sendButton.setImageTintList(ColorStateList.valueOf(ManualMic.symbol(st)));
         state = initialState;
         byHand = false;
         wave.live = initialState == null;
@@ -328,7 +364,7 @@ final class VoiceBar extends LinearLayout {
      */
     void useHintIn(android.widget.FrameLayout box) {
         if (controls == null) return;
-        strip = new HoldStrip(getContext());
+        strip = new HoldStrip(getContext(), st);
         strip.setVisibility(GONE);
         box.setClipChildren(false);
         box.setClipToPadding(false); // (the mic jumps out of it into the bin)
@@ -578,7 +614,7 @@ final class VoiceBar extends LinearLayout {
             riseY = -swing * LOCK_DIST * d;
             applyLockY();
             lockArrow.setAlpha(Math.max(0f, 1 - round * 1.6f));
-            lockIcon.setColor(up >= 1 ? ACCENT : TEXT);
+            lockIcon.setColor(up >= 1 ? cAccent : cText);
             idleScale = Math.max(0f, 1 - up * 5); // (dragged, the bounce dies away)
             if (spring == null) setSqueeze(left * CANCEL_DIST * d); // the composer's end edge goes along with the mic
         }
@@ -637,7 +673,7 @@ final class VoiceBar extends LinearLayout {
         // lit, it beats twice (slowly, about 1.25 s), then goes
         idle(false);
         lockIcon.setLift(0);
-        lockIcon.setColor(ACCENT);
+        lockIcon.setColor(cAccent);
         // (it ends on the second beat's peak, at its biggest)
         android.animation.ValueAnimator beat = android.animation.ValueAnimator.ofFloat(0f, 0.75f);
         beat.setDuration(940);
@@ -719,7 +755,7 @@ final class VoiceBar extends LinearLayout {
     private void reachBottom() {
         float d = getResources().getDisplayMetrics().density;
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(CARD);
+        g.setColor(cCard);
         g.setCornerRadius(26 * d);
         setBackground(card = g);
         if (basePadBottom < 0) basePadBottom = getPaddingBottom();
@@ -770,14 +806,14 @@ final class VoiceBar extends LinearLayout {
         private android.animation.ValueAnimator anim;
         private float t;
 
-        Pen(Context c) {
+        Pen(Context c, int muted, int text) {
             super(c);
             line.setStyle(Paint.Style.STROKE);
             line.setStrokeCap(Paint.Cap.ROUND);
-            line.setColor(MUTED);
+            line.setColor(muted);
             body.setStyle(Paint.Style.STROKE);
             body.setStrokeCap(Paint.Cap.ROUND);
-            body.setColor(TEXT);
+            body.setColor(text);
         }
 
         void run(boolean on) {
@@ -919,9 +955,13 @@ final class VoiceBar extends LinearLayout {
         /** A live call's (Codex live): its waves in the theme's colour, as before. */
         boolean call;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int mutedColor, accentColor, textColor;
 
-        Wave(Context c) {
+        Wave(Context c, int muted, int accent, int text) {
             super(c);
+            mutedColor = muted;
+            accentColor = accent;
+            textColor = text;
             p.setStrokeCap(Paint.Cap.ROUND);
         }
 
@@ -967,7 +1007,7 @@ final class VoiceBar extends LinearLayout {
             float step = getResources().getDisplayMetrics().density * 5;
             int n = Math.min(Math.min(bars.length, count), (int) (w / step)); // (empty at first: they come from the right)
             p.setStrokeWidth(step * 0.5f);
-            p.setColor(!live ? MUTED : call ? ACCENT : (TEXT & 0x00FFFFFF) | 0xD0000000); // white going a little grey
+            p.setColor(!live ? mutedColor : call ? accentColor : (textColor & 0x00FFFFFF) | 0xD0000000); // white going a little grey
             // gliding left between two bars (a whole step when the next is due: it then comes in exactly there)
             float frac = lastPush == 0 ? 1f : Math.min(1f, (android.os.SystemClock.uptimeMillis() - lastPush) / every);
             c.save();

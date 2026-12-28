@@ -25,10 +25,20 @@ final class HoldStrip extends LinearLayout {
     private final Bin bin;
     private final TextView time;
     private final Shine hint;
+    private final MayaChatStyle st;
+    private final int cText, cMuted, cBg;
     private ValueAnimator blink;
 
     HoldStrip(Context c) {
+        this(c, null);
+    }
+
+    HoldStrip(Context c, MayaChatStyle style) {
         super(c);
+        st = style;
+        cText = st != null ? st.text : TEXT;
+        cMuted = st != null ? st.muted : MUTED;
+        cBg = st != null ? st.bg : BG;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
         setClipChildren(false);
@@ -37,23 +47,23 @@ final class HoldStrip extends LinearLayout {
         // (as big as the bar's own bin)
         mic = icon(c, R.drawable.ms_mic, VoiceBar.REC_RED, 28);
         spot.addView(mic, new FrameLayout.LayoutParams(dp(c, 28), dp(c, 28), Gravity.CENTER));
-        bin = new Bin(c);
+        bin = new Bin(c, cMuted);
         bin.setVisibility(GONE);
         spot.addView(bin, new FrameLayout.LayoutParams(dp(c, 28), dp(c, 28), Gravity.CENTER));
         LayoutParams sp = new LayoutParams(dp(c, 32), dp(c, 32));
         sp.setMarginStart(dp(c, 8));
         addView(spot, sp);
-        time = text(c, "0:00", 18, TEXT); // (as on WhatsApp: the app's sans, a little bigger)
-        time.setTypeface(sans(c, 500));
+        time = st != null ? st.text(c, "0:00", 18f, 500, cText) : text(c, "0:00", 18, cText);
+        time.setTypeface(st != null ? st.sans(c, 500) : sans(c, 500));
         time.setFontFeatureSettings("tnum"); // (figures all as wide: the time doesn't jiggle)
         time.setSingleLine(true);
         LayoutParams tp = wrap();
         tp.setMarginStart(dp(c, 8));
         addView(time, tp);
-        hint = new Shine(c);
+        hint = new Shine(c, cMuted, cBg, st);
         hint.setText("‹  " + c.getString(R.string.voice_bar_slide_cancel));
-        hint.setTextSize(14);
-        hint.setTypeface(sans(c, 400));
+        if (st == null) hint.setTextSize(14);
+        hint.setTypeface(st != null ? st.sans(c, 400) : sans(c, 400));
         hint.setSingleLine(true);
         hint.setGravity(Gravity.CENTER);
         hint.setPaddingRelative(0, 0, dp(c, 10), 0);
@@ -197,9 +207,9 @@ final class HoldStrip extends LinearLayout {
         private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private float open;
 
-        Bin(Context c) {
+        Bin(Context c, int color) {
             super(c);
-            p.setColor(MUTED);
+            p.setColor(color);
         }
 
         float lidOpen() {
@@ -231,9 +241,11 @@ final class HoldStrip extends LinearLayout {
         private float phase;
 
         /** The darker band running over the text. */
+        private final int mutedColor, bgColor;
+
         /** The band: the text's grey taken halfway to the background (darker in the dark theme, lighter in the light). */
-        private static int shadeColor() {
-            int a = MUTED, b = BG;
+        private int shadeColor() {
+            int a = mutedColor, b = bgColor;
             float k = 0.6f;
             int r = Math.round(((a >> 16) & 255) * (1 - k) + ((b >> 16) & 255) * k);
             int g = Math.round(((a >> 8) & 255) * (1 - k) + ((b >> 8) & 255) * k);
@@ -241,9 +253,12 @@ final class HoldStrip extends LinearLayout {
             return 0xFF000000 | (r << 16) | (g << 8) | bl;
         }
 
-        Shine(Context c) {
+        Shine(Context c, int muted, int bg, MayaChatStyle style) {
             super(c);
-            setTextColor(MUTED);
+            mutedColor = muted;
+            bgColor = bg;
+            if (style != null) style.size(this, c, 14f);
+            setTextColor(muted);
         }
 
         @Override

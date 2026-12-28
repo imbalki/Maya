@@ -1483,11 +1483,17 @@ final class Ui {
         private String quote;
 
         Quoting(Context c) {
+            this(c, null);
+        }
+
+        Quoting(Context c, MayaChatStyle st) {
             view = row(c);
             view.setGravity(Gravity.CENTER_VERTICAL);
             view.setVisibility(View.GONE);
-            line = quoteLine(c, view, "", CARD2);
-            ImageButton unquote = iconButton(c, R.drawable.ms_close, c.getString(R.string.chat_quote_remove), MUTED);
+            line = quoteLine(c, view, "", st != null ? st.card2 : CARD2, st);
+            ImageButton unquote = st != null
+                    ? st.iconButton(c, R.drawable.ms_close, c.getString(R.string.chat_quote_remove), st.muted)
+                    : iconButton(c, R.drawable.ms_close, c.getString(R.string.chat_quote_remove), MUTED);
             unquote.setOnClickListener(x -> set(null));
             view.addView(unquote, new LinearLayout.LayoutParams(dp(c, 36), dp(c, 36)));
         }
@@ -1542,14 +1548,18 @@ final class Ui {
 
     /** A quote's look: an accent bar and the quoted text, muted, in a rounded box of color bg; added to parent. */
     static TextView quoteLine(Context c, LinearLayout parent, String q, int bg) {
+        return quoteLine(c, parent, q, bg, null);
+    }
+
+    static TextView quoteLine(Context c, LinearLayout parent, String q, int bg, MayaChatStyle st) {
         LinearLayout box = row(c);
-        box.setBackground(rounded(c, bg, 10));
+        box.setBackground(st != null ? st.rounded(c, bg, 10) : rounded(c, bg, 10));
         View bar = new View(c);
-        bar.setBackground(rounded(c, ACCENT, 2));
+        bar.setBackground(st != null ? st.rounded(c, st.accent, 2) : rounded(c, ACCENT, 2));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(c, 3), LinearLayout.LayoutParams.MATCH_PARENT);
         bp.setMargins(dp(c, 6), dp(c, 6), 0, dp(c, 6));
         box.addView(bar, bp);
-        TextView t = text(c, q, 13, MUTED);
+        TextView t = st != null ? st.text(c, q, 13f, 400, st.muted) : text(c, q, 13, MUTED);
         t.setMaxLines(4);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setPaddingRelative(dp(c, 8), dp(c, 6), dp(c, 10), dp(c, 6));
@@ -2114,14 +2124,19 @@ final class Ui {
 
     /** A bottom sheet dialog: CARD, top radius 28, a handle, and the given content (scrolls when tall). */
     static Dialog bottomSheet(Activity a, View content) {
+        return bottomSheet(a, content, CARD, OUTLINE);
+    }
+
+    /** The same bottom sheet in another palette (Maya's chat sheets). */
+    static Dialog bottomSheet(Activity a, View content, int cardColor, int handleColor) {
         Dialog d = new Dialog(a);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         SheetBox box = new SheetBox(a);
         box.dialog = d;
         box.setPaddingRelative(dp(a, 20), dp(a, 10), dp(a, 20), dp(a, 32));
-        box.setBackground(corners(a, CARD, 28, 28, 0, 0));
+        box.setBackground(corners(a, cardColor, 28, 28, 0, 0));
         View handle = new View(a);
-        handle.setBackground(rounded(a, OUTLINE, 2));
+        handle.setBackground(rounded(a, handleColor, 2));
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(dp(a, 32), dp(a, 4));
         hp.gravity = Gravity.CENTER_HORIZONTAL;
         hp.bottomMargin = dp(a, 14);

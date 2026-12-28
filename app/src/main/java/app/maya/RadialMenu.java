@@ -46,6 +46,7 @@ final class RadialMenu {
 
     private final Context c;
     private final WindowManager wm;
+    private final MayaChatStyle st;
     private FrameLayout win;
     private Glow glow;
     private final List<View> items = new ArrayList<>();
@@ -57,6 +58,7 @@ final class RadialMenu {
     RadialMenu(Context c, WindowManager wm) {
         this.c = c;
         this.wm = wm;
+        this.st = MayaChatStyle.of(c);
     }
 
     boolean isOpen() {
@@ -138,20 +140,17 @@ final class RadialMenu {
         ImageView ic = new ImageView(c);
         ic.setImageResource(a.icon);
         ic.setScaleType(ImageView.ScaleType.CENTER);
-        int tint = a.danger ? Ui.ERR : Ui.ACCENT;
+        int tint = a.danger ? st.err : st.accent;
         ic.setImageTintList(ColorStateList.valueOf(tint));
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xF0181614);
+        bg.setColor(st.card);
         bg.setStroke(dp(1.5f), Theme.withAlpha(tint, 0xCC));
         ic.setBackground(bg);
         ic.setElevation(dp(10));
         box.addView(ic, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        TextView t = new TextView(c);
-        t.setText(a.label);
-        t.setTextColor(0xFFF4EFE6);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        t.setTypeface(Ui.sans(c, 600));
+        TextView t = st.text(c, a.label, 11f, 600, st.text);
+        t.setShadowLayer(dp(4), 0, 0, 0x99000000);
         // two short lines at most: longer labels (and most translations) don't fit one line in 72dp
         t.setMaxLines(2);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -190,17 +189,12 @@ final class RadialMenu {
                     .setStartDelay(40L * i).setDuration(360).setInterpolator(new OvershootInterpolator(2f))
                     .setUpdateListener(an -> glow.invalidate()).start();
         }
-        TextView hint = new TextView(c);
-        hint.setText(R.string.menu_peek_hint);
-        hint.setTextColor(0xFFF4EFE6);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        hint.setTypeface(Ui.sans(c, 700));
+        TextView hint = st.text(c, c.getString(R.string.menu_peek_hint), 12f, 700, st.onAccent);
         hint.setPaddingRelative(dp(10), dp(4), dp(10), dp(4));
         GradientDrawable hb = new GradientDrawable();
         hb.setCornerRadius(dp(12));
-        hb.setColor(Ui.ACCENT);
+        hb.setColor(st.accent);
         hint.setBackground(hb);
-        hint.setTextColor(Ui.ON_ACCENT);
         hint.measure(0, 0);
         w.addView(hint, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         hint.setX(size / 2f - hint.getMeasuredWidth() / 2f);
@@ -308,12 +302,12 @@ final class RadialMenu {
         protected void onDraw(Canvas cv) {
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
             // soft halo behind the bubble
-            halo.setShader(new RadialGradient(cx, cy, dp(120), Theme.withAlpha(Ui.ACCENT, 0x55), 0x00000000, Shader.TileMode.CLAMP));
+            halo.setShader(new RadialGradient(cx, cy, dp(120), Theme.withAlpha(st.accent, 0x55), 0x00000000, Shader.TileMode.CLAMP));
             cv.drawCircle(cx, cy, dp(120), halo);
             // two expanding rings
             for (int k = 0; k < 2; k++) {
                 float p = (t + k * 0.5f) % 1f;
-                ring.setColor(Theme.withAlpha(Ui.ACCENT, (int) (0xAA * (1 - p))));
+                ring.setColor(Theme.withAlpha(st.accent, (int) (0xAA * (1 - p))));
                 cv.drawCircle(cx, cy, dp(38) + p * dp(70), ring);
             }
             // energy lines to the actions (brighter on the one under the finger)
@@ -321,7 +315,7 @@ final class RadialMenu {
                 View it = items.get(i);
                 float ix = it.getX() + it.getWidth() / 2f, iy = it.getY() + dp(26);
                 boolean hot = i == hovered;
-                line.setColor(Theme.withAlpha(Ui.ACCENT, (int) ((hot ? 0xFF : 0x66) * it.getAlpha())));
+                line.setColor(Theme.withAlpha(st.accent, (int) ((hot ? 0xFF : 0x66) * it.getAlpha())));
                 float dx = ix - cx, dy = iy - cy, len = (float) Math.hypot(dx, dy);
                 if (len < dp(40)) continue;
                 float sx = cx + dx / len * dp(36), sy = cy + dy / len * dp(36);

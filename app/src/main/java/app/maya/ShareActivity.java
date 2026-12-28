@@ -3,12 +3,22 @@ package app.maya;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
 import java.util.ArrayList;
 import java.util.List;
-import static app.maya.Ui.*;
 
 /**
  * "Share to Maya" from any app: a photo, a file, a link or text. The user picks a new chat or a recent one; the files
@@ -22,6 +32,7 @@ public final class ShareActivity extends Screen {
 
     private ChatHub hub;
     private boolean going;
+    private EditText instruction;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -32,54 +43,186 @@ public final class ShareActivity extends Screen {
             finish();
             return;
         }
-        // a full screen that scrolls: the share may open in a small window (a chat bubble, split screen)
-        LinearLayout root = column(this);
-        root.setBackgroundColor(BG);
+        MayaLook.Style s = MayaLook.style(this);
+        MayaLook.apply(this);
+        MayaChatStyle st = MayaChatStyle.from(s);
+
+        // A bottom sheet in Maya's look over the app that shared this; it scrolls in a small window too.
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(s.dark ? 0xCC05070A : 0xCC8B909B);
         root.setFitsSystemWindows(true);
-        LinearLayout top = row(this);
-        top.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 16), dp(this, 4));
-        android.widget.ImageButton close = iconButton(this, R.drawable.ms_arrow_back, getString(R.string.perms_back));
-        close.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
+        LinearLayout sheet = MayaLook.column(this, 0);
+        sheet.setBackground(st.corners(this, st.card, 28, 28, 0, 0));
+        sheet.setClipToOutline(true);
+        int padH = MayaLook.dp(this, 20);
+        sheet.setPadding(padH, MayaLook.dp(this, 16), padH, MayaLook.dp(this, 20));
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int sheetH = Math.round(dm.heightPixels * 0.88f);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, sheetH, Gravity.BOTTOM);
+        root.addView(sheet, sp);
+
+        LinearLayout head = MayaLook.row(this, 12);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(MayaLook.heading(this, s, getString(R.string.share_title), 26f),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        ImageButton close = st.iconButton(this, R.drawable.ms_close, getString(R.string.bubble_close), st.text);
         close.setOnClickListener(v -> finish());
-        top.addView(close);
-        TextView h = title(this, getString(R.string.share_title), 18);
-        h.setPaddingRelative(dp(this, 6), 0, 0, 0);
-        top.addView(h, weight1());
-        root.addView(top, full());
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        LinearLayout c = column(this);
-        c.setPaddingRelative(dp(this, 16), 0, dp(this, 16), dp(this, 24));
-        sv.addView(c);
-        root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(root);
+        head.addView(close, new LinearLayout.LayoutParams(MayaLook.dp(this, 48), MayaLook.dp(this, 48)));
+        sheet.addView(head, match());
+
+        ScrollView sv = new ScrollView(this);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout c = MayaLook.column(this, 16);
+        sv.addView(c, new ScrollView.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        sheet.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // what was shared, read from the intent: real count and type
+        List<Uri> uris = uris(getIntent());
+        String sharedText = text(getIntent());
+        LinearLayout summary = MayaLook.row(this, 12);
+        summary.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout tile = new FrameLayout(this);
+        tile.setBackground(st.rounded(this, st.p.blueBg, 16));
+        boolean pictures = !uris.isEmpty();
+        for (Uri u : uris) {
+            String type = getContentResolver().getType(u);
+            if (type == null || !type.startsWith("image/")) pictures = false;
+        }
+        int iconRes = uris.isEmpty() ? (sharedText.startsWith("http") ? R.drawable.ms_language : R.drawable.ms_description)
+                : pictures ? R.drawable.ms_image : R.drawable.ms_description;
+        tile.removeAllViews();
+        ImageView icon = Ui.icon(this, iconRes, st.p.blue, 32);
+        tile.addView(icon, new FrameLayout.LayoutParams(MayaLook.dp(this, 32), MayaLook.dp(this, 32), Gravity.CENTER));
+        int tileSize = MayaLook.dp(this, 72);
+        summary.addView(tile, new LinearLayout.LayoutParams(tileSize, tileSize));
+        LinearLayout sumText = MayaLook.column(this, 0);
+        String amount;
+        if (uris.isEmpty()) amount = getString(R.string.maya_share_text_only);
+        else if (uris.size() == 1) amount = getString(pictures ? R.string.maya_share_picture_one : R.string.maya_share_file_one);
+        else amount = getString(pictures ? R.string.maya_share_picture_many : R.string.maya_share_file_many, uris.size());
+        sumText.addView(st.title(this, amount, 18f));
+        String from = sourceApp();
+        if (from != null && !from.isEmpty()) sumText.addView(st.text(this, from, 16f, 400, st.text2));
+        else if (uris.isEmpty() && sharedText.length() <= 80 && !sharedText.isEmpty()) {
+            TextView preview = st.text(this, sharedText, 16f, 400, st.text2);
+            preview.setMaxLines(2);
+            preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            sumText.addView(preview);
+        }
+        summary.addView(sumText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        c.addView(summary, match());
+
+        // suggestions fill the box below; nothing is sent until the person picks a chat and sends it
+        c.addView(MayaLook.sectionTitle(this, s, getString(R.string.maya_share_what_do)), match());
+        c.addView(suggestion(st, R.drawable.ms_chat, getString(R.string.maya_share_read)), match());
+        c.addView(suggestion(st, R.drawable.ms_description, getString(R.string.maya_share_summary)), match());
+
+        instruction = MayaLook.input(this, s, getString(R.string.maya_share_type_hint), "", 3);
+        instruction.setSingleLine(true);
+        instruction.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        st.caret(instruction);
+        if (state != null) instruction.setText(state.getString("instruction", ""));
+        c.addView(instruction, match());
 
         // a new chat with any agent that's signed in, the default first
-        c.addView(sectionLabel(this, getString(R.string.main_new_chat)));
+        c.addView(MayaLook.sectionTitle(this, s, getString(R.string.maya_share_new_chat_section)),
+                match());
+        LinearLayout newCard = MayaLook.card(this, s, 0);
         String def = Prefs.backend(this);
-        c.addView(choice(def, getString(R.string.share_new_chat, Account.of(def).name()), null), full());
+        boolean first = true;
+        newCard.addView(choice(st, def, getString(R.string.share_new_chat, Account.of(def).name()), null), match());
+        first = false;
         for (Account acc : Account.ALL) {
             if (acc.agent.equals(def) || !SetupState.signedIn(this, acc.agent)) continue;
-            c.addView(choice(acc.agent, getString(R.string.share_new_chat, acc.name()), null), full());
+            if (!first) newCard.addView(MayaLook.divider(this, s));
+            newCard.addView(choice(st, acc.agent, getString(R.string.share_new_chat, acc.name()), null), match());
+            first = false;
         }
+        c.addView(newCard, match());
         // a working chat refuses attachments, so only idle ones are offered
         int n = 0;
-        for (Sessions.Session s : new ArrayList<>(hub.sessions.all)) {
+        LinearLayout recentCard = null;
+        for (Sessions.Session ses : new ArrayList<>(hub.sessions.all)) {
             if (n == RECENT) break;
-            if (s.running || s.archived || !s.parent.isEmpty() || s.messages.isEmpty() || !SetupState.signedIn(this, s.backend)) continue;
-            if (n == 0) c.addView(sectionLabel(this, getString(R.string.main_section_recent)));
-            c.addView(choice(s.backend, s.label(), s), full());
+            if (ses.running || ses.archived || !ses.parent.isEmpty() || ses.messages.isEmpty() || !SetupState.signedIn(this, ses.backend)) continue;
+            if (n == 0) {
+                c.addView(MayaLook.sectionTitle(this, s, getString(R.string.main_section_recent)), match());
+                recentCard = MayaLook.card(this, s, 0);
+                c.addView(recentCard, match());
+            } else {
+                recentCard.addView(MayaLook.divider(this, s));
+            }
+            recentCard.addView(choice(st, ses.backend, ses.label(), ses), match());
             n++;
+        }
+        setContentView(root);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        MayaLook.apply(this);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (instruction != null) out.putString("instruction", instruction.getText().toString());
+    }
+
+    private static LinearLayout.LayoutParams match() {
+        return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+    }
+
+    private String sourceApp() {
+        try {
+            Uri ref = getReferrer();
+            if (ref == null || ref.getAuthority() == null) return null;
+            String pkg = ref.getAuthority();
+            return String.valueOf(getPackageManager().getApplicationLabel(
+                    getPackageManager().getApplicationInfo(pkg, 0)));
+        } catch (Exception e) {
+            return null;
         }
     }
 
-    private LinearLayout choice(String backend, String label, Sessions.Session ses) {
-        LinearLayout r = row(this);
-        r.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
-        r.setBackgroundResource(ripple(this, false));
-        r.addView(agentTile(this, backend));
-        TextView t = single(title(this, label, 15));
-        t.setPaddingRelative(dp(this, 14), 0, 0, 0);
-        r.addView(t, weight1());
+    private View suggestion(MayaChatStyle st, int iconRes, String label) {
+        LinearLayout r = MayaLook.row(this, 12);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setMinimumHeight(MayaLook.dp(this, 56));
+        r.setPaddingRelative(MayaLook.dp(this, 8), MayaLook.dp(this, 6), MayaLook.dp(this, 14), MayaLook.dp(this, 6));
+        r.setBackground(st.outlined(this, st.card, 20, st.line, 1));
+        r.setClickable(true);
+        r.setFocusable(true);
+        FrameLayout tile = new FrameLayout(this);
+        tile.setBackground(st.rounded(this, st.p.blueBg, 14));
+        tile.addView(Ui.icon(this, iconRes, st.p.blue, 24),
+                new FrameLayout.LayoutParams(MayaLook.dp(this, 24), MayaLook.dp(this, 24), Gravity.CENTER));
+        r.addView(tile, new LinearLayout.LayoutParams(MayaLook.dp(this, 40), MayaLook.dp(this, 40)));
+        TextView t = st.text(this, label, 17f, 500, st.text);
+        t.setPaddingRelative(MayaLook.dp(this, 12), 0, 0, 0);
+        r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        r.setOnClickListener(v -> {
+            instruction.setText(label);
+            instruction.requestFocus();
+            instruction.setSelection(instruction.getText().length());
+        });
+        return r;
+    }
+
+    private LinearLayout choice(MayaChatStyle st, String backend, String label, Sessions.Session ses) {
+        LinearLayout r = MayaLook.row(this, 0);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setMinimumHeight(MayaLook.dp(this, 56));
+        r.setPaddingRelative(MayaLook.dp(this, 4), MayaLook.dp(this, 12), MayaLook.dp(this, 4), MayaLook.dp(this, 12));
+        r.setBackgroundResource(Ui.ripple(this, false));
+        r.addView(st.agentTile(this, backend));
+        TextView t = Ui.single(st.title(this, label, 16f));
+        t.setPaddingRelative(MayaLook.dp(this, 14), 0, 0, 0);
+        r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         r.setOnClickListener(v -> {
             if (going) return;
             going = true;
@@ -95,7 +238,9 @@ public final class ShareActivity extends Screen {
     private void open(Sessions.Session ses) {
         Intent in = getIntent();
         List<Uri> uris = uris(in);
-        String text = text(in);
+        String typed = instruction == null ? "" : instruction.getText().toString().trim();
+        String shared = text(in);
+        String text = typed.isEmpty() ? shared : shared.isEmpty() ? typed : typed + "\n" + shared;
         boolean linux = ses.dev && !Lite.on(ses) && ses.parent.isEmpty() && Linux.installed(this); // (lite: no Linux tools)
         new Thread(() -> {
             ArrayList<String> files = new ArrayList<>();
@@ -133,20 +278,20 @@ public final class ShareActivity extends Screen {
      */
     private void offerLinux(Sessions.Session ses, List<Uri> big, List<String> names, ArrayList<String> files, String text,
                             String error) {
-        LinearLayout c = column(this);
-        c.addView(title(this, getString(R.string.share_linux_title), 18));
-        TextView m = Ui.text(this, getString(R.string.share_linux_text, android.text.TextUtils.join(", ", names)), 14, MUTED);
-        m.setPaddingRelative(0, dp(this, 6), 0, dp(this, 18));
+        MayaLook.Style s = MayaLook.style(this);
+        MayaChatStyle st = MayaChatStyle.from(s);
+        LinearLayout c = MayaLook.column(this, 0);
+        c.addView(MayaLook.heading(this, s, getString(R.string.share_linux_title), 22f));
+        TextView m = MayaLook.secondary(this, s, getString(R.string.share_linux_text, android.text.TextUtils.join(", ", names)), 16f);
+        m.setPaddingRelative(0, MayaLook.dp(this, 6), 0, MayaLook.dp(this, 18));
         c.addView(m);
-        LinearLayout btns = row(this);
-        android.widget.Button no = button(this, getString(android.R.string.cancel), false);
-        android.widget.Button yes = button(this, getString(R.string.share_linux_send), true);
-        btns.addView(no, new LinearLayout.LayoutParams(0, dp(this, 48), 1));
-        LinearLayout.LayoutParams yp = new LinearLayout.LayoutParams(0, dp(this, 48), 1);
-        yp.setMarginStart(dp(this, 10));
-        btns.addView(yes, yp);
-        c.addView(btns, full());
-        android.app.Dialog d = bottomSheet(this, c);
+        LinearLayout btns = MayaLook.row(this, 10);
+        Button no = st.outlinedButton(this, getString(android.R.string.cancel));
+        Button yes = st.mainButton(this, getString(R.string.share_linux_send));
+        btns.addView(no, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        btns.addView(yes, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        c.addView(btns, match());
+        android.app.Dialog d = st.bottomSheet(this, c);
         final boolean[] sent = {false};
         // not sent (Cancel, or the sheet swiped away): the chat opens as before, with what did fit
         d.setOnDismissListener(x -> {

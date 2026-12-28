@@ -141,14 +141,14 @@ final class HandBackBar {
         if (!on) return;
         Configuration c = svc.getResources().getConfiguration();
         boolean large = c.fontScale > 1.15f || c.screenWidthDp < 340;
+        MayaChatStyle style = MayaChatStyle.of(svc);
         LinearLayout box = new LinearLayout(svc);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(16), dp(4), dp(4), dp(4));
-        box.setBackground(Ui.outlined(svc, Ui.CARD, 28, Ui.OUTLINE, 1));
+        box.setBackground(style.outlined(svc, style.card, 28, style.line, 1));
         box.setAccessibilityPaneTitle(svc.getString(R.string.handback_title));
 
-        TextView label = Ui.text(svc, svc.getString(asking ? R.string.handback_question : R.string.handback_title), 15, Ui.TEXT);
-        label.setTypeface(Ui.sans(svc, 600));
+        TextView label = style.text(svc, svc.getString(asking ? R.string.handback_question : R.string.handback_title), 15f, 600, style.text);
         label.setGravity(Gravity.CENTER_VERTICAL);
         label.setMinHeight(dp(48));
         label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -157,16 +157,16 @@ final class HandBackBar {
         buttons.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         ImageButton stop = new ImageButton(svc);
         stop.setImageResource(R.drawable.ic_stop);
-        stop.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.TEXT));
-        stop.setBackground(Ui.rounded(svc, Ui.CARD2, 24));
+        stop.setImageTintList(android.content.res.ColorStateList.valueOf(style.text));
+        stop.setBackground(style.rounded(svc, style.card2, 24));
         stop.setContentDescription(svc.getString(R.string.menu_stop_task));
         stop.setOnClickListener(v -> svc.takeBackControl());
         buttons.addView(stop, new LinearLayout.LayoutParams(dp(48), dp(48)));
         if (asking) {
-            add(buttons, R.string.handback_not_yet, false, large, this::notYet);
-            add(buttons, R.string.handback_yes, true, large, this::handBack);
+            add(buttons, R.string.handback_not_yet, false, large, style, this::notYet);
+            add(buttons, R.string.handback_yes, true, large, style, this::handBack);
         } else {
-            add(buttons, R.string.handback_done, true, large, this::handBack);
+            add(buttons, R.string.handback_done, true, large, style, this::handBack);
         }
 
         boolean two = large || asking; // the question and its answers don't fit beside each other
@@ -204,14 +204,14 @@ final class HandBackBar {
         visible();
     }
 
-    private void add(LinearLayout row, int text, boolean main, boolean fill, Runnable tap) {
+    private void add(LinearLayout row, int text, boolean main, boolean fill, MayaChatStyle style, Runnable tap) {
         Button b = new Button(svc);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(15);
-        b.setTypeface(Ui.sans(svc, 600));
-        b.setTextColor(main ? Ui.ON_ACCENT : Ui.TEXT);
-        b.setBackground(Ui.rounded(svc, main ? Ui.ACCENT : Ui.CARD2, 24));
+        style.size(b, svc, 15f);
+        b.setTypeface(style.sans(svc, 600));
+        b.setTextColor(main ? style.onAccent : style.text);
+        b.setBackground(style.rounded(svc, main ? style.accent : style.card2, 24));
         b.setStateListAnimator(null);
         b.setMinWidth(dp(48));
         b.setMinimumWidth(dp(48));

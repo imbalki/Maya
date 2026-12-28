@@ -536,6 +536,17 @@
     <string name="maya_health_see_off_body">Maya can\'t open or tap apps until you turn it on again.</string>
     <string name="maya_health_turn_it_on">Turn it on</string>
     <!-- Advanced hub and Team (N11) -->
+    <string name="maya_chat_add">Add</string>
+    <string name="maya_share_picture_one">1 picture</string>
+    <string name="maya_share_picture_many">%1$d pictures</string>
+    <string name="maya_share_file_one">1 file</string>
+    <string name="maya_share_file_many">%1$d files</string>
+    <string name="maya_share_text_only">Shared text</string>
+    <string name="maya_share_what_do">What should Maya do with it?</string>
+    <string name="maya_share_read">Read what it says</string>
+    <string name="maya_share_summary">Summarise this</string>
+    <string name="maya_share_type_hint">Or type what to do</string>
+    <string name="maya_share_new_chat_section">Start a chat</string>
     <string name="maya_adv_title">Advanced</string>
     <string name="maya_adv_intro">For developers. Everyday use doesn\'t need these.</string>
     <string name="maya_adv_open_row">Advanced tools</string>

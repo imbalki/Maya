@@ -639,9 +639,9 @@
     <!-- Read by TalkBack for the send button. Verb. -->
     <string name="chat_send">Send</string>
     <!-- Shown in a chat with no messages yet. %1$s = agent name (Claude Code, Codex, OpenCode, Antigravity, Grok). -->
-    <string name="chat_empty_hint">New %1$s chat. Ask it to do something on your phone.</string>
+    <string name="chat_empty_hint">New chat. Ask Maya to do something.</string>
     <!-- Same, when the chat has Linux tools on. %1$s = agent name. -->
-    <string name="chat_empty_hint_dev">New %1$s chat with Linux tools. Ask it to do something on your phone, or to build an app.</string>
+    <string name="chat_empty_hint_dev">New chat with Linux tools. Ask Maya to do something on your phone, or to build an app.</string>
 
     <!-- Model sheet (tap the model chip under the chat title) -->
     <!-- %1$s = agent name, e.g. "Claude Code model". -->
@@ -676,7 +676,7 @@
     <string name="live_label">Live</string>
     <string name="live_end">End</string>
     <string name="live_connecting">Connecting…</string>
-    <string name="live_started">Live voice is on. Talk: %1$s hears you, answers out loud and does what you ask in this chat.</string>
+    <string name="live_started">Live voice is on. Talk: Maya hears you, answers out loud and does what you ask in this chat.</string>
     <string name="live_ended">Live voice ended.</string>
     <string name="live_ended_why">Live voice ended: %1$s</string>
     <string name="live_ended_screen_off">the screen went off</string>

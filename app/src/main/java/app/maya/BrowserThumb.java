@@ -64,8 +64,7 @@ final class BrowserThumb extends View implements Browser.Frames {
     void setMini(boolean on) {
         if (mini == on) return;
         mini = on;
-        setBackground(rounded(getContext(), CARD2, on ? 6 : 14));
-        setForeground(outlined(getContext(), Color.TRANSPARENT, on ? 6 : 14, ACCENT, 1));
+        restyle();
         invalidate();
     }
 
@@ -118,10 +117,12 @@ final class BrowserThumb extends View implements Browser.Frames {
         restyle();
     }
 
-    /** The theme's colours (again, after Settings changed them). */
+    /** Maya's colours (again, after Settings changed them). */
     void restyle() {
-        setBackground(rounded(getContext(), CARD2, mini ? 6 : 14));
-        setForeground(outlined(getContext(), Color.TRANSPARENT, mini ? 6 : 14, ACCENT, 1)); // the pill's border, over the page
+        MayaChatStyle st = MayaChatStyle.of(getContext());
+        int r = mini ? 6 : 14;
+        setBackground(st.rounded(getContext(), st.card2, r));
+        setForeground(st.outlined(getContext(), Color.TRANSPARENT, r, st.accent, 1)); // the pill's border, over the page
     }
 
     /** Another tab: its last picture goes. */

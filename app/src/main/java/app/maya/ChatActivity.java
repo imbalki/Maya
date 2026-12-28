@@ -565,7 +565,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         ManualMic.animateRow(bar); // (Send comes and goes smoothly)
         pill.setBackground(chatStyle.outlined(this, chatStyle.card, 30, chatStyle.line, 1));
         RichEditText field = new RichEditText(this);
-        Ui.caret(field);
+        chatStyle.caret(field);
         field.onImages(this::addFiles); // pasted, or from the keyboard's clipboard (issue #6)
         input = field;
         input.setHint(boxHint());
@@ -576,7 +576,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         // a quoted message waits above the text, in a box of its own, until sent or taken away
-        quoting = new Ui.Quoting(this);
+        quoting = new Ui.Quoting(this, chatStyle);
         LinearLayout.LayoutParams qbp = full();
         qbp.setMargins(dp(this, 8), dp(this, 6), dp(this, 6), 0);
         pill.addView(quoting.view, qbp);
@@ -680,7 +680,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 if (manualMic.active()) manualMic.stop();
                 else Voice.interruptListening(); // (its listener keeps the words as a draft)
             }
-        });
+        }, chatStyle);
         voiceBar.setVisibility(View.GONE);
         voiceBar.useHintIn(heldBox);
         voiceBar.useComposer(pill);
@@ -698,7 +698,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             @Override
             public void stop() {
             }
-        }, true);
+        }, true, chatStyle);
         liveBar.setVisibility(View.GONE);
         LinearLayout.LayoutParams lbp = full();
         lbp.leftMargin = lbp.rightMargin = dp(this, 12);
@@ -1576,9 +1576,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             chooseModel(retryAfter);
         });
         LinearLayout c = column(this);
-        TextView h = title(this, getString(R.string.chat_model_title, ses.brainName()), 18);
+        TextView h = chatStyle.heading(this, getString(R.string.chat_model_title, ses.brainName()), 20f);
         c.addView(h);
-        TextView sub = text(this, getString(R.string.chat_model_subtitle), 13, MUTED);
+        TextView sub = chatStyle.text(this, getString(R.string.chat_model_subtitle), 13f, 400, chatStyle.text2);
         sub.setPaddingRelative(0, dp(this, 2), 0, dp(this, 10));
         c.addView(sub);
         final boolean auto = Auto.applies(this, ses);
@@ -1589,36 +1589,41 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         int ctx = Models.contextPercent(ses);
         if (ctx >= 0) { // how full the conversation is; Claude Code can also compact it on request
-            c.addView(sectionLabel(this, getString(R.string.chat_context)));
-            TextView cu = text(this, getString(R.string.chat_context_used, Models.tokens(ses.ctxUsed),
-                    Models.tokens(ses.ctxWindow), ctx), 14, TEXT);
+            TextView ctxLabel = chatStyle.label(this, getString(R.string.chat_context), 13f, chatStyle.text2);
+            ctxLabel.setPaddingRelative(0, dp(this, 10), 0, dp(this, 4));
+            c.addView(ctxLabel);
+            TextView cu = chatStyle.text(this, getString(R.string.chat_context_used, Models.tokens(ses.ctxUsed),
+                    Models.tokens(ses.ctxWindow), ctx), 14f, 400, chatStyle.text);
             cu.setPaddingRelative(0, dp(this, 2), 0, 0);
             c.addView(cu);
-            TextView ch = text(this, getString(R.string.chat_context_help, ses.brainName()), 13, MUTED);
+            TextView ch = chatStyle.text(this, getString(R.string.chat_context_help, ses.brainName()), 13f, 400, chatStyle.text2);
             ch.setPaddingRelative(0, dp(this, 2), 0, dp(this, 8));
             c.addView(ch);
             if ("claude".equals(ses.backend) && !ses.running) {
-                Button compact = button(this, getString(R.string.chat_context_compact), false);
+                Button compact = chatStyle.outlinedButton(this, getString(R.string.chat_context_compact));
                 compact.setOnClickListener(v -> {
                     d[0].dismiss();
                     String err = hub.send(ses, "/compact");
                     if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
                 });
-                c.addView(compact, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 44)));
+                c.addView(compact, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
             }
             c.addView(new View(this), new LinearLayout.LayoutParams(1, dp(this, 12)));
         }
         String[][] efforts = Models.efforts(ses);
         if (efforts != null) {
-            c.addView(sectionLabel(this, getString(R.string.chat_effort)));
-            TextView es = text(this, getString(R.string.chat_effort_help), 13, MUTED);
+            TextView effortLabel = chatStyle.label(this, getString(R.string.chat_effort), 13f, chatStyle.text2);
+            effortLabel.setPaddingRelative(0, dp(this, 10), 0, dp(this, 4));
+            c.addView(effortLabel);
+            TextView es = chatStyle.text(this, getString(R.string.chat_effort_help), 13f, 400, chatStyle.text2);
             es.setPaddingRelative(0, dp(this, 2), 0, dp(this, 8));
             c.addView(es);
-            c.addView(segmented(this, efforts, ses.effort, false, v -> {
+            c.addView(chatStyle.segmented(this, efforts, ses.effort, v -> {
                 d[0].dismiss();
                 hub.setEffort(ses, v);
             }), full());
-            TextView ml = sectionLabel(this, getString(R.string.chat_model));
+            TextView ml = chatStyle.label(this, getString(R.string.chat_model), 13f, chatStyle.text2);
             ml.setPaddingRelative(0, dp(this, 16), 0, dp(this, 4));
             c.addView(ml);
         }
@@ -1627,7 +1632,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         Rows rows = new Rows(this, c, options.size(), 0);
         for (final String[] o : options) {
             if (o[0] == null) { // a service's models
-                TextView sl = sectionLabel(this, o[1]);
+                TextView sl = chatStyle.label(this, o[1], 13f, chatStyle.text2);
                 sl.setPaddingRelative(0, dp(this, 14), 0, dp(this, 2));
                 rows.head(sl);
                 continue;
@@ -1638,11 +1643,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             LinearLayout r = row(this);
             r.setPaddingRelative(dp(this, 4), dp(this, 10), dp(this, 4), dp(this, 10));
             r.setBackgroundResource(ripple(this, false));
-            r.addView(radio(on));
+            r.addView(chatStyle.radio(this, on));
             LinearLayout t = column(this);
             t.setPaddingRelative(dp(this, 14), 0, 0, 0);
-            t.addView(title(this, o[1], 15));
-            modelDetail(this, t, ses.backend, o[0], Models.defaultHint(ses));
+            t.addView(chatStyle.title(this, o[1], 15f));
+            chatStyle.modelDetail(this, t, ses.backend, o[0], Models.defaultHint(ses));
             r.addView(t, weight1());
             r.setOnClickListener(v -> {
                 d[0].dismiss();
@@ -1656,19 +1661,18 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout other = row(this);
         other.setPaddingRelative(0, dp(this, 10), 0, 0);
         final EditText et = new EditText(this);
-        Ui.caret(et);
+        chatStyle.caret(et);
         et.setHint(getString(R.string.chat_model_other_hint, Models.example(ses.backend)));
-        et.setHintTextColor(MUTED);
-        et.setTextColor(TEXT);
-        et.setTextSize(14);
-        et.setTypeface(mono(this, 400));
+        chatStyle.field(et, this, 14f, 400, chatStyle.text, chatStyle.text2);
+        et.setTypeface(Ui.mono(this, 400));
         et.setSingleLine(true);
         if (!known && !auto) et.setText(ses.model);
         et.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
-        et.setBackground(outlined(this, BG, 12, OUTLINE, 1));
+        et.setBackground(chatStyle.outlined(this, chatStyle.card2, 12, chatStyle.outline, 1));
         other.addView(et, weight1());
-        Button use = button(this, getString(R.string.chat_model_use), true);
-        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 44));
+        Button use = chatStyle.mainButton(this, getString(R.string.chat_model_use));
+        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
         up.setMarginStart(dp(this, 8));
         other.addView(use, up);
         use.setOnClickListener(v -> {
@@ -1677,7 +1681,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             retryAfterModelIfAsked(retryAfter);
         });
         c.addView(other, full());
-        d[0] = bottomSheet(this, c);
+        d[0] = chatStyle.bottomSheet(this, c);
         d[0].show();
     }
 
@@ -1709,17 +1713,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPaddingRelative(dp(this, 4), dp(this, 10), dp(this, 4), dp(this, 10));
         r.setBackgroundResource(ripple(this, false));
-        r.addView(radio(on));
+        r.addView(chatStyle.radio(this, on));
         LinearLayout t = column(this);
         t.setPaddingRelative(dp(this, 14), 0, 0, 0);
         LinearLayout tr = row(this);
         tr.setGravity(Gravity.CENTER_VERTICAL);
-        tr.addView(title(this, getString(R.string.auto_name), 15));
+        tr.addView(chatStyle.title(this, getString(R.string.auto_name), 15f));
         LinearLayout.LayoutParams tp = wrap();
         tp.setMarginStart(dp(this, 8));
-        tr.addView(freeTag(this), tp);
+        tr.addView(chatStyle.freeTag(this), tp);
         t.addView(tr);
-        t.addView(text(this, getString(R.string.auto_row_help), 13, MUTED));
+        t.addView(chatStyle.text(this, getString(R.string.auto_row_help), 13f, 400, chatStyle.text2));
         r.addView(t, weight1());
         r.setOnClickListener(v -> {
             if (Auto.applies(this, ses)) return;
@@ -1737,12 +1741,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** Auto's agents in their order, each with a tick for this chat and where it stands (ready, at its limit…). */
     private View autoRoutes() {
         LinearLayout c = column(this);
-        TextView h = text(this, getString(R.string.auto_routes_heading), 13, MUTED);
+        TextView h = chatStyle.text(this, getString(R.string.auto_routes_heading), 13f, 400, chatStyle.text2);
         h.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 4));
         c.addView(h);
         java.util.List<AutoPlan.Route> routes = Auto.routes(this, ses);
         java.util.Map<String, AutoPlan.Mark> marks = Auto.marks(this);
-        final TextView note = text(this, "", 13, ACCENT_TEXT);
+        final TextView note = chatStyle.text(this, "", 13f, 400, chatStyle.accentText);
         note.setPaddingRelative(dp(this, 4), dp(this, 8), dp(this, 4), dp(this, 4));
         note.setVisibility(View.GONE);
         final LinearLayout list = column(this);
@@ -1766,20 +1770,21 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             r.setMinimumHeight(dp(this, 44));
             r.setPaddingRelative(0, dp(this, 2), dp(this, 4), dp(this, 2));
             final android.widget.CheckBox cb = new android.widget.CheckBox(this);
-            cb.setButtonTintList(ColorStateList.valueOf(ACCENT));
+            cb.setButtonTintList(ColorStateList.valueOf(chatStyle.accent));
             cb.setChecked(ready && !ses.autoOff.contains(g));
             cb.setEnabled(ready);
             cb.setClickable(false);
             r.addView(cb);
             LinearLayout mid = column(this);
-            mid.addView(text(this, Auto.groupName(this, g, routes), 15, TEXT));
+            mid.addView(chatStyle.text(this, Auto.groupName(this, g, routes), 15f, 400, chatStyle.text));
             LinearLayout bars = column(this);
             mid.addView(bars, full());
             gauges.put(g, bars);
             fillGauges(bars, g);
             r.addView(mid, weight1());
             String st = Auto.state(this, g, routes, marks);
-            r.addView(text(this, st, 13, st.equals(getString(R.string.auto_state_ready)) ? OK : MUTED));
+            r.addView(chatStyle.text(this, st, 13f, 400,
+                    st.equals(getString(R.string.auto_state_ready)) ? chatStyle.ok : chatStyle.text2));
             if (ready) {
                 r.setBackgroundResource(ripple(this, false));
                 r.setOnClickListener(v -> {
@@ -1792,7 +1797,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             // the handle: drag the row up or down (one order for every chat), a row not set up too
             String gname = Auto.groupName(this, g, routes);
-            ImageView handle = icon(this, R.drawable.drag_handle, MUTED, 24);
+            ImageView handle = icon(this, R.drawable.drag_handle, chatStyle.muted, 24);
             handle.setScaleType(ImageView.ScaleType.CENTER);
             handle.setContentDescription(getString(R.string.auto_move_handle, gname));
             handle.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
@@ -1812,9 +1817,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         for (FreeUsage.Gauge u : FreeUsage.gauges(this, group)) {
             int used = Math.max(0, Math.min(100, u.used));
             LinearLayout track = row(this);
-            track.setBackground(rounded(this, CARD2, 3));
+            track.setBackground(chatStyle.rounded(this, chatStyle.card2, 3));
             View fill = new View(this);
-            fill.setBackground(rounded(this, UsageGauge.color(used), 3));
+            fill.setBackground(chatStyle.rounded(this, UsageGauge.color(used), 3));
             track.addView(fill, new LinearLayout.LayoutParams(0, dp(this, 5), used));
             track.addView(new View(this), new LinearLayout.LayoutParams(0, dp(this, 5), 100 - used));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 5));
@@ -1822,7 +1827,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             tp.setMarginEnd(dp(this, 8));
             bars.addView(track, tp);
             String said = u.reset > 0 ? u.text + " · " + FreeUsage.resets(this, u.reset) : u.text;
-            TextView t = text(this, said, 12, MUTED);
+            TextView t = chatStyle.text(this, said, 12f, 400, chatStyle.text2);
             t.setPaddingRelative(0, dp(this, 3), 0, 0);
             bars.addView(t);
             track.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -1851,19 +1856,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void autoSheet() {
         final Dialog[] d = new Dialog[1];
         LinearLayout c = column(this);
-        c.addView(title(this, getString(R.string.auto_sheet_title), 18));
+        c.addView(chatStyle.heading(this, getString(R.string.auto_sheet_title), 20f));
         c.addView(new View(this), new LinearLayout.LayoutParams(1, dp(this, 8)));
         c.addView(autoRoutes(), full());
-        TextView f = text(this, getString(R.string.auto_sheet_footer), 13, MUTED);
+        TextView f = chatStyle.text(this, getString(R.string.auto_sheet_footer), 13f, 400, chatStyle.text2);
         f.setPaddingRelative(dp(this, 4), dp(this, 10), dp(this, 4), dp(this, 12));
         c.addView(f);
-        Button other = button(this, getString(R.string.auto_pick_model), false);
+        Button other = chatStyle.outlinedButton(this, getString(R.string.auto_pick_model));
         other.setOnClickListener(v -> {
             d[0].dismiss();
             chooseModel();
         });
-        c.addView(other, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 44)));
-        d[0] = bottomSheet(this, c);
+        c.addView(other, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        d[0] = chatStyle.bottomSheet(this, c);
         d[0].show();
     }
 
@@ -2900,32 +2906,32 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void chatOptions() {
         LinearLayout c = protect(column(this)); // only the user changes these, as with the Linux tools chip
         LinearLayout head = row(this);
-        head.addView(title(this, getString(R.string.chat_options), 18), weight1());
-        head.addView(text(this, getString(R.string.chat_only_this), 12, MUTED));
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(chatStyle.heading(this, getString(R.string.chat_options), 20f), weight1());
+        head.addView(chatStyle.text(this, getString(R.string.chat_only_this), 12f, 400, chatStyle.text2));
         c.addView(head, full());
         final Dialog[] sheet = new Dialog[1];
         // grouped by what they are about, each row with an icon and one line (they were a wall of paragraphs)
-        final int work = ACCENT_TEXT, may = OK, model = EngineUi.AMBER, chat = DARK ? 0xFFB9A8F0 : 0xFF6A52C8;
-        LinearLayout gWork = sheetGroup(this, c, getString(R.string.chat_group_working));
-        LinearLayout gMay = sheetGroup(this, c, getString(R.string.chat_group_may));
-        TextView allowedLabel = text(this, getString(R.string.chat_allowed), 12, MUTED);
-        allowedLabel.setTypeface(sans(this, 600));
+        final int work = chatStyle.accentText, may = chatStyle.ok, model = chatStyle.accent, chatTint = chatStyle.p.purple;
+        LinearLayout gWork = chatStyle.sheetGroup(c, getString(R.string.chat_group_working));
+        LinearLayout gMay = chatStyle.sheetGroup(c, getString(R.string.chat_group_may));
+        TextView allowedLabel = chatStyle.label(this, getString(R.string.chat_allowed), 12f, chatStyle.text2);
         allowedLabel.setPaddingRelative(dp(this, 4), dp(this, 16), dp(this, 4), dp(this, 8));
         c.addView(allowedLabel, full());
         LinearLayout allowedBox = column(this);
-        allowedBox.setBackground(rounded(this, BG, 18));
+        allowedBox.setBackground(chatStyle.rounded(this, chatStyle.bg, 18));
         allowedBox.setPaddingRelative(dp(this, 14), dp(this, 14), dp(this, 14), dp(this, 14));
         c.addView(allowedBox, full());
-        LinearLayout gModel = sheetGroup(this, c, getString(R.string.chat_group_model));
-        LinearLayout gChat = sheetGroup(this, c, getString(R.string.chat_group_chat));
+        LinearLayout gModel = chatStyle.sheetGroup(c, getString(R.string.chat_group_model));
+        LinearLayout gChat = chatStyle.sheetGroup(c, getString(R.string.chat_group_chat));
 
         // (a background chat on a phone whose hidden screen sleeps with its own: there the screen is held locked too)
-        addToGroup(this, gWork, iconSwitchRow(this, R.drawable.ms_smartphone, work, getString(R.string.chat_keep_awake),
+        chatStyle.addToGroup(gWork, chatStyle.iconSwitchRow(this, R.drawable.ms_smartphone, work, getString(R.string.chat_keep_awake),
                 getString(ses.background && Prefs.backgroundSharedPower(this) ? R.string.chat_keep_awake_bg_info : R.string.chat_keep_awake_short),
-                ses.awake, on -> hub.setAwake(ses, on)), 62);
+                ses.awake, on -> hub.setAwake(ses, on)));
         {
             boolean ready = Background.setUp(this);
-            addToGroup(this, gWork, iconSwitchRow(this, R.drawable.ms_layers, work, getString(R.string.chat_background),
+            chatStyle.addToGroup(gWork, chatStyle.iconSwitchRow(this, R.drawable.ms_layers, work, getString(R.string.chat_background),
                     getString(R.string.chat_background_short), ready && ses.background, on -> {
                         if (ready) {
                             hub.setBackground(ses, on);
@@ -2933,11 +2939,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                         }
                         if (sheet[0] != null) sheet[0].dismiss(); // not set up yet: its sheet, with Set up
                         backgroundSheet();
-                    }), 62);
+                    }));
         }
         // Linux tools here too, by name (beside the agent's name its chip is an icon only)
         if (ses.parent.isEmpty()) {
-            addToGroup(this, gMay, iconSwitchRow(this, R.drawable.ms_terminal, may, getString(R.string.chat_linux_tools),
+            chatStyle.addToGroup(gMay, chatStyle.iconSwitchRow(this, R.drawable.ms_terminal, may, getString(R.string.chat_linux_tools),
                     getString(R.string.chat_linux_tools_info), ses.dev, on -> {
                         if (on == ses.dev) return;
                         if (!on) {
@@ -2946,13 +2952,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                         }
                         if (sheet[0] != null) sheet[0].dismiss(); // turning them on first says what that allows
                         switchLinuxTools();
-                    }), 62);
+                    }));
         }
         // phone commands: whether this chat's ask first (issue #101), where it can run them at all
         if (ses.parent.isEmpty() && ses.dev && Prefs.phoneShell(this) && Background.setUp(this)) {
             boolean ask = "ask".equals(ses.shellAsk) || (!"never".equals(ses.shellAsk) && Prefs.phoneShellAsk(this));
-            addToGroup(this, gMay, iconSwitchRow(this, R.drawable.ms_shield_person, may, getString(R.string.background_shell_ask),
-                    getString(R.string.chat_shell_ask_short), ask, on -> hub.setShellAsk(ses, on)), 62);
+            chatStyle.addToGroup(gMay, chatStyle.iconSwitchRow(this, R.drawable.ms_shield_person, may, getString(R.string.background_shell_ask),
+                    getString(R.string.chat_shell_ask_short), ask, on -> hub.setShellAsk(ses, on)));
         }
         // which phone tools this chat's agent gets (ToolsActivity); the rest follow Settings. A sub-agent goes by its
         // chat's, so it has no row of its own
@@ -2967,39 +2973,39 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             LinearLayout tr = row(this);
             tr.setPaddingRelative(dp(this, 14), dp(this, 12), dp(this, 14), dp(this, 12));
             tr.setBackgroundResource(ripple(this, false));
-            tr.addView(tintTile(this, R.drawable.ms_build_circle, may));
+            tr.addView(chatStyle.tintTile(this, R.drawable.ms_build_circle, may));
             LinearLayout tt = column(this);
             LinearLayout th = row(this);
-            th.addView(title(this, getString(R.string.tools_title), 15), weight1());
-            th.addView(text(this, getString(R.string.tools_row, toolsOn, tools)
-                    + (ses.tools.isEmpty() ? "" : " · " + getString(R.string.tools_chat_own)), 12, MUTED));
+            th.addView(chatStyle.title(this, getString(R.string.tools_title), 15f), weight1());
+            th.addView(chatStyle.text(this, getString(R.string.tools_row, toolsOn, tools)
+                    + (ses.tools.isEmpty() ? "" : " · " + getString(R.string.tools_chat_own)), 12f, 400, chatStyle.text2));
             tt.addView(th, full());
             EngineUi.SegBar tb = new EngineUi.SegBar(this); // how many of them are on
             float part = tools == 0 ? 0 : (float) toolsOn / tools;
-            tb.set(new float[]{part, 1 - part}, new int[]{may, CARD2});
+            tb.set(new float[]{part, 1 - part}, new int[]{may, chatStyle.card2});
             LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 6));
             tbp.topMargin = dp(this, 7);
             tbp.setMarginEnd(dp(this, 10));
             tt.addView(tb, tbp);
             tr.addView(tt, weight1());
-            tr.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
+            tr.addView(icon(this, R.drawable.ms_chevron_right, chatStyle.muted, 22));
             tr.setOnClickListener(v -> {
                 if (sheet[0] != null) sheet[0].dismiss();
                 startActivity(new android.content.Intent(this, ToolsActivity.class).putExtra(ToolsActivity.EXTRA_CHAT, ses.id));
             });
-            addToGroup(this, gMay, tr, 62);
+            chatStyle.addToGroup(gMay, tr);
         }
         if ("opencode".equals(ses.backend)) { // lite mode, for small models (on by itself for a model on this phone)
-            LinearLayout lt = iconSwitchRow(this, R.drawable.ms_speed, model, getString(R.string.chat_lite),
+            LinearLayout lt = chatStyle.iconSwitchRow(this, R.drawable.ms_speed, model, getString(R.string.chat_lite),
                     getString(Lite.fixed(ses) ? R.string.chat_lite_short_fixed : R.string.chat_lite_short) + (ses.lite == null && onPhoneChat() ? " " + getString(R.string.chat_lite_auto) : ""),
                     Lite.on(ses), on -> hub.setLite(ses, on));
-            addToGroup(this, gModel, lt, 62);
+            chatStyle.addToGroup(gModel, lt);
         }
         if (ses.parent.isEmpty()) { // a team: this chat's agent leads other agents (see Team); turning it on asks how
             final Team team = ses.team;
             String about = team == null ? getString(R.string.chat_team_info) : getString(Team.structureName(team.structure)) + " · "
                     + getResources().getQuantityString(R.plurals.team_members, team.members.size() + 1, team.members.size() + 1);
-            addToGroup(this, gChat, iconSwitchRow(this, R.drawable.ms_forum, chat, getString(R.string.chat_team), about, team != null, on -> {
+            chatStyle.addToGroup(gChat, chatStyle.iconSwitchRow(this, R.drawable.ms_forum, chatTint, getString(R.string.chat_team), about, team != null, on -> {
                 if (on == (ses.team != null)) return;
                 if (sheet[0] != null) sheet[0].dismiss();
                 if (Team.working(hub, ses)) {
@@ -3008,23 +3014,23 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 }
                 if (on) teamSetup();
                 else teamOff();
-            }), 62);
+            }));
             if (team != null) { // the team as it is, on the setup sheet, to change it
                 LinearLayout chg = row(this);
                 chg.setGravity(Gravity.CENTER_VERTICAL);
                 chg.setPaddingRelative(dp(this, 62), dp(this, 10), dp(this, 14), dp(this, 10));
                 chg.setBackgroundResource(ripple(this, false));
-                TextView cl = text(this, getString(R.string.team_change_options), 15, TEXT);
+                TextView cl = chatStyle.text(this, getString(R.string.team_change_options), 15f, 400, chatStyle.text);
                 chg.addView(cl, weight1());
-                chg.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 20));
+                chg.addView(icon(this, R.drawable.ms_chevron_right, chatStyle.muted, 20));
                 chg.setOnClickListener(v -> {
                     if (sheet[0] != null) sheet[0].dismiss();
                     teamChange();
                 });
-                addToGroup(this, gChat, chg, 62);
+                chatStyle.addToGroup(gChat, chg);
             }
         }
-        addToGroup(this, gChat, iconSwitchRow(this, R.drawable.bd_incognito, chat, getString(R.string.chat_incognito),
+        chatStyle.addToGroup(gChat, chatStyle.iconSwitchRow(this, R.drawable.bd_incognito, chatTint, getString(R.string.chat_incognito),
                 getString(R.string.chat_incognito_info), ses.incognito, on -> {
                     String err = hub.setIncognito(ses, on);
                     if (err != null) { // (it is still working, or still checking its message: said, not done)
@@ -3033,29 +3039,29 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                         return;
                     }
                     KEPT.resave(); // (a draft already on disk goes with the switch, not at its next change)
-                }), 62);
+                }));
         if (ses.parent.isEmpty() && Linux.installed(this) && (linuxFiles() || LinuxFiles.dir(this, ses.id).isDirectory())) {
             LinearLayout files = column(this); // (its rows keep their own look, set in from the group's sides)
             files.setPaddingRelative(dp(this, 10), 0, dp(this, 10), 0);
             linuxFilesRows(files, sheet);
-            addToGroup(this, gChat, files, 62);
+            chatStyle.addToGroup(gChat, files);
         }
         // the schedule: what's set and when it next runs, or a row to set one
         String schedTitle = ses.schedule == null ? getString(R.string.schedule_set) : ses.schedule.summary(this);
         String schedSub = ses.schedule == null ? getString(R.string.schedule_set_info)
                 : ses.schedule.timed ? getString(R.string.schedule_next, Schedules.when(this, ses.schedule.next(System.currentTimeMillis())))
                 : getString(R.string.schedule_events_today, Events.runsToday(this, ses.id), ses.schedule.cap);
-        LinearLayout sr = iconLinkRow(this, R.drawable.ms_schedule, ses.schedule != null ? ACCENT_TEXT : chat, schedTitle, schedSub);
+        LinearLayout sr = chatStyle.iconLinkRow(this, R.drawable.ms_schedule, ses.schedule != null ? chatStyle.accentText : chatTint, schedTitle, schedSub);
         sr.setOnClickListener(v -> {
             sheet[0].dismiss();
             scheduleSheet();
         });
-        addToGroup(this, gChat, sr, 62);
+        chatStyle.addToGroup(gChat, sr);
 
         // allowed without asking: what it means in two lines, the apps as chips, and Add
-        allowedBox.addView(text(this, getString(R.string.chat_allowed_short), 12, MUTED), full());
+        allowedBox.addView(chatStyle.text(this, getString(R.string.chat_allowed_short), 12f, 400, chatStyle.text2), full());
         if (ses.schedule != null) { // kept between runs (see ChatHub.runEnded)
-            TextView kept = text(this, getString(R.string.chat_allowed_kept), 12, ACCENT_TEXT);
+            TextView kept = chatStyle.text(this, getString(R.string.chat_allowed_kept), 12f, 400, chatStyle.accentText);
             kept.setPaddingRelative(0, dp(this, 6), 0, 0);
             allowedBox.addView(kept);
         }
@@ -3080,10 +3086,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 } catch (Exception ignored) {
                 }
                 r.addView(ic, new LinearLayout.LayoutParams(dp(this, 28), dp(this, 28)));
-                TextView l = single(text(this, name, 15, TEXT));
+                TextView l = single(chatStyle.text(this, name, 15f, 400, chatStyle.text));
                 l.setPaddingRelative(dp(this, 12), 0, 0, 0);
                 r.addView(l, weight1());
-                ImageButton x = iconButton(this, R.drawable.ms_close, getString(R.string.chat_allowed_remove, name), MUTED);
+                ImageButton x = chatStyle.iconButton(this, R.drawable.ms_close, getString(R.string.chat_allowed_remove, name), chatStyle.muted);
                 x.setOnClickListener(v -> {
                     hub.setAllowed(ses, pkg, false);
                     fill[0].run();
@@ -3093,19 +3099,18 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             LinearLayout foot = row(this);
             if (ses.allowed.isEmpty()) {
-                TextView none = text(this, getString(R.string.chat_allowed_none), 13, MUTED);
-                none.setBackground(outlined(this, 0x00000000, 20, OUTLINE, 1));
+                TextView none = chatStyle.text(this, getString(R.string.chat_allowed_none), 13f, 400, chatStyle.text2);
+                none.setBackground(chatStyle.outlined(this, 0x00000000, 20, chatStyle.outline, 1));
                 none.setPaddingRelative(dp(this, 14), dp(this, 9), dp(this, 14), dp(this, 9));
                 LinearLayout.LayoutParams np = wrap();
                 np.setMarginEnd(dp(this, 8));
                 foot.addView(none, np);
             }
             LinearLayout add = row(this);
-            add.setBackground(rounded(this, ACCENT_SOFT, 20));
+            add.setBackground(chatStyle.rounded(this, chatStyle.accentSoft, 20));
             add.setPaddingRelative(dp(this, 12), dp(this, 9), dp(this, 16), dp(this, 9));
-            add.addView(icon(this, R.drawable.ms_add, ACCENT_TEXT, 18));
-            TextView at = text(this, getString(R.string.chat_allowed_add), 14, ACCENT_TEXT);
-            at.setTypeface(sans(this, 600));
+            add.addView(icon(this, R.drawable.ms_add, chatStyle.accentText, 18));
+            TextView at = chatStyle.text(this, getString(R.string.chat_allowed_add), 14f, 600, chatStyle.accentText);
             at.setPaddingRelative(dp(this, 6), 0, 0, 0);
             add.addView(at);
             add.setOnClickListener(v -> pickAllowedApp(fill[0]));
@@ -3122,7 +3127,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             c.removeViewAt(at);
             c.removeViewAt(at - 1);
         }
-        sheet[0] = bottomSheet(this, c);
+        sheet[0] = chatStyle.bottomSheet(this, c);
         sheet[0].show();
     }
 
@@ -3136,13 +3141,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         pr.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
         pr.setBackgroundResource(ripple(this, false));
         LinearLayout pt = column(this);
-        pt.addView(title(this, getString(R.string.chat_project), 15));
-        TextView where = text(this, ownFolder() ? getString(R.string.chat_own_folder)
-                : ses.folder.isEmpty() ? getString(R.string.chat_project_none) : ses.folder, 13, MUTED);
+        pt.addView(chatStyle.title(this, getString(R.string.chat_project), 15f));
+        TextView where = chatStyle.text(this, ownFolder() ? getString(R.string.chat_own_folder)
+                : ses.folder.isEmpty() ? getString(R.string.chat_project_none) : ses.folder, 13f, 400, chatStyle.text2);
         where.setPaddingRelative(0, dp(this, 2), 0, 0);
         pt.addView(where);
         pr.addView(pt, weight1());
-        pr.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
+        pr.addView(icon(this, R.drawable.ms_chevron_right, chatStyle.muted, 22));
         pr.setOnClickListener(v -> {
             if (sheet[0] != null) sheet[0].dismiss();
             projectSheet();
@@ -3153,12 +3158,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         r.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
         r.setBackgroundResource(ripple(this, false));
         LinearLayout t = column(this);
-        t.addView(title(this, getString(R.string.files_title), 15));
-        TextView size = text(this, getString(R.string.chat_files_row), 13, MUTED);
+        t.addView(chatStyle.title(this, getString(R.string.files_title), 15f));
+        TextView size = chatStyle.text(this, getString(R.string.chat_files_row), 13f, 400, chatStyle.text2);
         size.setPaddingRelative(0, dp(this, 2), 0, 0);
         t.addView(size);
         r.addView(t, weight1());
-        r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
+        r.addView(icon(this, R.drawable.ms_chevron_right, chatStyle.muted, 22));
         r.setOnClickListener(v -> {
             if (sheet[0] != null) sheet[0].dismiss();
             openFiles(null);
@@ -3169,16 +3174,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             if (n > 0) runOnUiThread(() -> size.setText(getString(R.string.chat_files_row_size,
                     android.text.format.Formatter.formatShortFileSize(this, n))));
         }, "linux-files-size").start();
-        LinearLayout keep = switchRow(this, getString(R.string.chat_linux_files_keep), getString(R.string.chat_linux_files_keep_info),
+        LinearLayout keep = chatStyle.switchRow(this, getString(R.string.chat_linux_files_keep), getString(R.string.chat_linux_files_keep_info),
                 ses.keepFiles, on -> hub.setKeepFiles(ses, on));
         keep.setPaddingRelative(dp(this, 4), dp(this, 8), dp(this, 4), dp(this, 12));
         c.addView(keep, full());
     }
 
-    /**
-     * The chat's project folder: the workspace itself (shared by the chats without one), one of the workspace's
-     * folders, or a new one. Folders deeper down are chosen on the Files screen ("Make this the chat's project").
-     */
     private void projectSheet() {
         final LinearLayout c = column(this);
         c.addView(title(this, getString(R.string.chat_project), 18));
@@ -3273,7 +3274,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout c = column(this);
         c.addView(title(this, getString(R.string.files_new_folder), 18));
         final EditText field = new EditText(this);
-        Ui.caret(field);
+        chatStyle.caret(field);
         field.setHint(R.string.files_name_hint);
         field.setHintTextColor(MUTED);
         field.setTextColor(TEXT);
@@ -3517,7 +3518,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         ml.setPaddingRelative(0, dp(this, 14), 0, dp(this, 4));
         c.addView(ml);
         EditText msg = new EditText(this);
-        Ui.caret(msg);
+        chatStyle.caret(msg);
         msg.setText(p.text);
         msg.setHint(getString(R.string.schedule_message_hint));
         msg.setHintTextColor(MUTED);
@@ -3733,7 +3734,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout c = protect(column(this));
         c.addView(title(this, getString(R.string.rules_pick_app), 18));
         EditText search = new EditText(this);
-        Ui.caret(search);
+        chatStyle.caret(search);
         search.setHint(R.string.rules_search_apps);
         search.setHintTextColor(MUTED);
         search.setTextColor(TEXT);
@@ -4384,7 +4385,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (bs != null && bs.bubble() != null) bs.bubble().stopCountdown(); // no approving itself while the user writes
         btns.setVisibility(View.GONE);
         EditText what = new EditText(this);
-        Ui.caret(what);
+        chatStyle.caret(what);
         what.setHint(words ? R.string.maya_direct_write : answering ? R.string.chat_answer_hint : R.string.chat_change_hint);
         chatStyle.field(what, this, 17f, 400, chatStyle.text, chatStyle.text2);
         what.setMinLines(2);
@@ -4594,10 +4595,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private void attachSheet() {
         LinearLayout c = column(this);
-        TextView h = title(this, getString(R.string.chat_attach), 18);
-        h.setPaddingRelative(0, 0, 0, dp(this, 8));
-        c.addView(h);
+        LinearLayout head = row(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView h = chatStyle.heading(this, getString(R.string.maya_chat_add), 22f);
+        head.addView(h, weight1());
         final Dialog[] d = new Dialog[1];
+        ImageButton close = chatStyle.iconButton(this, R.drawable.ms_close, getString(R.string.bubble_close), chatStyle.text);
+        close.setOnClickListener(v -> { if (d[0] != null) d[0].dismiss(); });
+        head.addView(close, new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
+        c.addView(head, full());
         Object[][] opts = {
                 {R.drawable.ms_photo_camera, getString(R.string.chat_attach_camera), getString(R.string.chat_attach_camera_sub)},
                 {R.drawable.ms_image, getString(R.string.chat_attach_photos), getString(R.string.chat_attach_photos_sub)},
@@ -4606,28 +4612,41 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 {R.drawable.ms_description, getString(R.string.chat_attach_files), getString(linuxFiles()
                         ? R.string.chat_attach_files_linux_sub : R.string.chat_attach_files_sub)},
         };
+        LinearLayout grid = row(this);
+        grid.setGravity(Gravity.TOP);
         for (int i = 0; i < opts.length; i++) {
             final int which = i;
-            LinearLayout r = row(this);
-            r.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
-            r.setBackgroundResource(ripple(this, false));
+            LinearLayout cell = column(this, 6);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setPaddingRelative(dp(this, 4), dp(this, 8), dp(this, 4), dp(this, 8));
+            cell.setMinimumHeight(dp(this, 120));
+            cell.setBackgroundResource(ripple(this, false));
+            cell.setClickable(true);
+            cell.setFocusable(true);
             FrameLayout ic = new FrameLayout(this);
-            ic.setBackground(rounded(this, ACCENT_SOFT, 12));
-            ic.addView(icon(this, (Integer) opts[i][0], ACCENT_TEXT, 22),
-                    new FrameLayout.LayoutParams(dp(this, 22), dp(this, 22), Gravity.CENTER));
-            r.addView(ic, new LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)));
-            LinearLayout t = column(this);
-            t.setPaddingRelative(dp(this, 14), 0, 0, 0);
-            t.addView(title(this, (String) opts[i][1], 15));
-            t.addView(text(this, (String) opts[i][2], 13, MUTED));
-            r.addView(t, weight1());
-            r.setOnClickListener(v -> {
-                d[0].dismiss();
+            ic.setBackground(chatStyle.rounded(this, chatStyle.p.blueBg, 20));
+            ic.addView(icon(this, (Integer) opts[i][0], chatStyle.p.blue, 30),
+                    new FrameLayout.LayoutParams(dp(this, 30), dp(this, 30), Gravity.CENTER));
+            cell.addView(ic, new LinearLayout.LayoutParams(dp(this, 60), dp(this, 60)));
+            TextView label = chatStyle.text(this, (String) opts[i][1], 16f, 500, chatStyle.text);
+            label.setGravity(Gravity.CENTER);
+            cell.addView(label, full());
+            TextView sub = chatStyle.text(this, (String) opts[i][2], 12f, 400, chatStyle.text2);
+            sub.setGravity(Gravity.CENTER);
+            cell.addView(sub, full());
+            cell.setContentDescription(opts[i][1] + ". " + opts[i][2]);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) cp.setMarginStart(dp(this, 8));
+            grid.addView(cell, cp);
+            cell.setOnClickListener(v -> {
+                if (d[0] != null) d[0].dismiss();
                 pick(which);
             });
-            c.addView(r, full());
         }
-        d[0] = bottomSheet(this, c);
+        LinearLayout.LayoutParams gp = full();
+        gp.topMargin = dp(this, 12);
+        c.addView(grid, gp);
+        d[0] = chatStyle.bottomSheet(this, c);
         d[0].show();
     }
 
@@ -5029,12 +5048,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     () -> Toast.makeText(this, R.string.chat_copied, Toast.LENGTH_SHORT).show(), () -> quote(m.text),
                     () -> editMessage(m, v), () -> fork(m));
             for (Object[] it : items) {
-                LinearLayout r = row(this);
+                LinearLayout r = MayaLook.row(this, 0);
                 r.setGravity(Gravity.CENTER_VERTICAL);
                 r.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
                 r.setBackgroundResource(ripple(this, false));
-                r.addView(icon(this, (Integer) it[0], TEXT, 22));
-                TextView t = text(this, getString((Integer) it[1]), 16, TEXT);
+                r.addView(icon(this, (Integer) it[0], chatStyle.text, 22));
+                TextView t = chatStyle.text(this, getString((Integer) it[1]), 16f, 400, chatStyle.text);
                 t.setPaddingRelative(dp(this, 16), 0, 0, 0);
                 r.addView(t, weight1());
                 r.setOnClickListener(y -> {
@@ -5043,7 +5062,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 });
                 c.addView(r, full());
             }
-            d[0] = bottomSheet(this, c);
+            d[0] = chatStyle.bottomSheet(this, c);
             d[0].show();
             return true;
         });
@@ -5169,7 +5188,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout box = protect(column(this));
         box.setGravity(Gravity.END);
         final EditText et = new EditText(this);
-        Ui.caret(et);
+        chatStyle.caret(et);
         et.setText(m.text);
         et.setTextColor(TEXT);
         et.setTextSize(15);
