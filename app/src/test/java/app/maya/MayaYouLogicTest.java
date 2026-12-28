@@ -573,7 +573,8 @@ public class MayaYouLogicTest {
         assertTrue(xml.contains("maya_privacy_ai_rules_made"));
         assertTrue(xml.contains("maya_privacy_ai_rules_if"));
         // The web search service is named plainly in the AI row.
-        assertTrue(xml.contains("<string name=\"maya_privacy_ai_web_search\">Web searches go to TinyFish.</string>"));
+        assertTrue(xml.contains("<string name=\"maya_privacy_ai_web_search\">Web searches go to TinyFish. "
+                + "It may use searches to train its AI, and it is for adults (18+).</string>"));
         // Corrected (N4 review finding 1): the old sentence "Maya never types your passwords" promised an
         // absolute that the phone_shell input path could bypass; the note now states only what the typing
         // tools themselves enforce.

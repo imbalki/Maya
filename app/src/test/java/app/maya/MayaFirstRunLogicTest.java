@@ -156,6 +156,10 @@ public class MayaFirstRunLogicTest {
         }
         assertTrue("Missing strings in strings_maya_screens.xml: " + missing, missing.isEmpty());
 
+        // First-run privacy names the free AI and the web search service, with its training and age terms.
+        assertTrue(strings.get("maya_first_privacy").contains("Web searches go to TinyFish. "
+                + "It may use searches to train its AI, and it is for adults (18+)."));
+
         // W6First copy and composer.
         assertEquals("Play old songs on YouTube", strings.get("maya_first_suggest_list"));
         assertTrue(strings.get("maya_first_suggest_message").contains("Tell Amma"));

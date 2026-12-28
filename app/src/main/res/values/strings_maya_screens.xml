@@ -12,7 +12,7 @@
     <string name="maya_first_continue">Continue</string>
     <string name="maya_first_brain">Free to start</string>
     <string name="maya_first_brain_sub">No account and no sign-in needed.</string>
-    <string name="maya_first_privacy">Maya’s free AI sees your messages and your screen while it works. Some free models may keep this to improve themselves.</string>
+    <string name="maya_first_privacy">Maya’s free AI sees your messages and your screen while it works. Some free models may keep this to improve themselves. Web searches go to TinyFish. It may use searches to train its AI, and it is for adults (18+).</string>
     <string name="maya_first_start_free">Start free</string>
     <string name="maya_first_own_account">Use my own account</string>
     <string name="maya_first_download">Getting Maya ready</string>
