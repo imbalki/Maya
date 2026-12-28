@@ -95,9 +95,10 @@ public class LiveConversationTest {
                 return;
             }
             if (runner.maxDue(now)) {
-                runner.rollover(now);
+                long waitUsed = runner.wordsAt() > 0 ? now - runner.wordsAt() : 0;
+                LiveRunner.Result r = runner.onFinal(now, runner.partial(), pauseSetting, quickAnswer);
                 open = false;
-                startRun();
+                handle(r, waitUsed);
                 return;
             }
             if (runner.hasWords() && runner.due(now, pauseSetting, quickAnswer)) {
@@ -181,6 +182,27 @@ public class LiveConversationTest {
         f.advance(3_500);
         assertEquals(1, f.sent.size());
         assertEquals(b + " w60", f.sent.get(0));
+    }
+
+    @Test
+    public void finalWordsWithoutPartialWaitForTheNormalHold() {
+        FakeRecognizer f = new FakeRecognizer();
+        f.finalResult("open the clock");
+        assertTrue("final words with no partial are held, not sent at once", f.sent.isEmpty());
+        assertTrue("the next run starts and keeps listening", f.open);
+        f.advance(3_499);
+        assertTrue("still held just before the normal pause", f.sent.isEmpty());
+        f.advance(1);
+        assertEquals(Arrays.asList("open the clock"), f.sent);
+    }
+
+    @Test
+    public void singleRunLimitHoldsWordsAndRolloverIsGone() throws Exception {
+        String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
+        String runner = TestFiles.read("src/main/java/app/maya/LiveRunner.java");
+        assertTrue("the single-run limit stops without marking the person finished", talk.contains("stopAtLimit();"));
+        assertFalse("the old rollover helper is gone from LiveTalk", talk.contains("private static void rollover("));
+        assertFalse("the old rollover helper is gone from LiveRunner", runner.contains("rollover("));
     }
 
     @Test

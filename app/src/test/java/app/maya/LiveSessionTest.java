@@ -135,6 +135,19 @@ public class LiveSessionTest {
     }
 
     @Test
+    public void delayedOpenStopsForSpeechCardPauseOrEndedCall() throws Exception {
+        assertTrue(LiveSession.mayOpenAfterDelay(false, false, false, false, false));
+        assertFalse("ended call", LiveSession.mayOpenAfterDelay(true, false, false, false, false));
+        assertFalse("paused call", LiveSession.mayOpenAfterDelay(false, true, false, false, false));
+        assertFalse("Maya is speaking", LiveSession.mayOpenAfterDelay(false, false, true, false, false));
+        assertFalse("a card came up", LiveSession.mayOpenAfterDelay(false, false, false, true, false));
+        assertFalse("a run is already open", LiveSession.mayOpenAfterDelay(false, false, false, false, true));
+        String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
+        assertTrue(talk.contains("LiveSession.mayOpenAfterDelay("));
+        assertTrue(talk.contains("// the next tick decides"));
+    }
+
+    @Test
     public void liveTalkUsesSessionRulesAndNoSegmentedRollover() throws Exception {
         String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
         assertTrue(talk.contains("LiveSession.REOPEN_MS") || talk.contains("session.reopenDelay("));

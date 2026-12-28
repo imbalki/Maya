@@ -249,7 +249,7 @@ final class LiveTalk {
                     // final, error or cancelled callback, with the final-words timeout as backstop.
                     if (!segmentedRun) {
                         CodexLive.log("run ended: max");
-                        finishRun();
+                        stopAtLimit();
                         return;
                     }
                     break;
@@ -402,7 +402,10 @@ final class LiveTalk {
             public void run() {
                 if (tok != openToken || turns == null) return;
                 openPending = null;
-                if (!canListenAgain(c, s) || run != null) return;
+                if (!LiveSession.mayOpenAfterDelay(turns == null,
+                        turns != null && (turns.paused() || CodexLive.held() || CodexLive.taskPaused()),
+                        voiceOn, card(c, s) != null, run != null)) return; // the next tick decides
+                if (!canListenAgain(c, s)) return;
                 long now = SystemClock.elapsedRealtime();
                 long wait = session.reopenDelay(now);
                 if (wait > 0) {
@@ -769,19 +772,6 @@ final class LiveTalk {
         if (r.restart() && canListenAgain(c, s)) listen(c, s);
     }
 
-    private static void rollover(Context c, Sessions.Session s) {
-        long now = SystemClock.elapsedRealtime();
-        String words = flow.rollover(now);
-        run = null;
-        finishAt = 0;
-        CodexLive.log("run ended: max");
-        if (!words.isEmpty()) {
-            CodexLive.hearing(words);
-            line = words;
-        }
-        if (canListenAgain(c, s)) listen(c, s);
-    }
-
     private static boolean canListenAgain(Context c, Sessions.Session s) {
         if (turns == null || CodexLive.held() || CodexLive.taskPaused()) return false;
         String card = card(c, s);
@@ -792,6 +782,13 @@ final class LiveTalk {
         if (run == null || finishAt != 0) return;
         finishAt = SystemClock.elapsedRealtime();
         flow.markFinishAsked();
+        Voice.finishTapToTalk(run);
+    }
+
+    /** A single run at its 60 s limit: ask it to stop, but keep the words held (only pause or a tap sends). */
+    private static void stopAtLimit() {
+        if (run == null || finishAt != 0) return;
+        finishAt = SystemClock.elapsedRealtime();
         Voice.finishTapToTalk(run);
     }
 

@@ -88,6 +88,8 @@ final class LiveRunner {
         String raw = LiveTurns.words(last, partial);
         boolean hadPartial = !partial.isEmpty();
         long oldWordsAt = wordsAt;
+        // final words that came without any partial are new words: their hold starts now
+        if (!hadPartial && !raw.isEmpty()) oldWordsAt = now;
         String all = LiveHold.join(held, raw);
         boolean send = finishAsked || quickAnswer || !all.isEmpty() && LiveHold.due(all, now - oldWordsAt, settingMs);
         held = "";
@@ -96,7 +98,6 @@ final class LiveRunner {
         wordsAt = 0;
         if (send && !all.isEmpty()) return new Result(Result.Kind.SEND, all);
         if (all.isEmpty()) return new Result(Result.Kind.HOLD, "");
-        if (!hadPartial && !raw.isEmpty()) oldWordsAt = now;
         held = all;
         wordsAt = oldWordsAt == 0 ? now : oldWordsAt;
         return new Result(Result.Kind.HOLD, held);
@@ -123,15 +124,6 @@ final class LiveRunner {
         partial = "";
         finishAsked = false;
         return new Result(Result.Kind.CANCELLED, held);
-    }
-
-    /** LISTEN_MAX_MS reached while talking: roll over and keep all words for the next run. */
-    String rollover(long now) {
-        lastEndAt = now;
-        held = LiveHold.join(held, partial);
-        partial = "";
-        finishAsked = false;
-        return held;
     }
 
     void markFinishAsked() {

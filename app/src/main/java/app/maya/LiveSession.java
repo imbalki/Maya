@@ -75,6 +75,14 @@ final class LiveSession {
     }
 
     /**
+     * When a scheduled reopen's delay has ended: only open if the call is still here and quiet, Maya isn't speaking,
+     * no card is waiting and no run is open. Otherwise the next tick decides.
+     */
+    static boolean mayOpenAfterDelay(boolean ended, boolean paused, boolean speaking, boolean cardUp, boolean runOpen) {
+        return !ended && !paused && !speaking && !cardUp && !runOpen;
+    }
+
+    /**
      * A busy error after our own close does not count toward giving up; true only once it has lasted about 15 s
      * from the first such error, when the call should end with held words kept in the message box.
      */
