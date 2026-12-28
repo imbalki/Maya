@@ -22,6 +22,12 @@ final class FreeLimitCard {
     private FreeLimitCard() {
     }
 
+    /** The same Add a connection destination the free-limit card uses, for the free-busy screen. */
+    static Intent accountIntent(Context c) {
+        return new Intent(c, AddConnectionActivity.class)
+                .putExtra(AddConnectionActivity.EXTRA_TAB, AddConnectionActivity.FREE);
+    }
+
     static LinearLayout build(final Context c, final ChatHub hub, final Sessions.Session ses, String bodyText) {
         LinearLayout card = column(c);
         card.setBackground(rounded(c, CARD, 14));
@@ -30,8 +36,7 @@ final class FreeLimitCard {
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         Button add = button(c, c.getString(R.string.maya_free_limit_add_account), true);
         add.setOnClickListener(v -> {
-            Intent i = new Intent(c, AddConnectionActivity.class)
-                    .putExtra(AddConnectionActivity.EXTRA_TAB, AddConnectionActivity.FREE);
+            Intent i = accountIntent(c);
             if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             c.startActivity(i);
         });

@@ -554,13 +554,13 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
                 title = R.string.maya_home_busy;
                 subtitle = R.string.maya_home_busy_sub;
                 action = R.string.maya_home_choices;
-                click = () -> connections(AddConnectionActivity.FREE);
+                click = () -> open(MayaFreeBusyActivity.class);
                 break;
             case NO_BRAIN:
                 title = R.string.maya_home_no_brain;
                 subtitle = R.string.maya_home_no_brain_sub;
                 action = R.string.maya_home_brain_setup;
-                click = () -> connections(AddConnectionActivity.FREE);
+                click = () -> open(MayaBrainActivity.class);
                 break;
             case NO_ACCESS:
                 title = R.string.maya_home_no_access;
@@ -758,7 +758,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         Intent intent = MayaChats.homeDraft(this, target);
         if (intent == null) {
             toast(R.string.maya_home_no_brain);
-            connections(AddConnectionActivity.FREE);
+            open(MayaBrainActivity.class);
             return;
         }
         String text = draft();
@@ -773,10 +773,6 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             speechPreview = null;
             updateSend();
         }
-    }
-
-    private void connections(String tab) {
-        startActivity(new Intent(this, AddConnectionActivity.class).putExtra(AddConnectionActivity.EXTRA_TAB, tab));
     }
 
     private void sendDraft() {

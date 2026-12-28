@@ -367,4 +367,56 @@
     <string name="maya_home_prompt_do_screen">"On my screen, "</string>
     <string name="maya_home_app_settings">Open app settings</string>
     <string name="maya_home_language_settings">Open voice settings</string>
+
+    <!-- Maya's brain, models and free-busy screens (N7) -->
+    <string name="maya_brain_title">Maya\'s brain</string>
+    <string name="maya_brain_using_free">Using free AI</string>
+    <string name="maya_brain_no_account">No account needed</string>
+    <string name="maya_brain_using_model">Using %1$s</string>
+    <string name="maya_brain_model_sub">New chats use this model</string>
+    <string name="maya_brain_not_set">No AI chosen yet</string>
+    <string name="maya_brain_not_set_sub">Pick a model or use free AI to start.</string>
+    <string name="maya_brain_choose">Choose a model</string>
+    <string name="maya_brain_choose_sub">Pick which AI Maya uses</string>
+    <string name="maya_brain_own">Use my own account</string>
+    <string name="maya_brain_own_sub">OpenRouter, OpenCode Go</string>
+    <string name="maya_brain_accounts">Signed-in accounts</string>
+    <string name="maya_brain_accounts_sub">See them, or sign out</string>
+    <string name="maya_brain_phone">Models on this phone</string>
+    <string name="maya_brain_phone_sub">Work without internet</string>
+    <string name="maya_brain_more">More AI settings</string>
+    <string name="maya_brain_more_sub">Other agents, effort and the safety-check model</string>
+    <string name="maya_brain_footer">If free AI is busy, Maya tells you. It never switches to a paid AI on its own.</string>
+
+    <string name="maya_models_title">Choose a model</string>
+    <string name="maya_models_sub">Maya\'s brain</string>
+    <string name="maya_models_search">Search models</string>
+    <string name="maya_models_filter_recommended">Recommended</string>
+    <string name="maya_models_filter_free">Free</string>
+    <string name="maya_models_filter_cheap">Cheap</string>
+    <string name="maya_models_filter_pictures">Sees pictures</string>
+    <string name="maya_models_filter_all">All</string>
+    <string name="maya_models_empty_offline_title">No internet</string>
+    <string name="maya_models_empty_offline_sub">Connect to the internet to see the model list.</string>
+    <string name="maya_models_empty_title">No models to show</string>
+    <string name="maya_models_empty_sub">Add a connection, or try again.</string>
+    <string name="maya_models_loading">Loading models…</string>
+    <string name="maya_models_no_match">No model matches your search.</string>
+    <string name="maya_models_try_again">Try again</string>
+    <string name="maya_models_add_connection">Add a connection</string>
+    <string name="maya_models_prices_note">Prices come from each service\'s model list. Missing prices are left out.</string>
+    <string name="maya_models_current">Current</string>
+    <string name="maya_models_paid_title">Use a paid model?</string>
+    <string name="maya_models_paid_message">%1$s costs %2$s. New chats will use it only after you choose it.</string>
+    <string name="maya_models_paid_message_unknown">%1$s is a paid model. New chats will use it only after you choose it.</string>
+    <string name="maya_models_paid_use">Use this model</string>
+    <string name="maya_models_paid_cancel">Cancel</string>
+
+    <string name="maya_free_busy_title">Free AI is busy</string>
+    <string name="maya_free_busy_top">Nothing free is left right now</string>
+    <string name="maya_free_busy_body">It is full, or used up for today. Your task is kept.</string>
+    <string name="maya_free_busy_no_paid">Maya never switches to a paid AI on its own.</string>
+    <string name="maya_free_busy_try_later">Try again later</string>
+    <string name="maya_free_busy_own_account">Use my own account</string>
+    <string name="maya_free_busy_pick_free">Pick another free model</string>
 </resources>

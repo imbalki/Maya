@@ -127,7 +127,7 @@ public class MayaYouActivity extends Activity {
                         : getString(R.string.maya_you_brain_unknown);
                 return MayaLook.listRow(this, s, "spark", s.p.blueBg, s.p.blue,
                         getString(R.string.maya_you_brain), sub, true,
-                        v -> MayaYouUi.openSetupPage(this, "agents"));
+                        v -> MayaYouUi.open(this, MayaBrainActivity.class));
             }
             case HOW: {
                 boolean asksFirst = MayaYouLogic.wayOfWorking(Prefs.autonomousDefault(this))

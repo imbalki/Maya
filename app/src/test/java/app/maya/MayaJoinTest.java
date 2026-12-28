@@ -107,7 +107,8 @@ public class MayaJoinTest {
     public void pairTableCoversAllRequiredPairsAndDecisions() throws Exception {
         List<String> required = Arrays.asList(
                 "storage", "browser_settings", "browser_live", "search", "transcript",
-                "task_and_watch", "check", "look", "backup", "onboarding");
+                "task_and_watch", "check", "look", "backup", "onboarding",
+                "brain", "models", "free_busy");
         Set<String> declared = declaredScreens();
         for (String key : required) {
             MayaJoin.ScreenPair pair = MayaJoin.pair(key);
@@ -129,6 +130,12 @@ public class MayaJoinTest {
         assertEquals("app.maya.MayaBrowserLiveActivity", MayaJoin.pair("browser_live").targetScreen());
         assertTrue(MayaJoin.routeToMaya("onboarding"));
         assertEquals("app.maya.MayaFirstRunActivity", MayaJoin.pair("onboarding").targetScreen());
+        assertTrue(MayaJoin.routeToMaya("brain"));
+        assertEquals("app.maya.MayaBrainActivity", MayaJoin.pair("brain").targetScreen());
+        assertTrue(MayaJoin.routeToMaya("models"));
+        assertEquals("app.maya.MayaModelsActivity", MayaJoin.pair("models").targetScreen());
+        assertTrue(MayaJoin.routeToMaya("free_busy"));
+        assertEquals("app.maya.MayaFreeBusyActivity", MayaJoin.pair("free_busy").targetScreen());
 
         for (String keptOld : Arrays.asList("storage", "browser_settings", "search", "transcript",
                 "task_and_watch", "look", "backup")) {

@@ -101,7 +101,13 @@ final class MayaJoin {
             new ScreenPair("backup", "app.maya.BackupActivity", "", false,
                     "No MayaBackupActivity exists; MayaAboutActivity and MayaStorageActivity already open BackupActivity."),
             new ScreenPair("onboarding", "app.maya.OnboardingActivity", "app.maya.MayaFirstRunActivity", true,
-                    "AndroidManifest.xml aliases .OnboardingActivity to MayaFirstRunActivity, so every old link opens the Maya first-run guide.")
+                    "AndroidManifest.xml aliases .OnboardingActivity to MayaFirstRunActivity, so every old link opens the Maya first-run guide."),
+            new ScreenPair("brain", "app.maya.SetupActivity#agents", "app.maya.MayaBrainActivity", true,
+                    "MayaBrainActivity shows what new chats use and routes to MayaModelsActivity, AddConnectionActivity, SetupActivity#agents for signed-in accounts and OnPhoneActivity; What only Buddy's page offers stays under More AI settings."),
+            new ScreenPair("models", "app.maya.SetupActivity#agents#models", "app.maya.MayaModelsActivity", true,
+                    "MayaModelsActivity lists real models from Models, FreeModels and Providers, with filters, search, real prices/context/release and Buddy's exact default write only on a tap; a paid model asks first."),
+            new ScreenPair("free_busy", "app.maya.ChatActivity#free_limit", "app.maya.MayaFreeBusyActivity", true,
+                    "MayaFreeBusyActivity shows the same free-busy choices (try later, own account, another free model) and reuses FreeLimitCard/FreeModels logic; ChatActivity's inline card is unchanged.")
     ));
 
     static ScreenPair pair(String key) {

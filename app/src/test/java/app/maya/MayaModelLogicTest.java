@@ -125,7 +125,7 @@ public class MayaModelLogicTest {
     }
 
     @Test
-    public void catalogueAndProviderListsKeepRealPriceContextAndRelease() {
+    public void catalogueAndProviderListsKeepRealPriceContextAndRelease() throws Exception {
         String json = "{\"opencode\":{\"models\":{\"paid-model\":{"
                 + "\"name\":\"Paid Model\",\"cost\":{\"input\":1.5,\"output\":2.5},"
                 + "\"limit\":{\"context\":200000},\"attachment\":true,\"tool_call\":true,"

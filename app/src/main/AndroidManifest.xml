@@ -239,6 +239,16 @@
             android:name=".MayaYouActivity"
             android:exported="false" />
         <activity
+            android:name=".MayaBrainActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MayaModelsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".MayaFreeBusyActivity"
+            android:exported="false" />
+        <activity
             android:name=".MayaHowWorkActivity"
             android:exported="false" />
         <activity
