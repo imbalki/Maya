@@ -1714,7 +1714,7 @@ final class Voice {
 
     /** Maya is reading something aloud (phone voice or ChatGPT's). */
     static boolean isSpeaking() {
-        return CodexSpeech.active() || ElevenLabs.active() || pending != null || sayPending > 0
+        return CodexSpeech.active() || ElevenLabs.active() || !waitingSay.isEmpty() || sayPending > 0
                 || (tts != null && ttsReady && tts.isSpeaking());
     }
 
