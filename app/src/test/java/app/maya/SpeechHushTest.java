@@ -57,7 +57,11 @@ public class SpeechHushTest {
         String stopSpeech = method(codex, "static void stopSpeech() {");
         has("CodexLive.stopSpeech", stopSpeech, "Voice.stopSpeaking()");
         has("CodexLive.stopSpeech", stopSpeech, "LiveTalk.hush()");
-        has("CodexLive.stopSpeech", stopSpeech, "evaluateJavascript(\"hush()\"");
+        has("CodexLive.stopSpeech", stopSpeech, "evaluateJavascript(\"hush(\" + busy");
+        has("the stopped answer's late words", stopSpeech, "staleSaying |= busy;");
+        has("the read-more rest", stopSpeech, "reading = null;");
+        has("sound waits for the old audio to run out", codex, "out.muted = held || !soundOn || stale; }");
+        has("late text dropped", codex, "if (staleSaying) return;");
     }
 
     @Test

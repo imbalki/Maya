@@ -125,6 +125,10 @@ final class CodexLive {
     private static boolean sent, awaiting;
     /** When the current awaiting send started: its own limit, not lastActivity (which work refreshes). */
     private static long awaitingSince;
+    /** stopSpeech hushed the page; the next thing asked of the voice brings sound back. */
+    private static boolean hushed;
+    /** The answer being said at a stop: its late words are dropped. */
+    private static boolean staleSaying;
     /** The voice's audio is audible (the page measures it). */
     private static boolean audible;
     /** For the voice, waiting for the call to connect. */
@@ -201,11 +205,18 @@ final class CodexLive {
         Voice.stopSpeaking();
         pending.clear(); // (lines still waiting for ChatGPT's voice to connect)
         if (ses == null) return;
+        reading = null; // (the rest of a stopped answer is not offered again)
         if (phone) {
             LiveTalk.hush();
         } else if (web != null) {
+            long now = SystemClock.elapsedRealtime();
+            // an answer may be on its way: the page stays silent until that one has run out
+            boolean busy = audible || saying.length() > 0 || now - toldAt < 5_000 || now - lastAudible < SPEAKING_HOLD_MS;
+            hushed = true;
+            staleSaying |= busy;
+            saying.setLength(0);
             try {
-                web.evaluateJavascript("hush()", null);
+                web.evaluateJavascript("hush(" + busy + ")", null);
             } catch (Exception ignored) {
             }
         }
@@ -1242,7 +1253,9 @@ final class CodexLive {
         if (text.startsWith(AGENT) && !liveSound(app)) return 0; // silent live voice: the answer is in the chat
         progress.spoke(now);
         seq = order.promptSpoken();
-        if (web != null) web.evaluateJavascript("sound(" + liveSound(app) + ")", null); // after hush: next answer is audible
+        staleSaying = hushed = false;
+        // after hush: the new answer is audible, once nothing of a stopped one is still coming
+        if (web != null) web.evaluateJavascript("sound(" + liveSound(app) + "); next()", null);
         final long toldSeq = seq;
         final String voiceText = text;
         if (!connected || thread == null || held) {
@@ -1254,8 +1267,10 @@ final class CodexLive {
         log("to voice");
         toldAt = lastActivity;
         final String t = thread;
+        final int asked = Hush.count();
         new Thread(() -> {
             try {
+                if (Hush.stale(asked)) return; // (stopped before it was handed over)
                 JSONObject r = CodexDictation.request("thread/realtime/appendText", new JSONObject()
                         .put("threadId", t).put("role", "user").put("text", voiceText), 15_000);
                 if (r.has("error")) throw new Exception(r.getJSONObject("error").optString("message"));
@@ -1327,11 +1342,17 @@ final class CodexLive {
                         if (heardDone && heard.length() > 0 && !d.isEmpty() && !Character.isWhitespace(d.charAt(0))) {
                             heard.append(' '); // new words after the recogniser ended first join the held words
                         }
+                        staleSaying = false;
+                        if (hushed && web != null) { // the person speaks: the voice's answer to this is new
+                            hushed = false;
+                            web.evaluateJavascript("next()", null);
+                        }
                         speechBegins();
                         heard.append(d);
                         heardDone = false;
                         lastHeard = now;
                     } else {
+                        if (staleSaying) return;
                         saying.append(d);
                     }
                     // the voice's words are marked as in the chat: in the bar's one line they looked like the
@@ -1366,6 +1387,11 @@ final class CodexLive {
                         return;
                     }
                     saying.setLength(0);
+                    if (staleSaying) { // (the stopped answer's own end)
+                        staleSaying = false;
+                        status();
+                        return;
+                    }
                     if (!text.isEmpty()) ChatHub.get(app).note(ses, Bubble.Kind.MAYA, VOICE_MARK + text);
                     // in the chat now: the bar's line goes, or it stayed under "Listening…" as if the user said it
                     if (heard.length() == 0 || sent) for (Ui u : new ArrayList<>(uis)) u.onLine("");
@@ -1837,7 +1863,7 @@ final class CodexLive {
      * It logs its states and the data channel's events through Maya.log.
      */
     private static final String PAGE = "<!doctype html><html><body><audio id=out autoplay></audio><script>\n"
-            + "let pc, dc, ctx, mic, timer, stats, sender, own = false, held = false, taskOff = false, soundOn = __SOUND__, heard = () => 0;\n"
+            + "let pc, dc, ctx, mic, timer, stats, sender, own = false, held = false, taskOff = false, soundOn = __SOUND__, stale = false, fresh = false, quietAt = 0, heard = () => 0;\n"
             + "const MIC = {audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}};\n"
             + "const L = s => { try { Maya.log(s); } catch (e) {} };\n"
             + "function meter(stream) {\n"
@@ -1895,12 +1921,13 @@ final class CodexLive {
             + "      L('remote track ' + e.track.kind + ', muted ' + e.track.muted);\n"
             + "      e.track.onunmute = () => L('remote track unmuted'); e.track.onmute = () => L('remote track muted');\n"
             + "      const s = e.streams[0] || new MediaStream([e.track]);\n"
-            + "      const out = document.getElementById('out'); out.muted = held || !soundOn; out.volume = 1; out.srcObject = s;\n"
+            + "      const out = document.getElementById('out'); out.muted = held || !soundOn || stale; out.volume = 1; out.srcObject = s;\n"
             + "      out.onplaying = () => L('audio element playing'); out.onpause = () => L('audio element paused');\n"
             + "      out.play().then(() => L('audio element play ok')).catch(err => L('audio element play failed: ' + err));\n"
             + "      said = meter(s);\n"
             + "    };\n"
             + "    timer = setInterval(() => { const h = heard(), v = said(), voice = v > 0.02;\n"
+            + "      drain(voice);\n"
             + "      Maya.level(Math.min(1, Math.max(h, v) * 3), voice); }, 70);\n"
             + "    let lastIn = 0, lastOut = 0;\n"
             + "    stats = setInterval(async () => { if (!pc) return; let a = '', b = '';\n"
@@ -1921,8 +1948,12 @@ final class CodexLive {
             + "  } catch (e) { Maya.failed(String(e && e.message || e)); }\n"
             + "}\n"
             + "function answer(sdp) { L('answer received'); pc.setRemoteDescription({type: 'answer', sdp}).catch(e => Maya.failed(String(e.message || e))); }\n"
-            + "function sound(on) { soundOn = on; const out = document.getElementById('out'); if (out) out.muted = held || !soundOn; }\n"
-            + "function hush() { try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify({type: 'response.cancel'})); } catch (e) {} const out = document.getElementById('out'); if (out) out.muted = true; }\n"
+            + "function apply() { const out = document.getElementById('out'); if (out) out.muted = held || !soundOn || stale; }\n"
+            + "function sound(on) { soundOn = on; apply(); }\n"
+            // after a stop, something new was asked: sound returns once the stopped answer's audio has run out
+            + "function next() { if (stale) { fresh = true; quietAt = 0; } else apply(); }\n"
+            + "function drain(voice) { if (!stale || !fresh) return; if (voice) quietAt = 0; else if (!quietAt) quietAt = Date.now(); else if (Date.now() - quietAt >= 500) { stale = false; apply(); } }\n"
+            + "function hush(busy) { if (busy) { stale = true; fresh = false; } try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify({type: 'response.cancel'})); } catch (e) {} const out = document.getElementById('out'); if (out) out.muted = true; }\n"
             + "async function micOpen() {\n"
             + "  if (own) { if (!Maya.ownMic()) Maya.failed('microphone'); return; }\n"
             + "  if (!mic || !sender) return;\n" // (still starting)
@@ -1936,7 +1967,7 @@ final class CodexLive {
             // the chat isn't in front (on) or is back: the microphone is let go and opened again, the voice is silent
             + "async function hold(on) {\n"
             + "  held = on;\n"
-            + "  document.getElementById('out').muted = on || !soundOn;\n"
+            + "  apply();\n"
             + "  if (on) { if (mic) mic.getTracks().forEach(t => t.stop()); return; }\n"
             + "  await micOpen();\n"
             + "}\n"

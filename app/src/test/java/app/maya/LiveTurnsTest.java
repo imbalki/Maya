@@ -101,7 +101,7 @@ public class LiveTurnsTest {
         at = codex.indexOf("private static void finish(String why, String reason) {");
         assertTrue(at >= 0 && codex.substring(at, at + 500).contains("Voice.stopSpeaking()"));
         assertTrue(codex.contains("static void stopSpeech()"));
-        assertTrue(codex.contains("function hush()"));
+        assertTrue(codex.contains("function hush("));
         String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
         at = talk.indexOf("static void hush() {");
         assertTrue(at >= 0 && talk.substring(at, at + 150).contains("stopVoice()")
