@@ -85,7 +85,11 @@ public final class ShortcutActivity extends Activity {
         String agent = Prefs.backend(this);
         if (!SetupState.signedIn(this, agent)) agent = SetupState.onlyReady(this);
         if (agent == null) {
-            openMaya(true);
+            boolean any = false;
+            for (Account a : Account.ALL) any |= SetupState.signedIn(this, a.agent);
+            if (any) startActivity(new Intent(this, MayaChatListActivity.class).putExtra("newChat", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            else openMaya(true);
             return;
         }
         Sessions.Session s = ChatHub.get(this).create(agent, true, Prefs.devMode(this));

@@ -4219,6 +4219,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         KEPT.put(ses.id, kept == null || kept.trim().isEmpty() ? text : kept + "\n" + text);
     }
 
+    /** Whether words typed in that chat wait there unsent. Main thread. */
+    static boolean hasUnsent(String id) {
+        String kept = KEPT.get(id);
+        return kept != null && !kept.trim().isEmpty();
+    }
+
     /** Notes the user added before pressing Stop go back into the message box, to send or delete. */
     private void restoreUnsent(Sessions.Session ses) {
         if (ses.running) return;
