@@ -1313,7 +1313,35 @@ final class Voice {
         String engine = actualEngine(tts);
         String defName = def == null ? null : def.getName();
         String chosen = voiceChoice(engine, savedEngine, savedName, savedDefault, byName.keySet(), defName);
-        android.speech.tts.Voice pick = chosen == null ? null : byName.get(chosen);
+        String explicit = chosen != null && !chosen.equals(defName) ? chosen : null;
+        java.util.List<TtsVoices.Voice> facts = new java.util.ArrayList<>();
+        if (voices != null) {
+            for (android.speech.tts.Voice v : voices) {
+                if (v == null || v.getName() == null) continue;
+                java.util.Locale l = v.getLocale();
+                java.util.Set<String> f = null;
+                try {
+                    f = v.getFeatures();
+                } catch (Exception ignored) {
+                }
+                boolean notInstalled = f != null && (f.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                        || f.contains("notInstalled"));
+                boolean network = false;
+                try {
+                    network = v.isNetworkConnectionRequired();
+                } catch (Exception ignored) {
+                }
+                facts.add(new TtsVoices.Voice(v.getName(), l == null ? "" : l.getLanguage(),
+                        l == null ? "" : l.getCountry(), v.getQuality(), network, notInstalled,
+                        v.getName().equals(defName)));
+            }
+        }
+        java.util.Locale baseLocaleHint = def != null && def.getLocale() != null ? def.getLocale()
+                : tts.getLanguage();
+        String language = baseLocaleHint == null ? java.util.Locale.getDefault().getLanguage() : baseLocaleHint.getLanguage();
+        String country = personCountry(language);
+        String pickedName = TtsVoices.pickVoice(facts, language, country, explicit, defName);
+        android.speech.tts.Voice pick = pickedName == null ? null : byName.get(pickedName);
         if (pick == null) pick = def;
         if (pick == null) return; // no voice could be selected: speak with the engine's own voice
         boolean ok = setVoiceResult(pick);
@@ -1395,14 +1423,42 @@ final class Voice {
         });
     }
 
-    /** The engine Maya should speak with: the one pinned in Settings, else the phone's default. */
+    /** The person's own country for the language (phone locale first, then the engine's default voice). */
+    private static String personCountry(String language) {
+        try {
+            android.os.LocaleList phone = android.os.LocaleList.getDefault();
+            for (int i = 0; i < phone.size(); i++) {
+                java.util.Locale l = phone.get(i);
+                if (language.equals(l.getLanguage()) && !l.getCountry().isEmpty()) return l.getCountry();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            android.speech.tts.Voice def = tts.getDefaultVoice();
+            if (def != null && def.getLocale() != null && language.equals(def.getLocale().getLanguage())) {
+                return def.getLocale().getCountry();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    /** The engine Maya should speak with: a bindable pinned engine, else the phone's default if bindable, else Google. */
     static String wantedEngine(Context c) {
         String pinned = Prefs.ttsEngine(c);
         if (pinned != null && !pinned.isEmpty()) {
-            if (engineInstalled(c, pinned)) return pinned;
-            Prefs.setTtsEngine(c, ""); // (uninstalled since it was pinned)
+            if (!engineInstalled(c, pinned) || !TtsVoices.bindableEngine(pinned)) {
+                Prefs.setTtsEngine(c, ""); // (uninstalled, or an engine this app can't bind)
+                pinned = "";
+            }
         }
-        return systemEngine(c);
+        return TtsVoices.pickEngine(pinned, systemEngine(c), enginePackages(c));
+    }
+
+    private static java.util.List<String> enginePackages(Context c) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String[] e : engines(c)) if (e != null && e.length > 0) out.add(e[0]);
+        return out;
     }
 
     private static boolean engineInstalled(Context c, String pkg) {
@@ -1435,7 +1491,7 @@ final class Voice {
             for (android.content.pm.ResolveInfo ri : found) {
                 if (ri.serviceInfo == null) continue;
                 String pkg = ri.serviceInfo.packageName;
-                if (pkg != null && seen.add(pkg)) out.add(new String[]{pkg, engineLabel(c, pkg)});
+                if (pkg != null && TtsVoices.bindableEngine(pkg) && seen.add(pkg)) out.add(new String[]{pkg, engineLabel(c, pkg)});
             }
         } catch (Exception ignored) {
         }
