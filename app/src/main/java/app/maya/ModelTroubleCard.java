@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import static app.maya.Ui.*;
 
@@ -18,36 +19,58 @@ final class ModelTroubleCard {
     }
 
     static LinearLayout build(final Context c, String bodyText, final Runnable tryAgain, final Runnable chooseModel) {
-        return build(c, bodyText, tryAgain, chooseModel, null);
+        return build(c, bodyText, tryAgain, chooseModel, null, null);
     }
 
     static LinearLayout build(final Context c, String bodyText, final Runnable tryAgain, final Runnable chooseModel,
                               final Runnable addProvider) {
-        LinearLayout card = column(c);
-        card.setBackground(rounded(c, CARD, 14));
-        card.setPaddingRelative(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12));
-        card.addView(text(c, bodyText, 14, TEXT),
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        Button again = button(c, c.getString(R.string.maya_failed_try_again), true);
+        return build(c, bodyText, tryAgain, chooseModel, addProvider, null);
+    }
+
+    static LinearLayout build(final Context c, String bodyText, final Runnable tryAgain, final Runnable chooseModel,
+                              MayaChatStyle st) {
+        return build(c, bodyText, tryAgain, chooseModel, null, st);
+    }
+
+    static LinearLayout build(final Context c, String bodyText, final Runnable tryAgain, final Runnable chooseModel,
+                              final Runnable addProvider, MayaChatStyle st) {
+        LinearLayout card;
+        if (st != null) {
+            card = st.card(c);
+        } else {
+            card = column(c);
+            card.setBackground(rounded(c, CARD, 14));
+            card.setPaddingRelative(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12));
+        }
+        TextView body = st != null ? st.text(c, bodyText, 17f, 400, st.text) : text(c, bodyText, 14, TEXT);
+        card.addView(body, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        Button again = st != null ? st.mainButton(c, c.getString(R.string.maya_failed_try_again))
+                : button(c, c.getString(R.string.maya_failed_try_again), true);
         again.setOnClickListener(v -> {
             if (tryAgain != null) tryAgain.run();
         });
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 44));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 44));
         ap.topMargin = dp(c, 10);
         card.addView(again, ap);
-        Button pick = button(c, c.getString(R.string.maya_model_choose_other), false);
+        Button pick = st != null ? st.outlinedButton(c, c.getString(R.string.maya_model_choose_other))
+                : button(c, c.getString(R.string.maya_model_choose_other), false);
         pick.setOnClickListener(v -> {
             if (chooseModel != null) chooseModel.run();
         });
-        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 44));
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 44));
         pp.topMargin = dp(c, 8);
         card.addView(pick, pp);
-        Button add = button(c, c.getString(R.string.maya_model_add_provider), false);
+        Button add = st != null ? st.quietButton(c, c.getString(R.string.maya_model_add_provider))
+                : button(c, c.getString(R.string.maya_model_add_provider), false);
         add.setOnClickListener(v -> {
             if (addProvider != null) addProvider.run();
             else openAddProvider(c);
         });
-        LinearLayout.LayoutParams addP = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 44));
+        LinearLayout.LayoutParams addP = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 44));
         addP.topMargin = dp(c, 8);
         card.addView(add, addP);
         return card;

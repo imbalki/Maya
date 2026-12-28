@@ -153,8 +153,25 @@ final class MayaChatStyle {
         return styledButton(c, label, 0x00000000, accentText, 48, 24, 0, 0);
     }
 
+    /** A full-width answer choice in a question card: outlined, left aligned and wrapping at large text. */
+    Button optionButton(Context c, String label) {
+        Button b = outlinedButton(c, label, text);
+        b.setSingleLine(false);
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        return b;
+    }
+
     Button button(Context c, String label, boolean primary) {
         return primary ? mainButton(c, label) : outlinedButton(c, label);
+    }
+
+    /** A white card with a thin line, radius 22, for an approval, question or notice in the chat. */
+    LinearLayout card(Context c) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setBackground(outlined(c, card, 22, line, 1));
+        l.setPaddingRelative(MayaLook.dp(c, 16), MayaLook.dp(c, 14), MayaLook.dp(c, 16), MayaLook.dp(c, 14));
+        return l;
     }
 
     private Button styledButton(Context c, String label, int fill, int ink, int minHeightDp,

@@ -113,4 +113,49 @@ public class MayaChatStyleTest {
                         && chat.contains("lastMayaInTurn(m)")
                         && chat.contains("chatStyle.userBubble(this, text, maxBubble, null, this::links)"));
     }
+
+    @Test
+    public void approvalAndQuestionCardsKeepTheirActionsWithMayaButtons() throws Exception {
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        String style = read("src/main/java/app/maya/MayaChatStyle.java");
+        String cards = read("src/main/java/app/maya/ChatCards.java");
+        assertTrue("shared card shell is radius 22 with a thin line",
+                style.contains("outlined(c, card, 22, line, 1)"));
+        assertTrue("main button is gold and 54 high, second outlined and quiet blue",
+                style.contains("mainButton(Context c, String label)")
+                        && style.contains("accent, onAccent, 54, 27")
+                        && style.contains("outlinedButton(Context c, String label, int color)")
+                        && style.contains("quietButton(Context c, String label)")
+                        && style.contains("0x00000000, accentText, 48"));
+        assertTrue("approval card uses Maya card and buttons in the same order",
+                chat.contains("LinearLayout card = chatStyle.card(this);")
+                        && chat.indexOf("chatStyle.outlinedButton(this, getString(R.string.chat_deny)")
+                        < chat.indexOf("chatStyle.quietButton(this, getString(R.string.chat_change))")
+                        && chat.indexOf("chatStyle.quietButton(this, getString(R.string.chat_change))")
+                        < chat.indexOf("chatStyle.mainButton(this, getString(R.string.chat_approve))"));
+        assertTrue("approval and question actions keep their exact wording and handlers",
+                chat.contains("answer(cardId, true)")
+                        && chat.contains("answer(cardId, false)")
+                        && chat.contains("askChange(card, btns, cardId)")
+                        && chat.contains("R.string.chat_skip")
+                        && chat.contains("R.string.chat_type_own_answer"));
+        assertTrue("buttons wrap instead of clipping at 200% text",
+                chat.contains("new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)")
+                        && chat.contains("new FitRow(this, dp(this, 10))"));
+        assertTrue("ChatCards keeps Buddy default and takes Maya style explicitly",
+                cards.contains("return recheck(c, ses, null);")
+                        && cards.contains("static View interrupted(Context c, ChatHub hub, Sessions.Session ses, MayaChatStyle st)")
+                        && cards.contains("static View autoWait(Context c, ChatHub hub, Sessions.Session ses, MayaChatStyle st)")
+                        && cards.contains("later(c, ses, list, tap, null);")
+                        && cards.contains("MayaChatStyle st) {")
+                        && cards.contains("new FitRow(c, dp(c, 10))"));
+        assertTrue("the chat passes Maya style into its cards; error cards keep their old default too",
+                chat.contains("ChatCards.recheck(this, ses, chatStyle)")
+                        && chat.contains("FreeLimitCard.build(this, hub, ses, text, chatStyle)")
+                        && chat.contains("NoPicturesCard.build(this, text, this::chooseModel, chatStyle)")
+                        && chat.contains("ModelTroubleCard.build(this, text, this::retryTroubleTask, () -> chooseModel(true), chatStyle)")
+                        && read("src/main/java/app/maya/NoPicturesCard.java").contains("return build(c, bodyText, chooseModel, null);")
+                        && read("src/main/java/app/maya/ModelTroubleCard.java").contains("return build(c, bodyText, tryAgain, chooseModel, null, null);")
+                        && read("src/main/java/app/maya/FreeLimitCard.java").contains("return build(c, hub, ses, bodyText, null);"));
+    }
 }

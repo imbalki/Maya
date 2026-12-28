@@ -440,9 +440,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         root.addView(withJumpToEnd(this, scroll, this::scrollToEnd), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
         // a notification rule's chat: "Check again" has the agent look at the conversation now (see Triggers.recheck)
-        recheck = ChatCards.recheck(this, ses);
+        recheck = ChatCards.recheck(this, ses, chatStyle);
         recheck.setVisibility(View.GONE);
-        root.addView(recheck, ChatCards.recheckParams(this));
+        root.addView(recheck, ChatCards.recheckParams(this, chatStyle));
 
         // inline approval card (when an agent asks for an OK)
         approval = protect(column(this)); // the inline approval card: only the user answers it
@@ -470,7 +470,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         // "/": the skills (and Claude Code's /compact), to pick from as the message starts
         slashList = column(this);
-        slashList.setBackground(outlined(this, CARD, 16, OUTLINE, 1));
+        slashList.setBackground(chatStyle.outlined(this, chatStyle.card, 22, chatStyle.line, 1));
         slashList.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 4));
         slashList.setVisibility(View.GONE);
         LinearLayout.LayoutParams slp = full();
@@ -482,21 +482,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         sending = row(this);
         sending.setGravity(Gravity.CENTER_VERTICAL);
         sending.setPaddingRelative(dp(this, 12), dp(this, 6), dp(this, 4), dp(this, 6));
-        sending.setBackground(rounded(this, CARD, 14));
+        sending.setBackground(chatStyle.outlined(this, chatStyle.card, 22, chatStyle.line, 1));
         LinearLayout sc = column(this);
-        sendingText = single(text(this, "", 13, TEXT));
+        sendingText = single(chatStyle.text(this, "", 14f, 400, chatStyle.text));
         sc.addView(sendingText);
         sendingBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         sendingBar.setMax(1000);
-        sendingBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        sendingBar.setProgressBackgroundTintList(ColorStateList.valueOf(CARD2));
-        sendingBar.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        sendingBar.setProgressTintList(ColorStateList.valueOf(chatStyle.accent));
+        sendingBar.setProgressBackgroundTintList(ColorStateList.valueOf(chatStyle.card2));
+        sendingBar.setIndeterminateTintList(ColorStateList.valueOf(chatStyle.accent));
         LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 4));
         sbp.topMargin = dp(this, 6);
         sc.addView(sendingBar, sbp);
         sending.addView(sc, weight1());
-        TextView cancelSend = text(this, getString(android.R.string.cancel), 14, ACCENT_TEXT);
-        cancelSend.setTypeface(sans(this, 600));
+        TextView cancelSend = chatStyle.text(this, getString(android.R.string.cancel), 14f, 600, chatStyle.accentText);
         cancelSend.setPaddingRelative(dp(this, 12), dp(this, 8), dp(this, 12), dp(this, 8));
         cancelSend.setBackgroundResource(ripple(this, false));
         cancelSend.setOnClickListener(v -> {
@@ -1868,7 +1867,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** A chat on Auto waiting for a free agent: when Auto last tried, and Stop waiting. */
     private void renderAutoWait() {
         autoBox.removeAllViews();
-        View card = ChatCards.autoWait(this, hub, ses);
+        View card = ChatCards.autoWait(this, hub, ses, chatStyle);
         if (card != null) autoBox.addView(card, full());
     }
 
@@ -4132,7 +4131,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** Android closed Maya mid-run: Dismiss or Continue. */
     private void renderInterrupted() {
         interruptedBox.removeAllViews();
-        View card = ChatCards.interrupted(this, hub, ses);
+        View card = ChatCards.interrupted(this, hub, ses, chatStyle);
         if (card != null) interruptedBox.addView(card, full());
     }
 
@@ -4140,7 +4139,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void renderLater() {
         laterList.removeAllViews();
         ChatCards.later(this, ses, laterList, l -> messageSheet(this, getString(R.string.later_title, Schedules.when(this, l.at)),
-                l.text, getString(R.string.later_cancel), true, () -> Schedules.cancelLater(this, ses, l.id)));
+                l.text, getString(R.string.later_cancel), true, () -> Schedules.cancelLater(this, ses, l.id)), chatStyle);
     }
 
     private void refresh() {
@@ -4284,18 +4283,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         approval.removeAllViews();
         if (waiting != null) approval.addView(WaitingActivity.card(this, waiting, true), full());
         if (ask == null) return;
-        LinearLayout card = column(this);
-        card.setPaddingRelative(dp(this, 16), dp(this, 14), dp(this, 16), dp(this, 14));
-        card.setBackground(outlined(this, CARD, 20, Theme.withAlpha(ACCENT, 0x73), 1));
+        LinearLayout card = chatStyle.card(this);
         LinearLayout hr = row(this);
-        hr.addView(icon(this, R.drawable.ms_shield_person, ACCENT_TEXT, 18));
-        TextView lab = text(this, getString(options != null ? R.string.chat_card_question : R.string.chat_card_needs_ok), 12, ACCENT_TEXT);
-        lab.setTypeface(sans(this, 600));
+        hr.addView(icon(this, R.drawable.ms_shield_person, chatStyle.accentText, 18));
+        TextView lab = chatStyle.text(this, getString(options != null ? R.string.chat_card_question : R.string.chat_card_needs_ok),
+                12f, 600, chatStyle.accentText);
         lab.setLetterSpacing(0.06f);
         lab.setPaddingRelative(dp(this, 8), 0, 0, 0);
         hr.addView(lab);
         card.addView(hr);
-        TextView well = text(this, ask, 14, TEXT);
+        TextView well = chatStyle.text(this, ask, 17f, 500, chatStyle.text);
         well.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         // long texts scroll inside the card, so its buttons always stay on screen
         final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.3f);
@@ -4305,7 +4302,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST));
             }
         };
-        ws.setBackground(rounded(this, BG, 12));
+        ws.setBackground(rounded(this, chatStyle.card2, 16));
         ws.addView(well);
         LinearLayout.LayoutParams wp = full();
         wp.topMargin = dp(this, 10);
@@ -4317,20 +4314,18 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             return;
         }
         if (countdown[0] > 0) card.addView(countdownView(countdown), full());
-        LinearLayout btns = new FitRow(this, dp(this, 8)); // (stacked when the buttons don't fit: issue #69)
+        LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
-        Button deny = button(this, getString(R.string.chat_deny), false);
-        deny.setTextColor(ERR);
-        deny.setBackground(rounded(this, ERR_SOFT, 12));
-        Button change = button(this, getString(R.string.chat_change), false);
-        btns.addView(deny, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
+        Button deny = chatStyle.outlinedButton(this, getString(R.string.chat_deny), chatStyle.err);
+        Button change = chatStyle.quietButton(this, getString(R.string.chat_change));
+        btns.addView(deny, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         cp.setMarginStart(dp(this, 10));
         btns.addView(change, cp);
         boolean offersApprove = VoiceAnswers.offersApprove(kind, VoiceAnswers.Place.CHAT);
         if (offersApprove) {
-            Button ok = button(this, getString(R.string.chat_approve), true);
-            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
+            Button ok = chatStyle.mainButton(this, getString(R.string.chat_approve));
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
             op.setMarginStart(dp(this, 10));
             btns.addView(ok, op);
             ok.setOnClickListener(v -> answer(cardId, true));
@@ -4345,10 +4340,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void renderQuestion(LinearLayout card, java.util.List<String> options, String cardId) {
         LinearLayout opts = column(this);
         for (String o : options) {
-            Button b = button(this, o, false);
-            b.setSingleLine(false);
-            b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            b.setBackground(outlined(this, CARD2, 12, Theme.withAlpha(ACCENT, 0x40), 1));
+            Button b = chatStyle.optionButton(this, o);
             b.setOnClickListener(v -> {
                 MayaService svc = MayaService.get();
                 if (svc != null && svc.bubble() != null) svc.bubble().pickFromApp(cardId, o);
@@ -4359,13 +4351,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             opts.addView(b, bp);
         }
         card.addView(opts, full());
-        LinearLayout btns = new FitRow(this, dp(this, 8)); // (stacked when the buttons don't fit: issue #69)
+        LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
-        Button skip = button(this, getString(R.string.chat_skip), false);
+        Button skip = chatStyle.outlinedButton(this, getString(R.string.chat_skip));
         final boolean words = DirectPhone.asksNewWords(this, options);
-        Button own = button(this, getString(words ? R.string.maya_direct_write : R.string.chat_type_own_answer), false);
-        btns.addView(skip, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, dp(this, 44), 2);
+        Button own = chatStyle.quietButton(this, getString(words ? R.string.maya_direct_write : R.string.chat_type_own_answer));
+        btns.addView(skip, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 2);
         op.setMarginStart(dp(this, 10));
         btns.addView(own, op);
         LinearLayout.LayoutParams rp = full();
@@ -4391,22 +4383,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         EditText what = new EditText(this);
         Ui.caret(what);
         what.setHint(words ? R.string.maya_direct_write : answering ? R.string.chat_answer_hint : R.string.chat_change_hint);
-        what.setHintTextColor(MUTED);
-        what.setTextColor(TEXT);
-        what.setTextSize(15);
+        chatStyle.field(what, this, 17f, 400, chatStyle.text, chatStyle.text2);
         what.setMinLines(2);
         what.setMaxLines(6);
         what.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         what.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
-        what.setBackground(rounded(this, BG, 12));
+        what.setBackground(rounded(this, chatStyle.card2, 16));
         card.addView(what, full());
-        LinearLayout row = new FitRow(this, dp(this, 8)); // (stacked when they don't fit: issue #69)
+        LinearLayout row = new FitRow(this, dp(this, 10)); // (stacked when they don't fit: issue #69)
         row.setGravity(Gravity.CENTER_VERTICAL);
-        Button back = button(this, getString(R.string.chat_back), false);
-        Button send = button(this, getString(words ? R.string.maya_direct_use : answering ? R.string.chat_send_answer : R.string.chat_send_change), true);
-        row.addView(back, new LinearLayout.LayoutParams(0, dp(this, 44), 1));
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dp(this, 44), 1);
+        Button back = chatStyle.outlinedButton(this, getString(R.string.chat_back));
+        Button send = chatStyle.mainButton(this, getString(words ? R.string.maya_direct_use : answering ? R.string.chat_send_answer : R.string.chat_send_change));
+        row.addView(back, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         sp.setMarginStart(dp(this, 10));
         row.addView(send, sp);
         LinearLayout.LayoutParams rp = full();
@@ -4442,10 +4432,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         box.setPaddingRelative(0, 0, 0, dp(this, 12));
         android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
-        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(CARD2));
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(chatStyle.accent));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(chatStyle.card2));
         box.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 6)));
-        TextView t = text(this, "", 13, MUTED);
+        TextView t = chatStyle.text(this, "", 14f, 400, chatStyle.muted);
         t.setPaddingRelative(0, dp(this, 6), 0, 0);
         box.addView(t);
         box.setOnClickListener(v -> {
@@ -4945,21 +4935,21 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             case NOTE: { // something that changed in the chat itself (its agent), not a step of a run
                 if (m != null && m.freeLimit) {
-                    v = FreeLimitCard.build(this, hub, ses, text);
+                    v = FreeLimitCard.build(this, hub, ses, text, chatStyle);
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
                 if (m != null && m.noPictures) {
-                    v = NoPicturesCard.build(this, text, this::chooseModel);
+                    v = NoPicturesCard.build(this, text, this::chooseModel, chatStyle);
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
                 if (m != null && m.modelTrouble) {
-                    v = ModelTroubleCard.build(this, text, this::retryTroubleTask, () -> chooseModel(true));
+                    v = ModelTroubleCard.build(this, text, this::retryTroubleTask, () -> chooseModel(true), chatStyle);
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
-                TextView tv = text(this, text, 12, MUTED);
+                TextView tv = chatStyle.text(this, text, 14f, 400, chatStyle.muted);
                 tv.setGravity(Gravity.CENTER);
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                 v = tv;
