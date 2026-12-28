@@ -51,7 +51,7 @@ public class CheckActivity extends Screen {
     private static final String[] REPORT_CATEGORIES = {"missing", "start", "permission", "version", "kept", "reach", "space"};
 
     /** One check's result: ok, a sentence for the screen, the fix (null: none), and allowlisted report fields. */
-    private static final class Result {
+    static final class Result {
         final String name, detail;
         final boolean ok;
         final String fixLabel;
@@ -113,9 +113,18 @@ public class CheckActivity extends Screen {
         }
     }
 
+    /**
+     * Runs Screen's and Activity's resume work only: restores access, reloads the theme and recreates if needed.
+     * Subclasses that draw their own screen call this from onResume instead of calling {@link #onResume()}, so the
+     * framework gets its resume call without Buddy's live check and setup walk.
+     */
+    protected void resumeScreen() {
+        super.onResume();
+    }
+
     @Override
     protected void onResume() {
-        super.onResume();
+        resumeScreen();
         paused = false;
         run(); // again after a fix in Android's settings
         if (fallback != null) { // the settings Android's question gave way to: the walk goes on after them
@@ -270,7 +279,13 @@ public class CheckActivity extends Screen {
         }, "check").start();
     }
 
-    private List<Result> checks() {
+    /** After Helper.resync: Buddy's screen draws its checks again; MayaCheckActivity refreshes its own. */
+    protected void helperResynced() {
+        run();
+    }
+
+    /** Buddy's live checks and repairs; MayaCheckActivity shows them too so none are lost. */
+    List<Result> checks() {
         List<Result> r = new ArrayList<>();
         MayaService svc = MayaService.get();
         // dropped by Android, and Maya may switch it back on itself: that first, and a moment for it to connect
@@ -326,7 +341,7 @@ public class CheckActivity extends Screen {
                     Helper.resync(this);
                 } catch (Exception ignored) {
                 }
-                runOnUiThread(this::run);
+                runOnUiThread(this::helperResynced);
             }).start(),
                     "helper", current ? REPORT_WORKS : REPORT_FAILED, current ? null : "version", null));
         }

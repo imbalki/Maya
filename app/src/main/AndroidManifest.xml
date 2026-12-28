@@ -396,6 +396,10 @@
             android:exported="false"
             android:targetActivity=".MayaFirstRunActivity" />
 
+        <activity
+            android:name=".MayaSavedActivity"
+            android:exported="false" />
+
         <provider
             android:name=".FilesProvider"
             android:authorities="app.maya.files"

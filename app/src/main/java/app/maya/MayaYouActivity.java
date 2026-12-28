@@ -148,7 +148,7 @@ public class MayaYouActivity extends Activity {
             case SAVED: {
                 return MayaLook.listRow(this, s, "shield", s.p.blueBg, s.p.blue,
                         getString(R.string.maya_you_saved), savedSentence(), true,
-                        v -> MayaYouUi.openSetupPage(this, "safety"));
+                        v -> MayaYouUi.open(this, MayaSavedActivity.class));
             }
             case EXTRAS: {
                 List<MayaYouLogic.ExtraSummary> parts = MayaYouLogic.extrasSummary(
