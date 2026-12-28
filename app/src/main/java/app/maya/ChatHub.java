@@ -2586,6 +2586,7 @@ final class ChatHub {
     }
 
     void stop(Sessions.Session ses) {
+        CodexLive.stopSpeech();
         if (ses.parent.isEmpty()) { // a stopped task's helpers stop with it, and its team's members
             Helpers.stop(this, ses.id);
             Team.stop(this, ses.id);

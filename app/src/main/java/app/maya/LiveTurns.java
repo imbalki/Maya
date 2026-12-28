@@ -183,6 +183,11 @@ final class LiveTurns {
         return toSay.poll();
     }
 
+    /** Card answered or call stopped: drop anything still queued to be read aloud. */
+    void dropQueued() {
+        toSay.clear();
+    }
+
     /**
      * What to do now. micOpen: the recogniser runs. speaking: something is being read aloud. words: it has heard some
      * in this run, sinceWordsMs ago. working: the agent is at work (or was just sent the words). cardNew: a card waits

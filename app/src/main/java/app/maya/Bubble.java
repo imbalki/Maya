@@ -3167,6 +3167,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void startChange() {
         if (pendingConfirm == null) return;
+        CodexLive.stopSpeech();
         stopCountdown();
         changing = true;
         // the answer buttons make the card too tall to leave the text field above the keyboard
@@ -3205,6 +3206,7 @@ final class Bubble implements ChatHub.Listener {
     private boolean answerChange(String cardId, String change, CardAnswer.Origin origin) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
+        CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();
@@ -3701,6 +3703,7 @@ final class Bubble implements ChatHub.Listener {
     private boolean answerOption(String cardId, String option, CardAnswer.Origin origin) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
+        CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();
@@ -3747,6 +3750,7 @@ final class Bubble implements ChatHub.Listener {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
         if (!VoiceAnswers.originMayApprove(card.action, origin, approved)) return false;
+        CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();

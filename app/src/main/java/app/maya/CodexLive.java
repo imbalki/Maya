@@ -185,6 +185,20 @@ final class CodexLive {
         status();
     }
 
+    /** Card answered or task stopped: stop the phone voice, ChatGPT voice, or chat read-aloud at once. */
+    static void stopSpeech() {
+        Voice.stopSpeaking();
+        if (ses == null) return;
+        if (phone) {
+            LiveTalk.hush();
+        } else if (web != null) {
+            try {
+                web.evaluateJavascript("hush()", null);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     /** A chat's screen is in front (main thread): its call goes on; one in another chat ends. */
     static void shown(Object owner, Sessions.Session s, boolean hasFocus) {
         screen = owner;
@@ -723,6 +737,13 @@ final class CodexLive {
         final Sessions.Session s = ses;
         if (s == null) return;
         log(why == null ? "end" : "end, with a reason shown in the chat");
+        Voice.stopSpeaking();
+        if (web != null) {
+            try {
+                web.evaluateJavascript("hush()", null);
+            } catch (Exception ignored) {
+            }
+        }
         ses = null;
         connected = held = byTask = taskPaused = muted = false;
         awaitingSince = 0;
@@ -1099,6 +1120,7 @@ final class CodexLive {
         if (text.startsWith(AGENT) && !liveSound(app)) return 0; // silent live voice: the answer is in the chat
         progress.spoke(now);
         seq = order.promptSpoken();
+        if (web != null) web.evaluateJavascript("sound(" + liveSound(app) + ")", null); // after hush: next answer is audible
         final long toldSeq = seq;
         final String voiceText = text;
         if (!connected || thread == null || held) {
@@ -1725,7 +1747,7 @@ final class CodexLive {
      * It logs its states and the data channel's events through Maya.log.
      */
     private static final String PAGE = "<!doctype html><html><body><audio id=out autoplay></audio><script>\n"
-            + "let pc, ctx, mic, timer, stats, sender, own = false, held = false, taskOff = false, soundOn = __SOUND__, heard = () => 0;\n"
+            + "let pc, dc, ctx, mic, timer, stats, sender, own = false, held = false, taskOff = false, soundOn = __SOUND__, heard = () => 0;\n"
             + "const MIC = {audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}};\n"
             + "const L = s => { try { Maya.log(s); } catch (e) {} };\n"
             + "function meter(stream) {\n"
@@ -1774,7 +1796,7 @@ final class CodexLive {
             + "    let said = () => 0, wasVoice = false;\n"
             + "    pc = new RTCPeerConnection();\n"
             + "    sender = pc.addTrack(stream.getAudioTracks()[0], stream);\n"
-            + "    const dc = pc.createDataChannel('oai-events');\n"
+            + "    dc = pc.createDataChannel('oai-events');\n"
             + "    dc.onopen = () => { L('data channel open'); Maya.connected(); }; dc.onclose = () => L('data channel closed');\n"
             + "    dc.onmessage = m => { try { const j = JSON.parse(m.data), ty = j.type || '?';\n"
             + "      if (/delta|transcript\\.added|audio/.test(ty) && !/error/.test(ty)) return;\n"
@@ -1810,6 +1832,7 @@ final class CodexLive {
             + "}\n"
             + "function answer(sdp) { L('answer received'); pc.setRemoteDescription({type: 'answer', sdp}).catch(e => Maya.failed(String(e.message || e))); }\n"
             + "function sound(on) { soundOn = on; const out = document.getElementById('out'); if (out) out.muted = held || !soundOn; }\n"
+            + "function hush() { try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify({type: 'response.cancel'})); } catch (e) {} const out = document.getElementById('out'); if (out) out.muted = true; }\n"
             + "async function micOpen() {\n"
             + "  if (own) { if (!Maya.ownMic()) Maya.failed('microphone'); return; }\n"
             + "  if (!mic || !sender) return;\n" // (still starting)

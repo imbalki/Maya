@@ -131,6 +131,14 @@ final class LiveTalk {
         if (turns != null) stopVoice();
     }
 
+    /** A card was answered or the task stopped: stop the voice now and drop what was queued after it. */
+    static void hush() {
+        if (turns == null) return;
+        stopVoice();
+        turns.dropQueued();
+        line = "";
+    }
+
     /** The task paused: close the microphone and drop half-heard words; say the paused line once. */
     static void pauseForTask() {
         if (turns == null) return;
