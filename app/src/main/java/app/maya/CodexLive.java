@@ -96,6 +96,8 @@ final class CodexLive {
     private static volatile String thread;
     private static boolean connected;
     private static long started, lastActivity;
+    /** Short progress lines while the agent works on a long job (plain rules). */
+    private static LiveProgress progress = new LiveProgress();
     /** When the ChatGPT call was placed (its page opened): only once the chat has the focus. */
     private static long placed;
     /** The user's words not yet sent to the chat; the voice's current line. */
@@ -567,6 +569,8 @@ final class CodexLive {
         taskPaused = muted = false;
         connected = sent = awaiting = audible = false;
         started = lastActivity = SystemClock.elapsedRealtime();
+        progress = new LiveProgress();
+        progress.start(started);
         Voice.screenHold(); // the screen stays on from live voice's start until it ends
         heard.setLength(0);
         saying.setLength(0);
@@ -622,6 +626,7 @@ final class CodexLive {
         log(why == null ? "end" : "end, with a reason shown in the chat");
         ses = null;
         connected = held = byTask = taskPaused = muted = false;
+        progress = new LiveProgress();
         byTaskPkg = byTaskPrev = null;
         opensChat = null;
         opensAt = 0;
@@ -728,6 +733,7 @@ final class CodexLive {
             }
             if (phone) LiveTalk.tick(app, ses, awaiting);
             if (ses == null) return; // (it couldn't go on)
+            maybeProgress(now);
             // (ChatGPT's voice begins a moment after it was told something)
             HandBackEars.tick(app, phone ? LiveTalk.speaking() : audible || now - toldAt < 2_500);
             main.postDelayed(this, 250);
@@ -842,13 +848,48 @@ final class CodexLive {
 
     private static long toldAt;
 
+    /** One short progress line while an agent works on a long job, unless paused, a card waits or someone speaks. */
+    private static void maybeProgress(long now) {
+        if (ses == null || !ses.running || held || taskPaused || HandBack.taken() || !liveSound(app)) return;
+        boolean voiceBusy = midTurn() || (phone && LiveTalk.listening()) || (!phone && saying.length() > 0);
+        if (voiceBusy) {
+            progress.active(now); // the quiet spell starts again once speech (or the person) ends
+            return;
+        }
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        boolean card = b != null && b.pendingCardId() != null;
+        if (!progress.due(now, ses.running, taskPaused, card, false, liveSound(app))) return;
+        String line = progress.next(liveSteps(ses));
+        if (!line.isEmpty()) tell(AGENT + line);
+    }
+
+    /** The current turn's last few steps, reduced to safe everyday words for a progress line. */
+    private static List<LiveProgress.Step> liveSteps(Sessions.Session s) {
+        List<LiveProgress.Step> out = new ArrayList<>();
+        for (int i = s.messages.size() - 1; i >= 0 && out.size() < 4; i--) {
+            Sessions.Msg m = s.messages.get(i);
+            if (m.kind == Bubble.Kind.USER) break;
+            if (m.kind != Bubble.Kind.STEP || m.work == null) continue;
+            Work w = m.work;
+            String key = i + "|" + w.id + "|" + w.version + "|" + w.running + "|" + w.past + "|" + w.now;
+            LiveProgress.Step step = LiveProgress.describe(key, w.kind, w.tool, w.past, w.now, w.sub,
+                    w.detail("url"), w.detail("out"), w.running, w.failed);
+            if (step != null) out.add(0, step);
+        }
+        return out;
+    }
+
     private static void tell(String text) {
-        lastActivity = SystemClock.elapsedRealtime();
+        long now = SystemClock.elapsedRealtime();
+        lastActivity = now;
         if (phone) {
             LiveTalk.say(text.startsWith(AGENT) ? text.substring(AGENT.length()) : text);
+            if (liveSound(app)) progress.spoke(now);
             return;
         }
         if (text.startsWith(AGENT) && !liveSound(app)) return; // silent live voice: the answer is in the chat
+        progress.spoke(now);
         final String voiceText = text;
         if (!connected || thread == null || held) {
             log("to voice: queued");
@@ -1024,6 +1065,7 @@ final class CodexLive {
         String words = clean(heard);
         if (s == null || held || sent || words.isEmpty() || !LiveTurns.sendsWordsWhilePaused(taskPaused)) return;
         if (endIfBlocked()) return;
+        progress.active(SystemClock.elapsedRealtime());
         if (phone && LiveTalk.answerable(app, s)) { // the agent's own question: the words are its answer
             lastActivity = SystemClock.elapsedRealtime();
             heard.setLength(0);
