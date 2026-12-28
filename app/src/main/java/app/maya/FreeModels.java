@@ -129,9 +129,21 @@ final class FreeModels {
         final boolean usesTools;
         final boolean retentionKnown;
         final boolean keepsData;
+        /** Listed cost per million tokens, context size and release field when the catalogue has them. */
+        final boolean hasPrice;
+        final double priceIn;
+        final double priceOut;
+        final long context;
+        final String released;
 
         CatalogEntry(String id, String name, boolean free, boolean seesImages, boolean usesTools,
                      boolean retentionKnown, boolean keepsData) {
+            this(id, name, free, seesImages, usesTools, retentionKnown, keepsData, false, 0, 0, 0, "");
+        }
+
+        CatalogEntry(String id, String name, boolean free, boolean seesImages, boolean usesTools,
+                     boolean retentionKnown, boolean keepsData, boolean hasPrice,
+                     double priceIn, double priceOut, long context, String released) {
             this.id = safe(id);
             this.name = safe(name).isEmpty() ? safe(id) : safe(name);
             this.free = free;
@@ -139,6 +151,11 @@ final class FreeModels {
             this.usesTools = usesTools;
             this.retentionKnown = retentionKnown;
             this.keepsData = keepsData;
+            this.hasPrice = hasPrice;
+            this.priceIn = priceIn;
+            this.priceOut = priceOut;
+            this.context = Math.max(0L, context);
+            this.released = released == null ? "" : released;
         }
     }
 
@@ -282,10 +299,13 @@ final class FreeModels {
                 String name = m.get("name") instanceof String ? (String) m.get("name") : rawId;
 
                 boolean free = false;
+                Double listedIn = null, listedOut = null;
                 Map<String, Object> cost = asMap(m.get("cost"));
                 if (cost != null) {
                     Double in = asDouble(cost.get("input"));
                     Double outCost = asDouble(cost.get("output"));
+                    listedIn = in;
+                    listedOut = outCost;
                     free = in != null && outCost != null && in == 0.0 && outCost == 0.0;
                 }
 
@@ -327,7 +347,26 @@ final class FreeModels {
                     keepsData = (Boolean) m.get("training");
                 }
 
-                out.add(new CatalogEntry(fullId, name, free, seesImages, usesTools, retentionKnown, keepsData));
+                long context = 0;
+                Map<String, Object> limit = asMap(m.get("limit"));
+                Double contextNumber = limit == null ? null : asDouble(limit.get("context"));
+                if (contextNumber == null) contextNumber = asDouble(m.get("context"));
+                if (contextNumber != null) context = contextNumber.longValue();
+                String released = "";
+                for (String key : new String[]{"release_date", "released", "created", "last_updated"}) {
+                    Object value = m.get(key);
+                    if (value instanceof String && !((String) value).trim().isEmpty()) {
+                        released = ((String) value).trim();
+                        break;
+                    }
+                    if (value instanceof Number) {
+                        released = String.valueOf(value);
+                        break;
+                    }
+                }
+                boolean hasPrice = listedIn != null && listedOut != null;
+                out.add(new CatalogEntry(fullId, name, free, seesImages, usesTools, retentionKnown, keepsData,
+                        hasPrice, hasPrice ? listedIn : 0.0, hasPrice ? listedOut : 0.0, context, released));
             }
         } catch (RuntimeException ignored) {
             return Collections.emptyList();

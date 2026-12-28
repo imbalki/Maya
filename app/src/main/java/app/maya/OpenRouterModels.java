@@ -41,6 +41,10 @@ final class OpenRouterModels {
             }
             Boolean keeps = retentionFlag(src);
             if (keeps != null) out.put("keepsData", keeps);
+            Object created = src.opt("created");
+            if (created != null) out.put("created", created);
+            Object released = src.opt("release_date");
+            if (released != null) out.put("release_date", released);
         } catch (org.json.JSONException ignored) {
         }
     }
