@@ -3961,6 +3961,8 @@ final class Bubble implements ChatHub.Listener {
         String text = pendingConfirm == null ? (paused || controlling || browsing || background ? null : hub.pillText())
                 : handsOn ? svc.getString(R.string.bubble_pill_hands_on, clip(confirmText.getText().toString(), 90))
                 : svc.getString(asking ? R.string.bubble_pill_waiting_answer : R.string.bubble_pill_waiting_approval);
+        // (its chat is in front: the card is there, and the label would cover what is being approved)
+        if (pendingConfirm != null && !handsOn && hub.viewing(cardChat)) text = null;
         if (paused && pendingConfirm == null) {
             text = HandBack.taken() ? null : svc.getString(R.string.bubble_pill_paused); // (HandBackBar says it then)
         } else if (controlling && pendingConfirm == null) {

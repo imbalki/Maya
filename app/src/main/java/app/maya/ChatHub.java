@@ -255,6 +255,11 @@ final class ChatHub {
         return ses != null && ses == onScreen;
     }
 
+    /** This chat is the one in the full chat on screen. */
+    boolean viewing(Sessions.Session ses) {
+        return ses != null && viewing.contains(ses);
+    }
+
     void setViewing(Sessions.Session ses, boolean on) {
         if (on) {
             viewing.add(ses);
