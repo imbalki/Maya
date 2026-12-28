@@ -450,13 +450,25 @@ public final class MayaChatListActivity extends MainActivity {
 
     // ------------------------------------------------------------------ hold menu and rename box
 
+    /** The name this chat's row shows, including a half-typed draft's words. */
+    private String listTitle(Sessions.Session ses) {
+        ChatActivity.Draft draft = draftFor(ses);
+        if (draft == null) draft = ChatActivity.keptDrafts().get(ses.id);
+        return chatRowTitle(ses, draft);
+    }
+
+    @Override
+    protected void openDelete(Sessions.Session ses) {
+        StorageActivity.deleteChatSheet(this, ses, listTitle(ses), null);
+    }
+
     @Override
     protected void chatMenu(final Sessions.Session ses) {
         final AlertDialog[] d = new AlertDialog[1];
         LinearLayout sheet = MayaLook.column(this, 12);
         sheet.setPadding(MayaLook.dp(this, 20), MayaLook.dp(this, 20), MayaLook.dp(this, 20),
                 MayaLook.dp(this, 24));
-        sheet.addView(MayaLook.heading(this, look, ses.label(), 22f),
+        sheet.addView(MayaLook.heading(this, look, listTitle(ses), 22f),
                 new LinearLayout.LayoutParams(MATCH, WRAP));
 
         LinearLayout card = MayaLook.listCard(this, look);

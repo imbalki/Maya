@@ -584,6 +584,10 @@ public class StorageActivity extends Screen {
      * adopted terminal conversation is the user's own). An incognito chat always takes both. changed may be null.
      */
     static void deleteChatSheet(final Activity a, final Sessions.Session ses, final Runnable changed) {
+        deleteChatSheet(a, ses, MainActivity.chatRowTitle(ses, ChatActivity.keptDrafts().get(ses.id)), changed);
+    }
+
+    static void deleteChatSheet(final Activity a, final Sessions.Session ses, final String name, final Runnable changed) {
         final ChatHub hub = ChatHub.get(a);
         final Storage.Chat ch = Storage.snapshot(hub, ses);
         final Context app = a.getApplicationContext();
@@ -606,7 +610,7 @@ public class StorageActivity extends Screen {
                 };
                 boolean recordRow = record > 0 || inDb[0];
                 if (size <= 0 && !recordRow) {
-                    confirmSheet(a, a.getString(R.string.main_delete_title), ses.label(), a.getString(R.string.main_delete_action),
+                    confirmSheet(a, a.getString(R.string.main_delete_title), name, a.getString(R.string.main_delete_action),
                             true, true, () -> {
                                 hub.delete(ses);
                                 after.run();
@@ -615,9 +619,9 @@ public class StorageActivity extends Screen {
                 }
                 LinearLayout c = column(a);
                 c.addView(title(a, a.getString(R.string.main_delete_title), 18));
-                TextView name = text(a, ses.label(), 14, MUTED);
-                name.setPaddingRelative(0, dp(a, 4), 0, dp(a, 8));
-                c.addView(name);
+                TextView nameView = text(a, name, 14, MUTED);
+                nameView.setPaddingRelative(0, dp(a, 4), 0, dp(a, 8));
+                c.addView(nameView);
                 final boolean[] with = {size > 0}, forget = {false};
                 if (size > 0) {
                     LinearLayout sw = switchRow(a, a.getString(R.string.delete_own_folder),
