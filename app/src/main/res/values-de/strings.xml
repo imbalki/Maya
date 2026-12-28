@@ -323,18 +323,19 @@
 
     <!-- Chat screen: app bar -->
     <string name="chat_back">Zurück</string>
-    <string name="chat_read_aloud">Antworten vorlesen</string>
-    <string name="chat_read_aloud_on">Antworten werden vorgelesen</string>
-    <string name="chat_read_aloud_off">Antworten werden nicht vorgelesen</string>
+    <string name="chat_read_aloud">Getippte Antworten vorlesen</string>
+    <string name="chat_read_aloud_on">Getippte Antworten werden vorgelesen</string>
+    <string name="chat_read_aloud_off">Getippte Antworten bleiben still</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <string name="chat_linux_tools">Linux-Tools</string>
     <string name="chat_linux_tools_info">Befehle, Dateien und App-Builds in Mayas Linux</string>
     <string name="chat_linux_tools_title">Linux-Tools aktivieren?</string>
-    <string name="chat_linux_tools_what">Der Agent kann dann Befehle ausführen, Pakete installieren und Dateien in ~/.maya/work bearbeiten, also Apps bauen.</string>
+    <string name="chat_linux_tools_what">Dieser Auftrag braucht Mayas Werkstatt, wo Dateien entstehen und Befehle laufen.</string>
     <string name="chat_linux_tools_when">Nur in diesem Chat, ab deiner nächsten Nachricht.</string>
-    <string name="chat_linux_tools_risk">Eine bösartige Nachricht oder Webseite auf dem Bildschirm könnte versuchen, ihn zum Ausführen von Befehlen zu verleiten. Freigabekarten schützen weiterhin Senden, Posten, Kaufen und Löschen.</string>
+    <string name="chat_linux_tools_risk">Eine böse Webseite könnte das missbrauchen. Schalte es nur für Aufträge ein, die du gestellt hast.</string>
     <string name="chat_linux_tools_turn_on">Aktivieren</string>
+    <string name="chat_linux_tools_carry">Linux-Tools sind an. Deine Anfrage geht weiter.</string>
 
     <string name="chat_options">Chat-Optionen</string>
     <string name="chat_keep_awake">Bildschirm anlassen, während es arbeitet</string>
@@ -1085,8 +1086,8 @@
     <string name="setup_panel_compact">Kompakt</string>
     <string name="setup_panel_size_info">„Groß“ reicht von Rand zu Rand. „Kompakt“ ist kleiner und hält Abstand zu den Bildschirmrändern, damit Wischgesten am Rand weiterhin funktionieren.</string>
     <string name="setup_tap_to_talk_info">Einmal tippen öffnet das Mikrofon: Sag, was du möchtest, und es wird gesendet, sobald du eine Pause machst. Halte die Bubble gedrückt für den Chat und mehr.</string>
-    <string name="setup_read_aloud">Antworten vorlesen</string>
-    <string name="setup_read_aloud_info">Maya liest die Antworten der Agenten vor, mit der Stimme, die du unter „Stimme“ auswählst.</string>
+    <string name="setup_read_aloud">Getippte Antworten vorlesen</string>
+    <string name="setup_read_aloud_info">Aus: Maya spricht nur, wenn du zu ihr gesprochen hast. An: sie liest auch Antworten auf getippte Nachrichten vor.</string>
     <string name="setup_pause_media">Medien beim Vorlesen pausieren</string>
     <string name="setup_pause_media_info">Laufende Musik oder ein Video wird pausiert, während Maya eine Antwort vorliest, und läuft danach weiter. Maya startet nur, was es selbst pausiert hat, und nicht, wenn du die Wiedergabe inzwischen geändert hast. Benötigt „Antworten vorlesen“ und den Benachrichtigungszugriff.</string>
     <string name="setup_pause_listening">Medien beim Zuhören pausieren</string>

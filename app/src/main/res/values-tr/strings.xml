@@ -326,18 +326,19 @@
 
     <!-- Chat screen: app bar -->
     <string name="chat_back">Geri</string>
-    <string name="chat_read_aloud">Yanıtları sesli oku</string>
-    <string name="chat_read_aloud_on">Yanıtlar sesli okunacak</string>
-    <string name="chat_read_aloud_off">Yanıtlar sesli okunmayacak</string>
+    <string name="chat_read_aloud">Yazılan yanıtları sesli oku</string>
+    <string name="chat_read_aloud_on">Yazılan yanıtlar sesli okunacak</string>
+    <string name="chat_read_aloud_off">Yazılan yanıtlar sessiz kalır</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <string name="chat_linux_tools">Linux araçları</string>
     <string name="chat_linux_tools_info">Maya\'nin Linux\'unda komutlar, dosyalar ve uygulama derleme</string>
     <string name="chat_linux_tools_title">Linux araçları açılsın mı?</string>
-    <string name="chat_linux_tools_what">Ajan bu durumda komut çalıştırabilir, paket yükleyebilir ve ~/.maya/work içindeki dosyaları düzenleyebilir; böylece uygulama geliştirebilir.</string>
+    <string name="chat_linux_tools_what">Bu iş Maya\'nın atölyesine ihtiyaç duyar; dosyalar orada oluşur ve komutlar orada çalışır.</string>
     <string name="chat_linux_tools_when">Yalnızca bu sohbette, bir sonraki mesajınızdan itibaren.</string>
-    <string name="chat_linux_tools_risk">Ekrandaki kötü amaçlı bir mesaj veya web sayfası, ajanı komut çalıştırmaya kandırmaya çalışabilir. Onay kartları gönderme, paylaşma, satın alma ve silme işlemlerini korumaya devam eder.</string>
+    <string name="chat_linux_tools_risk">Kötü bir web sayfası bunları kötüye kullanmaya çalışabilir; yalnızca sizin istediğiniz işler için açın.</string>
     <string name="chat_linux_tools_turn_on">Aç</string>
+    <string name="chat_linux_tools_carry">Linux araçları açık. İsteğinize devam ediliyor.</string>
 
     <string name="chat_options">Sohbet seçenekleri</string>
     <string name="chat_keep_awake">Çalışırken ekranı açık tut</string>
@@ -1088,8 +1089,8 @@
     <string name="setup_panel_compact">Kompakt</string>
     <string name="setup_panel_size_info">Tam ekran, kenardan kenara uzanır. Kompakt daha küçüktür ve ekran kenarlarından uzak durur; böylece kenar hareketleri çalışmaya devam eder.</string>
     <string name="setup_tap_to_talk_info">Tek dokunuş mikrofonu açar: ne istediğinizi söyleyin, duraklayınca gönderilir. Sohbet ve daha fazlası için baloncuğa uzun basın.</string>
-    <string name="setup_read_aloud">Yanıtları sesli oku</string>
-    <string name="setup_read_aloud_info">Maya, ajanların yanıtlarını Ses bölümünde seçtiğiniz sesle okur.</string>
+    <string name="setup_read_aloud">Yazılan yanıtları sesli oku</string>
+    <string name="setup_read_aloud_info">Kapalı: Maya yalnızca siz konuştuğunuzda konuşur. Açık: yazılan iletilerin yanıtlarını da okur.</string>
     <string name="setup_pause_media">Sesli okuma sırasında medyayı duraklat</string>
     <string name="setup_pause_media_info">Çalan müzik veya video, Maya bir yanıtı okurken duraklatılır ve sonra devam eder. Maya yalnızca kendi duraklattığını devam ettirir; bu sırada oynatmayı değiştirdiyseniz dokunmaz. “Yanıtları sesli oku” ve bildirim erişimi gerekir.</string>
     <string name="setup_pause_listening">Dinlerken medyayı duraklat</string>

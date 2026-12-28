@@ -184,7 +184,10 @@ final class MayaChatStyle {
     }
 
     Button outlinedButton(Context c, String label, int color) {
-        return styledButton(c, label, card, color, 54, 27, outline, 1.5f);
+        // fill chip + gold outline, as the floating chat's answers: card fill vanished into the card in dark theme
+        Button b = styledButton(c, label, card2, color, 48, 16, Theme.withAlpha(accent, 0x40), 1);
+        b.setPaddingRelative(MayaLook.dp(c, 16), MayaLook.dp(c, 10), MayaLook.dp(c, 16), MayaLook.dp(c, 10));
+        return b;
     }
 
     Button outlinedButton(Context c, String label) {
@@ -195,6 +198,17 @@ final class MayaChatStyle {
         return styledButton(c, label, 0x00000000, accentText, 48, 24, 0, 0);
     }
 
+    /** Skip, Type my own, Deny, Change: same filled outline as the answers (quietButton starts transparent). */
+    void paintCardChoice(Button b, int ink) {
+        Context c = b.getContext();
+        b.setTextColor(ink);
+        b.setBackground(outlined(c, card2, 16, Theme.withAlpha(accent, 0x40), 1));
+        b.setPaddingRelative(MayaLook.dp(c, 16), MayaLook.dp(c, 10), MayaLook.dp(c, 16), MayaLook.dp(c, 10));
+        int minH = MayaLook.dp(c, 48);
+        b.setMinHeight(minH);
+        b.setMinimumHeight(minH);
+    }
+
     /** A soft pill like Stop or Next in the working strip: 48 high, rounded 24, its own ink and tint. */
     Button pillButton(Context c, String label, int ink, int fill) {
         Button b = styledButton(c, label, fill, ink, 48, 24, 0, 0);
@@ -202,7 +216,7 @@ final class MayaChatStyle {
         return b;
     }
 
-    /** A full-width answer choice in a question card: outlined, left aligned and wrapping at large text. */
+    /** A full-width answer choice in a question card: filled chip, gold outline, left aligned, wrapping at large text. */
     Button optionButton(Context c, String label) {
         Button b = outlinedButton(c, label, text);
         b.setSingleLine(false);

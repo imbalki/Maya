@@ -10,6 +10,15 @@ final class CardLayout {
     private CardLayout() {
     }
 
+    /**
+     * Room the card may take so it and the whole message box sit above the navigation bar.
+     * window is the chat column's height (or the screen); nav is the navigation bar if that window still includes it;
+     * composer is the message box and anything under the card; other is the card's own margins.
+     */
+    static int cardRoom(int window, int nav, int composer, int other) {
+        return Math.max(1, Math.max(0, window) - Math.max(0, nav) - Math.max(0, composer) - Math.max(0, other));
+    }
+
     /** The most heights the two scrolling areas may take, in pixels: {textMax, optionsMax}. */
     static int[] fit(int available, int textFull, int[] optionHeights) {
         int avail = Math.max(1, available);

@@ -323,18 +323,19 @@
 
     <!-- Chat screen: app bar -->
     <string name="chat_back">Terug</string>
-    <string name="chat_read_aloud">Antwoorden voorlezen</string>
-    <string name="chat_read_aloud_on">Antwoorden worden voorgelezen</string>
-    <string name="chat_read_aloud_off">Antwoorden worden niet voorgelezen</string>
+    <string name="chat_read_aloud">Getypte antwoorden voorlezen</string>
+    <string name="chat_read_aloud_on">Getypte antwoorden worden voorgelezen</string>
+    <string name="chat_read_aloud_off">Getypte antwoorden blijven stil</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <string name="chat_linux_tools">Linux-tools</string>
     <string name="chat_linux_tools_info">Opdrachten, bestanden en apps bouwen in Maya\'s Linux</string>
     <string name="chat_linux_tools_title">Linux-tools aanzetten?</string>
-    <string name="chat_linux_tools_what">De agent kan dan opdrachten uitvoeren, pakketten installeren en bestanden bewerken in ~/.maya/work, zodat hij apps kan bouwen.</string>
+    <string name="chat_linux_tools_what">Deze klus heeft Maya\'s werkplaats nodig, waar bestanden ontstaan en opdrachten lopen.</string>
     <string name="chat_linux_tools_when">Alleen in deze chat, vanaf je volgende bericht.</string>
-    <string name="chat_linux_tools_risk">Een kwaadwillend bericht of een kwaadwillende webpagina op het scherm kan proberen hem te misleiden zodat hij opdrachten uitvoert. Goedkeuringskaarten bewaken nog steeds verzenden, plaatsen, kopen en verwijderen.</string>
+    <string name="chat_linux_tools_risk">Een slechte webpagina kan ze misbruiken. Zet ze alleen aan voor klussen die jij hebt gevraagd.</string>
     <string name="chat_linux_tools_turn_on">Aanzetten</string>
+    <string name="chat_linux_tools_carry">Linux-tools staan aan. We gaan door met je verzoek.</string>
 
     <string name="chat_options">Chatopties</string>
     <string name="chat_keep_awake">Scherm aan laten terwijl het werkt</string>
@@ -1085,8 +1086,8 @@
     <string name="setup_panel_compact">Compact</string>
     <string name="setup_panel_size_info">Volledig loopt van rand tot rand. Compact is kleiner en blijft uit de buurt van de schermranden, zodat veeggebaren vanaf de zijkant blijven werken.</string>
     <string name="setup_tap_to_talk_info">Eén tik opent de microfoon: zeg wat je wilt en het wordt verzonden zodra je pauzeert. Houd de bubbel ingedrukt voor de chat en meer.</string>
-    <string name="setup_read_aloud">Antwoorden voorlezen</string>
-    <string name="setup_read_aloud_info">Maya leest de antwoorden van de agents voor, met de stem die je kiest onder Spraak.</string>
+    <string name="setup_read_aloud">Getypte antwoorden voorlezen</string>
+    <string name="setup_read_aloud_info">Uit: Maya spreekt alleen als je tegen haar hebt gesproken. Aan: ze leest ook antwoorden op getypte berichten voor.</string>
     <string name="setup_pause_media">Media pauzeren tijdens het voorlezen</string>
     <string name="setup_pause_media_info">Muziek of een video die speelt, wordt gepauzeerd terwijl Maya een antwoord voorleest en gaat daarna verder. Maya hervat alleen wat het zelf heeft gepauzeerd, en niet als je het afspelen intussen hebt gewijzigd. Vereist ‘Antwoorden voorlezen’ en toegang tot meldingen.</string>
     <string name="setup_pause_listening">Media pauzeren tijdens luisteren</string>

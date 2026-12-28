@@ -439,9 +439,9 @@
          button on the approval card that leaves the text box. Keep short. -->
     <string name="chat_back">Voltar</string>
     <!-- Read by TalkBack for the speaker button at the top of the chat (turns reading replies aloud on or off). -->
-    <string name="chat_read_aloud">Ler respostas em voz alta</string>
-    <string name="chat_read_aloud_on">As respostas serão lidas em voz alta</string>
-    <string name="chat_read_aloud_off">As respostas não serão lidas em voz alta</string>
+    <string name="chat_read_aloud">Ler respostas digitadas em voz alta</string>
+    <string name="chat_read_aloud_on">As respostas digitadas serão lidas em voz alta</string>
+    <string name="chat_read_aloud_off">As respostas digitadas ficam em silêncio</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <!-- A chat's own switch that lets its agent work in Maya's Linux: run commands, install packages, edit files,
@@ -453,13 +453,14 @@
     <!-- Title of the sheet that opens when the user turns Linux tools on in a chat. -->
     <string name="chat_linux_tools_title">Ativar as ferramentas do Linux?</string>
     <!-- ~/.maya/work is a folder: keep it as is. -->
-    <string name="chat_linux_tools_what">O agente poderá executar comandos, instalar pacotes e editar arquivos em ~/.maya/work, para criar apps.</string>
+    <string name="chat_linux_tools_what">Este trabalho precisa da oficina do Maya, onde ele cria arquivos e executa comandos.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
     <string name="chat_linux_tools_when">Só neste chat, a partir da sua próxima mensagem.</string>
     <!-- "it" = the agent. -->
-    <string name="chat_linux_tools_risk">Uma mensagem ou página da web maliciosa na tela pode tentar enganá-lo para executar comandos. Os cartões de aprovação continuam protegendo envios, publicações, compras e exclusões.</string>
+    <string name="chat_linux_tools_risk">Uma página da web ruim pode tentar usá-las mal; ative só para trabalhos que você pediu.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Ativar</string>
+    <string name="chat_linux_tools_carry">As ferramentas do Linux estão ativas. Seguindo com o seu pedido.</string>
 
     <string name="chat_options">Opções do chat</string>
     <string name="chat_keep_awake">Manter a tela ligada enquanto trabalha</string>
@@ -1405,9 +1406,8 @@
     <string name="setup_panel_size_info">Tela cheia vai de uma borda à outra. Compacto é menor e fica longe das bordas da tela, para que os gestos laterais continuem funcionando.</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">Um toque abre o microfone: diga o que você quer e a mensagem é enviada quando você faz uma pausa. Toque e segure o balão para ver o chat e mais.</string>
-    <string name="setup_read_aloud">Ler respostas em voz alta</string>
-    <!-- "Voice" = the Settings section of that name (setup_voice). -->
-    <string name="setup_read_aloud_info">O Maya lê em voz alta as respostas dos agentes, com a voz que você escolher na seção Voz.</string>
+    <string name="setup_read_aloud">Ler respostas digitadas em voz alta</string>
+    <string name="setup_read_aloud_info">Desligado: o Maya fala só quando você falou com ele. Ligado: também lê as respostas a mensagens digitadas.</string>
     <string name="setup_pause_media">Pausar a mídia durante a leitura em voz alta</string>
     <string name="setup_pause_media_info">A música ou o vídeo em reprodução é pausado enquanto o Maya lê uma resposta e continua depois. O Maya só retoma o que ele pausou, e não se você mudou a reprodução nesse meio-tempo. Requer “Ler respostas em voz alta” e o acesso às notificações.</string>
     <string name="setup_pause_listening">Pausar mídia enquanto ouve</string>

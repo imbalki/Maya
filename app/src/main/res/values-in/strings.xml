@@ -437,9 +437,9 @@
          button on the approval card that leaves the text box. Keep short. -->
     <string name="chat_back">Kembali</string>
     <!-- Read by TalkBack for the speaker button at the top of the chat (turns reading replies aloud on or off). -->
-    <string name="chat_read_aloud">Bacakan balasan</string>
-    <string name="chat_read_aloud_on">Balasan akan dibacakan</string>
-    <string name="chat_read_aloud_off">Balasan tidak akan dibacakan</string>
+    <string name="chat_read_aloud">Bacakan balasan yang diketik</string>
+    <string name="chat_read_aloud_on">Balasan yang diketik akan dibacakan</string>
+    <string name="chat_read_aloud_off">Balasan yang diketik tetap diam</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <!-- A chat's own switch that lets its agent work in Maya's Linux: run commands, install packages, edit files,
@@ -451,13 +451,14 @@
     <!-- Title of the sheet that opens when the user turns Linux tools on in a chat. -->
     <string name="chat_linux_tools_title">Aktifkan alat Linux?</string>
     <!-- ~/.maya/work is a folder: keep it as is. -->
-    <string name="chat_linux_tools_what">Agen lalu dapat menjalankan perintah, menginstal paket, dan mengedit file di ~/.maya/work, sehingga bisa membuat aplikasi.</string>
+    <string name="chat_linux_tools_what">Pekerjaan ini butuh bengkel Maya, tempat file dibuat dan perintah dijalankan.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
     <string name="chat_linux_tools_when">Hanya di chat ini, mulai dari pesan Anda berikutnya.</string>
     <!-- "it" = the agent. -->
-    <string name="chat_linux_tools_risk">Pesan atau halaman web berbahaya di layar bisa mencoba menipu agen agar menjalankan perintah. Kartu persetujuan tetap menjaga pengiriman, posting, pembelian, dan penghapusan.</string>
+    <string name="chat_linux_tools_risk">Halaman web yang buruk bisa menyalahgunakannya, jadi nyalakan hanya untuk pekerjaan yang Anda minta.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Aktifkan</string>
+    <string name="chat_linux_tools_carry">Alat Linux sudah aktif. Melanjutkan permintaan Anda.</string>
 
     <string name="chat_options">Opsi chat</string>
     <string name="chat_keep_awake">Biarkan layar menyala selama bekerja</string>
@@ -1396,9 +1397,8 @@
     <string name="setup_panel_size_info">Layar penuh membentang dari tepi ke tepi. Ringkas lebih kecil dan tidak menutupi tepi layar, sehingga gestur samping tetap berfungsi.</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">Satu ketukan membuka mikrofon: ucapkan keinginan Anda dan pesan terkirim saat Anda berhenti sejenak. Tekan lama balon untuk membuka chat dan lainnya.</string>
-    <string name="setup_read_aloud">Bacakan balasan</string>
-    <!-- "Voice" = the Settings section of that name (setup_voice). -->
-    <string name="setup_read_aloud_info">Maya membacakan balasan agen dengan suara yang Anda pilih di bagian Suara.</string>
+    <string name="setup_read_aloud">Bacakan balasan yang diketik</string>
+    <string name="setup_read_aloud_info">Mati: Maya berbicara hanya jika Anda berbicara kepadanya. Nyala: Maya juga membacakan balasan untuk pesan yang diketik.</string>
     <string name="setup_pause_media">Jeda media saat membacakan</string>
     <string name="setup_pause_media_info">Musik atau video yang sedang diputar dijeda saat Maya membacakan balasan, lalu dilanjutkan setelahnya. Maya hanya melanjutkan yang dijedanya sendiri, dan tidak jika Anda mengubah pemutaran sementara itu. Memerlukan “Bacakan balasan” dan akses notifikasi.</string>
     <string name="setup_pause_listening">Jeda media saat mendengarkan</string>

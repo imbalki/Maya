@@ -469,9 +469,9 @@
          button on the approval card that leaves the text box. Keep short. -->
     <string name="chat_back">Back</string>
     <!-- Read by TalkBack for the speaker button at the top of the chat (turns reading replies aloud on or off). -->
-    <string name="chat_read_aloud">Read replies aloud</string>
-    <string name="chat_read_aloud_on">Replies will be read aloud</string>
-    <string name="chat_read_aloud_off">Replies won\'t be read aloud</string>
+    <string name="chat_read_aloud">Read typed replies aloud</string>
+    <string name="chat_read_aloud_on">Typed replies will be read aloud</string>
+    <string name="chat_read_aloud_off">Typed replies stay silent</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <!-- A chat's own switch that lets its agent work in Maya's Linux: run commands, install packages, edit files,
@@ -482,20 +482,19 @@
     <string name="chat_linux_tools_info">Commands, files and app builds in Maya\'s Linux</string>
     <!-- Title of the sheet that opens when the user turns Linux tools on in a chat. -->
     <string name="chat_linux_tools_title">Turn on Linux tools?</string>
-    <!-- ~/.maya/work is a folder: keep it as is. -->
-    <string name="chat_linux_tools_what">The agent can then run commands, install packages and edit files in ~/.maya/work, so it can build apps.</string>
+    <string name="chat_linux_tools_what">This job needs Maya\'s workshop, where it makes files and runs commands.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
     <string name="chat_linux_tools_when">Only in this chat. They start with your next message.</string>
     <string name="chat_linux_tools_on_next">Linux tools will start with your next message.</string>
     <string name="chat_linux_tools_off_next">Linux tools will stop with your next message.</string>
-    <!-- "it" = the agent. -->
-    <string name="chat_linux_tools_risk">A malicious message or web page on screen could try to trick it into running commands. Approval cards still guard sending, posting, buying and deleting.</string>
+    <!-- "it" = Linux tools. -->
+    <string name="chat_linux_tools_risk">A bad web page could try to misuse it, so turn it on only for jobs you asked for.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Turn on</string>
     <!-- Button on the card the agent shows when a job needs Linux tools: no thanks. Keep short. -->
     <string name="chat_linux_tools_not_now">Not now</string>
-    <!-- Maya's own line in the chat when the user turned Linux tools on for a job that was waiting for them. -->
-    <string name="chat_linux_tools_carry">Linux tools are on now. Carry on with what the user asked.</string>
+    <!-- Shown to the person when Linux tools come on for a waiting job. The AI gets LinuxToolsAsk.PROMPT. -->
+    <string name="chat_linux_tools_carry">Linux tools are on. Carrying on with your request.</string>
     <!-- Live voice's one short line for the Linux tools card: it takes a tap, never a spoken answer. -->
     <string name="linux_tools_tap_only">This needs Linux tools. Tap Turn on.</string>
 
@@ -1587,9 +1586,8 @@
     <string name="setup_panel_size_info">Full goes edge to edge. Compact is smaller and keeps clear of the screen edges, so side gestures keep working.</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">One tap opens the mic: say what you want and it sends when you pause. Hold the bubble for the chat and more.</string>
-    <string name="setup_read_aloud">Read replies aloud</string>
-    <!-- "Voice" = the Settings section of that name (setup_voice). -->
-    <string name="setup_read_aloud_info">Maya reads the agents\' replies out loud, in the voice you pick under Voice.</string>
+    <string name="setup_read_aloud">Read typed replies aloud</string>
+    <string name="setup_read_aloud_info">Off: Maya speaks only when you spoke to it. On: it also reads out replies to typed messages.</string>
     <string name="setup_pause_media">Pause media while reading aloud</string>
     <string name="setup_pause_media_info">Music or a video that\'s playing is paused while Maya reads a reply, and starts again afterwards. Maya only restarts what it paused, and not if you changed playback meanwhile. Needs “Read replies aloud” and notification access.</string>
     <string name="setup_pause_listening">Pause media while listening</string>

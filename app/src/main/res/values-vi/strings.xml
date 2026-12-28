@@ -451,9 +451,9 @@
          button on the approval card that leaves the text box. Keep short. -->
     <string name="chat_back">Quay lại</string>
     <!-- Read by TalkBack for the speaker button at the top of the chat (turns reading replies aloud on or off). -->
-    <string name="chat_read_aloud">Đọc to câu trả lời</string>
-    <string name="chat_read_aloud_on">Câu trả lời sẽ được đọc to</string>
-    <string name="chat_read_aloud_off">Câu trả lời sẽ không được đọc to</string>
+    <string name="chat_read_aloud">Đọc to câu trả lời đã gõ</string>
+    <string name="chat_read_aloud_on">Câu trả lời đã gõ sẽ được đọc to</string>
+    <string name="chat_read_aloud_off">Câu trả lời đã gõ vẫn im lặng</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <!-- A chat's own switch that lets its agent work in Maya's Linux: run commands, install packages, edit files,
@@ -465,13 +465,14 @@
     <!-- Title of the sheet that opens when the user turns Linux tools on in a chat. -->
     <string name="chat_linux_tools_title">Bật công cụ Linux?</string>
     <!-- ~/.maya/work is a folder: keep it as is. -->
-    <string name="chat_linux_tools_what">Khi đó agent có thể chạy lệnh, cài gói và sửa tệp trong ~/.maya/work, nên nó có thể dựng ứng dụng.</string>
+    <string name="chat_linux_tools_what">Việc này cần xưởng của Maya, nơi tạo tệp và chạy lệnh.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
     <string name="chat_linux_tools_when">Chỉ trong cuộc trò chuyện này, từ tin nhắn tiếp theo của bạn.</string>
     <!-- "it" = the agent. -->
-    <string name="chat_linux_tools_risk">Một tin nhắn hoặc trang web độc hại trên màn hình có thể tìm cách lừa nó chạy lệnh. Thẻ duyệt vẫn bảo vệ việc gửi, đăng, mua và xóa.</string>
+    <string name="chat_linux_tools_risk">Một trang web xấu có thể tìm cách lạm dụng chúng, nên chỉ bật cho việc bạn đã yêu cầu.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Bật</string>
+    <string name="chat_linux_tools_carry">Công cụ Linux đã bật. Tiếp tục yêu cầu của bạn.</string>
 
     <!-- Chat screen: Chat options (long-task mode, apps allowed without asking until the task ends) -->
     <!-- Chat screen: the options button at the top (tune icon) and the title of its sheet. Keep short. -->
@@ -1462,9 +1463,8 @@
     <string name="setup_panel_size_info">Đầy đủ trải từ mép này sang mép kia. Gọn thì nhỏ hơn và chừa các mép màn hình, nên cử chỉ vuốt cạnh vẫn hoạt động.</string>
     <!-- Explains the "Talk" choice of setup_tap_action. -->
     <string name="setup_tap_to_talk_info">Nhấn một lần là mở micrô: nói điều bạn muốn và tin nhắn sẽ được gửi khi bạn ngừng nói. Giữ bong bóng để mở trò chuyện và hơn nữa.</string>
-    <string name="setup_read_aloud">Đọc to câu trả lời</string>
-    <!-- "Voice" = the Settings section of that name (setup_voice). -->
-    <string name="setup_read_aloud_info">Maya đọc to câu trả lời của agent, bằng giọng bạn chọn trong mục Giọng nói.</string>
+    <string name="setup_read_aloud">Đọc to câu trả lời đã gõ</string>
+    <string name="setup_read_aloud_info">Tắt: Maya chỉ nói khi bạn đã nói với nó. Bật: Maya cũng đọc câu trả lời cho tin nhắn đã gõ.</string>
     <string name="setup_pause_media">Tạm dừng nội dung đang phát khi đọc to</string>
     <string name="setup_pause_media_info">Nhạc hoặc video đang phát sẽ tạm dừng khi Maya đọc câu trả lời và phát tiếp sau đó. Maya chỉ phát tiếp những gì nó đã tạm dừng, và không làm vậy nếu bạn đã thay đổi việc phát trong lúc đó. Cần bật “Đọc to câu trả lời” và quyền truy cập thông báo.</string>
     <string name="setup_pause_listening">Tạm dừng phương tiện khi đang nghe</string>

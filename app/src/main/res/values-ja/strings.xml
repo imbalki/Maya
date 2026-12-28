@@ -319,18 +319,19 @@
 
     <!-- Chat screen: app bar -->
     <string name="chat_back">戻る</string>
-    <string name="chat_read_aloud">返信を読み上げる</string>
-    <string name="chat_read_aloud_on">返信を読み上げます</string>
-    <string name="chat_read_aloud_off">返信を読み上げません</string>
+    <string name="chat_read_aloud">入力した返信を読み上げる</string>
+    <string name="chat_read_aloud_on">入力した返信を読み上げます</string>
+    <string name="chat_read_aloud_off">入力した返信は無音のままです</string>
 
     <!-- Chat screen: Linux tools, the chip beside the model chip (also in the bubble's panel and the New chat sheets) -->
     <string name="chat_linux_tools">Linux ツール</string>
     <string name="chat_linux_tools_info">Maya の Linux でのコマンド実行、ファイル編集、アプリのビルド</string>
     <string name="chat_linux_tools_title">Linux ツールをオンにしますか？</string>
-    <string name="chat_linux_tools_what">エージェントがコマンドの実行、パッケージのインストール、~/.maya/work 内のファイル編集を行えるようになり、アプリのビルドもできます。</string>
+    <string name="chat_linux_tools_what">この作業には Maya の作業場が必要です。そこでファイルを作り、コマンドを実行します。</string>
     <string name="chat_linux_tools_when">このチャットのみで、次のメッセージから有効になります。</string>
-    <string name="chat_linux_tools_risk">画面上の悪意のあるメッセージやウェブページが、エージェントをだましてコマンドを実行させようとするおそれがあります。送信、投稿、購入、削除は引き続き承認カードで保護されます。</string>
+    <string name="chat_linux_tools_risk">悪いウェブページが悪用しようとするので、頼んだ作業のときだけオンにしてください。</string>
     <string name="chat_linux_tools_turn_on">オンにする</string>
+    <string name="chat_linux_tools_carry">Linux ツールはオンです。依頼の続きを進めます。</string>
 
     <string name="chat_options">チャットのオプション</string>
     <string name="chat_keep_awake">作業中は画面をオンのままにする</string>
@@ -1074,8 +1075,8 @@
     <string name="setup_panel_compact">コンパクト</string>
     <string name="setup_panel_size_info">「全画面」は画面の端から端まで広がります。「コンパクト」は小さめで画面の端を空けるので、端からのジェスチャーも引き続き使えます。</string>
     <string name="setup_tap_to_talk_info">1 回タップするとマイクがオンになります。話して少し間を置くと送信されます。バブルを長押しすると、チャットなどを開けます。</string>
-    <string name="setup_read_aloud">返信を読み上げる</string>
-    <string name="setup_read_aloud_info">エージェントの返信を、「音声」で選んだ声で Maya が読み上げます。</string>
+    <string name="setup_read_aloud">入力した返信を読み上げる</string>
+    <string name="setup_read_aloud_info">オフ: 話しかけたときだけ Maya が話します。オン: 入力したメッセージへの返信も読み上げます。</string>
     <string name="setup_pause_media">読み上げ中はメディアを一時停止</string>
     <string name="setup_pause_media_info">Maya が返信を読み上げている間、再生中の音楽や動画を一時停止し、終わったら再開します。再開するのは Maya が停止したものだけで、その間に再生を操作した場合は再開しません。「返信を読み上げる」と通知へのアクセスが必要です。</string>
     <string name="setup_pause_listening">聞き取り中はメディアを一時停止</string>
