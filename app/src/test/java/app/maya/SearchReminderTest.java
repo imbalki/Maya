@@ -1,5 +1,6 @@
 package app.maya;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -28,13 +29,15 @@ public class SearchReminderTest {
             String p = TestFiles.read(path);
             assertTrue(path, p.contains("3 minutes") && p.contains("5 shops"));
             assertTrue(path, p.contains("keep looking"));
+            assertTrue(path, p.contains("what you have found") && p.contains("what you could not check"));
             assertTrue(path, p.contains("long or complete") || p.contains("long or complete search"));
             assertTrue(path, p.contains("app action"));
-            assertTrue(path, p.contains("Do not stop the search yourself") || p.contains("do not stop the search yourself")
-                    || p.contains("never stop the search yourself"));
+            String lower = p.toLowerCase(java.util.Locale.ROOT);
+            assertFalse(path, lower.contains("do not stop the search") || lower.contains("never stop the search")
+                    || lower.contains("if neither brings") || lower.contains("without a useful answer"));
         }
-        assertTrue(SearchWatch.REMINDER.contains("Give your best answer now, or ask the user whether to keep looking"));
-        assertTrue(SearchWatch.REMINDER.contains("Do not stop the search by yourself."));
+        assertEquals("You have been searching for a while. Stop here for now: give what you have found in a short "
+                + "answer, say what you could not check, and ask whether to keep looking.", SearchWatch.REMINDER);
         assertTrue(TestFiles.read("linux/system-prompt.md").contains(SearchWatch.REMINDER));
     }
 }

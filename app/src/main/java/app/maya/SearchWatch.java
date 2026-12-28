@@ -6,17 +6,17 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Shop and look-up searches: plain rules, no Android. A shopping or look-up request should get its first useful answer
- * within about 3 minutes or 5 different sites; if not, the agent is reminded once in that request to answer with what
- * it has or ask the user whether to keep looking. It never cuts the job off. App actions, requests for a long or
- * complete search, and a user who already said to keep looking are left alone.
+ * Shop and look-up searches: plain rules, no Android. A shopping or look-up request should get what the agent found
+ * within about 3 minutes or 5 different sites; if not, the agent is reminded once in that request to stop here for
+ * now, give a short answer with what it could not check, and ask whether to keep looking. It never cuts the job off.
+ * App actions, requests for a long or complete search, and a user who already said to keep looking are left alone.
  */
 final class SearchWatch {
     static final long LIMIT_MS = 3 * 60_000;
     static final int LIMIT_SITES = 5;
     /** The one reminder Maya gives in a request (exact wording). */
-    static final String REMINDER = "You have been searching for a while without a useful answer. Give your best answer "
-            + "now, or ask the user whether to keep looking. Do not stop the search by yourself.";
+    static final String REMINDER = "You have been searching for a while. Stop here for now: give what you have found "
+            + "in a short answer, say what you could not check, and ask whether to keep looking.";
 
     private static final Pattern LOOK_UP = Pattern.compile("(?iu)\\b(search|look\\s*up|lookup|find|compare|price|prices|"
             + "pricing|cost|cheapest|deals?|shops?|stores?|where\\s+to\\s+buy|how\\s+much|best\\s+(?:price|deal|option|phone|laptop))\\b");
