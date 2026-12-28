@@ -62,10 +62,17 @@ public class MayaYouActivity extends Activity {
             } catch (Exception ignored) {
             }
             Integer count = MayaYouUi.automaticOnCount(getApplicationContext(), snapshot);
-            final Integer peopleFinal = people, countFinal = count;
+            Integer fixes = null;
+            try {
+                MayaSavedHealthLogic.Health health = MayaCheckActivity.readHealth(getApplicationContext());
+                fixes = MayaSavedHealthLogic.problemCount(
+                        MayaSavedHealthLogic.screen(health.accessibility), health);
+            } catch (Throwable ignored) {
+            }
+            final Integer peopleFinal = people, countFinal = count, fixesFinal = fixes;
             runOnUiThread(() -> {
                 if (!started || token != generation || isFinishing() || isDestroyed()) return;
-                youState.finished(peopleFinal, countFinal);
+                youState.finished(peopleFinal, countFinal, fixesFinal);
                 render();
             });
         }, "maya-you-snapshot").start();
@@ -89,8 +96,12 @@ public class MayaYouActivity extends Activity {
         String readyTitle = getString(ready == MayaYouLogic.Ready.READY ? R.string.maya_you_ready
                 : ready == MayaYouLogic.Ready.NOT_READY ? R.string.maya_you_not_ready
                 : R.string.maya_you_ready_unknown);
+        int fixes = youState.checkFixes == null ? 0 : youState.checkFixes;
+        String checkSub = fixes == 1 ? getString(R.string.maya_health_one_fix)
+                : fixes > 1 ? getString(R.string.maya_health_things_to_fix, fixes)
+                : getString(R.string.maya_you_check_sub);
         View checkRow = MayaLook.listRow(this, s, "shield", s.p.goldBg, s.p.ink, readyTitle,
-                getString(R.string.maya_you_check_sub), true, v -> MayaYouUi.open(this, MayaCheckActivity.class));
+                checkSub, true, v -> MayaYouUi.open(this, MayaCheckActivity.class));
         content.addView(MayaLook.listCard(this, s, checkRow));
 
         LinearLayout card = MayaLook.listCard(this, s);

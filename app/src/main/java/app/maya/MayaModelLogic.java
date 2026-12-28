@@ -55,11 +55,21 @@ final class MayaModelLogic {
         /** The list's own release field (an ISO date, year-month or epoch seconds), or "". */
         final String released;
         final boolean current;
+        /** True when this model is in the service's saved short list (Recommended/Free at rest use only these). */
+        final boolean listed;
 
         Model(String id, String name, String provider, boolean free, boolean priceKnown,
               boolean seesPictures, boolean usesTools, boolean keepsData, boolean hasCaps,
               boolean hasPrice, double priceIn, double priceOut, long contextTokens,
               String released, boolean current) {
+            this(id, name, provider, free, priceKnown, seesPictures, usesTools, keepsData, hasCaps,
+                    hasPrice, priceIn, priceOut, contextTokens, released, current, true);
+        }
+
+        Model(String id, String name, String provider, boolean free, boolean priceKnown,
+              boolean seesPictures, boolean usesTools, boolean keepsData, boolean hasCaps,
+              boolean hasPrice, double priceIn, double priceOut, long contextTokens,
+              String released, boolean current, boolean listed) {
             this.id = id == null ? "" : id;
             this.name = name == null || name.trim().isEmpty() ? this.id : name;
             this.provider = provider == null ? "" : provider;
@@ -75,6 +85,7 @@ final class MayaModelLogic {
             this.contextTokens = Math.max(0L, contextTokens);
             this.released = released == null ? "" : released.trim();
             this.current = current;
+            this.listed = listed;
         }
     }
 
@@ -116,12 +127,24 @@ final class MayaModelLogic {
         return true;
     }
 
+    /**
+     * Recommended and Free with an empty search keep the service's saved short list; All, Cheap, Sees pictures and
+     * any search use every chat model the service lists.
+     */
+    static boolean allowedByShortList(Model m, Filter filter, String query) {
+        if (m == null) return false;
+        boolean blank = query == null || query.trim().isEmpty();
+        if (!blank) return true;
+        return !(filter == Filter.RECOMMENDED || filter == Filter.FREE) || m.listed;
+    }
+
     /** The models to show, keeping the list's order. */
     static List<Model> filtered(List<Model> all, Filter filter, String query) {
         if (all == null || all.isEmpty()) return Collections.emptyList();
         List<Model> out = new ArrayList<>();
         for (Model m : all) {
-            if (m != null && matchesFilter(m, filter) && matchesQuery(m, query)) out.add(m);
+            if (m != null && matchesFilter(m, filter) && matchesQuery(m, query)
+                    && allowedByShortList(m, filter, query)) out.add(m);
         }
         return out;
     }
@@ -143,6 +166,9 @@ final class MayaModelLogic {
             }
         }
         if (current == null) return out;
+        boolean blank = query == null || query.trim().isEmpty();
+        Filter f = filter == null ? Filter.ALL : filter;
+        if (blank && (f == Filter.RECOMMENDED || f == Filter.FREE) && !current.listed) return out;
         for (int i = out.size() - 1; i >= 0; i--) {
             if (out.get(i).current) out.remove(i);
         }
@@ -177,8 +203,8 @@ final class MayaModelLogic {
         if (m == null || !m.priceKnown) return "";
         if (m.free) return "Free";
         if (!m.hasPrice) return "Paid";
-        return "$" + OpenRouterModels.priceAmount(m.priceIn) + " in \u00b7 $"
-                + OpenRouterModels.priceAmount(m.priceOut) + " out per million";
+        return "$" + OpenRouterModels.priceAmount(m.priceIn) + " per million tokens read, $"
+                + OpenRouterModels.priceAmount(m.priceOut) + " per million tokens written";
     }
 
     static String contextText(Model m) {

@@ -290,7 +290,8 @@ final class WorkUi {
                     new android.graphics.drawable.ColorDrawable(ruleColor), new android.graphics.drawable.ColorDrawable(codeBg)}) {{
                 setLayerInset(1, 0, Math.max(1, dp(c, 1)), 0, 0);
             }});
-            footText = single(st != null ? st.text(c, "", 14f, 500, st.accentText) : text(c, "", 13, 0xFF8AB4F8));
+            footText = single(st != null ? st.text(c, "", 14f, 500, st.dark ? st.accentText : 0xFF8AB4F8)
+                    : text(c, "", 13, 0xFF8AB4F8));
             footText.setGravity(Gravity.CENTER_VERTICAL);
             footText.setPaddingRelative(dp(c, 12), 0, dp(c, 12), 0);
             footText.setMinHeight(dp(c, st != null ? 48 : 44));
@@ -298,7 +299,7 @@ final class WorkUi {
             footText.setOnClickListener(v -> footTap());
             foot.addView(footText, weight1());
             android.widget.ImageButton big = iconButton(c, R.drawable.ms_open_in_full, c.getString(R.string.work_full_screen),
-                    st != null ? st.text2 : 0xFFC9C3B9);
+                    st != null ? (st.dark ? st.text2 : 0xFFC9C3B9) : 0xFFC9C3B9);
             big.setOnClickListener(v -> host.full(msg));
             foot.addView(big, new LinearLayout.LayoutParams(dp(c, 48), dp(c, st != null ? 48 : 44)));
             panel.addView(foot, full());
@@ -610,9 +611,11 @@ final class WorkUi {
             slim.setPaddingRelative(dp(c, 12), 0, dp(c, 12), 0);
             slim.setBackground(rounded(c, st != null ? st.code : 0xFF0B0A09, 12));
             android.widget.ProgressBar sp0 = spinner(c, 16);
-            if (st != null) sp0.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(st.accent));
+            if (st != null) sp0.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(
+                    st.dark ? st.accent : 0xFFE2B866));
             slim.addView(sp0, new LinearLayout.LayoutParams(dp(c, 16), dp(c, 16)));
-            TextView t = st != null ? st.text(c, c.getString(R.string.work_getting_screen), 14f, 400, st.text2)
+            TextView t = st != null ? st.text(c, c.getString(R.string.work_getting_screen), 14f, 400,
+                    st.dark ? st.text2 : 0xFFA39D93)
                     : text(c, c.getString(R.string.work_getting_screen), 13, 0xFFA39D93);
             t.setPaddingRelative(dp(c, 10), 0, 0, 0);
             slim.addView(t, weight1());
@@ -633,7 +636,8 @@ final class WorkUi {
             View rule = new View(c);
             rule.setBackgroundColor(st != null ? st.line : 0xFF22201E);
             panel.addView(rule, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 1))));
-            TextView follow = single(st != null ? st.text(c, c.getString(R.string.work_follow_full), 14f, 500, st.accentText)
+            TextView follow = single(st != null ? st.text(c, c.getString(R.string.work_follow_full), 14f, 500,
+                    st.dark ? st.accentText : 0xFF8AB4F8)
                     : text(c, c.getString(R.string.work_follow_full), 13, 0xFF8AB4F8));
             follow.setGravity(Gravity.CENTER_VERTICAL);
             follow.setPaddingRelative(dp(c, 12), 0, dp(c, 12), 0);
@@ -642,7 +646,7 @@ final class WorkUi {
             follow.setOnClickListener(v -> full.run());
             foot.addView(follow, weight1());
             android.widget.ImageButton big = iconButton(c, R.drawable.ms_open_in_full, c.getString(R.string.work_full_screen),
-                    st != null ? st.text2 : 0xFFC9C3B9);
+                    st != null ? (st.dark ? st.text2 : 0xFFC9C3B9) : 0xFFC9C3B9);
             big.setOnClickListener(v -> full.run());
             foot.addView(big, new LinearLayout.LayoutParams(dp(c, 48), dp(c, st != null ? 48 : 44)));
             panel.addView(foot, full());

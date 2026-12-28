@@ -310,6 +310,19 @@ final class Providers {
         store(c);
     }
 
+    /** A model chosen from Maya's Models screen stays in the service's shown list, so Buddy's pickers offer it too. */
+    static synchronized void showModel(Context c, String ref) {
+        P p = of(ref);
+        if (p == null) return;
+        String m = model(ref);
+        if (m.isEmpty() || p.shown.isEmpty() || p.shown.contains(m)) return;
+        p.shown.add(m);
+        try {
+            store(c);
+        } catch (Exception ignored) {
+        }
+    }
+
     /** The person picked this service model for chats: Maya never auto-replaces a hand pick. */
     static synchronized void markPicked(Context c, String ref) {
         P p = of(ref);

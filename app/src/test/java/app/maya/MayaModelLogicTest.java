@@ -84,7 +84,8 @@ public class MayaModelLogicTest {
     @Test
     public void priceTextUsesOnlyListedNumbersAndNeverExampleTaskClaims() {
         assertEquals("Free", MayaModelLogic.priceText(freeSafe("a", "A")));
-        assertEquals("$0.14 in \u00b7 $0.28 out per million", MayaModelLogic.priceText(paidCheap("b", "B")));
+        assertEquals("$0.14 per million tokens read, $0.28 per million tokens written",
+                MayaModelLogic.priceText(paidCheap("b", "B")));
         assertEquals("Paid", MayaModelLogic.priceText(model("c", "C", "openrouter", false, true,
                 true, true, false, true, false, 0, 0, 0, "", false)));
         assertEquals("", MayaModelLogic.priceText(model("d", "D", "opencode", false, false,
@@ -161,6 +162,62 @@ public class MayaModelLogicTest {
         List<MayaModelLogic.Model> noCurrent = new ArrayList<>(sample());
         assertEquals("opencode/deepseek-v4.1-flash-free",
                 MayaModelLogic.visible(noCurrent, MayaModelLogic.Filter.ALL, "").get(0).id);
+    }
+
+    @Test
+    public void savedShortListOnlyHidesModelsAtRestInRecommendedAndFree() {
+        MayaModelLogic.Model hiddenCheap = new MayaModelLogic.Model(
+                "openrouter/hidden-cheap", "Hidden cheap", "openrouter", false, true,
+                true, true, false, true, true, 0.14, 0.28, 128_000, "2026-06-01", false, false);
+        MayaModelLogic.Model hiddenFree = new MayaModelLogic.Model(
+                "openrouter/hidden-free", "Hidden free", "openrouter", true, true,
+                true, true, false, true, true, 0, 0, 64_000, "2026-06-01", false, false);
+        List<MayaModelLogic.Model> all = new ArrayList<>(sample());
+        all.add(hiddenCheap);
+        all.add(hiddenFree);
+        assertFalse("Recommended at rest keeps the saved short list",
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.RECOMMENDED, ""))
+                        .contains("openrouter/hidden-cheap"));
+        assertFalse("Free at rest keeps the saved short list",
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.FREE, ""))
+                        .contains("openrouter/hidden-free"));
+        assertTrue("All at rest shows every listed chat model",
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.ALL, "")).contains("openrouter/hidden-cheap"));
+        assertTrue("Cheap at rest shows hidden cheap models",
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.CHEAP, "")).contains("openrouter/hidden-cheap"));
+        assertTrue("Sees pictures at rest shows hidden models",
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.SEES_PICTURES, ""))
+                        .contains("openrouter/hidden-cheap"));
+        assertTrue("any search finds a hidden model",
+                ids(MayaModelLogic.filtered(all, MayaModelLogic.Filter.FREE, "hidden free"))
+                        .contains("openrouter/hidden-free"));
+        assertFalse("blank query keeps short list rule",
+                MayaModelLogic.allowedByShortList(hiddenCheap, MayaModelLogic.Filter.RECOMMENDED, "   "));
+        assertTrue("hidden model is allowed when searching",
+                MayaModelLogic.allowedByShortList(hiddenCheap, MayaModelLogic.Filter.FREE, "hidden"));
+    }
+
+    @Test
+    public void hiddenCurrentIsNotForcedIntoShortListAtRestButStillLeadsAllFilters() {
+        MayaModelLogic.Model current = new MayaModelLogic.Model(
+                "openrouter/hidden-current", "Hidden current", "openrouter", false, true,
+                true, true, false, true, true, 0.14, 0.28, 128_000, "2026-06-01", true, false);
+        List<MayaModelLogic.Model> all = new ArrayList<>(sample());
+        all.add(current);
+        assertFalse("Recommended at rest stays the short list",
+                ids(MayaModelLogic.visible(all, MayaModelLogic.Filter.RECOMMENDED, ""))
+                        .contains("openrouter/hidden-current"));
+        assertFalse("Free at rest stays the short list",
+                ids(MayaModelLogic.visible(all, MayaModelLogic.Filter.FREE, ""))
+                        .contains("openrouter/hidden-current"));
+        for (MayaModelLogic.Filter f : new MayaModelLogic.Filter[]{MayaModelLogic.Filter.ALL,
+                MayaModelLogic.Filter.CHEAP, MayaModelLogic.Filter.SEES_PICTURES}) {
+            List<MayaModelLogic.Model> shown = MayaModelLogic.visible(all, f, "");
+            assertEquals("current hidden model leads " + f, "openrouter/hidden-current", shown.get(0).id);
+        }
+        assertTrue("search finds hidden model",
+                ids(MayaModelLogic.visible(all, MayaModelLogic.Filter.RECOMMENDED, "hidden current"))
+                        .contains("openrouter/hidden-current"));
     }
 
     @Test

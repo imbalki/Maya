@@ -423,6 +423,31 @@ final class Models {
     }
 
     /**
+     * Every chat model the agent's services list, for Maya's Models screen. Same shape as {@link #options}: the
+     * agent's own models, then each service and all its chat models ("@service/model"), including models hidden by a
+     * saved short list. Buddy's own pickers keep calling {@link #options}.
+     */
+    static java.util.List<String[]> optionsForMaya(String backend) {
+        java.util.List<String[]> out = new java.util.ArrayList<>(options(backend, false));
+        for (Providers.P p : Providers.forAgent(backend)) {
+            if (p.models.length() == 0) continue;
+            java.util.List<String> chat = Providers.chatModels(p.models);
+            if (chat.isEmpty()) continue;
+            java.util.Set<String> ids = new java.util.HashSet<>(chat);
+            out.add(new String[]{null, p.name});
+            for (int i = 0; i < p.models.length(); i++) {
+                org.json.JSONObject m = p.models.optJSONObject(i);
+                if (m == null) continue;
+                String id = m.optString("id");
+                if (id == null || !ids.contains(id)) continue;
+                String name = m.optString("name");
+                out.add(new String[]{Providers.ref(p, id), name == null || name.trim().isEmpty() ? id : name});
+            }
+        }
+        return out;
+    }
+
+    /**
      * A model id as people write it: Claude's as the app names them ("Opus 4.5", see pretty), others word by word
      * ("gpt-5.6-luna" → "GPT-5.6 Luna", "claude-haiku-4.5" → "Haiku 4.5").
      */

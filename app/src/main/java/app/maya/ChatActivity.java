@@ -4298,6 +4298,32 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         card.addView(hr);
         TextView well = chatStyle.text(this, ask, 17f, 500, chatStyle.text);
         well.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
+        if (options != null) {
+            // Question cards scroll inside themselves, so every choice and Skip stay reachable at 200% text.
+            hideKeyboardForQuestion();
+            LinearLayout qbody = column(this);
+            LinearLayout wellBox = column(this);
+            wellBox.setBackground(rounded(this, chatStyle.card2, 16));
+            wellBox.addView(well);
+            LinearLayout.LayoutParams wbp = full();
+            wbp.topMargin = dp(this, 10);
+            wbp.bottomMargin = dp(this, 12);
+            qbody.addView(wellBox, wbp);
+            renderQuestion(qbody, options, cardId);
+            final int screenHeight = getResources().getDisplayMetrics().heightPixels;
+            ScrollView qs = new ScrollView(this) {
+                @Override
+                protected void onMeasure(int w, int h) {
+                    int room = MeasureSpec.getSize(h);
+                    int limit = (int) ((room > 0 ? room : screenHeight) * 0.62f);
+                    super.onMeasure(w, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+                }
+            };
+            qs.addView(qbody);
+            card.addView(qs, full());
+            approval.addView(card, full());
+            return;
+        }
         // long texts scroll inside the card, so its buttons always stay on screen
         final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.3f);
         ScrollView ws = new ScrollView(this) {
@@ -4312,11 +4338,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         wp.topMargin = dp(this, 10);
         wp.bottomMargin = dp(this, 12);
         card.addView(ws, wp);
-        if (options != null) {
-            renderQuestion(card, options, cardId);
-            approval.addView(card, full());
-            return;
-        }
         if (countdown[0] > 0) card.addView(countdownView(countdown), full());
         LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
@@ -4338,6 +4359,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         deny.setOnClickListener(v -> answer(cardId, false));
         change.setOnClickListener(v -> askChange(card, btns, cardId));
         approval.addView(card, full());
+    }
+
+    /** A question card takes the screen: close the keyboard so its choices and Skip are visible. */
+    private void hideKeyboardForQuestion() {
+        if (input == null) return;
+        input.clearFocus();
+        android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (ime != null) ime.hideSoftInputFromWindow(input.getWindowToken(), 0);
     }
 
     /** A question from the ask tool: a button per answer, then Skip and "Type my own answer". */

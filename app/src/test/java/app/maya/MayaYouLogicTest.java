@@ -649,4 +649,37 @@ public class MayaYouLogicTest {
                 new SendRules.Store.Rule(SendRules.Channel.CALL, SendRules.Choice.NEVER, "#3", "C"));
         assertEquals(Integer.valueOf(2), MayaYouLogic.alwaysOkPeople(rules));
     }
+
+    @Test
+    public void youTopCardKeepsTitleRuleAndCountsOpenFixesWithCheckHelper() throws Exception {
+        MayaYouLogic.YouSnapshot snap = new MayaYouLogic.YouSnapshot();
+        assertNull(snap.checkFixes);
+        snap.finished(1, 2, 3);
+        assertEquals(Integer.valueOf(3), snap.checkFixes);
+        snap.onStart();
+        assertNull("returning to You clears the old fix count", snap.checkFixes);
+
+        File f = new File("src/main/java/app/maya/MayaYouActivity.java");
+        if (!f.isFile()) f = new File("app/src/main/java/app/maya/MayaYouActivity.java");
+        String you = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        assertTrue("You still picks the title by the ready rule",
+                you.contains("R.string.maya_you_ready") && you.contains("R.string.maya_you_not_ready")
+                        && you.contains("R.string.maya_you_ready_unknown"));
+        assertTrue("You counts open fixes with the same helper as Check",
+                you.contains("MayaSavedHealthLogic.problemCount(")
+                        && you.contains("MayaSavedHealthLogic.screen(health.accessibility), health"));
+        assertTrue("You shows the fix count words",
+                you.contains("R.string.maya_health_one_fix")
+                        && you.contains("R.string.maya_health_things_to_fix"));
+        File check = new File("src/main/java/app/maya/MayaCheckActivity.java");
+        if (!check.isFile()) check = new File("app/src/main/java/app/maya/MayaCheckActivity.java");
+        String checkSrc = new String(Files.readAllBytes(check.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Check reads health through the shared reader",
+                checkSrc.contains("static MayaSavedHealthLogic.Health readHealth(")
+                        && checkSrc.contains("MayaSavedHealthLogic.problemCount(screen, snapshot)"));
+        File strings = new File("src/main/res/values/strings_maya_screens.xml");
+        if (!strings.isFile()) strings = new File("app/src/main/res/values/strings_maya_screens.xml");
+        String xml = new String(Files.readAllBytes(strings.toPath()), StandardCharsets.UTF_8);
+        assertTrue(xml.contains("<string name=\"maya_health_things_to_fix\">%1$d things to fix</string>"));
+    }
 }

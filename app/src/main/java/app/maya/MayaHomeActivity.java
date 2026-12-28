@@ -341,6 +341,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         actions.addView(tabs, new LinearLayout.LayoutParams(MATCH, WRAP));
         View root = MayaLook.screen(this, look, body, actions);
         root.setFocusableInTouchMode(true);
+        root.setDefaultFocusHighlightEnabled(false); // no pale focus tint on the root after coming back to Home
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             tabs.setVisibility(insets.isVisible(WindowInsets.Type.ime()) ? View.GONE : View.VISIBLE);
             return view.onApplyWindowInsets(insets);
@@ -683,7 +684,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private View answerCard() {
         if (answer == null) return null;
         String id = lastSentId;
-        TextView words = MayaLook.text(this, look, answer.text, 17, look.p.ink);
+        String plain = MayaHomeLogic.plainAnswer(answer.text);
+        TextView words = MayaLook.text(this, look, plain.isEmpty() ? answer.text : plain, 17, look.p.ink);
         words.setMaxLines(8);
         words.setEllipsize(android.text.TextUtils.TruncateAt.END);
         words.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);

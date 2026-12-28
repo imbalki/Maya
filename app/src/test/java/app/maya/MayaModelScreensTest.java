@@ -89,7 +89,16 @@ public class MayaModelScreensTest {
 
         String models = read("src/main/java/app/maya/MayaModelsActivity.java");
         assertTrue(models.contains("MayaModelLogic.Filter"));
-        assertTrue(models.contains("Models.options(agent, true)"));
+        assertTrue("Models screen lists every chat model the services know, not only the short list",
+                models.contains("Models.optionsForMaya(agent)"));
+        String modelsSrc = read("src/main/java/app/maya/Models.java");
+        assertTrue("Buddy pickers keep their own options method",
+                modelsSrc.contains("static java.util.List<String[]> options(String backend, boolean services)")
+                        && modelsSrc.contains("static java.util.List<String[]> optionsForMaya(String backend)"));
+        String providers = read("src/main/java/app/maya/Providers.java");
+        assertTrue("choosing a hidden model keeps it offered in Buddy's pickers",
+                providers.contains("static synchronized void showModel(Context c, String ref)")
+                        && providers.contains("p.shown.add(m);"));
         assertTrue(models.contains("FreeModels.catalogSnapshot(this)"));
         assertTrue(models.contains("OpenRouterModels.priceAmounts(info)"));
         assertTrue(models.contains("EXTRA_FILTER"));
@@ -130,6 +139,12 @@ public class MayaModelScreensTest {
         assertTrue("confirmation only chooses after its positive tap",
                 paidBody.indexOf("setPositiveButton(R.string.maya_models_paid_use") >= 0
                         && paidBody.indexOf("choose(model)") > paidBody.indexOf("setPositiveButton"));
+        assertTrue("paid question is protected from agent taps",
+                paidBody.contains("MayaProtectedDialog.show(dialog, null, false, null)"));
+        assertTrue("model cards are protected from agent taps",
+                models.contains("MayaProtectedDialog.protect(card)"));
+        assertTrue("choosing a hidden model adds it to the service short list",
+                chooseBody.contains("Providers.showModel(this, model.id)"));
         assertTrue(MayaModelLogic.requiresPaidConfirm(new MayaModelLogic.Model("p", "Paid", "openrouter",
                 false, true, true, true, false, true, true, 0.14, 0.28, 0, "", false)));
         assertFalse(MayaModelLogic.requiresPaidConfirm(new MayaModelLogic.Model("f", "Free", "opencode",

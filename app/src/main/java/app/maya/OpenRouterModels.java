@@ -203,7 +203,7 @@ final class OpenRouterModels {
         return false;
     }
 
-    /** A listed per-token price as dollars per million words-pieces; null when it isn't a usable number. */
+    /** A listed per-token price as dollars per million tokens; null when it isn't a usable number. */
     private static Double perMillion(Object v) {
         double d;
         if (v instanceof Number) d = ((Number) v).doubleValue();

@@ -570,7 +570,8 @@ final class WorkView extends FrameLayout {
         }
         if (hits.size() < found.size()) {
             TextView more = st != null
-                    ? st.text(c, c.getString(R.string.files_show_more, found.size() - hits.size()), 14f, 500, st.accentText)
+                    ? st.text(c, c.getString(R.string.files_show_more, found.size() - hits.size()), 14f, 500,
+                            st.dark ? st.accentText : 0xFF8AB4F8)
                     : text(c, c.getString(R.string.files_show_more, found.size() - hits.size()), 13, 0xFF8AB4F8);
             more.setGravity(Gravity.CENTER_VERTICAL);
             more.setMinHeight(dp(c, 44));

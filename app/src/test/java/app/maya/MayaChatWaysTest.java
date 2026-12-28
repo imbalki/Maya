@@ -86,4 +86,20 @@ public class MayaChatWaysTest {
         String codex = read("src/main/java/app/maya/CodexLive.java");
         assertTrue("live note still uses live_started", codex.contains("Bubble.Kind.NOTE, app.getString(R.string.live_started"));
     }
+
+    @Test
+    public void questionCardScrollsItselfAndClosesKeyboard() throws Exception {
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("question card wraps its choices and Skip in an inner scroll",
+                chat.contains("hideKeyboardForQuestion();")
+                        && chat.contains("renderQuestion(qbody, options, cardId);")
+                        && chat.contains("ScrollView qs = new ScrollView(this)")
+                        && chat.contains("qs.addView(qbody);")
+                        && chat.contains("hideSoftInputFromWindow(input.getWindowToken(), 0);"));
+        String workUi = read("src/main/java/app/maya/WorkUi.java");
+        assertTrue("dark work preview controls stay light in light mode",
+                workUi.contains("st.dark ? st.accentText : 0xFF8AB4F8")
+                        && workUi.contains("st.dark ? st.text2 : 0xFFC9C3B9")
+                        && workUi.contains("st.dark ? st.text2 : 0xFFA39D93"));
+    }
 }

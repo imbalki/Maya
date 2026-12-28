@@ -112,38 +112,47 @@ public class MayaCheckActivity extends CheckActivity {
 
     // ------------------------------------------------------------------ live health checks
 
+    /**
+     * Reads the same live health values the Check screen and You's top card count. Safe off the main thread;
+     * defaults are false and never claim a check passed.
+     */
+    static MayaSavedHealthLogic.Health readHealth(android.content.Context app) {
+        final MayaSavedHealthLogic.Health h = new MayaSavedHealthLogic.Health();
+        try {
+            MayaService svc = MayaService.get();
+            if (svc == null && (MayaService.restoreAccess(app) || MayaService.accessRestoring())) {
+                for (int i = 0; i < 15 && (svc = MayaService.get()) == null; i++) {
+                    try {
+                        Thread.sleep(200);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            h.accessibility = SetupState.accessibilityEnabled(app);
+            h.microphone = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED;
+            boolean notificationPermission = SetupState.granted(app, SetupState.NOTIFY);
+            boolean rulesWanted = SetupState.rulesWanted(app);
+            boolean listenerAccess = SetupState.granted(app, SetupState.LISTENER);
+            h.notifications = MayaSavedHealthLogic.notificationsOk(notificationPermission,
+                    rulesWanted, listenerAccess);
+            String agent = Prefs.backend(app);
+            h.internet = internetReachable(agent);
+            h.brain = MayaSavedHealthLogic.brainReady(SetupState.installed(app, agent),
+                    SetupState.signedIn(app, agent));
+            h.keepsRunning = SetupState.granted(app, SetupState.BATTERY);
+        } catch (Throwable ignored) {
+            // Keep whatever was read; defaults are false and never claim a check passed.
+        }
+        return h;
+    }
+
     private void startHealthCheck(final int token) {
         new Thread(() -> {
             final android.content.Context app = getApplicationContext();
-            final MayaSavedHealthLogic.Health h = new MayaSavedHealthLogic.Health();
-            try {
-                MayaService svc = MayaService.get();
-                if (svc == null && (MayaService.restoreAccess(app) || MayaService.accessRestoring())) {
-                    for (int i = 0; i < 15 && (svc = MayaService.get()) == null; i++) {
-                        try {
-                            Thread.sleep(200);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            break;
-                        }
-                    }
-                }
-                h.accessibility = SetupState.accessibilityEnabled(app);
-                h.microphone = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                        == PackageManager.PERMISSION_GRANTED;
-                boolean notificationPermission = SetupState.granted(app, SetupState.NOTIFY);
-                boolean rulesWanted = SetupState.rulesWanted(app);
-                boolean listenerAccess = SetupState.granted(app, SetupState.LISTENER);
-                h.notifications = MayaSavedHealthLogic.notificationsOk(notificationPermission,
-                        rulesWanted, listenerAccess);
-                String agent = Prefs.backend(app);
-                h.internet = internetReachable(agent);
-                h.brain = MayaSavedHealthLogic.brainReady(SetupState.installed(app, agent),
-                        SetupState.signedIn(app, agent));
-                h.keepsRunning = SetupState.granted(app, SetupState.BATTERY);
-            } catch (Throwable ignored) {
-                // Keep whatever was read; defaults are false and never claim a check passed.
-            }
+            final MayaSavedHealthLogic.Health h = readHealth(app);
             List<CheckActivity.Result> old = new ArrayList<>();
             try {
                 old = checks(); // the same checks and repairs Buddy's Check screen runs

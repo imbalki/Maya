@@ -101,19 +101,27 @@ final class MayaYouLogic {
         boolean savedChecking = true;
         Integer automaticOn;
         boolean automaticChecking = true;
+        /** Open items from Maya's check (same helper as the check screen); null until read or if unknown. */
+        Integer checkFixes;
 
         void onStart() {
             savedPeople = null;
             savedChecking = true;
             automaticOn = null;
             automaticChecking = true;
+            checkFixes = null;
         }
 
         void finished(Integer people, Integer count) {
+            finished(people, count, null);
+        }
+
+        void finished(Integer people, Integer count, Integer fixes) {
             savedPeople = people;
             savedChecking = false;
             automaticOn = count;
             automaticChecking = false;
+            checkFixes = fixes;
         }
     }
 

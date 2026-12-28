@@ -201,7 +201,17 @@ public class MayaModelsActivity extends Activity {
         for (FreeModels.CatalogEntry entry : snapshot.entries) {
             if (entry != null && !entry.id.isEmpty()) catalog.put(entry.id, entry);
         }
-        for (String[] option : Models.options(agent, true)) {
+        Map<String, java.util.Set<String>> listedIds = new HashMap<>();
+        for (Providers.P p : Providers.forAgent(agent)) {
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            org.json.JSONArray offered = p.offered();
+            for (int i = 0; i < offered.length(); i++) {
+                org.json.JSONObject m = offered.optJSONObject(i);
+                if (m != null) ids.add(m.optString("id"));
+            }
+            listedIds.put(p.id, ids);
+        }
+        for (String[] option : Models.optionsForMaya(agent)) {
             if (option == null || option.length < 2 || option[0] == null || option[0].isEmpty()) continue;
             String id = option[0];
             String name = option[1] == null || option[1].trim().isEmpty() ? id : option[1];
@@ -224,9 +234,11 @@ public class MayaModelsActivity extends Activity {
                 boolean priceKnown = info != null && (info.has("free") || hasPrice
                         || (mid != null && mid.endsWith(":free")));
                 long window = info == null ? 0 : info.optLong("window", 0);
+                java.util.Set<String> listed = p == null ? null : listedIds.get(p.id);
+                boolean inShortList = listed == null || listed.contains(mid);
                 out.add(new MayaModelLogic.Model(id, name, p == null ? "" : p.name,
                         free && priceKnown, priceKnown, pictures, tools, keeps, hasCaps,
-                        hasPrice, in, outPrice, window, releaseField(info), id.equals(current)));
+                        hasPrice, in, outPrice, window, releaseField(info), id.equals(current), inShortList));
             } else {
                 FreeModels.CatalogEntry entry = catalog.get(id);
                 boolean openCode = "opencode".equals(agent);
@@ -245,7 +257,7 @@ public class MayaModelsActivity extends Activity {
                 out.add(new MayaModelLogic.Model(id, name, provider,
                         free, priceKnown, pictures, tools, keeps, caps,
                         hasPrice, in, outPrice, window, entry == null ? "" : entry.released,
-                        id.equals(current)));
+                        id.equals(current), true));
             }
         }
         return out;
@@ -350,7 +362,7 @@ public class MayaModelsActivity extends Activity {
         if (model.current) spoken.append(". ").append(getString(R.string.maya_models_current));
         card.setContentDescription(spoken.toString());
         card.setOnClickListener(v -> onPick(model));
-        return card;
+        return MayaProtectedDialog.protect(card); // the user alone chooses a model; agents never tap the cards
     }
 
     private String capLine(MayaModelLogic.Model model) {
@@ -397,7 +409,7 @@ public class MayaModelsActivity extends Activity {
                 .setPositiveButton(R.string.maya_models_paid_use, (d, which) -> choose(model))
                 .setNegativeButton(R.string.maya_models_paid_cancel, null)
                 .create();
-        MayaDialog.show(dialog, look);
+        MayaProtectedDialog.show(dialog, null, false, null); // the user alone answers the paid question
     }
 
     /** Exactly Buddy's picker write: the default for the agent in use, after the person's tap. */
@@ -406,6 +418,7 @@ public class MayaModelsActivity extends Activity {
         String agent = Prefs.backend(this);
         Prefs.setAgentDefault(this, agent, model.id);
         Providers.markPicked(this, model.id);
+        Providers.showModel(this, model.id); // a model picked from a hidden one stays offered in Buddy's pickers
         ChatHub.get(this).changed();
         finish();
     }
