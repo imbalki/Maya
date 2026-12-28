@@ -63,14 +63,13 @@ public class SpeechHushTest {
     @Test
     public void voiceSpeakCapturesTheCounterBeforeEveryPostAndEveryStart() throws Exception {
         String voice = src("Voice.java");
-        int speakForAt = at(voice, "static void speakFor(Context c, String chat, String text) {");
-        int mainAt = at(voice, "private static void speakForOnMain(");
-        String entry = voice.substring(speakForAt, mainAt);
-        int take = at(entry, "final int stop = Hush.count();");
+        String entry = voice.substring(at(voice, "static void speakFor(Context c, String chat, String text) {"),
+                at(voice, "private static void speakForOnMain("));
+        int take = at(entry, "final int stop = chat == null ? Hush.count() : Hush.reply(chat);");
         int post = at(entry, "ends.post(");
         assertTrue("the stop count is taken where speak is first called, before any post", take < post);
         has("worker post", entry.substring(post), "if (Hush.stale(stop)) return;");
-        has("main entry", entry.substring(entry.indexOf("speakForOnMain(c, chat, text, stop, order)")), "speakForOnMain");
+        has("main entry", entry, "speakForOnMain(c, chat, text, stop);");
 
         String onMain = method(voice, "private static void speakForOnMain(");
         has("main check", onMain, "if (Hush.stale(stop)) return;");

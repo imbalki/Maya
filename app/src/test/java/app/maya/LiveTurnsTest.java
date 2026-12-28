@@ -96,7 +96,7 @@ public class LiveTurnsTest {
                 chat.substring(at, chat.indexOf("\n    }", at)).contains("CodexLive.stopSpeech()"));
         String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
         at = hub.indexOf("void stop(Sessions.Session ses) {");
-        assertTrue(at >= 0 && hub.substring(at, at + 120).contains("CodexLive.stopSpeech()"));
+        assertTrue("sending is the person acting", at >= 0 && hub.contains("CodexLive.stopSpeech(); // the person sent"));
         String codex = TestFiles.read("src/main/java/app/maya/CodexLive.java");
         at = codex.indexOf("private static void finish(String why, String reason) {");
         assertTrue(at >= 0 && codex.substring(at, at + 500).contains("Voice.stopSpeaking()"));

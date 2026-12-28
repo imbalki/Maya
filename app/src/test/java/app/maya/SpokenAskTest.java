@@ -13,7 +13,7 @@ public class SpokenAskTest {
         assertFalse("typed", SpokenAsk.matches("what time is it"));
         SpokenAsk.heard("what time is it");
         assertTrue(SpokenAsk.matches("what time is it "));
-        assertTrue("under a quote", SpokenAsk.matches("> earlier\\n\\nwhat time is it"));
+        assertTrue("under a quote", SpokenAsk.matches("> earlier\n\nwhat time is it"));
         assertFalse("changed with the keyboard", SpokenAsk.matches("what time is it in Paris"));
         SpokenAsk.used();
         assertFalse("sent once", SpokenAsk.matches("what time is it"));
